@@ -15,7 +15,8 @@ import { SPECIES } from './content_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, handSamples, POSES as HP, preloadChefHands } from './cookhands_slimshi.js';
 import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, scanInBox } from './cookset_slimshi.js';
-import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS } from './dishes_slimshi.js';
+import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf } from './dishes_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
 import { RECIPES } from './recipes_slimshi.js';
 import './recipes2_slimshi.js';
@@ -432,7 +433,9 @@ function mat(name) {
     }
     case 'slateMat': {
       const t = T.slate();
-      m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 0.8, metalness: 0, clearcoat: 0.08, clearcoatRoughness: 0.6 });
+      m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, roughness: 0.72, metalness: 0, clearcoat: 0.12, clearcoatRoughness: 0.52 });
+      applyCustomMap(m, 'map', 'slate_platter_slimshi.jpg', { repeat: [1.4, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xdadfe4); } });
+      applyCustomMap(m, 'bumpMap', 'slate_platter_slimshi.jpg', { repeat: [1.4, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0016; } });
       break;
     }
     case 'clay': {
@@ -447,7 +450,16 @@ function mat(name) {
     }
     case 'bamboo': {
       const t = T.bamboo();
-      m = new THREE.MeshPhysicalMaterial({ color: 0xf0e6d0, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughnessMap: t.roughnessMap, roughness: 0.78, metalness: 0, clearcoat: 0.12, clearcoatRoughness: 0.5, sheen: 0.3, sheenColor: new THREE.Color(0xfff0d0) });
+      m = new THREE.MeshPhysicalMaterial({ color: 0xf0e6d0, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughnessMap: t.roughnessMap, roughness: 0.76, metalness: 0, clearcoat: 0.12, clearcoatRoughness: 0.5, sheen: 0.3, sheenColor: new THREE.Color(0xfff0d0) });
+      applyCustomMap(m, 'map', 'bamboo_mat_slimshi.jpg', { repeat: [2.0, 1.4], srgb: true, onApply: (mt) => { mt.color.setHex(0xece2be); } });
+      applyCustomMap(m, 'bumpMap', 'bamboo_mat_slimshi.jpg', { repeat: [2.0, 1.4], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0012; } });
+      break;
+    }
+    case 'bambooMat': {
+      const t = T.bamboo();
+      m = new THREE.MeshPhysicalMaterial({ color: 0xa4be84, map: t.map, roughness: 0.72, metalness: 0, clearcoat: 0.14, clearcoatRoughness: 0.45, sheen: 0.25, sheenColor: new THREE.Color(0xeef6d8) });
+      applyCustomMap(m, 'map', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xf4f6ee); } });
+      applyCustomMap(m, 'bumpMap', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0014; } });
       break;
     }
     case 'weave': {
@@ -483,9 +495,11 @@ function mat(name) {
       break;
     }
     case 'worktop': {
-      // the scanned plank, oiled: for counters that should read as real wood at a metre
-      m = pbr('wood', { repeat: 1, color: 0xffffff, roughness: 0.62, rough: 'wood_rough_slimshi.jpg' });
-      m.clearcoat = 0.35; m.clearcoatRoughness = 0.3;
+      // Japanese Hinoki & Walnut spliced chef countertop
+      m = pbr('wood', { repeat: 1, color: 0xffffff, roughness: 0.48, rough: 'wood_rough_slimshi.jpg' });
+      m.clearcoat = 0.35; m.clearcoatRoughness = 0.25;
+      applyCustomMap(m, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [2.6, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xfaf4ec); } });
+      applyCustomMap(m, 'bumpMap', 'kitchen_wood_counter_slimshi.jpg', { repeat: [2.6, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0009; } });
       break;
     }
     case 'boardEdge': {
@@ -493,29 +507,33 @@ function mat(name) {
       break;
     }
     case 'ceramicWhite': {
-      // a touch off-white and only lightly glazed: under a hot lamp a pure white plate blooms
-      m = new THREE.MeshPhysicalMaterial({ color: 0xa6a39b, roughness: 0.42, metalness: 0, clearcoat: 0.62, clearcoatRoughness: 0.16, envMapIntensity: 0.62 });
+      // Jingdezhen lotus & sea-wave blue-and-white porcelain (plate_qinghua_slimshi.jpg)
+      m = new THREE.MeshPhysicalMaterial({ color: 0xdedbd4, roughness: 0.22, metalness: 0, clearcoat: 0.92, clearcoatRoughness: 0.05, envMapIntensity: 0.75 });
+      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf4f3ee); } });
       break;
     }
     case 'porcelain': {
-      m = new THREE.MeshPhysicalMaterial({ color: 0xe9e7e1, roughness: 0.2, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 0.85, sheen: 0.15, sheenColor: new THREE.Color(0xdfe8f0) });
-      m.onBeforeCompile = (sh) => {
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPo;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPo = position;');
-        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPo;')
-          .replace('#include <map_fragment>', `#include <map_fragment>
-          {
-            float r = length(vPo.xz) / 0.22;
-            // the glaze runs a touch thicker and bluer in the well; two fine blue lines inside the rim
-            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.94, 0.96, 1.0), smoothstep(0.5, 0.0, r) * 0.6);
-            float line = (1.0 - smoothstep(0.0, 0.0035, abs(r - 0.835))) + 0.7 * (1.0 - smoothstep(0.0, 0.0022, abs(r - 0.86)));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.16, 0.42), line * step(0.015, vPo.y) * 0.85);
-          }`);
-      };
-      m.customProgramCacheKey = () => 'cook-porcelain';
+      m = new THREE.MeshPhysicalMaterial({ color: 0xe9e7e1, roughness: 0.18, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 0.85, sheen: 0.15, sheenColor: new THREE.Color(0xdfe8f0) });
+      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf6f5f0); } });
+      break;
+    }
+    case 'qinghuaPlatter': {
+      m = new THREE.MeshPhysicalMaterial({ color: 0xe6e3dc, roughness: 0.2, metalness: 0, clearcoat: 0.96, clearcoatRoughness: 0.045, envMapIntensity: 0.8 });
+      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf5f4ee); } });
       break;
     }
     case 'ceramicCream': {
-      m = new THREE.MeshPhysicalMaterial({ color: 0xcdc7b4, roughness: 0.42, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.18, envMapIntensity: 0.7 });
+      // Song Dynasty Longquan celadon ice-crackle glaze (ceramic_soup_bowl_glaze_slimshi.jpg)
+      m = new THREE.MeshPhysicalMaterial({ color: 0xcfe0d2, roughness: 0.18, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.035, envMapIntensity: 0.85, sheen: 0.15, sheenColor: new THREE.Color(0xdcf0e4) });
+      applyCustomMap(m, 'map', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xf2f6f0); } });
+      applyCustomMap(m, 'bumpMap', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00035; } });
+      break;
+    }
+    case 'wokPatina': {
+      // Zhangqiu thousand-hammered seasoned blue-black iron wok (cast_iron_wok_patina_slimshi.jpg)
+      m = new THREE.MeshPhysicalMaterial({ color: 0x262930, roughness: 0.36, metalness: 0.78, clearcoat: 0.48, clearcoatRoughness: 0.22 });
+      applyCustomMap(m, 'map', 'cast_iron_wok_patina_slimshi.jpg', { repeat: [2.2, 2.2], srgb: true, onApply: (mt) => { mt.color.setHex(0xdce2ea); } });
+      applyCustomMap(m, 'bumpMap', 'cast_iron_wok_patina_slimshi.jpg', { repeat: [2.2, 2.2], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0022; } });
       break;
     }
     case 'rubber': m = new THREE.MeshStandardMaterial({ color: 0x1c1e1f, roughness: 0.82 }); break;
@@ -754,10 +772,24 @@ function tube(points, radius, matName, seg = 24, radial = 8) {
   return new THREE.Mesh(g, mat(matName));
 }
 
+function applyPlanarUV(geo, R, span = 0.495) {
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  const invR = 1 / Math.max(1e-4, R);
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, 0.5 + span * pos.getX(i) * invR, 0.5 + span * pos.getZ(i) * invR);
+  }
+  uv.needsUpdate = true;
+}
+
 /* A lathe from [r, y] pairs. */
 function lathe(pts, matName, seg = 56) {
   const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.0001, r), y)), seg);
   g.computeVertexNormals();
+  if (matName === 'ceramicWhite') {
+    let maxR = 1e-4;
+    for (let i = 0; i < pts.length; i++) if (pts[i][0] > maxR) maxR = pts[i][0];
+    applyPlanarUV(g, maxR, 0.495);
+  }
   const m = new THREE.Mesh(g, mat(matName));
   // the wall's cross-section, for the clipping check (cookclip_slimshi.js)
   m.userData.prof = pts.map(([r, y]) => [r, y]);
@@ -982,7 +1014,14 @@ function deepBowl(r = 0.1) {
   const g = new THREE.Group();
   g.name = 'deepBowl';
   const pts = [[0, 0.002], [0.038, 0.003], [0.055, 0.012], [0.072, 0.036], [0.084, 0.07], [0.09, 0.10], [0.097, 0.112], [0.104, 0.114], [0.106, 0.108], [0.098, 0.088], [0.086, 0.05], [0.066, 0.014], [0.03, 0.006]];
+  const celadon = mat('ceramicCream');
   const m = lathe(pts.map(([x, y]) => [x * (r / 0.106), y * (r / 0.106)]), 'ceramicCream', 48);
+  let curMat = celadon;
+  Object.defineProperty(m, 'material', {
+    get() { return curMat; },
+    set(v) { curMat = (v && v === MATS.porcelain) ? celadon : v; },
+    configurable: true, enumerable: true
+  });
   m.castShadow = true; m.receiveShadow = true;
   g.add(m);
   g.userData.r = r;
@@ -990,31 +1029,16 @@ function deepBowl(r = 0.1) {
 }
 
 /* ---------- a deep oval fish platter ---------- */
-/* Glazed stoneware, long enough for the whole fish: a flat well, a wall that curves up, a
-   rolled rim. Built round, then stretched along x. `floor` is the height of the well. */
+/* Jingdezhen blue-and-white porcelain (lotus & sea-wave motif), long enough for the whole fish:
+   planar inner-bottom UV (0.5 + 0.495 * x / R, 0.5 + 0.495 * z / R) stretched to the oval. */
 function fishPlatter(rx, rz) {
   const g = new THREE.Group();
   g.name = 'fishPlatter';
   const pts = [[0, 0.004], [0.55, 0.005], [0.74, 0.008], [0.86, 0.016], [0.94, 0.03], [0.985, 0.042], [1.0, 0.046], [0.995, 0.05], [0.975, 0.049], [0.93, 0.036], [0.85, 0.02], [0.72, 0.012], [0.5, 0.01], [0, 0.01]];
   const geo = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(1e-4, r * rz), y)), 96);
   geo.computeVertexNormals();
-  const m = new THREE.MeshPhysicalMaterial({ color: 0xc9bfa9, roughness: 0.32, metalness: 0, clearcoat: 0.9, clearcoatRoughness: 0.08, envMapIntensity: 0.7 });
-  // speckled stoneware under a celadon-cream glaze, darker where the glaze pools at the rim
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPl;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPl = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vPl; float plH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
-      {
-        float speck = step(0.985, plH(floor(vPl.xz * 900.0)));
-        float r = length(vPl.xz) / ${rz.toFixed(4)};
-        diffuseColor.rgb *= 1.0 - speck * 0.55;
-        // a brown iron line where the glaze breaks over the rim
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.2, 0.12), smoothstep(0.965, 0.995, r) * smoothstep(0.03, 0.045, vPl.y) * 0.75);
-      }`);
-  };
-  m.customProgramCacheKey = () => 'cook-platter';
-  const mesh = new THREE.Mesh(geo, m);
+  applyPlanarUV(geo, rz, 0.495);
+  const mesh = new THREE.Mesh(geo, mat('qinghuaPlatter'));
   mesh.scale.set(rx / rz, 1, 1);
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.userData.prof = pts.map(([r, y]) => [r * rz, y]);
@@ -1073,8 +1097,10 @@ function steamerLid(r = 0.205) {
 function wok(r = 0.19) {
   const g = new THREE.Group();
   g.name = 'wok';
+  const k = r / 0.196;
   const pts = [[0, 0], [0.05, 0.004], [0.09, 0.018], [0.13, 0.045], [0.16, 0.08], [0.178, 0.11], [0.19, 0.128], [0.196, 0.132], [0.2, 0.126], [0.192, 0.112], [0.175, 0.085], [0.15, 0.05], [0.11, 0.024], [0.06, 0.01], [0, 0.006]];
-  const w = lathe(pts.map(([x, y]) => [x * (r / 0.196), y * (r / 0.196)]), 'blackSteel', 56);
+  const w = lathe(pts.map(([x, y]) => [x * k, y * k]), 'wokPatina', 56);
+  applyPlanarUV(w.geometry, 0.2 * k, 0.49);
   w.castShadow = true; w.receiveShadow = true;
   g.add(w);
   // two loop handles
@@ -1358,11 +1384,16 @@ function tweezers(len = 0.2) {
   return g;
 }
 
-/* ---------- slate ---------- */
+/* ---------- slate & sashimi bamboo mat ---------- */
 function slateTile(w = 0.34, d = 0.24) {
   const m = new THREE.Mesh(new RoundedBoxGeometry(w, 0.012, d, 2, 0.003), mat('slateMat'));
   m.position.y = 0.006;
   m.castShadow = m.receiveShadow = true;
+  const matRunner = new THREE.Mesh(new RoundedBoxGeometry(w + 0.044, 0.0016, d + 0.034, 2, 0.0008), mat('bambooMat'));
+  matRunner.position.y = -0.0051;
+  matRunner.receiveShadow = true;
+  matRunner.userData.noClip = true;
+  m.add(matRunner);
   return m;
 }
 
@@ -4679,6 +4710,7 @@ export function createCook(engine) {
   /* what the picker needs: the kitchens and dishes that suit this catch */
   R.dishesFor = (c, k) => dishesFor(c || R.c, k, lookOf(c || R.c));
   R.cooksFor = (c) => COOKS.filter((q) => dishesFor(c || R.c, q.key, lookOf(c || R.c)).length).map((q) => q.key);
+  R.dishBuffOf = (dishId = null, c = null, opts = {}) => dishBuffOf(dishId || (R.dish && R.dish.id), c || R.c, { kitchen: R.rigKey, ...opts });
 
   R.hide = () => {
     prepping.style.display = 'none';
@@ -4744,7 +4776,7 @@ export function createCook(engine) {
     }
     if (R.state === 'cook' && R.t >= st.duration) {
       R.state = 'done';
-      if (!R.doneFired) { R.doneFired = true; try { sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c); } catch (_) { /* caller */ } } }
+      if (!R.doneFired) { R.doneFired = true; try { sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id); } catch (_) { /* caller */ } } }
     }
     applyCam(R.t, dt);
     if (R.debugCam) {

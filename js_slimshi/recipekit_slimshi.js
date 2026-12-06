@@ -4,6 +4,7 @@
    recipes2_slimshi.js (fish cut and fried, raw, grilled) and recipes3_slimshi.js (shellfish). */
 
 import * as THREE from 'three';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 export const RECIPES = {};
 
@@ -63,7 +64,17 @@ export function fm(name) {
     case 'milk': m = new THREE.MeshPhysicalMaterial({ color: 0xf2ece0, roughness: 0.12, clearcoat: 0.8, clearcoatRoughness: 0.08, transparent: true, opacity: 0.94, depthWrite: false }); break;
     case 'oilBead': m = new THREE.MeshPhysicalMaterial({ color: 0xe8b84a, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.8, depthWrite: false }); break;
     case 'goji': m = new THREE.MeshPhysicalMaterial({ color: 0xc8301a, roughness: 0.4, clearcoat: 0.6 }); break;
-    case 'carbonSteel': m = new THREE.MeshPhysicalMaterial({ color: 0x1e1f22, roughness: 0.42, metalness: 0.9, clearcoat: 0.35, clearcoatRoughness: 0.35 }); break;
+    case 'carbonSteel':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x262930, roughness: 0.36, metalness: 0.78, clearcoat: 0.48, clearcoatRoughness: 0.22 });
+      applyCustomMap(m, 'map', 'cast_iron_wok_patina_slimshi.jpg', {
+        repeat: [2.2, 2.2], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xdce2ea); }
+      });
+      applyCustomMap(m, 'bumpMap', 'cast_iron_wok_patina_slimshi.jpg', {
+        repeat: [2.2, 2.2], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0022; }
+      });
+      break;
     // polished, but not a mirror: a flat blade under a bright room otherwise reads as a white card
     case 'steelPol': m = new THREE.MeshPhysicalMaterial({ color: 0xa9adb3, roughness: 0.3, metalness: 1, clearcoat: 0.2, clearcoatRoughness: 0.2 }); break;
     // a stamped blade: brushed across, a little darker than a mirror, smudged with use
@@ -107,6 +118,12 @@ export function longWok(r = 0.19) {
   const k = r / 0.196;
   const pts = [[0, 0], [0.05, 0.004], [0.09, 0.018], [0.13, 0.045], [0.16, 0.08], [0.178, 0.11], [0.19, 0.128], [0.196, 0.132], [0.2, 0.126], [0.192, 0.112], [0.175, 0.085], [0.15, 0.05], [0.11, 0.024], [0.06, 0.01], [0, 0.006]].map(([x, y]) => [x * k, y * k]);
   const bowl = latheM(pts, fm('carbonSteel'), 64);
+  {
+    const pos = bowl.geometry.attributes.position, uv = bowl.geometry.attributes.uv;
+    const invR = 1 / Math.max(1e-4, 0.2 * k);
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, 0.5 + 0.49 * pos.getX(i) * invR, 0.5 + 0.49 * pos.getZ(i) * invR);
+    uv.needsUpdate = true;
+  }
   g.add(bowl);
   /* the surface food lies on (radius → height): the profile is drawn as two curves, the top
      face and the underside, and they cross near the middle, so the iron's top is the higher of
@@ -320,7 +337,6 @@ export function soupVessel(K, kitchen, r) {
     return p;
   }
   const b = K.deepBowl(r);
-  b.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); });
   b.userData.top = 0.114 * (r / 0.106); b.userData.rIn = r * 0.92; b.userData.floor = 0.006 * (r / 0.106) + 0.002;
   return b;
 }

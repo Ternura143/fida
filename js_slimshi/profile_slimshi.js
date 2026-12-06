@@ -5,6 +5,9 @@ import { SPECIES, JUNK, SPECIALS, SPOTS, LINES, RANKS, IDENTITIES, ACHIEVEMENTS,
 import { bus, clamp, lerp, weightedPick } from './core_slimshi.js';
 import { biteFactors, waterTemp, activityOf } from './conditions_slimshi.js';
 import { hookFor } from './gear_slimshi.js';
+import { DISH_BUFFS, dishBuffOf, MEAL_BUFF_DURATION_MS } from './dishes_slimshi.js';
+
+export { DISH_BUFFS, dishBuffOf };
 
 /* Two modes with separate saves. Player mode is the real progression; developer mode
    starts with everything open so every feature can be reached in a minute. */
@@ -70,7 +73,9 @@ function fresh() {
     drag: { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45 },
     reviewSeen: [],
     // rods owned per method ('tai:p28'), the bait bucket, what the player has learned eats what
-    rods: null, baitBucket: {}, seaBait: null, learned: {}
+    rods: null, baitBucket: {}, seaBait: null, learned: {},
+    // active culinary angling buff: { kind, dishId, titleZh, titleEn, descZh, descEn, mul, until, stars, ... }
+    mealBuff: null
   };
 }
 
@@ -106,6 +111,7 @@ function load() {
       p.baitBucket = p.baitBucket || {}; p.learned = p.learned || {};
       // drag became a setting that can be dialled any time (it used to exist only in a fight)
       p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
+      if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
       return isDev ? devPowers(p) : p;
     }
   } catch (_) { /* private mode or broken save: start fresh */ }
@@ -185,6 +191,7 @@ export function applyCloudSave(rawObj, uid) {
   p.baitBucket = p.baitBucket || {};
   p.learned = p.learned || {};
   p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
+  if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
   p.cloudUid = uid;
   for (const k of Object.keys(profile)) delete profile[k];
   Object.assign(profile, p);
@@ -237,6 +244,51 @@ function addHeat(v) {
   profile.heatAt = Date.now();
 }
 
+/* ---------- culinary angling buffs (食补垂钓增益) ---------- */
+
+export function activeMealBuff(now = Date.now()) {
+  const b = profile.mealBuff;
+  if (!b || typeof b !== 'object' || !b.kind || !b.until) return null;
+  if (now >= b.until) {
+    profile.mealBuff = null;
+    save();
+    bus.emit('meal-buff-changed', null);
+    return null;
+  }
+  if (!b.bonuses) {
+    const spec = dishBuffOf(b.dishId, null, { stars: b.stars, potency: b.banquet ? 0.6 : 1 });
+    b.bonuses = spec.bonuses;
+    b.icon = b.icon || spec.icon;
+    b.color = b.color || spec.color;
+  }
+  return b;
+}
+
+export function mealPowerBonus() {
+  const b = activeMealBuff();
+  if (!b || b.kind !== 'power' || !b.bonuses) {
+    return { active: false, mul: 1, lineMargin: 0, tireRate: 0, bigWeight: 0, xpRate: 0, coinRate: 0, strengthMul: 1, staminaDrainMul: 1 };
+  }
+  const lm = b.bonuses.lineMargin || 0.16;
+  const tr = b.bonuses.tireRate || 0.18;
+  return {
+    active: true,
+    mul: b.mul || 1,
+    lineMargin: lm,
+    tireRate: tr,
+    bigWeight: b.bonuses.bigWeight || 0.18,
+    xpRate: b.bonuses.xpRate || 0.20,
+    coinRate: b.bonuses.coinRate || 0.20,
+    strengthMul: +(1 + lm).toFixed(3),
+    staminaDrainMul: +(1 + tr).toFixed(3)
+  };
+}
+
+export function mealHookForgive() {
+  const b = activeMealBuff();
+  return (b && b.bonuses && b.bonuses.hookForgive) || 0;
+}
+
 /* ---------- ranks and xp ---------- */
 
 export function rankOf(xp) {
@@ -245,7 +297,9 @@ export function rankOf(xp) {
   return r;
 }
 export function addXp(n) {
-  profile.xp += Math.round(n);
+  const mb = n > 0 ? activeMealBuff() : null;
+  const xpBoost = (mb && mb.bonuses && mb.bonuses.xpRate) || 0;
+  profile.xp += Math.round(n * (1 + xpBoost));
   const r = rankOf(profile.xp);
   if (r > profile.rank) {
     profile.rank = r;
@@ -303,9 +357,11 @@ export function biteRate({ spotId, mode, chumActive = 0, time = 'morning', scare
   const chum = 1 + chumActive * (1.5 + 1.1 * heat);
   const cold = heat < 0.08 && chumActive < 0.2 ? 0.55 : 1;
   const base = mode === 'sea' ? 1.5 : mode === 'lure' ? 1.6 : mode === 'fly' ? 1.8 : mode === 'ice' ? 1.7 : 2.0;
+  const mb = activeMealBuff();
+  const mealBite = 1 + ((mb && mb.bonuses && mb.bonuses.biteRate) || 0);
   // the season and the weather (钓况): water temperature, the layer, the season's bait
   // headless play-tests compress the wait (dev.biteMul); players never set it
-  return base * chum * line.stealth * tod * cold * cond.rate * (dev.biteMul || 1);
+  return base * chum * line.stealth * tod * cold * cond.rate * mealBite * (dev.biteMul || 1);
 }
 
 /* ---------- the bait bucket ----------
@@ -413,11 +469,15 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
   // 串钩: a string of tiny flashers. Bait and lure do not matter; small fish do, the bait fish most
   const sabiki = !!(hook && hook.sabiki);
   const temp = waterTemp(spotId, env.season, env.hour);
+  const mb = activeMealBuff();
+  const mealLuck = (mb && mb.bonuses && mb.bonuses.rareWeight) || 0;
+  const mealBig = (mb && mb.bonuses && mb.bonuses.bigWeight) || 0;
   const pick = weightedPick(pool, ([id, s]) => {
     // fish out of their comfortable water feed less: a cold-water trout in summer, a tilapia in winter
     let w = s.where[spotId] * activityOf(id, temp);
+    const maxKg = s.a * Math.pow(s.len[1], s.b) / 1000;
     // a fish that never grows big enough to take this hook cannot be caught on it
-    if (hook) { const maxKg = s.a * Math.pow(s.len[1], s.b) / 1000; if (maxKg < hook.min) return 0; }
+    if (hook && maxKg < hook.min) return 0;
     if (sabiki) {
       const minKg = s.a * Math.pow(s.len[0], s.b) / 1000;
       w *= BAITFISH[id] ? 4 : minKg <= 0.3 ? 0.6 : 0.02;
@@ -425,7 +485,12 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
       return w;
     }
     // 活饵: a bait fish is only taken by the fish that hunt it; the rest take it now and then
-    if (liveEats) return w * (liveEats[id] || 0.03) * 2.2 * (chum > 0 ? 1 + chum * 0.5 * (s.rarity || 0) : 1);
+    if (liveEats) {
+      let lw = w * (liveEats[id] || 0.03) * 2.2 * (chum > 0 ? 1 + chum * 0.5 * (s.rarity || 0) : 1);
+      if (mealLuck > 0 && (s.rarity >= 2 || s.boss || id === 'giant')) lw *= 1 + mealLuck;
+      if (mealBig > 0 && (maxKg >= 2.5 || s.power >= 1.2)) lw *= 1 + mealBig;
+      return lw;
+    }
     if (mode === 'tai') {
       w *= (s.bait[bait] || 0.05);
       // 调漂: bait lying on the bottom suits bottom feeders, bait hanging in the water suits the rest
@@ -442,6 +507,15 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
     if (s.night) { const h = env.hour; const night = h >= 18.5 || h < 5.5; w *= night ? 2.6 : 0.02; }
     // kinship: rarer species come in more often (never past the water's own odds by much)
     if (luck.bonus > 0) w *= 1 + luck.bonus * (s.rarity >= 3 ? 1 : s.rarity === 2 ? 0.5 : 0.15);
+    // 海神眷顾 (luck meal buff): +22%~32% on Rarity >= 2 and leviathans, stacking with kinship
+    if (mealLuck > 0 && (s.rarity >= 2 || s.boss || id === 'giant')) {
+      const rK = (s.boss || id === 'giant' || s.rarity >= 4) ? 1.2 : s.rarity === 3 ? 1.1 : 1.0;
+      w *= 1 + mealLuck * rK;
+    }
+    // 腰马合一 (power meal buff): +18%+ tilt toward heavier, harder-fighting species
+    if (mealBig > 0 && (maxKg >= 2.5 || s.power >= 1.2)) {
+      w *= 1 + mealBig * clamp(maxKg / 8, 0.5, 1.3);
+    }
     if (mode === 'sea') w *= depth >= s.depth[0] && depth <= s.depth[1] ? 1.6 : 0.25;
     if (mode === 'ice') w *= depth >= s.depth[0] - 0.5 && depth <= s.depth[1] + 1 ? 1.5 : 0.2;
     // chum brings the shoal: larger, rarer species come in more often
@@ -450,8 +524,9 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
     return w;
   });
   const [id, sp] = pick;
-  // kinship also draws the bigger ones of a species to the bait
-  const q = clamp(Math.round(rollQuality(spot, chum) * (1 + luck.bonus * 0.6)), 0, 100);
+  // kinship and meal buffs also draw the bigger ones of a species to the bait
+  const mealSizeBoost = mealBig * 0.85 + mealLuck * 0.45;
+  const q = clamp(Math.round(rollQuality(spot, chum) * (1 + luck.bonus * 0.6 + mealSizeBoost)), 0, 100);
   let c = makeFish(id, sp, q);
   // the hook sorts by size: a small fish of this species cannot take a big hook, so the one
   // that does is at least big enough for it
@@ -497,7 +572,9 @@ export function selfHookChance(mode, phase, c) {
   if (isHunter(c.id)) p *= moving ? 1.6 : 1.1;
   else if (s.depth[0] >= 0.8 || s.seafood) p *= moving ? 0.7 : 0.45;
   if (c.onBait) p *= 1.3;
-  return clamp(p, 0, 0.3);
+  const forgive = mealHookForgive();
+  if (forgive > 0) p = p * (1 + forgive) + forgive * 0.05;
+  return clamp(p, 0, 0.3 * (1 + forgive));
 }
 /* roll it: true means the caller should hook this fish as if the angler had struck. (A pole
    left on its rest may go with the fish: gear_slimshi.restDrag answers that.) */
@@ -557,21 +634,231 @@ function dataTag(domain, q) {
   return { id: 'lot_' + Math.random().toString(16).slice(2, 6), domain, review: i };
 }
 
-/* ---------- after the catch ---------- */
+/* ---------- after the catch, dead-fish economy & culinary loop ---------- */
+
+export function rawFishValue(c) {
+  if (!c || (c.kind !== 'fish' && c.kind !== 'dead')) return 0;
+  const sp = SPECIES[c.id];
+  const rarity = c.rarity != null ? c.rarity : (sp ? sp.rarity : 0);
+  const rar = [8, 14, 30, 70, 160, 400][rarity] || 10;
+  const kg = Number(c.weightKg) || 0.2;
+  const q = Number(c.q) || 0;
+  return Math.round(kg * rar * (0.4 + q / 100) * 10 + q * 2);
+}
 
 export function sellValue(c) {
-  if (c.kind !== 'fish') return 0;
-  const rar = [8, 14, 30, 70, 160, 400][c.rarity] || 10;
-  return Math.round(c.weightKg * rar * (0.4 + c.q / 100) * 10 + c.q * 2);
+  if (!c || (c.kind !== 'fish' && c.kind !== 'dead')) return 0;
+  const base = rawFishValue(c);
+  const mb = activeMealBuff();
+  const coinMul = 1 + ((mb && mb.bonuses && (mb.bonuses.sellBonus || mb.bonuses.coinRate)) || 0);
+  if (c.kind === 'dead' || c.dead) return Math.max(1, Math.round(base * 0.45 * coinMul));
+  return Math.round(base * coinMul);
 }
+
 export function chumValue(c) {
-  if (c.kind !== 'fish') return 0;
-  return Math.max(1, Math.round(c.weightKg * (0.5 + c.q / 120)));
+  if (!c || (c.kind !== 'fish' && c.kind !== 'dead')) return 0;
+  const base = Math.max(1, Math.round((Number(c.weightKg) || 0.2) * (0.5 + (Number(c.q) || 0) / 120)));
+  // Dead fish minced into heavy scent groundbait yields +40% chum portions
+  if (c.kind === 'dead' || c.dead) return Math.max(2, Math.ceil(base * 1.4));
+  return base;
 }
+
 export function catchXp(c) {
   if (c.kind === 'junk') return 2;
   if (c.kind === 'shiba') return 60;
   return 10 + c.weightKg * 6 * (1 + c.rarity * 0.6) + c.q * 0.4;
+}
+
+/* Remove one dead catch from profile.dead by index or object reference. */
+export function removeDeadCatch(target) {
+  if (!Array.isArray(profile.dead) || !profile.dead.length) return null;
+  const idx = typeof target === 'number' ? target : profile.dead.indexOf(target);
+  if (idx < 0 || idx >= profile.dead.length) return null;
+  const [removed] = profile.dead.splice(idx, 1);
+  save();
+  bus.emit('dead-changed', profile.dead);
+  return removed || null;
+}
+
+/* Batch salvage-sell every dead fish in profile.dead to the fishmonger. */
+export function sellDeadAll() {
+  if (!Array.isArray(profile.dead) || !profile.dead.length) return { count: 0, coins: 0 };
+  let count = 0, coins = 0;
+  for (const c of profile.dead) {
+    if (!c) continue;
+    const v = sellValue({ ...c, kind: 'dead' });
+    coins += v;
+    count += 1;
+  }
+  profile.dead = [];
+  if (coins > 0) profile.coins += coins;
+  checkAchievements();
+  save();
+  bus.emit('dead-changed', profile.dead);
+  return { count, coins };
+}
+
+/* Batch chop every dead fish in profile.dead into +40% heavy groundbait chum. */
+export function chumDeadAll() {
+  if (!Array.isArray(profile.dead) || !profile.dead.length) return { count: 0, chum: 0 };
+  let count = 0, chum = 0;
+  for (const c of profile.dead) {
+    if (!c) continue;
+    chum += chumValue({ ...c, kind: 'dead' });
+    count += 1;
+  }
+  profile.dead = [];
+  if (chum > 0) profile.chum += chum;
+  checkAchievements();
+  save();
+  bus.emit('dead-changed', profile.dead);
+  return { count, chum };
+}
+
+export function clearDead() {
+  const count = Array.isArray(profile.dead) ? profile.dead.length : 0;
+  profile.dead = [];
+  save();
+  bus.emit('dead-changed', profile.dead);
+  return count;
+}
+
+/* Eat a freshly cooked dish yourself: grants 20-minute (refreshable/upgradable) angling buff,
+   plus instant gourmet bounty (1.35x raw fish price for bounty school) or secret chum (power school). */
+export function grantMealBuff(dishId, catchObj = null, opts = {}) {
+  const spec = dishBuffOf(dishId, catchObj, opts);
+  const now = Date.now();
+  const cur = activeMealBuff(now);
+  const baseDur = opts.durationMs || spec.durationMs || MEAL_BUFF_DURATION_MS;
+  let until = now + baseDur;
+  let mul = spec.mul;
+  let stars = spec.stars;
+  let bonuses = spec.bonuses;
+  let descZh = spec.descZh;
+  let descEn = spec.descEn;
+
+  if (cur && cur.until > now) {
+    const rem = cur.until - now;
+    const carry = cur.kind === spec.kind ? Math.min(rem, 10 * 60 * 1000) : Math.min(Math.round(rem * 0.25), 5 * 60 * 1000);
+    until = Math.min(now + 30 * 60 * 1000, now + baseDur + carry);
+    if (cur.kind === spec.kind && (cur.mul || 0) > mul) {
+      mul = cur.mul;
+      stars = Math.max(stars, cur.stars || 4);
+      bonuses = cur.bonuses || bonuses;
+      descZh = cur.descZh || descZh;
+      descEn = cur.descEn || descEn;
+    }
+  }
+
+  profile.mealBuff = {
+    kind: spec.kind,
+    dishId: spec.dishId,
+    titleZh: spec.titleZh,
+    titleEn: spec.titleEn,
+    descZh,
+    descEn,
+    mul,
+    until,
+    stars,
+    icon: spec.icon,
+    color: spec.color,
+    bonuses
+  };
+
+  let coins = 0;
+  let chum = 0;
+  if (opts.grantRewards !== false) {
+    if (spec.kind === 'bounty') {
+      const rawVal = rawFishValue(catchObj || { kind: 'fish', weightKg: 0.5, rarity: 0, q: 50 });
+      coins = Math.max(40, Math.round(rawVal * (spec.bonuses.tastingMul || 1.35)));
+      profile.coins += coins;
+    } else if (spec.kind === 'power') {
+      chum = spec.bonuses.freeChum || 2;
+      profile.chum += chum;
+    }
+  }
+
+  if (catchObj && Array.isArray(profile.dead)) {
+    const di = profile.dead.indexOf(catchObj);
+    if (di >= 0) profile.dead.splice(di, 1);
+  }
+  profile.stats.cooked = (profile.stats.cooked || 0) + 1;
+  addHeat(0.14);
+  const xp = opts.xp != null ? opts.xp : 20;
+  if (xp > 0) addXp(xp);
+  else { checkAchievements(); save(); }
+
+  const out = {
+    buff: profile.mealBuff,
+    kind: spec.kind,
+    dishId: spec.dishId,
+    coins,
+    chum,
+    xp,
+    durationMin: Math.max(1, Math.round((until - now) / 60000))
+  };
+  bus.emit('meal-buff-changed', profile.mealBuff);
+  bus.emit('meal-eaten', out);
+  return out;
+}
+
+/* Host a courtyard banquet / share a cooked dish with friends:
+   awards hospitality prestige stipend + chum + half-duration lingering aroma buff. */
+export function hostBanquetReward(dishId, catchObj = null, opts = {}) {
+  const halfMs = 10 * 60 * 1000;
+  const spec = dishBuffOf(dishId, catchObj, { ...opts, potency: 0.6, durationMs: halfMs });
+  const now = Date.now();
+  const cur = activeMealBuff(now);
+  const rawVal = rawFishValue(catchObj || { kind: 'fish', weightKg: 0.6, rarity: 1, q: 55 });
+  const prestigeMul = (spec.kind === 'bounty' ? 1.45 : 1.22) * (spec.stars >= 5 ? 1.12 : 1.0);
+  const coins = Math.max(88, Math.round(rawVal * prestigeMul));
+  const chum = 1;
+  const xp = spec.stars >= 5 ? 35 : 25;
+
+  profile.coins += coins;
+  profile.chum += chum;
+
+  if (cur && cur.until > now && (cur.mul || 1) >= spec.mul) {
+    cur.until = Math.min(now + 30 * 60 * 1000, cur.until + 6 * 60 * 1000);
+    profile.mealBuff = cur;
+  } else {
+    profile.mealBuff = {
+      kind: spec.kind,
+      dishId: spec.dishId,
+      titleZh: `${spec.titleZh}·余香`,
+      titleEn: `${spec.titleEn} (Banquet)`,
+      descZh: spec.descZh,
+      descEn: spec.descEn,
+      mul: spec.mul,
+      until: now + halfMs,
+      stars: spec.stars,
+      icon: spec.icon,
+      color: spec.color,
+      bonuses: spec.bonuses,
+      banquet: true
+    };
+  }
+
+  if (catchObj && Array.isArray(profile.dead)) {
+    const di = profile.dead.indexOf(catchObj);
+    if (di >= 0) profile.dead.splice(di, 1);
+  }
+  profile.stats.banquets = (profile.stats.banquets || 0) + 1;
+  addHeat(0.18);
+  addXp(xp);
+
+  const out = {
+    buff: profile.mealBuff,
+    kind: spec.kind,
+    dishId: spec.dishId,
+    coins,
+    chum,
+    xp,
+    durationMin: Math.max(1, Math.round((profile.mealBuff.until - now) / 60000))
+  };
+  bus.emit('meal-buff-changed', profile.mealBuff);
+  bus.emit('banquet-hosted', out);
+  return out;
 }
 
 /* developer: every species in the fish log, with a plausible best */
@@ -607,6 +894,10 @@ export function applyChoice(c, choice) {
   else if (choice === 'chum') { const n = chumValue(c); profile.chum += n; msg = ['chumGot', n]; }
   else if (choice === 'keep' || choice === 'adopt') { profile.aquarium.push(c); profile.stats.kept += 1; msg = ['kept']; }
   else if (choice === 'release') { addXp(5); msg = ['released']; }
+  if (c && (choice === 'sell' || choice === 'chum' || choice === 'discard') && Array.isArray(profile.dead)) {
+    const di = profile.dead.indexOf(c);
+    if (di >= 0) profile.dead.splice(di, 1);
+  }
   checkAchievements();
   save();
   return msg;

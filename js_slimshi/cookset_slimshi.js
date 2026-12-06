@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { applyCustomMap, customTexRecord } from './customtex_slimshi.js';
 
 const DIR = './assets_slimshi/cook_slimshi/';
 const BACK = -0.62, FRONT = 0.70, FLOOR = -0.9;
@@ -153,9 +154,19 @@ const PROPS = ['chinese_screen_panels', 'antique_ceramic_vase_01', 'tea_set_01',
 const SURFACES = ['rosewood_veneer1', 'long_white_tiles', 'dirty_tiles', 'red_bricks_04', 'wood_table_worn', 'worn_plaster_wall', 'terrazzo_tiles', 'marble_01', 'kitchen_wood', 'granite_tile_04'];
 const PROBES = { siji: 'warm_restaurant', jiahua: 'fireplace', niuti: 'fireplace', taomilao: 'newman_cafeteria', prep: 'warm_restaurant' };
 
+const CUSTOM_COOK_MAPS = [
+  ['cast_iron_wok_patina_slimshi.jpg', false],
+  ['plate_qinghua_slimshi.jpg', true],
+  ['ceramic_soup_bowl_glaze_slimshi.jpg', false],
+  ['slate_platter_slimshi.jpg', false],
+  ['bamboo_mat_slimshi.jpg', false],
+  ['kitchen_wood_counter_slimshi.jpg', false]
+];
+
 /* start every download now; the kitchen is built long before the player gets there */
 export function preloadCookAssets() {
   for (const s of SURFACES) { texFile(`${s}_diff_slimshi.jpg`, true); texFile(`${s}_nor_slimshi.jpg`, false); texFile(`${s}_arm_slimshi.jpg`, false); }
+  for (const [f, clampEdge] of CUSTOM_COOK_MAPS) customTexRecord(f, { srgb: true, clampEdge });
   pending = [...PROPS.map(loadGLB), ...Object.values(PROBES).filter((v, i, a) => a.indexOf(v) === i).map(loadHDR)];
   return Promise.all(pending);
 }
@@ -265,7 +276,44 @@ function mat(name) {
     case 'grout': m = new THREE.MeshStandardMaterial({ color: 0x2a2826, roughness: 0.95 }); break;
     case 'brass': m = new THREE.MeshStandardMaterial({ color: 0xb99a5a, roughness: 0.28, metalness: 1 }); break;
     case 'lacquer': m = new THREE.MeshPhysicalMaterial({ color: 0x3a120c, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.12 }); break;
-    case 'porcelain': m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 }); break;
+    case 'porcelain':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 });
+      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf5f4ef); } });
+      break;
+    case 'lampPorcelain': m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 }); break;
+    case 'celadon':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xd4e2d6, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.15, sheenColor: new THREE.Color(0xdcf0e4) });
+      applyCustomMap(m, 'map', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xf2f6f0); } });
+      applyCustomMap(m, 'bumpMap', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00035; } });
+      break;
+    case 'slateBoard':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x26292d, roughness: 0.72, clearcoat: 0.14, clearcoatRoughness: 0.5 });
+      applyCustomMap(m, 'map', 'slate_platter_slimshi.jpg', { repeat: [1.4, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xd8dce0); } });
+      applyCustomMap(m, 'bumpMap', 'slate_platter_slimshi.jpg', { repeat: [1.4, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0016; } });
+      break;
+    case 'bambooMat':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x9ab878, roughness: 0.74, clearcoat: 0.12, clearcoatRoughness: 0.45, sheen: 0.25, sheenColor: new THREE.Color(0xeef6d8) });
+      applyCustomMap(m, 'map', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xf2f6ec); } });
+      applyCustomMap(m, 'bumpMap', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0014; } });
+      break;
+    case 'hinokiCounter':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xc8a47c, roughness: 0.46, clearcoat: 0.34, clearcoatRoughness: 0.24 });
+      applyCustomMap(m, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [3.2, 1.1], srgb: true, onApply: (mt) => { mt.color.setHex(0xfaf4ec); } });
+      applyCustomMap(m, 'bumpMap', 'kitchen_wood_counter_slimshi.jpg', { repeat: [3.2, 1.1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0009; } });
+      break;
+    case 'hinokiWarm':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xa08068, roughness: 0.58, clearcoat: 0.22, clearcoatRoughness: 0.35 });
+      applyCustomMap(m, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [3.0, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xdcc4aa); } });
+      applyCustomMap(m, 'bumpMap', 'kitchen_wood_counter_slimshi.jpg', { repeat: [3.0, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0011; } });
+      break;
+    case 'hinokiFront':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xba9670, roughness: 0.56, clearcoat: 0.2, clearcoatRoughness: 0.3 });
+      applyCustomMap(m, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [3.6, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xede2d4); } });
+      break;
+    case 'hinokiShelf':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xc4a078, roughness: 0.5, clearcoat: 0.28, clearcoatRoughness: 0.26 });
+      applyCustomMap(m, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [2.2, 0.4], srgb: true, onApply: (mt) => { mt.color.setHex(0xf4ece0); } });
+      break;
     case 'glassJar': m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.06, transmission: 0.9, thickness: 0.004, ior: 1.5, transparent: true }); break;
     case 'chilliDry': m = new THREE.MeshPhysicalMaterial({ color: 0x8a1a10, roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.35 }); break;
     case 'garlicSkin': m = new THREE.MeshPhysicalMaterial({ color: 0xe8dcc8, roughness: 0.6, sheen: 0.6, sheenColor: new THREE.Color(0xfff4e0) }); break;
@@ -377,16 +425,30 @@ function garlicBraid(root, x, y, z, n = 6) {
     root.add(b);
   }
 }
-/* stacked porcelain: plates on a shelf, bowls upside down */
+/* stacked porcelain: Jingdezhen blue-and-white plates on a shelf, Longquan celadon bowls upside down */
 function plateStack(root, x, y, z, n, r = 0.11) {
   const pts = [[0, 0.002], [r * 0.5, 0.003], [r * 0.75, 0.008], [r * 0.95, 0.016], [r, 0.02], [r * 0.97, 0.022], [r * 0.7, 0.012], [0, 0.01]].map(([a, b]) => new THREE.Vector2(a, b));
   const geo = new THREE.LatheGeometry(pts, 40);
+  const pos = geo.attributes.position, uv = geo.attributes.uv, invR = 1 / Math.max(1e-4, r);
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, 0.5 + 0.495 * pos.getX(i) * invR, 0.5 + 0.495 * pos.getZ(i) * invR);
+  uv.needsUpdate = true;
+  geo.userData.shared = true;
   for (let i = 0; i < n; i++) { const p = new THREE.Mesh(geo, mat('porcelain')); p.position.set(x, y + i * 0.014, z); p.castShadow = true; p.receiveShadow = true; root.add(p); }
 }
 function bowlStack(root, x, y, z, n, r = 0.07) {
   const pts = [[0, 0.0], [r * 0.4, 0.002], [r * 0.8, 0.02], [r, 0.055], [r * 0.96, 0.058], [r * 0.76, 0.024], [r * 0.38, 0.006], [0, 0.005]].map(([a, b]) => new THREE.Vector2(a, b));
   const geo = new THREE.LatheGeometry(pts, 36);
-  for (let i = 0; i < n; i++) { const p = new THREE.Mesh(geo, mat('porcelain')); p.rotation.x = Math.PI; p.position.set(x, y + 0.058 + i * 0.022, z); p.castShadow = true; root.add(p); }
+  geo.userData.shared = true;
+  for (let i = 0; i < n; i++) { const p = new THREE.Mesh(geo, mat('celadon')); p.rotation.x = Math.PI; p.position.set(x, y + 0.058 + i * 0.022, z); p.castShadow = true; root.add(p); }
+}
+/* sashimi bamboo makisu mat & cleaved slate platter resting at the rear of the pass */
+function passSlateAndBamboo(root, x, z, ry = 0.08) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z); g.rotation.y = ry; g.userData.noClip = true;
+  const bm = box(g, 0.28, 0.0022, 0.20, mat('bambooMat'), 0, 0.0011, 0, 0.001);
+  const sl = box(g, 0.24, 0.010, 0.16, mat('slateBoard'), 0.006, 0.0072, -0.004, 0.0025);
+  bm.userData.noClip = true; sl.userData.noClip = true;
+  root.add(g);
 }
 /* condiment bottles: soy, vinegar, oil, a jar of chilli */
 function bottles(root, x, z, kinds) {
@@ -477,17 +539,19 @@ function roomTaomilao(root, top) {
   bowlStack(root, 0.2, 1.013, BACK + 0.12, 4, 0.06);
   prop(root, 'lemon', -1.05, 0, BACK + 0.2, { fit: 0.07 }); prop(root, 'lemon', -1.0, 0, BACK + 0.26, { fit: 0.065, ry: 2 });
   prop(root, 'food_lime_01', -0.95, 0, BACK + 0.18, { fit: 0.055 });
+  passSlateAndBamboo(root, -0.74, BACK + 0.18, 0.12);
   const lights = [hood(root, 0.16, 1.2, { color: 0xffffff, power: 1.4, y: 0.9 })];
-  lights.push(pendantLamp(root, 0.25, 1.25, 0.25, { color: 0xfff6ea, power: 1.0, shade: 'porcelain', r: 0.12 }));
+  lights.push(pendantLamp(root, 0.25, 1.25, 0.25, { color: 0xfff6ea, power: 1.0, shade: 'lampPorcelain', r: 0.12 }));
   return lights;
 }
 function roomPrep(root, top) {
-  counterRun(root, top, { front: scanned('kitchen_wood', 3, 0.8, { rough: 0.7 }) });
+  counterRun(root, top, { front: mat('hinokiFront') });
   backWall(root, scanned('long_white_tiles', 6, 0.9, { rough: 0.45, clearcoat: 0.4 }), scanned('worn_plaster_wall', 3, 1.4, { rough: 0.95, color: 0xd0c4b0 }));
-  shelf(root, 0.0, 1.0, 2.2, scanned('kitchen_wood', 2, 0.2, { rough: 0.6 }));
+  shelf(root, 0.0, 1.0, 2.2, mat('hinokiShelf'));
   plateStack(root, 0.4, 1.013, BACK + 0.11, 5); bowlStack(root, -0.3, 1.013, BACK + 0.1, 3);
   prop(root, 'ceramic_pot', -0.75, 1.013, BACK + 0.12, { fit: 0.18 });
   bottles(root, 0.75, BACK + 0.08, ['soy', 'vinegar', 'oil']);
+  passSlateAndBamboo(root, -0.78, BACK + 0.18, 0.16);
   return [pendantLamp(root, 0.0, 1.18, 0.0, { color: 0xffd2a0, power: 1.3 })];
 }
 
@@ -496,11 +560,11 @@ const ROOMS = { siji: roomSiji, jiahua: roomJiahua, niuti: roomNiuti, taomilao: 
 /* the counter surface for each room: what the kitchen's gear sits on */
 function counterTop(style, mkStone) {
   switch (style) {
-    case 'siji': return mkStone();
+    case 'siji': return mkStone ? mkStone() : mat('hinokiCounter');
     case 'jiahua': return mat('steelWorn');
-    case 'niuti': return scanned('wood_table_worn', 2.6, 0.8, { rough: 0.75, color: 0xa08068, clearcoat: 0.15, ccr: 0.5 });
+    case 'niuti': return mat('hinokiWarm');
     case 'taomilao': return mat('steel');
-    default: return scanned('kitchen_wood', 2.6, 0.8, { rough: 0.6, clearcoat: 0.2 });
+    default: return mat('hinokiCounter');
   }
 }
 
