@@ -84,15 +84,49 @@ export const BACKDROP_MAP = {
   harbor: 'backdrop_offshore_storm_horizon_slimshi.jpg'
 };
 
-export function backdropFileFor(spotId, timeName = 'morning') {
+export function backdropFileFor(spotId, timeName = 'morning', weatherName = 'clear') {
+  if (weatherName === 'storm' && (spotId === 'harbor' || spotId === 'coast')) return 'backdrop_storm_thunderhead_sea_slimshi.jpg';
+  if ((weatherName === 'rain' || weatherName === 'storm') && !['ice', 'harbor', 'coast'].includes(spotId)) return 'backdrop_rainy_mist_lake_slimshi.jpg';
+  if (timeName === 'night' && spotId === 'ice') return 'backdrop_starry_aurora_ice_slimshi.jpg';
   if (timeName === 'night' && !['ice', 'harbor', 'coast'].includes(spotId)) return 'backdrop_moonlit_bamboo_hills_slimshi.jpg';
+  if ((timeName === 'dawn' || timeName === 'morning') && spotId === 'harbor') return 'backdrop_golden_dawn_sea_slimshi.jpg';
   if ((timeName === 'dusk' || timeName === 'evening') && ['reservoir', 'surge', 'villa'].includes(spotId)) return 'backdrop_sunset_lake_islands_slimshi.jpg';
   return BACKDROP_MAP[spotId] || 'backdrop_mist_mountains_slimshi.jpg';
 }
 
-export function backdropTexForSpot(spotId, timeName = 'morning') {
-  const f = backdropFileFor(spotId, timeName);
+export function backdropTexForSpot(spotId, timeName = 'morning', weatherName = 'clear') {
+  const f = backdropFileFor(spotId, timeName, weatherName);
   return f ? customTexRecord(f, { srgb: true, clampEdge: false }) : null;
+}
+
+export const DISH_CARD_MAP = {
+  qingzheng: 'dish_card_steamed_fish_slimshi.jpg',
+  yutang: 'dish_card_milky_soup_slimshi.jpg',
+  hongshao: 'dish_card_braised_fish_slimshi.jpg',
+  cishen: 'dish_card_sashimi_boat_slimshi.jpg',
+  shanbei: 'dish_card_garlic_scallops_slimshi.jpg',
+  suancai: 'dish_card_spicy_boiled_fish_slimshi.jpg',
+  kaoyu: 'dish_card_kaoyu_slimshi.jpg',
+  grilled: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
+  youmen: 'dish_card_braised_prawns_slimshi.jpg',
+  songshu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
+  tieban: 'dish_card_takoyaki_squid_slimshi.jpg',
+  duojiao: 'dish_card_duojiao_slimshi.jpg',
+  zha: 'dish_card_zha_slimshi.jpg',
+  xiangjian: 'dish_card_xiangjian_slimshi.jpg',
+  baizhuo: 'dish_card_baizhuo_slimshi.jpg',
+  jiaoyanxia: 'dish_card_jiaoyanxia_slimshi.jpg',
+  xiangjianxia: 'dish_card_xiangjianxia_slimshi.jpg',
+  qingzhengxie: 'dish_card_qingzhengxie_slimshi.jpg',
+  baochao: 'dish_card_baochao_slimshi.jpg',
+  xiangjiandaizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
+};
+export function dishCardUrl(dishId) {
+  const f = DISH_CARD_MAP[dishId] || `dish_card_${dishId}_slimshi.jpg`;
+  return `${DIR}${f}`;
+}
+export function dexCardUrl(speciesId) {
+  return `${DIR}dex_${speciesId}_slimshi.jpg`;
 }
 
 export const FISH_SKIN_MAP = {
