@@ -59,6 +59,93 @@ const ERR_ZH = {
 const errText = (r) => (zh() && ERR_ZH[r.code] ? ERR_ZH[r.code] : (r.msg || tr('出错了', 'Something went wrong')));
 
 const USER_CACHE_KEY = 'fida_account_user_slimshi';
+const NPC_STATE_KEY = 'fida_npc_neighbors_slimshi_v1';
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function readNpcState() {
+  try {
+    const raw = localStorage.getItem(NPC_STATE_KEY);
+    const obj = raw && JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch (_) { return {}; }
+}
+function writeNpcState(st) {
+  try { localStorage.setItem(NPC_STATE_KEY, JSON.stringify(st)); } catch (_) { /* ignore */ }
+}
+function npcWeightKg(species, cm) {
+  const sp = SPECIES[species];
+  if (!sp) return 1.0;
+  return Math.round((sp.a * Math.pow(cm, sp.b)) / 1000 * 100) / 100;
+}
+
+const NPC_NEIGHBORS = [
+  {
+    id: -101,
+    zh: '老张的江南锦鲤院',
+    en: "Old Zhang's Jiangnan Koi Courtyard",
+    bioZh: '青石曲水养着大锦鲤、团头鲂与黄金鲫，岸边木桌刚出锅【清蒸鲈鱼】与【奶白鱼汤】可供品尝！',
+    bioEn: 'Courtyard pond with grand koi, Wuchang bream & golden crucian; steaming Sea Perch & Milky Fish Soup on the table!',
+    stats: { landed: 428, species: 24 },
+    baseKin: 12,
+    fish: [
+      { id: -10101, species: 'koi', cm: 72, q: 91, guarded: true },
+      { id: -10102, species: 'goldenkoi', cm: 76, q: 93, guarded: true },
+      { id: -10103, species: 'koi', cm: 56, q: 76, guarded: false },
+      { id: -10104, species: 'bream', cm: 43, q: 86, guarded: false },
+      { id: -10105, species: 'bream', cm: 37, q: 74, guarded: false },
+      { id: -10106, species: 'crucian', cm: 34, q: 92, guarded: false },
+      { id: -10107, species: 'crucian', cm: 30, q: 82, guarded: false }
+    ],
+    dishes: [
+      { id: -1011, dishId: 'qingzheng', kitchen: 'siji', species: 'bass', titleZh: '清蒸鲈鱼', titleEn: 'Steamed Sea Perch', kg: 1.52, q: 85, stars: 4, ageSec: 720 },
+      { id: -1012, dishId: 'yutang', kitchen: 'niuti', species: 'crucian', titleZh: '奶白鱼汤', titleEn: 'Milky Fish Soup', kg: 0.72, q: 88, stars: 4, ageSec: 480 }
+    ]
+  },
+  {
+    id: -102,
+    zh: '富姐的深水巨物苑',
+    en: "Lady Fu's Deep-Water Trophy Estate",
+    bioZh: '大青鱼、桃花鳜、翘嘴巡游深池，镇苑巨物挂着护鱼金罩，可挑战顺手牵羊与塘主警戒！',
+    bioEn: 'Giant black carp, mandarin fish & culter—some under golden shields, ready for daring pond raids!',
+    stats: { landed: 615, species: 29 },
+    baseKin: 8,
+    fish: [
+      { id: -10201, species: 'blackcarp', cm: 142, q: 94, guarded: true },
+      { id: -10202, species: 'mandarin', cm: 52, q: 91, guarded: true },
+      { id: -10203, species: 'blackcarp', cm: 108, q: 80, guarded: false },
+      { id: -10204, species: 'mandarin', cm: 44, q: 79, guarded: false },
+      { id: -10205, species: 'culter', cm: 86, q: 88, guarded: false },
+      { id: -10206, species: 'culter', cm: 71, q: 75, guarded: false },
+      { id: -10207, species: 'culter', cm: 62, q: 70, guarded: true }
+    ],
+    dishes: [
+      { id: -1021, dishId: 'hongshao', kitchen: 'niuti', species: 'mandarin', titleZh: '徽州臭鳜鱼', titleEn: 'Braised Mandarin Fish', kg: 1.68, q: 87, stars: 4, ageSec: 1100 }
+    ]
+  },
+  {
+    id: -103,
+    zh: '阿杰的海鲜私房塘',
+    en: "Ah Jie's Private Seafood Pond",
+    bioZh: '引海水入庭院，混养深海真鲷、黄条鰤与肥美梭子蟹，桌上热腾腾摆着【蒜蓉蒸扇贝】！',
+    bioEn: 'Seawater courtyard pond with red sea bream, yellowtail & swimming crabs; Garlic Steamed Scallops on the table!',
+    stats: { landed: 512, species: 27 },
+    baseKin: 10,
+    fish: [
+      { id: -10301, species: 'yellowtail', cm: 112, q: 90, guarded: true },
+      { id: -10302, species: 'seabream', cm: 66, q: 89, guarded: true },
+      { id: -10303, species: 'seabream', cm: 52, q: 78, guarded: false },
+      { id: -10304, species: 'yellowtail', cm: 88, q: 77, guarded: false },
+      { id: -10305, species: 'crab', cm: 19, q: 86, guarded: false },
+      { id: -10306, species: 'crab', cm: 17, q: 79, guarded: false }
+    ],
+    dishes: [
+      { id: -1031, dishId: 'shanbei', kitchen: 'siji', species: 'scallop', titleZh: '蒜蓉蒸扇贝', titleEn: 'Garlic Steamed Scallops', kg: 0.86, q: 88, stars: 4, ageSec: 540 }
+    ]
+  }
+];
 function readCachedUser() {
   try {
     const raw = localStorage.getItem(USER_CACHE_KEY);
@@ -275,8 +362,110 @@ export function createSocial(game, ui, engine) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') beaconSaveOnExit(); });
 
   /* kinship's bonus goes where the bite roll reads it (profile.luck, when that exists) */
+  function bestNpcLuck() {
+    const all = readNpcState();
+    let bestKin = 0, bestDef = null;
+    for (const npc of NPC_NEIGHBORS) {
+      const rec = all[String(npc.id)];
+      if (rec && rec.kinship > bestKin) {
+        bestKin = rec.kinship;
+        bestDef = npc;
+      }
+    }
+    if (!bestDef || bestKin <= 0) return null;
+    return {
+      kinship: bestKin,
+      bonus: Math.min(0.06, +(bestKin * 0.0006).toFixed(4)),
+      friend: zh() ? bestDef.zh : bestDef.en
+    };
+  }
   function setLuck(l) {
-    if (P.luck) { P.luck.bonus = l ? l.bonus : 0; P.luck.friend = l ? l.friend : null; }
+    const eff = (l && l.bonus > 0) ? l : bestNpcLuck();
+    if (P.luck) { P.luck.bonus = eff ? eff.bonus : 0; P.luck.friend = eff ? eff.friend : null; }
+  }
+  setLuck(null);
+
+  function buildNpcPondData(npcId) {
+    const def = NPC_NEIGHBORS.find((n) => n.id === Number(npcId));
+    if (!def) return null;
+    const day = todayKey();
+    const all = readNpcState();
+    const rec = all[String(def.id)] || {};
+    const stolenSet = new Set(rec.stolenDay === day && Array.isArray(rec.stolenIds) ? rec.stolenIds : []);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fish = def.fish
+      .filter((f) => SPECIES[f.species] && !stolenSet.has(f.id))
+      .map((f) => ({
+        id: f.id,
+        species: f.species,
+        cm: f.cm,
+        kg: npcWeightKg(f.species, f.cm),
+        q: f.q,
+        guarded: !!f.guarded
+      }));
+    const guardedCount = fish.filter((f) => f.guarded).length;
+    const kinship = rec.kinship != null ? rec.kinship : def.baseKin;
+    const bonus = Math.min(0.06, +(kinship * 0.0006).toFixed(4));
+    const tastedToday = rec.tastedDay === day;
+    const stealsToday = stolenSet.size;
+    return {
+      mine: false,
+      npc: true,
+      owner: { id: def.id, name: zh() ? def.zh : def.en },
+      bio: zh() ? def.bioZh : def.bioEn,
+      fish,
+      guarded: guardedCount,
+      slots: Math.max(2, guardedCount),
+      stats: def.stats,
+      kinship,
+      bonus,
+      tastedToday,
+      mealsHere: tastedToday ? 1 : 0,
+      dishes: def.dishes.map((x) => ({
+        id: x.id,
+        dishId: x.dishId,
+        kitchen: x.kitchen,
+        species: x.species,
+        titleZh: x.titleZh,
+        titleEn: x.titleEn,
+        kg: x.kg,
+        q: x.q,
+        stars: x.stars,
+        at: nowSec - (x.ageSec || 600)
+      })),
+      raid: {
+        needCatches: 0,
+        ownerLossesLeft: Math.max(0, 3 - stealsToday),
+        stealsLeft: Math.max(0, 2 - stealsToday),
+        stealWait: 0,
+        blastWait: 0
+      }
+    };
+  }
+
+  function markNpcStolen(npcId, fishId) {
+    const day = todayKey();
+    const all = readNpcState();
+    const key = String(npcId);
+    const rec = all[key] || {};
+    const ids = rec.stolenDay === day && Array.isArray(rec.stolenIds) ? [...rec.stolenIds] : [];
+    if (!ids.includes(fishId)) ids.push(fishId);
+    all[key] = { ...rec, stolenDay: day, stolenIds: ids };
+    writeNpcState(all);
+  }
+
+  function recordNpcTasting(npcId) {
+    const def = NPC_NEIGHBORS.find((n) => n.id === Number(npcId));
+    const day = todayKey();
+    const all = readNpcState();
+    const key = String(npcId);
+    const rec = all[key] || {};
+    const prevKin = rec.kinship != null ? rec.kinship : (def ? def.baseKin : 8);
+    const kinship = Math.min(100, prevKin + 6);
+    all[key] = { ...rec, kinship, tastedDay: day };
+    writeNpcState(all);
+    setLuck(S.me && S.me.luck);
+    return { hearts: 6, kinship, bonus: Math.min(0.06, +(kinship * 0.0006).toFixed(4)) };
   }
 
   const EYE_OPEN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -336,7 +525,10 @@ export function createSocial(game, ui, engine) {
           h('span', {}, tr('离线单机模式 · 进度自动保存在本机浏览器', 'Offline mode · Progress saved locally')),
           h('button', { class: 'so-link', onclick: async () => { S.online = null; renderTitleAuth(); await ping(); if (S.online && S.user) await refreshMe(); renderTitleAuth(); } }, tr('重试联网', 'Reconnect'))),
         h('button', { class: 'btn seal tp-cta', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
-          profile.identity ? tr(`继续垂钓 · ${lastSpotLabel}`, `Continue · ${lastSpotLabel}`) : tr('开始单机垂钓', 'Start Fishing'))));
+          profile.identity ? tr(`继续垂钓 · ${lastSpotLabel}`, `Continue · ${lastSpotLabel}`) : tr('开始单机垂钓', 'Start Fishing')),
+        h('div', { class: 'tp-guest-row' },
+          h('button', { class: 'btn tp-guest-btn', onclick: () => { sfx.click(); S.openTank(null); } }, tr('我的庭院鱼塘', 'My Courtyard Pond')),
+          h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('邻家鱼塘串门', 'Visit Neighbors')))));
       return;
     }
 
@@ -444,7 +636,8 @@ export function createSocial(game, ui, engine) {
       h('div', { class: 'tp-guest-row' },
         h('button', { class: 'btn tp-guest-btn', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
           profile.identity ? tr(`免登录继续本机存档（${lastSpotLabel}）`, `Continue local guest save (${lastSpotLabel})`) : tr('先免登录游客试玩', 'Quick Play as Guest')),
-        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('查看鱼王榜', 'Boards')))));
+        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('邻家串门', 'Visit')),
+        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('鱼王榜', 'Boards')))));
   }
   S.renderTitleAuth = renderTitleAuth;
 
@@ -572,13 +765,32 @@ export function createSocial(game, ui, engine) {
   const goneOnServer = new Set();      // taken or blasted by someone else: nothing to release
   setInterval(syncKept, 2500);
 
-  bus.on('cook-done', async (k, c) => {
+  const localTableDishes = [];
+  S.myDishes = () => ((S.pond && S.pond.dishes && S.pond.dishes.length) ? S.pond.dishes : localTableDishes);
+
+  bus.on('cook-done', async (k, c, dishId) => {
+    if (c && c.kind === 'fish') {
+      localTableDishes.unshift({
+        id: Date.now(),
+        dishId: dishId || null,
+        kitchen: k,
+        species: c.id,
+        kg: c.weightKg || 1.0,
+        q: c.q || 75,
+        stars: k === 'taomilao' ? 5 : 4,
+        at: Math.floor(Date.now() / 1000)
+      });
+      if (localTableDishes.length > 4) localTableDishes.length = 4;
+    }
     if (!reporting() || !c || c.kind !== 'fish' || c.stolen) return;
     const lc = S.lastCatch;
     const id = c.serverCatch || (lc && lc.c === c && lc.p.land && await lc.p.land);
     if (!id) return;
     const r = await api('cook', { catch: id, kitchen: k });
-    if (r.ok) ui.toast(tr('这道菜摆上了你家的饭桌：朋友来吃，亲密度会涨', 'On your table at home: friends who eat it grow closer'));
+    if (r.ok) {
+      ui.toast(tr('这道菜摆上了你家的饭桌：朋友来吃，亲密度会涨', 'On your table at home: friends who eat it grow closer'));
+      syncPond();
+    }
   });
 
   /* my fish that were stolen or blasted leave my local tank too */
@@ -642,7 +854,8 @@ export function createSocial(game, ui, engine) {
       paper.append(h('h2', {}, tr('钓友', 'Anglers')), tabs, body);
       const paint = () => {
         body.innerHTML = '';
-        if (!S.online) return body.append(offlineNote());
+        if (tab === 'ponds') { paintPonds(body, close); return; }
+        if (!S.online) return body.append(offlineNote(() => { tab = 'ponds'; paintTabs(); paint(); }));
         if (!S.user && tab !== 'boards') return body.append(loginForm(() => { paintTabs(); paint(); }));
         ({ me: paintMe, boards: paintBoards, ponds: paintPonds, news: paintNews })[tab](body, close);
       };
@@ -650,13 +863,15 @@ export function createSocial(game, ui, engine) {
     }, { wide: true, onClose: () => { panelClose = null; } });
   };
 
-  function offlineNote() {
+  function offlineNote(goPonds) {
     return h('div', { class: 'so-offline' },
-      h('p', {}, tr('账号、榜单、串门和吃饭需要联网的服务器。现在这份游戏是从静态文件打开的，单机照常玩，进度存在这台电脑的浏览器里。',
-        'Accounts, boards, visits and meals need the online server. This copy of the game is running from static files: single-player works as usual and progress stays in this browser.')),
+      h('p', {}, tr('云账号与全服鱼王榜需要联网服务器；单机模式下照常垂钓存档，也可随时去常驻邻家钓友的江南庭院串门、品菜与偷鱼！',
+        'Cloud accounts and global leaderboards need the online server; in single-player mode you can still visit resident neighbor ponds, taste banquet dishes, and raid fish!')),
       h('p', { class: 'note' }, tr('开服务器的人用这一行启动：', 'To host it with accounts, start the server with:')),
       h('code', { class: 'so-cmd' }, 'python3 tools_slimshi/serve_slimshi.py 8812 0.0.0.0 --social'),
-      h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again')));
+      h('div', { class: 'so-acts' },
+        goPonds && h('button', { class: 'btn jade', onclick: () => { sfx.click(); goPonds(); } }, tr('去邻家鱼塘串门', 'Visit Neighbor Ponds')),
+        h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again'))));
   }
 
   /* sign in or make an account: standard username + password with show/hide eye */
@@ -792,21 +1007,82 @@ export function createSocial(game, ui, engine) {
     if (B.scope === 'week') list.append(h('p', { class: 'note' }, tr('本周从周一 00:00（北京时间）算起。', 'The week starts Monday 00:00 (Beijing time).')));
   }
 
-  /* ---------- other people's ponds ---------- */
+  /* ---------- other people's ponds & curated NPC neighbors ---------- */
+
+  function npcPondSummaries() {
+    return NPC_NEIGHBORS.map((npc) => {
+      const d = buildNpcPondData(npc.id);
+      return {
+        id: npc.id,
+        npc: true,
+        name: d.owner.name,
+        bio: d.bio,
+        alive: d.fish.length,
+        guarded: d.guarded,
+        dishes: d.dishes.length,
+        kin: d.kinship,
+        bonus: d.bonus,
+        tastedToday: d.tastedToday
+      };
+    });
+  }
+
+  function buildLocalMyPond() {
+    const fish = (profile.aquarium || [])
+      .filter((c) => c && c.kind === 'fish' && SPECIES[c.id])
+      .map((c, idx) => ({
+        id: c.pondId || (idx + 1),
+        species: c.id,
+        cm: c.lengthCm,
+        kg: c.weightKg,
+        q: c.q,
+        guarded: !!c.guarded,
+        stolenFrom: c.from || null
+      }));
+    const dexCount = Object.keys(profile.dex || {}).length;
+    const slots = Math.max(1, 1 + Math.floor(dexCount / 6));
+    const guarded = fish.filter((f) => f.guarded).length;
+    return {
+      mine: true,
+      localOnly: true,
+      owner: { id: 0, name: (S.user && S.user.name) || tr('我', 'Me') },
+      fish,
+      guarded,
+      slots,
+      stats: { landed: (profile.stats && profile.stats.catches) || 0, species: dexCount },
+      dishes: S.myDishes()
+    };
+  }
 
   async function paintPonds(body, close) {
-    const r = await api('ponds');
-    if (!r.ok) { body.append(h('p', { class: 'note' }, errText(r))); return; }
-    body.append(h('p', { class: 'note' }, tr('每个人钓上来放进水族馆的鱼，就住在他家的鱼塘里。去看看，去吃饭，或者趁塘主不在顺一条。',
-      "The fish each angler keeps live in their pond. Go and look, eat at their table, or take one while they're not watching.")));
-    if (!r.data.ponds.length) body.append(h('p', { class: 'note' }, tr('还没有别人。', 'Nobody else yet.')));
+    let realPonds = [];
+    if (S.online) {
+      const r = await api('ponds');
+      if (r.ok && Array.isArray(r.data.ponds)) realPonds = r.data.ponds;
+    }
+    body.append(h('p', { class: 'note' }, tr('每个人钓上来放进水族馆的鱼，就住在他家的露天庭院鱼塘里。去看看真鱼、撒把食，尝一口岸边刚出锅的热菜，或者趁塘主不备顺手牵羊！',
+      "Each angler's kept fish swim in their courtyard pond. Stroll in, scatter feed, taste hot dishes on the waterside table, or sneak a catch while the owner isn't looking!")));
+    if (!S.online) {
+      body.append(h('p', { class: 'note so-npc-banner' }, tr('当前为单机模式：三位常驻邻家钓友的小院随时敞开迎客！', 'Offline mode: three resident neighbor courtyards are always open for visits, banquets, and raids!')));
+    } else if (!S.user && !realPonds.length) {
+      body.append(h('p', { class: 'note so-npc-banner' }, tr('已为你敞开三位常驻邻家小院；登录账号后还能串门全服真实玩家的鱼塘。', 'Resident neighbor courtyards are open; sign in to also visit real players across the server.')));
+    }
+    const list = [...realPonds];
+    if (!S.online || realPonds.length < 3) {
+      list.push(...npcPondSummaries());
+    }
     const grid = h('div', { class: 'so-ponds' });
-    for (const p of r.data.ponds) {
-      grid.append(h('div', { class: 'cell so-pond' },
-        h('div', { class: 't' }, p.name),
-        h('div', { class: 's' }, tr(`${p.alive} 条鱼 · ${p.guarded} 条有保护`, `${p.alive} fish · ${p.guarded} protected`), p.dishes ? h('span', { class: 'so-dish-tag' }, tr(`桌上 ${p.dishes} 道菜`, `${p.dishes} on the table`)) : null),
-        h('div', { class: 's' }, p.kin > 0 ? tr(`亲密度 ${p.kin} · 加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`) : tr('还不熟', 'Strangers')),
-        h('div', { class: 'row' }, h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, tr('去他家', 'Visit')))));
+    for (const p of list) {
+      grid.append(h('div', { class: `cell so-pond ${p.npc ? 'npc' : ''}` },
+        h('div', { class: 't so-pond-head' },
+          h('span', {}, p.name),
+          p.npc ? h('span', { class: 'so-npc-tag' }, tr('邻家常驻', 'Neighbor')) : null),
+        p.bio ? h('div', { class: 's so-pond-bio' }, p.bio) : null,
+        h('div', { class: 's' },
+          tr(`${p.alive} 条鱼 · ${p.guarded} 条有保护`, `${p.alive} fish · ${p.guarded} protected`),
+          p.dishes ? h('span', { class: 'so-dish-tag' }, tr(`桌上 ${p.dishes} 道热菜`, `${p.dishes} hot ${p.dishes > 1 ? 'dishes' : 'dish'}`)) : null),
+        h('div', { class: 's' }, p.kin > 0 ? tr(`友好度 ${p.kin} · 加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`) : tr('还不熟', 'Strangers')),
+        h('div', { class: 'row' }, h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, p.npc ? tr('进院串门', 'Visit Yard') : tr('去他家', 'Visit')))));
     }
     body.append(grid);
   }
@@ -825,24 +1101,53 @@ export function createSocial(game, ui, engine) {
     if (!tankEl) return;
     tankEl.remove(); tankEl = null;
     if (ui.screen && ui.screen.id === 'so-tank') ui.screen = null;
-    if (game.aq) game.aq.setOwner && game.aq.setOwner(null);
+    if (game.aq) {
+      game.aq.focusFish && game.aq.focusFish(null);
+      game.aq.setOwner && game.aq.setOwner(null);
+    }
     game.closeAquarium(); game.paused = false; game.uiBlock = false;
     const hud = document.getElementById('hud'); if (hud) hud.classList.remove('dim');
   };
+
+  function syncAquariumWithData(d) {
+    const items = (d.fish || []).map((f) => ({
+      kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id
+    }));
+    d._aqItems = items;
+    if (game.aq) {
+      game.aq.fill(items);
+      if (game.aq.setDishes) game.aq.setDishes(d.dishes || []);
+      if (game.aq.setOwner) game.aq.setOwner(d.mine ? null : tr(`${d.owner.name}`, `${d.owner.name}`));
+    }
+    return items;
+  }
+
   S.openTank = async (ownerId) => {
-    if (!S.user) return S.open('me');
-    const r = ownerId ? await api('pond', { user: ownerId }) : await syncPond().then((d) => (d ? { ok: true, data: d } : { ok: false, code: 'net' }));
-    if (!r.ok) { ui.toast(errText(r)); return; }
-    const d = r.data;
+    let d = null;
+    if (ownerId && Number(ownerId) < 0) {
+      d = buildNpcPondData(Number(ownerId));
+      if (!d) return;
+    } else if (!ownerId) {
+      if (S.online && S.user) {
+        const synced = await syncPond();
+        if (synced) d = synced;
+      }
+      if (!d) d = buildLocalMyPond();
+    } else {
+      if (!S.online) return S.open('ponds');
+      if (!S.user) return S.open('me');
+      const r = await api('pond', { user: ownerId });
+      if (!r.ok) { ui.toast(errText(r)); return; }
+      d = r.data;
+    }
     S.tank = d;
     if (panelClose) panelClose();          // the panel goes; the tank takes the screen
     S.closeTank();
     if (ui.screen) { ui.screen.remove(); ui.screen = null; }
-    game.openAquarium();
+    game.openAquarium('pond');
+    if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode('pond');
     game.paused = true;
-    const items = d.fish.map((f) => ({ kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id }));
-    game.aq.fill(items);
-    if (game.aq.setOwner) game.aq.setOwner(d.mine ? null : tr(`${d.owner.name} 的鱼塘`, `${d.owner.name}'s pond`));
+    syncAquariumWithData(d);
     const panel = h('div', { class: 'paper so-tankp' });
     tankEl = h('div', { class: 'screen so-tank', id: 'so-tank' }, panel);
     ui.screen = tankEl;
@@ -858,11 +1163,54 @@ export function createSocial(game, ui, engine) {
   function paintTank(panel, d) {
     panel.innerHTML = '';
     const mine = d.mine;
-    const reload = async () => { const r = mine ? await syncPond() : (await api('pond', { user: d.owner.id })).data; if (r) { game.aq.fill(r.fish.map((f) => ({ kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id }))); paintTank(panel, r); } };
+    const reload = async () => {
+      let next = null;
+      if (d.npc) next = buildNpcPondData(d.owner.id);
+      else if (mine) next = (S.online && S.user) ? (await syncPond()) || buildLocalMyPond() : buildLocalMyPond();
+      else {
+        const res = await api('pond', { user: d.owner.id });
+        next = res.ok ? res.data : null;
+      }
+      if (next) {
+        S.tank = next;
+        syncAquariumWithData(next);
+        paintTank(panel, next);
+      }
+    };
+
+    const curMode = (game.aq && game.aq.getSceneMode) ? game.aq.getSceneMode() : 'pond';
+    const isPond = curMode === 'pond';
+    const sceneBtn = h('button', {
+      class: 'btn so-scene-btn',
+      title: tr('在江南露天庭院鱼塘与室内造景巨缸之间切换', 'Switch between Outdoor Courtyard Pond and Indoor Gallery Tank'),
+      onclick: () => {
+        sfx.click();
+        const nextMode = isPond ? 'tank' : 'pond';
+        if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode(nextMode);
+        if (mine && profile.settings) { profile.settings.aqMode = nextMode; save(); }
+        paintTank(panel, d);
+      }
+    },
+      h('span', {}, tr('露天鱼塘 ↔ 室内巨缸', 'Courtyard Pond ↔ Tank')),
+      h('small', { class: 'so-mode-pill' }, isPond ? tr('当前：庭院', 'Now: Pond') : tr('当前：巨缸', 'Now: Tank')));
+
+    const feedBtn = h('button', {
+      class: 'btn jade so-feed-btn',
+      onclick: () => {
+        if (game.aq && game.aq.feed) {
+          const n = game.aq.feed();
+          if (n > 0 && sfx.plop) sfx.plop(0.26);
+        }
+      }
+    }, tr('🌾 撒食逗鱼', '🌾 Feed Fish'));
+
     put(panel,
       h('button', { class: 'x so-x', 'aria-label': 'close', onclick: () => { sfx.click(); S.closeTank(); } }, '×'),
-      h('h2', {}, mine ? tr('我的鱼塘', 'My pond') : tr(`${d.owner.name} 家`, `${d.owner.name}'s`)),
-      h('p', { class: 'note' }, tr(`${d.fish.length} 条鱼 · 总共钓过 ${d.stats.landed} 尾 · 图鉴 ${d.stats.species} 种`, `${d.fish.length} fish · ${d.stats.landed} landed · ${d.stats.species} species logged`)));
+      h('h2', {}, mine ? tr('我的鱼塘', 'My pond') : (d.npc ? d.owner.name : tr(`${d.owner.name} 家`, `${d.owner.name}'s`))),
+      d.bio ? h('p', { class: 'note so-tank-bio' }, d.bio) : null,
+      h('p', { class: 'note' }, tr(`${d.fish.length} 条鱼 · 总共钓过 ${d.stats.landed} 尾 · 图鉴 ${d.stats.species} 种`, `${d.fish.length} fish · ${d.stats.landed} landed · ${d.stats.species} species logged`)),
+      h('div', { class: 'so-tank-tools' }, sceneBtn, feedBtn));
+
     if (mine) {
       panel.append(h('div', { class: 'so-slots' },
         h('span', {}, tr('保护', 'Protection')),
@@ -871,64 +1219,134 @@ export function createSocial(game, ui, engine) {
     } else {
       const k = d.kinship || 0;
       panel.append(h('div', { class: 'so-kin' },
-        h('span', {}, tr('亲密度', 'Kinship')), h('b', { class: 'num' }, k),
+        h('span', {}, d.npc ? tr('邻里友好度', 'Kinship') : tr('亲密度', 'Kinship')), h('b', { class: 'num' }, k),
         h('div', { class: 'so-meter' }, h('i', { style: { width: `${Math.min(100, k)}%` } })),
         h('small', {}, tr(`钓大鱼和稀有鱼 +${pct(d.bonus || 0)}`, `big and rare fish +${pct(d.bonus || 0)}`))));
     }
-    // the fish
-    panel.append(h('div', { class: 'sec' }, tr('塘里的鱼', 'In the pond')));
+
+    // the fish (click any row to zoom camera onto that swimming fish!)
+    const aqItems = d._aqItems || [];
+    panel.append(h('div', { class: 'sec so-sec-row' },
+      h('span', {}, tr('塘里的鱼', 'In the pond')),
+      d.fish.length ? h('small', { class: 'so-focus-hint' }, tr('点鱼拉近细看', 'Click fish to zoom')) : null));
     if (!d.fish.length) panel.append(h('p', { class: 'note' }, mine ? tr('还没有鱼。钓到好鱼时点“放进水族馆”，它就住进这里。', 'No fish yet. Choose "Keep in aquarium" after a catch and it lives here.') : tr('塘里空空的。', 'The pond is empty.')));
-    panel.append(h('div', { class: 'so-fish' }, d.fish.map((f) => h('div', { class: `so-f ${f.guarded ? 'guarded' : ''}` },
-      thumb(f.species),
-      h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(f.species), f.guarded ? h('span', { class: 'so-shield', title: tr('有保护', 'Protected') }, tr('保护中', 'Protected')) : null),
-        h('div', { class: 's num' }, `${fmtKg(f.kg)} kg · ${f.cm} cm · Fida ${f.q}`,
-          f.stolenFrom ? h('span', { class: 'so-from' }, tr(` · 从 ${f.stolenFrom} 家来的`, ` · from ${f.stolenFrom}'s`)) : null)),
-      mine && h('div', { class: 'so-fa' },
-        h('button', { class: `btn ${f.guarded ? '' : 'jade'}`, onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          const r = await api('guard', { fish: f.id, on: !f.guarded });
-          if (!r.ok) { ui.toast(errText(r)); e.currentTarget && (e.currentTarget.disabled = false); return; }
-          sfx.click(); ui.toast(r.data.guarded ? tr('保护上了', 'Protected') : tr('取消保护：十分钟内不能再保护这条', 'Protection off: it cannot be protected again for ten minutes'));
-          reload();
-        } }, f.guarded ? tr('取消保护', 'Unprotect') : tr('保护', 'Protect')))))));
-    if (mine) paintMyHome(panel, reload);
+    panel.append(h('div', { class: 'so-fish' }, d.fish.map((f, idx) => {
+      const itemRef = aqItems[idx] || null;
+      const isFocused = !!(game.aq && game.aq.focused && itemRef && game.aq.focused.c === itemRef);
+      return h('div', {
+        class: `so-f ${f.guarded ? 'guarded' : ''} ${isFocused ? 'focused' : ''}`.trim(),
+        title: tr('点击拉近细看这条鱼（再点恢复全景）', 'Click to zoom in on this fish (click again to reset)'),
+        onclick: (e) => {
+          if (e.target && e.target.closest && e.target.closest('button')) return;
+          if (!game.aq || !game.aq.focusFish || !itemRef) return;
+          sfx.click && sfx.click();
+          const same = !!(game.aq.focused && game.aq.focused.c === itemRef);
+          const hit = game.aq.focusFish(same ? null : itemRef);
+          panel.querySelectorAll('.so-fish > .so-f').forEach((el, k) => el.classList.toggle('focused', !!hit && k === idx));
+        }
+      },
+        thumb(f.species),
+        h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(f.species), f.guarded ? h('span', { class: 'so-shield', title: tr('有保护', 'Protected') }, tr('保护中', 'Protected')) : null),
+          h('div', { class: 's num' }, `${fmtKg(f.kg)} kg · ${f.cm} cm · Fida ${f.q}`,
+            f.stolenFrom ? h('span', { class: 'so-from' }, tr(` · 从 ${f.stolenFrom} 家来的`, ` · from ${f.stolenFrom}'s`)) : null)),
+        mine && !d.localOnly && h('div', { class: 'so-fa' },
+          h('button', { class: `btn ${f.guarded ? '' : 'jade'}`, onclick: async (e) => {
+            e.stopPropagation();
+            e.currentTarget.disabled = true;
+            const r = await api('guard', { fish: f.id, on: !f.guarded });
+            if (!r.ok) { ui.toast(errText(r)); e.currentTarget && (e.currentTarget.disabled = false); return; }
+            sfx.click(); ui.toast(r.data.guarded ? tr('保护上了', 'Protected') : tr('取消保护：十分钟内不能再保护这条', 'Protection off: it cannot be protected again for ten minutes'));
+            reload();
+          } }, f.guarded ? tr('取消保护', 'Unprotect') : tr('保护', 'Protect'))));
+    })));
+    if (mine) paintMyHome(panel, d, reload);
     else paintVisit(panel, d, reload);
   }
 
-  async function paintMyHome(panel, reload) {
-    const [dead, pond] = await Promise.all([api('carcasses'), Promise.resolve(S.pond)]);
-    if (pond && pond.dishes && pond.dishes.length) {
+  async function paintMyHome(panel, d, reload) {
+    const dead = (S.online && S.user) ? await api('carcasses') : { ok: false };
+    const dishes = (d && d.dishes && d.dishes.length) ? d.dishes : S.myDishes();
+    if (dishes && dishes.length) {
       panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')),
-        h('div', { class: 'so-dishes' }, pond.dishes.map((x) => dishCard(x, null))),
-        h('p', { class: 'note' }, tr('朋友来吃会涨亲密度。菜放三天就坏了。', 'Friends who eat here grow closer. Dishes go off after three days.')));
+        h('div', { class: 'so-dishes' }, dishes.map((x) => dishCard(x, null))),
+        h('p', { class: 'note' }, tr('朋友来串门看到岸边木桌上的热菜，品尝后会涨亲密度。菜放三天就凉透撤下了。', 'Visiting friends see these dishes on your waterside table and grow closer when they eat.')));
     } else {
-      panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')), h('p', { class: 'note' }, tr('桌上空着。把钓到的鱼“做成菜”，就会摆在这里等朋友来吃。', 'The table is empty. Cook a catch and it waits here for friends.')));
+      panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')), h('p', { class: 'note' }, tr('桌上空着。把钓到的鱼“做成菜”，就会摆在庭院木桌上招待朋友。', 'The table is empty. Cook a catch and it waits on your courtyard table for friends.')));
     }
     if (dead.ok && dead.data.carcasses.length) {
       const row = (c) => h('div', { class: 'so-f dead' }, thumb(c.species),
         h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(c.species)),
           h('div', { class: 's num' }, `${fmtKg(c.kg)} kg · ${tr('死鱼，只能卖', 'dead: sell only')}`)),
         h('div', { class: 'so-fa' }, h('button', { class: 'btn seal', onclick: async (e) => {
+          e.stopPropagation();
           e.currentTarget.disabled = true; await S.sellCarcass(c); reload();
         } }, `${tr('卖', 'Sell')} +${c.price}`)));
       panel.append(h('div', { class: 'sec' }, tr('炸到的鱼', 'Blasted fish')), h('div', { class: 'so-fish' }, dead.data.carcasses.map(row)));
     }
   }
 
-  function dishCard(x, onEat) {
+  function dishCard(x, onEat, opts = {}) {
     const k = kitchen(x.kitchen);
     const age = Date.now() / 1000 - x.at;
     const warm = age < 6 * 3600;
+    const customTitle = zh() ? x.titleZh : (x.titleEn || x.titleZh);
+    const kLabel = k ? (zh() ? k.zh : k.en) : x.kitchen;
     return h('div', { class: `so-dish ${warm ? 'warm' : ''}` },
       h('div', { class: 'so-plate' }, thumb(x.species), warm && h('span', { class: 'steam' }, h('i'), h('i'), h('i'))),
-      h('div', { class: 'so-fm' }, h('div', { class: 't' }, k ? (zh() ? k.zh : k.en) : x.kitchen, h('span', { class: 'st' }, '★'.repeat(x.stars))),
-        h('div', { class: 's' }, `${spName(x.species)} · ${fmtKg(x.kg)} kg · ${ago(x.at)}`)),
-      onEat && h('button', { class: 'btn seal', onclick: onEat }, tr('吃', 'Eat')));
+      h('div', { class: 'so-fm' },
+        h('div', { class: 't' }, customTitle || kLabel, h('span', { class: 'st' }, '★'.repeat(x.stars || 4))),
+        h('div', { class: 's' }, `${customTitle && kLabel ? kLabel + ' · ' : ''}${spName(x.species)} · ${fmtKg(x.kg)} kg · ${ago(x.at)}`)),
+      onEat && h('button', { class: 'btn seal', disabled: !!opts.disabled, onclick: onEat }, opts.label || tr('吃', 'Eat')));
   }
 
   function paintVisit(panel, d, reload) {
     const ra = d.raid;
-    // the table first: it is the friendly thing to do here
+    // NPC courtyard visit: daily complimentary tasting (8-min light meal buff via P.grantMealBuff) + live raid!
+    if (d.npc) {
+      panel.append(h('div', { class: 'sec' }, tr('待客饭桌', 'Courtyard Banquet Table')));
+      if (!d.dishes.length) {
+        panel.append(h('p', { class: 'note' }, tr('今天没做菜。', 'Nothing cooked today.')));
+      } else {
+        panel.append(
+          h('div', { class: 'so-dishes' }, d.dishes.map((x) => dishCard(x, (e) => {
+            if (d.tastedToday) return;
+            e.currentTarget.disabled = true;
+            const kinRes = recordNpcTasting(d.owner.id);
+            const sp = SPECIES[x.species];
+            const mealRes = P.grantMealBuff(
+              x.dishId || 'qingzheng',
+              { kind: 'fish', id: x.species, weightKg: x.kg, q: x.q || 85, rarity: (sp && sp.rarity) || 1 },
+              { durationMs: 8 * 60 * 1000, potency: 0.55, stars: x.stars || 4, kitchen: x.kitchen, grantRewards: false, xp: 8 }
+            );
+            sfx.coin && sfx.coin();
+            paintChip();
+            const dishLabel = zh() ? (x.titleZh || spName(x.species)) : (x.titleEn || spName(x.species));
+            const buffLabel = mealRes && mealRes.buff ? (zh() ? mealRes.buff.titleZh : mealRes.buff.titleEn) : '';
+            ui.toast(tr(
+              `尝了【${dishLabel}】！友好度 +${kinRes.hearts}（当前 ${kinRes.kinship}），获得 8 分钟「${buffLabel}」轻食补增益！`,
+              `Tasted ${dishLabel}! Kinship +${kinRes.hearts} (${kinRes.kinship}) & 8 min "${buffLabel}" light meal buff!`
+            ));
+            reload();
+          }, { disabled: d.tastedToday, label: d.tastedToday ? tr('今日已尝', 'Tasted') : tr('免费品尝', 'Taste') }))),
+          h('p', { class: 'note' }, d.tastedToday
+            ? tr('今天已经在这家尝过热菜啦（每家每天限尝 1 次），明天再来蹭饭吧！', 'Already tasted a dish here today (1 free tasting per neighbor per day)—come back tomorrow!')
+            : tr('邻家好客！点击品尝可涨友好度，并立即获得 8 分钟轻食补余香增益（每家每天限尝 1 次）。', 'Hospitality treat! Taste a dish for +6 kinship and an 8-minute light angling buff (once per home per day).'))
+        );
+      }
+      const noStealLeft = ra.stealsLeft <= 0;
+      panel.append(
+        h('div', { class: 'sec' }, tr('潜入塘边', 'At the Pond')),
+        h('p', { class: 'note' }, noStealLeft
+          ? tr('这家塘主今天已经被惊动盯紧了，明天再来下手吧（仍可下场参观）。', 'The owner is on high alert after earlier raids today—try again tomorrow!')
+          : tr(`池中养着 ${d.fish.length} 尾好鱼（${d.guarded} 尾挂着护鱼金罩不可偷炸，其余今天还能顺手牵羊 ${ra.stealsLeft} 尾，小心塘主警戒！）。`,
+            `${d.fish.length} fish in the pond (${d.guarded} under golden protection shields; up to ${ra.stealsLeft} steals left today—watch out for the owner!).`)),
+        h('div', { class: 'so-acts' },
+          h('button', { class: 'btn seal', onclick: () => { sfx.click(); S.visitPond(d); } }, tr('🎣 去偷鱼 · 潜入邻塘', '🎣 Raid Pond')))
+      );
+      return;
+    }
+
+    // Real online player's home
     panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')));
     if (!d.dishes.length) panel.append(h('p', { class: 'note' }, tr('今天没做菜。', 'Nothing cooked today.')));
     else panel.append(h('div', { class: 'so-dishes' }, d.dishes.map((x) => dishCard(x, async (e) => {
@@ -958,7 +1376,7 @@ export function createSocial(game, ui, engine) {
 
   S.visitPond = (d) => {
     S.closeTank();
-    S.raid = { owner: d.owner.id, name: d.owner.name, fish: d.fish, raid: d.raid };
+    S.raid = { owner: d.owner.id, npc: !!d.npc || d.owner.id < 0, name: d.owner.name, fish: d.fish, raid: d.raid };
     S.blast = null;
     ui.go('neighbor', 'raid');
   };
@@ -1013,16 +1431,26 @@ export function createSocial(game, ui, engine) {
         m.rotation.z += dt * 0.4;
       }
     };
-    // a charge here kills only what the server says it killed
+    // a charge here kills what the server says (or up to 3 unprotected fish in an NPC pond)
     sp.blastFish = () => {
       const out = [];
+      if (S.raid && (S.raid.npc || S.raid.owner < 0)) {
+        for (const s of sp.fishes) {
+          if (!s.alive || s.guarded) continue;
+          s.alive = false;
+          if (s.pondId) markNpcStolen(S.raid.owner, s.pondId);
+          out.push(s);
+          if (out.length >= 3) break;
+        }
+        return out;
+      }
       const res = S.blast && S.blast.result;
       if (res) for (const d of res.dead) { const s = sp.fishes.find((x) => x.pondId === d.fish && x.alive); if (s) { s.alive = false; out.push(s); } }
       setTimeout(() => tagFloaters(res ? res.dead : []), 0);
       return out;
     };
     if (S.raid.fish.length === 0) ui.toast(tr('塘里没有鱼。', 'There are no fish in this pond.'));
-    else ui.toast(tr(`${S.raid.name} 的鱼塘。带保护圈的偷不走也炸不死。`, `${S.raid.name}'s pond. Fish under a ring are protected.`));
+    else ui.toast(tr(`${S.raid.name}。带保护圈的偷不走也炸不死。`, `${S.raid.name}. Fish under a ring are protected.`));
   });
 
   // the floating dead fish carry their carcass id, so the slip can offer a sale
@@ -1038,6 +1466,34 @@ export function createSocial(game, ui, engine) {
   S.raidClick = (R, target) => {
     if (!S.raid || !target || !target.pondId) return false;
     if (target.guarded) { ui.toast(ERR_ZH.guarded && zh() ? ERR_ZH.guarded : 'That fish is protected.'); R.cool = 0.8; sfx.wrong && sfx.wrong(); return true; }
+    if (S.raid.npc || S.raid.owner < 0) {
+      const maxSteals = S.raid.raid && S.raid.raid.stealsLeft != null ? S.raid.raid.stealsLeft : 2;
+      if (R.steals >= Math.max(1, maxSteals) || maxSteals <= 0) {
+        bus.emit('toast', 'caught');
+        return true;
+      }
+      const pos = target.f.group.position.clone();
+      R.state = 'netting';
+      R.cool = 1.5;
+      const ok = Math.random() < 0.72;
+      if (!ok) target.dart = 1.5;
+      game.netScoop(pos, () => {
+        if (!ok) { bus.emit('toast', 'netMiss'); R.state = 'ready'; return; }
+        target.alive = false;
+        target.f.group.visible = false;
+        R.steals++;
+        markNpcStolen(S.raid.owner, target.pondId);
+        const orig = S.raid.fish.find((x) => x.id === target.pondId);
+        const sp = SPECIES[target.id];
+        const c = makeFish(target.id, sp, target.q);
+        if (orig) { c.lengthCm = orig.cm; c.weightKg = orig.kg; }
+        c.stolen = true;
+        c.from = S.raid.name;
+        R.state = 'reveal';
+        bus.emit('landed', c);
+      });
+      return true;
+    }
     const pos = target.f.group.position.clone();
     R.state = 'netting'; R.cool = 1.5;
     const verdict = api('steal', { owner: S.raid.owner, fish: target.pondId });
@@ -1060,6 +1516,7 @@ export function createSocial(game, ui, engine) {
   const throwStick = game.blast;
   game.blast = () => {
     if (S.raid && game.spot && game.spot.__socialOwner === S.raid.owner) {
+      if (S.raid.npc || S.raid.owner < 0) return throwStick();
       const ra = S.raid.raid || {};
       if (ra.blastWait > 0) { ui.toast(tr(`雷管要等 ${wait(ra.blastWait)}。`, `Dynamite in ${wait(ra.blastWait)}.`)); return false; }
       const ok = throwStick();
