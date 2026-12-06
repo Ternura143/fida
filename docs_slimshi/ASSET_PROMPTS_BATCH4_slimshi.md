@@ -90,4 +90,15 @@
 > `Square 1:1 edge-to-edge full-bleed flat top-down orthographic macro scan of traditional Chinese Song-dynasty Longquan celadon porcelain glaze: luminous translucent pale jade-green ceramic glaze with a delicate network of fine golden-grey ice-crackle crazing lines (Ge-ware style crackle), subtle pooling of deeper celadon green, soft uniform lighting, fills entire square frame with zero bowl rim shadow, zero border, zero vignette`
 
 ### 24. `cast_iron_wok_patina_slimshi.png`（`1:1` — 中式手工千锤锻打熟铁锅油润蓝黑锤目纹金属贴图）
-> `Square 1:1 edge-to-edge full-bleed flat orthographic macro material scan of a seasoned traditional Chinese hand-hammered carbon-steel wok surface (Zhangqiu iron wok patina): thousands of shallow overlapping circular artisan hammer dimples indark tempered blue-black and gunmetal steel with a warm seasoned cooking-oil sheen, uniform diffused studio lighting, continuous unbroken pattern to all four edges, zero handle, zero rim, zero border`
+> `Square 1:1 edge-to-edge full-bleed flat orthographic macro material scan of a seasoned traditional Chinese hand-hammered carbon-steel wok surface (Zhangqiu iron wok patina): thousands of shallow overlapping circular artisan hammer dimples in dark tempered blue-black and gunmetal steel with a warm seasoned cooking-oil sheen, uniform diffused studio lighting, continuous unbroken pattern to all four edges, zero handle, zero rim, zero border`
+
+---
+
+## 第五组：第一人称拟真手部皮肤与户外垂钓服袖口材质（2 张 `1:1` 方图，配合手部生物力学重构）
+
+### 25. `hand_skin_subsurface_slimshi.png`（`1:1` — 自然健康的户外微晒人手皮肤细纹微距贴图）
+> `Square 1:1 edge-to-edge full-bleed flat orthographic macro PBR skin albedo scan of healthy East Asian adult back-of-hand skin: warm natural light-tan complexion with ultra-fine triangular skin micro-relief lines (isotropic skin pores and subtle knuckle skin texture), soft subsurface warmth, uniform shadowless studio cross-polarized lighting, zero hair, zero veins, zero fingers outline, continuous seamless skin surface right to all four edges, zero border`
+
+### 26. `outdoor_sleeve_fabric_slimshi.png`（`1:1` — 户外冲锋衣/防晒垂钓服微格防撕裂尼龙袖口面料贴图）
+> `Square 1:1 edge-to-edge full-bleed flat orthographic macro fabric scan of technical outdoor Gore-Tex / ripstop angling jacket sleeve material in muted olive-slate grey (#3B4644): crisp fine micro-ripstop grid weave with matte water-repellent finish, uniform flat studio lighting, continuous unbroken fabric weave across all four edges, zero seams, zero zippers, zero border`
+
