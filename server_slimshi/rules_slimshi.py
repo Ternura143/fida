@@ -248,23 +248,15 @@ def name_key(name):
 
 
 def check_pin(raw, name=''):
+    """Standard password check (4-64 chars, any printable characters allowed)."""
     if not isinstance(raw, str):
-        return None, 'PIN must be text'
-    pin = raw.strip()
-    if not (6 <= len(pin) <= 32):
-        return None, 'PIN must be 6-32 characters'
-    if not re.fullmatch(r'[\w!@#$%^&*.+-]+', pin):
-        return None, 'PIN has a character that is not allowed'
-    if name and pin.lower() == name.lower():
-        return None, 'PIN cannot be the name'
-    if len(set(pin)) == 1:
-        return None, 'PIN repeats one character'
-    low = pin.lower()
-    for run in ('0123456789', 'abcdefghijklmnopqrstuvwxyz', '9876543210', 'zyxwvutsrqponmlkjihgfedcba'):
-        for i in range(len(run) - 5):
-            if run[i:i + 6] in low:
-                return None, 'PIN runs in a straight sequence'
-    return pin, ''
+        return None, 'Password is required'
+    pw = raw.strip()
+    if not (4 <= len(pw) <= 64):
+        return None, 'Password must be 4-64 characters'
+    if any(ord(c) < 32 for c in pw):
+        return None, 'Password contains invalid control characters'
+    return pw, ''
 
 
 def kin_bonus(points):

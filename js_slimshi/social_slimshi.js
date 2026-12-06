@@ -39,11 +39,12 @@ const wait = (s) => (s >= 3600 ? tr(`${Math.ceil(s / 3600)} 小时`, `${Math.cei
 
 /* what the server's refusals mean, in the player's language */
 const ERR_ZH = {
-  name: '名字 2–16 个字：中文、英文、数字、空格和 - _ · 都行。',
-  pin: 'PIN 6–32 位，不能是连号、同一个字重复，也不能和名字一样。',
-  taken: '这个名字（或者看起来一样的名字）已经有人用了。',
-  wrong: '名字或 PIN 不对。',
-  slow: '试得太快了，等几分钟再来。',
+  name: '账号名需 2–16 个字（支持中文、英文、数字、空格和 - _ ·）。',
+  pin: '密码长度需为 4–64 位。',
+  bad: '请输入账号和密码。',
+  taken: '这个账号已经有人注册了，请换一个。',
+  wrong: '账号或密码不正确。',
+  slow: '操作太频繁了，请稍等片刻再试。',
   login: '先登录。',
   guarded: '这条鱼有保护，偷不走也炸不死。',
   gone: '这条鱼已经不在了。',
@@ -321,28 +322,28 @@ export function createSocial(game, ui, engine) {
     slot.dataset.state = S.online === null ? 'connecting' : 'guest-online';
     if (startBtn) startBtn.textContent = tr('先免登录试玩', 'Play as guest');
 
-    const nameIn = h('input', { class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('钓友名字（2–16字）', 'Name (2–16 chars)') });
-    const pinIn = h('input', { class: 'so-in ta-in', type: 'password', maxlength: 32, autocomplete: titleAuthMode === 'login' ? 'current-password' : 'new-password', placeholder: tr('PIN 密码（6–32位）', 'PIN (6–32 chars)') });
+    const nameIn = h('input', { class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('输入账号（2–16字）', 'Username (2–16 chars)'), 'aria-label': tr('账号', 'Username') });
+    const pwIn = h('input', { class: 'so-in ta-in', type: 'password', maxlength: 64, autocomplete: titleAuthMode === 'login' ? 'current-password' : 'new-password', placeholder: tr('输入密码', 'Password'), 'aria-label': tr('密码', 'Password') });
     const msgEl = h('div', { class: 'so-msg ta-msg', role: 'status' });
     const submitBtn = h('button', { class: 'btn seal ta-submit' },
-      titleAuthMode === 'login' ? tr('登录并进入钓场', 'Sign in & Play') : tr('注册并进入钓场', 'Create Account & Play'));
+      titleAuthMode === 'login' ? tr('登录并进入钓场', 'Sign in & Play') : tr('注册并进入钓场', 'Register & Play'));
 
     const tabLogin = h('button', { class: titleAuthMode === 'login' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'login'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('账号登录', 'Sign in'));
-    const tabReg = h('button', { class: titleAuthMode === 'register' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'register'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('注册新号', 'Register'));
+    const tabReg = h('button', { class: titleAuthMode === 'register' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'register'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('注册账号', 'Register'));
 
     const doSubmit = async () => {
       if (S.online === null) await ping();
       if (!S.online) { msgEl.textContent = tr('正在连接服务器，请稍候再试', 'Connecting to server, try again'); return; }
       submitBtn.disabled = true;
       msgEl.textContent = tr('验证中…', 'Signing in…');
-      const r = await api(titleAuthMode, { name: nameIn.value, pin: pinIn.value });
+      const r = await api(titleAuthMode, { account: nameIn.value, password: pwIn.value });
       submitBtn.disabled = false;
       if (!r.ok) {
         msgEl.textContent = errText(r);
         sfx.wrong && sfx.wrong();
         return;
       }
-      pinIn.value = '';
+      pwIn.value = '';
       S.user = r.data.user;
       writeCachedUser(S.user);
       sfx.coin && sfx.coin();
@@ -355,14 +356,14 @@ export function createSocial(game, ui, engine) {
     };
 
     submitBtn.onclick = doSubmit;
-    nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pinIn.focus(); });
-    pinIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doSubmit(); });
+    nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pwIn.focus(); });
+    pwIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doSubmit(); });
 
     slot.append(h('div', { class: 'title-auth-card' },
       h('div', { class: 'ta-top' },
         h('div', { class: 'seg ta-seg' }, tabLogin, tabReg),
         h('span', { class: 'ta-hint' }, tr('玩家模式与开发者模式共用同一账号', 'One account for both Player & Dev modes'))),
-      h('div', { class: 'ta-fields' }, nameIn, pinIn, submitBtn),
+      h('div', { class: 'ta-fields' }, nameIn, pwIn, submitBtn),
       msgEl));
   }
   S.renderTitleAuth = renderTitleAuth;
@@ -578,27 +579,27 @@ export function createSocial(game, ui, engine) {
       h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again')));
   }
 
-  /* sign in or make an account: a name plus a PIN */
+  /* sign in or make an account: standard username + password */
   function loginForm(done) {
     let mode = 'login';
-    const name = h('input', { class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('名字', 'Name'), 'aria-label': tr('名字', 'Name') });
-    const pin = h('input', { class: 'so-in', type: 'password', maxlength: 32, autocomplete: 'current-password', placeholder: 'PIN', 'aria-label': 'PIN' });
+    const name = h('input', { class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('账号', 'Username'), 'aria-label': tr('账号', 'Username') });
+    const pw = h('input', { class: 'so-in', type: 'password', maxlength: 64, autocomplete: 'current-password', placeholder: tr('密码', 'Password'), 'aria-label': tr('密码', 'Password') });
     const msg = h('div', { class: 'so-msg', role: 'status' });
     const go = h('button', { class: 'btn seal' });
     const flip = h('button', { class: 'so-link' });
     const paintMode = () => {
-      go.textContent = mode === 'login' ? tr('登录', 'Sign in') : tr('注册', 'Create account');
-      flip.textContent = mode === 'login' ? tr('还没有账号？注册一个', 'No account yet? Make one') : tr('已有账号？登录', 'Have an account? Sign in');
-      pin.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+      go.textContent = mode === 'login' ? tr('登录', 'Sign in') : tr('注册账号', 'Create account');
+      flip.textContent = mode === 'login' ? tr('还没有账号？注册一个', 'No account yet? Register') : tr('已有账号？去登录', 'Have an account? Sign in');
+      pw.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
       msg.textContent = '';
     };
     flip.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
     const submit = async () => {
       go.disabled = true; msg.textContent = '…';
-      const r = await api(mode, { name: name.value, pin: pin.value });
+      const r = await api(mode, { account: name.value, password: pw.value });
       go.disabled = false;
       if (!r.ok) { msg.textContent = errText(r); sfx.wrong && sfx.wrong(); return; }
-      pin.value = '';
+      pw.value = '';
       S.user = r.data.user;
       writeCachedUser(S.user);
       sfx.coin && sfx.coin();
@@ -608,17 +609,15 @@ export function createSocial(game, ui, engine) {
       done();
     };
     go.onclick = submit;
-    pin.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') submit(); });
-    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pin.focus(); });
+    pw.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') submit(); });
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pw.focus(); });
     paintMode();
     return h('div', { class: 'so-login' },
-      h('div', { class: 'so-form' }, name, pin, h('div', { class: 'so-row' }, go, flip), msg),
+      h('div', { class: 'so-form' }, name, pw, h('div', { class: 'so-row' }, go, flip), msg),
       h('div', { class: 'so-why note' },
-        h('b', {}, tr('为什么要 PIN', 'Why a PIN')),
-        h('p', {}, tr('只凭名字登录，谁都能用你的名字进来偷你的鱼。PIN 在服务器上只存加盐哈希，没人能看到原文；登录试错太多会被暂停。',
-          'With a name alone anyone could sign in as you and empty your pond. The server keeps only a salted hash of the PIN, never the PIN itself, and pauses sign-in after too many wrong tries.')),
-        h('p', {}, tr('名字不分大小写，长得像的名字（比如 0 和 O、全角和半角）算同一个，别人冒充不了。',
-          'Names ignore case, and names that look alike (0 and O, full-width letters) count as the same, so no one can pass as you.'))));
+        h('b', {}, tr('账号与云存档说明', 'Account & Cloud Save')),
+        h('p', {}, tr('密码仅以加盐哈希加密保存，服务器不存明文。玩家模式与开发者模式共用同一个账号，跨电脑或手机登录会自动同步你的金币、渔具、钓场与图鉴进度。',
+          'Passwords are stored only as salted hashes. Player Mode and Developer Mode share the same account, and signing in on another device automatically restores your progress.'))));
   }
 
   async function paintMe(body, close) {

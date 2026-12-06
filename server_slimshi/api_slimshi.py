@@ -100,13 +100,15 @@ class Api:
     def register(self, ctx, body):
         if not self.take('reg-try', ctx['ip'], 40 / 3600, 40):
             raise Bad(429, 'slow', 'Too many tries from here. Try again later.')
-        name, why = R.clean_name(body.get('name'))
+        raw_name = body.get('account') if body.get('account') is not None else body.get('name')
+        raw_pw = body.get('password') if body.get('password') is not None else body.get('pin')
+        name, why = R.clean_name(raw_name)
         if not name:
             raise Bad(400, 'name', why)
         key = R.name_key(name)
         if key in {R.name_key(x) for x in R.RESERVED}:
-            raise Bad(409, 'taken', 'That name is reserved.')
-        pin, why = R.check_pin(body.get('pin'), name)
+            raise Bad(409, 'taken', 'That account name is reserved.')
+        pin, why = R.check_pin(raw_pw, name)
         if not pin:
             raise Bad(400, 'pin', why)
         # only accounts actually made count against this one
@@ -116,27 +118,27 @@ class Api:
         digest = _pbkdf2(pin, salt, PBKDF2_ITERS)
         with self.store.tx() as db:
             if db.execute('SELECT 1 FROM users WHERE nkey=?', (key,)).fetchone():
-                raise Bad(409, 'taken', 'That name, or one that reads the same, is taken.')
+                raise Bad(409, 'taken', 'That account name is already taken.')
             uid = db.execute('INSERT INTO users (name,nkey,salt,hash,iters,created) VALUES (?,?,?,?,?,?)',
                              (name, key, salt, digest, PBKDF2_ITERS, now())).lastrowid
         ctx['token'] = self.issue(uid)
         return {'user': {'id': uid, 'name': name}}
 
     def login(self, ctx, body):
-        raw = body.get('name')
-        pin = body.get('pin')
+        raw = body.get('account') if body.get('account') is not None else body.get('name')
+        pin = body.get('password') if body.get('password') is not None else body.get('pin')
         if not isinstance(raw, str) or not isinstance(pin, str) or len(raw) > 40 or len(pin) > 64:
-            raise Bad(400, 'bad', 'Name and PIN, please.')
+            raise Bad(400, 'bad', 'Account and password, please.')
         key = R.name_key(' '.join(raw.split()))
-        # guessing a PIN is the only way into an account: slow per address and per name
-        if not self.take('login-ip', ctx['ip'], 20 / 900, 20) or not self.take('login-name', key, 6 / 900, 6):
+        # guessing a password is the only way into an account: slow per address and per name
+        if not self.take('login-ip', ctx['ip'], 20 / 900, 20) or not self.take('login-name', key, 8 / 900, 8):
             raise Bad(429, 'slow', 'Too many tries. Wait a few minutes.')
         row = self.store.one('SELECT id,name,salt,hash,iters FROM users WHERE nkey=?', (key,))
         if row is None:
             _pbkdf2(pin, b'\0' * 16, PBKDF2_ITERS)       # same cost, so a missing name is not told apart
-            raise Bad(401, 'wrong', 'Name or PIN is wrong.')
+            raise Bad(401, 'wrong', 'Account or password is wrong.')
         if not hmac.compare_digest(_pbkdf2(pin, row['salt'], row['iters']), row['hash']):
-            raise Bad(401, 'wrong', 'Name or PIN is wrong.')
+            raise Bad(401, 'wrong', 'Account or password is wrong.')
         ctx['token'] = self.issue(row['id'])
         return {'user': {'id': row['id'], 'name': row['name']}}
 
