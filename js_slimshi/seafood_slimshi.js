@@ -16,6 +16,7 @@ export const SEAFOOD_LOOKS = {
 };
 
 const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const smooth01_sf = sm;
 const TAU = Math.PI * 2;
 
 /* A closed surface from a function of (u along, v around), with uv = (u, v). */
@@ -419,32 +420,36 @@ function buildShrimp(detail) {
       // the tail-flick: a backwards escape, played over 0.5 s
       const fl = every(t, 3.2, 0.35 + 0.4 * clamp(st, 0, 1), 1.7);
       const kick = fl >= 0 ? Math.sin(Math.PI * clamp(fl / 0.5, 0, 1)) : 0;
-      thrash = st > 0.5 ? (Math.sin(t * 21) > 0.2 ? 1 : 0.4) : 0;
+      const thrashT = smooth01_sf(0.25, 1.1, st) * (0.55 + 0.45 * Math.sin(t * 15.5));
+      thrash += (thrashT - thrash) * (dt > 0 ? 1 - Math.exp(-dt * 12) : 1);
       // the abdomen curls in a travelling wave when it swims (tail beating), and flat when it
-      // hangs; a flick curls it hard for a moment
-      const amp = 0.05 + 0.18 * run + 0.1 * st;
+      // hangs; each tergite joint is soft-limited so a tail-flick cups cleanly beneath the thorax
+      // (~145 deg max total arc) without spiraling into the carapace or walking legs
+      const amp = 0.045 + 0.14 * run + 0.07 * st;
       segs.forEach((g2, k) => {
-        const base = -0.03 - 0.015 * k;
-        const ph = t * (1.2 + speed * 3.2) * TAU - k * 0.9;
-        g2.rotation.x = base + Math.sin(ph) * amp * (0.3 + k * 0.12) - kick * 0.9 * (0.6 + k * 0.08) - thrash * 0.25;
-        g2.rotation.y = Math.sin(t * 0.7 + k) * 0.02;
+        const base = -0.028 - 0.014 * k;
+        const ph = t * (1.2 + speed * 3.0) * TAU - k * 0.85;
+        const rawX = base + Math.sin(ph) * amp * (0.28 + k * 0.10) - kick * 0.38 * (0.62 + k * 0.08) - thrash * 0.14;
+        g2.rotation.x = rawX < 0 ? -0.44 * Math.tanh(-rawX / 0.44) : 0.06 * Math.tanh(rawX / 0.06);
+        g2.rotation.y = Math.sin(t * 0.7 + k) * 0.018;
       });
-      tail.rotation.x = kick * 0.5 + Math.sin(t * 0.9) * 0.02;
-      group.rotation.z = Math.sin(t * 1.3) * (0.03 + 0.05 * run) + Math.sin(t * 0.4) * 0.02;
-      group.rotation.x = -0.04 + Math.sin(t * 0.8) * 0.02 + kick * 0.1;
-      // swimmerets ripple back-to-front; stronger when hovering (they make the slow current)
+      tail.rotation.x = clamp(kick * 0.32 + Math.sin(t * 0.9) * 0.02, -0.1, 0.38);
+      group.rotation.z = Math.sin(t * 1.3) * (0.03 + 0.045 * run) + Math.sin(t * 0.4) * 0.02;
+      group.rotation.x = -0.04 + Math.sin(t * 0.8) * 0.02 + kick * 0.08;
+      // swimmerets ripple back-to-front; bounded so left and right pairs never cross the midline
       pleo.forEach(({ mesh, side, k }) => {
-        const ph = t * (2.2 + 4 * run) * TAU - k * 0.8 + (side > 0 ? 0 : 0.4);
-        const a = (0.14 * (0.4 + hover) + 0.1 * st) * Math.sin(ph) + kick * 0.3;
-        mesh.rotation.z = side * (0.75 - a);
-        mesh.rotation.x = 0.6 + Math.sin(ph + 1) * 0.1;
+        const ph = t * (2.2 + 3.8 * run) * TAU - k * 0.75 + (side > 0 ? 0 : 0.4);
+        const a = clamp((0.12 * (0.4 + hover) + 0.08 * st) * Math.sin(ph) + kick * 0.18, -0.24, 0.32);
+        mesh.rotation.z = side * (0.68 - a);
+        mesh.rotation.x = 0.62 + Math.sin(ph + 1) * 0.08;
       });
-      // walking legs paddle when hovering, tuck back when running
-      legs.forEach(({ hip, knee, side, i, phase }) => {
-        const ph = t * (1.4 + 3 * run) * TAU + phase;
-        const tuck = -0.55 * run;
-        hip.rotation.x = Math.sin(ph) * (0.12 + 0.18 * hover) + tuck;
-        knee.rotation.z = side * (0.4 + Math.sin(ph + 1.2) * 0.12 * hover) - side * 0.2 * run;
+      // walking legs paddle in non-overlapping radial sectors when hovering, streamline back-and-down when running
+      legs.forEach(({ hip, knee, side, i }) => {
+        const ph = t * (1.4 + 2.6 * run) * TAU + i * 0.55 + (side > 0 ? 0 : Math.PI);
+        const tuck = 0.24 * run;
+        hip.rotation.x = Math.sin(ph) * (0.075 + 0.095 * hover) + tuck;
+        hip.rotation.y = -side * (0.04 + i * 0.038);
+        knee.rotation.z = side * (0.38 + Math.sin(ph + 1.2) * 0.09 * hover - 0.14 * run);
       });
       // antennae sway all the time, sweep back when the prawn runs, and lash when it thrashes
       antennae.forEach(({ mesh, base, side, tp }, i) => {
@@ -647,30 +652,35 @@ function buildCrab(detail) {
     animate(t, o = {}) {
       const speed = o.speed ?? 0.3, st = clamp(o.struggle ?? 0, 0, 1.5);
       clk.dt(t);
-      const scuttle = sm(0.1, 1.2, speed) + Math.min(1, st);
-      const beat = t * (1.5 + 3.0 * scuttle) * TAU;
+      const scuttle = clamp(sm(0.1, 1.2, speed) + 0.62 * Math.min(1, st), 0, 1.22);
+      const beat = t * (1.4 + 2.4 * scuttle) * TAU;
       const threat = 0.25 + 0.6 * clamp(st + 0.3 * Math.max(0, Math.sin(t * 0.5)), 0, 1);
       legs.forEach((L) => {
         const { hip, side, i, phase, claw, movF, wrist, paddle } = L;
         if (claw) {
-          // claws held forward and in: one raises and opens when the crab is alarmed
-          hip.rotation.x = Math.sin(t * 1.3 + (side > 0 ? 0 : 1)) * 0.05 - threat * 0.14;
-          hip.rotation.z = Math.sin(t * 0.9) * 0.03 - side * 0.05;
-          wrist.rotation.x = -0.4 - threat * 0.35 + Math.sin(t * 1.1) * 0.04;
-          movF.rotation.x = (0.1 + 0.35 * Math.max(0, Math.sin(t * 2.1 + side))) * threat;
+          // claws held forward in separate lateral sectors so left/right chelae never collide; lower dactyl strictly >= 0.04
+          hip.rotation.x = Math.sin(t * 1.3 + (side > 0 ? 0 : 1)) * 0.04 - threat * 0.12;
+          hip.rotation.y = -side * (0.06 + threat * 0.08);
+          hip.rotation.z = Math.sin(t * 0.9) * 0.025 - side * 0.05;
+          wrist.rotation.x = -0.38 - threat * 0.30 + Math.sin(t * 1.1) * 0.035;
+          movF.rotation.x = clamp((0.08 + 0.30 * Math.max(0, Math.sin(t * 2.1 + side))) * threat, 0.04, 0.38);
           return;
         }
         if (paddle) {
-          const ph = beat * 0.5 + 1.1;
-          hip.rotation.x = Math.sin(ph) * 0.3 * scuttle;
-          hip.rotation.z = Math.cos(ph) * 0.08 * scuttle;
+          // paddle sculls in its rear sector behind the 4th walking leg without sweeping into it
+          const ph = beat * 0.5 + 1.1 + (side > 0 ? 0 : Math.PI);
+          hip.rotation.x = Math.sin(ph) * 0.16 * scuttle;
+          hip.rotation.y = side * (0.14 - 0.08 * Math.cos(ph) * scuttle);
+          hip.rotation.z = Math.cos(ph) * 0.06 * scuttle;
           return;
         }
-        // a sideways walk: the leg swings fore-aft and lifts on the return stroke
-        const ph = beat + phase * 2 + (side > 0 ? 0 : Math.PI);
+        // sideways walk: each leg stays in its own radial fan sector so adjacent femora/dactyls never cross
+        const ph = beat + phase * 1.65 + (side > 0 ? 0 : Math.PI);
         const sw = Math.sin(ph), lift = Math.max(0, Math.cos(ph));
-        hip.rotation.x = sw * (0.2 + 0.16 * scuttle) * (0.7 + 0.08 * i);
-        hip.rotation.z = side * lift * (0.12 + 0.14 * scuttle);
+        const baseYaw = -side * (0.13 - i * 0.085);
+        hip.rotation.y = baseYaw + side * sw * (0.065 + 0.045 * scuttle);
+        hip.rotation.x = sw * (0.075 + 0.065 * scuttle) * (0.8 + 0.05 * i);
+        hip.rotation.z = side * lift * (0.095 + 0.095 * scuttle);
       });
       // the body rides up and down with the steps and leans into the run
       group.position.y = Math.abs(Math.sin(beat)) * 0.012 * scuttle;
@@ -849,15 +859,19 @@ function buildSquid(detail) {
         }
         p.needsUpdate = true;
       });
-      // arms: splayed and curled when slow, swept into a point when jetting; each ripples
-      arms.forEach(({ segs: sg, side, y, off, tentacle, len, phase }, ai) => {
-        const spread = (1 - jet) * (tentacle ? 0.5 : 0.85);
+      // arms: radially splayed outward around the mouth when slow (dorsal +y, ventral -y, right +x, left -x),
+      // and smoothly converged into a streamlined trailing cone when jetting — never crossing the midline
+      const stW = 0.05 * st;
+      arms.forEach(({ segs: sg, side, y, tentacle }, ai) => {
+        const spread = (1 - jet) * (tentacle ? 0.45 : 0.78);
+        const yBias = tentacle ? -0.85 : clamp(y / 0.020, -1, 1);
         sg.forEach((g2, k) => {
           const u = (k + 1) / sg.length;
-          const wave = Math.sin(t * (2 + 5 * jet) + k * 0.9 + ai * 0.7) * (0.08 + 0.12 * (1 - jet));
-          g2.rotation.x = lerp(0.22 + spread * (tentacle ? 0.25 : 0.55) - jet * 0.65, 0.03, u * 0.3) * (1 - u * 0.2) + wave * 0.5 - pulse * 0.25;
-          g2.rotation.y = side * ((1 - jet) * (0.12 + 0.1 * k) * (tentacle ? 0.5 : 0.8)) + Math.sin(t * 1.4 + ai) * 0.04;
-          g2.rotation.z = side * (1 - jet) * 0.06 * k * (tentacle ? 0.4 : 1);
+          const wave = Math.sin(t * (2.0 + 4.2 * jet + 3.0 * st) - k * 0.85 + ai * 0.65) * (0.05 + 0.08 * (1 - jet) + stW);
+          // +rx bends -z upward (+y), -rx bends -z downward (-y); -side*ry bends -z outward (±x away from x=0)
+          g2.rotation.x = yBias * spread * (0.14 + 0.06 * u) - yBias * jet * 0.025 + wave * 0.45 - pulse * yBias * 0.06;
+          g2.rotation.y = -side * (spread * (0.065 + 0.045 * k) * (tentacle ? 0.55 : 0.85) - jet * 0.015) + Math.sin(t * 1.4 + ai - k * 0.5) * 0.028;
+          g2.rotation.z = -side * spread * 0.04 * k * (tentacle ? 0.4 : 0.85);
         });
       });
       eyes.forEach((e, i) => { e.rotation.y = Math.sin(t * 0.5 + i * 2) * 0.25; });
@@ -1004,10 +1018,12 @@ function buildScallop(detail) {
       const f = 0.3 + 1.5 * sm(0.1, 1.4, speed) + 2.0 * Math.min(1, st);
       const ph = t * f * TAU;
       const clap = 0.5 + 0.5 * Math.sin(ph);
-      // at rest the valves sit shut (a crack of mantle showing); a swim claps them wide
+      // at rest the valves sit nearly shut; swimming claps the upper valve strictly around the rear hinge (0, 0, -0.2)
+      // so the umbo, ears and ligament stay pinned together without the rear shell plunging through the lower valve
       const sw = Math.min(1, sm(0.15, 1.4, speed) + st);
-      const gap = 0.02 + 0.2 * clap * (0.25 + 0.75 * sw);
+      const gap = clamp(0.018 + 0.20 * clap * (0.24 + 0.76 * sw), 0.015, 0.24);
       upper.rotation.x = -gap;
+      upper.position.set(0, 0.2 * Math.sin(gap), -0.2 * (1 - Math.cos(gap)));
       group.rotation.x = -0.05 * Math.sin(ph + 0.8);
       group.rotation.z = Math.sin(t * 1.2) * 0.05;
       group.position.y = Math.abs(clap) * 0.008;
