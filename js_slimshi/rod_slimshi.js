@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, V } from './core_slimshi.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
 const tQ = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
@@ -103,15 +104,34 @@ const threadNormal = () => heightToNormal('thread', 64, 64, (g, w, h) => {
 
 /* ---------- materials ---------- */
 export const ROD_MAT = {
-  blank: (color = 0x15191c) => { const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, metalness: 0.05, clearcoat: 0.35, clearcoatRoughness: 0.35, specularIntensity: 0.6, normalMap: weaveNormal() }); m.normalScale.set(0.35, 0.35); return m; },
+  blank: (color = 0x15191c) => {
+    const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.38);
+    const m = new THREE.MeshPhysicalMaterial({
+      color, roughness: 0.36, metalness: 0.08,
+      clearcoat: 0.86, clearcoatRoughness: 0.14, specularIntensity: 0.85,
+      normalMap: weaveNormal()
+    });
+    m.normalScale.set(0.38, 0.38);
+    applyCustomMap(m, 'map', 'carbon_3k_twill_slimshi.jpg', {
+      repeat: [3, 26], srgb: true,
+      onApply: (mat) => { mat.color.copy(tint); }
+    });
+    return m;
+  },
   eva: () => { const m = new THREE.MeshStandardMaterial({ color: 0x18191a, roughness: 0.93, normalMap: evaNormal() }); m.normalScale.set(0.8, 0.8); return m; },
-  cork: (len) => { const c = corkMaps(len); return new THREE.MeshStandardMaterial({ map: c.map, normalMap: c.nor, roughness: 0.88 }); },
+  cork: (len) => {
+    const c = corkMaps(len);
+    const m = new THREE.MeshStandardMaterial({ map: c.map, normalMap: c.nor, roughness: 0.84 });
+    const ry = Math.max(1, Math.round((len || 0.2) / 0.14));
+    applyCustomMap(m, 'map', 'cork_grip_slimshi.jpg', { repeat: [1, ry], srgb: true });
+    return m;
+  },
   knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
-  seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.45, metalness: 0.2, clearcoat: 0.4, normalMap: threadNormal() }),
-  hood: () => new THREE.MeshStandardMaterial({ color: 0x8c9196, roughness: 0.28, metalness: 1 }),
-  frame: () => new THREE.MeshStandardMaterial({ color: 0x3a3e43, roughness: 0.3, metalness: 1 }),
-  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x15171a, roughness: 0.08, metalness: 0.3, clearcoat: 1 }),
-  wrap: (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.52, clearcoat: 0.5, clearcoatRoughness: 0.25 }),
+  seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
+  hood: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.22, metalness: 1 }),
+  frame: () => new THREE.MeshStandardMaterial({ color: 0x484d54, roughness: 0.24, metalness: 1 }),
+  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x111316, roughness: 0.05, metalness: 0.45, clearcoat: 1 }),
+  wrap: (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.28, clearcoat: 0.92, clearcoatRoughness: 0.12 }),
   rubber: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 }),
   wood: () => new THREE.MeshPhysicalMaterial({ color: 0x6a3a1e, roughness: 0.35, clearcoat: 1 })
 };

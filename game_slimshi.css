@@ -893,3 +893,9 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
   /* the weekly track's nodes are spaced by percentage: give them height, not width */
   .tk-node { min-height: 40px; }
 }
+
+/* ---------- custom spot postcard preview in map drawer ---------- */
+.spot-postcard { margin: -4px 0 12px; border-radius: 5px; overflow: hidden; border: 1px solid rgba(31,32,27,.22);
+  box-shadow: 0 4px 14px rgba(0,0,0,.14); aspect-ratio: 16 / 9; background: rgba(31,32,27,.08); }
+.spot-postcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
+

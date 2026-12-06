@@ -23,6 +23,7 @@ import { createFightHud } from './fighthud_slimshi.js';
 import { createCoach, COACH } from './coach_slimshi.js';
 import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred } from './layout_slimshi.js';
+import { spotCardUrl } from './customtex_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -240,8 +241,10 @@ export function createUI(game, engine) {
         else if (sel.lock.type === 'rank') lockLine = t.needRank(L(RANKS[sel.lock.rank]));
         else lockLine = t.needBuy(fmt(sel.lock.price));
       }
+      const cardImg = spotCardUrl(sel.id);
       put(side,
         h('div', { class: 'scroll' },
+          cardImg && h('div', { class: 'spot-postcard' }, h('img', { src: cardImg, alt: L(sel), loading: 'lazy' })),
           h('div', { class: 'kind' }, t.map),
           h('h3', {}, L(sel)),
           h('div', { class: 'en' }, profile.settings.lang === 'zh' ? sel.en : sel.zh),
