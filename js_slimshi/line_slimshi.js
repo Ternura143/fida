@@ -114,18 +114,70 @@ export function lengthAtLoad(span, T, w) {
   return span + 8 * d * d / (3 * Math.max(1e-3, span));
 }
 
-/* A braid is dyed in bands so the angler can see how much line is out: one colour every ten
-   metres, five colours cycling. `s` is distance along the visible line measured from the reel;
-   `L` is the line actually out, so the marks travel away from the reel as line pays out and
-   back as it is wound in (the marks belong to the line, not to the frame). */
-const BANDS = [[0.96, 0.95, 0.90], [1.00, 0.82, 0.24], [1.00, 0.38, 0.26], [0.34, 0.83, 0.56], [0.36, 0.66, 1.00]];
+/* 10-metre 5-colour PE braid with 5 m midpoint bands and 1 m fine tick marks.
+   Arc-length origin `s = 0` is pinned at the terminal tackle end (lure / sinker / swivel):
+     0..10 m   Pearl White      10..20 m  Vivid Yellow     20..30 m  Coral Vermilion
+     30..40 m  Emerald Green    40..50 m  Cobalt Blue      (cycles every 50 m)
+   As line pays out (`L` increases), `s = 0` stays fixed on the lure while new colour bands
+   emerge from the reel spool (`s = L + rodGuideLen`), travel up every guide (`L + rodGuideLen .. L`),
+   exit the tip-top ring (`s = L`), and push out across the water. */
+export const PE_BANDS = [
+  [0.96, 0.95, 0.90],
+  [1.00, 0.80, 0.16],
+  [1.00, 0.34, 0.20],
+  [0.22, 0.84, 0.48],
+  [0.26, 0.62, 1.00]
+];
 const BAND_M = 10;
-function bandOf(s, L, arr, o) {
-  const d = (Number.isFinite(L) ? L : 0) - (Number.isFinite(s) ? s : 0);
-  const fromEnd = Math.max(-4000, Math.min(4000, d));
-  const b = ((Math.floor(fromEnd / BAND_M) % BANDS.length) + BANDS.length) % BANDS.length;
-  const c = BANDS[b] || BANDS[0];
-  arr[o] = c[0]; arr[o + 1] = c[1]; arr[o + 2] = c[2];
+const WHITE_C = new THREE.Color(0xffffff);
+
+export function peBraidColor(sFromEnd, outRGB, offset = 0, { withMarks = true, smoothEdge = 0.14 } = {}) {
+  const s = Math.max(0, Number.isFinite(sFromEnd) ? sFromEnd : 0);
+  const nB = PE_BANDS.length;
+  const bandF = s / BAND_M;
+  const idx = ((Math.floor(bandF) % nB) + nB) % nB;
+  const frac = bandF - Math.floor(bandF);              // 0..1 inside this 10 m band
+  const inBandM = frac * BAND_M;                       // 0..10 m
+  const c0 = PE_BANDS[idx];
+  let r = c0[0], g = c0[1], b = c0[2];
+  // Smooth blend across 10 m colour boundaries (wider on spool surface, crisp on line)
+  if (smoothEdge > 0 && BAND_M - inBandM < smoothEdge) {
+    const c1 = PE_BANDS[(idx + 1) % nB];
+    const t = clamp(1 - (BAND_M - inBandM) / smoothEdge, 0, 1);
+    const u = t * t * (3 - 2 * t);
+    r += (c1[0] - r) * u; g += (c1[1] - g) * u; b += (c1[2] - b) * u;
+  }
+  if (withMarks && s > 0.28) {
+    // 5-metre midpoint double-contrast mark (black-white-black signature on Japanese PE line)
+    const d5 = Math.abs(inBandM - 5.0);
+    if (d5 < 0.13) {
+      if (d5 < 0.042) {
+        r = r * 0.18 + 0.82; g = g * 0.18 + 0.82; b = b * 0.18 + 0.82;
+      } else {
+        r *= 0.16; g *= 0.16; b *= 0.18;
+      }
+    } else {
+      // 1-metre fine graduation tick marks (at 1, 2, 3, 4, 6, 7, 8, 9 m)
+      const nearestM = Math.round(inBandM);
+      if (nearestM >= 1 && nearestM <= 9 && nearestM !== 5) {
+        const d1 = Math.abs(inBandM - nearestM);
+        if (d1 < 0.055) {
+          const k = 0.22 + 0.78 * (d1 / 0.055);
+          r *= k; g *= k; b *= k;
+        }
+      }
+    }
+  }
+  if (outRGB && outRGB.isColor) {
+    outRGB.setRGB(r, g, b);
+    return outRGB;
+  }
+  outRGB[offset] = r; outRGB[offset + 1] = g; outRGB[offset + 2] = b;
+  return outRGB;
+}
+
+function bandOf(sFromEnd, arr, o) {
+  peBraidColor(sFromEnd, arr, o, { withMarks: true, smoothEdge: 0.12 });
 }
 
 export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weight = 0.00012 } = {}) {
@@ -141,10 +193,12 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
   const rgb = new Float32Array(N * 3);
   const colAttr = new THREE.BufferAttribute(rgb, 3).setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('color', colAttr);
-  const mat = new THREE.LineBasicMaterial({ color, vertexColors: true, transparent: true, opacity, fog: true });
+  const baseTint = new THREE.Color(color).lerp(WHITE_C, 0.86);
+  const mat = new THREE.LineBasicMaterial({ color: baseTint, vertexColors: true, transparent: true, opacity, fog: true });
   const mesh = new THREE.Line(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 6;
+  const cumArc = new Float32Array(N);
   const E = new THREE.Vector3(), Hd = new THREE.Vector3(), Es = new THREE.Vector3(), down = new THREE.Vector3(), downW = new THREE.Vector3();
   const lastA = new THREE.Vector3(), lastB = new THREE.Vector3();
   let primed = false, wasWet = false;
@@ -271,21 +325,32 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
       contact(wyAt, iAir);
       // the length actually drawn
       let dl = 0;
-      for (let i = 1; i < N; i++) dl += p[i].distanceTo(p[i - 1]);
+      cumArc[0] = 0;
+      for (let i = 1; i < N; i++) {
+        dl += p[i].distanceTo(p[i - 1]);
+        cumArc[i] = dl;
+      }
       line.drawn = dl;
+      // Keep base tint bright-neutral even if a mode resets material.color (e.g. sea rig switch)
+      // so all five 10 m PE colours render vividly without green/dark channel crushing.
+      if (mat.color.r < 0.78 || mat.color.g < 0.78 || mat.color.b < 0.78) mat.color.lerp(WHITE_C, 0.86);
       // ---- the buffer, with the singing vibration of a line under load ----
       line.t = (line.t || 0) + dt;
       const vib = line.vib || 0;
-      let arc = 0;
-      const Lout = line.length || 0;
+      const Lout = Math.max(0.02, line.length || 0);
+      const invDl = dl > 1e-5 ? 1 / dl : 0;
       for (let i = 0; i < N; i++) {
         const kk = vib ? Math.sin(Math.PI * i / (N - 1)) * vib * Math.sin(line.t * 90 + i * 0.9) : 0;
         arr[i * 3] = p[i].x + kk; arr[i * 3 + 1] = p[i].y + kk * 0.7; arr[i * 3 + 2] = p[i].z;
-        if (i) arc += p[i].distanceTo(p[i - 1]);
-        bandOf(arc, Lout, rgb, i * 3);
+        // Exact arc-length conservation: s = 0 is pinned at terminal end p[N-1] (lure/sinker),
+        // s = Lout at p[0] (rod tip-top ring).
+        const sFromEnd = invDl > 0 ? (dl - cumArc[i]) * invDl * Lout : Lout * (1 - i / Math.max(1, N - 1));
+        bandOf(sFromEnd, rgb, i * 3);
       }
       geo.attributes.position.needsUpdate = true;
       colAttr.needsUpdate = true;
+      // Synchronise shared arc-length origin with the active rodLine and reel spool automatically
+      if (a && a._rodLine && a._rodLine.syncFromLine) a._rodLine.syncFromLine(Lout, line.tension);
       // the surface crossing: the first point under the film, and how fast it slides along it
       line.entryPrev.copy(line.entry);
       line.entryOnFilm = wet && iAir < N - 1;
@@ -425,13 +490,17 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   const rgb = new Float32Array(MAXP * 3);
   const colAttr = new THREE.BufferAttribute(rgb, 3).setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('color', colAttr);
-  const mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, vertexColors: true, transparent: true, opacity }));
+  const isFly = rod.kind === 'fly';
+  const rodTint = isFly ? new THREE.Color(color) : new THREE.Color(color).lerp(WHITE_C, 0.86);
+  const mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: rodTint, vertexColors: true, transparent: true, opacity }));
   mesh.frustumCulled = false;
   mesh.layers.set(1);                 // like the hardware: not in the water's mirror
   rod.group.add(mesh);
   rod.guideLine.visible = false;
   rod.guideLine.userData.keepHidden = true;
   const ring = new THREE.Vector3(), exit = new THREE.Vector3(), GS = new THREE.Vector3();
+  const coneAxis = new THREE.Vector3(), coneE1 = new THREE.Vector3(), coneE2 = new THREE.Vector3(), coneSpool = new THREE.Vector3(), coneRel = new THREE.Vector3();
+  const rodCumArc = new Float32Array(MAXP);
   const pts = [];
   const tmp = Array.from({ length: 8 }, () => new THREE.Vector3());
   const caps = [];                    // hand capsules this frame: { a, b, r }
@@ -569,17 +638,44 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
     };
     return r(i) * (1 - f) + r(j) * f;
   }
+  let drawnCount = 0;
+  function paintRodColors(Lout) {
+    const m = drawnCount;
+    if (m <= 0) return;
+    const gLen = rl.guideLen || 0;
+    if (isFly) {
+      for (let i = 0; i < m; i++) {
+        rgb[i * 3] = 0.96; rgb[i * 3 + 1] = 0.97; rgb[i * 3 + 2] = 0.92;
+      }
+    } else {
+      for (let i = 0; i < m; i++) {
+        // Exact continuity with water line: at tip-top (i = m-1), rodCumArc = gLen -> s = Lout;
+        // moving back down the blank toward the reel (i -> 0), s grows to Lout + gLen.
+        const sFromEnd = Lout + (gLen - rodCumArc[i]);
+        bandOf(sFromEnd, rgb, i * 3);
+      }
+    }
+    colAttr.needsUpdate = true;
+    if (reel && reel.syncLineColor) reel.syncLineColor(Lout + gLen, Lout);
+  }
+
   const rl = {
-    mesh, ring, exit, points: pts, handHits: 0, blankHits: 0,
+    mesh, ring, exit, rod, reel, points: pts, handHits: 0, blankHits: 0, guideLen: 0,
+    _syncedL: null, _tension: 0,
+    syncFromLine(L, tension = 0) {
+      rl._syncedL = L;
+      rl._tension = tension;
+      paintRodColors(L);
+    },
     update() {
       const gp = rod.guideLine.geometry.attributes.position;
       const n = gp.count;
       // a pole has no guides: the line is tied to the connector at the tip
-      if (!reel || !n) { ring.copy(rod.tipPos); geo.setDrawRange(0, 0); return; }
+      if (!reel || !n) { ring.copy(rod.tipPos); drawnCount = 0; geo.setDrawRange(0, 0); return; }
       ring.fromBufferAttribute(gp, n - 1);
       blankR.length = 0;
       exit.fromBufferAttribute(gp, 0);
-      // the coarse path
+      // the coarse path: exit -> [lineVia] -> G_0 (stripper guide) -> G_1 .. G_{k-1} -> tip-top ring
       pts.length = 0;
       pts.push(exit.clone());
       if (rod.lineVia) pts.push(rod.lineVia.clone());
@@ -589,20 +685,95 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       if (via2) pts.push(via2);
       for (let i = 2; i < n; i++) pts.push(new THREE.Vector3().fromBufferAttribute(gp, i));
       pts[pts.length - 1].copy(ring);
+
       gatherHands();
       gatherFists();
-      // the guide side of the blank: where the line must pass a hand
+      // the guide side of the blank: where the line must pass a hand (down on spinning, up on casting)
       const gside = GS.set(0, 1, 0).addScaledVector(rod.axis, -rod.axis.y);
       if (gside.lengthSq() < 1e-8) gside.set(0, 0, 1);
       gside.normalize(); if (!rod.guidesUp) gside.negate();
+
+      // Seat intermediate running guides snugly against their inner SiC load-bearing wall (toward blank)
+      // while G_0 on a spinning rod takes the choked end of the rotating reel-to-stripper spiral cone.
+      const firstGuide = (rod.lineVia ? 1 : 0) + (rod.lineVia2 ? 1 : 0) + 1;
+      const isSpinCone = reel.kind === 'spin' && !rod.lineVia && pts.length > firstGuide + 1;
+      const gHoles = rod.guideHoles || null;
+      let spinConeCfg = null;
+
+      if (isSpinCone) {
+        const g0Center = pts[firstGuide];
+        if (reel.spoolFrontWorld) reel.spoolFrontWorld(coneSpool);
+        else reel.group.getWorldPosition(coneSpool);
+        coneAxis.subVectors(g0Center, coneSpool);
+        const axLen = coneAxis.length();
+        if (axLen > 0.03) {
+          coneAxis.multiplyScalar(1 / axLen);
+          coneE1.copy(gside).addScaledVector(coneAxis, -gside.dot(coneAxis));
+          if (coneE1.lengthSq() < 1e-6) coneE1.set(1, 0, 0).addScaledVector(coneAxis, -coneAxis.x);
+          coneE1.normalize();
+          coneE2.crossVectors(coneAxis, coneE1).normalize();
+          coneRel.subVectors(exit, coneSpool);
+          const z0 = coneRel.dot(coneAxis);
+          const rx0 = coneRel.dot(coneE1), ry0 = coneRel.dot(coneE2);
+          const r0 = Math.hypot(rx0, ry0);
+          const phi0 = r0 > 1e-5 ? Math.atan2(ry0, rx0) : (reel.conePhase ? reel.conePhase() : 0);
+          const hole0 = (gHoles && gHoles[0]) || 0.0092;
+          const act = reel.coneActivity ? reel.coneActivity() : 0;
+          const open = !!reel.bailOpen;
+          const tens = clamp(rl._tension || 0, 0, 1);
+          // Choke radius inside the 1st Stripper Guide's SiC ring (never exceeds inner hole!)
+          const r1 = hole0 * (open ? (0.28 + 0.36 * act) : (0.22 + 0.30 * act) * (1 - 0.55 * tens));
+          // Conical helix twist ONLY between reel and 1st Stripper Guide; choked to zero thereafter
+          const twist = open ? (0.35 + 2.15 * act) * Math.PI : (0.12 + 1.08 * act * (1 - 0.5 * tens)) * Math.PI;
+          const balloon = open ? (0.0025 + 0.0085 * act) : (0.0032 * act * (1 - 0.6 * tens));
+          const phi1 = phi0 - twist;
+          pts[firstGuide].copy(g0Center)
+            .addScaledVector(coneE1, Math.cos(phi1) * r1)
+            .addScaledVector(coneE2, Math.sin(phi1) * r1);
+          spinConeCfg = { z0, z1: axLen, r0, r1, phi0, twist, balloon };
+        }
+      }
+
+      // Seat subsequent running guides (G_1 .. G_{k-1}) steadily against the blank-side inner SiC rim:
+      // ZERO rotation or spiral past the 1st Stripper Guide!
+      if (gHoles) {
+        const tens = clamp(rl._tension || 0, 0.2, 1);
+        for (let gi = (isSpinCone ? 1 : 0); gi < gHoles.length; gi++) {
+          const pIdx = firstGuide + gi;
+          if (pIdx >= pts.length - 1) break;
+          // Slight steady seating toward blank-side inner SiC wall under tension
+          pts[pIdx].addScaledVector(gside, -gHoles[gi] * 0.32 * tens);
+        }
+      }
+
       // refine: subdivide each span, push out of hands (reel → first guide) and the blank
       const out = [pts[0]];
       rl.handHits = 0; rl.blankHits = 0;
-      const firstGuide = (rod.lineVia ? 1 : 0) + (rod.lineVia2 ? 1 : 0) + 1;
       for (let s = 0; s + 1 < pts.length; s++) {
         const a = pts[s], b = pts[s + 1];
         const len = a.distanceTo(b);
         const nearHands = s < firstGuide;
+        if (s === 0 && spinConeCfg) {
+          // Spinning reel -> 1st Stripper Guide: rotating conical helix choked at G_0
+          const k = 40;
+          const { z0, z1, r0, r1, phi0, twist, balloon } = spinConeCfg;
+          for (let j = 1; j < k; j++) {
+            const u = j / k;
+            const z = z0 + (z1 - z0) * u;
+            const rEnv = r0 * Math.pow(1 - u, 0.88) + r1 * u + Math.sin(Math.PI * u) * balloon;
+            const phi = phi0 - twist * Math.pow(u, 0.92);
+            const q = new THREE.Vector3().copy(coneSpool)
+              .addScaledVector(coneAxis, z)
+              .addScaledVector(coneE1, Math.cos(phi) * rEnv)
+              .addScaledVector(coneE2, Math.sin(phi) * rEnv);
+            if (pushOutOfFists(q, gside)) rl.handHits++;
+            if (caps.length && pushOutOfHands(q)) rl.handHits++;
+            if (pushOutOfBlank(q)) rl.blankHits++;
+            out.push(q);
+          }
+          out.push(b);
+          continue;
+        }
         // fine steps past the hands (a finger is 16 mm across), coarse ones along the blank
         const k = nearHands ? Math.min(90, Math.max(1, Math.ceil(len / 0.006))) : Math.min(24, Math.max(1, Math.ceil(len / 0.02)));
         for (let j = 1; j < k; j++) {
@@ -614,27 +785,34 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           if (nearHands && caps.length && !held && pushOutOfHands(q)) { rl.handHits++; moved = true; }
           if (pushOutOfBlank(q)) { rl.blankHits++; moved = true; }
           if (moved || nearHands) out.push(q);
-          else if (s >= firstGuide) { /* straight: no extra point needed */ }
+          else if (s >= firstGuide) { /* straight taut segment between guides: no extra point needed */ }
         }
         out.push(b);
       }
-      // keep straight runs as two points; the bends where they were pushed
+
       const m = Math.min(MAXP, out.length);
-      // the marks ride the line: the reel knows how much is out (reel.log.out), so the bands
-      // travel toward the tip as it pays out and back as it is wound in
-      const Lout = (reel && reel.log && reel.log.out) || 0;
+      drawnCount = m;
       let arc = 0;
+      rodCumArc[0] = 0;
       for (let i = 0; i < m; i++) {
         pos[i * 3] = out[i].x; pos[i * 3 + 1] = out[i].y; pos[i * 3 + 2] = out[i].z;
-        if (i) arc += out[i].distanceTo(out[i - 1]);
-        bandOf(arc, Lout, rgb, i * 3);
+        if (i) {
+          arc += out[i].distanceTo(out[i - 1]);
+          rodCumArc[i] = arc;
+        }
       }
+      rl.guideLen = arc;
+      if (reel) reel._guideLen = arc;
+      const Lout = rl._syncedL != null ? rl._syncedL : ((reel && reel.log && reel.log.out) || 0);
+      paintRodColors(Lout);
       geo.setDrawRange(0, m);
       geo.attributes.position.needsUpdate = true;
-      colAttr.needsUpdate = true;
       rl.path = out;
     }
   };
+  ring._rodLine = rl;
+  rod._rodLine = rl;
+  if (reel) reel._rodLine = rl;
   mesh.onBeforeRender = () => rl.update();
   return rl;
 }

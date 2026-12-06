@@ -4,6 +4,286 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { clamp, lerp, damp, tex } from './core_slimshi.js';
+import { backdropTexForSpot, customTexRecord } from './customtex_slimshi.js';
+
+/* Shared live atmospheric uniforms driven every frame by createSky(), consumed by
+   createVistaHorizon() so distant mountain/cliff/alpine panoramas automatically inherit
+   dawn golden mist, midday Rayleigh blue, sunset amber glow, night moonlight and storm haze. */
+export const VISTA_LIGHT = {
+  uTime: { value: 0 },
+  uSunDir: { value: new THREE.Vector3(0, 0.4, -0.9) },
+  uSunCol: { value: new THREE.Color(1, 0.95, 0.88) },
+  uSkyTint: { value: new THREE.Color(0x9ec0de) },
+  uHorizonCol: { value: new THREE.Color(0xc4d4dd) },
+  uDayLum: { value: 1.0 },
+  uWarmth: { value: 0.2 },
+  uNight: { value: 0.0 },
+  uGrey: { value: 0.0 },
+  uFogDensity: { value: 0.0016 }
+};
+
+let SHARED_VISTA_GEO = null;
+let FALLBACK_VISTA_TEX = null;
+
+function getVistaCylinderGeo() {
+  if (SHARED_VISTA_GEO) return SHARED_VISTA_GEO;
+  // Open-ended unit cylinder (radius 1, height 1, y in [0..1]); continuous 0..1 UVs avoid atan2 mip seams
+  const g = new THREE.CylinderGeometry(1, 1, 1, 128, 12, true);
+  g.translate(0, 0.5, 0);
+  g.userData.shared = true;
+  SHARED_VISTA_GEO = g;
+  return g;
+}
+
+function getFallbackVistaTex() {
+  if (FALLBACK_VISTA_TEX) return FALLBACK_VISTA_TEX;
+  const data = new Uint8Array([165, 182, 196, 255]);
+  const t = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  t.userData.shared = true;
+  FALLBACK_VISTA_TEX = t;
+  return t;
+}
+
+const VISTA_VERT = /* glsl */`
+varying vec2 vUv;
+varying vec3 vWorldDir;
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldDir = normalize(wp.xyz - cameraPosition);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const VISTA_FRAG = /* glsl */`
+uniform sampler2D uMap;
+uniform float uHasTex;
+uniform float uRepeatX;
+uniform float uAzimShift;
+uniform float uOpacity;
+uniform float uHazeMix;
+uniform float uBotFeather;
+uniform float uTopFeather;
+uniform float uContrast;
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uSkyTint;
+uniform vec3 uHorizonCol;
+uniform float uDayLum;
+uniform float uWarmth;
+uniform float uNight;
+uniform float uGrey;
+uniform float uFogDensity;
+varying vec2 vUv;
+varying vec3 vWorldDir;
+
+float vhHash(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+float vhNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhHash(i), vhHash(i + vec2(1.0, 0.0)), f.x),
+             mix(vhHash(i + vec2(0.0, 1.0)), vhHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float vhFbm(vec2 p) {
+  return vhNoise(p) * 0.55 + vhNoise(p * 2.13 + 5.7) * 0.30 + vhNoise(p * 4.41 + 11.3) * 0.15;
+}
+
+void main() {
+  float v = clamp(vUv.y, 0.008, 0.992);
+  // Seamless horizontal wrap (integer uRepeatX guarantees zero seam across CylinderGeometry u=0..1)
+  vec2 suv = vec2(vUv.x * uRepeatX + uAzimShift, v);
+
+  // Organic ridge & mist undulation so top and bottom edges never read as flat geometric rings
+  float ang = (vUv.x + uAzimShift) * 6.2831853;
+  vec2 ringP = vec2(cos(ang), sin(ang));
+  float mistDrift = vhFbm(ringP * 3.2 + vec2(uTime * 0.004, -uTime * 0.003));
+  float crestWave = (vhFbm(ringP * 5.5 + 3.1) - 0.5) * 0.09;
+
+  // Bottom feather: melts seamlessly into horizon fog & valley mist banks
+  float botStart = 0.015 + mistDrift * 0.045;
+  float botEnd = uBotFeather + mistDrift * 0.08;
+  float botAlpha = smoothstep(botStart, botEnd, v);
+
+  // Top feather: dissolves smoothly into the live Three.js Sky dome & cloud deck
+  float topStart = uTopFeather + crestWave;
+  float topAlpha = 1.0 - smoothstep(topStart, min(0.97, topStart + 0.28), v);
+
+  vec3 raw = vec3(0.45, 0.52, 0.58);
+  if (uHasTex > 0.5) {
+    raw = texture2D(uMap, suv).rgb;
+  } else {
+    // Graceful procedural shanshui silhouette while high-res panorama streams in
+    float ridgeH = 0.36 + vhFbm(vec2(suv.x * 2.2, 1.7)) * 0.28;
+    float inMtn = 1.0 - smoothstep(ridgeH - 0.04, ridgeH + 0.06, v);
+    raw = mix(vec3(0.68, 0.76, 0.84), vec3(0.24, 0.32, 0.36), inMtn);
+  }
+
+  // Extract luminance & micro-relief contrast while neutralizing baked photo colour temperature
+  // when the live sky is at midday, overcast, or night; retain warm golden chroma at dawn/sunset!
+  float lum = dot(raw, vec3(0.299, 0.587, 0.114));
+  float shapedLum = clamp(0.5 + (lum - 0.5) * uContrast, 0.03, 1.35);
+  vec3 neutralTone = vec3(shapedLum) * mix(vec3(0.76, 0.85, 0.96), vec3(0.95, 0.97, 1.0), smoothstep(0.2, 0.75, v));
+  float keepWarmChroma = clamp(0.24 + uWarmth * 0.68, 0.0, 0.90) * (1.0 - uNight * 0.88) * (1.0 - uGrey * 0.75);
+  vec3 baseDetail = mix(neutralTone, raw, keepWarmChroma);
+
+  // Directional solar scattering: peaks & mist facing the sun catch warm rim/forward glow;
+  // opposite azimuth cools into deep Rayleigh blue-slate shadow
+  vec3 dir = normalize(vWorldDir);
+  vec2 sunXZ = length(uSunDir.xz) > 1e-3 ? normalize(uSunDir.xz) : vec2(0.0, -1.0);
+  vec2 viewXZ = length(dir.xz) > 1e-3 ? normalize(dir.xz) : vec2(0.0, -1.0);
+  float azimAlign = dot(viewXZ, sunXZ) * 0.5 + 0.5;
+  float sunMu = max(dot(dir, normalize(uSunDir)), 0.0);
+  float mieGlow = pow(sunMu, 5.0) * 0.42 + pow(sunMu, 18.0) * 0.55;
+
+  // Relight by live time-of-day luminance, sky hemisphere tint, and low-sun golden/rose warmth
+  vec3 envLight = mix(uSkyTint, uHorizonCol, 0.45) * uDayLum;
+  vec3 lit = baseDetail * (envLight * 1.45 + uSunCol * (0.18 + 0.34 * pow(azimAlign, 2.0)) * (1.0 - uNight * 0.82));
+  lit += uSunCol * mieGlow * (0.22 + 0.48 * uWarmth) * (0.35 + 0.65 * shapedLum) * (1.0 - uGrey * 0.65);
+
+  // Night moonlight: cool silver-indigo mountain silhouettes with faint snow/ridge sheen
+  if (uNight > 0.01) {
+    vec3 moonCol = vec3(0.055, 0.082, 0.145) * (0.35 + 1.15 * shapedLum) + uHorizonCol * 0.45;
+    lit = mix(lit, moonCol, uNight * 0.86);
+  }
+
+  // Height-dependent atmospheric perspective:
+  // - Lower third melts into exact horizon fog colour (zero seam with water/ground haze)
+  // - Middle band carries aerial-perspective haze (thickening naturally in mist/rain weather)
+  // - Upper third blends toward sky dome colour before alpha reaches zero
+  float weatherHaze = clamp(uHazeMix + uGrey * 0.28 + clamp((uFogDensity - 0.002) * 38.0, 0.0, 0.42), 0.12, 0.92);
+  float lowMist = 1.0 - smoothstep(0.04, uBotFeather + 0.18, v);
+  float highSky = smoothstep(topStart - 0.14, min(0.96, topStart + 0.24), v);
+  vec3 skyMatch = mix(uHorizonCol, uSkyTint * uDayLum + uSunCol * mieGlow * 0.35, smoothstep(0.15, 0.85, v));
+
+  vec3 col = mix(lit, uHorizonCol, clamp(weatherHaze * 0.72 + lowMist * 0.88, 0.0, 1.0));
+  col = mix(col, skyMatch, highSky * 0.82);
+
+  // Sky-region luminance suppression near top so bright sky pixels in JPG dissolve cleanly
+  float skyPixelSoft = 1.0 - smoothstep(0.55, 0.88, v) * smoothstep(0.58, 0.92, lum) * 0.45;
+  float alpha = botAlpha * topAlpha * skyPixelSoft * uOpacity;
+  // In dense mist/storm, distant vista softens further into the fog bank
+  alpha *= 1.0 - clamp((uFogDensity - 0.006) * 28.0, 0.0, 0.55);
+
+  if (alpha < 0.003) discard;
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+/* Multi-layer Atmospheric Vista Horizon Cylinder placed at ~920..1400 m behind 3D mountains.
+   Never casts shadows, never participates in collisions or GTAO (`userData.ridge = true`,
+   `userData.noAO = true`, `userData.noMerge = true`), and blends seamlessly between horizon
+   fog below and the live Sky dome above across all times of day & weather presets. */
+export function createVistaHorizon(spotId, opts = {}) {
+  const {
+    center = [0, 0],
+    innerRadius = 1080,
+    outerRadius = 1360,
+    innerHeight = 420,
+    outerHeight = 560,
+    yOffset = -28,
+    opacity = 1.0,
+    botFeather = 0.28,
+    topFeather = 0.66,
+    backdropFile = null
+  } = opts;
+
+  const group = new THREE.Group();
+  group.name = `vista-horizon-${spotId}`;
+  group.userData.ridge = true;
+  group.userData.noAO = true;
+  group.userData.noMerge = true;
+
+  const geo = getVistaCylinderGeo();
+  const fallback = getFallbackVistaTex();
+  const rec = backdropFile
+    ? customTexRecord(backdropFile, { srgb: true, clampEdge: false })
+    : backdropTexForSpot(spotId);
+
+  const layers = [
+    // Outer grand panoramic mountain / alpine / coastal-cliff range
+    {
+      r: outerRadius, h: outerHeight, y: yOffset,
+      repeatX: 6.0, azimShift: 0.0,
+      opacity: 0.86 * opacity, hazeMix: 0.26,
+      botF: botFeather, topF: topFeather, contrast: 1.08,
+      renderOrder: 0.2
+    },
+    // Inner atmospheric mist-veil foothills ring (coprime 5x repeat + azimuth offset for parallax depth)
+    {
+      r: innerRadius, h: innerHeight, y: yOffset - 8,
+      repeatX: 5.0, azimShift: 0.37,
+      opacity: 0.42 * opacity, hazeMix: 0.58,
+      botF: Math.min(0.42, botFeather + 0.06), topF: Math.max(0.50, topFeather - 0.08), contrast: 0.92,
+      renderOrder: 0.4
+    }
+  ];
+
+  const mats = [];
+  for (const L of layers) {
+    const uniforms = {
+      uMap: { value: rec && rec.loaded ? rec.tex : fallback },
+      uHasTex: { value: rec && rec.loaded ? 1 : 0 },
+      uRepeatX: { value: L.repeatX },
+      uAzimShift: { value: L.azimShift },
+      uOpacity: { value: L.opacity },
+      uHazeMix: { value: L.hazeMix },
+      uBotFeather: { value: L.botF },
+      uTopFeather: { value: L.topF },
+      uContrast: { value: L.contrast },
+      uTime: VISTA_LIGHT.uTime,
+      uSunDir: VISTA_LIGHT.uSunDir,
+      uSunCol: VISTA_LIGHT.uSunCol,
+      uSkyTint: VISTA_LIGHT.uSkyTint,
+      uHorizonCol: VISTA_LIGHT.uHorizonCol,
+      uDayLum: VISTA_LIGHT.uDayLum,
+      uWarmth: VISTA_LIGHT.uWarmth,
+      uNight: VISTA_LIGHT.uNight,
+      uGrey: VISTA_LIGHT.uGrey,
+      uFogDensity: VISTA_LIGHT.uFogDensity
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: VISTA_VERT,
+      fragmentShader: VISTA_FRAG,
+      side: THREE.BackSide,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      fog: false
+    });
+    mats.push(mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(center[0], L.y, center[1]);
+    mesh.scale.set(L.r, L.h, L.r);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = L.renderOrder;
+    mesh.userData.ridge = true;
+    mesh.userData.noAO = true;
+    mesh.userData.noMerge = true;
+    group.add(mesh);
+  }
+
+  if (rec && !rec.loaded && !rec.failed) {
+    rec.clones.push((loadedTex) => {
+      loadedTex.userData.shared = true;
+      for (const m of mats) {
+        m.uniforms.uMap.value = loadedTex;
+        m.uniforms.uHasTex.value = 1;
+      }
+    });
+  }
+
+  return group;
+}
 
 export const TIMES = {
   dawn: {
@@ -341,6 +621,22 @@ export function createSky(scene, renderer) {
       state.fog.near = c.fogD * w.fogMul;
       state.fog.far = c.fogF * (w.fogFall || 1);
     }
+    // Synchronize shared VISTA_LIGHT uniforms so all spot vista horizon rings relight seamlessly
+    VISTA_LIGHT.uSunDir.value.copy(state.sunDir);
+    VISTA_LIGHT.uSunCol.value.copy(sun.color).multiplyScalar(Math.min(1.5, sun.intensity * 0.42));
+    VISTA_LIGHT.uSkyTint.value.copy(hemi.color);
+    if (state.fog) {
+      VISTA_LIGHT.uHorizonCol.value.copy(state.fog.color);
+      VISTA_LIGHT.uFogDensity.value = state.fog.near;
+    } else {
+      VISTA_LIGHT.uHorizonCol.value.set(c.fog);
+      VISTA_LIGHT.uFogDensity.value = c.fogD * w.fogMul;
+    }
+    const lowSun = smoothstepJS(-4, 4, c.elev) * (1 - smoothstepJS(9, 24, c.elev));
+    VISTA_LIGHT.uWarmth.value = clamp(lowSun * (1 - grey * 0.75), 0, 1);
+    VISTA_LIGHT.uDayLum.value = clamp(0.08 + 0.92 * smoothstepJS(-6, 16, c.elev), 0.07, 1.05) * (w.storm ? 0.62 : 1 - grey * 0.22);
+    VISTA_LIGHT.uNight.value = c.night;
+    VISTA_LIGHT.uGrey.value = grey;
   }
 
   /* Weather over the time of day. Under rain or a grey sky the light is flat and colourless:
@@ -400,6 +696,7 @@ export function createSky(scene, renderer) {
     applySky(state.current, state.weather);
     cloudMat.uniforms.uTime.value = time;
     starMat.uniforms.uTime.value = time;
+    VISTA_LIGHT.uTime.value = time;
     state.envIntensity = state.current.envI * (1 - state.weather.grey * 0.3);
     if (state.envDirty) {
       state.envDirty = false;

@@ -33,6 +33,7 @@ function canvasTex(key, w, h, draw, { srgb = true, repeat = [1, 1] } = {}) {
   const t = new THREE.CanvasTexture(c);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); t.anisotropy = 8;
+  t.userData.shared = true;
   mapCache.set(k, t);
   return t;
 }
@@ -102,6 +103,62 @@ const threadNormal = () => heightToNormal('thread', 64, 64, (g, w, h) => {
   for (let y = 0; y < h; y++) { const v = 128 + 100 * Math.sin((y / h) * Math.PI * 2 * 6); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, y, w, 1); }
 }, 3, [4, 1]);
 
+// fine silk whipping under clear epoxy on guide feet
+const wrapSilkNormal = () => heightToNormal('wrapsilk', 64, 128, (g, w, h) => {
+  for (let y = 0; y < h; y++) {
+    const v = 128 + 52 * Math.sin((y / h) * Math.PI * 2 * 28);
+    g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, y, w, 1);
+  }
+}, 0.9, [1, 1]);
+
+/* High-visibility orange-white solid sensitive tip paint (高敏橙白竿梢涂装):
+   v = 0 at carbon-to-solid-tip junction (gold collar), v = 1 at the very tip. */
+function tipSightMaps(kind) {
+  const key = kind === 'pole' ? 'pole' : kind === 'fly' ? 'fly' : 'solid';
+  const map = canvasTex('tipsight_' + key, 64, 512, (g, w, h) => {
+    // Base: crisp optic pearl white
+    g.fillStyle = '#f7f9fc'; g.fillRect(0, 0, w, h);
+    // Note: in Canvas 2D y=0 is top (v=1 at tip in Three.js), y=h is bottom (v=0 at junction)
+    const band = (v0, v1, col) => {
+      const y0 = Math.round((1 - v1) * h), y1 = Math.round((1 - v0) * h);
+      g.fillStyle = col; g.fillRect(0, y0, w, Math.max(1, y1 - y0));
+    };
+    if (key === 'pole') {
+      // Classic high-vis pole tip: gold junction ring, alternating signal-orange, optic-white & black sight marks
+      band(0.00, 0.035, '#15181c');
+      band(0.035, 0.075, '#dda83c');
+      band(0.075, 0.095, '#15181c');
+      band(0.095, 0.28, '#f8fafc');
+      band(0.28, 0.30, '#16181c');
+      band(0.30, 0.50, '#ff4810');
+      band(0.50, 0.52, '#16181c');
+      band(0.52, 0.70, '#f8fafc');
+      band(0.70, 0.72, '#16181c');
+      band(0.72, 1.00, '#ff3b0a');
+    } else if (key === 'fly') {
+      // Subtle high-vis sight wrap near tip-top for stream indicator reading
+      band(0.00, 0.08, '#dda83c');
+      band(0.08, 0.48, '#f6f5ee');
+      band(0.48, 0.54, '#1c201c');
+      band(0.54, 1.00, '#ff5218');
+    } else {
+      // Taftec / Megatop solid sensitive tip: gold transition collar -> optic white -> orange/white strike gauges -> signal orange apex
+      band(0.00, 0.025, '#121519');
+      band(0.025, 0.065, '#dfa93a');
+      band(0.065, 0.085, '#121519');
+      band(0.085, 0.40, '#f8fafc');
+      band(0.23, 0.265, '#ff4810');
+      band(0.40, 0.42, '#14161a');
+      band(0.42, 0.58, '#ff4810');
+      band(0.58, 0.60, '#14161a');
+      band(0.60, 0.73, '#f8fafc');
+      band(0.73, 0.75, '#14161a');
+      band(0.75, 1.00, '#ff3e0d');
+    }
+  });
+  return map;
+}
+
 /* ---------- materials ---------- */
 export const ROD_MAT = {
   blank: (color = 0x15191c) => {
@@ -118,6 +175,26 @@ export const ROD_MAT = {
     });
     return m;
   },
+  tipSight: (kind, y0, spanY) => {
+    const base = tipSightMaps(kind);
+    const t = base.clone();
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.repeat.set(1, 1 / Math.max(0.02, spanY));
+    t.offset.set(0, -y0 / Math.max(0.02, spanY));
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return new THREE.MeshPhysicalMaterial({
+      map: t,
+      emissive: 0xffffff,
+      emissiveMap: t,
+      emissiveIntensity: 0.16,
+      roughness: 0.20,
+      metalness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05
+    });
+  },
   eva: () => { const m = new THREE.MeshStandardMaterial({ color: 0x18191a, roughness: 0.93, normalMap: evaNormal() }); m.normalScale.set(0.8, 0.8); return m; },
   cork: (len) => {
     const c = corkMaps(len);
@@ -129,9 +206,17 @@ export const ROD_MAT = {
   knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
   seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
   hood: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.22, metalness: 1 }),
-  frame: () => new THREE.MeshStandardMaterial({ color: 0x484d54, roughness: 0.24, metalness: 1 }),
-  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x111316, roughness: 0.05, metalness: 0.45, clearcoat: 1 }),
-  wrap: (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.28, clearcoat: 0.92, clearcoatRoughness: 0.12 }),
+  frame: () => new THREE.MeshPhysicalMaterial({ color: 0x5c636c, roughness: 0.19, metalness: 1, clearcoat: 0.35, clearcoatRoughness: 0.12 }),
+  // Deep obsidian mirror-polished Fuji SiC ceramic ring
+  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x090c10, roughness: 0.025, metalness: 0.56, clearcoat: 1.0, clearcoatRoughness: 0.015, reflectivity: 1.0, specularIntensity: 1.0 }),
+  // High-build UV-cured glossy epoxy thread wrap
+  wrap: (color) => {
+    const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.13, metalness: 0.06, clearcoat: 1.0, clearcoatRoughness: 0.025, specularIntensity: 1.0, normalMap: wrapSilkNormal() });
+    m.normalScale.set(0.22, 0.22);
+    return m;
+  },
+  // Metallic 24K gold trim band (金色细装饰箍圈)
+  goldTrim: () => new THREE.MeshPhysicalMaterial({ color: 0xdfa93a, metalness: 1.0, roughness: 0.15, clearcoat: 0.72, clearcoatRoughness: 0.08 }),
   rubber: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 }),
   wood: () => new THREE.MeshPhysicalMaterial({ color: 0x6a3a1e, roughness: 0.35, clearcoat: 1 })
 };
@@ -185,17 +270,18 @@ function strut(a, b, w0, w1, t0, t1, mat) {
   return m;
 }
 
-/* one guide: a single ring in a frame, tapering legs, a flat foot seated on the blank and a
-   thin thread wrap over the foot. Built in the rod's frame at +y = stand-off from the blank,
-   +z = along the blank toward the tip; the blank runs through the origin. */
-function guide({ ring, height, blankR, rAt, wrapMat, frameMat, insertMat, single = false, snake = false }) {
+/* one guide: a single ring in a frame, tapering legs, a flat foot seated on the blank, a
+   domed glossy UV-epoxy thread wrap over each foot and fine 24K gold trim bands. Built in the
+   rod's frame at +y = stand-off from the blank, +z = along the blank toward the tip. */
+function guide({ ring, height, blankR, rAt, wrapMat, goldTrimMat, frameMat, insertMat, single = false, snake = false, leanFwd = 0 }) {
   const g = new THREE.Group();
   const R = ring;                                     // outer radius of the frame
-  const ft = Math.max(0.00026, R * 0.075);            // frame wire
-  const it = Math.max(0.00024, R * 0.085);            // ceramic insert ring
-  const footLen = Math.max(0.0085, Math.min(0.021, height * 0.62));
-  const fz = footLen * (single ? 0.6 : 0.58);
+  const ft = Math.max(0.00028, R * 0.078);            // frame wire
+  const it = Math.max(0.00030, R * 0.105);            // deep obsidian Fuji SiC ceramic insert ring
+  const footLen = Math.max(0.0095, Math.min(0.023, height * 0.65));
+  const fz = footLen * (single ? 0.58 : 0.60);
   const feet = single ? [fz] : [fz, -fz];
+  const zRing = leanFwd * height;
   if (snake) {
     // a snake guide: a wire spiral of 1.5 turns, leading along the blank, the ends dropping to the feet
     const N = 34, pts = [];
@@ -206,37 +292,74 @@ function guide({ ring, height, blankR, rAt, wrapMat, frameMat, insertMat, single
     const c = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, Math.max(0.0003, R * 0.13), 6, false), frameMat));
     const w = Math.max(0.0004, R * 0.16);
-    strut(pts[0], new THREE.Vector3(0, rAt(-fz * 0.42) + 0.0002, -fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat);
-    strut(pts[N], new THREE.Vector3(0, rAt(fz * 0.42) + 0.0002, fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat);
+    g.add(strut(pts[0], new THREE.Vector3(0, rAt(-fz * 0.42) + 0.0002, -fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat));
+    g.add(strut(pts[N], new THREE.Vector3(0, rAt(fz * 0.42) + 0.0002, fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat));
   } else {
-    const fr = new THREE.Mesh(new THREE.TorusGeometry(R - ft, ft, 8, 26), frameMat);
-    const ins = new THREE.Mesh(new THREE.TorusGeometry(R - 2 * ft - it, it, 8, 26), insertMat);
-    fr.position.y = ins.position.y = height; g.add(fr, ins);
+    // Frame ring + recessed deep obsidian high-gloss Fuji SiC ceramic insert
+    const fr = new THREE.Mesh(new THREE.TorusGeometry(R - ft, ft, 10, 30), frameMat);
+    const ins = new THREE.Mesh(new THREE.TorusGeometry(R - 1.85 * ft - it, it, 12, 32), insertMat);
+    fr.position.set(0, height, zRing);
+    ins.position.set(0, height, zRing);
+    fr.rotation.x = ins.rotation.x = -leanFwd * 0.65;
+    g.add(fr, ins);
     // legs from the lower rim of the frame down onto the feet
-    const wTop = Math.max(0.00055, R * 0.26), wBot = Math.max(0.0008, R * 0.5);
-    const tTop = Math.max(0.0004, R * 0.14), tBot = Math.max(0.0005, R * 0.2);
+    const wTop = Math.max(0.00058, R * 0.27), wBot = Math.max(0.00088, R * 0.52);
+    const tTop = Math.max(0.00042, R * 0.15), tBot = Math.max(0.00054, R * 0.22);
     for (const z of feet) {
-      const a = new THREE.Vector3(Math.sign(z) * R * 0.06, height - R * 0.86, z * 0.12);
-      const b = new THREE.Vector3(0, rAt(z) + 0.0005, z);
+      const a = new THREE.Vector3(Math.sign(z) * R * 0.08, height - R * 0.86, zRing + z * 0.12);
+      const b = new THREE.Vector3(0, rAt(z) + 0.00055, z);
       g.add(strut(a, b, wTop, wBot, tTop, tBot, frameMat));
     }
+    // Anti-tangle side brace on tall KL-H stripper / reduction guides
+    if (!single && height > 0.018) {
+      for (const sd of [-1, 1]) {
+        const aSide = new THREE.Vector3(sd * (R - ft * 0.6), height - R * 0.28, zRing);
+        const bSide = new THREE.Vector3(sd * R * 0.16, rAt(-fz * 0.55) + 0.0007, -fz * 0.55);
+        g.add(strut(aSide, bSide, wTop * 0.68, wBot * 0.65, tTop * 0.75, tBot * 0.75, frameMat));
+      }
+    }
   }
-  // the feet: a flat pad on the blank, and the thread wrap over it
+  // the feet: a flat pad on the blank, domed epoxy silk wrap over it, and fine 24K gold trim bands
   for (const z of feet) {
-    const fl = single ? footLen : footLen * 0.62;
-    const w = Math.max(0.0016, R * 0.72);
+    const fl = single ? footLen * 1.08 : footLen * 0.72;
+    const w = Math.max(0.0016, R * 0.74);
     const r0 = rAt(z - fl / 2), r1 = rAt(z + fl / 2);
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.00045, fl), frameMat);
-    pad.position.set(0, (r0 + r1) / 2 + 0.0002, z);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.00046, fl * 0.82), frameMat);
+    pad.position.set(0, (r0 + r1) / 2 + 0.00022, z);
     pad.rotation.x = -Math.atan2(r1 - r0, fl);
     g.add(pad);
-    // thread: a thin taper over the blank, only as long as the foot, barely proud of it
-    const th = 0.00022;
-    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(r1 + th, r0 + th, fl * 0.92, 16, 1, true), wrapMat);
-    wrap.rotation.x = Math.PI / 2; wrap.position.set(0, 0, z);
+    // Domed UV-epoxy thread wrap barrel (lathed along +y, rotated to +z)
+    const coatH = Math.max(0.00046, Math.min(0.00075, R * 0.065 + 0.00034));
+    const prof = [];
+    const NS = 8;
+    for (let k = 0; k <= NS; k++) {
+      const u = k / NS;
+      const zz = -fl * 0.52 + u * fl * 1.04;
+      const rb = rAt(z + zz);
+      // Smooth meniscus ramp at ends, plump glossy plateau over the guide foot
+      const dome = Math.sin(Math.PI * u);
+      const crown = Math.pow(dome, 0.52) * coatH;
+      prof.push(new THREE.Vector2(rb + 0.00006 + crown, zz));
+    }
+    const wrapGeo = new THREE.LatheGeometry(prof, 20);
+    wrapGeo.rotateX(Math.PI / 2);
+    const wrap = new THREE.Mesh(wrapGeo, wrapMat);
+    wrap.position.set(0, 0, z);
     g.add(wrap);
+    // Fine metallic gold trim collars (金色细装饰箍圈) inlaid at both borders of the epoxy wrap
+    if (goldTrimMat) {
+      const trimW = Math.max(0.0012, fl * 0.13);
+      for (const side of [-1, 1]) {
+        const tz = z + side * (fl * 0.40);
+        const rt = rAt(tz) + coatH * 0.72;
+        const trim = new THREE.Mesh(new THREE.CylinderGeometry(rt, rt, trimW, 20, 1, true), goldTrimMat);
+        trim.rotation.x = Math.PI / 2;
+        trim.position.set(0, 0, tz);
+        g.add(trim);
+      }
+    }
   }
-  return { group: mergeByMaterial(g), ringCenter: new THREE.Vector3(0, height, 0), hole: R - 2 * ft - 2 * it };
+  return { group: mergeByMaterial(g), ringCenter: new THREE.Vector3(0, height, zRing), hole: Math.max(0.0008, R - 2 * ft - 2 * it) };
 }
 
 export function createRod(spec) {
@@ -262,22 +385,29 @@ export function createRod(spec) {
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(idx);
-  // colour: a painted tip on poles (alternate bands, the last 25 cm) and a slightly lighter last metre
+  // High-visibility orange-white solid sensitive tip section (高敏橙白涂装)
+  const tipSightLen = kind === 'pole' ? Math.min(0.30, length * 0.09)
+    : kind === 'inline' ? Math.min(0.16, length * 0.19)
+    : kind === 'fly' ? 0.09
+    : Math.min(0.24, length * 0.12);
+  const tipRingStart = Math.max(1, Math.min(segs - 2, Math.round((1 - tipSightLen / length) * segs)));
+  const sTip0 = tipRingStart / segs;
   const col = new Float32Array(ringCount * (radial + 1) * 3);
-  const tipC = new THREE.Color(tipColor);
   for (let i = 0; i <= segs; i++) {
     const s = i / segs;
-    const paint = kind === 'pole' && s > 1 - 0.25 / length && ((Math.floor((1 - s) * length * 20)) % 2 === 0);
-    const tipPaint = kind !== 'pole' && s > 1 - 0.12 / length;
     for (let j = 0; j <= radial; j++) {
       const k = (i * (radial + 1) + j) * 3;
-      const c = paint || tipPaint ? tipC : new THREE.Color(1, 1, 1);
-      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+      col[k] = 1; col[k + 1] = 1; col[k + 2] = 1;
       uv[(i * (radial + 1) + j) * 2] = j / radial; uv[(i * (radial + 1) + j) * 2 + 1] = s * length;
     }
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mesh = new THREE.Mesh(geo, material);
+  const splitIdx = tipRingStart * radial * 6;
+  geo.clearGroups();
+  geo.addGroup(0, splitIdx, 0);
+  geo.addGroup(splitIdx, idx.length - splitIdx, 1);
+  const tipMat = ROD_MAT.tipSight(kind, sTip0 * length, Math.max(0.02, (1 - sTip0) * length));
+  const mesh = new THREE.Mesh(geo, [material, tipMat]);
   mesh.castShadow = true; mesh.frustumCulled = false;
   group.add(mesh);
   // a telescopic pole steps down a little at each joint, where the next section comes out
@@ -288,7 +418,9 @@ export function createRod(spec) {
     return r;
   };
 
-  const frameMat = ROD_MAT.frame(), insertMat = ROD_MAT.insert(), wrapMat = ROD_MAT.wrap(spec.wrapColor || (kind === 'fly' ? 0x3a4a2a : 0x1a1f2a));
+  const frameMat = ROD_MAT.frame(), insertMat = ROD_MAT.insert();
+  const wrapMat = ROD_MAT.wrap(spec.wrapColor || (kind === 'fly' ? 0x263822 : kind === 'conv' ? 0x2b1014 : 0x161c28));
+  const goldTrimMat = ROD_MAT.goldTrim();
   const shapesExtra = [];
   /* a hook keeper: a wire loop on a short leg whose foot is whipped to the blank with thread;
      the loop stands in the plane of the rod, its lowest point clear of the blank */
@@ -384,14 +516,15 @@ export function createRod(spec) {
       hw.add(fore);
       foreEnd = sl + foreLen;
     } else foreEnd = Math.max(seatLen, r1 + 0.028);
-    // a winding check where the foregrip meets the blank: a short turned collar, then a band of
-    // thread epoxied round the blank (a trim wrap)
+    // a winding check where the foregrip meets the blank: a turned collar, glossy epoxy wrap & double gold trim rings
     {
       const rc = radiusAt(foreEnd / length);
       const chk = T_([[rc * 1.9, foreEnd - 0.004], [rc * 1.75, foreEnd + 0.001], [rc * 1.3, foreEnd + 0.005], [rc * 1.06, foreEnd + 0.009]], ROD_MAT.seat(), 20);
       hw.add(chk);
-      const tw = T_([[rc * 1.02, foreEnd + 0.009], [rc * 1.05, foreEnd + 0.010], [rc * 1.05, foreEnd + 0.024], [rc * 1.02, foreEnd + 0.025]], wrapMat, 18);
-      hw.add(tw);
+      const tw = T_([[rc * 1.02, foreEnd + 0.009], [rc * 1.08, foreEnd + 0.011], [rc * 1.08, foreEnd + 0.026], [rc * 1.02, foreEnd + 0.028]], wrapMat, 20);
+      const gt1 = T_([[rc * 1.085, foreEnd + 0.0105], [rc * 1.095, foreEnd + 0.0115], [rc * 1.095, foreEnd + 0.0138], [rc * 1.085, foreEnd + 0.0145]], goldTrimMat, 20);
+      const gt2 = T_([[rc * 1.085, foreEnd + 0.0225], [rc * 1.095, foreEnd + 0.0235], [rc * 1.095, foreEnd + 0.0258], [rc * 1.085, foreEnd + 0.0265]], goldTrimMat, 20);
+      hw.add(tw, gt1, gt2);
     }
     keeperAt(hw, foreEnd + 0.045, guidesUp ? 1 : -1, radiusAt((foreEnd + 0.045) / length));
   }
@@ -431,42 +564,84 @@ export function createRod(spec) {
   const decalS = foreEnd + 0.1, decalLen = Math.min(0.07, spec.decalLen || 0.05);
 
   /* ---- guides or pole joints ---- */
-  const parts = [];
+  const parts = [], jointParts = [];
   const nG = guides;
   if (nG) {
     const s0 = (foreEnd + (kind === 'fly' ? 0.35 : kind === 'conv' ? 0.18 : 0.42)) / length;
     for (let i = 0; i < nG; i++) {
       const u = i / Math.max(1, nG - 1);
       const s = Math.min(0.985, s0 + (0.985 - s0) * (1 - Math.pow(1 - u, 1.35)));
-      // ring and height fall off from the butt guide to the small ones near the tip
-      let ring, height;
-      if (kind === 'spin') { ring = lerp(0.011, 0.0028, Math.pow(u, 0.6)); height = lerp(0.034, 0.006, Math.pow(u, 0.55)); }
-      else if (kind === 'fly') { ring = i === 0 ? 0.0055 : lerp(0.0032, 0.0022, u); height = i === 0 ? 0.016 : 0.0055; }
-      else if (kind === 'inline') { ring = lerp(0.0045, 0.0025, u); height = lerp(0.012, 0.005, u); }
-      else { ring = lerp(0.0055, 0.0028, u); height = lerp(0.013, 0.0055, u); }
+      // ring and height fall off from the butt/stripper guide to the small running guides near the tip
+      let ring, height, leanFwd = 0;
+      if (kind === 'spin') {
+        ring = lerp(0.0124, 0.0028, Math.pow(u, 0.58));
+        height = lerp(0.036, 0.006, Math.pow(u, 0.54));
+        leanFwd = lerp(0.20, 0.06, u);          // Fuji KL-H forward anti-tangle lean
+      } else if (kind === 'fly') {
+        ring = i === 0 ? 0.0058 : lerp(0.0032, 0.0022, u);
+        height = i === 0 ? 0.0165 : 0.0055;
+      } else if (kind === 'inline') {
+        ring = lerp(0.0046, 0.0025, u);
+        height = lerp(0.012, 0.005, u);
+      } else {
+        ring = lerp(0.0062, 0.0028, u);
+        height = lerp(0.014, 0.0055, u);
+        leanFwd = lerp(0.14, 0.05, u);
+      }
       const br = radiusAt(s);
-      const gd = guide({ ring, height, blankR: br, rAt: (dz) => radiusAt(clamp(s + dz / length, 0, 1)) * 1.002, wrapMat, frameMat, insertMat, single: u > 0.45, snake: kind === 'fly' && i > 0 });
+      const gd = guide({
+        ring, height, blankR: br,
+        rAt: (dz) => radiusAt(clamp(s + dz / length, 0, 1)) * 1.002,
+        wrapMat, goldTrimMat, frameMat, insertMat,
+        single: u > 0.45,
+        snake: kind === 'fly' && i > 0,
+        leanFwd
+      });
       gd.s = s; group.add(gd.group); parts.push(gd);
     }
+  } else if (kind === 'pole') {
+    // Telescopic section mouths: glossy epoxy reinforcement bands + fine gold trim collars
+    for (const js of jointAt) {
+      const jr = radiusAt(js) * 1.02;
+      const jg = new THREE.Group();
+      const ew = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.06, jr * 1.08, 0.012, 18, 1, true), wrapMat);
+      ew.rotation.x = Math.PI / 2; ew.position.z = -0.006;
+      const gt = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.09, jr * 1.09, 0.0024, 18, 1, true), goldTrimMat);
+      gt.rotation.x = Math.PI / 2; gt.position.z = -0.0012;
+      jg.add(ew, gt);
+      const gd = { group: mergeByMaterial(jg), s: js };
+      group.add(gd.group);
+      jointParts.push(gd);
+    }
   }
-  // the tip-top: a tube epoxied over the tip, a bent neck and a ring the line runs through.
+  // the tip-top: a tube epoxied over the tip with gold trim collar, anti-tangle struts and Fuji SiC ring.
   // Built in the guide's frame: +y stands off the blank, +z runs along it toward the tip.
   const tipTop = new THREE.Group();
-  const tipRingR = kind === 'pole' ? 0 : Math.max(0.0019, tip * 1.3);
-  const tipStand = tipRingR * 1.4;                      // the ring's centre, off the blank
+  const tipRingR = kind === 'pole' ? 0 : Math.max(0.0021, tip * 1.38);
+  const tipStand = tipRingR * 1.42;                     // the ring's centre, off the blank
   const tipRingL = new THREE.Vector3();
   if (kind !== 'pole') {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.16, tip * 1.34, 0.0075, 12, 1, true), frameMat);
-    tube.rotation.x = Math.PI / 2; tube.position.z = -0.0034; tipTop.add(tube);
-    const col = new THREE.Mesh(new THREE.TorusGeometry(tip * 1.2, tip * 0.2, 6, 14), frameMat);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.18, tip * 1.36, 0.0078, 16, 1, true), frameMat);
+    tube.rotation.x = Math.PI / 2; tube.position.z = -0.0036; tipTop.add(tube);
+    // Epoxy tie-in & fine gold trim band behind the tip-top sleeve
+    const epox = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.38, tip * 1.12, 0.0065, 16, 1, true), wrapMat);
+    epox.rotation.x = Math.PI / 2; epox.position.z = -0.0102; tipTop.add(epox);
+    const gTrim = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.40, tip * 1.38, 0.0018, 16, 1, true), goldTrimMat);
+    gTrim.rotation.x = Math.PI / 2; gTrim.position.z = -0.0078; tipTop.add(gTrim);
+    const col = new THREE.Mesh(new THREE.TorusGeometry(tip * 1.22, tip * 0.2, 8, 16), frameMat);
     col.position.z = 0.0004; tipTop.add(col);
     tipTop.add(strut(new THREE.Vector3(0, 0.0004, 0.0002), new THREE.Vector3(0, tipStand - tipRingR * 0.24, 0), tip * 1.5, tipRingR * 0.46, tip * 1.1, tipRingR * 0.3, frameMat));
-    const fr = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.86, tipRingR * 0.2, 8, 18), frameMat); fr.position.y = tipStand; tipTop.add(fr);
-    const ins = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.62, tipRingR * 0.13, 8, 18), insertMat); ins.position.y = tipStand; tipTop.add(ins);
+    for (const sd of [-1, 1]) {
+      tipTop.add(strut(new THREE.Vector3(sd * tipRingR * 0.72, tipStand, 0), new THREE.Vector3(sd * tip * 0.9, 0.0003, -0.0042), tipRingR * 0.28, tip * 0.55, tipRingR * 0.22, tip * 0.45, frameMat));
+    }
+    const fr = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.88, tipRingR * 0.19, 10, 24), frameMat); fr.position.y = tipStand; tipTop.add(fr);
+    const ins = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.64, tipRingR * 0.145, 12, 26), insertMat); ins.position.y = tipStand; tipTop.add(ins);
     tipRingL.set(0, tipStand, 0);
   } else {
-    // a pole ends in a tiny line connector
-    const con = new THREE.Mesh(new THREE.SphereGeometry(tip * 1.6, 8, 6), ROD_MAT.hood()); tipTop.add(con);
+    // a pole ends in a braided red/gold lillian cord & swivel tip connector
+    const gTrim = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.25, tip * 1.25, 0.0022, 12), goldTrimMat);
+    gTrim.rotation.x = Math.PI / 2; gTrim.position.z = -0.002; tipTop.add(gTrim);
+    const con = new THREE.Mesh(new THREE.SphereGeometry(tip * 1.6, 10, 8), ROD_MAT.hood()); tipTop.add(con);
   }
   group.add(tipTop);
   // the line along the rod: reel → (the line hand, when one holds it) → guides → tip-top
@@ -490,6 +665,7 @@ export function createRod(spec) {
     tipPos: new THREE.Vector3(), tipVel: new THREE.Vector3(),
     reelMount: new THREE.Vector3(), reel, foreEnd, reelS,
     guidePoints: parts.map(() => new THREE.Vector3()),
+    guideHoles: parts.map((gd) => gd.hole),
     pose(base, axis) { rod.base.copy(base); rod.axis.copy(axis).normalize(); },
     /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8) */
     load(force, extra = 0) {
@@ -589,6 +765,16 @@ export function createRod(spec) {
         rod.guidePoints[gi].copy(gd.ringCenter).applyQuaternion(gd.group.quaternion).add(at);
         lp.setXYZ(gi + 2, rod.guidePoints[gi].x, rod.guidePoints[gi].y, rod.guidePoints[gi].z);
       });
+      jointParts.forEach((jp) => {
+        const f = jp.s * n, i0 = Math.floor(f), i1 = Math.min(n, i0 + 1), t = f - i0;
+        const at = V[6].lerpVectors(P[i0], P[i1], t);
+        const tt = V[7].copy(T[i1]);
+        const upS = V[8].copy(NB[i1]);
+        const xx = V[9].crossVectors(upS, tt).normalize();
+        m4.makeBasis(xx, upS, tt);
+        jp.group.quaternion.setFromRotationMatrix(m4);
+        jp.group.position.copy(at);
+      });
       // the tip-top rides the tip in the same frame as the guides, and the line ends in its ring
       {
         const upS = V[13].copy(NB[n]).multiplyScalar(guidesUp ? 1 : -1);
@@ -653,6 +839,7 @@ export function createRod(spec) {
   // only the blank, the grips and the reel body cast shadows
   const toDetail = (o) => o.traverse((x) => { if (x.isMesh || x.isLine) x.layers.set(1); });
   parts.forEach((gd) => { toDetail(gd.group); gd.group.traverse((x) => { if (x.isMesh) x.castShadow = false; }); });
+  jointParts.forEach((jp) => { toDetail(jp.group); jp.group.traverse((x) => { if (x.isMesh) x.castShadow = false; }); });
   toDetail(tipTop); toDetail(decal); toDetail(guideLine);
   if (reel) { toDetail(reel.group); let n = 0; reel.group.traverse((x) => { if (x.isMesh && n++ > 6) x.castShadow = false; }); }
   return rod;

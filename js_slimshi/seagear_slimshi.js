@@ -5,14 +5,53 @@
 
 import * as THREE from 'three';
 import { clamp, rand } from './core_slimshi.js';
-import { trebleHook, MAT } from './tackle_slimshi.js';
+import { trebleHook, splitRing, lureEye, MAT } from './tackle_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 /* ---------- skins ---------- */
-function canvasTex(w, h, paint) {
+function canvasTex(w, h, paint, shared = false) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   paint(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (shared) t.userData.shared = true;
   return t;
+}
+
+const seaSkinCache = new Map();
+function seaHoloMat(key, paintBase) {
+  if (seaSkinCache.has(key)) return seaSkinCache.get(key);
+  const W = 512, H = 128;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const drawAll = (holoImg) => {
+    paintBase(ctx, W, H, holoImg);
+  };
+  drawAll(null);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.userData.shared = true;
+  const mat = new THREE.MeshPhysicalMaterial({
+    map: tex,
+    roughness: 0.16,
+    metalness: 0.34,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    iridescence: 0.92,
+    iridescenceIOR: 1.68,
+    iridescenceThicknessRange: [220, 580]
+  });
+  applyCustomMap(mat, 'bumpMap', 'lure_holo_scale_slimshi.jpg', {
+    repeat: [2, 2], srgb: false,
+    onApply: (m, holoTex) => {
+      m.bumpScale = 0.00068;
+      drawAll(holoTex.image);
+      tex.needsUpdate = true;
+    }
+  });
+  applyCustomMap(mat, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 2], srgb: false });
+  seaSkinCache.set(key, mat);
+  return mat;
 }
 
 /* lathe around z: profile [[z, r]...], u runs round the body, v along it (nose = v 1) */
@@ -31,77 +70,92 @@ function latheZ(prof, segs = 40, sx = 1, sy = 1) {
 export function pencilLure() {
   const g = new THREE.Group();
   const L = 0.19;
-  // slim, deepest a third back from the nose, a long taper to a narrow tail; flattened sides
   const prof = [[-0.095, 0.0012], [-0.092, 0.004], [-0.08, 0.0072], [-0.055, 0.0105], [-0.02, 0.0135], [0.012, 0.0148], [0.035, 0.0145], [0.06, 0.0122], [0.078, 0.009], [0.088, 0.0062], [0.094, 0.0032], [0.096, 0.0006]];
-  const skin = canvasTex(512, 128, (c, w, h) => {
-    // u (x on canvas) goes round: 0 = back, 0.5 = belly; v (y on canvas) along the body
+  const bodyMat = seaHoloMat('pencil_sardine', (c, w, h, holoImg) => {
     const grd = c.createLinearGradient(0, 0, w, 0);
-    grd.addColorStop(0, '#0f2f58'); grd.addColorStop(0.12, '#2a63a8'); grd.addColorStop(0.2, '#b8c8dc');
-    grd.addColorStop(0.32, '#e8eef4'); grd.addColorStop(0.5, '#fbf8f0'); grd.addColorStop(0.68, '#e8eef4');
-    grd.addColorStop(0.8, '#b8c8dc'); grd.addColorStop(0.88, '#2a63a8'); grd.addColorStop(1, '#0f2f58');
+    grd.addColorStop(0, '#0b264a'); grd.addColorStop(0.12, '#1e589e'); grd.addColorStop(0.22, '#c0d2e4');
+    grd.addColorStop(0.34, '#edf2f7'); grd.addColorStop(0.5, '#fcfaf2'); grd.addColorStop(0.66, '#edf2f7');
+    grd.addColorStop(0.78, '#c0d2e4'); grd.addColorStop(0.88, '#1e589e'); grd.addColorStop(1, '#0b264a');
     c.fillStyle = grd; c.fillRect(0, 0, w, h);
-    // holographic scales on the flanks
-    for (let y = 0; y < h; y += 5) for (let x = 0; x < w; x += 6) {
-      const u = x / w; const flank = Math.min(Math.abs(u - 0.25), Math.abs(u - 0.75));
-      if (flank > 0.12) continue;
-      c.strokeStyle = `hsla(${(x * 3 + y * 5) % 360},70%,80%,${0.25 - flank})`;
-      c.beginPath(); c.arc(x + (y % 10 ? 3 : 0), y, 3, Math.PI * 0.1, Math.PI * 0.9); c.stroke();
+    if (holoImg && (holoImg.width || holoImg.naturalWidth)) {
+      c.save();
+      c.globalCompositeOperation = 'overlay'; c.globalAlpha = 0.78;
+      c.drawImage(holoImg, w * 0.10, 0, w * 0.30, h);
+      c.drawImage(holoImg, w * 0.60, 0, w * 0.30, h);
+      c.globalCompositeOperation = 'screen'; c.globalAlpha = 0.25;
+      c.drawImage(holoImg, w * 0.12, 0, w * 0.26, h);
+      c.drawImage(holoImg, w * 0.62, 0, w * 0.26, h);
+      c.restore();
+    } else {
+      for (let y = 0; y < h; y += 5) for (let x = 0; x < w; x += 6) {
+        const u = x / w; const flank = Math.min(Math.abs(u - 0.25), Math.abs(u - 0.75));
+        if (flank > 0.12) continue;
+        c.strokeStyle = `hsla(${(x * 3 + y * 5) % 360},70%,80%,${0.25 - flank})`;
+        c.beginPath(); c.arc(x + (y % 10 ? 3 : 0), y, 3, Math.PI * 0.1, Math.PI * 0.9); c.stroke();
+      }
     }
-    // lateral line and a gill flash near the nose
-    c.fillStyle = 'rgba(30,50,80,.35)'; c.fillRect(0, 0, w, 1);
-    for (const u of [0.25, 0.75]) { c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(u * w - 1, 0, 2, h); }
-    c.fillStyle = 'rgba(210,40,50,.55)';
-    for (const u of [0.25, 0.75]) c.fillRect(u * w - 18, h * 0.13, 36, 4);
+    // Pilchard lateral black spots + crimson gill flash
+    c.fillStyle = 'rgba(16,28,44,0.72)';
+    for (const u of [0.21, 0.79]) for (let k = 0; k < 6; k++) {
+      c.beginPath(); c.arc(u * w, h * (0.24 + k * 0.11), 2.8, 0, Math.PI * 2); c.fill();
+    }
+    for (const u of [0.25, 0.75]) { c.fillStyle = 'rgba(255,235,165,.42)'; c.fillRect(u * w - 1.5, 0, 3, h); }
+    c.fillStyle = 'rgba(215,32,42,.68)';
+    for (const u of [0.25, 0.75]) c.fillRect(u * w - 18, h * 0.13, 36, 4.5);
   });
-  const body = new THREE.Mesh(latheZ(prof, 48, 0.82, 1.08), new THREE.MeshPhysicalMaterial({ map: skin, roughness: 0.22, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05, iridescence: 0.5, iridescenceIOR: 1.4 }));
+  const body = new THREE.Mesh(latheZ(prof, 48, 0.82, 1.08), bodyMat);
   g.add(body);
-  // 3D eyes: a domed white with a black pupil, under the clear coat
+  // 3D amber predator fish eyes under clearcoat
   for (const sd of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0xf2e040, roughness: 0.15, clearcoat: 1 }));
-    eye.rotation.z = -sd * Math.PI / 2; eye.position.set(sd * 0.0098, 0.0028, 0.074);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0021, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0x080808, roughness: 0.1, clearcoat: 1 }));
-    pupil.rotation.z = -sd * Math.PI / 2; pupil.position.set(sd * 0.0118, 0.0028, 0.0745);
-    g.add(eye, pupil);
+    const e = lureEye(0.0044, 0xf4a824);
+    e.rotation.z = -sd * Math.PI / 2;
+    e.position.set(sd * 0.0098, 0.0028, 0.074);
+    g.add(e);
   }
-  // hardware: a nose eye, belly and tail eyes with split rings and heavy trebles
+  // Through-wire stainless eyelets + double-turn split rings + heavy micro-barb trebles
   const steel = MAT.chrome();
-  const ring = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
-  const nose = ring(0.0026, 0.0008); nose.position.set(0, 0, 0.0985); nose.rotation.y = Math.PI / 2; g.add(nose);
-  const sr = ring(0.0042, 0.0006); sr.position.set(0, 0, 0.104); g.add(sr);
-  const belly = ring(0.0022); belly.position.set(0, -0.0145, 0.018); belly.rotation.y = Math.PI / 2; g.add(belly);
-  const tailE = ring(0.0022); tailE.position.set(0, 0, -0.0975); tailE.rotation.y = Math.PI / 2; g.add(tailE);
-  const t1 = new THREE.Group(); t1.position.set(0, -0.019, 0.018); const tr1 = trebleHook(1.9); tr1.position.y = -0.016; t1.add(ring(0.0038, 0.0006), tr1); g.add(t1);
-  const t2 = new THREE.Group(); t2.position.set(0, -0.002, -0.103); const tr2 = trebleHook(1.9); tr2.position.y = -0.016; t2.add(ring(0.0038, 0.0006), tr2); g.add(t2);
+  const eyeLoop = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
+  const nose = eyeLoop(0.0026, 0.0008); nose.position.set(0, 0, 0.0985); nose.rotation.y = Math.PI / 2; g.add(nose);
+  const sr = splitRing(0.0042); sr.position.set(0, 0, 0.104); sr.rotation.y = Math.PI / 2; g.add(sr);
+  const belly = eyeLoop(0.0022); belly.position.set(0, -0.0145, 0.018); belly.rotation.y = Math.PI / 2; g.add(belly);
+  const tailE = eyeLoop(0.0022); tailE.position.set(0, 0, -0.0975); tailE.rotation.y = Math.PI / 2; g.add(tailE);
+  const t1 = new THREE.Group(); t1.position.set(0, -0.019, 0.018); const tr1 = trebleHook(1.9); tr1.position.y = -0.016; t1.add(splitRing(0.0038), tr1); g.add(t1);
+  const t2 = new THREE.Group(); t2.position.set(0, -0.002, -0.103); const tr2 = trebleHook(1.9); tr2.position.y = -0.016; t2.add(splitRing(0.0038), tr2); g.add(t2);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   let t = 0;
   return {
     group: g, kind: 'pencil', tieLocal: new THREE.Vector3(0, 0, 0.106), length: L,
-    /* hang 0..1: 1 when the lure hangs nose up from the rod tip, so the trebles swing round to
-       hang down along the body instead of sticking out of its belly */
     update(dt, wob, hang = 0) {
       t += dt;
-      // the hooks swing on their rings
       t1.rotation.x = hang * 1.45 + Math.sin(t * 7.3) * 0.3 * (0.3 + wob); t2.rotation.x = hang * 1.2 + (1 - hang) * 0.4 + Math.sin(t * 6.1 + 1) * 0.35 * (0.3 + wob);
       t1.rotation.z = Math.sin(t * 5.1) * 0.2 * wob; t2.rotation.z = Math.sin(t * 4.7 + 2) * 0.25 * wob;
     }
   };
 }
 
-/* ---------- a GT / tuna popper ----------
-   16 cm, 60 g: a fat body that tapers to the tail, a deep concave cup on a slanted face that
-   grabs water and throws it forward, through-wired eyes for a belly and a tail treble, the
-   tail treble dressed with bucktail. It floats tail down, the face just out of the water. */
+/* ---------- a GT / tuna popper ---------- */
 export function seaPopper() {
   const g = new THREE.Group();
   const prof = [[-0.082, 0.0016], [-0.078, 0.0055], [-0.06, 0.0105], [-0.03, 0.0152], [0.0, 0.0178], [0.03, 0.0186], [0.055, 0.0182], [0.07, 0.0176], [0.078, 0.0172]];
-  const skin = canvasTex(512, 128, (c, w, h) => {
+  const bodyMat = seaHoloMat('sea_popper_mackerel', (c, w, h, holoImg) => {
     const grd = c.createLinearGradient(0, 0, w, 0);
-    grd.addColorStop(0, '#103a2a'); grd.addColorStop(0.1, '#1f6a4a'); grd.addColorStop(0.2, '#c8d6c4');
-    grd.addColorStop(0.32, '#f2f2ea'); grd.addColorStop(0.5, '#fffdf4'); grd.addColorStop(0.68, '#f2f2ea');
-    grd.addColorStop(0.8, '#c8d6c4'); grd.addColorStop(0.9, '#1f6a4a'); grd.addColorStop(1, '#103a2a');
+    grd.addColorStop(0, '#0c3424'); grd.addColorStop(0.11, '#1a6646'); grd.addColorStop(0.22, '#c8dad0');
+    grd.addColorStop(0.34, '#f2f4ec'); grd.addColorStop(0.5, '#fffdf5'); grd.addColorStop(0.66, '#f2f4ec');
+    grd.addColorStop(0.78, '#c8dad0'); grd.addColorStop(0.89, '#1a6646'); grd.addColorStop(1, '#0c3424');
     c.fillStyle = grd; c.fillRect(0, 0, w, h);
-    // a mackerel back: dark wavy bars over the green
-    c.strokeStyle = 'rgba(8,24,16,.75)'; c.lineWidth = 3;
+    if (holoImg && (holoImg.width || holoImg.naturalWidth)) {
+      c.save();
+      c.globalCompositeOperation = 'overlay'; c.globalAlpha = 0.75;
+      c.drawImage(holoImg, w * 0.12, 0, w * 0.28, h);
+      c.drawImage(holoImg, w * 0.60, 0, w * 0.28, h);
+      c.restore();
+    } else {
+      for (let y = 0; y < h; y += 4) for (const u of [0.25, 0.75]) {
+        c.fillStyle = `hsla(${(y * 7) % 360},80%,82%,.35)`; c.fillRect(u * w - 22, y, 44, 2);
+      }
+    }
+    // Mackerel wavy bars over green back
+    c.strokeStyle = 'rgba(8,24,16,.78)'; c.lineWidth = 3;
     for (let i = 0; i < 12; i++) {
       const y0 = (i / 12) * h;
       c.beginPath();
@@ -111,45 +165,42 @@ export function seaPopper() {
       for (let x = w; x >= w * 0.84; x -= 4) c.lineTo(x, y0 + Math.sin(x * 0.12 + i) * 4);
       c.stroke();
     }
-    // a holographic flank band
-    for (let y = 0; y < h; y += 4) for (const u of [0.25, 0.75]) {
-      c.fillStyle = `hsla(${(y * 7) % 360},80%,82%,.35)`; c.fillRect(u * w - 22, y, 44, 2);
-    }
-    c.fillStyle = 'rgba(200,40,40,.6)'; for (const u of [0.25, 0.75]) c.fillRect(u * w - 20, h * 0.14, 40, 5);
+    c.fillStyle = 'rgba(210,36,36,.68)'; for (const u of [0.25, 0.75]) c.fillRect(u * w - 20, h * 0.14, 40, 5);
   });
-  const body = new THREE.Mesh(latheZ(prof, 48, 0.94, 1.04), new THREE.MeshPhysicalMaterial({ map: skin, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.04, metalness: 0.08 }));
+  const body = new THREE.Mesh(latheZ(prof, 48, 0.94, 1.04), bodyMat);
   g.add(body);
-  // the face: slanted back from the chin, with a deep cup; the cup's inside is painted red
+  // Slanted deep chugging cup painted bright crimson
   const face = new THREE.Group(); face.position.z = 0.078; face.rotation.x = -0.32;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.0158, 0.0022, 10, 40), new THREE.MeshPhysicalMaterial({ color: 0xf4f2ea, roughness: 0.25, clearcoat: 1 }));
-  const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0172, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshPhysicalMaterial({ color: 0xb8241e, roughness: 0.35, clearcoat: 0.8, side: THREE.DoubleSide }));
-  // a hollow: the cap's pole points back into the body and its rim sits on the face
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.0158, 0.0022, 10, 40), new THREE.MeshPhysicalMaterial({ color: 0xf4f2ea, roughness: 0.22, clearcoat: 1 }));
+  const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0172, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshPhysicalMaterial({ color: 0xc2221c, roughness: 0.26, clearcoat: 0.9, side: THREE.DoubleSide }));
   cup.scale.set(1, 0.55, 1); cup.rotation.x = -Math.PI / 2; cup.position.z = 0.0172 * Math.cos(Math.PI * 0.42) * 0.55;
-  // the face plate round the cup closes the body's end
-  const plate = new THREE.Mesh(new THREE.RingGeometry(0.0155, 0.0192, 40), new THREE.MeshPhysicalMaterial({ color: 0xf2f2ea, roughness: 0.25, clearcoat: 1, side: THREE.DoubleSide }));
+  const plate = new THREE.Mesh(new THREE.RingGeometry(0.0155, 0.0192, 40), new THREE.MeshPhysicalMaterial({ color: 0xf2f2ea, roughness: 0.22, clearcoat: 1, side: THREE.DoubleSide }));
   plate.position.z = -0.0012;
   face.add(rim, cup, plate);
   g.add(face);
   for (const sd of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0xf0e050, roughness: 0.1, clearcoat: 1 }));
-    eye.rotation.z = -sd * Math.PI / 2; eye.position.set(sd * 0.0162, 0.004, 0.058);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0x060606, roughness: 0.1, clearcoat: 1 }));
-    pupil.rotation.z = -sd * Math.PI / 2; pupil.position.set(sd * 0.0188, 0.004, 0.0585);
-    g.add(eye, pupil);
+    const e = lureEye(0.0056, 0xf6ae28);
+    e.rotation.z = -sd * Math.PI / 2;
+    e.position.set(sd * 0.0162, 0.004, 0.058);
+    g.add(e);
   }
   const steel = MAT.chrome();
-  const ring = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
-  // the line tie sits low in the cup, where the through-wire comes out
-  const tie = ring(0.0028, 0.0009); tie.position.set(0, -0.006, 0.086); tie.rotation.y = Math.PI / 2; g.add(tie);
-  const sr = ring(0.0055, 0.0008); sr.position.set(0, -0.006, 0.0925); g.add(sr);
-  const t1 = new THREE.Group(); t1.position.set(0, -0.021, 0.02); const tr1 = trebleHook(2.3); tr1.position.y = -0.019; t1.add(ring(0.005, 0.0008), tr1); g.add(t1);
-  const t2 = new THREE.Group(); t2.position.set(0, -0.001, -0.086); const tr2 = trebleHook(2.3); tr2.position.y = -0.019; t2.add(ring(0.005, 0.0008), tr2);
-  // bucktail on the tail treble: white hair with a few red strands
+  const eyeLoop = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
+  const tie = eyeLoop(0.0028, 0.0009); tie.position.set(0, -0.006, 0.086); tie.rotation.y = Math.PI / 2; g.add(tie);
+  const sr = splitRing(0.0054); sr.position.set(0, -0.006, 0.0925); sr.rotation.y = Math.PI / 2; g.add(sr);
+  const t1 = new THREE.Group(); t1.position.set(0, -0.021, 0.02); const tr1 = trebleHook(2.3); tr1.position.y = -0.019; t1.add(splitRing(0.005), tr1); g.add(t1);
+  const t2 = new THREE.Group(); t2.position.set(0, -0.001, -0.086); const tr2 = trebleHook(2.3); tr2.position.y = -0.019; t2.add(splitRing(0.005), tr2);
+  // Bucktail + gold Krystal-flash tinsel on the tail treble
   const hair = new THREE.Group();
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2;
-    const len = 0.03 + Math.random() * 0.012;
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0003, 0.0007, len, 3), new THREE.MeshStandardMaterial({ color: i % 7 === 0 ? 0xc8302a : 0xf2eee4, roughness: 1 }));
+  const goldFlash = MAT.gold();
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    const len = 0.03 + (i % 5) * 0.0028;
+    const isFlash = i % 4 === 0;
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(isFlash ? 0.00016 : 0.0003, isFlash ? 0.00024 : 0.0007, len, 4),
+      isFlash ? goldFlash : new THREE.MeshStandardMaterial({ color: i % 7 === 0 ? 0xc8302a : 0xf2eee4, roughness: 0.95 })
+    );
     m.geometry.translate(0, -len / 2, 0);
     m.position.set(Math.cos(a) * 0.002, -0.004, Math.sin(a) * 0.002); m.rotation.set(Math.sin(a) * 0.25, 0, Math.cos(a) * 0.25);
     hair.add(m);
@@ -224,7 +275,7 @@ const GULL_WING = (() => {
     // the trailing edge is white; small white mirrors on the black tips
     c.fillStyle = 'rgba(255,255,255,.85)'; c.fillRect(0, h - 7, w * 0.8, 7);
     c.fillStyle = '#f4f4f2'; for (const x of [0.87, 0.94]) { c.beginPath(); c.arc(x * w, h * 0.45, 4, 0, Math.PI * 2); c.fill(); }
-  }));
+  }, true));
 })();
 
 export function gull() {
@@ -322,7 +373,7 @@ export function slickMaterial() {
       img.data[i + 3] = a * 255;
     }
     c.putImageData(img, 0, 0);
-  });
+  }, true);
   return new THREE.MeshBasicMaterial({ map: slickTex, transparent: true, opacity: 0.12, depthWrite: false, fog: true });
 }
 
@@ -345,6 +396,6 @@ export function foamMaterial() {
       img.data[i] = 244; img.data[i + 1] = 248; img.data[i + 2] = 250; img.data[i + 3] = a * 255;
     }
     c.putImageData(img, 0, 0);
-  });
+  }, true);
   return new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 1, depthWrite: false, fog: true });
 }

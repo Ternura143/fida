@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, V } from './core_slimshi.js';
-import { hookMesh, trebleHook, MAT } from './tackle_slimshi.js';
+import { hookMesh, trebleHook, splitRing, lureEye, MAT } from './tackle_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 const T = Array.from({ length: 8 }, () => new THREE.Vector3());
 const bobQ = new THREE.Quaternion();
@@ -76,106 +77,193 @@ export function tubeLine(N, radius = 0.0018, color = 0xd6e84a) {
 }
 
 /* Flies tied on a small hook, built like the real thing (the fly cam sees them at 30 cm):
-   dry fly — fibre tail, tapered dubbed body with a rib, upright split wings, a dense hackle
-   collar standing square to the shank; nymph — gold bead, ribbed abdomen, dark thorax and a
-   wing case; streamer — cone head, flashy body, a long marabou tail that breathes. */
-function fibreRing(n, len, r0, axis, mat, spread = 1) {
+   dry fly — splayed microfibbet tail, tapered dubbed body with gold wire rib, upright barred
+   quill split wings, multi-tier radial grizzly/coachman rooster neck hackle collar;
+   nymph — high-polish slotted tungsten gold bead head + hot-spot collar, copper-ribbed abdomen,
+   glossy epoxy wing case & splayed partridge hackle legs;
+   streamer — machined brass/gold cone head + 3D amber eyes, holographic chenille body with
+   palmered hackle, breathing marabou plume & gold flash strands. */
+function fibreRing(n, len, r0, axis, mat, spread = 1, curveAmt = 0.08, axialSpan = 0) {
   const geos = [];
-  const base = new THREE.CylinderGeometry(0.00012, 0.00028, len, 3);
-  base.translate(0, len / 2, 0);
+  // Gracefully curved & needle-tapered rooster hackle barbule with micro-barb silhouette
+  const pts = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(len * curveAmt * 0.35, len * 0.48, 0),
+    new THREE.Vector3(len * curveAmt, len, 0)
+  ];
+  const base = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 5, 0.00018, 3, false);
+  const bp = base.attributes.position;
+  for (let k = 0; k < bp.count; k++) {
+    const u = clamp(bp.getY(k) / Math.max(1e-5, len), 0, 1);
+    const taper = 1 - u * 0.78;
+    const cx = len * curveAmt * u * u;
+    bp.setX(k, cx + (bp.getX(k) - cx) * taper);
+    bp.setZ(k, bp.getZ(k) * taper);
+  }
+  base.computeVertexNormals();
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+    const u = i / n;
+    const a = u * Math.PI * 2 * (axialSpan ? 2.5 : 1) + (i * 1.618 % 0.22);
     const g = base.clone();
-    g.rotateZ((Math.random() - 0.5) * 0.25 * spread);
+    const sc = 0.86 + ((i * 7) % 5) * 0.065;
+    g.scale(sc, sc, sc);
+    g.rotateZ(((i * 13 % 11) / 10 - 0.5) * 0.28 * spread);
     g.rotateX(a);
-    g.translate(axis, Math.cos(a) * r0, Math.sin(a) * r0);
+    g.translate(axis + (u - 0.5) * axialSpan, Math.cos(a) * r0, Math.sin(a) * r0);
     geos.push(g);
   }
+  base.dispose();
   return new THREE.Mesh(mergeGeometries(geos), mat);
 }
-function taperBody(len, r0, r1, mat, segs = 10) {
+function taperBody(len, r0, r1, mat, segs = 14) {
   const pts = [];
   for (let i = 0; i <= segs; i++) { const t = i / segs; pts.push(new THREE.Vector2(lerp(r0, r1, t) * (0.75 + 0.25 * Math.sin(Math.PI * t)), t * len)); }
-  const g = new THREE.LatheGeometry(pts, 12);
+  const g = new THREE.LatheGeometry(pts, 14);
   g.rotateX(Math.PI / 2); g.translate(0, 0, -len / 2);
   return new THREE.Mesh(g, mat);
 }
+const dubTexCache = new Map();
 function dubbingTexture(base, rib) {
+  const key = `${base}|${rib || ''}`;
+  if (dubTexCache.has(key)) return dubTexCache.get(key);
   const c = document.createElement('canvas'); c.width = 64; c.height = 64;
   const x = c.getContext('2d');
   x.fillStyle = base; x.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 300; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,210' : '0,0,0'},${Math.random() * 0.18})`; x.fillRect(Math.random() * 64, Math.random() * 64, 1 + Math.random() * 3, 1); }
-  if (rib) { x.strokeStyle = rib; x.lineWidth = 2; for (let y = -64; y < 128; y += 11) { x.beginPath(); x.moveTo(0, y); x.lineTo(64, y + 18); x.stroke(); } }
+  for (let i = 0; i < 320; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,210' : '0,0,0'},${Math.random() * 0.2})`; x.fillRect(Math.random() * 64, Math.random() * 64, 1 + Math.random() * 3, 1); }
+  if (rib) { x.strokeStyle = rib; x.lineWidth = 2.2; for (let y = -64; y < 128; y += 10) { x.beginPath(); x.moveTo(0, y); x.lineTo(64, y + 18); x.stroke(); } }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.userData.shared = true;
+  dubTexCache.set(key, t);
   return t;
+}
+let dryWingTexCache = null;
+function dryWingTex() {
+  if (dryWingTexCache) return dryWingTexCache;
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const x = c.getContext('2d');
+  const gr = x.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, 'rgba(112,118,124,.96)');
+  gr.addColorStop(0.55, 'rgba(176,182,188,.88)');
+  gr.addColorStop(1, 'rgba(225,228,230,.78)');
+  x.fillStyle = gr;
+  x.beginPath(); x.moveTo(32, 128); x.quadraticCurveTo(-4, 54, 32, 2); x.quadraticCurveTo(68, 54, 32, 128); x.fill();
+  // Barred mallard flank speckles & quill venation
+  x.strokeStyle = 'rgba(58,52,46,.42)'; x.lineWidth = 1.4;
+  for (let y = 10; y < 120; y += 6) {
+    x.beginPath(); x.moveTo(32, y); x.lineTo(10, y - 7); x.moveTo(32, y); x.lineTo(54, y - 7); x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.userData.shared = true;
+  dryWingTexCache = t;
+  return t;
+}
+function tungstenGoldMat() {
+  return new THREE.MeshPhysicalMaterial({
+    color: 0xf6c84e,
+    metalness: 1.0,
+    roughness: 0.09,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0
+  });
 }
 
 export function createFly(kind = 'dry') {
   const g = new THREE.Group();
   const h = hookMesh(0.7); h.rotation.x = Math.PI / 2; g.add(h);
-  const thread = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.6 });
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.0016, 8, 6), thread); head.scale.set(1, 1, 1.4); head.position.z = 0.0105; g.add(head);
+  const thread = new THREE.MeshPhysicalMaterial({ color: 0x1a1510, roughness: 0.25, clearcoat: 0.85 });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.0015, 10, 8), thread); head.scale.set(1, 1, 1.45); head.position.z = 0.0106; g.add(head);
+  const goldMat = tungstenGoldMat();
+
   if (kind === 'dry') {
-    const body = taperBody(0.012, 0.0009, 0.0019, new THREE.MeshStandardMaterial({ map: dubbingTexture('#7a5a36', '#e8d8a0'), roughness: 0.95 }));
+    const body = taperBody(0.0122, 0.00088, 0.00192, new THREE.MeshStandardMaterial({ map: dubbingTexture('#7a5834', '#f2cf70'), roughness: 0.92 }));
     body.position.z = -0.001; g.add(body);
-    const tailM = new THREE.MeshStandardMaterial({ color: 0x9a8058, roughness: 0.8 });
+    // Fine gold rib collar at tail base
+    const ribTip = new THREE.Mesh(new THREE.TorusGeometry(0.0009, 0.00018, 5, 12), goldMat);
+    ribTip.position.z = -0.0068; g.add(ribTip);
+    const tailM = new THREE.MeshStandardMaterial({ color: 0xa4885c, roughness: 0.75 });
     const tail = new THREE.Group();
-    for (let i = 0; i < 7; i++) {
-      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.0001, 0.00022, 0.011, 3), tailM);
-      f.rotation.x = Math.PI / 2; f.rotation.y = (i - 3) * 0.08; f.position.z = -0.0125; f.position.x = (i - 3) * 0.00025;
+    for (let i = 0; i < 9; i++) {
+      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.00008, 0.00022, 0.0118, 4), tailM);
+      f.rotation.x = Math.PI / 2 + ((i % 3) - 1) * 0.06;
+      f.rotation.y = (i - 4) * 0.075;
+      f.position.set((i - 4) * 0.00022, ((i % 2) * 0.00018), -0.0126);
       tail.add(f);
     }
     g.add(tail);
-    // split wings: two upright teardrops of grey duck quill
-    const wingTex = (() => { const c = document.createElement('canvas'); c.width = 32; c.height = 64; const x = c.getContext('2d'); const gr = x.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(120,124,128,.95)'); gr.addColorStop(1, 'rgba(200,204,206,.75)'); x.fillStyle = gr; x.beginPath(); x.moveTo(16, 64); x.quadraticCurveTo(-2, 28, 16, 0); x.quadraticCurveTo(34, 28, 16, 64); x.fill(); x.strokeStyle = 'rgba(80,80,80,.4)'; for (let y = 6; y < 60; y += 4) { x.beginPath(); x.moveTo(16, y); x.lineTo(6, y - 4); x.moveTo(16, y); x.lineTo(26, y - 4); x.stroke(); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
-    const wingM = new THREE.MeshStandardMaterial({ map: wingTex, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide, roughness: 0.7 });
+    // Split upright barred mallard wings
+    const wingM = new THREE.MeshStandardMaterial({ map: dryWingTex(), transparent: true, alphaTest: 0.1, side: THREE.DoubleSide, roughness: 0.65 });
     for (const sd of [-1, 1]) {
-      // each wing stands upright along the shank and leans out a little: the classic V seen from the front
-      const wg = new THREE.PlaneGeometry(0.0048, 0.0105); wg.translate(0, 0.0052, 0); wg.rotateY(Math.PI / 2);
+      const wg = new THREE.PlaneGeometry(0.0050, 0.0108); wg.translate(0, 0.0054, 0); wg.rotateY(Math.PI / 2);
       const w = new THREE.Mesh(wg, wingM);
       w.position.set(sd * 0.0006, 0.0012, 0.0058); w.rotation.set(-0.18, 0, -sd * 0.32);
       g.add(w);
     }
-    // the hackle: forty fibres standing square to the shank, so the fly rides on its tips
-    const hackle = fibreRing(44, 0.0062, 0.0006, 0.0, new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.85 }), 1);
-    hackle.rotation.y = Math.PI / 2; hackle.position.z = 0.0072;
-    g.add(hackle);
-    const hackle2 = fibreRing(30, 0.0055, 0.0006, 0.0, new THREE.MeshStandardMaterial({ color: 0x5a4a3a, roughness: 0.85 }), 1.3);
-    hackle2.rotation.y = Math.PI / 2; hackle2.position.z = 0.0082;
-    g.add(hackle2);
+    // Dense 3-whorl radial rooster neck hackle (放射状多层公鸡颈毛纤毛): grizzly cream + furnace brown + ginger
+    const hBrown = fibreRing(62, 0.0066, 0.00065, 0.0, new THREE.MeshStandardMaterial({ color: 0x8e6638, roughness: 0.78 }), 0.85, 0.09, 0.0014);
+    hBrown.rotation.y = Math.PI / 2; hBrown.position.z = 0.0068;
+    const hGrizzly = fibreRing(50, 0.0062, 0.00062, 0.0, new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.75 }), 1.05, -0.07, 0.0012);
+    hGrizzly.rotation.y = Math.PI / 2; hGrizzly.position.z = 0.0079;
+    const hFront = fibreRing(38, 0.0055, 0.00058, 0.0, new THREE.MeshStandardMaterial({ color: 0x5c4228, roughness: 0.8 }), 1.15, 0.11, 0.0009);
+    hFront.rotation.y = Math.PI / 2; hFront.position.z = 0.0090;
+    g.add(hBrown, hGrizzly, hFront);
   } else if (kind === 'nymph') {
-    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.0026, 14, 10), MAT.gold());
-    bead.position.z = 0.0095; g.add(bead);
-    const abdomen = taperBody(0.009, 0.0008, 0.0017, new THREE.MeshStandardMaterial({ map: dubbingTexture('#6a5a34', '#c8a050'), roughness: 0.9 }));
-    abdomen.position.z = -0.0035; g.add(abdomen);
-    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.0024, 10, 8), new THREE.MeshStandardMaterial({ map: dubbingTexture('#3a3224'), roughness: 1 }));
-    thorax.scale.set(1, 0.95, 1.3); thorax.position.z = 0.0045; g.add(thorax);
-    const caseM = new THREE.MeshPhysicalMaterial({ color: 0x2a2a20, roughness: 0.3, clearcoat: 1 });
-    const wc = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), caseM);
-    wc.scale.set(1.1, 0.7, 1.5); wc.position.set(0, 0.0012, 0.0045); g.add(wc);
-    const tailM = new THREE.MeshStandardMaterial({ color: 0x5a4a30, roughness: 0.9 });
-    for (const sd of [-1, 0, 1]) { const f = new THREE.Mesh(new THREE.CylinderGeometry(0.0001, 0.00025, 0.006, 3), tailM); f.rotation.x = Math.PI / 2; f.rotation.y = sd * 0.25; f.position.z = -0.011; g.add(f); }
-    // legs: a few fibres splayed under the thorax
-    const legs = fibreRing(10, 0.004, 0.0012, 0, tailM, 1.5); legs.rotation.y = Math.PI / 2; legs.position.set(0, -0.0006, 0.0045); legs.scale.set(1, 0.6, 1); g.add(legs);
+    // High-polish slotted tungsten gold bead head + fluorescent fire-orange hot-spot thread collar!
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.00285, 20, 16), goldMat);
+    bead.position.z = 0.0096; g.add(bead);
+    const slot = new THREE.Mesh(new THREE.CylinderGeometry(0.00085, 0.0011, 0.0014, 10), new THREE.MeshStandardMaterial({ color: 0x3a2a10, metalness: 0.8, roughness: 0.35 }));
+    slot.rotation.x = Math.PI / 2; slot.position.set(0, 0.0006, 0.0074); g.add(slot);
+    const hotSpot = new THREE.Mesh(new THREE.TorusGeometry(0.00165, 0.00052, 8, 16), new THREE.MeshStandardMaterial({ color: 0xff4814, emissive: 0xff3800, emissiveIntensity: 0.25, roughness: 0.4 }));
+    hotSpot.position.z = 0.0070; g.add(hotSpot);
+
+    const abdomen = taperBody(0.0094, 0.0008, 0.00175, new THREE.MeshStandardMaterial({ map: dubbingTexture('#5e4828', '#e6b44c'), roughness: 0.85 }));
+    abdomen.position.z = -0.0036; g.add(abdomen);
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.00245, 12, 10), new THREE.MeshStandardMaterial({ map: dubbingTexture('#2e261b'), roughness: 0.95 }));
+    thorax.scale.set(1, 0.95, 1.32); thorax.position.z = 0.0042; g.add(thorax);
+    // Glossy UV-epoxy flashback wingcase
+    const caseM = new THREE.MeshPhysicalMaterial({ color: 0x222018, roughness: 0.12, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 0.7 });
+    const wc = new THREE.Mesh(new THREE.SphereGeometry(0.0023, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), caseM);
+    wc.scale.set(1.12, 0.72, 1.52); wc.position.set(0, 0.00125, 0.0042); g.add(wc);
+    const tailM = new THREE.MeshStandardMaterial({ color: 0x523e24, roughness: 0.85 });
+    for (const sd of [-1, 0, 1]) { const f = new THREE.Mesh(new THREE.CylinderGeometry(0.00009, 0.00026, 0.0068, 4), tailM); f.rotation.x = Math.PI / 2; f.rotation.y = sd * 0.26; f.position.z = -0.0112; g.add(f); }
+    // Splayed soft-hackle partridge throat & legs
+    const legs = fibreRing(22, 0.0048, 0.0011, 0, new THREE.MeshStandardMaterial({ color: 0x7c6444, roughness: 0.82 }), 1.6, 0.18, 0.0012);
+    legs.rotation.y = Math.PI / 2; legs.position.set(0, -0.0005, 0.0052); legs.scale.set(1.1, 0.72, 1); g.add(legs);
   } else {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.0028, 0.0045, 14), MAT.gold());
-    cone.rotation.x = Math.PI / 2; cone.position.z = 0.011; g.add(cone);
-    const body = taperBody(0.016, 0.0013, 0.0021, new THREE.MeshPhysicalMaterial({ map: dubbingTexture('#3a4a2a', '#d8c070'), roughness: 0.6, metalness: 0.3, iridescence: 0.6 }));
-    body.position.z = 0.001; g.add(body);
-    // marabou tail: soft translucent strips that sway, plus two flash strands
-    const marM = new THREE.MeshStandardMaterial({ color: 0x46582e, transparent: true, opacity: 0.85, side: THREE.DoubleSide, roughness: 1 });
+    // Machined tungsten/brass gold cone-head + 3D amber micro-eyes + holographic body + palmered hackle
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.0030, 0.0048, 20), goldMat);
+    cone.rotation.x = Math.PI / 2; cone.position.z = 0.0110; g.add(cone);
+    const coneRim = new THREE.Mesh(new THREE.TorusGeometry(0.0028, 0.00035, 6, 18), goldMat);
+    coneRim.position.z = 0.0086; g.add(coneRim);
+    for (const sd of [-1, 1]) {
+      const e = lureEye(0.0011, 0xf4a824);
+      e.position.set(sd * 0.0022, 0.0004, 0.0094); e.rotation.z = -sd * Math.PI / 2;
+      g.add(e);
+    }
+    const streamBodyMat = new THREE.MeshPhysicalMaterial({ map: dubbingTexture('#324624', '#ecd06a'), roughness: 0.45, metalness: 0.38, iridescence: 0.85, clearcoat: 0.4 });
+    applyCustomMap(streamBodyMat, 'bumpMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 1], srgb: false, onApply: (m) => { m.bumpScale = 0.0004; } });
+    const body = taperBody(0.016, 0.0013, 0.0022, streamBodyMat);
+    body.position.z = 0.0008; g.add(body);
+    // Spiral palmered rooster hackle radiating along the streamer's body
+    const palmer = fibreRing(46, 0.0052, 0.0015, 0, new THREE.MeshStandardMaterial({ color: 0x3e4e28, roughness: 0.82 }), 1.35, 0.22, 0.013);
+    palmer.rotation.y = Math.PI / 2; palmer.position.z = 0.0008; g.add(palmer);
+    // Marabou tail plume + gold Krystal-flash lateral strands
+    const marM = new THREE.MeshStandardMaterial({ color: 0x46582e, transparent: true, opacity: 0.86, side: THREE.DoubleSide, roughness: 0.95 });
     const tail = new THREE.Group();
-    for (let i = 0; i < 8; i++) {
-      const strip = new THREE.PlaneGeometry(0.003, 0.03, 1, 6);
+    for (let i = 0; i < 10; i++) {
+      const strip = new THREE.PlaneGeometry(0.0032, 0.031, 1, 6);
       const p = strip.attributes.position;
-      for (let k = 0; k < p.count; k++) { const y = p.getY(k); const t = (0.015 - y) / 0.03; p.setX(k, p.getX(k) * (1 - t * 0.7)); }
+      for (let k = 0; k < p.count; k++) { const y = p.getY(k); const t = (0.0155 - y) / 0.031; p.setX(k, p.getX(k) * (1 - t * 0.72)); }
       strip.rotateX(Math.PI / 2);
       const m = new THREE.Mesh(strip, marM);
-      m.rotation.z = (i / 8) * Math.PI; m.position.z = -0.022;
+      m.rotation.z = (i / 10) * Math.PI; m.position.z = -0.022;
       tail.add(m);
     }
-    const flashM = new THREE.MeshStandardMaterial({ color: 0xe8c860, metalness: 1, roughness: 0.2 });
-    for (const sd of [-1, 1]) { const f = new THREE.Mesh(new THREE.CylinderGeometry(0.00015, 0.00015, 0.028, 3), flashM); f.rotation.x = Math.PI / 2; f.position.set(sd * 0.0008, 0.0004, -0.02); tail.add(f); }
+    for (const sd of [-1, -0.5, 0.5, 1]) {
+      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.00013, 0.00013, 0.030, 4), goldMat);
+      f.rotation.x = Math.PI / 2; f.position.set(sd * 0.0009, 0.0004 * Math.abs(sd), -0.0205);
+      tail.add(f);
+    }
     g.add(tail);
     g.userData.tail = tail;
   }
@@ -280,21 +368,24 @@ export function tipUp() {
 /* An ice jig: a small gold spoon with a glow dot, a treble, and two waxworms on the hooks. */
 export function iceJig() {
   const g = new THREE.Group();
-  const spoonGeo = new THREE.SphereGeometry(0.01, 16, 10);
+  const spoonGeo = new THREE.SphereGeometry(0.01, 18, 12);
   spoonGeo.scale(0.55, 0.16, 1.4);
-  const spoon = new THREE.Mesh(spoonGeo, new THREE.MeshStandardMaterial({ color: 0xd8a840, metalness: 1, roughness: 0.18 }));
+  const spoonMat = new THREE.MeshPhysicalMaterial({ color: 0xe6b446, metalness: 0.92, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.75 });
+  applyCustomMap(spoonMat, 'bumpMap', 'lure_holo_scale_slimshi.jpg', { repeat: [1, 1], srgb: false, onApply: (m) => { m.bumpScale = 0.0005; } });
+  const spoon = new THREE.Mesh(spoonGeo, spoonMat);
   spoon.rotation.x = 0.2;
-  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0035, 12), new THREE.MeshStandardMaterial({ color: 0x9aff7a, emissive: 0x6aff4a, emissiveIntensity: 0.9 }));
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0035, 14), new THREE.MeshStandardMaterial({ color: 0x9aff7a, emissive: 0x6aff4a, emissiveIntensity: 0.9 }));
   dot.position.set(0, 0.0018, 0.004); dot.rotation.x = -Math.PI / 2;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0022, 0.0005, 6, 10), MAT.chrome()); ring.position.z = 0.0145;
-  const tr = trebleHook(0.55); tr.position.z = -0.016; tr.rotation.x = Math.PI;
+  const ring = splitRing(0.0022); ring.position.z = 0.0145;
+  const tailRing = splitRing(0.0018); tailRing.position.z = -0.0145;
+  const tr = trebleHook(0.55); tr.position.z = -0.0165; tr.rotation.x = Math.PI;
   const wax = new THREE.MeshStandardMaterial({ color: 0xf0e8d0, roughness: 0.5 });
   for (const s of [-1, 1]) {
     const w = new THREE.Mesh(new THREE.CapsuleGeometry(0.0016, 0.007, 4, 8), wax);
     w.position.set(s * 0.003, -0.002, -0.027); w.rotation.set(0.3, 0, s * 0.5);
     g.add(w);
   }
-  g.add(spoon, dot, ring, tr);
+  g.add(spoon, dot, ring, tailRing, tr);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   g.scale.setScalar(1.8);
   return g;

@@ -6,12 +6,15 @@ import * as THREE from 'three';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
   samplePoints, willowTemplate, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, forestMask,
-  lilyPads, lotusFlower
+  lilyPads, lotusFlower, bindRiverbedMap
 } from './nature_slimshi.js';
 import { terrainFn, gradedTerrain, groundMaterial, farRidges, mixedForest, islandMesh, rockMass, cliffMaterial, bakeImpostor, impostorForest } from './terrain_slimshi.js';
-import { scanRocks, scanProp } from './scan_slimshi.js';
+import { scanRocks, scanProp, wetRock } from './scan_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
-import { tex, clamp, smooth, seeded, lerp, damp, makeFog } from './core_slimshi.js';
+import { createVistaHorizon } from './sky_slimshi.js';
+import { populateSpotStructures } from './structure_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
+import { tex, clamp, smooth, seeded, lerp, damp, makeFog, bus, FOG_GLSL } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
 import { sportBoat, boatRide, getSeaMotionMode } from './boat_slimshi.js';
@@ -74,22 +77,24 @@ export function buildReservoir(ctx) {
   // woods: denser in the hollows and on the north-facing slopes, none on rock or in the water
   const woods = forestMask(h, [-1400, -1400, 2800, 2800], { res: 320, water: 0.4, seed: 3.7 });
   // one graded ground mesh: hairline detail at the angler's feet, kilometres at the horizon
+  const resGroundMat = bindRiverbedMap(groundMaterial({
+    rockSlope: 0.6, wetBand: 0.85, repeat: 0.2, rockTop: 235, forest: woods,
+    warm: [1.0, 0.98, 0.8], cool: [0.7, 0.84, 0.68], rockTint: [0.92, 0.9, 0.86]
+  }));
   const ground = gradedTerrain(h, {
     cx: 0, cz: shoreZ, half: 1400, growth: 0.032, centreRes: 0.4,
-    material: groundMaterial({
-      rockSlope: 0.6, wetBand: 0.85, repeat: 0.2, rockTop: 235, forest: woods,
-      warm: [1.0, 0.98, 0.8], cool: [0.7, 0.84, 0.68], rockTint: [0.92, 0.9, 0.86]
-    })
+    material: resGroundMat
   });
   root.add(ground);
 
   const bed = bakeBed(h, { x: -260, z: -230, w: 520, h: 260 }, 256, 0, 7);
-  const water = createPond({ size: 900, deep: 0x0a2526, shallow: 0x59795a, clarity: 1.15, murk: 0.1, bed });
+  const water = createPond({ size: 900, deep: 0x092829, shallow: 0x5c8462, clarity: 1.32, murk: 0.08, bed });
   water.mesh.position.z = -100;
   root.add(water.mesh);
 
-  // a far ridge line beyond the ground, softer and hazier, so the horizon has depth
-  root.add(farRidges({ radius: 2200, height: 420, color: 0x3e5349, fogColor: 0xc4ccd0, seed: 5, center: [0, shoreZ], layers: 2, jag: 1.0 }));
+  // a far ridge line beyond the ground, backed by a 2-layer cinematic misty-mountain vista cylinder
+  root.add(farRidges({ radius: 2200, height: 280, color: 0x3e5349, fogColor: 0xc4ccd0, seed: 5, center: [0, shoreZ], layers: 2, jag: 0.95 }));
+  root.add(createVistaHorizon('reservoir', { center: [0, shoreZ], innerRadius: 1160, outerRadius: 1385, innerHeight: 410, outerHeight: 540, yOffset: -22 }));
 
   /* ---- forest --------------------------------------------------------------
      Willows on the soft bank, then woodland over the whole valley in three belts: trees
@@ -292,8 +297,22 @@ export function buildReservoir(ctx) {
   const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
   const bucket = scanProp('wooden_bucket_01', { ry: 1.1 }); bucket.position.set(0.62, deckTop, swim.front + 1.95); root.add(bucket);
   // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
-  { const k = 0.95; const j = scanProp('modular_wooden_pier', { scale: k, ry: 0.35, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
-    j.position.set(-24, 0.5 - 2.67 * k, shoreZ - 0.5); root.add(j); }
+  {
+    const k = 0.95;
+    const j = scanProp('modular_wooden_pier', { scale: k, ry: 0.35, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
+    j.position.set(-24, 0.5 - 2.67 * k, shoreZ - 0.5);
+    root.add(j);
+    // Weathered timber shore boardwalk leading onto the angler's platform
+    const walkMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xc8baa0, roughness: 0.88 });
+    applyCustomMap(walkMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
+    for (let i = 0; i < 4; i++) {
+      const bz = shoreZ + 1.15 + i * 0.34;
+      const plank = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.045, 0.28), walkMat));
+      plank.position.set(0, Math.max(swim.seatY - 0.44 - i * 0.03, h(0, bz) + 0.03), bz);
+      plank.rotation.y = (rng() - 0.5) * 0.03;
+      root.add(plank);
+    }
+  }
   // other anglers along the far bank
   for (const [x, z] of [[-70, -170], [48, -178], [118, -140], [-128, -120]]) {
     const y = h(x, z);
@@ -302,7 +321,7 @@ export function buildReservoir(ctx) {
   }
 
   const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
-  return {
+  const spot = {
     id: 'reservoir', root, water, heightFn: h, life2: { heron: true, ducks: 3, leaves: 30 },
     angler, look: new THREE.Vector3(0, -0.12, -1).normalize(),
     swim, shoreZ,
@@ -312,8 +331,18 @@ export function buildReservoir(ctx) {
     defaults: { time: 'dawn', weather: 'mist' },
     fog: makeFog(0xb9c3c6, 0.02, 0.1),
     update(dt, t) { swim.update && swim.update(dt, t); },
-    dispose() { root.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+    dispose() { root.traverse((o) => { if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose(); }); }
   };
+  populateSpotStructures(spot, {
+    water,
+    seed: 23,
+    landmarks: [
+      { type: 'weeds', kind: 'weeds', x: 15, z: shoreZ - 14, r: 6.8, zh: '右侧荷叶梗区', en: 'Lotus pad bed' },
+      { type: 'piling', kind: 'piling', x: -24, z: shoreZ - 2.2, r: 4.2, long: 6.5, yaw: 0.35, zh: '旧木栈桥桩', en: 'Old pier pilings' },
+      { type: 'snag', kind: 'stumps', x: -12, z: shoreZ - 16, r: 3.4, zh: '淹没老树桩', en: 'Drowned stumps' }
+    ]
+  });
+  return spot;
 }
 
 /* Submerged weed beds: tall soft blades in patches on the bed, swaying slowly. */
@@ -455,6 +484,7 @@ export function buildDitch(ctx) {
     root.add(est);
   }
   root.add(PL.cityBackdrop({ n: 38, radius: 150, seed: 4, near: 5, ground: (x, z) => (x < -W ? vergeH(x, z) : estateY) }));
+  root.add(createVistaHorizon('ditch', { center: [0, -60], innerRadius: 940, outerRadius: 1260, innerHeight: 330, outerHeight: 450, yOffset: -18, opacity: 0.85 }));
   // street trees along the left bank
   const stLeaf = tex('leaves_card_slimshi.png'); stLeaf.wrapS = stLeaf.wrapT = THREE.ClampToEdgeWrapping;
   const stPts = [];
@@ -498,7 +528,7 @@ export function buildDitch(ctx) {
     scumGroup.add(m);
   }
   P.bakeStatic(scumGroup);
-  scumGroup.children.forEach((m) => { m.renderOrder = 6; });
+  scumGroup.children.forEach((m) => { m.renderOrder = 7; });
   root.add(scumGroup);
   /* Floating litter: one instanced mesh per kind, so a hundred metres of rubbish costs four
      draws. Each piece keeps its own drift and spin; the matrices are rewritten each frame. */
@@ -518,20 +548,35 @@ export function buildDitch(ctx) {
     }
   }
   const litterObj = new THREE.Object3D();
+  // Weathered wooden planks laid along the ditch lip under the angler's stool & an old jutting board stage
+  {
+    const ditchBoardMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xbca98e, roughness: 0.88 });
+    applyCustomMap(ditchBoardMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
+    for (let i = 0; i < 3; i++) {
+      const bd = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.036, 1.85), ditchBoardMat));
+      bd.position.set(W + 0.52 + i * 0.36, TOP + 0.018, 0.25);
+      bd.rotation.y = (rng() - 0.5) * 0.025;
+      root.add(bd);
+    }
+    const oldStage = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, 0.9), ditchBoardMat));
+    oldStage.position.set(W - 0.15, 0.28, -11.5);
+    oldStage.rotation.set(0.03, -0.08, -0.05);
+    root.add(oldStage);
+  }
   // a folding stool and a bucket on the walkway: this is where you sit
   const stool = new THREE.Group();
   const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.32), new THREE.MeshStandardMaterial({ color: 0x2b3a5a, roughness: 0.8 })));
   seat.position.y = 0.42; stool.add(seat);
   for (const x of [-0.17, 0.17]) { const leg = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 6), P.metal(0x888c90))); leg.position.set(x, 0.2, 0); leg.rotation.x = x > 0 ? 0.5 : -0.5; stool.add(leg); }
-  stool.position.set(W + 0.85, TOP, 0.4);
+  stool.position.set(W + 0.85, TOP + 0.036, 0.4);
   root.add(stool);
   const bucket = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.3, 18, 1, true), P.plastic(0xd8643a, 0.6)));
   bucket.material.side = THREE.DoubleSide;
-  bucket.position.set(W + 1.4, TOP + 0.15, 0.1);
+  bucket.position.set(W + 1.4, TOP + 0.186, 0.1);
   root.add(bucket);
 
   const angler = new THREE.Vector3(W + 0.85, TOP + 0.95, 0.5);
-  return {
+  const spot = {
     id: 'ditch', root, water, heightFn: h, angler, look: new THREE.Vector3(-0.5, -0.26, -1).normalize(), shoreZ: 0,
     cast: { minDist: 3, maxDist: 26 },
     fishZone: (x, z) => Math.abs(x) < W && z < 0, depthAt: (x, z) => (Math.abs(x) < W ? -BED : 0),
@@ -556,6 +601,17 @@ export function buildDitch(ctx) {
     },
     dispose() {}
   };
+  populateSpotStructures(spot, {
+    water,
+    seed: 31,
+    spawnCount: 2,
+    landmarks: [
+      { type: 'snag', kind: 'snag', x: 0.8, z: -22, r: 1.7, zh: '沉沟超市推车', en: 'Dumped shopping cart' },
+      { type: 'piling', kind: 'piling', x: W - 0.4, z: -11.5, r: 1.6, zh: '旧木挑板桩', en: 'Old ditch plank pilings' },
+      { type: 'reef', kind: 'rocks', x: -W + 0.45, z: -14, r: 1.5, zh: '排污口碎石坎', en: 'Drain outfall rubble' }
+    ]
+  });
+  return spot;
 }
 
 /* ---------- Juyuan Villa (聚源山庄) ---------- */
@@ -573,10 +629,10 @@ export function buildVilla(ctx) {
     return 0.35 + smooth(0, 0.05, r - 1) * 0.15 + Math.max(0, fbm(x * 0.03, z * 0.03, 3)) * 2 * smooth(0.6, 1.6, r - 1);
   };
   const VX = 96, VZ0 = -124, VZ1 = 46;         // the detailed garden patch
-  root.add(buildTerrain(h, { x0: -VX, z0: VZ0, w: VX * 2, h: VZ1 - VZ0, res: 0.9, material: groundMaterial({
+  root.add(buildTerrain(h, { x0: -VX, z0: VZ0, w: VX * 2, h: VZ1 - VZ0, res: 0.9, material: bindRiverbedMap(groundMaterial({
     rockSlope: 0.5, wetBand: 0.14, repeat: 0.5, macro: 0.8,
     warm: [1.04, 1.02, 0.84], cool: [0.8, 0.9, 0.74]
-  }) }));
+  })) }));
   // the hills the villa was built under: forested, with a layered ridge line behind them
   {
     // the land beyond the garden: it must agree with the garden's own ground where they meet,
@@ -611,9 +667,10 @@ export function buildVilla(ctx) {
       ]
     }));
   }
-  root.add(farRidges({ radius: 1700, height: 330, color: 0x47594f, fogColor: 0xd0cdc0, seed: 9, center: [0, -60], layers: 3, jag: 0.85 }));
+  root.add(farRidges({ radius: 1700, height: 235, color: 0x47594f, fogColor: 0xd0cdc0, seed: 9, center: [0, -60], layers: 3, jag: 0.85 }));
+  root.add(createVistaHorizon('villa', { center: [0, -55], innerRadius: 1060, outerRadius: 1350, innerHeight: 370, outerHeight: 490, yOffset: -22 }));
   const bed = bakeBed(h, { x: -40, z: -50, w: 80, h: 64 }, 192, 0, 2.2);
-  const water = createPond({ size: 300, deep: 0x103028, shallow: 0x3e7660, clarity: 1.6, murk: 0.05, wave: 0.45, bed });
+  const water = createPond({ size: 300, deep: 0x0e322a, shallow: 0x45846c, clarity: 1.75, murk: 0.04, wave: 0.45, bed });
   root.add(water.mesh);
   // stone edging around the pond
   const edge = [];
@@ -686,7 +743,7 @@ export function buildVilla(ctx) {
   // koi you can see from the deck
   const koi = swimmers(root, ['koi', 'koi', 'goldenkoi', 'koi', 'carp'], 7, (ph, r, w) => [cx + Math.cos(ph + w) * rx * (0.35 + r * 0.45), cz + Math.sin(ph * 1.3 + w) * rz * (0.35 + r * 0.4)], { depth: 0.35, scale: [0.45, 0.75], speed: 0.8 });
   const angler = new THREE.Vector3(0, swim.seatY + 0.95, -2.3 + 0.7);
-  return {
+  const spot = {
     id: 'villa', root, water, heightFn: h, life2: { ducks: 2, duckKind: 'mandarin', leaves: 24 }, angler, look: new THREE.Vector3(0.05, -0.12, -1).normalize(), swim, shoreZ: -2.3,
     cast: { minDist: 4, maxDist: 22 }, fishZone: (x, z) => h(x, z) < -0.5, depthAt: (x, z) => Math.max(0, -h(x, z)),
     defaults: { time: 'golden', weather: 'clear' }, fog: makeFog(0xd6c0a0, 0.002, 0.07),
@@ -694,6 +751,17 @@ export function buildVilla(ctx) {
     update(dt, t) { koi(dt, t); },
     dispose() {}
   };
+  populateSpotStructures(spot, {
+    water,
+    seed: 41,
+    spawnCount: 2,
+    landmarks: [
+      { type: 'piling', kind: 'piling', x: -21.5, z: -18, r: 3.4, zh: '石拱桥桩', en: 'Arch bridge abutment' },
+      { type: 'weeds', kind: 'weeds', x: 14, z: -21, r: 6.2, zh: '东侧睡莲梗区', en: 'East lotus stem bed' },
+      { type: 'reef', kind: 'rocks', x: -6, z: -34, r: 2.6, zh: '叠石暗礁', en: 'Garden rockery reef' }
+    ]
+  });
+  return spot;
 }
 
 /* ---------- Surge pond (Surge 鱼塘) ---------- */
@@ -727,9 +795,10 @@ export function buildSurge(ctx) {
       warm: [1.04, 1.0, 0.8], cool: [0.76, 0.86, 0.7]
     })
   }));
-  root.add(farRidges({ radius: 1700, height: 300, color: 0x45544e, fogColor: 0xbfc8cc, seed: 13, center: [0, shoreZ0], layers: 2, jag: 0.95 }));
+  root.add(farRidges({ radius: 1700, height: 220, color: 0x45544e, fogColor: 0xbfc8cc, seed: 13, center: [0, shoreZ0], layers: 2, jag: 0.92 }));
+  root.add(createVistaHorizon('surge', { center: [0, shoreZ0], innerRadius: 1120, outerRadius: 1370, innerHeight: 370, outerHeight: 490, yOffset: -22 }));
   const bed = bakeBed(h, { x: -100, z: -125, w: 200, h: 135 }, 256, 0, 8);
-  const water = createPond({ size: 700, deep: 0x0c1a1c, shallow: 0x3a4e46, clarity: 0.8, murk: 0.3, wave: 1.0, bed });
+  const water = createPond({ size: 700, deep: 0x0a1c20, shallow: 0x425c50, clarity: 0.95, murk: 0.24, wave: 1.0, bed });
   root.add(water.mesh);
   const shoreZ = findShore(h, 0, -30, 20);
   weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93 });
@@ -800,7 +869,7 @@ export function buildSurge(ctx) {
   root.add(giant.group);
   let gPhase = 0;
   const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
-  return {
+  const spot = {
     id: 'surge', root, water, heightFn: h, life2: { heron: true }, angler, look: new THREE.Vector3(0, -0.1, -1).normalize(), swim, shoreZ,
     cast: { minDist: 4, maxDist: 34 }, fishZone: (x, z) => h(x, z) < -0.8, depthAt: (x, z) => Math.max(0, -h(x, z)),
     defaults: { time: 'morning', weather: 'cloudy' }, fog: makeFog(0x8c949a, 0.004, 0.07),
@@ -815,11 +884,37 @@ export function buildSurge(ctx) {
     },
     dispose() {}
   };
+  populateSpotStructures(spot, {
+    water,
+    seed: 53,
+    spawnCount: 4,
+    landmarks: [
+      { type: 'snag', kind: 'timber', x: 24, z: shoreZ - 22, r: 3.2, zh: '深水倒树桩', en: 'Drowned dead tree' }
+    ]
+  });
+  return spot;
 }
 
 /* ---------- open sea (远海 Harbor) ---------- */
 
-const islandRockMat = () => cliffMaterial({ strata: 1.1, wet: 2.6, tint: [0.6, 0.6, 0.58] });
+let SHARED_ABYSS_DISC_GEO = null;
+function getAbyssDiscGeo() {
+  if (SHARED_ABYSS_DISC_GEO) return SHARED_ABYSS_DISC_GEO;
+  const g = new THREE.CircleGeometry(85, 48);
+  g.rotateX(-Math.PI / 2);
+  g.userData.shared = true;
+  SHARED_ABYSS_DISC_GEO = g;
+  return g;
+}
+
+const islandRockMat = () => {
+  const m = cliffMaterial({ strata: 1.1, wet: 2.6, tint: [0.6, 0.6, 0.58] });
+  if (m.userData && m.userData.u && m.userData.u.tGRock) {
+    applyCustomMap(m.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  }
+  return m;
+};
+
 export function buildHarbor(ctx) {
   const root = new THREE.Group();
   const islandRock = islandRockMat();
@@ -841,8 +936,63 @@ export function buildHarbor(ctx) {
     }
   };
   root.add(water.mesh);
+
+  // Bathypelagic volume receiver disc under the hull so near-boat water transparency (0..24 m)
+  // lets pelagic fish, gaff/net bags & sunken PE braid show beneath the waves without sky bleed!
+  const abyssDiscMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uDeep: water.uniforms.uDeep,
+      uShallow: water.uniforms.uShallow,
+      uSunDir: water.uniforms.uSunDir,
+      uNight: water.uniforms.uNight,
+      fogColor: water.uniforms.fogColor,
+      fogNear: water.uniforms.fogNear,
+      fogFar: water.uniforms.fogFar
+    },
+    vertexShader: 'varying vec3 vWorld; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }',
+    fragmentShader: `
+      uniform vec3 uDeep, uShallow, uSunDir, fogColor;
+      uniform float uNight, fogNear, fogFar;
+      varying vec3 vWorld;
+      ${FOG_GLSL}
+      void main() {
+        float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
+        vec3 col = uDeep * (0.35 + 0.65 * sunUp + uNight * 0.15) * 0.88;
+        float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
+        vec3 seaHaze = mix(uDeep * 1.5 + uShallow * 0.18, fogColor, 0.5);
+        col = mix(col, seaHaze, (1.0 - exp(-fogAmt * 1.25)) * 0.62);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    depthTest: true,
+    depthWrite: false
+  });
+  const abyssDisc = new THREE.Mesh(getAbyssDiscGeo(), abyssDiscMat);
+  abyssDisc.position.set(0, -18, 0);
+  abyssDisc.renderOrder = -0.5;
+  abyssDisc.frustumCulled = false;
+  abyssDisc.userData.noReflect = true;
+  abyssDisc.userData.noAO = true;
+  abyssDisc.userData.ridge = true;
+  abyssDisc.userData.keep = true;
+  root.add(abyssDisc);
+
+  // Panoramic coastal cliff & sea-mist horizon backdrop cylinder (1180..1400 m)
+  root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 0.82, botFeather: 0.32, topFeather: 0.64 }));
+
   const b = sportBoat();
+  // Mount marine-weathered teak planking onto the yacht's cockpit sole & flush hatches
+  b.traverse((o) => {
+    if (o.isMesh && o.material && o.material.normalMap) {
+      applyCustomMap(o.material, 'map', 'weathered_dock_wood_slimshi.jpg', {
+        repeat: [0.68, 0.68],
+        onApply: (mat) => { mat.color.setHex(mat.vertexColors ? 0xdccbb0 : 0xcab89c); }
+      });
+    }
+  });
   root.add(b);
+
   /* Islands with real coastlines: a ridged heightfield each, rock at the waterline, scrub
      and trees on the crest of the two nearest, a skerry or two off their points. */
   const irng = seeded(88);
@@ -879,17 +1029,178 @@ export function buildHarbor(ctx) {
     }
   }
   const lh = PL.lighthouse(); lh.position.set(262, 8, -512); root.add(lh);
+  // Harbor timber mooring jetty at the foot of the lighthouse headland
+  {
+    const pierJetty = scanProp('modular_wooden_pier', { scale: 1.15, ry: -0.75, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
+    pierJetty.position.set(232, -2.4, -468);
+    root.add(pierJetty);
+  }
   const buoys = [];
   for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
   const other = sportBoat(); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
-  // the angler stands at the port rail looking out to sea, stabilized by boatRide knee-damping
-  const angler = new THREE.Vector3(-0.55, 2.0, 0.3);
+
+  /* ---------- Multi-Station Deck Positions ('port' | 'stern' | 'bow') ---------- */
+  const stationDefs = [
+    {
+      id: 'port',
+      zh: '左舷铁板位',
+      en: 'Port Jigging Rail',
+      pos: new THREE.Vector3(-0.55, 2.0, 0.3),
+      look: new THREE.Vector3(-0.62, -0.20, -1.0).normalize()
+    },
+    {
+      id: 'stern',
+      zh: '船尾主搏鱼甲板',
+      en: 'Stern Fighting Cockpit',
+      pos: new THREE.Vector3(-0.48, 2.0, -3.85),
+      look: new THREE.Vector3(-0.38, -0.18, -1.0).normalize()
+    },
+    {
+      id: 'bow',
+      zh: '船头抛投高台',
+      en: 'Bow Casting Platform',
+      pos: new THREE.Vector3(-0.22, 2.12, 2.35),
+      look: new THREE.Vector3(-0.32, -0.15, 0.94).normalize()
+    }
+  ];
+  for (const st of stationDefs) Object.defineProperty(stationDefs, st.id, { value: st, enumerable: false });
+
+  /* ---------- Multi-Zone Sea Grounds ('reef' | 'kuroshio' | 'trench') ---------- */
+  const seaZoneDefs = [
+    {
+      id: 'reef',
+      zh: '近海沉船暗礁区',
+      en: 'Nearshore Wreck & Reef',
+      depthRange: [28, 48],
+      deep: 0x083b4c,
+      shallow: 0x2ba098,
+      underFog: 0x165e68,
+      underTint: 0x23757c,
+      underFogDensity: 0.065,
+      depthFn: (x, z) => {
+        const wreckMound = Math.exp(-((x + 14) * (x + 14) + (z + 20) * (z + 20)) / 210) * 8.5;
+        return clamp(38 + fbm(x * 0.026 + 3.1, z * 0.026 - 1.7, 3) * 14 - wreckMound, 28, 48);
+      }
+    },
+    {
+      id: 'kuroshio',
+      zh: '黑潮暖流饵球锋面',
+      en: 'Kuroshio Baitball Front',
+      depthRange: [55, 85],
+      deep: 0x05305a,
+      shallow: 0x1f7a84,
+      underFog: 0x0b3a52,
+      underTint: 0x1f6070,
+      underFogDensity: 0.070,
+      depthFn: (x, z) => clamp(70 + fbm(x * 0.015 + 9.4, z * 0.015 + 2.2, 3) * 21, 55, 85)
+    },
+    {
+      id: 'trench',
+      zh: '深海断崖海沟',
+      en: 'Abyssal Drop-off Trench',
+      depthRange: [95, 160],
+      deep: 0x02132b,
+      shallow: 0x0e4668,
+      underFog: 0x061e36,
+      underTint: 0x0c2e4a,
+      underFogDensity: 0.088,
+      depthFn: (x, z) => clamp(126 + fbm(x * 0.012 - 4.5, z * 0.012 + 6.8, 3) * 44, 95, 160)
+    }
+  ];
+  for (const zn of seaZoneDefs) Object.defineProperty(seaZoneDefs, zn.id, { value: zn, enumerable: false });
+
+  // the angler starts at the port rail looking out to sea, stabilized by boatRide knee-damping
+  const angler = stationDefs[0].pos.clone();
+  const lookVec = stationDefs[0].look.clone();
+  const stationGoalPos = angler.clone();
+  const stationGoalLook = lookVec.clone();
+
+  let activeZone = seaZoneDefs[1]; // 'kuroshio' default
+  const zoneGoalDeep = new THREE.Color(activeZone.deep);
+  const zoneGoalShallow = new THREE.Color(activeZone.shallow);
+  const zoneGoalUnderFog = new THREE.Color(activeZone.underFog);
+
   const ride = boatRide(b, water, { angler });
+
+  function rebuildSeaCover() {
+    const landmarks = [
+      { type: 'piling', kind: 'piling', x: -38, z: -60, r: 2.2, zh: '航标锚链', en: 'Buoy mooring chain' },
+      { type: 'piling', kind: 'piling', x: -80, z: -30, r: 2.2, zh: '西侧浮标锚链', en: 'West buoy mooring' },
+      { type: 'piling', kind: 'piling', x: 30, z: -95, r: 2.2, zh: '外海航标链', en: 'Offshore buoy chain' }
+    ];
+    if (activeZone.id === 'reef') {
+      landmarks.unshift(
+        { type: 'snag', kind: 'snag', x: -14, z: -20, r: 6.5, depth: 30, zh: '近海古沉船残骸', en: 'Sunken hull wreck' },
+        { type: 'reef', kind: 'rocks', x: -24, z: -34, r: 8.0, depth: 29, zh: '海底暗礁尖峰', en: 'Submerged reef pinnacle' }
+      );
+    } else if (activeZone.id === 'trench') {
+      landmarks.unshift(
+        { type: 'reef', kind: 'rocks', x: -18, z: -26, r: 9.0, depth: 98, zh: '海沟断崖岩壁', en: 'Trench drop-off ledge' }
+      );
+    }
+    populateSpotStructures(spot, { water, seed: 88, spawnCount: 0, landmarks });
+  }
+
   const spot = {
-    id: 'harbor', root, water, heightFn: () => -100, angler, look: new THREE.Vector3(-0.62, -0.2, -1).normalize(), shoreZ: 0,
-    cast: { minDist: 0, maxDist: 0 }, fishZone: () => true, depthAt: () => 100,
-    defaults: { time: 'morning', weather: 'clear' }, fog: makeFog(0xc8d6e0, 0.0012, 0.02),
-    underTint: 0x1f6070, underFogDensity: 0.07,
+    id: 'harbor',
+    root,
+    water,
+    angler,
+    look: lookVec,
+    shoreZ: 0,
+    cast: { minDist: 0, maxDist: 0 },
+    fishZone: () => true,
+    heightFn: (x, z) => -activeZone.depthFn(x || 0, z || 0),
+    depthAt: (x, z) => activeZone.depthFn(x || 0, z || 0),
+    defaults: { time: 'morning', weather: 'clear' },
+    fog: makeFog(0xc8d6e0, 0.0012, 0.02),
+    underTint: activeZone.underTint,
+    underFogDensity: activeZone.underFogDensity,
+    deckStations: stationDefs,
+    stationId: 'port',
+    seaZones: seaZoneDefs,
+    seaZoneId: 'kuroshio',
+    setStation(id, { instant = false } = {}) {
+      const st = stationDefs.find((s) => s.id === id) || stationDefs[0];
+      spot.stationId = st.id;
+      stationGoalPos.copy(st.pos);
+      stationGoalLook.copy(st.look);
+      if (instant) {
+        spot.angler.copy(stationGoalPos);
+        spot.look.copy(stationGoalLook);
+      }
+      const info = {
+        id: st.id,
+        station: st,
+        angler: spot.angler,
+        look: spot.look,
+        yaw: Math.atan2(-stationGoalLook.x, -stationGoalLook.z),
+        pitch: Math.asin(clamp(stationGoalLook.y, -1, 1))
+      };
+      bus.emit('sea-station', info);
+      return info;
+    },
+    setSeaZone(id, { instant = false } = {}) {
+      const zn = seaZoneDefs.find((z) => z.id === id) || seaZoneDefs[1];
+      activeZone = zn;
+      spot.seaZoneId = zn.id;
+      spot.depthAt = (x, z) => zn.depthFn(x || 0, z || 0);
+      spot.heightFn = (x, z) => -zn.depthFn(x || 0, z || 0);
+      spot.underTint = zn.underTint;
+      spot.underFogDensity = zn.underFogDensity;
+      zoneGoalDeep.set(zn.deep);
+      zoneGoalShallow.set(zn.shallow);
+      zoneGoalUnderFog.set(zn.underFog);
+      if (instant) {
+        water.uniforms.uDeep.value.copy(zoneGoalDeep);
+        water.uniforms.uShallow.value.copy(zoneGoalShallow);
+        water.uniforms.uUnderFog.value.copy(zoneGoalUnderFog);
+      }
+      rebuildSeaCover();
+      const info = { id: zn.id, zone: zn, depthRange: zn.depthRange, depthAt: spot.depthAt };
+      bus.emit('sea-zone', info);
+      return info;
+    },
     boat: {
       hull: b,
       ride,
@@ -898,12 +1209,27 @@ export function buildHarbor(ctx) {
       }
     },
     update(dt, t) {
+      // Smoothly transition angler deck station & gaze vector when setStation() is invoked
+      const ks = 1 - Math.exp(-6.5 * Math.max(0, dt));
+      if (spot.angler.distanceToSquared(stationGoalPos) > 1e-6) {
+        spot.angler.lerp(stationGoalPos, ks);
+      }
+      if (spot.look.distanceToSquared(stationGoalLook) > 1e-6) {
+        spot.look.lerp(stationGoalLook, ks).normalize();
+      }
+      // Smoothly transition ocean deep/shallow absorption colors when setSeaZone() changes ground
+      const kz = 1 - Math.exp(-2.8 * Math.max(0, dt));
+      water.uniforms.uDeep.value.lerp(zoneGoalDeep, kz);
+      water.uniforms.uShallow.value.lerp(zoneGoalShallow, kz);
+      water.uniforms.uUnderFog.value.lerp(zoneGoalUnderFog, kz);
+
       lh.userData.lamp.material.emissiveIntensity = 2 + Math.sin(t * 1.5) * 1.5;
       for (const bb of buoys) { bb.position.y = water.heightAt(bb.position.x, bb.position.z, t) - 0.1; bb.rotation.z = Math.sin(t * 0.9 + bb.position.x) * 0.15; }
       other.position.y = water.heightAt(other.position.x, other.position.z, t) - 0.1; other.rotation.z = Math.sin(t * 0.7) * 0.06;
     },
     dispose() {}
   };
+  rebuildSeaCover();
   return spot;
 }
 
@@ -918,10 +1244,10 @@ export function buildNeighbor(ctx) {
     if (r < 1) return -0.2 - 1.1 * smooth(0, 0.4, 1 - r);
     return 0.3 + Math.max(0, fbm(x * 0.05, z * 0.05, 2)) * 0.4;
   };
-  root.add(buildTerrain(h, { x0: -40, z0: -40, w: 80, h: 60, res: 0.5, material: groundMaterial({
+  root.add(buildTerrain(h, { x0: -40, z0: -40, w: 80, h: 60, res: 0.5, material: bindRiverbedMap(groundMaterial({
     rockSlope: 0.6, wetBand: 0.12, repeat: 0.7, macro: 0.7,
     warm: [1.04, 1.02, 0.84], cool: [0.8, 0.9, 0.74]
-  }) }));
+  })) }));
   // beyond the garden: fields rising into wooded hills, then a ridge line in the haze
   {
     const outH = terrainFn((x, z) => {
@@ -952,7 +1278,8 @@ export function buildNeighbor(ctx) {
       ]
     }));
   }
-  root.add(farRidges({ radius: 1500, height: 280, color: 0x51645a, fogColor: 0xc9d9e6, seed: 21, center: [0, -6], layers: 3, jag: 0.85 }));
+  root.add(farRidges({ radius: 1500, height: 195, color: 0x51645a, fogColor: 0xc9d9e6, seed: 21, center: [0, -6], layers: 3, jag: 0.85 }));
+  root.add(createVistaHorizon('neighbor', { center: [0, -6], innerRadius: 1020, outerRadius: 1340, innerHeight: 340, outerHeight: 450, yOffset: -20 }));
   const bed = bakeBed(h, { x: -10, z: -16, w: 20, h: 20 }, 128, 0, 1.4);
   const water = createPond({ size: 200, deep: 0x123a36, shallow: 0x4a8a76, clarity: 2.2, murk: 0.02, wave: 0.35, bed });
   root.add(water.mesh);
@@ -1030,6 +1357,14 @@ export function buildNeighbor(ctx) {
     },
     dispose() {}
   };
+  populateSpotStructures(spot, {
+    water,
+    seed: 61,
+    spawnCount: 0,
+    landmarks: [
+      { type: 'reef', kind: 'rocks', x: 5.5, z: -6.5, r: 1.5, zh: '池岸叠石', en: 'Pond stone rim' }
+    ]
+  });
   return spot;
 }
 

@@ -6,6 +6,28 @@ import * as THREE from 'three';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, clamp, lerp, seeded, smooth } from './core_slimshi.js';
+import { customTexRecord } from './customtex_slimshi.js';
+
+/* Bind high-res riverbed_pebbles_sand_slimshi.jpg onto a terrain/ground material's underwater bed
+   sampler when available, falling back cleanly to scanned river pebbles (dry_river_pebbles_diff_slimshi.jpg). */
+export function bindRiverbedMap(mat) {
+  if (!mat || !mat.userData || !mat.userData.u) return mat;
+  const u = mat.userData.u;
+  const targetU = u.tSBed || u.tBed;
+  if (!targetU) return mat;
+  const fallbackPebbles = tex('./assets_slimshi/scan/dry_river_pebbles_diff_slimshi.jpg');
+  fallbackPebbles.userData.shared = true;
+  targetU.value = fallbackPebbles;
+  const rec = customTexRecord('riverbed_pebbles_sand_slimshi.jpg', { srgb: true, clampEdge: false });
+  const apply = (t) => {
+    t.userData.shared = true;
+    targetU.value = t;
+    mat.needsUpdate = true;
+  };
+  if (rec.loaded) apply(rec.tex);
+  else if (!rec.failed) rec.clones.push(apply);
+  return mat;
+}
 
 export const SHARED = {
   uTime: { value: 0 },
@@ -138,10 +160,12 @@ export function terrainMaterial({ grassTint = 0xffffff, rockSlope = 0.55, sandBa
           float depth = -hAbove;
           float ca = texture2D(uCaustic, vTW.xz * 0.21 + vec2(uTime * 0.03, uTime * 0.021)).r;
           float cb2 = texture2D(uCaustic, vTW.xz * 0.17 - vec2(uTime * 0.025, -uTime * 0.017)).r;
-          float caus = smoothstep(0.15, 0.85, min(ca, cb2)) * smoothstep(0.03, 0.35, depth) * exp(-depth * 1.1) * clamp(uSunDir.y * 3.0, 0.0, 1.0);
-          c *= 1.0 + vec3(0.42, 0.5, 0.46) * caus;
-          c = mix(c, c * vec3(0.55, 0.6, 0.48), smoothstep(0.0, 0.25, depth) * 0.6);
-          c *= mix(vec3(1.0), vec3(0.55, 0.75, 0.68), clamp(depth * 0.4, 0.0, 1.0));
+          float caus = smoothstep(0.14, 0.82, min(ca, cb2)) * smoothstep(0.02, 0.28, depth) * exp(-depth * 0.78) * clamp(uSunDir.y * 3.0, 0.0, 1.0);
+          c *= 1.0 + vec3(0.52, 0.60, 0.54) * caus;
+          // Keep shallow shoals (0 ~ 1.2 m) crisp so riverbed pebbles & sand read clearly under ripples,
+          // darkening gradually into deep olive-teal silt beyond 1.5 m
+          c = mix(c, c * vec3(0.68, 0.74, 0.62), smoothstep(0.35, 1.8, depth) * 0.55);
+          c *= mix(vec3(1.0), vec3(0.55, 0.78, 0.72), clamp((depth - 0.6) * 0.38, 0.0, 1.0));
         }
         diffuseColor.rgb *= c;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>

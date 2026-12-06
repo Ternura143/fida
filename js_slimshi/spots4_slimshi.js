@@ -6,9 +6,12 @@
 import * as THREE from 'three';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, scatterInstances, samplePoints,
-  pineTemplate, forest, rockGeometry, rockMaterial
+  pineTemplate, forest, rockGeometry, rockMaterial, bindRiverbedMap
 } from './nature_slimshi.js';
 import { createOcean, bakeBed } from './water_slimshi.js';
+import { createVistaHorizon } from './sky_slimshi.js';
+import { populateSpotStructures } from './structure_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 import { rockMass, cliffMaterial, groundMaterial, farRidges, terrainFn } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -102,25 +105,42 @@ export function buildCoast(ctx) {
     if (dl < 2.6) y = Math.max(y, lerp(y, ledge.y, smooth(2.6, 1.6, dl)));
     return y;
   };
-  const terrain = buildTerrain(h, { x0: -200, z0: -140, w: 400, h: 260, res: 1.1, material: groundMaterial({
+  const coastTerrainMat = bindRiverbedMap(groundMaterial({
     // the splash zone, not the whole shelf: the ledge 2 m up is dry rock
     rockSlope: 0.26, wetBand: 0.8, repeat: 0.26, grassTint: 0xd8e0bc, rockBand: 6.0, rockTop: 1e4, strata: 0.9,
     rockTint: [0.92, 0.9, 0.88], warm: [1.0, 0.98, 0.84], cool: [0.78, 0.86, 0.76]
-  }) });
+  }));
+  if (coastTerrainMat.userData && coastTerrainMat.userData.u && coastTerrainMat.userData.u.tGRock) {
+    applyCustomMap(coastTerrainMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  }
+  const terrain = buildTerrain(h, { x0: -200, z0: -140, w: 400, h: 260, res: 1.1, material: coastTerrainMat });
   root.add(terrain);
-  root.add(farRidges({ radius: 1500, height: 260, color: 0x53655a, fogColor: 0xc8d4dc, seed: 71, center: [0, 520], layers: 3, jag: 0.8 }));
+  root.add(farRidges({ radius: 1500, height: 190, color: 0x53655a, fogColor: 0xc8d4dc, seed: 71, center: [0, 520], layers: 3, jag: 0.8 }));
+  root.add(createVistaHorizon('coast', { center: [0, 60], innerRadius: 1080, outerRadius: 1360, innerHeight: 340, outerHeight: 470, yOffset: -28 }));
   const bed = bakeBed(h, { x: -160, z: -120, w: 320, h: 200 }, 384, 0, 12);
   // shoalJS: heightAt shoals from the same baked bed the shader reads, so the JS surface and the
   // drawn one are one function (no crest stands over dry rock, nothing floats off the surface)
-  const water = createOcean({ deep: 0x0a3046, shallow: 0x2a9a90, amp: 0.7, bed, shoreDir: [0, 1], shoalJS: true });
+  const water = createOcean({ deep: 0x0a3046, shallow: 0x2ba096, amp: 0.7, bed, shoreDir: [0, 1], shoalJS: true });
   root.add(water.mesh);
+  // Nearshore wet-moss tidal reef rocks right along the surge belt (preserving waterY wet gloss + WET_GLSL)
+  {
+    const tidalMossMat = riverRockMaterial(0x9e9a8e, 0.32, { moss: 0.55, wet: 1.05 });
+    const nearReefPts = boulders.slice(0, 14).map((b, idx) => ({
+      x: b.x, y: h(b.x, b.z) - b.r * 0.35, z: b.z,
+      ry: idx * 1.61, s: b.r * 0.92, sy: 0.72
+    }));
+    root.add(scatterInstances(rockGeometry(709, 3), tidalMossMat, null, nearReefPts));
+  }
   // rocks: dark, wet low down, barnacled; the stacks get a cap of rock texture
   // the ground rises in a mound under each boulder; the scanned rock's base sits at the mound's foot
   root.add(scanRocks(boulders.map((b) => ({ x: b.x, y: h(b.x, b.z) - b.r * 0.8 - 0.1, z: b.z, ry: rng() * 6, s: b.r * 2.3, sy: 1.3 + rng() * 0.4 })), { kit: 'boulders', waterY: 0.3, wet: 0.9, moss: 0.05, tint: 0xa89a86, grey: 0.3, sink: 0 }));
   /* Sea stacks: each one a sculpted mass of rock — buttressed, notched, bedded in strata,
      dark and wet to a splash line, with a skirt of scanned boulders at its foot where the
      swell has broken pieces off it. */
-  const cliffMat = cliffMaterial({ strata: 1.5, wet: 2.4, tint: [0.6, 0.6, 0.58] });
+  const cliffMat = cliffMaterial({ strata: 1.5, wet: 2.4, tint: [0.68, 0.68, 0.66] });
+  if (cliffMat.userData && cliffMat.userData.u && cliffMat.userData.u.tGRock) {
+    applyCustomMap(cliffMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  }
   const footPts = [];
   stacks.forEach(([sx, sz, r, hh], i) => {
     const g = rockMass(701 + i * 7, { R: r, H: hh, cols: 34, rows: 16, taper: 0.45 + rng() * 0.25, batter: (rng() - 0.5) * 0.22, base: -8 });
@@ -264,7 +284,7 @@ export function buildCoast(ctx) {
   for (const sp of surfPts) { sp.prev = 0; sp.cool = 0; }
 
   const angler = new THREE.Vector3(ledge.x, ledge.y + 1.68, ledge.z);
-  return {
+  const spot = {
     id: 'coast', root, water, heightFn: h, angler, look: new THREE.Vector3(0.05, -0.16, -1).normalize(), shoreZ: zc(0),
     cast: { minDist: 6, maxDist: 70 },
     fishZone: (x, z) => z < zc(x) - 2.5 && h(x, z) < -0.6,
@@ -303,4 +323,12 @@ export function buildCoast(ctx) {
     },
     dispose() {}
   };
+  const coastLandmarks = [
+    ...stacks.slice(0, 3).map(([sx, sz, r]) => ({ type: 'reef', kind: 'rocks', x: sx, z: sz, r: r * 1.15, zh: '近海蚀柱暗礁', en: 'Offshore sea stack reef' })),
+    { type: 'reef', kind: 'rocks', x: -40, z: zc(-40) - 5, r: 5.5, zh: '西侧海蚀礁盘', en: 'West submerged reef shelf' },
+    { type: 'reef', kind: 'rocks', x: 44, z: zc(44) - 6, r: 5.0, zh: '东侧海蚀礁盘', en: 'East submerged reef shelf' },
+    { type: 'weeds', kind: 'weeds', x: -16, z: zc(-16) - 4, r: 4.0, zh: '海带丛礁缘', en: 'Kelp reef fringe' }
+  ];
+  populateSpotStructures(spot, { water, seed: 701, spawnCount: 3, landmarks: coastLandmarks });
+  return spot;
 }

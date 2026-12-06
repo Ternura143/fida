@@ -18,9 +18,11 @@ function canvasTex(w, h, draw) {
 
 /* ---------- the dragonfly ---------- */
 
-/* Veined, faintly amber wings with a dark pterostigma near the tip. */
+/* Veined, faintly amber wings with a dark pterostigma near the tip (shared across swims). */
+let sharedWingTex = null;
 function wingTexture() {
-  return canvasTex(256, 64, (g, w, h) => {
+  if (sharedWingTex) return sharedWingTex;
+  const t = canvasTex(256, 64, (g, w, h) => {
     g.clearRect(0, 0, w, h);
     const grad = g.createLinearGradient(0, 0, w, 0);
     grad.addColorStop(0, 'rgba(220,200,150,.55)'); grad.addColorStop(0.3, 'rgba(235,240,245,.28)'); grad.addColorStop(1, 'rgba(235,240,245,.2)');
@@ -32,6 +34,9 @@ function wingTexture() {
     for (let x = 10; x < w * 0.95; x += 7) { g.beginPath(); g.moveTo(x, h * 0.2); g.lineTo(x + 3, h * 0.8); g.stroke(); }
     g.fillStyle = 'rgba(30,24,18,.85)'; g.fillRect(w * 0.82, h * 0.28, w * 0.06, h * 0.12);
   });
+  t.userData.shared = true;
+  sharedWingTex = t;
+  return t;
 }
 
 export function dragonflyModel(color = 0x2a7ab8) {
@@ -231,71 +236,188 @@ export function createLife2(game, spot) {
     return null;
   }
 
-  /* the dragonfly that likes the rod */
+  /* the dragonfly that visits the tai float tip (or a still rod tip) */
+  game.dragonflyOnFloat = null;
   let fly = null;
   if (cfg.dragonfly !== false && !spot.frozen && spot.id !== 'harbor' && spot.id !== 'coast') {
-    const m = dragonflyModel(pick([0x2a7ab8, 0xb83a2a, 0x6a9a3a]));
+    // Kingfisher emerald-blue or cardinal crimson-red iridescent dragonfly
+    const m = dragonflyModel(pick([0x188cc8, 0xd42e24, 0x1aa084]));
     scene.add(m.group);
-    fly = { m, pos: new THREE.Vector3(spot.angler.x + 3, 1.5, spot.angler.z - 6), target: new THREE.Vector3(), state: 'away', t: rand(8, 20), perch: null, hover: 0 };
+    fly = {
+      m,
+      pos: new THREE.Vector3(spot.angler.x + 3, 1.5, spot.angler.z - 6),
+      target: new THREE.Vector3(),
+      state: 'away',
+      t: rand(6, 14),
+      perchKind: null,
+      perchElapsed: 0,
+      hover: 0,
+      lt: 0
+    };
     fly.m.group.visible = false;
   }
-  function perchPoint() {
+  function perchTarget() {
     const md = game.mode;
     if (!md || game.state !== 'play') return null;
-    // on the float tail in 台钓 while waiting, else on the rod tip when it is still
-    if (game.modeId === 'tai' && md.float && md.state === 'waiting') return md.float.group.getWorldPosition(T[1]).add(T[2].set(0, 0.17, 0));
-    if (md.rod && ['ready', 'waiting', 'drift'].includes(md.state)) return T[1].copy(md.rod.tipPos);
+    // In 台钓 (tai) while waiting for a bite, perch delicately right atop the float's tip cap
+    if (game.modeId === 'tai' && md.float && md.state === 'waiting') {
+      const tipL = md.float.tipLocal || T[2].set(0, 0.16, 0);
+      md.float.group.updateMatrixWorld(true);
+      const p = md.float.group.localToWorld(T[1].copy(tipL));
+      p.y += 0.006;
+      return { pos: p, kind: 'float' };
+    }
+    if (game.modeId !== 'tai' && md.rod && ['ready', 'waiting', 'drift'].includes(md.state)) {
+      return { pos: T[1].copy(md.rod.tipPos), kind: 'rod' };
+    }
     return null;
   }
+  function clearFloatPerch(startled = false) {
+    if (game.dragonflyOnFloat) {
+      if (startled && fly && water && water.addRipple) {
+        water.addRipple(fly.pos.x, fly.pos.z, 0.045);
+      }
+      game.dragonflyOnFloat = null;
+    }
+  }
   function updateFly(dt, time, night) {
-    if (!fly) return;
+    if (!fly) { clearFloatPerch(false); return; }
     const f = fly;
-    f.t -= dt;
     const md = game.mode;
-    const perch = perchPoint();
-    const tipMoving = md && md.rod && md.rod.tipVel && md.rod.tipVel.length() > 0.35;
-    const disturbed = tipMoving || (md && md.signal && ['dun', 'hei', 'song', 'zou'].includes(md.signal.type)) || (md && ['fight', 'casting', 'bite', 'back', 'fwd'].includes(md.state));
-    if (night > 0.4) { f.m.group.visible = false; f.state = 'away'; return; }
-    if (f.state === 'away') {
+    const tgt = perchTarget();
+    const perch = tgt ? tgt.pos : null;
+    const perchKind = tgt ? tgt.kind : null;
+    const tipMoving = md && md.rod && md.rod.tipVel && md.rod.tipVel.length() > 0.32;
+    const playerStruck = game.input && (game.input.pressed || (game.input.keys && game.input.keys.has('Space')));
+    const disturbed = tipMoving
+      || (f.state === 'perched' && f.perchKind === 'float' && (playerStruck || game.modeId !== 'tai' || !md || md.state !== 'waiting'))
+      || (md && md.signal && ['dun', 'hei', 'song', 'zou'].includes(md.signal.type))
+      || (md && ['fight', 'casting', 'bite', 'back', 'fwd', 'strike', 'striking', 'landing'].includes(md.state))
+      || game.scared;
+
+    if (night > 0.4) {
+      clearFloatPerch(false);
       f.m.group.visible = false;
+      f.state = 'away';
+      f.t = rand(10, 22);
+      return;
+    }
+
+    if (f.state === 'away') {
+      clearFloatPerch(false);
+      f.m.group.visible = false;
+      f.t -= dt;
       if (f.t <= 0 && perch && !disturbed) {
-        f.state = 'approach'; f.t = 0;
-        f.pos.copy(perch).add(T[3].set(rand(-4, 4), rand(0.5, 1.5), rand(-5, -2)));
+        f.state = 'approach';
+        f.perchKind = perchKind;
+        f.hover = 0;
+        f.lt = 0;
+        f.pos.copy(perch).add(T[3].set(rand(-3.2, 3.2), rand(0.65, 1.45), rand(-3.5, -1.2)));
+        f.target.copy(perch).add(T[3].set(rand(-0.5, 0.5), 0.28, rand(-0.5, 0.5)));
+        f.m.group.position.copy(f.pos);
         f.m.group.visible = true;
       }
-    } else if (f.state === 'approach' || f.state === 'leave' || f.state === 'patrol') {
-      // darting flight: dash to a waypoint, hover, dash again
-      f.hover -= dt;
-      if (f.hover <= 0) {
-        f.hover = rand(0.35, 0.9);
-        if (f.state === 'approach' && perch) {
-          const d = f.pos.distanceTo(perch);
-          f.target.copy(perch).add(T[3].set(rand(-1, 1), rand(0.1, 0.5), rand(-1, 1)).multiplyScalar(Math.min(1, d * 0.35)));
-          if (d < 0.25) { f.state = 'perched'; f.t = rand(4, 11); }
-        } else if (f.state === 'leave') {
-          f.target.copy(f.pos).add(T[3].set(rand(-4, 4), rand(0.2, 1), rand(-5, -1)));
-          if (f.lt > 2.5) { f.state = 'away'; f.t = rand(15, 40); }
-        }
-      }
-      f.lt = f.state === 'leave' ? (f.lt || 0) + dt : 0;
-      if (f.state === 'approach' && !perch) { f.state = 'leave'; f.t = 0; }
-      f.pos.lerp(f.target, 1 - Math.exp(-dt * 5));
-      f.m.group.position.copy(f.pos);
-      f.m.group.position.y += Math.sin(time * 11) * 0.006;
-      T[4].subVectors(f.target, f.pos); T[4].y = 0;
-      if (T[4].lengthSq() > 1e-4) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
-      f.m.wings.forEach((w, i) => { w.pivot.rotation.z = w.s * Math.sin(time * 85 + (w.f > 0 ? 0 : 1.6)) * 0.55; });
+      return;
     }
+
+    if (f.state === 'approach') {
+      clearFloatPerch(false);
+      if (!perch || disturbed) {
+        f.state = 'leave'; f.hover = 0; f.lt = 0;
+      } else {
+        f.hover -= dt;
+        const d = f.pos.distanceTo(perch);
+        if (d < 0.32) {
+          // Final poised hover directly over the float tip before touching down
+          f.state = 'settle';
+          f.t = rand(0.38, 0.68);
+        } else if (f.hover <= 0) {
+          f.hover = rand(0.28, 0.65);
+          f.target.copy(perch).add(T[3].set(rand(-0.8, 0.8), rand(0.12, 0.38), rand(-0.8, 0.8)).multiplyScalar(Math.min(1, d * 0.36)));
+        }
+        f.pos.lerp(f.target, 1 - Math.exp(-dt * 5.5));
+        f.m.group.position.copy(f.pos);
+        f.m.group.position.y += Math.sin(time * 13) * 0.006;
+        T[4].subVectors(perch, f.pos); T[4].y = 0;
+        if (T[4].lengthSq() > 1e-5) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
+        f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 88 + (w.f > 0 ? 0 : 1.6)) * 0.55; w.pivot.rotation.y = 0; });
+      }
+      return;
+    }
+
+    if (f.state === 'settle') {
+      clearFloatPerch(false);
+      if (!perch || disturbed) {
+        f.state = 'leave'; f.hover = 0; f.lt = 0;
+        return;
+      }
+      f.t -= dt;
+      // Hover 6 cm above float tip, descending gently onto the tip cap
+      const u = clamp(1 - f.t / 0.55, 0, 1);
+      f.target.copy(perch);
+      f.target.y += (1 - u) * 0.065;
+      f.pos.lerp(f.target, 1 - Math.exp(-dt * 9));
+      f.m.group.position.copy(f.pos);
+      f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 95 + (w.f > 0 ? 0 : 1.5)) * (0.48 - 0.25 * u); });
+      if (f.t <= 0 || f.pos.distanceTo(perch) < 0.015) {
+        f.state = 'perched';
+        f.perchKind = perchKind;
+        f.perchElapsed = 0;
+        // Perch on tai float tip for 2.5 ~ 5.0 seconds (longer on rod tip)
+        f.t = perchKind === 'float' ? rand(2.5, 5.0) : rand(4.5, 9.5);
+        if (perchKind === 'float' && water && water.addRipple) water.addRipple(perch.x, perch.z, 0.035);
+      }
+      return;
+    }
+
     if (f.state === 'perched') {
       f.t -= dt;
-      if (!perch || disturbed || f.t <= 0) { f.state = 'leave'; f.t = 0; f.hover = 0; return; }
+      f.perchElapsed += dt;
+      if (!perch || disturbed || f.t <= 0) {
+        clearFloatPerch(true);
+        f.state = 'leave';
+        f.t = 0;
+        f.hover = 0;
+        f.lt = 0;
+        // Startled upward-away burst vector
+        f.target.copy(f.pos).add(T[3].set(rand(-3.2, 3.2), rand(0.65, 1.4), rand(-3.6, 1.2)));
+        return;
+      }
       f.pos.copy(perch);
       f.m.group.position.copy(perch);
-      // wings settle flat and droop forward; a flick now and then
-      const flick = Math.sin(time * 40) * Math.max(0, Math.sin(time * 0.9) - 0.93) * 6;
-      f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * (-0.08 + flick * 0.3); w.pivot.rotation.y = w.s * (w.f > 0 ? -0.25 : 0.2); });
-      // head turns
-      f.m.group.rotation.y += Math.sin(time * 0.7) * 0.002;
+      if (f.perchKind === 'float' && game.modeId === 'tai') {
+        game.dragonflyOnFloat = { weight: 1.0, t: +f.perchElapsed.toFixed(3) };
+      } else {
+        clearFloatPerch(false);
+      }
+      // Wings settle flat and droop slightly forward, with an occasional crisp twitch
+      const flick = Math.sin(time * 42) * Math.max(0, Math.sin(time * 1.15) - 0.92) * 6;
+      f.m.wings.forEach((w) => {
+        w.pivot.rotation.z = w.s * (-0.07 + flick * 0.32);
+        w.pivot.rotation.y = w.s * (w.f > 0 ? -0.24 : 0.19);
+      });
+      f.m.group.rotation.y += Math.sin(time * 0.8) * 0.0025;
+      return;
+    }
+
+    if (f.state === 'leave') {
+      clearFloatPerch(false);
+      f.lt = (f.lt || 0) + dt;
+      f.hover -= dt;
+      if (f.hover <= 0) {
+        f.hover = rand(0.32, 0.72);
+        f.target.copy(f.pos).add(T[3].set(rand(-4.5, 4.5), rand(0.35, 1.25), rand(-4.8, -0.8)));
+      }
+      f.pos.lerp(f.target, 1 - Math.exp(-dt * 6.8));
+      f.m.group.position.copy(f.pos);
+      T[4].subVectors(f.target, f.pos); T[4].y = 0;
+      if (T[4].lengthSq() > 1e-4) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
+      f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 105 + (w.f > 0 ? 0 : 1.5)) * 0.62; w.pivot.rotation.y = 0; });
+      if (f.lt > 2.2) {
+        f.state = 'away';
+        f.m.group.visible = false;
+        f.t = game.modeId === 'tai' ? rand(11, 24) : rand(16, 36);
+      }
     }
   }
 
@@ -487,6 +609,7 @@ export function createLife2(game, spot) {
   };
   L.owns = (o) => (fly && o === fly.m.group) || (heron && o === heron.m.group) || ducks.some((k) => k.d.group === o) || (leaves && o === leaves.mesh);
   L.dispose = () => {
+    game.dragonflyOnFloat = null;
     const drop = (o) => { scene.remove(o); disposeTree(o); };
     if (fly) drop(fly.m.group);
     if (heron) drop(heron.m.group);

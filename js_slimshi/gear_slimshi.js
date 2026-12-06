@@ -24,34 +24,34 @@ export const GEAR = {
   tai: {
     lens: [3.6, 4.5, 5.4, 6.3, 7.2],
     powers: ROD_POWERS.tai,
-    hooks: [{ id: 'h1', zh: '袖钩 1 号', en: 'Sode #1', min: 0.0, max: 0.6 }, { id: 'h3', zh: '袖钩 3 号', en: 'Sode #3', min: 0.05, max: 1.6 },
-      { id: 'h5', zh: '袖钩 5 号', en: 'Sode #5', min: 0.15, max: 3.5 }, { id: 'h8', zh: '伊势尼 8 号', en: 'Iseama #8', min: 0.6, max: 9 }, { id: 'h12', zh: '伊势尼 12 号', en: 'Iseama #12', min: 2, max: 90 }, SABIKI],
+    hooks: [{ id: 'h1', zh: '袖钩 1 号', en: 'Sode #1', min: 0.0, max: 0.55 }, { id: 'h3', zh: '袖钩 3 号', en: 'Sode #3', min: 0.02, max: 1.6 },
+      { id: 'h5', zh: '袖钩 5 号', en: 'Sode #5', min: 0.06, max: 4.5 }, { id: 'h8', zh: '伊势尼 8 号', en: 'Iseama #8', min: 0.65, max: 14 }, { id: 'h12', zh: '伊势尼 12 号', en: 'Iseama #12', min: 2.0, max: 95 }, SABIKI],
     defHook: 'h3'
   },
   lure: {
     lens: [1.8, 2.1, 2.4, 2.7, 3.0],
     powers: ROD_POWERS.lure,
-    hooks: [{ id: 'h8', zh: '8 号', en: '#8', min: 0.0, max: 1.0 }, { id: 'h4', zh: '4 号', en: '#4', min: 0.1, max: 3 },
-      { id: 'h1', zh: '1 号', en: '#1', min: 0.5, max: 8 }, { id: 'h30', zh: '3/0', en: '3/0', min: 2, max: 140 }, SABIKI],
+    hooks: [{ id: 'h8', zh: '8 号', en: '#8', min: 0.0, max: 1.2 }, { id: 'h4', zh: '4 号', en: '#4', min: 0.08, max: 4.5 },
+      { id: 'h1', zh: '1 号', en: '#1', min: 0.45, max: 14 }, { id: 'h30', zh: '3/0', en: '3/0', min: 1.8, max: 140 }, SABIKI],
     defHook: 'h4'
   },
   sea: {
     lens: [1.6, 1.9, 2.2],
     powers: ROD_POWERS.sea,
-    hooks: [{ id: 'h20', zh: '2/0', en: '2/0', min: 0.2, max: 8 }, { id: 'h50', zh: '5/0', en: '5/0', min: 1.5, max: 35 }, { id: 'h80', zh: '8/0', en: '8/0', min: 8, max: 340 }, SABIKI],
+    hooks: [{ id: 'h20', zh: '2/0', en: '2/0', min: 0.15, max: 9.5 }, { id: 'h50', zh: '5/0', en: '5/0', min: 0.75, max: 38 }, { id: 'h80', zh: '8/0', en: '8/0', min: 8.0, max: 460 }, SABIKI],
     defHook: 'h50'
   },
   fly: {
     lens: [2.6, 2.75, 3.0],
     powers: ROD_POWERS.fly,
-    hooks: [{ id: 'h18', zh: '18 号', en: '#18', min: 0.0, max: 1.0 }, { id: 'h14', zh: '14 号', en: '#14', min: 0.05, max: 2.5 },
-      { id: 'h10', zh: '10 号', en: '#10', min: 0.3, max: 5 }, { id: 'h6', zh: '6 号', en: '#6', min: 0.8, max: 10 }],
+    hooks: [{ id: 'h18', zh: '18 号', en: '#18', min: 0.0, max: 1.0 }, { id: 'h14', zh: '14 号', en: '#14', min: 0.05, max: 2.8 },
+      { id: 'h10', zh: '10 号', en: '#10', min: 0.25, max: 6.5 }, { id: 'h6', zh: '6 号', en: '#6', min: 0.85, max: 22 }],
     defHook: 'h14'
   },
   ice: {
     lens: [0.6, 0.75, 0.86],
     powers: ROD_POWERS.ice,
-    hooks: [{ id: 'h12', zh: '12 号', en: '#12', min: 0.0, max: 1.0 }, { id: 'h8', zh: '8 号', en: '#8', min: 0.08, max: 3 }, { id: 'h4', zh: '4 号', en: '#4', min: 0.4, max: 9 }],
+    hooks: [{ id: 'h12', zh: '12 号', en: '#12', min: 0.0, max: 1.2 }, { id: 'h8', zh: '8 号', en: '#8', min: 0.05, max: 4.5 }, { id: 'h4', zh: '4 号', en: '#4', min: 0.35, max: 18 }],
     defHook: 'h8'
   }
 };
@@ -88,11 +88,14 @@ export function hookFor(mode) {
   const g = GEAR[key(mode)], p = pick(mode);
   if (p.hook) return g.hooks.find((h) => h.id === p.hook) || g.hooks[0];
   if (swimFish) {
-    // cover the bigger half of what lives here: the hook whose range holds the 70th-percentile
-    // species at three-quarters of its top size
-    const target = swimFish[Math.min(swimFish.length - 1, Math.floor(swimFish.length * 0.7))] * 0.75;
+    // size the default hook to resident gamefish (ignoring tiny <200 g baitfish/shrimp, while not letting rare bosses oversize it)
+    const gameFish = swimFish.filter((w) => w >= 0.2);
+    const list = gameFish.length ? gameFish : swimFish;
+    const median = list[Math.min(list.length - 1, Math.floor(list.length * 0.45))];
+    const target = median * 0.42;
     const hooks = g.hooks.filter((h) => !h.sabiki);
-    const fit = hooks.find((h) => h.max >= target && h.min <= target * 0.2) || hooks.find((h) => h.max >= target) || hooks[hooks.length - 1];
+    const fit = hooks.find((h) => h.max >= target && h.min <= Math.max(0.08, target * 0.22))
+      || hooks.find((h) => h.max >= target) || hooks[hooks.length - 1];
     return fit;
   }
   return g.hooks.find((h) => h.id === g.defHook) || g.hooks[0];
@@ -120,12 +123,58 @@ export function setGear(mode, patch) {
   save();
 }
 
-/* can a fish of this weight take this hook, and will the hook hold it? */
+/* can a fish of this weight take this hook, and will the hook hold it?
+   - take (0..1): 1 when kg >= hook.min (mouth clears the gape); drops steeply when an oversized
+     hook blocks a small mouth ("大钩挡小口").
+   - hold (0..1): 1 when kg <= hook.max; drops on heavy fish as fine wire opens out under load. */
 export function hookFit(hook, kg) {
   if (!hook) return { take: 1, hold: 1 };
-  const take = kg >= hook.min ? 1 : clamp(kg / Math.max(1e-3, hook.min), 0, 1) * 0.25;
-  const hold = kg <= hook.max ? 1 : clamp(1 - (kg - hook.max) / (hook.max * 1.5), 0.1, 1);
+  const take = kg >= hook.min ? 1 : Math.pow(clamp(kg / Math.max(1e-3, hook.min), 0, 1), 1.65) * 0.22;
+  const hold = kg <= hook.max ? 1 : clamp(1 - (kg - hook.max) / (hook.max * 1.45), 0.08, 1);
   return { take, hold };
+}
+
+/* Fine-line finesse vs heavy-tackle line-shyness ("细线博大物 vs 粗线大钩挡小口").
+   - Clear/shallow finesse waters (stream, ice, ditch, villa, reservoir float) reward supple
+     0.6–1.0号 line + small hooks with livelier suction takes, while stiff 4.0–20号 cable and
+     wide-gape hooks incur realistic bite refusal on small/wary fish.
+   - Offshore deep sea (harbor) and heavy waters (surge, coast) expect heavy leader/braid,
+     partially offsetting raw line-visibility loss so top-tier tackle lands giant pelagics cleanly. */
+const SWIM_REF = {
+  stream:    { dRef: 0.185, sens: 1.15, hookCap: 0.45 },
+  ice:       { dRef: 0.185, sens: 1.10, hookCap: 0.40 },
+  ditch:     { dRef: 0.195, sens: 0.95, hookCap: 0.30 },
+  villa:     { dRef: 0.205, sens: 1.00, hookCap: 0.65 },
+  reservoir: { dRef: 0.220, sens: 0.85, hookCap: 0.65 },
+  coast:     { dRef: 0.340, sens: 0.35, hookCap: 2.50, seaComp: 1.22 },
+  surge:     { dRef: 0.360, sens: 0.30, hookCap: 3.00, seaComp: 1.28 },
+  harbor:    { dRef: 0.520, sens: 0.18, hookCap: 10.0, seaComp: 1.72 }
+};
+export function rigFit(spotId, mode = null) {
+  if (!profile || !profile.line) return 1;
+  const m = key(mode || (spotId === 'harbor' ? 'sea' : spotId === 'ice' ? 'ice' : spotId === 'villa' ? 'tai' : profile.lastMode || 'tai'));
+  const d = lineDiameter(profile.line[m] || 'l10');
+  const cfg = SWIM_REF[spotId] || SWIM_REF.reservoir;
+  const sens = cfg.sens * (m === 'lure' && spotId !== 'stream' ? 0.65 : 1);
+  let k = 1;
+  if (d < cfg.dRef) {
+    k *= 1 + clamp((cfg.dRef - d) / cfg.dRef, 0, 0.45) * 0.38 * sens;
+  } else {
+    const ratio = (d - cfg.dRef) / cfg.dRef;
+    k *= clamp(1 - ratio * 0.24 * sens, 0.54, 1);
+  }
+  if (cfg.seaComp && d >= 0.33) {
+    const heavy = clamp((d - 0.235) / (0.74 - 0.235), 0, 1);
+    k *= 1 + (cfg.seaComp - 1) * heavy;
+  }
+  const hk = hookFor(m);
+  if (hk && !hk.sabiki && hk.min > cfg.hookCap) {
+    const over = (hk.min - cfg.hookCap) / Math.max(0.25, cfg.hookCap);
+    k *= clamp(1 / (1 + over * 0.28 * sens), 0.58, 1);
+  } else if (hk && !hk.sabiki && hk.min <= 0.05 && cfg.hookCap <= 0.65) {
+    k *= 1.06;
+  }
+  return clamp(k, 0.48, 1.80);
 }
 
 /* ---------- rods you own ----------
@@ -199,7 +248,7 @@ export function buyRod(mode, powerId) {
 // land the record fish at all: the giant carp (surge, ~62 kgf) sets the tai and lure scale, the
 // salmon the fly rod's, the pike the ice rod's. Weaker rods scale down from here, so they still
 // fold and break on a fish that is too big for them.
-const ROD_KGF = { tai: 58, lure: 46, sea: 25, fly: 12, ice: 10 };
+const ROD_KGF = { tai: 68, lure: 62, sea: 30, fly: 15, ice: 12 };
 export function rodRatingFor(mode, powerId) {
   const m = key(mode), g = GEAR[m], mid = g.powers[Math.floor(g.powers.length / 2)].k;
   const pw = g.powers.find((x) => x.id === powerId);

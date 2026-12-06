@@ -4,9 +4,12 @@
 import * as THREE from 'three';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
-  samplePoints, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial
+  samplePoints, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, bindRiverbedMap
 } from './nature_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
+import { createVistaHorizon } from './sky_slimshi.js';
+import { populateSpotStructures } from './structure_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 import { groundMaterial, farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -59,14 +62,16 @@ function waterfall(width, height) {
     transparent: true, depthWrite: false, side: THREE.DoubleSide
   });
   const m = new THREE.Mesh(geo, mat);
-  m.renderOrder = 7;
+  m.renderOrder = 8;
   return m;
 }
 
 /* River stone: patchy moss on the upward faces (broken up by noise so it is never a flat
-   cap), a dark glossy band from the waterline to a splash height, lichen flecks above. */
-export function riverRockMaterial(tint = 0xa8a498, waterY = 0, { moss = 0.8, wet = 0.35 } = {}) {
+   cap), a dark glossy band from the waterline to a splash height, lichen flecks above,
+   mounted with high-detail wet_moss_rock_slimshi.jpg. */
+export function riverRockMaterial(tint = 0xb4b0a6, waterY = 0, { moss = 0.8, wet = 0.35 } = {}) {
   const m = rockMaterial(tint);
+  applyCustomMap(m, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.8, 1.8] });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWaterY = { value: waterY };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWN; varying vec3 vWP;')
@@ -160,10 +165,14 @@ export function buildStream(ctx) {
     }
     return y + step(x);
   };
-  root.add(buildTerrain(h, { x0: -160, z0: -110, w: 320, h: 190, res: 1.2, material: groundMaterial({
+  const streamBedMat = bindRiverbedMap(groundMaterial({
     rockSlope: 0.46, sandBand: 0.5, wetBand: 0.5, repeat: 0.24, macro: 0.9, strata: 0.6, rockTop: 90,
     warm: [1.02, 1.0, 0.82], cool: [0.76, 0.86, 0.72]
-  }) }));
+  }));
+  if (streamBedMat.userData && streamBedMat.userData.u && streamBedMat.userData.u.tGRock) {
+    applyCustomMap(streamBedMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  }
+  root.add(buildTerrain(h, { x0: -160, z0: -110, w: 320, h: 190, res: 1.2, material: streamBedMat }));
   /* The valley beyond the detailed strip: steep forested walls climbing out of the gorge,
      with a ridge line behind them. The near strip keeps its own mesh, so the stream bed,
      the gravel bars and the angler's footing are untouched. */
@@ -196,15 +205,16 @@ export function buildStream(ctx) {
       ]
     }));
   }
-  root.add(farRidges({ radius: 1500, height: 520, color: 0x3c4e46, fogColor: 0xc8d4d8, seed: 31, center: [0, -10], layers: 3, jag: 1.0 }));
+  root.add(farRidges({ radius: 1500, height: 340, color: 0x3c4e46, fogColor: 0xc8d4d8, seed: 31, center: [0, -10], layers: 3, jag: 0.95 }));
+  root.add(createVistaHorizon('stream', { center: [0, -10], innerRadius: 1100, outerRadius: 1380, innerHeight: 450, outerHeight: 600, yOffset: -24 }));
 
   const bed = bakeBed((x, z) => h(x, z) - (x < FALLS_X ? FALLS_H : 0), { x: -160, z: -40, w: 320, h: 64 }, 384, 0, 3);
-  const water = createPond({ w: 260, h: 120, seg: 140, deep: 0x123c3a, shallow: 0x5a8a76, clarity: 2.2, murk: 0.04, wave: 1.5, bed, river: 1, flow: [0.9, 0.05] });
+  const water = createPond({ w: 260, h: 120, seg: 140, deep: 0x103c3a, shallow: 0x5d907c, clarity: 2.5, murk: 0.03, wave: 1.5, bed, river: 1, flow: [0.9, 0.05] });
   water.mesh.position.set(FALLS_X + 130, 0, -10);
   root.add(water.mesh);
-  const upper = createPond({ w: 100, h: 120, seg: 50, deep: 0x123c3a, shallow: 0x5a8a76, clarity: 2.2, murk: 0.04, wave: 1.3, river: 1, flow: [0.8, 0] });
+  const upper = createPond({ w: 100, h: 120, seg: 50, deep: 0x103c3a, shallow: 0x5d907c, clarity: 2.5, murk: 0.03, wave: 1.3, river: 1, flow: [0.8, 0] });
   upper.mesh.position.set(FALLS_X - 50 + 1.5, FALLS_H - 0.05, -10);
-  upper.mesh.renderOrder = 5;
+  upper.mesh.renderOrder = 6.5;
   upper.uniforms.uUseRefl.value = 0;
   upper.noMirror = true;
   root.add(upper.mesh);
@@ -223,6 +233,15 @@ export function buildStream(ctx) {
   // boulders in the river: water-worn, moss in patches on top, dark and glossy where wet
   // the bed rises in a mound round each boulder; the rock's base sits at the mound's foot
   // set a quarter of their height into the bed, so no underside shows on the gravel
+  // Hero mossy river boulders right in the riffles & pool seam using wet_moss_rock_slimshi.jpg
+  {
+    const heroRockMat = riverRockMaterial(0xb2ae9e, 0, { moss: 0.72, wet: 0.42 });
+    const heroRocks = boulders.slice(0, 8).map((b, idx) => ({
+      x: b.x + 0.35, y: h(b.x, b.z) - b.r * 0.28, z: b.z - 0.25,
+      ry: idx * 1.37, s: b.r * 0.85, sy: 0.68
+    }));
+    root.add(scatterInstances(rockGeometry(307, 3), heroRockMat, null, heroRocks));
+  }
   root.add(scanRocks(boulders.map((b) => ({ x: b.x, y: h(b.x, b.z) - b.r * 0.6 - 0.15, z: b.z, ry: rng() * 6, s: b.r * 2.4, sy: 0.85 + rng() * 0.35 })), { kit: 'boulders', waterY: 0, wet: 0.3, moss: 0.25, sink: 0.22 }));
   const bankRocks = samplePoints(220, { x: -150, z: -60, w: 300, h: 90 }, (x, z, r) => {
     const a = Math.abs(z - zc(x)) - wd(x);
@@ -310,7 +329,7 @@ export function buildStream(ctx) {
   const ax = 6, az = zc(6) + wd(6) + 1.2;
   const angler = new THREE.Vector3(ax, h(ax, az) + 1.68, az);
   const look = new THREE.Vector3(-0.45, -0.2, -1).normalize();
-  return {
+  const spot = {
     id: 'stream', root, water, extraWater: [upper], heightFn: h, angler, look, shoreZ: az,
     cast: { minDist: 4, maxDist: 22 },
     fishZone: (x, z) => Math.abs(z - zc(x)) < wd(x) * 0.85 && x > FALLS_X,
@@ -334,4 +353,13 @@ export function buildStream(ctx) {
     },
     dispose() {}
   };
+  const streamLandmarks = [
+    ...boulders
+      .filter((b) => Math.hypot(b.x - ax, b.z - az) < 28)
+      .slice(0, 6)
+      .map((b) => ({ type: 'reef', kind: 'rocks', x: b.x, z: b.z, r: Math.max(1.3, b.r * 1.25), zh: '溪心青苔巨石', en: 'Mossy stream boulder' })),
+    { type: 'snag', kind: 'timber', x: lx, z: lz + 1.4, r: 2.8, long: 5.5, yaw: 0.7, zh: '冲积倒木', en: 'Washed-up dead trunk' }
+  ];
+  populateSpotStructures(spot, { water, seed: 301, spawnCount: 2, landmarks: streamLandmarks });
+  return spot;
 }

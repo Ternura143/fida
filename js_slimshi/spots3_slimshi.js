@@ -11,6 +11,9 @@ import {
 } from './nature_slimshi.js';
 import { scanRocks, scanProp } from './scan_slimshi.js';
 import { farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
+import { createVistaHorizon } from './sky_slimshi.js';
+import { populateSpotStructures } from './structure_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -286,7 +289,8 @@ export function hubShelter(color = '#b8322a') {
 /* A wooden shanty on skids with a stovepipe. */
 export function shanty() {
   const g = new THREE.Group();
-  const wood = P.woodMat(1, 0x9a8060);
+  const wood = P.woodMat(1, 0xb8a286).clone();
+  applyCustomMap(wood, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [2, 2] });
   const body = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.0, 1.8), wood)); body.position.y = 1.15;
   const roof = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.08, 2.1), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, metalness: 0.6, roughness: 0.5 })));
   roof.position.y = 2.2; roof.rotation.z = 0.12;
@@ -534,7 +538,8 @@ export function buildIce(ctx) {
       ]
     }));
   }
-  root.add(farRidges({ radius: 1800, height: 560, color: 0x93a4b4, fogColor: 0xd6dee6, seed: 51, center: [CX, CZ], layers: 3, jag: 1.0 }));
+  root.add(farRidges({ radius: 1800, height: 370, color: 0x93a4b4, fogColor: 0xd6dee6, seed: 51, center: [CX, CZ], layers: 3, jag: 0.95 }));
+  root.add(createVistaHorizon('ice', { center: [CX, CZ], innerRadius: 1180, outerRadius: 1400, innerHeight: 460, outerHeight: 620, yOffset: -26 }));
   // the ice sheet
   const sheetGeo = new THREE.PlaneGeometry(700, 700, 1, 1); sheetGeo.rotateX(-Math.PI / 2);
   const sheet = new THREE.Mesh(sheetGeo, iceSheetMaterial());
@@ -653,7 +658,7 @@ export function buildIce(ctx) {
   holeWater.mesh.visible = false;
   root.add(holeWater.mesh);
 
-  return {
+  const spot = {
     // the ice method calls this when a hole is drilled (and with r = 0 when it moves on)
     cutHole(x, z, r) { if (ICE_SHEET_U) ICE_SHEET_U.uHole.value.set(x, z, r); },
     id: 'ice', root, water: holeWater, heightFn: (x, z) => (lakeR(x, z) < 1 ? 0 : h(x, z)), angler, look: new THREE.Vector3(0.12, -0.32, -1).normalize(), shoreZ: 6,
@@ -682,4 +687,15 @@ export function buildIce(ctx) {
     },
     dispose() {}
   };
+  populateSpotStructures(spot, {
+    water: holeWater,
+    seed: 501,
+    spawnCount: 0,
+    landmarks: [
+      { type: 'weeds', kind: 'weeds', x: 1.8, z: -3.5, r: 3.6, depth: depthAt(1.8, -3.5), zh: '冰下水草带', en: 'Under-ice weed flat' },
+      { type: 'reef', kind: 'rocks', x: 24, z: -42, r: 4.2, depth: depthAt(24, -42), zh: '冰下陡坡乱石', en: 'Drop-off boulder ledge' },
+      { type: 'snag', kind: 'timber', x: 12, z: -16, r: 3.0, depth: depthAt(12, -16), zh: '冰底沉木', en: 'Submerged log' }
+    ]
+  });
+  return spot;
 }

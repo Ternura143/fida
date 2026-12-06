@@ -8,6 +8,7 @@ import { tex, pbr, seeded, clamp, lerp } from './core_slimshi.js';
 import { woodMat, metal, plastic, shadowed, lantern, streetLamp, sign, bakeStatic, netTexture } from './props_slimshi.js';
 import { rockGeometry, rockMaterial, foliageMaterial, bladeClump, scatterInstances } from './nature_slimshi.js';
 import { wetRock } from './scan_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 function canvasTex(w, h, draw, repeat = [1, 1]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -323,10 +324,13 @@ export function bamboo(seed = 1, n = 9) {
   return g;
 }
 
-/* Rocks with holes and folds for a garden (太湖石), cheap but recognisable. */
+/* Rocks with holes and folds for a garden (太湖石), mounted with high-detail wet moss rock
+   and waterline wet-sheen darkening. */
 export function gardenRock(seed = 1, scale = 1.4) {
   const g = new THREE.Group();
-  const m = rockMaterial(0xcfcbc0);
+  const baseM = rockMaterial(0xd4d0c6);
+  applyCustomMap(baseM, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.5, 1.5] });
+  const m = wetRock(baseM, { waterY: 0, wet: 0.34, moss: 0.30 });
   const rng = seeded(seed);
   for (let i = 0; i < 4; i++) {
     const r = shadowed(new THREE.Mesh(rockGeometry(seed * 7 + i, 3), m));
@@ -976,8 +980,10 @@ export function boat() {
   const band = shadowed(new THREE.Mesh(new THREE.BoxGeometry(B + 0.04, 0.12, L * 0.62), stripe));
   band.position.set(0, 0.3, -L * 0.62 + L * 0.31);
   g.add(band);
-  // deck
-  const deck = shadowed(new THREE.Mesh(new THREE.BoxGeometry(B - 0.2, 0.06, L * 0.7), woodMat(0.7, 0xd8c8a8)));
+  // deck (teak planks mounted with weathered_dock_wood_slimshi.jpg)
+  const boatDeckMat = woodMat(0.7, 0xd8c8a8).clone();
+  applyCustomMap(boatDeckMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [2, 4] });
+  const deck = shadowed(new THREE.Mesh(new THREE.BoxGeometry(B - 0.2, 0.06, L * 0.7), boatDeckMat));
   deck.position.set(0, 0.42, -L * 0.62 + L * 0.36);
   g.add(deck);
   // gunwale rail
@@ -1204,12 +1210,13 @@ const dockWood = (() => {
   const map = tex('wood_albedo_slimshi.jpg', { repeat: 1 });
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   const mk = (color) => {
-    const m = new THREE.MeshStandardMaterial({ map, color, roughness: 0.88, metalness: 0 });
+    const m = new THREE.MeshStandardMaterial({ map, color, roughness: 0.86, metalness: 0 });
     m.normalMap = tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 });
-    m.normalScale.set(0.6, 0.6);
+    m.normalScale.set(0.65, 0.65);
+    applyCustomMap(m, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
     return m;
   };
-  return [mk(0xb9a888), mk(0xc7b795), mk(0xa8957a), mk(0xd0c2a4)];
+  return [mk(0xc6b89e), mk(0xd2c4aa), mk(0xb5a48a), mk(0xdcd0b6)];
 })();
 
 /* a timber member from a to b (a board on edge, or a round post), uv along its length */
@@ -1252,8 +1259,10 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
      driven into the bed, and X-braces between the piles on every side so the deck cannot
      rack. The piles are dark with age and take a wet band and a green-brown film below the
      waterline from the shader (the same as the rocks), not a painted block. */
-  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x8f7f68, roughness: 0.95 });
-  const pileBase = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x6a5c4c, roughness: 0.9 });
+  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x9c8c74, roughness: 0.92 });
+  applyCustomMap(beamM, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
+  const pileBase = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x766858, roughness: 0.9 });
+  applyCustomMap(pileBase, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
   const pileM = wetRock(pileBase, { waterY: 0, wet: 0.22, moss: 0.0 });
   const braceM = wetRock(beamM, { waterY: 0, wet: 0.18, moss: 0.0 });
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);

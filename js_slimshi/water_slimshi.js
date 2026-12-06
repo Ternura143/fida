@@ -197,13 +197,31 @@ void main(){
     refl = mix(mix(skyRefl, uDeep * 1.6, 0.55), refl, inside);
   }
 
-  // Depth of water under this point, from the baked bed map.
-  vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+  // Depth of water under this point, from the baked bed map (with gentle ripple refraction).
+  vec2 buv0 = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
   float depth = uBedMax;
-  if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) depth = texture2D(uBed, buv).r * uBedMax;
-  float path = depth / max(V.y, 0.12);
-  float trans = exp(-path * (0.55 + uMurk * 2.2) / max(uClarity, 0.05));
-  vec3 body = mix(uDeep, uShallow, trans * 0.65);
+  if (buv0.x > 0.0 && buv0.x < 1.0 && buv0.y > 0.0 && buv0.y < 1.0) {
+    depth = texture2D(uBed, buv0).r * uBedMax;
+    vec2 buvR = (vWorld.xz + N.xz * clamp(depth * 0.16, 0.0, 0.28) - uBedRect.xy) / uBedRect.zw;
+    if (buvR.x > 0.002 && buvR.x < 0.998 && buvR.y > 0.002 && buvR.y < 0.998) {
+      depth = mix(depth, texture2D(uBed, buvR).r * uBedMax, 0.65);
+    }
+  }
+  // Snell's law underwater optical path: refracted ray into water (n = 1.333) has cos(theta_w) >= 0.661,
+  // preventing grazing-angle shallow shoals (0 ~ 1.2 m) from turning artificially opaque!
+  float sin2Air = clamp(1.0 - V.y * V.y, 0.0, 1.0);
+  float cosSub = sqrt(max(0.437, 1.0 - sin2Air * 0.5625));
+  float path = depth / cosSub;
+  float absorbK = (0.34 + uMurk * 2.15) / max(uClarity, 0.08);
+  // Multi-channel Beer-Lambert extinction: red absorbs fastest, shifting clear water from
+  // warm sandy-jade shallows (0 ~ 1.2 m) into deep emerald/teal pools (2.5 m+).
+  vec3 beerRGB = exp(-path * absorbK * vec3(1.45, 0.78, 0.92));
+  float trans = dot(beerRGB, vec3(0.22, 0.56, 0.22));
+  float shallowWindow = (1.0 - smoothstep(0.18, 1.35, depth)) * clamp(uClarity * (1.0 - uMurk * 0.9), 0.0, 1.25);
+  float deepGrad = smoothstep(0.75, 2.75, depth);
+  vec3 midEmerald = mix(uShallow, uDeep * 1.45 + vec3(0.0, 0.035, 0.028), 0.52);
+  vec3 body = mix(mix(uShallow, midEmerald, smoothstep(0.12, 1.3, depth)), uDeep, deepGrad);
+  body = mix(body, uShallow * beerRGB, trans * 0.35);
   // the season in the water: a summer bloom turns still water greener and murkier, autumn a
   // little tea-brown from leaf litter, winter water clears and goes cold blue-grey
   body = mix(body, body * vec3(0.86, 1.12, 0.84) + vec3(0.0, 0.012, 0.0), uSeasonW.y * 0.8);
@@ -221,13 +239,15 @@ void main(){
   float grain = texture2D(uNormal, uv * 2.3 + vec2(t * 0.05, -t * 0.04)).r
               * texture2D(uNormal, uv * 5.1 - vec2(t * 0.07, t * 0.06)).g;
   float spec = pow(nh, 900.0) * 9.0 + pow(nh, 120.0) * 1.6 * smoothstep(0.25, 0.75, grain) + pow(nh, 30.0) * 0.1;
-  vec3 col = mix(body, refl, fres) + uSunColor * spec * sunUp;
+  // Slightly soften planar mirror weight in crystal-clear <1.0 m shallows so riverbed pebbles & cover read clearly
+  float shallowF = clamp(fres * mix(1.0, 0.76, clamp(shallowWindow * 0.65, 0.0, 0.65)), 0.02, 0.88);
+  vec3 col = mix(body, refl, shallowF) + uSunColor * spec * sunUp;
 
   // the shoreline: a still lake has no foam collar — it has a dark wet line where the water
   // thins over the bed and takes the bank's colour. (Foam belongs to the river and the sea.)
   float edge = 1.0 - smoothstep(0.0, 0.07, depth);
   if (edge > 0.001) {
-    col = mix(col, uDeep * 0.5 * (0.5 + 0.5 * uNight), edge * edge * 0.5);
+    col = mix(col, uDeep * 0.5 * (0.5 + 0.5 * uNight), edge * edge * 0.42);
   }
 
   // White water. A riffle is not a texture laid on the surface: it is where the flow is fast
@@ -241,18 +261,22 @@ void main(){
     vec2 su = vec2(dot(uv, dir), dot(uv, vec2(-dir.y, dir.x)));
     float f1 = texture2D(uFoam, su * vec2(0.16, 0.55) - vec2(t * 0.30, 0.0)).r;
     float f2 = texture2D(uFoam, su * vec2(0.42, 1.20) + vec2(0.37 - t * 0.45, 0.0)).r;
-    float shallowF = 1.0 - smoothstep(0.10, 0.75, depth);
+    float shallowRiff = 1.0 - smoothstep(0.10, 0.75, depth);
     float steep = smoothstep(0.02, 0.30, length(N.xz));
     float lace = f1 * 0.62 + f2 * 0.55;
     // a standing wave's crest is a thin bright line; between them the water is clear
-    foamA = clamp(smoothstep(0.62, 0.9, lace) * (0.4 + 0.6 * shallowF) * uRiver
-                + shallowF * steep * smoothstep(0.45, 0.8, f2) * 1.1, 0.0, 1.0);
+    foamA = clamp(smoothstep(0.62, 0.9, lace) * (0.4 + 0.6 * shallowRiff) * uRiver
+                + shallowRiff * steep * smoothstep(0.45, 0.8, f2) * 1.1, 0.0, 1.0);
     col = mix(col, vec3(0.92, 0.95, 0.95) * (0.1 + 0.9 * sunUp) * (1.0 - uNight * 0.6), foamA * 0.9);
   }
 
-  float alpha = mix(1.0 - trans * 0.92, 1.0, fres);
+  // Clear shallow transmission (0 ~ 1.2 m) transitioning smoothly to rich opacity in deep pools (2.5 m+)
+  float clearTrans = clamp(trans * (0.94 + shallowWindow * 0.16), 0.0, 0.96);
+  float baseAlpha = clamp(1.0 - clearTrans, 0.08, 0.97);
+  float alpha = mix(baseAlpha, 1.0, shallowF);
+  alpha = max(alpha, clamp(spec * sunUp * 0.28, 0.0, 0.95));
   alpha = max(alpha, foamA * 0.9);
-  alpha *= smoothstep(0.0, 0.06, depth);          // soft contact with the shore
+  alpha *= smoothstep(0.0, 0.055, depth);         // soft contact with the shore
   // Height fog pools low. A flat sheet of water at y = 0 therefore takes far more of it than
   // the hills standing behind it, and a full mix turns the far surface into a pale band that
   // sits *in front of* the darker land. Water goes to its own deep colour with distance, and
@@ -296,12 +320,16 @@ export function createPond(opts = {}) {
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, vertexShader: POND_VERT, fragmentShader: POND_FRAG,
-    defines: { ...CUBEUV_DEFINES }, transparent: true, depthWrite: false, side: THREE.DoubleSide
+    defines: { ...CUBEUV_DEFINES }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = level;
-  mesh.renderOrder = 5;
+  // renderOrder 6.5 draws strictly after opaque tackle/hull/float/net-bag (0), leader (0) and
+  // main line (6), so above-water float tails, gunwales & net hoops occlude the surface cleanly
+  // via depthTest while submerged lines, net pockets & fish receive Beer-Lambert tint & wave glints!
+  mesh.renderOrder = 6.5;
   mesh.userData.noReflect = true;
+  mesh.userData.water = true;
   mesh.frustumCulled = false;
 
   let ri = 0;
@@ -479,12 +507,21 @@ void main(){
   // foam only where a crest is steep enough to break, torn into streaks downwind
   float streak = texture2D(uFoam, vec2(uv.x * 0.05 + uv.y * 0.02, uv.y * 0.18) + vec2(t * 0.012, t * 0.004)).r;
   float foam = smoothstep(0.62, 0.92, vCrest + (streak - 0.5) * 0.25) * smoothstep(0.35, 0.8, texture2D(uFoam, uv * 0.08 + vec2(t * 0.01)).r);
+  float seaAlpha = 1.0;
+  float cosSubO = sqrt(max(0.437, 1.0 - clamp(1.0 - V.y * V.y, 0.0, 1.0) * 0.5625));
   if (uShore > 0.5) {
     vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
     if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
       float dep = texture2D(uBed, buv).r * uBedMax;
-      // shallow water over rock and sand turns green-turquoise
-      col = mix(col, uShallow * (0.08 + 0.9 * sunUp) + refl * fres, (1.0 - smoothstep(0.3, 5.0, dep)) * 0.55);
+      vec2 buvR = (vWorld.xz + N.xz * clamp(dep * 0.14, 0.0, 0.26) - uBedRect.xy) / uBedRect.zw;
+      if (buvR.x > 0.002 && buvR.x < 0.998 && buvR.y > 0.002 && buvR.y < 0.998) {
+        dep = mix(dep, texture2D(uBed, buvR).r * uBedMax, 0.55);
+      }
+      // Beer-Lambert coastal gradient: crystal-clear shallow reef (0 ~ 1.2 m) -> turquoise shelf -> Kuroshio cobalt (2.5 m+)
+      float optD = dep / cosSubO;
+      float transO = exp(-optD * 0.42);
+      float shallowBand = 1.0 - smoothstep(0.25, 3.2, dep);
+      col = mix(col, uShallow * (0.14 + 0.92 * sunUp) + refl * fres * 0.82, shallowBand * 0.62);
       // surf: bands of foam running shoreward, thick where it breaks, lace as it drains back
       float along = dot(vWorld.xz, uShoreDir);
       float wave = sin(along * 0.42 - t * 1.25) * 0.5 + 0.5;
@@ -495,21 +532,33 @@ void main(){
       float surf = breakZone * smoothstep(0.55, 0.95, wave) * (0.35 + 0.65 * blot);
       surf += (1.0 - smoothstep(0.05, 0.5, dep)) * blot * 0.7;
       foam = max(foam, clamp(surf, 0.0, 1.0));
+      seaAlpha = mix(clamp(1.0 - transO * 0.90, 0.10, 1.0), 1.0, fres);
+      seaAlpha *= smoothstep(0.0, 0.05, dep);
     }
+  } else {
+    // Open pelagic sea: near the hull (< 24 m), looking down into the water column stays
+    // semi-translucent so planing fish, gaff/net bags, chum & submerged PE braid show beneath
+    // the surface waves & specular sparkles (backed by the hull's bathypelagic volume floor).
+    float nearHull = 1.0 - smoothstep(9.0, 24.0, dist);
+    seaAlpha = mix(1.0, mix(0.58, 0.94, fres), nearHull);
   }
   col = mix(col, vec3(0.9, 0.93, 0.95) * (0.3 + 0.7 * sunUp + uNight * 0.1), foam * 0.85);
+  seaAlpha = max(seaAlpha, clamp(foam * 0.92 + spark * sunUp * 0.25, 0.0, 1.0));
   // the sea keeps its colour into the distance and only washes toward the sky at the horizon;
   // a full fog mix turns an offshore view into a pale sheet
   float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
   vec3 seaHaze = mix(uDeep * 1.5 + uShallow * 0.18, fogColor, 0.5);
   float fogF = (1.0 - exp(-fogAmt * 1.25)) * 0.62;
   col = mix(col, seaHaze, fogF);
-  gl_FragColor = vec4(col, 1.0);
+  seaAlpha = mix(seaAlpha, 1.0, min(1.0, fogAmt * 1.5));
+  gl_FragColor = vec4(col, seaAlpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
+let SHARED_RADIAL_GEO = null;
 function radialGrid(rings = 190, sectors = 160, inner = 0.35, outer = 2500) {
+  if (SHARED_RADIAL_GEO && rings === 190 && sectors === 160 && inner === 0.35 && outer === 2500) return SHARED_RADIAL_GEO;
   const pos = [], idx = [];
   pos.push(0, 0, 0);
   for (let r = 0; r < rings; r++) {
@@ -531,6 +580,10 @@ function radialGrid(rings = 190, sectors = 160, inner = 0.35, outer = 2500) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
+  if (rings === 190 && sectors === 160 && inner === 0.35 && outer === 2500) {
+    g.userData.shared = true;
+    SHARED_RADIAL_GEO = g;
+  }
   return g;
 }
 
@@ -560,11 +613,14 @@ export function createOcean(opts = {}) {
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG,
-    defines: { ...CUBEUV_DEFINES }, side: THREE.DoubleSide
+    defines: { ...CUBEUV_DEFINES }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
-  const mesh = new THREE.Mesh(radialGrid(), mat);
+  const geo = radialGrid();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 6.5;
   mesh.frustumCulled = false;
   mesh.userData.noReflect = true;
+  mesh.userData.water = true;
 
   const tmp = { x: 0, y: 0, z: 0 };
   // the bed's depth as the shader's linear filter reads it (texel centres at (i + 0.5) / res)
