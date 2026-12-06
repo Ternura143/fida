@@ -148,6 +148,110 @@ def _sqlite_to_pg(sql):
     return s, returning_id
 
 
+def _sqlite_to_pg_numbered(sql):
+    """Same as _sqlite_to_pg, but uses $1, $2... positional placeholders for Neon HTTPS /sql."""
+    pg_sql, ret_id = _sqlite_to_pg(sql)
+    idx = 0
+
+    def repl(_m):
+        nonlocal idx
+        idx += 1
+        return f'${idx}'
+
+    return re.sub(r'%s', repl, pg_sql), ret_id
+
+
+def _neon_encode_arg(v):
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return '\\x' + bytes(v).hex()
+    return v
+
+
+def _neon_decode_val(v):
+    if isinstance(v, str) and v.startswith('\\x') and len(v) >= 2:
+        try:
+            return bytes.fromhex(v[2:])
+        except ValueError:
+            return v
+    return v
+
+
+class _NeonHttpTx:
+    def __init__(self, endpoint, dsn):
+        self.endpoint = endpoint
+        self.dsn = dsn
+
+    def execute(self, sql, args=()):
+        pg_sql, ret_id = _sqlite_to_pg_numbered(sql)
+        payload = json.dumps({
+            'query': pg_sql,
+            'params': [_neon_encode_arg(a) for a in args],
+        }).encode('utf-8')
+        req = urllib.request.Request(
+            self.endpoint,
+            data=payload,
+            headers={
+                'Content-Type': 'application/json',
+                'Neon-Connection-String': self.dsn,
+                'Neon-Array-Mode': 'true',
+            },
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            out = json.loads(resp.read().decode('utf-8'))
+        rowcount = int(out.get('rowCount') or 0)
+        raw_rows = out.get('rows') or []
+        fields = [f.get('name', f'c{i}') for i, f in enumerate(out.get('fields') or ())]
+        if ret_id:
+            lid = int(raw_rows[0][0]) if raw_rows and raw_rows[0] else None
+            return ExecResult((), lastrowid=lid, rowcount=rowcount)
+        rows = [FlexRow(fields, [_neon_decode_val(cell) for cell in rr]) for rr in raw_rows]
+        return ExecResult(rows, rowcount=rowcount)
+
+
+class NeonHttpStore:
+    """Zero-dependency PostgreSQL adapter over Neon's official HTTPS /sql endpoint."""
+    storage_mode = 'neon-http'
+
+    def __init__(self, dsn):
+        from urllib.parse import urlparse
+        parsed = urlparse(dsn)
+        if not parsed.hostname:
+            raise ValueError('Invalid POSTGRES_URL hostname')
+        self.dsn = dsn
+        self.endpoint = f'https://{parsed.hostname}/sql'
+        self._inited = False
+        self._ensure_schema()
+
+    def _ensure_schema(self):
+        if self._inited:
+            return
+        tx = _NeonHttpTx(self.endpoint, self.dsn)
+        for stmt in PG_SCHEMA:
+            tx.execute(stmt)
+        self._inited = True
+
+    @contextmanager
+    def tx(self):
+        self._ensure_schema()
+        yield _NeonHttpTx(self.endpoint, self.dsn)
+
+    def all(self, sql, args=()):
+        self._ensure_schema()
+        res = _NeonHttpTx(self.endpoint, self.dsn).execute(sql, args)
+        return [dict(r) for r in res.rows]
+
+    def one(self, sql, args=()):
+        self._ensure_schema()
+        r = _NeonHttpTx(self.endpoint, self.dsn).execute(sql, args).fetchone()
+        return dict(r) if r else None
+
+    def val(self, sql, args=(), dflt=0):
+        self._ensure_schema()
+        r = _NeonHttpTx(self.endpoint, self.dsn).execute(sql, args).fetchone()
+        return r[0] if r and r[0] is not None else dflt
+
+
 class _PgTx:
     def __init__(self, conn):
         self.conn = conn
@@ -473,7 +577,11 @@ def create_store(default_dir=None):
         or os.environ.get('POSTGRES_PRISMA_URL')
     )
     if pg_url:
-        return PgStore(pg_url)
+        try:
+            import psycopg  # noqa: F401
+            return PgStore(pg_url)
+        except ImportError:
+            return NeonHttpStore(pg_url)
 
     turso_url = os.environ.get('TURSO_DATABASE_URL')
     if turso_url:

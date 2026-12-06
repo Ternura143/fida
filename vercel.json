@@ -1,7 +1,9 @@
 {
   "version": 2,
+  "framework": null,
+  "buildCommand": "",
   "functions": {
-    "api/index_slimshi.py": {
+    "api/index.py": {
       "maxDuration": 30,
       "includeFiles": "{server_slimshi/**,js_slimshi/content_slimshi.js,js_slimshi/cook_slimshi.js}"
     }
@@ -9,7 +11,7 @@
   "rewrites": [
     {
       "source": "/api/:name",
-      "destination": "/api/index_slimshi"
+      "destination": "/api/index?name=:name"
     }
   ],
   "headers": [

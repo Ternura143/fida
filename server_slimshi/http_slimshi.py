@@ -37,15 +37,15 @@ class Social:
 
     def _route_name(self, h):
         raw_path, _, qs = h.path.partition('?')
-        if raw_path.startswith('/api/'):
-            sub = raw_path[len('/api/'):].strip('/')
-            if sub and sub != 'index_slimshi':
-                return sub
         if qs:
             from urllib.parse import parse_qs
             q = parse_qs(qs)
             if 'name' in q and q['name']:
                 return q['name'][0].strip('/')
+        if raw_path.startswith('/api/'):
+            sub = raw_path[len('/api/'):].strip('/')
+            if sub and sub not in ('index', 'index_slimshi'):
+                return sub
         return raw_path.strip('/')
 
     def handle(self, h, method):
