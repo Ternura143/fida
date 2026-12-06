@@ -1,0 +1,153 @@
+/* Fida 钓场 — accounts, boards, ponds and tables (social_slimshi.js).
+   Same paper and ink as the rest of the interface: the chip sits under the ledger, the
+   panel is a wide paper slip, a visited tank keeps its list on a slip at the right (a sheet
+   along the bottom on a tall screen). Sizes run from 360×640 phones to 2560×1440. */
+
+/* ---------- the chip under the ledger ---------- */
+.so-chip { position: absolute; right: 22px; top: 18px; display: inline-flex; align-items: center; gap: 8px; max-width: min(300px, 46vw);
+  padding: 5px 12px 5px 10px; border-radius: 16px; background: var(--smoke); border: 1px solid var(--line); color: var(--snow);
+  font-family: var(--serif); font-size: 13px; pointer-events: auto; backdrop-filter: blur(6px); transition: background .18s ease; }
+.so-chip:hover { background: var(--smoke-2); }
+.so-chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #8a9490; }
+.so-chip .dot.on { background: #8fd8a8; box-shadow: 0 0 0 3px rgba(143,216,168,.18); }
+.so-chip .dot.idle { background: #e8c476; }
+.so-chip .dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px #8a9490; }
+.so-chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.so-chip .luck { font-family: var(--sans); font-size: 12px; padding: 1px 7px; border-radius: 10px; background: rgba(217,178,90,.2); color: #f0d49a; border: 1px solid rgba(217,178,90,.4); flex: none; }
+.so-chip .badge, .so-tab .badge { font-family: var(--sans); font-size: 11px; font-weight: 600; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--seal); color: #fbf3e6; text-align: center; flex: none; }
+#hud.dim .so-chip { opacity: 0; pointer-events: none; }
+
+/* ---------- the panel ---------- */
+.modal > .paper.so-panel { width: min(860px, 94vw); padding: 26px 30px 24px; }
+.so-tabs { display: flex; gap: 4px; margin: 6px 0 14px; border-bottom: 1px solid rgba(31,32,27,.18); }
+.so-tab { border: 0; background: transparent; padding: 8px 14px 9px; font-family: var(--serif); font-size: 15px; color: var(--ink-3);
+  border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 6px; }
+.so-tab.on { color: var(--ink); border-bottom-color: var(--seal); }
+.so-tab:hover { color: var(--ink); }
+.so-body { min-height: 260px; }
+.so-body .num, .so-panel .num, .so-tankp .num { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.so-offline p { max-width: 60ch; line-height: 1.65; }
+.so-offline .note { margin-bottom: 6px; }
+.so-cmd { display: block; max-width: 100%; overflow-x: auto; white-space: nowrap; font-family: var(--sans); font-size: 12.5px; color: var(--ink-2);
+  background: rgba(31,32,27,.06); border: 1px solid rgba(31,32,27,.14); border-radius: 3px; padding: 7px 10px; margin: 0 0 14px; user-select: all; }
+.so-loading { color: var(--ink-3); padding: 20px 0; }
+.so-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+/* sign in */
+.so-login { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; align-items: start; }
+.so-form { display: flex; flex-direction: column; gap: 10px; }
+.so-in { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 3px; border: 1px solid rgba(31,32,27,.35); background: rgba(255,255,255,.55); color: var(--ink); width: 100%; }
+.so-in:focus { outline: 2px solid var(--gold); outline-offset: 1px; border-color: transparent; }
+.so-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.so-link { border: 0; background: transparent; color: var(--jade); text-decoration: underline; text-underline-offset: 3px; font-size: 14px; padding: 4px 0; }
+.so-msg { min-height: 1.4em; font-size: 14px; color: var(--seal); line-height: 1.5; }
+.so-why { border-left: 3px solid rgba(45,107,92,.4); padding: 2px 0 2px 14px; margin: 0; }
+.so-why b { font-family: var(--serif); font-weight: 600; color: var(--ink-2); }
+.so-why p { margin: 6px 0 0; }
+
+/* me */
+.so-who { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.so-name { font-family: var(--brush); font-size: 30px; color: var(--ink); overflow-wrap: anywhere; }
+.so-warn { color: #8a5a20; }
+.so-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.so-stat .t { font-size: 22px; }
+.so-luck p { margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.so-meter { height: 6px; border-radius: 3px; background: rgba(31,32,27,.12); overflow: hidden; }
+.so-meter i { display: block; height: 100%; background: linear-gradient(90deg, #d8a860, #c9703a); border-radius: 3px; transition: width .6s ease; }
+
+/* boards */
+.so-bbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+.so-sel { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 20px; border: 1px solid rgba(31,32,27,.3); background: rgba(255,255,255,.4); color: var(--ink); max-width: 200px; }
+.so-board { display: flex; flex-direction: column; gap: 4px; }
+.so-rank { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 3px; background: rgba(255,255,255,.22); }
+.so-rank .r { text-align: center; font-weight: 600; color: var(--ink-3); }
+.so-rank .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.so-rank .v { text-align: right; white-space: nowrap; font-size: 14px; }
+.so-rank .v small { color: var(--ink-3); font-size: 12px; }
+.so-rank.top1 .r { color: #a9781e; } .so-rank.top2 .r { color: #7d8288; } .so-rank.top3 .r { color: #9a5a32; }
+.so-rank.top1 { background: rgba(217,178,90,.18); }
+.so-rank.me { box-shadow: inset 3px 0 0 var(--seal); background: rgba(179,53,42,.08); }
+.so-pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 10px 0 4px; }
+.so-pager .btn { padding: 3px 14px; }
+.so-mine { margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(31,32,27,.25); display: flex; flex-direction: column; gap: 4px; }
+.so-mine > span { font-size: 12px; color: var(--ink-3); }
+
+/* visit list */
+.so-ponds { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.so-pond .t { overflow-wrap: anywhere; }
+.so-dish-tag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 9px; background: rgba(201,112,58,.16); color: #8a4a22; font-size: 11.5px; }
+
+/* news */
+.so-news { display: flex; flex-direction: column; gap: 6px; }
+.so-notice { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 3px; background: rgba(255,255,255,.2); font-size: 14px; line-height: 1.5; }
+.so-notice small { color: var(--ink-3); white-space: nowrap; }
+.so-notice.new { box-shadow: inset 3px 0 0 var(--gold); background: rgba(217,178,90,.12); }
+.so-notice.k-stolen, .so-notice.k-blasted { color: #6a2a20; }
+.so-notice.k-meal { color: var(--jade); }
+
+/* ---------- a tank: the list beside the 3D room ---------- */
+.so-tank { pointer-events: none; }
+.so-tankp { position: absolute; right: 22px; top: 22px; bottom: 22px; width: min(400px, 92vw); padding: 24px 22px 22px; overflow: auto; pointer-events: auto; overscroll-behavior: contain; }
+.so-tankp h2 { padding-right: 34px; overflow-wrap: anywhere; }
+.so-x { position: absolute; right: 14px; top: 12px; border: 0; background: transparent; font-size: 22px; color: var(--ink-3); width: 34px; height: 34px; border-radius: 50%; z-index: 2; }
+.so-x:hover { background: rgba(31,32,27,.08); color: var(--ink); }
+.so-slots, .so-kin { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; padding: 10px 12px; border-radius: 3px; background: rgba(255,255,255,.3); border: 1px solid rgba(31,32,27,.14); }
+.so-slots small, .so-kin small { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.so-kin .so-meter { grid-column: 1 / -1; }
+.so-slots .pips { display: flex; gap: 5px; }
+.so-slots .pips i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #6aa890; }
+.so-slots .pips i.on { background: #6aa890; box-shadow: 0 0 0 3px rgba(106,168,144,.2); }
+.so-fish { display: flex; flex-direction: column; gap: 6px; }
+.so-f { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 3px; border: 1px solid rgba(31,32,27,.16); background: rgba(255,255,255,.26); }
+.so-f.guarded { border-color: rgba(106,168,144,.7); background: rgba(106,168,144,.1); }
+.so-f.dead .so-thumb { transform: scaleY(-1); filter: saturate(.4) brightness(.85); }
+.so-thumb { width: 76px; height: 34px; object-fit: contain; display: block; }
+.so-thumb.dot { width: 22px; height: 22px; border-radius: 50%; justify-self: center; }
+.so-fm { min-width: 0; }
+.so-fm .t { font-size: 15px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.so-fm .s { font-size: 12px; color: var(--ink-3); }
+.so-fa .btn { padding: 4px 10px; font-size: 13px; white-space: nowrap; }
+.so-shield { font-size: 11px; padding: 0 7px; border-radius: 9px; background: rgba(106,168,144,.22); color: #2d6b5c; border: 1px solid rgba(106,168,144,.5); }
+.so-from { color: #8a5a20; }
+
+/* dishes on a table */
+.so-dishes { display: flex; flex-direction: column; gap: 6px; }
+.so-dish { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 3px; border: 1px solid rgba(201,112,58,.3); background: rgba(255,248,236,.5); }
+.so-dish .st { font-size: 11px; color: var(--gold); letter-spacing: .05em; }
+.so-dish .btn { padding: 4px 14px; font-size: 13px; }
+.so-plate { position: relative; width: 76px; height: 40px; border-radius: 50%; background: radial-gradient(ellipse at 50% 55%, #fbfaf6 0 52%, #e9e4da 53% 62%, #f6f3ec 63%); box-shadow: 0 2px 4px rgba(0,0,0,.12); display: grid; place-items: center; }
+.so-plate .so-thumb { width: 60px; height: 26px; }
+.so-plate .steam { position: absolute; left: 0; right: 0; top: -10px; display: flex; justify-content: center; gap: 8px; pointer-events: none; }
+.so-plate .steam i { width: 3px; height: 14px; border-radius: 3px; background: linear-gradient(rgba(255,255,255,0), rgba(255,255,255,.75)); animation: soSteam 2.4s ease-in-out infinite; opacity: 0; }
+.so-plate .steam i:nth-child(2) { animation-delay: .8s; } .so-plate .steam i:nth-child(3) { animation-delay: 1.6s; }
+@keyframes soSteam { 0% { transform: translateY(6px) scaleY(.6); opacity: 0; } 40% { opacity: .8; } 100% { transform: translateY(-10px) scaleY(1.1) skewX(8deg); opacity: 0; } }
+
+/* ---------- smaller screens ---------- */
+@media (max-width: 860px) {
+  /* a phone: under the ledger (which wraps across the top), at the right */
+  .so-chip { top: auto; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); right: 10px; max-width: 44vw; font-size: 12px; padding: 4px 10px 4px 8px; }
+  .modal > .paper.so-panel { padding: 22px 16px 18px; max-height: 92vh; }
+  .so-login { grid-template-columns: 1fr; gap: 16px; }
+  .so-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* tall screens: the tank's list becomes a sheet along the bottom, the room shows above it */
+@media (max-aspect-ratio: 20/21) {
+  .so-tankp { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 56vh; padding: 18px 14px 14px; }
+  .so-tankp h2 { font-size: 26px; }
+}
+@media (max-width: 420px) {
+  .so-tabs { overflow-x: auto; }
+  .so-tab { padding: 8px 10px; font-size: 14px; white-space: nowrap; }
+  .so-rank { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; padding: 6px 6px; }
+  .so-rank .v small { display: none; }
+  .so-f, .so-dish { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; }
+  .so-thumb { width: 56px; height: 26px; } .so-plate { width: 56px; height: 32px; } .so-plate .so-thumb { width: 44px; height: 20px; }
+  .so-bbar .seg button { padding: 4px 9px; }
+}
+@media (min-width: 1800px) {
+  .so-chip { font-size: 15px; }
+  .modal > .paper.so-panel { width: min(1040px, 80vw); }
+  .so-tankp { width: 460px; }
+}
+@media (prefers-reduced-motion: reduce) { .so-plate .steam i { animation: none; opacity: .5; } }

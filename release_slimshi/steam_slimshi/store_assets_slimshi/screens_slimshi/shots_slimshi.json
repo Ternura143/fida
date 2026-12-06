@@ -1,0 +1,69 @@
+{
+ "errors": [],
+ "shots": [
+  {
+   "file": "shot_01_reservoir_slimshi.png",
+   "spot": "reservoir",
+   "mode": "tai",
+   "time": "morning",
+   "weather": "clear",
+   "state": "reservoir"
+  },
+  {
+   "file": "shot_02_villa_slimshi.png",
+   "spot": "villa",
+   "mode": "tai",
+   "time": "golden",
+   "weather": "clear",
+   "state": "villa"
+  },
+  {
+   "file": "shot_03_stream_slimshi.png",
+   "spot": "stream",
+   "mode": "fly",
+   "time": "morning",
+   "weather": "clear",
+   "state": "stream"
+  },
+  {
+   "file": "shot_04_ice_slimshi.png",
+   "spot": "ice",
+   "mode": "ice",
+   "time": "noon",
+   "weather": "clear",
+   "state": "ice"
+  },
+  {
+   "file": "shot_05_harbor_slimshi.png",
+   "spot": "harbor",
+   "mode": "sea",
+   "time": "golden",
+   "weather": "clear",
+   "state": "harbor"
+  },
+  {
+   "file": "shot_06_coast_slimshi.png",
+   "spot": "coast",
+   "mode": "lure",
+   "time": "noon",
+   "weather": "cloudy",
+   "state": "coast"
+  },
+  {
+   "file": "shot_07_jinghu_slimshi.png",
+   "spot": "jinghu",
+   "mode": "lure",
+   "time": "dawn",
+   "weather": "clear",
+   "state": "jinghu"
+  },
+  {
+   "file": "shot_08_ditch_slimshi.png",
+   "spot": "ditch",
+   "mode": "tai",
+   "time": "dusk",
+   "weather": "clear",
+   "state": "ditch"
+  }
+ ]
+}

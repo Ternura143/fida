@@ -1,0 +1,16 @@
+#cookui.pick .ck { cursor: default; display: flex; flex-direction: column; }
+#cookui.pick .ck:hover { transform: none; }
+#cookui .ck.none > * { opacity: .45; }
+#cookui .ck .nodish { margin-top: auto; padding-top: 8px; font-size: 12px; color: rgba(245,242,234,.6); }
+#cookui .dishes { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+#cookui .dish { text-align: left; padding: 7px 10px; border-radius: 9px; border: 1px solid rgba(240,198,106,.35); background: rgba(255,255,255,.06); color: var(--snow); cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
+#cookui .dish:hover { background: rgba(240,198,106,.16); border-color: #f0c66a; transform: translateX(2px); }
+#cookui .dish .dn { display: block; font-family: var(--brush); font-size: 18px; letter-spacing: .03em; }
+#cookui .dish small { display: block; margin-top: 2px; font-family: var(--serif); font-size: 11.5px; line-height: 1.4; color: rgba(245,242,234,.7); }
+#cookui .now .by { font-family: var(--serif); font-size: 14px; color: rgba(245,242,234,.75); }
+#cookui .step { min-height: 22px; font-family: var(--serif); font-size: 15px; color: rgba(245,242,234,.9); text-shadow: 0 1px 8px rgba(0,0,0,.7); }
+#cookui .step.in { animation: cookstep .45s ease both; }
+@keyframes cookstep { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+#cookui.pick .cards { max-height: min(62vh, 560px); overflow-y: auto; padding: 2px 4px 4px; }
+@media (max-width: 560px) { #cookui .cards { grid-template-columns: 1fr; } #cookui .ck p { display: none; } #cookui .dish .dn { font-size: 16px; } }
+@media (max-height: 560px) { #cookui .ck p { display: none; } #cookui.pick .cards { max-height: 58vh; } #cookui .ttl { font-size: 22px; } }

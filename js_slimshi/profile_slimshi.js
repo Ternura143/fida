@@ -1,0 +1,575 @@
+/* Player profile: what is saved, how catches are rolled, and the economy.
+   Pure logic, no rendering. */
+
+import { SPECIES, JUNK, SPECIALS, SPOTS, LINES, RANKS, IDENTITIES, ACHIEVEMENTS, REVIEWS, RARITY, BAITS, LURES, FLIES, BAITFISH, TACKLE, ROD_POWERS, rodPowerNear } from './content_slimshi.js';
+import { bus, clamp, lerp, weightedPick } from './core_slimshi.js';
+import { biteFactors, waterTemp, activityOf } from './conditions_slimshi.js';
+import { hookFor } from './gear_slimshi.js';
+
+/* Two modes with separate saves. Player mode is the real progression; developer mode
+   starts with everything open so every feature can be reached in a minute. */
+const MODE_KEY = 'fida_mode_slimshi';
+const qs = new URLSearchParams(location.search);
+if (qs.has('dev')) localStorage.setItem(MODE_KEY, qs.get('dev') === '0' ? 'player' : 'dev');
+export const isDev = localStorage.getItem(MODE_KEY) === 'dev';
+export function setPlayMode(dev) { localStorage.setItem(MODE_KEY, dev ? 'dev' : 'player'); }
+const KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
+const HEAT_HALF_LIFE = 240;    // seconds: review heat halves every four minutes
+
+/* Developer-only overrides read by the catch roll. */
+export const dev = { nextSpecies: null, nextQ: null, nextKind: null, nextLen: null, biteMul: 1 };
+
+/* Developer super powers: top rank, every swim, line, bait, lure and fly, the pass, money.
+   Applied to every developer save on load, so an old dev save never starts at bronze. */
+function devPowers(p) {
+  const top = RANKS.length - 1;
+  p.rank = Math.max(p.rank || 0, top);
+  p.xp = Math.max(p.xp || 0, RANKS[top].xp);
+  p.stats = { ...(p.stats || {}), rank: p.rank };
+  p.pass = true;
+  p.identity = p.identity || 'D0';
+  p.coins = Math.max(p.coins || 0, 99999999);
+  p.chum = Math.max(p.chum || 0, 999);
+  p.dynamite = Math.max(p.dynamite || 0, 20);
+  p.spots = Object.fromEntries(SPOTS.map((s) => [s.id, true]));
+  p.lines = Object.fromEntries(LINES.map((l) => [l.id, true]));
+  p.baits = Object.fromEntries(BAITS.map((b) => [b.id, true]));
+  p.lures = Object.fromEntries(LURES.map((l) => [l.id, true]));
+  p.flies = Object.fromEntries(FLIES.map((f) => [f.id, true]));
+  p.rods = { ...(p.rods || {}), ...Object.fromEntries(Object.entries(ROD_POWERS).flatMap(([m, l]) => l.map((r) => [`${m}:${r.id}`, true]))) };
+  return p;
+}
+
+/* Rods the player fishes with today: every swim's standard rod (the action nearest its
+   stiffness), the boat's popping rod, and any action already picked in the tackle box. A save
+   from before rods were owned gets exactly these, so nothing it could fish with goes away. */
+function rodsInUse(p) {
+  const out = {};
+  for (const [k, tk] of Object.entries(TACKLE)) {
+    const mode = k.split(':')[1], pw = rodPowerNear(mode, tk.rod && tk.rod.stiffness);
+    if (pw) out[`${mode}:${pw.id}`] = true;
+  }
+  out['sea:M'] = true;    // the popping rod on the boat (stiffness 2.3)
+  for (const [mode, g] of Object.entries(p.gear || {})) if (g && g.power && ROD_POWERS[mode]) out[`${mode}:${g.power}`] = true;
+  return out;
+}
+
+function fresh() {
+  return {
+    v: 1, identity: null, coins: 2000, chum: 3, dynamite: 0, reviews: 0, reviewRight: 0, streak: 0,
+    heat: 0.25, heatAt: Date.now(), xp: 0, rank: 0, pass: false,
+    lines: { l06: true, l10: true, l20: true }, line: { tai: 'l10', lure: 'l10', sea: 'l20', fly: 'l10', ice: 'l10' },
+    fly: 'dry', flies: { dry: true },
+    baits: { dough: true, worm: true }, bait: 'dough',
+    lures: { minnow: true, softbait: true, jig: true }, lure: 'minnow',
+    spots: { ditch: true, reservoir: true }, lastSpot: 'reservoir', lastMode: 'tai',
+    aquarium: [], dead: [], dex: {}, achievements: {},
+    stats: { catches: 0, heipiao: 0, junk: 0, reviews: 0, blasts: 0, shiba: 0, giant: 0, lurker: 0, rank: 0, boughtSurge: 0, coldBlanks: 0, kept: 0 },
+    tutorial: {}, settings: { lang: 'zh', quality: 'auto', sound: true, volume: 0.7 },
+    // the reel's drag setting per method, as a share of the line's rating: set any time, so the
+    // angler does not have to wait for a fish to dial it in (Q/E, or Shift+wheel)
+    drag: { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45 },
+    reviewSeen: [],
+    // rods owned per method ('tai:p28'), the bait bucket, what the player has learned eats what
+    rods: null, baitBucket: {}, seaBait: null, learned: {}
+  };
+}
+
+function devFresh() {
+  const p = devPowers(fresh());
+  Object.assign(p, {
+    identity: 'D0', pass: true, coins: 99999999, chum: 999, dynamite: 20, heat: 1,
+    spots: Object.fromEntries(SPOTS.map((s) => [s.id, true])),
+    lines: Object.fromEntries(LINES.map((l) => [l.id, true])),
+    baits: { dough: true, worm: true, corn: true, red: true },
+    lures: { minnow: true, softbait: true, popper: true, spinner: true, vib: true, jig: true },
+    line: { tai: 'l20', lure: 'l20', sea: 'l200', fly: 'l20', ice: 'l20' },
+    flies: { dry: true, nymph: true, streamer: true }
+  });
+  p.tutorial = { tai: true, lure: true, sea: true, raid: true };
+  return p;
+}
+
+export const profile = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const p = Object.assign(isDev ? devFresh() : fresh(), JSON.parse(raw));
+      // older saves: make sure the starter lines exist
+      p.lines = { l10: true, l20: true, ...p.lines };
+      p.line = { fly: 'l10', ice: 'l10', ...p.line };
+      p.flies = { dry: true, ...(p.flies || {}) };
+      p.fly = p.fly || 'dry';
+      // rods became something you own: grant every rod this save has been fishing with
+      if (!p.rods) p.rods = rodsInUse(p);
+      p.baitBucket = p.baitBucket || {}; p.learned = p.learned || {};
+      // drag became a setting that can be dialled any time (it used to exist only in a fight)
+      p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
+      return isDev ? devPowers(p) : p;
+    }
+  } catch (_) { /* private mode or broken save: start fresh */ }
+  const p = isDev ? devFresh() : fresh();
+  p.rods = rodsInUse(p);
+  return p;
+}
+
+let saveTimer = null, saveIdle = 0, saveDirty = false;
+function flushSave() {
+  if (!saveDirty) return;
+  saveDirty = false;
+  try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch (_) { /* storage full */ }
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushSave);
+export function save() {
+  saveDirty = true;
+  clearTimeout(saveTimer);
+  if (saveIdle && typeof cancelIdleCallback === 'function') { cancelIdleCallback(saveIdle); saveIdle = 0; }
+  saveTimer = setTimeout(() => {
+    if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(); }, { timeout: 800 });
+    else flushSave();
+  }, 240);
+}
+export function resetProfile() {
+  const f = isDev ? devFresh() : fresh();
+  if (!isDev) f.rods = rodsInUse(f);
+  f.settings = { ...profile.settings };
+  for (const k of Object.keys(profile)) delete profile[k];
+  Object.assign(profile, f);
+  save();
+}
+
+export function setIdentity(id) {
+  const it = IDENTITIES.find((x) => x.id === id) || IDENTITIES[3];
+  profile.identity = it.id;
+  if (it.pass) { profile.pass = true; profile.spots.villa = true; }
+  if (it.id === 'T3') profile.chum += 5;
+  if (it.id === 'E2') { profile.lines.l40 = true; profile.line.sea = 'l40'; }
+  save();
+}
+
+/* ---------- heat ---------- */
+
+export function heatNow() {
+  const dt = (Date.now() - profile.heatAt) / 1000;
+  return profile.heat * Math.pow(0.5, dt / HEAT_HALF_LIFE);
+}
+function addHeat(v) {
+  profile.heat = clamp(heatNow() + v, 0, 1);
+  profile.heatAt = Date.now();
+}
+
+/* ---------- ranks and xp ---------- */
+
+export function rankOf(xp) {
+  let r = 0;
+  RANKS.forEach((k, i) => { if (xp >= k.xp) r = i; });
+  return r;
+}
+export function addXp(n) {
+  profile.xp += Math.round(n);
+  const r = rankOf(profile.xp);
+  if (r > profile.rank) {
+    profile.rank = r;
+    profile.stats.rank = r;
+    bus.emit('rank-up', r);
+    if (r >= 5 && !profile.pass) { profile.pass = true; profile.spots.villa = true; bus.emit('pass'); }
+    if (r >= 1) profile.spots.harbor = true;
+  }
+  checkAchievements();
+  save();
+}
+
+export function spotOpen(spot) {
+  if (!spot.lock) return true;
+  if (spot.lock.type === 'pass') return !!profile.pass;
+  if (spot.lock.type === 'rank') return profile.rank >= spot.lock.rank || !!profile.spots[spot.id];
+  if (spot.lock.type === 'buy') return !!profile.spots[spot.id];
+  return true;
+}
+
+export function buySpot(spot) {
+  if (profile.coins < spot.lock.price) return false;
+  profile.coins -= spot.lock.price;
+  profile.spots[spot.id] = true;
+  if (spot.id === 'surge') profile.stats.boughtSurge = 1;
+  checkAchievements();
+  save();
+  return true;
+}
+
+/* ---------- line ---------- */
+
+export function lineFor(mode) {
+  return LINES.find((l) => l.id === (profile.line[mode] || 'l10')) || LINES[0];
+}
+
+/* ---------- bite rate ----------
+   Fish per minute in a swim: base, times chum (which only works while heat is up),
+   times line stealth, times time-of-day. */
+/* what the swim is like right now; the game writes it every frame (see the conditions module) */
+export const env = { season: 'spring', weather: 'clear', hour: 9, sunElev: 30, bottom: 3 };
+
+/* The luck a signed-in player carries into the bite roll: kinship with a friend at another
+   pond raises the odds of a big fish and of a rare one. The server decides the number
+   (at most +15 %); offline it stays 0 and nothing changes. Written by social_slimshi.js. */
+export const luck = { bonus: 0, friend: null };
+
+export function biteRate({ spotId, mode, chumActive = 0, time = 'morning', scared = false, depth = null, bait = null }) {
+  if (scared) return 0;
+  const cond = biteFactors({ spotId, season: env.season, weather: env.weather, hour: env.hour, sunElev: env.sunElev, depth, bottom: env.bottom, bait: mode === 'tai' ? (bait || profile.bait) : null });
+  const heat = heatNow();
+  const line = lineFor(mode);
+  const tod = { dawn: 1.35, morning: 1.15, noon: 0.75, golden: 1.3, dusk: 1.25, night: 0.9 }[time] || 1;
+  // a working chum spot gathers fish: up to ~3.5x the bites; review heat makes it richer
+  const chum = 1 + chumActive * (1.5 + 1.1 * heat);
+  const cold = heat < 0.08 && chumActive < 0.2 ? 0.55 : 1;
+  const base = mode === 'sea' ? 1.5 : mode === 'lure' ? 1.6 : mode === 'fly' ? 1.8 : mode === 'ice' ? 1.7 : 2.0;
+  // the season and the weather (钓况): water temperature, the layer, the season's bait
+  // headless play-tests compress the wait (dev.biteMul); players never set it
+  return base * chum * line.stealth * tod * cold * cond.rate * (dev.biteMul || 1);
+}
+
+/* ---------- the bait bucket ----------
+   profile.baitBucket[id] = { n, t0 }: live bait fish per species and when the water was last
+   stirred. A bucket that is used stays alive: every bait added or taken, and the free change of
+   water, restarts its clock. Left alone for twenty minutes, half of a lot dies, and half again
+   every twenty minutes after. Nobody loses bait by fishing with it. */
+const BAIT_HALF_MS = 20 * 60 * 1000;
+function settleLot(lot) {
+  const k = Math.floor((Date.now() - (lot.t0 || 0)) / BAIT_HALF_MS);
+  if (k > 0) { lot.n = Math.floor(lot.n / Math.pow(2, k)); lot.t0 += k * BAIT_HALF_MS; }
+  return lot;
+}
+/* 0..1: how long until the next die-off (1 = just stirred) */
+export function bucketLife(id) {
+  const lot = (profile.baitBucket || {})[id];
+  return lot ? clamp(1 - (Date.now() - lot.t0) / BAIT_HALF_MS, 0, 1) : 0;
+}
+export function bucketCount(id) {
+  const lot = (profile.baitBucket || {})[id];
+  return lot ? settleLot(lot).n : 0;
+}
+export function bucketAdd(id, n = 1) {
+  if (!BAITFISH[id] || n <= 0) return 0;
+  profile.baitBucket = profile.baitBucket || {};
+  const lot = profile.baitBucket[id] ? settleLot(profile.baitBucket[id]) : { n: 0 };
+  profile.baitBucket[id] = { n: lot.n + n, t0: Date.now() };
+  save();
+  bus.emit('bucket-changed');
+  return n;
+}
+export function bucketTake(id) {
+  const lot = (profile.baitBucket || {})[id];
+  if (!lot || settleLot(lot).n < 1) return false;
+  lot.n -= 1; lot.t0 = Date.now();
+  if (lot.n <= 0) delete profile.baitBucket[id];
+  save();
+  bus.emit('bucket-changed');
+  return true;
+}
+/* change the water: every lot starts its clock again */
+export function bucketStir() {
+  for (const lot of Object.values(profile.baitBucket || {})) { settleLot(lot); lot.t0 = Date.now(); }
+  save();
+  bus.emit('bucket-changed');
+  return true;
+}
+
+/* the live bait in use for this method (null for ordinary bait or a lure): the tai rig wants a
+   fresh-water bait, the boat's live-bait rig a sea one, a prawn does for both */
+export function liveBaitFor(mode) {
+  const id = profile.liveBait;
+  const spec = id && BAITFISH[id];
+  if (!spec) return null;
+  if (mode !== 'tai' && mode !== 'sea') return null;
+  if (spec.water === 'both') return id;
+  return spec.water === (mode === 'sea' ? 'sea' : 'fresh') ? id : null;
+}
+
+/* ---------- catch rolling ---------- */
+
+function rollQuality(spot, chum = 0) {
+  const [lo, hi] = spot.quality;
+  // a bias toward the middle, with a long tail to the top; a chum spot draws bigger fish in
+  const r = (Math.random() + Math.random() + Math.random() * 1.2) / 3.2 + chum * 0.12;
+  return Math.round(lerp(lo, hi, clamp(r + (Math.random() < 0.06 ? 0.3 : 0), 0, 1)));
+}
+
+/* Pick what takes the bait. Returns a catch description before the fight. */
+export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
+  const spot = SPOTS.find((s) => s.id === spotId);
+  // developer target: every bite is this fish until it is cleared
+  if (isDev && profile.devTarget && SPECIES[profile.devTarget.id] && !dev.nextKind && !dev.nextSpecies) {
+    const t = profile.devTarget;
+    if (t.len) return makeFishLen(t.id, SPECIES[t.id], t.len);
+    return makeFish(t.id, SPECIES[t.id], t.q != null ? t.q : rollQuality(spot));
+  }
+  if (dev.nextKind || dev.nextSpecies) {
+    const kind = dev.nextKind, id = dev.nextSpecies, q = dev.nextQ;
+    dev.nextKind = null; dev.nextSpecies = null;
+    if (kind === 'shiba') return makeShiba();
+    if (kind === 'lurker') return { kind: 'lurker', id: 'lurker', weightKg: 400, power: 6, run: 1.2 };
+    if (kind && JUNK[kind]) return makeJunk(kind);
+    if (id && SPECIES[id] && dev.nextLen) { const L = dev.nextLen; dev.nextLen = null; return makeFishLen(id, SPECIES[id], L); }
+    if (id && SPECIES[id]) return makeFish(id, SPECIES[id], q != null ? q : rollQuality(spot));
+  }
+  // junk and specials first
+  if (Math.random() < spot.junk * (1 - chum * 0.6)) {
+    const j = weightedPick(Object.entries(JUNK), ([, v]) => v.where[spotId] || 0);
+    if (j && (j[1].where[spotId] || 0) > 0) return makeJunk(j[0]);
+  }
+  for (const [id, sp] of Object.entries(SPECIALS)) {
+    const w = sp.where[spotId] || 0;
+    if (w && Math.random() < w / 100) {
+      if (id === 'shiba' && mode === 'sea') return makeShiba();
+      if (id === 'lurker' && mode !== 'sea') return { kind: 'lurker', id: 'lurker', weightKg: 400, power: 6, run: 1.2 };
+    }
+  }
+  const hook = hookFor(mode === 'raid' ? 'tai' : mode);
+  const pool = Object.entries(SPECIES).filter(([, s]) => (s.where[spotId] || 0) > 0);
+  // a live bait on the float rig: what hunts it by the list, and hardly anything else (the boat's
+  // live rig sends its own bait down and picks its hunter itself)
+  const live = mode === 'tai' ? liveBaitFor('tai') : null;
+  const liveEats = live ? (BAITFISH[live] || {}).eats || null : null;
+  // 串钩: a string of tiny flashers. Bait and lure do not matter; small fish do, the bait fish most
+  const sabiki = !!(hook && hook.sabiki);
+  const temp = waterTemp(spotId, env.season, env.hour);
+  const pick = weightedPick(pool, ([id, s]) => {
+    // fish out of their comfortable water feed less: a cold-water trout in summer, a tilapia in winter
+    let w = s.where[spotId] * activityOf(id, temp);
+    // a fish that never grows big enough to take this hook cannot be caught on it
+    if (hook) { const maxKg = s.a * Math.pow(s.len[1], s.b) / 1000; if (maxKg < hook.min) return 0; }
+    if (sabiki) {
+      const minKg = s.a * Math.pow(s.len[0], s.b) / 1000;
+      w *= BAITFISH[id] ? 4 : minKg <= 0.3 ? 0.6 : 0.02;
+      if (s.night) { const h = env.hour; w *= h >= 18.5 || h < 5.5 ? 1.5 : 0.05; }
+      return w;
+    }
+    // 活饵: a bait fish is only taken by the fish that hunt it; the rest take it now and then
+    if (liveEats) return w * (liveEats[id] || 0.03) * 2.2 * (chum > 0 ? 1 + chum * 0.5 * (s.rarity || 0) : 1);
+    if (mode === 'tai') {
+      w *= (s.bait[bait] || 0.05);
+      // 调漂: bait lying on the bottom suits bottom feeders, bait hanging in the water suits the rest
+      const t = profile.floatTune || { tiao: 4, diao: 2 };
+      const onBottom = t.tiao - t.diao >= 2, hanging = t.diao >= t.tiao;
+      const bottomFish = s.depth && s.depth[0] >= 1;
+      if (onBottom) w *= bottomFish ? 1.35 : 0.75;
+      else if (hanging) w *= bottomFish ? 0.7 : 1.4;
+    }
+    else if (mode === 'fly') w *= ((s.fly || {})[lure] || 0.02);
+    else if (mode === 'ice') w *= ((s.ice || {}).jig || 0.03);
+    else w *= (s.lure[lure] || 0.03);
+    // squid hunt at night under the lights, and only then
+    if (s.night) { const h = env.hour; const night = h >= 18.5 || h < 5.5; w *= night ? 2.6 : 0.02; }
+    // kinship: rarer species come in more often (never past the water's own odds by much)
+    if (luck.bonus > 0) w *= 1 + luck.bonus * (s.rarity >= 3 ? 1 : s.rarity === 2 ? 0.5 : 0.15);
+    if (mode === 'sea') w *= depth >= s.depth[0] && depth <= s.depth[1] ? 1.6 : 0.25;
+    if (mode === 'ice') w *= depth >= s.depth[0] - 0.5 && depth <= s.depth[1] + 1 ? 1.5 : 0.2;
+    // chum brings the shoal: larger, rarer species come in more often
+    if (chum > 0) w *= 1 + chum * 0.5 * (s.rarity || 0);
+    // less junk on a fed swim: the fish beat the rubbish to the bait
+    return w;
+  });
+  const [id, sp] = pick;
+  // kinship also draws the bigger ones of a species to the bait
+  const q = clamp(Math.round(rollQuality(spot, chum) * (1 + luck.bonus * 0.6)), 0, 100);
+  let c = makeFish(id, sp, q);
+  // the hook sorts by size: a small fish of this species cannot take a big hook, so the one
+  // that does is at least big enough for it
+  if (hook && c.weightKg < hook.min) {
+    const Lmin = Math.pow(hook.min * 1000 / sp.a, 1 / sp.b);
+    c = makeFishLen(id, sp, Math.min(sp.len[1], Lmin * (1 + Math.random() * 0.25)));
+  }
+  // what it was caught on, for the fish log (profile.learned)
+  c.via = sabiki ? 'sabiki' : live || (mode === 'tai' ? bait : mode === 'ice' ? 'icejig' : lure);
+  // the hunter took it: one bait fish is gone from the bucket (the last one ends the live bait)
+  if (liveEats) {
+    c.onBait = live;
+    bucketTake(live);
+    if (bucketCount(live) < 1) { profile.liveBait = null; save(); bus.emit('bait-out', live); }
+  }
+  // a sabiki in a shoal of bait fish seldom comes up with only one on it
+  // (only a bait-sized one: a big crucian on the string is a catch, not bait, and so are its mates)
+  if (sabiki && BAITFISH[id] && c.lengthCm <= BAITFISH[id].maxCm) c.extra = Math.random() < 0.6 ? (Math.random() < 0.4 ? 2 : 1) : 0;
+  return c;
+}
+
+/* ---------- 自己中钩: a fish that hooks itself ----------
+   A bite the angler does not answer is usually lost: the fish feels the hook and spits it. Now
+   and then it hooks itself instead — it turns on a tight line, or swallows a live bait, or hits
+   a falling lure hard. The chance per missed bite, by what the rig was doing:
+     letout    the line paying out, the rig falling (the classic take on the drop)
+     wait      bait sitting still (a float, a dead-stick, an ice jig at rest)
+     retrieve  a lure or a jig being worked
+   Hunters hit moving things hard and hook themselves far more often; bottom feeders mouth still
+   bait carefully and almost never do. A live bait goes down whole (more often). */
+const SELF_BASE = { letout: 0.18, wait: 0.08, retrieve: 0.14 };
+const SELF_METHOD = { tai: 1, lure: 1, sea: 1.2, fly: 0.6, ice: 0.8, raid: 0 };
+export function isHunter(id) {
+  const s = SPECIES[id];
+  if (!s) return false;
+  return Object.values(s.lure || {}).some((v) => v >= 1) || Object.values(BAITFISH).some((b) => (b.eats[id] || 0) >= 1);
+}
+export function selfHookChance(mode, phase, c) {
+  if (!c || c.kind !== 'fish' || !SPECIES[c.id]) return 0;
+  const s = SPECIES[c.id];
+  let p = (SELF_BASE[phase] || 0) * (SELF_METHOD[mode] ?? 1);
+  const moving = phase !== 'wait';
+  if (isHunter(c.id)) p *= moving ? 1.6 : 1.1;
+  else if (s.depth[0] >= 0.8 || s.seafood) p *= moving ? 0.7 : 0.45;
+  if (c.onBait) p *= 1.3;
+  return clamp(p, 0, 0.3);
+}
+/* roll it: true means the caller should hook this fish as if the angler had struck. (A pole
+   left on its rest may go with the fish: gear_slimshi.restDrag answers that.) */
+export function selfHook(mode, phase, c) {
+  if (Math.random() >= selfHookChance(mode, phase, c)) return false;
+  profile.stats.selfHooks = (profile.stats.selfHooks || 0) + 1;
+  c.selfHooked = true;
+  return true;
+}
+
+/* bought at the market: it goes in the log as one of the smallest, never as a best of the day */
+export function recordMarket(id) {
+  const sp = SPECIES[id];
+  if (!sp) return null;
+  const c = makeFishLen(id, sp, sp.len[0] * 1.04);
+  c.market = true;
+  recordCatch(c);
+  return c;
+}
+
+/* a fish of an exact length (developer mode): quality follows from where it sits in the range */
+export function makeFishLen(id, sp, lenCm) {
+  const L = clamp(lenCm, sp.len[0], sp.len[1]);
+  const q = Math.round(100 * Math.pow((L - sp.len[0]) / Math.max(1e-6, sp.len[1] - sp.len[0]), 1 / 0.9));
+  const c = makeFish(id, sp, q);
+  c.lengthCm = Math.round(L * 10) / 10;
+  c.weightKg = Math.round((sp.a * Math.pow(L, sp.b)) / 1000 * 100) / 100;
+  return c;
+}
+
+export function makeFish(id, sp, q) {
+  const t = clamp(Math.pow(q / 100, 0.9) + (Math.random() - 0.5) * 0.08, 0, 1);
+  const L = lerp(sp.len[0], sp.len[1], t);
+  const weightKg = (sp.a * Math.pow(L, sp.b)) / 1000;
+  return {
+    kind: 'fish', id, look: sp.look, q, lengthCm: Math.round(L * 10) / 10, weightKg: Math.round(weightKg * 100) / 100,
+    rarity: sp.rarity, power: sp.power, run: sp.run, jump: sp.jump, boss: !!sp.boss,
+    task: dataTag(sp.domain, q), at: Date.now()
+  };
+}
+
+function makeJunk(id) {
+  const j = JUNK[id];
+  return { kind: 'junk', id, junk: j.kind, q: 0, weightKg: Math.round((0.1 + Math.random() * 0.5) * 100) / 100, lengthCm: 0, rarity: 0, power: 0.12, run: 0.05, jump: 0, at: Date.now() };
+}
+
+function makeShiba() {
+  return { kind: 'shiba', id: 'shiba', q: null, weightKg: Math.round((9 + Math.random() * 3) * 10) / 10, lengthCm: 70, rarity: 4, power: 1.6, run: 1.0, jump: 0, fakeKg: Math.round(90 + Math.random() * 80), at: Date.now() };
+}
+
+/* Each fish carries one review card that fits its quality: good data should pass. */
+function dataTag(domain, q) {
+  const want = q >= 62 ? 'pass' : 'fail';
+  let pool = REVIEWS.map((r, i) => ({ r, i })).filter(({ r }) => r.v === want && (r.d === domain || Math.random() < 0.35));
+  if (!pool.length) pool = REVIEWS.map((r, i) => ({ r, i })).filter(({ r }) => r.v === want);
+  const { i } = pool[(Math.random() * pool.length) | 0];
+  return { id: 'lot_' + Math.random().toString(16).slice(2, 6), domain, review: i };
+}
+
+/* ---------- after the catch ---------- */
+
+export function sellValue(c) {
+  if (c.kind !== 'fish') return 0;
+  const rar = [8, 14, 30, 70, 160, 400][c.rarity] || 10;
+  return Math.round(c.weightKg * rar * (0.4 + c.q / 100) * 10 + c.q * 2);
+}
+export function chumValue(c) {
+  if (c.kind !== 'fish') return 0;
+  return Math.max(1, Math.round(c.weightKg * (0.5 + c.q / 120)));
+}
+export function catchXp(c) {
+  if (c.kind === 'junk') return 2;
+  if (c.kind === 'shiba') return 60;
+  return 10 + c.weightKg * 6 * (1 + c.rarity * 0.6) + c.q * 0.4;
+}
+
+/* developer: every species in the fish log, with a plausible best */
+export function unlockDex() {
+  for (const [id, sp] of Object.entries(SPECIES)) {
+    const L = sp.len[1] * 0.92, kg = Math.round((sp.a * Math.pow(L, sp.b)) / 10) / 100;
+    const d = profile.dex[id] || { n: 0, best: 0, bestQ: 0 };
+    d.n = Math.max(1, d.n); d.best = Math.max(d.best || 0, kg); d.bestQ = Math.max(d.bestQ || 0, 90);
+    profile.dex[id] = d;
+  }
+  checkAchievements(); save();
+}
+
+export function recordCatch(c) {
+  profile.stats.catches += 1;
+  if (c.kind === 'junk') profile.stats.junk += 1;
+  if (c.kind === 'shiba') profile.stats.shiba += 1;
+  if (c.id === 'giant') profile.stats.giant += 1;
+  if (c.kind === 'fish') {
+    const d = profile.dex[c.id] || { n: 0, best: 0, bestQ: 0 };
+    d.n += 1; d.best = Math.max(d.best, c.weightKg); d.bestQ = Math.max(d.bestQ, c.q);
+    profile.dex[c.id] = d;
+  } else {
+    const d = profile.dex[c.id] || { n: 0, best: 0 };
+    d.n += 1; profile.dex[c.id] = d;
+  }
+  addXp(catchXp(c));
+}
+
+export function applyChoice(c, choice) {
+  let msg = null;
+  if (choice === 'sell') { const v = sellValue(c); profile.coins += v; msg = ['soldFor', v]; }
+  else if (choice === 'chum') { const n = chumValue(c); profile.chum += n; msg = ['chumGot', n]; }
+  else if (choice === 'keep' || choice === 'adopt') { profile.aquarium.push(c); profile.stats.kept += 1; msg = ['kept']; }
+  else if (choice === 'release') { addXp(5); msg = ['released']; }
+  checkAchievements();
+  save();
+  return msg;
+}
+
+/* ---------- reviews ---------- */
+
+export function nextReview(prefer = null) {
+  if (prefer != null) return prefer;
+  const seen = new Set(profile.reviewSeen.slice(-20));
+  const pool = REVIEWS.map((_, i) => i).filter((i) => !seen.has(i));
+  return pool[(Math.random() * pool.length) | 0];
+}
+
+export function answerReview(index, verdict) {
+  const card = REVIEWS[index];
+  const right = card.v === verdict;
+  profile.reviews += 1;
+  profile.stats.reviews = profile.reviews;
+  profile.reviewSeen.push(index);
+  if (profile.reviewSeen.length > 60) profile.reviewSeen.shift();
+  if (right) { profile.reviewRight += 1; profile.streak += 1; profile.chum += 1; addHeat(0.16); }
+  else { profile.streak = 0; addHeat(0.04); }
+  let dynamite = false;
+  if (profile.reviews % 100 === 0) { profile.dynamite += 1; dynamite = true; bus.emit('dynamite'); }
+  addXp(right ? 10 : 2);
+  save();
+  bus.emit('review-done', { right });
+  return { right, card, dynamite, streak: profile.streak };
+}
+
+/* ---------- achievements ---------- */
+
+export function checkAchievements() {
+  for (const a of ACHIEVEMENTS) {
+    if (!profile.achievements[a.id] && a.how(profile.stats)) {
+      profile.achievements[a.id] = Date.now();
+      bus.emit('achievement', a);
+    }
+  }
+}
+
+export function rarityOf(c) { return RARITY[c.rarity] || RARITY[0]; }

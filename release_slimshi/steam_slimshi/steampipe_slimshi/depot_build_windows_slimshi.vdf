@@ -1,0 +1,13 @@
+// Depot 1000001 (windows x64). Paths are relative to ContentRoot in app_build_slimshi.vdf.
+// Check the folder name against the packager output (ls .../dist/) before uploading.
+"DepotBuild"
+{
+	"DepotID" "1000001"
+	"FileMapping"
+	{
+		"LocalPath" "Qingxi Angler-win32-x64/*"
+		"DepotPath" "."
+		"Recursive" "1"
+	}
+	"FileExclusion" "*.pdb"
+}

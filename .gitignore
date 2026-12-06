@@ -1,0 +1,28 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Python cache & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Live player database (NEVER commit user data)
+server_slimshi/data_slimshi/
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# Build & test outputs
+release_slimshi/*.zip
+release_slimshi/dist_slimshi/
+release_slimshi/out_slimshi/
+shots_hands_slimshi/
+tmp_*_slimshi/
+.vercel/
+.env
+.env.*

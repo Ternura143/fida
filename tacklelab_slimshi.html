@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><title>tackle lab</title>
+<script type="importmap">{ "imports": { "three": "./vendor_slimshi/three/build/three.module.js", "three/addons/": "./vendor_slimshi/three/examples/jsm/" } }</script>
+<style>body{margin:0;background:#888}#l{position:fixed;left:4px;top:4px;color:#fff;font:12px sans-serif;white-space:pre}</style></head><body><div id="l"></div>
+<script type="module">
+// developer page: every lure, a bare hook and the baits, studio-lit, one per cell, three-quarter view
+import * as THREE from 'three';
+import { createLure, hookMesh, hookBait } from './js_slimshi/tackle_slimshi.js';
+const W = innerWidth, H = innerHeight;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.setScissorTest(true); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping;
+const s = new THREE.Scene(); s.background = new THREE.Color(0x5a6268);
+s.add(new THREE.HemisphereLight(0xe8f0ff, 0x4a4438, 1.3));
+const key = new THREE.DirectionalLight(0xffffff, 3); key.position.set(-1, 2, 2); s.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.5); rim.position.set(1, 1, -2); s.add(rim);
+const items = [...['minnow', 'popper', 'spinner', 'softbait', 'jig', 'vib'].map((k) => [k, createLure(k).group]), ['hook', hookMesh(1.6)], ['worm', hookBait('worm')], ['corn', hookBait('corn')], ['dough', hookBait('dough')]];
+const cols = 5, rows = Math.ceil(items.length / cols), cw = W / cols, ch = H / rows;
+const cam = new THREE.PerspectiveCamera(30, cw / ch, 0.001, 5);
+items.forEach(([n, o], i) => { o.position.set(i * 0.5, 0, 0); s.add(o); });
+items.forEach(([n, o], i) => {
+  const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3()), L = b.getSize(new THREE.Vector3()).length();
+  cam.position.copy(c).add(new THREE.Vector3(1, 0.45, 0.55).normalize().multiplyScalar(L * 1.7)); cam.lookAt(c);
+  const x = (i % cols) * cw, y = (rows - 1 - Math.floor(i / cols)) * ch;
+  r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch); r.render(s, cam);
+});
+document.getElementById('l').textContent = items.map((x) => x[0]).join('   ');
+window.done = true;
+</script></body></html>

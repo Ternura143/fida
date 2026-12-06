@@ -1,0 +1,101 @@
+<!doctype html><html><head><meta charset="utf-8"><title>rig lab</title>
+<script type="importmap">{ "imports": { "three": "./vendor_slimshi/three/build/three.module.js", "three/addons/": "./vendor_slimshi/three/examples/jsm/" } }</script>
+<style>body{margin:0;background:#666}#l{position:fixed;left:4px;top:4px;color:#fff;font:12px sans-serif;white-space:pre;text-shadow:0 1px 2px #000}</style></head><body><div id="l"></div>
+<script type="module">
+// developer page: the first-person rig for one tackle kind, from the eye and from outside.
+// ?kind=spin|bait|conv|fly|inline|pole &crank=0..1 (phase) &bend=kg (load at the tip) &pitch=rad
+import * as THREE from 'three';
+import { createRod } from './js_slimshi/rod_slimshi.js';
+import { reelFor } from './js_slimshi/reels_slimshi.js';
+import { flyReel, inlineReel } from './js_slimshi/tackle2_slimshi.js';
+import { createBody, holdsFor } from './js_slimshi/body_slimshi.js';
+import { loadHand } from './js_slimshi/arms_slimshi.js';
+const q = new URLSearchParams(location.search);
+const kind = q.get('kind') || 'spin';
+const pitch = +(q.get('pitch') || (kind === 'pole' ? 0.35 : 0.5));
+const kg = +(q.get('bend') || 0);
+const W = innerWidth, H = innerHeight;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.setScissorTest(true); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+const s = new THREE.Scene(); s.background = new THREE.Color(0x7a8a92);
+s.add(new THREE.HemisphereLight(0xe8f0ff, 0x8a8070, 1.8));
+const fill = new THREE.DirectionalLight(0xffffff, 0.8); fill.position.set(1, -2, -1); s.add(fill);
+const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(-2, 4, 3); sun.castShadow = true; s.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ color: 0x6a6a5a })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; s.add(ground);
+await Promise.all([loadHand(1), loadHand(-1)]);
+const spec = {
+  spin: { length: 2.1, butt: 0.0105, tip: 0.0017, guides: 8, handle: 0.3 },
+  bait: { length: 2.2, butt: 0.0125, tip: 0.0022, guides: 9, handle: 0.28 },
+  conv: { length: 1.9, butt: 0.014, tip: 0.0028, guides: 8, handle: 0.38 },
+  fly: { length: 2.75, butt: 0.0095, tip: 0.0012, guides: 9, handle: 0.17 },
+  inline: { length: 0.86, butt: 0.0075, tip: 0.0011, guides: 4, handle: 0.2 },
+  pole: { length: 5.4, butt: 0.0125, tip: 0.0011, joints: 6, handle: 0.45 }
+}[kind];
+const reel = kind === 'pole' ? null : kind === 'fly' ? flyReel() : kind === 'inline' ? inlineReel() : reelFor({ kind, size: 1 });
+const rod = createRod({ ...spec, reel, kind, decal: 'ANGLER', decalSub: kind.toUpperCase() });
+s.add(rod.group);
+const body = createBody(s);
+await new Promise((res) => setTimeout(res, 100));   // the skinned hands attach in a microtask after the load
+const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.03, 100);
+cam.position.set(0, 1.68, 0); cam.rotation.set(-0.32, 0, 0, 'YXZ'); cam.updateMatrixWorld();
+const yaw = 0;
+const right = new THREE.Vector3(1, 0, 0), fwd = new THREE.Vector3(0, 0, -1);
+// where each method holds its rod: the reel rods in front of the belly, a little right
+const hold = { spin: [0.12, -0.36, 0.38], inline: [0.12, -0.4, 0.36], fly: [0.13, -0.42, 0.3], bait: [0.02, -0.34, 0.4], conv: [0.02, -0.42, 0.36], pole: [0.2, -0.3, 0.36] }[kind];
+const base = cam.position.clone().addScaledVector(right, hold[0]).add(new THREE.Vector3(0, hold[1], 0)).addScaledVector(fwd, hold[2]);
+const axis = new THREE.Vector3(0, Math.sin(pitch), -Math.cos(pitch)).applyAxisAngle(new THREE.Vector3(0, 1, 0), kind === 'bait' || kind === 'conv' ? 0.0 : -0.06);
+const crank = +(q.get('crank') || 0);
+function step(ph) {
+  rod.pose(base, axis);
+  rod.load(new THREE.Vector3(0, -kg * 9.8, -kg * 4), 0);
+  for (let i = 0; i < 90; i++) rod.update(1 / 60);
+  if (reel) { reel.turn(ph * Math.PI * 2 * 60, 1 / 60); }
+  rod.update(0);
+  body.solve(cam, yaw, holdsFor(rod, kind, body.body, { lift: kind === 'pole' ? 1 : 0 }), 0);
+}
+step(crank);
+// markers: green = the right hand's hold point, blue = the left's; orange = the shoulders and elbows
+const holds = holdsFor(rod, kind, body.body, { lift: kind === 'pole' ? 1 : 0 });
+const mk = (p, c, rad = 0.006) => { const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); m.renderOrder = 9; m.position.copy(p); s.add(m); };
+if (q.has('marks')) {
+  if (holds.right) mk(holds.right.at, 0x22ff44); if (holds.left) mk(holds.left.at, 0x2288ff);
+  for (const a of [body.right, body.left]) { mk(a.shoulder, 0xff8800, 0.01); mk(a.elbow, 0xffaa00, 0.01); mk(a.wrist, 0xffff00, 0.008); }
+}
+// knob path over one turn: dots, numbered by phase, to check the direction
+const path = new THREE.Group(); s.add(path);
+if (reel) {
+  const pts = [];
+  for (let i = 0; i < 8; i++) {
+    reel.turn(Math.PI / 4 * 60, 1 / 60); reel.group.updateMatrixWorld(true); reel.handle.updateWorldMatrix(true, true);
+    const p = reel.knobLocal.clone().applyMatrix4(reel.handle.matrixWorld);
+    const d = new THREE.Mesh(new THREE.SphereGeometry(0.003 + i * 0.0006, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(i / 8, 1, 0.5) })); d.position.copy(p); path.add(d);
+    pts.push(p);
+  }
+  reel.turn(-Math.PI * 2 * 60 * 0, 1 / 60);
+  window.knobPath = pts.map((p) => [p.x.toFixed(3), p.y.toFixed(3), p.z.toFixed(3)]);
+}
+const handPos = (arm) => arm.hand.group.getWorldPosition(new THREE.Vector3());
+const rh = handPos(body.right), lh = handPos(body.left);
+const views = [
+  ['eye', cam.position.clone(), null],
+  ['3/4 right', base.clone().add(new THREE.Vector3(0.75, 0.35, -0.55)), base.clone().add(new THREE.Vector3(-0.05, -0.02, 0.05))],
+  ['3/4 left', base.clone().add(new THREE.Vector3(-0.85, 0.35, -0.5)), base.clone().add(new THREE.Vector3(-0.05, -0.02, 0.05))],
+  ['right hand', rh.clone().add(new THREE.Vector3(0.24, -0.02, -0.05)), rh],
+  ['left hand', lh.clone().add(new THREE.Vector3(-0.2, 0.08, -0.16)), lh],
+  ['below right', rh.clone().add(new THREE.Vector3(0.1, -0.22, -0.12)), rh]
+];
+const gap = (arm) => arm.wrist.distanceTo(arm.hand.group.localToWorld(arm.hand.wristLocal.clone())).toFixed(3);
+window.report = { rightWristGap: gap(body.right), leftWristGap: gap(body.left), rightWristToHand: body.right.wrist.distanceTo(rh).toFixed(3), leftWristToHand: body.left.wrist.distanceTo(lh).toFixed(3), wristLocal: body.right.hand.wristLocal.toArray().map((v) => v.toFixed(3)), contactGrip: body.right.hand.contact('grip').toArray().map((v) => v.toFixed(3)), contactPinch: body.left.hand.contact('pinch').toArray().map((v) => v.toFixed(3)) };
+const cols = 3, rows = 2, cw = W / cols, ch = H / rows;
+const vc = new THREE.PerspectiveCamera(40, cw / ch, 0.01, 100);
+cam.layers.enable(1); vc.layers.enable(1);
+views.forEach(([n, from, at], i) => {
+  const c = n === 'eye' ? cam : vc;
+  if (n === 'eye') { cam.aspect = cw / ch; cam.updateProjectionMatrix(); }
+  else { vc.position.copy(from); vc.up.set(0, 1, 0); vc.lookAt(at); }
+  const x = (i % cols) * cw, y = (rows - 1 - Math.floor(i / cols)) * ch;
+  r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch); r.render(s, c);
+});
+document.getElementById('l').textContent = `${kind}  crank ${crank}  load ${kg} kg   views: ${views.map((v) => v[0]).join(' | ')}\n${JSON.stringify(window.report)}`;
+window.done = true;
+</script></body></html>

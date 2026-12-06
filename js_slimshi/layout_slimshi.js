@@ -1,0 +1,106 @@
+/* Where the HUD's movable pieces sit this frame.
+
+   The play comes first: the picture-in-picture circle, the target (the float, the lure or the
+   fish) and, more softly, the line between the rod tip and the target. Each movable piece has
+   a short list of places it may sit, best first, and takes the first one that is on screen,
+   clear of the fixed furniture (the swim name, the ledger, the dock), clear of the pieces
+   placed before it and clear of the play. A piece stays where it is while that place is still
+   clear, moves away quickly when the fish swims under it, and only goes back to a better place
+   once that has been clear for a while, so nothing hops about.
+
+   piece: { el, places: [(ctx, w, h) -> {x, y} | null], when: () -> bool,
+            fit: optional (ctx, el) -> sets the piece's width before it is measured }
+   ctx:   { W, H, pad, crit: [rect], soft: [rect], taken: [rect] }   rect = {x, y, r, b} */
+
+export const rect = (x, y, w, h) => ({ x, y, r: x + w, b: y + h });
+export const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
+const hit = (a, b, m = 0) => a.x < b.r + m && a.r > b.x - m && a.y < b.b + m && a.b > b.y - m;
+const hitsAny = (a, list, m = 0) => list.some((b) => hit(a, b, m));
+
+/* Free stretches of a horizontal band [y0, y1] once the obstacles crossing it are cut out. */
+export function gaps(ctx, y0, y1, obstacles) {
+  const cuts = obstacles.filter((o) => o.y < y1 && o.b > y0).map((o) => [o.x - 10, o.r + 10]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let x = ctx.pad;
+  for (const [a, b] of cuts) { if (a > x) out.push([x, a]); x = Math.max(x, b); }
+  if (ctx.W - ctx.pad > x) out.push([x, ctx.W - ctx.pad]);
+  return out;
+}
+/* The spot nearest the middle of the screen, in a band, where a piece w wide fits. */
+export function centred(ctx, y, w, h, obstacles) {
+  let best = null, bd = 1e9;
+  for (const [a, b] of gaps(ctx, y, y + h, obstacles)) {
+    if (b - a < w) continue;
+    const x = Math.min(Math.max(ctx.W / 2 - w / 2, a), b - w);
+    const d = Math.abs(x + w / 2 - ctx.W / 2);
+    if (d < bd) { bd = d; best = { x, y }; }
+  }
+  return best;
+}
+
+export function createLayout() {
+  const pieces = [];
+  const L = { pieces };
+  L.add = (p) => { pieces.push({ cur: -1, badT: 0, betterT: 0, ...p }); return p; };
+
+  L.solve = (dt, ctx) => {
+    const taken = ctx.taken.slice();
+    // the order pieces claim their places in: the lower the rank, the earlier it chooses
+    const order = pieces.every((p) => !p.rank) ? pieces : [...pieces].sort((a, b) => (a.rank ? a.rank() : 0) - (b.rank ? b.rank() : 0));
+    const inside = (r) => r.x >= ctx.pad - 0.5 && r.y >= ctx.pad - 0.5 && r.r <= ctx.W - ctx.pad + 0.5 && r.b <= ctx.H - ctx.pad + 0.5;
+    for (const p of order) {
+      const el = p.el;
+      if ((p.when && !p.when()) || el.classList.contains('hidden') || !el.isConnected || getComputedStyle(el).display === 'none') { p.cur = -1; p.rect = null; continue; }
+      if (p.fit) p.fit(ctx, el, taken);
+      const w = el.offsetWidth, h = el.offsetHeight;
+      if (w < 2 || h < 2) { p.rect = null; continue; }
+      const cand = p.places.map((f) => { const q = f(ctx, w, h, taken); return q ? rect(q.x, q.y, w, h) : null; });
+      const hard = (r) => r && inside(r) && !hitsAny(r, taken, 4) && !hitsAny(r, ctx.crit, 2);
+      const clean = (r) => hard(r) && !hitsAny(r, ctx.soft, 0);
+      // nothing clear anywhere: the place that covers the least, rather than the first one
+      const cost = (r) => {
+        if (!r) return Infinity;
+        const out = Math.max(0, ctx.pad - r.x) + Math.max(0, ctx.pad - r.y) + Math.max(0, r.r - (ctx.W - ctx.pad)) + Math.max(0, r.b - (ctx.H - ctx.pad));
+        const area = (b, k) => { const o = Math.max(0, Math.min(r.r, b.r) - Math.max(r.x, b.x)) * Math.max(0, Math.min(r.b, b.b) - Math.max(r.y, b.y)); return o * k; };
+        return out * 4000 + taken.reduce((a, b) => a + area(b, 3), 0) + ctx.crit.reduce((a, b) => a + area(b, 2), 0) + ctx.soft.reduce((a, b) => a + area(b, 1), 0);
+      };
+      let best = cand.findIndex(clean);
+      if (best < 0) best = cand.findIndex(hard);
+      if (best < 0) { let bc = Infinity; cand.forEach((r, k) => { const v = cost(r); if (v < bc) { bc = v; best = k; } }); }
+      // a measured zero is not a fault: the place is clean, just close to the line
+      p.why = { clean: cand.map((r) => (r ? clean(r) : null)), hard: cand.map((r) => (r ? hard(r) : null)), costs: cand.map((r) => (r ? Math.round(cost(r)) : null)) };
+      if (p.cur < 0 || !cand[p.cur]) { p.cur = best; p.badT = p.betterT = 0; }
+      else if (best >= 0 && best !== p.cur) {
+        if (!hard(cand[p.cur])) {               // the fish is under it: get out of the way at once
+          p.betterT = 0; p.badT = 0; p.cur = best;
+        } else if (best < p.cur) {              // a better place is free: go back once it stays free
+          p.badT = 0; p.betterT += dt;
+          if (p.betterT > 0.6) { p.cur = best; p.betterT = 0; }
+        } else { p.badT = p.betterT = 0; }
+      } else { p.badT = p.betterT = 0; }
+      if (p.cur < 0) p.cur = 0;
+      p.cands = cand.map((r) => (r ? [Math.round(r.x), Math.round(r.y), Math.round(r.r - r.x), Math.round(r.b - r.y), Math.round(cost(r))] : null));
+      // nowhere at all: the bottom of the window, which is always better than wherever it was
+      let r = cand[p.cur] || cand.find(Boolean) || rect(Math.max(ctx.pad, (ctx.W - w) / 2), ctx.H - ctx.pad - h, w, h);
+      // last word: whatever was chosen, the piece stays inside the window
+      if (!inside(r)) {
+        const x = Math.min(Math.max(r.x, ctx.pad), Math.max(ctx.pad, ctx.W - ctx.pad - w));
+        const y = Math.min(Math.max(r.y, ctx.pad), Math.max(ctx.pad, ctx.H - ctx.pad - h));
+        r = rect(x, y, w, h);
+      }
+      p.rect = r;
+      // on a small screen a piece sometimes has nowhere clear: it goes translucent so the
+      // fish, the float and the line can still be seen through it
+      el.classList.toggle('ghost', hitsAny(r, ctx.crit, 0));
+      r.id = p.el.id;                           // later pieces may place themselves beside this one
+      // write only when it moved, so the CSS transition is not restarted every frame
+      if (Math.abs((p.x ?? -1e4) - r.x) > 0.5 || Math.abs((p.y ?? -1e4) - r.y) > 0.5) {
+        el.style.left = `${Math.round(r.x)}px`; el.style.top = `${Math.round(r.y)}px`;
+        p.x = r.x; p.y = r.y;
+      }
+      taken.push(r);
+    }
+    return taken;
+  };
+  return L;
+}

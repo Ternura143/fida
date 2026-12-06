@@ -1,0 +1,1048 @@
+/* Fishing spots. Each builder returns the same shape so the game never needs to know
+   which spot it is in:
+   { root, water, heightFn, angler, look, cast, fishZone, defaults, modes, update, dispose } */
+
+import * as THREE from 'three';
+import {
+  SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
+  samplePoints, willowTemplate, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, forestMask,
+  lilyPads, lotusFlower
+} from './nature_slimshi.js';
+import { terrainFn, gradedTerrain, groundMaterial, farRidges, mixedForest, islandMesh, rockMass, cliffMaterial, bakeImpostor, impostorForest } from './terrain_slimshi.js';
+import { scanRocks, scanProp } from './scan_slimshi.js';
+import { createPond, createOcean, bakeBed } from './water_slimshi.js';
+import { tex, clamp, smooth, seeded, lerp, damp, makeFog } from './core_slimshi.js';
+import * as P from './props_slimshi.js';
+import * as PL from './places_slimshi.js';
+import { sportBoat } from './boat_slimshi.js';
+import { buildFish } from './fish_slimshi.js';
+import { finishSpot, setWorldQuality } from './optimize_slimshi.js';
+import { SPECIES as SPECIES_REF } from './content_slimshi.js';
+
+/* Find where the ground crosses the water line walking along +z at a given x. */
+function findShore(h, x, z0 = -40, z1 = 40) {
+  let prev = h(x, z0);
+  for (let z = z0 + 0.25; z <= z1; z += 0.25) {
+    const cur = h(x, z);
+    if (prev < 0 && cur >= 0) return z;
+    prev = cur;
+  }
+  return 0;
+}
+
+function quality(ctx) { return ctx.quality || { grass: 0.7 }; }
+
+/* ---------- reservoir (水库) ---------- */
+
+/* Lake shape in the middle of a drowned valley: the near bank is a low grassy shelf where
+   the village road came down; the far bank climbs steeply into forested ridges with two
+   spurs reaching into the water; the mountains behind carry bare rock on their crowns. */
+const R_CX = 0, R_CZ = -96, R_RX = 200, R_RZ = 97;
+function reservoirBase(x, z) {
+  const dx = (x - R_CX) / R_RX, dz = (z - R_CZ) / R_RZ;
+  const ang = Math.atan2(dz, dx);
+  // the shore line is the one the swim was balanced on; only the land beyond it is new
+  const wob = 1 + fbm(Math.cos(ang) * 2.0 + 3.1, Math.sin(ang) * 2.0 + 1.7, 3) * 0.16;
+  const r = Math.hypot(dx, dz) / wob;
+  if (r < 1) {
+    const t = 1 - r;
+    return { y: -7.0 * smooth(0, 0.5, t) - Math.abs(fbm(x * 0.025, z * 0.025, 3)) * 1.2 * smooth(0, 0.25, t) - t * 0.6, relief: 0, rough: 0 };
+  }
+  const t = r - 1;
+  const near = dz > 0.35;                       // the angler's side of the lake
+  const bank = 0.7 * smooth(0, 0.012, t);
+  const ripple = fbm(x * 0.07, z * 0.07, 3) * 0.35 * smooth(0, 0.04, t);
+  // two broad spurs reaching into the water on the far side
+  const spur = Math.exp(-Math.pow((x + 70) / 55, 2)) * Math.exp(-Math.pow((z + 215) / 40, 2)) * 22
+    + Math.exp(-Math.pow((x - 120) / 45, 2)) * Math.exp(-Math.pow((z + 190) / 40, 2)) * 16;
+  // valley walls: gentle field behind the angler, steep forested slopes elsewhere, and
+  // mountains with bare crowns far behind the lake
+  const wall = (near ? 6 : 20) * smooth(0.02, 0.9, t) + (near ? 8 : 14) * t;
+  const mount = (near ? 30 : 120) * smooth(0.6, 5, t);
+  const relief = (near ? 6 : 30) * smooth(0.06, 1.0, t) + (near ? 30 : 70) * smooth(1, 5, t) + spur * 0.5;
+  return { y: bank + ripple + wall + mount + spur * smooth(0.0, 0.2, t), relief, rough: 0.35 * smooth(0.02, 0.3, t) };
+}
+const reservoirH = terrainFn(reservoirBase, { seed: 4.2, relief: 1, gully: 1.1 });
+
+export function buildReservoir(ctx) {
+  const root = new THREE.Group();
+  const h = reservoirH;
+  const rng = seeded(42);
+  const q = quality(ctx);
+  const shoreZ = findShore(h, 0, -40, 40);
+
+  // woods: denser in the hollows and on the north-facing slopes, none on rock or in the water
+  const woods = forestMask(h, [-1400, -1400, 2800, 2800], { res: 320, water: 0.4, seed: 3.7 });
+  // one graded ground mesh: hairline detail at the angler's feet, kilometres at the horizon
+  const ground = gradedTerrain(h, {
+    cx: 0, cz: shoreZ, half: 1400, growth: 0.032, centreRes: 0.4,
+    material: groundMaterial({
+      rockSlope: 0.6, wetBand: 0.85, repeat: 0.2, rockTop: 235, forest: woods,
+      warm: [1.0, 0.98, 0.8], cool: [0.7, 0.84, 0.68], rockTint: [0.92, 0.9, 0.86]
+    })
+  });
+  root.add(ground);
+
+  const bed = bakeBed(h, { x: -260, z: -230, w: 520, h: 260 }, 256, 0, 7);
+  const water = createPond({ size: 900, deep: 0x0a2526, shallow: 0x59795a, clarity: 1.15, murk: 0.1, bed });
+  water.mesh.position.z = -100;
+  root.add(water.mesh);
+
+  // a far ridge line beyond the ground, softer and hazier, so the horizon has depth
+  root.add(farRidges({ radius: 2200, height: 420, color: 0x3e5349, fogColor: 0xc4ccd0, seed: 5, center: [0, shoreZ], layers: 2, jag: 1.0 }));
+
+  /* ---- forest --------------------------------------------------------------
+     Willows on the soft bank, then woodland over the whole valley in three belts: trees
+     with shadows beside the swim, instanced trees out to eighty metres, and impostors of
+     those same trees beyond. Species, size, lean and hue vary per tree. */
+  const leafMap = tex('leaves_card_slimshi.png'); leafMap.wrapS = leafMap.wrapT = THREE.ClampToEdgeWrapping;
+  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
+  const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
+  const broadLeaf = foliageMaterial(leafMap, { sway: 0.18, translucency: 0.4 });
+  const leafMid = foliageMaterial(leafMap, { sway: 0.15, translucency: 0.38, color: 0xa8b898 });
+  const pineLeaf = foliageMaterial(pineMap, { sway: 0.1, translucency: 0.2, color: 0xb8c8b4 , leaf: 'evergreen' });
+  const pineDeep = foliageMaterial(pineMap, { sway: 0.09, translucency: 0.18, color: 0x9aac9c , leaf: 'evergreen' });
+  const willowLeaf = foliageMaterial(willowMap, { sway: 0.55, translucency: 0.5, hang: true });
+
+  // willows on the low bank just above the water, where the ground is soft
+  const willowSpots = [{ x: -7.5, z: shoreZ + 3.5, y: h(-7.5, shoreZ + 3.5), ry: 0.6, s: 1.15 }];
+  willowSpots.push(...samplePoints(26, { x: -210, z: -220, w: 420, h: 260 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.3 || y > 2.2) return null;
+    if (Math.abs(x) < 14 && z > -20) return null;
+    if (fbm(x * 0.05 + 8, z * 0.05, 2) < 0.1) return null;
+    return { y: y - 0.1, ry: r() * 6, s: 0.9 + r() * 0.5 };
+  }, rng));
+  const wt = willowTemplate(3), wt2 = willowTemplate(9);
+  const nearW = willowSpots.filter((p) => Math.hypot(p.x, p.z - shoreZ) < 34);
+  const farW = willowSpots.filter((p) => Math.hypot(p.x, p.z - shoreZ) >= 34);
+  root.add(forest(wt, willowLeaf, nearW));
+  if (farW.length) root.add(forest(wt2, willowLeaf, farW, null, { shadow: false }));
+
+  // woodland over the whole valley: broadleaf low by the water, pines up the slopes, mixed
+  // in between; real trees within a hundred metres, impostors of the same trees beyond
+  const leafWarm = foliageMaterial(leafMap, { sway: 0.17, translucency: 0.42, color: 0xd0d8b8 });
+  const SP = [
+    { key: 'res-b5', tpl: broadleafTemplate(5), mat: broadLeaf, leafMap, leafColor: 0xffffff, s: [0.7, 1.35], weight: (x, z, y) => 1.2 - smooth(10, 40, y) },
+    { key: 'res-b15', tpl: broadleafTemplate(15, { height: 12, crown: 4.2, cards: 60 }), mat: leafMid, leafMap, leafColor: 0xa8b898, s: [0.75, 1.3], weight: (x, z, y) => 1 - smooth(14, 50, y) },
+    { key: 'res-b27', tpl: broadleafTemplate(27, { height: 9, crown: 3.4, cards: 90 }), mat: leafWarm, leafMap, leafColor: 0xd0d8b8, s: [0.7, 1.2], weight: (x, z, y) => 0.6 * (1 - smooth(8, 30, y)) },
+    { key: 'res-p2', tpl: pineTemplate(2), mat: pineLeaf, leafMap: pineMap, leafColor: 0xb8c8b4, s: [0.75, 1.35], weight: (x, z, y) => smooth(6, 30, y) * 1.3 },
+    { key: 'res-p23', tpl: pineTemplate(23, { height: 14 }), mat: pineDeep, leafMap: pineMap, leafColor: 0x9aac9c, s: [0.85, 1.5], weight: (x, z, y) => smooth(15, 50, y) * 1.4 + smooth(120, 200, y) }
+  ];
+  const eye = { x: 0, z: shoreZ };
+  root.add(mixedForest({
+    heightFn: h, rng, eye, nearR: 46, shadowR: 20, area: { x: -1300, z: -1300, w: 2600, h: 1900 }, count: Math.round(95000 * Math.max(0.4, q.grass)),
+    density: (x, z) => {
+      if (z > shoreZ - 4 && Math.abs(x) < 14) return 0;     // the field behind the angler stays open
+      const y = h(x, z);
+      if (y < 1.0 || y > 240) return 0;
+      const d = Math.hypot(x - eye.x, z - eye.z);
+      // the tree line: thinning above 170 m into bare crowns
+      return woods.at(x, z) * (0.3 + 0.7 * smooth(30, 160, d)) * (1 - smooth(170, 235, y)) * 1.5;
+    },
+    species: SP
+  }));
+
+  /* The bank band all round the lake, from the waterline to where the woods begin: the mask
+     keeps the woods off the first few metres, so without this the far shore reads as a bare
+     sandy strip. Shrubs and small trees in clumps, willows leaning over the water, real
+     trees near the swim and their impostors across the lake. */
+  {
+    const lakeR = (x, z) => Math.hypot((x - R_CX) / R_RX, (z - R_CZ) / R_RZ);
+    const shrubLeaf = foliageMaterial(leafMap, { sway: 0.2, translucency: 0.45, color: 0xb4c49a });
+    root.add(mixedForest({
+      heightFn: h, rng, eye: { x: 0, z: shoreZ }, nearR: 34, shadowR: 0,
+      area: { x: -320, z: -260, w: 640, h: 300 }, count: Math.round(5200 * Math.max(0.45, q.grass)),
+      density: (x, z) => {
+        const y = h(x, z);
+        if (y < 0.25 || y > 13) return 0;
+        if (z > shoreZ - 6 && Math.abs(x) < 16) return 0;          // the swim and its path stay open
+        if (Math.hypot(x, z - shoreZ) < 22) return 0;
+        // clumps along the shore, thicker on the far side
+        const clump = smooth(-0.15, 0.3, fbm(x * 0.03 + 3, z * 0.03 - 1, 3));
+        return clump * (z < shoreZ - 30 ? 1 : 0.4) * (1 - 0.75 * smooth(5, 13, y));
+      },
+      species: [
+        { key: 'res-shrub', tpl: broadleafTemplate(41, { height: 3.4, crown: 2.0, cards: 46, branches: 4 }), mat: shrubLeaf, leafMap, leafColor: 0xb4c49a, s: [0.7, 1.4], weight: () => 1.4 },
+        { key: 'res-shrub2', tpl: broadleafTemplate(43, { height: 4.6, crown: 2.4, cards: 50, branches: 5 }), mat: leafMid, leafMap, leafColor: 0xa8b898, s: [0.7, 1.3], weight: () => 1 },
+        { key: 'res-wil9', tpl: willowTemplate(9), mat: willowLeaf, leafMap: willowMap, leafColor: 0xffffff, s: [0.75, 1.15], weight: (x, z, y) => (y < 2.2 ? 0.8 : 0.05) },
+        { key: 'res-b27', tpl: broadleafTemplate(27, { height: 9, crown: 3.4, cards: 90 }), mat: broadLeaf, leafMap, leafColor: 0xffffff, s: [0.6, 1.0], weight: (x, z, y) => 0.35 + smooth(2, 7, y) * 0.6 }
+      ]
+    }));
+    // bank grass: dense tufts on the shore band all round, as cards (far) — the ground shader
+    // carries the colour, these carry the texture of long grass at the water's edge
+    const bankGrassMap = tex('grass_card_slimshi.png'); bankGrassMap.wrapS = bankGrassMap.wrapT = THREE.ClampToEdgeWrapping;
+    const bankGrass = foliageMaterial(bankGrassMap, { sway: 0.14, translucency: 0.35, color: 0xbcca9e });
+    const bankP = samplePoints(Math.round(14000 * Math.max(0.4, q.grass)), { x: -300, z: -240, w: 600, h: 260 }, (x, z, r) => {
+      const y = h(x, z);
+      if (y < 0.05 || y > 6) return null;
+      if (Math.hypot(x, z - shoreZ) < 40) return null;
+      if (lakeR(x, z) > 1.5) return null;
+      return { y: y - 0.05, ry: r() * 6, s: 1.4 + r() * 1.6, sy: 0.8 + r() * 0.8 };
+    }, rng, 6);
+    root.add(scatterInstances(cardGeometry(1.3, 0.7, 3), bankGrass.mat, bankGrass.depth, bankP, { castShadow: false, tint: 0.3 }));
+  }
+
+  // grass, thick near the angler, thinning to the bank
+  const grassMap = tex('grass_card_slimshi.png'); grassMap.wrapS = grassMap.wrapT = THREE.ClampToEdgeWrapping;
+  const grassMat = foliageMaterial(grassMap, { sway: 0.12, translucency: 0.35, color: 0xc8d4b0 });
+  const grassGeo = cardGeometry(1.2, 0.55, 3);
+  const grassP = samplePoints(Math.round(6000 * q.grass), { x: -45, z: shoreZ - 4, w: 90, h: 40 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.08 || y > 6) return null;
+    if (Math.abs(x) < 1.6 && z < shoreZ + 3) return null;
+    const d = Math.hypot(x, z - shoreZ);
+    if (r() > 1.4 - d / 30) return null;
+    return { y: y - 0.03, ry: r() * 6, s: 0.6 + r() * 0.8 };
+  }, rng);
+  // beyond the swim the ground shader carries the grass; cards only on the near bank
+  const grassFar = samplePoints(Math.round(2600 * q.grass), { x: -70, z: shoreZ - 30, w: 140, h: 70 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.1 || y > 12) return null;
+    if (Math.hypot(x, z - shoreZ) > 60) return null;
+    return { y: y - 0.05, ry: r() * 6, s: 0.9 + r() * 0.8 };
+  }, rng);
+  root.add(scatterInstances(grassGeo, grassMat.mat, grassMat.depth, grassP.filter((p) => Math.hypot(p.x, p.z - shoreZ) >= 14).concat(grassFar), { castShadow: false }));
+
+  // reeds along the shore, with a gap in front of the platform
+  const reedMap = tex('reed_card_slimshi.png'); reedMap.wrapS = reedMap.wrapT = THREE.ClampToEdgeWrapping;
+  const reedMat = foliageMaterial(reedMap, { sway: 0.35, translucency: 0.45 });
+  const reedGeo = cardGeometry(1.4, 2.4, 3);
+  const reedP = samplePoints(Math.round(3200 * Math.max(0.5, q.grass)), { x: -260, z: -230, w: 520, h: 245 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y > 0.35 || y < -0.75) return null;
+    const mask = fbm(x * 0.04 + 20, z * 0.04, 3);
+    if (mask < -0.05) return null;
+    if (Math.abs(x) < 3.2 && z > shoreZ - 8) return null;
+    return { y: y - 0.05, ry: r() * 6, s: 0.7 + r() * 0.7, sy: 0.9 + r() * 0.6 };
+  }, rng);
+  for (let i = 0; i < 60; i++) {          // two clumps framing the swim
+    const side = i < 30 ? -1 : 1;
+    const x = side * (3.6 + rng() * 5), z = shoreZ - 1 - rng() * 4.5;
+    reedP.push({ x, z, y: Math.min(h(x, z), 0) - 0.05, ry: rng() * 6, s: 0.7 + rng() * 0.5, sy: 0.9 + rng() * 0.5 });
+  }
+  // up close, reeds and grass are real blades, in several clump variants
+  const reedBlade = foliageMaterial(null, { sway: 0.3, translucency: 0.25, vertexColors: true, roughness: 0.7 });
+  const reedClumps = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => bladeClump({ seed: k * 7, blades: 20 + k * 3, radius: 0.3 + k * 0.03, hMin: 1.0 + (k % 3) * 0.3, hMax: 2.1 + (k % 4) * 0.35, wBase: 0.016 + (k % 3) * 0.004, plumes: k % 3, lean: 0.18 + (k % 3) * 0.12, dryShare: 0.18 + (k % 4) * 0.06 }));
+  const nearReeds = reedP.filter((p) => Math.hypot(p.x, p.z - shoreZ) < 28);
+  const farReeds = reedP.filter((p) => Math.hypot(p.x, p.z - shoreZ) >= 28);
+  root.add(scatterInstances(reedGeo, reedMat.mat, reedMat.depth, farReeds, { tint: 0.3 }));
+  reedClumps.forEach((g, k) => {
+    const pts = nearReeds.filter((_, i) => i % reedClumps.length === k).map((p) => ({ ...p, s: p.s * 1.1 }));
+    if (pts.length) root.add(scatterInstances(g, reedBlade.mat, reedBlade.depth, pts, { tint: 0.28 }));
+  });
+  const grassBlade = foliageMaterial(null, { sway: 0.18, translucency: 0.2, vertexColors: true, roughness: 0.85 });
+  const grassClumps = [1, 2, 3].map((k) => bladeClump({ seed: k * 11 + 3, blades: 24, radius: 0.22, hMin: 0.18, hMax: 0.55, wBase: 0.008, lean: 0.5, segs: 3,
+    green: [0.2, 0.32, 0.12], tip: [0.42, 0.5, 0.22], dry: [0.55, 0.5, 0.3], dryShare: 0.25 }));
+  const nearGrass = grassP.filter((p) => Math.hypot(p.x, p.z - shoreZ) < 14);
+  grassClumps.forEach((g, k) => {
+    const pts = nearGrass.filter((_, i) => i % 3 === k);
+    if (pts.length) root.add(scatterInstances(g, grassBlade.mat, grassBlade.depth, pts, { castShadow: false, tint: 0.3 }));
+  });
+
+  // rocks along the waterline: wet, mossy, sunk so no edge hangs in the air
+  const rocks = samplePoints(64, { x: -70, z: shoreZ - 7, w: 140, h: 18 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < -0.5 || y > 1.0) return null;
+    if (Math.abs(x) < 2.6) return null;
+    return { y: y - 0.05, ry: r() * 6, s: 0.2 + r() * 0.5 };
+  }, rng);
+  root.add(scanRocks(rocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.28, moss: 0.18, shadow: false }));
+  // boulders and outcrops breaking out of the far bank and the slopes
+  const outcrops = samplePoints(Math.round(150 * q.grass), { x: -420, z: -420, w: 840, h: 560 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 1.2) return null;
+    const sl = Math.abs(h(x + 3, z) - h(x - 3, z)) / 6 + Math.abs(h(x, z + 3) - h(x, z - 3)) / 6;
+    if (sl < 0.32) return null;
+    return { y: y - 0.6, ry: r() * 6, s: 0.8 + r() * 2.4 };
+  }, rng, 30);
+  root.add(scanRocks(outcrops.map((p) => ({ ...p, s: p.s * 2.2, sy: 0.7 + rng() * 0.5 })), { kit: 'boulders', waterY: 0, moss: 0.55, tint: 0xa29e94, sink: 0.35, shadow: false, wet: 1.2 }));
+
+  // drowned stumps: the trees the dam took, poking through the water on the near shelf
+  const stumps = samplePoints(26, { x: -120, z: shoreZ - 55, w: 240, h: 46 }, (x, z, r) => {
+    if (h(x, z) > -0.6 || h(x, z) < -3.2) return null;
+    return { y: h(x, z) - 0.2, ry: r() * 6, s: 0.6 + r() * 0.7 };
+  }, rng);
+  for (const p of stumps) { const st = scanProp('tree_stump_01', { scale: p.s, ry: p.ry }); st.position.set(p.x, p.y, p.z); root.add(st); }
+
+  // lily pads and a few lotus flowers to the right of the swim
+  const pads = samplePoints(110, { x: 6, z: shoreZ - 22, w: 22, h: 16 }, (x, z, r) => {
+    if (h(x, z) > -0.3) return null;
+    if (fbm(x * 0.2, z * 0.2, 2) < -0.05) return null;
+    return { y: 0.012 + r() * 0.01, ry: r() * 6, s: 0.6 + r() * 0.8 };
+  }, rng);
+  root.add(lilyPads(pads));
+  for (let i = 0; i < 7; i++) {
+    const p = pads[(i * 13) % pads.length];
+    const f = P.bakeStatic(lotusFlower(i % 3 ? 0xf3b4c4 : 0xf7e8ec));
+    f.position.set(p.x + 0.2, 0.04, p.z);
+    f.scale.setScalar(0.9 + rng() * 0.4);
+    root.add(f);
+  }
+
+  weedBeds(root, h, { x: -70, z: shoreZ - 60, w: 140, h: 58 }, { count: Math.round(700 * Math.max(0.5, q.grass)) });
+  // the angler's swim: platform, seat box, rod rest, keepnet, umbrella, bait boxes
+  const swim = PL.fishingPlatform({ shoreZ, height: Math.max(0.3, h(0, shoreZ + 1.0) + 0.06) });
+  root.add(swim.group);
+  // the umbrella stands on the bank behind and to the left, clear of the angler at any yaw
+  // (its pole used to stand a metre and a half off the shoulder and read as going through it)
+  { const ux = -2.3, uz = shoreZ + 2.6; const umb = PL.umbrella(); umb.position.set(ux, h(ux, uz) - 0.15, uz); umb.rotation.z = -0.08; umb.rotation.x = -0.1; root.add(umb); }
+  // the bait boxes and the bucket stand on the boards, inside the rim (the deck is 1.9 m wide)
+  const deckTop = swim.seatY - 0.44 + 0.024;
+  const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
+  const bucket = scanProp('wooden_bucket_01', { ry: 1.1 }); bucket.position.set(0.62, deckTop, swim.front + 1.95); root.add(bucket);
+  // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
+  { const k = 0.95; const j = scanProp('modular_wooden_pier', { scale: k, ry: 0.35, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
+    j.position.set(-24, 0.5 - 2.67 * k, shoreZ - 0.5); root.add(j); }
+  // other anglers along the far bank
+  for (const [x, z] of [[-70, -170], [48, -178], [118, -140], [-128, -120]]) {
+    const y = h(x, z);
+    if (y < 0 || y > 6) continue;
+    const a = PL.distantAngler(); a.position.set(x, y, z); a.lookAt(0, y, -96); root.add(a);
+  }
+
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
+  return {
+    id: 'reservoir', root, water, heightFn: h, life2: { heron: true, ducks: 3, leaves: 30 },
+    angler, look: new THREE.Vector3(0, -0.12, -1).normalize(),
+    swim, shoreZ,
+    cast: { minDist: 4, maxDist: 32, poleReach: 6.2 },
+    fishZone: (x, z) => h(x, z) < -0.6,
+    depthAt: (x, z) => Math.max(0, -h(x, z)),
+    defaults: { time: 'dawn', weather: 'mist' },
+    fog: makeFog(0xb9c3c6, 0.02, 0.1),
+    update(dt, t) { swim.update && swim.update(dt, t); },
+    dispose() { root.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+  };
+}
+
+/* Submerged weed beds: tall soft blades in patches on the bed, swaying slowly. */
+function weedBeds(root, h, area, { count = 420, minDepth = 0.5, maxDepth = 2.8, seed = 91 } = {}) {
+  const rng = seeded(seed);
+  const mat = foliageMaterial(null, { sway: 0.5, translucency: 0.2, vertexColors: true, roughness: 0.6 });
+  const geo = bladeClump({ seed, blades: 14, radius: 0.25, hMin: 0.5, hMax: 1.6, wBase: 0.02, lean: 0.4, segs: 5,
+    green: [0.16, 0.26, 0.12], tip: [0.32, 0.42, 0.18], dry: [0.3, 0.3, 0.14], dryShare: 0.15 });
+  const pts = samplePoints(count, area, (x, z, r) => {
+    const d = -h(x, z);
+    if (d < minDepth || d > maxDepth) return null;
+    if (fbm(x * 0.06 + 40, z * 0.06, 2) < 0.08) return null;
+    return { y: h(x, z), ry: r() * 6, s: 0.7 + r() * 0.6, sy: Math.min(1.3, d / 1.6) };
+  }, rng);
+  root.add(scatterInstances(geo, mat.mat, mat.depth, pts, { castShadow: false, detail: true }));
+}
+
+/* ---------- shared bits for the smaller ponds ---------- */
+
+function swimmers(root, looks, count, path, { depth = 0.4, scale = [0.45, 0.7], speed = 0.5 } = {}) {
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    const f = buildFish(looks[i % looks.length], { detail: 0.4 });
+    const sc = scale[0] + Math.random() * (scale[1] - scale[0]);
+    f.group.scale.setScalar(sc);
+    root.add(f.group);
+    list.push({ f, phase: Math.random() * Math.PI * 2, r: 0.4 + Math.random() * 0.6, speed: speed * (0.6 + Math.random() * 0.8), depth: depth * (0.6 + Math.random() * 0.8), wob: Math.random() * 10 });
+  }
+  return (dt, t) => {
+    for (const s of list) {
+      s.phase += dt * s.speed * 0.12;
+      const [x, z] = path(s.phase, s.r, s.wob);
+      const [nx, nz] = path(s.phase + 0.01, s.r, s.wob);
+      s.f.group.position.set(x, -s.depth + Math.sin(t * 0.5 + s.wob) * 0.08, z);
+      s.f.group.lookAt(nx, s.f.group.position.y, nz);
+      s.f.animate(t + s.wob, { speed: s.speed * 0.8, bend: 0.15 });
+    }
+  };
+}
+
+function scumTexture() {
+  return PL.canvasTex(256, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) {
+      g.fillStyle = `rgba(${70 + Math.random() * 40},${90 + Math.random() * 40},${30 + Math.random() * 20},${0.5 + Math.random() * 0.5})`;
+      g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 3 + Math.random() * 14, 2 + Math.random() * 10, Math.random() * 3, 0, Math.PI * 2); g.fill();
+    }
+  });
+}
+
+/* ---------- roadside ditch (路边臭水沟) ---------- */
+
+export function buildDitch(ctx) {
+  const root = new THREE.Group();
+  const rng = seeded(11);
+  const W = 2.6, TOP = 1.5, BED = -1.1, LEN = 260;
+  const h = (x, z) => (Math.abs(x) < W ? BED : TOP);
+  const concrete = P.woodMat ? null : null;
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: tex('concrete_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 1, srgb: false }),
+    roughness: 0.92, color: 0xbab6ac
+  });
+  wallMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWy;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWy = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWy;').replace('#include <map_fragment>', `#include <map_fragment>
+      float algae = 1.0 - smoothstep(0.0, 0.45, vWy);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.35, 0.42, 0.25), algae);
+      float stain = smoothstep(1.4, 0.6, vWy) * 0.25;
+      diffuseColor.rgb *= 1.0 - stain;`);
+  };
+  const mk = (geo, mat, x, y, z) => { const m = P.shadowed(new THREE.Mesh(geo, mat)); m.position.set(x, y, z); root.add(m); return m; };
+  const uvScale = (g, sx, sy) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy); return g; };
+  for (const sgn of [-1, 1]) {
+    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallMat, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, -LEN / 2 + 10);
+  }
+  const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, -LEN / 2 + 10);
+  bed.rotation.x = -Math.PI / 2;
+  // ground both sides: concrete walkway, asphalt road on the right, rough verge on the left
+  const asphalt = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 6 }), color: 0x4a4c4e, roughness: 0.85 });
+  const walkway = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 4 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 4, srgb: false }), color: 0xa8a49a, roughness: 0.9 });
+  mk(uvScale(new THREE.BoxGeometry(2.4, 0.3, LEN), 1, LEN / 2.4), walkway, W + 0.3 + 1.2, TOP - 0.15, -LEN / 2 + 10);
+  mk(uvScale(new THREE.BoxGeometry(12, 0.3, LEN), 1, LEN / 12), asphalt, W + 2.7 + 6, TOP - 0.2, -LEN / 2 + 10);
+  // the far bank is a leftover lot between the channel and the blocks: beaten earth, weedy
+  // patches, rubble and a few heaps, rising to a boundary wall rather than a green field
+  const vergeH = (x, z) => TOP - 0.1
+    + Math.max(0, fbm(x * 0.05, z * 0.05, 3)) * 0.9
+    + Math.max(0, fbm(x * 0.015 + 3, z * 0.015, 3)) * 2.2
+    + Math.max(0, -x - 30) * 0.05;
+  const verge = groundMaterial({ grassTint: 0xd8cdb0, rockSlope: 0.85, wetBand: 0.5, repeat: 0.3, dry: 1.0, macro: 0.8,
+    warm: [1.05, 0.98, 0.78], cool: [0.92, 0.86, 0.7] });
+  root.add(buildTerrain(vergeH, { x0: -150, z0: -LEN - 30, w: 150 - W - 0.3, h: LEN + 70, res: 2.2, material: verge }));
+  // rubble and broken slabs dumped on the lot
+  root.add(scanRocks(samplePoints(140, { x: -70, z: -LEN, w: 64, h: LEN + 40 }, (x, z, r) => {
+    if (x > -W - 3) return null;
+    if (fbm(x * 0.05 + 11, z * 0.05, 2) < 0.0) return null;
+    return { y: vergeH(x, z) - 0.05, ry: r() * 6, s: (0.12 + r() * 0.3) * 2.2, sy: 0.4 + r() * 0.4 };
+  }, rng), { kit: 'slabs', waterY: -10, moss: 0.1, grey: 0.25, tint: 0xd6d2c8, sink: 0.4, shadow: false }));
+  // road markings
+  const dash = new THREE.MeshBasicMaterial({ color: 0xd8d4c8 });
+  for (let z = 8; z > -LEN + 10; z -= 9) { const d = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 3.5), dash); d.rotation.x = -Math.PI / 2; d.position.set(W + 8.7, TOP - 0.04, z); root.add(d); }
+  // the kerb between walkway and carriageway, and a painted edge line
+  mk(uvScale(new THREE.BoxGeometry(0.18, 0.42, LEN), 1, LEN / 2), walkway, W + 2.6, TOP - 0.12, -LEN / 2 + 10);
+  { const ln = new THREE.Mesh(new THREE.PlaneGeometry(0.12, LEN), new THREE.MeshBasicMaterial({ color: 0xe8e4d8 }));
+    ln.rotation.x = -Math.PI / 2; ln.position.set(W + 3.0, TOP - 0.045, -LEN / 2 + 10); root.add(ln); }
+  const rail = PL.guardrail(LEN); rail.rotation.y = Math.PI / 2; rail.position.set(W + 2.6, TOP, -LEN / 2 + 10); root.add(rail);
+  // utility poles down the near kerb, with the wires strung between them and a drop to each
+  // block: the clutter overhead is half of what makes a street read as a street
+  {
+    const tops = [];
+    const poles = new THREE.Group();
+    for (let z = 10; z > -150; z -= 26) {
+      const pole = PL.utilityPole({ height: 9.5, arms: 2 });
+      pole.position.set(W + 2.35, TOP - 0.1, z);
+      pole.rotation.y = Math.PI / 2 + (rng() - 0.5) * 0.06;
+      poles.add(pole);
+      tops.push(pole.userData.tops.map((v) => v.clone().applyEuler(pole.rotation).add(pole.position)));
+    }
+    root.add(P.bakeStatic(poles));         // the whole line of poles in a few draws
+    const runs = [];
+    for (let i = 0; i + 1 < tops.length; i++) for (let k = 0; k < tops[i].length; k++) runs.push([tops[i][k], tops[i + 1][k]]);
+    // a service drop from every second pole across the channel to the lot
+    for (let i = 0; i < tops.length; i += 2) runs.push([tops[i][1], new THREE.Vector3(-W - 6, TOP + 3.2, tops[i][1].z - 3)]);
+    root.add(PL.wires(runs, { sag: 0.75 }));
+  }
+  // street lamps along the road, leaning over the water
+  const lamps = [];
+  for (let z = 4; z > -150; z -= 24) {
+    const l = P.bakeStatic(P.streetLamp({ height: 6.5, intensity: 60 }));
+    l.position.set(W + 2.9, TOP, z); l.rotation.y = Math.PI;
+    root.add(l); lamps.push(l);
+  }
+  // the blocks across the canal, and a nearer row on the lot, built as one city so the
+  // whole skyline is a handful of draws
+  // the ground the blocks stand on: the lot on the left, a paved estate beyond the road
+  const estateY = TOP - 0.12;
+  {
+    const pav = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 40 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 40, srgb: false }), color: 0x9c988e, roughness: 0.9 });
+    const est = buildTerrain(() => estateY, { x0: W + 14.6, z0: -LEN - 60, w: 300, h: LEN + 140, res: 20, material: pav });
+    root.add(est);
+  }
+  root.add(PL.cityBackdrop({ n: 38, radius: 150, seed: 4, near: 5, ground: (x, z) => (x < -W ? vergeH(x, z) : estateY) }));
+  // street trees along the left bank
+  const stLeaf = tex('leaves_card_slimshi.png'); stLeaf.wrapS = stLeaf.wrapT = THREE.ClampToEdgeWrapping;
+  const stPts = [];
+  for (let z = 2; z > -150; z -= 11) stPts.push({ x: -W - 3.2 + (rng() - 0.5), y: TOP - 0.1, z: z + (rng() - 0.5) * 3, ry: rng() * 6, s: 0.8 + rng() * 0.3 });
+  root.add(forest(broadleafTemplate(13, { height: 7, crown: 2.6, cards: 70 }), foliageMaterial(stLeaf, { sway: 0.18, translucency: 0.4 }), stPts));
+  // weeds on both lips of the channel and on the verge
+  const weedMat = foliageMaterial(null, { sway: 0.25, translucency: 0.3, vertexColors: true, roughness: 0.8 });
+  const weed = bladeClump({ seed: 5, blades: 28, radius: 0.3, hMin: 0.3, hMax: 0.9, wBase: 0.01, lean: 0.6, segs: 4, green: [0.26, 0.32, 0.12], tip: [0.48, 0.5, 0.24], dryShare: 0.35 });
+  const weeds = [];
+  // the near lip is a concrete walkway: weeds only in the joint at its back edge, small and
+  // clear of the angler (they were leaning out over the wall top and into the bank)
+  for (let i = 0; i < 260; i++) {
+    const side = rng() < 0.35 ? 1 : -1;
+    const x = side > 0 ? W + 2.45 - rng() * 0.12 : -(W + 0.6 + rng() * 6), z = 6 - rng() * 120;
+    if (side > 0 && Math.abs(z - 0.4) < 3) continue;
+    weeds.push({ x, y: TOP - 0.05, z, ry: rng() * 6, s: side > 0 ? 0.45 + rng() * 0.4 : 0.6 + rng() * 0.8 });
+  }
+  // in the channel, rooted in the silt, clear of both walls, tops just out of the water
+  for (let i = 0; i < 90; i++) weeds.push({ x: (rng() - 0.5) * (W - 0.8) * 2, y: BED, z: -10 - rng() * 100, ry: rng() * 6, s: 0.8 + rng() * 0.5, sy: 1.6 });
+  root.add(scatterInstances(weed, weedMat.mat, weedMat.depth, weeds, { tint: 0.3 }));
+  // drains trickling into the channel and a cart someone pushed in
+  const trickles = [];
+  for (const z of [-14, -46, -88]) {
+    const pipe = PL.drainPipe(); pipe.position.set(-W - 0.02, 0.55, z); pipe.rotation.y = Math.PI / 2; root.add(pipe);
+    trickles.push(new THREE.Vector3(-W + 0.25, 0.45, z));
+  }
+  const cart = PL.shoppingCart(); cart.position.set(0.8, BED + 0.3, -22); root.add(cart);
+  // the sign everyone ignores
+  const warn = P.sign('禁止钓鱼\nNO FISHING', { w: 0.7, h: 0.46, post: 0.9 });
+  warn.position.set(W + 0.55, TOP, -7.5); warn.rotation.y = -0.35;
+  root.add(warn);
+  // water: murky, with scum and litter
+  const bedMap = bakeBed(h, { x: -10, z: -LEN + 10, w: 20, h: LEN + 20 }, 128, 0, 3);
+  const water = createPond({ size: 600, deep: 0x1d2614, shallow: 0x3b4622, scum: 0x4a5a20, clarity: 0.35, murk: 0.85, wave: 0.5, bed: bedMap });
+  root.add(water.mesh);
+  const scum = new THREE.MeshStandardMaterial({ map: scumTexture(), transparent: true, depthWrite: false, roughness: 0.7 });
+  const scumGroup = new THREE.Group();
+  for (let i = 0; i < 26; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.4 + rng() * 2, 1.4 + rng() * 2), scum);
+    m.rotation.x = -Math.PI / 2; m.position.set((rng() - 0.5) * W * 1.6, 0.01, -rng() * 120);
+    scumGroup.add(m);
+  }
+  P.bakeStatic(scumGroup);
+  scumGroup.children.forEach((m) => { m.renderOrder = 6; });
+  root.add(scumGroup);
+  /* Floating litter: one instanced mesh per kind, so a hundred metres of rubbish costs four
+     draws. Each piece keeps its own drift and spin; the matrices are rewritten each frame. */
+  const litter = [];
+  {
+    const kinds = ['bottle', 'can', 'bag', 'box'];
+    const per = 7;
+    for (const kind of kinds) {
+      const src = P.litter(kind, rng);
+      const im = new THREE.InstancedMesh(src.geometry, src.material, per);
+      im.castShadow = false; im.receiveShadow = true;
+      im.frustumCulled = false;
+      root.add(im);
+      for (let i = 0; i < per; i++) {
+        litter.push({ im, i, base: src.rotation.clone(), x: (rng() - 0.5) * W * 1.5, z: -3 - rng() * 100, phase: rng() * 10, spin: rng() * 6.283 });
+      }
+    }
+  }
+  const litterObj = new THREE.Object3D();
+  // a folding stool and a bucket on the walkway: this is where you sit
+  const stool = new THREE.Group();
+  const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.32), new THREE.MeshStandardMaterial({ color: 0x2b3a5a, roughness: 0.8 })));
+  seat.position.y = 0.42; stool.add(seat);
+  for (const x of [-0.17, 0.17]) { const leg = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 6), P.metal(0x888c90))); leg.position.set(x, 0.2, 0); leg.rotation.x = x > 0 ? 0.5 : -0.5; stool.add(leg); }
+  stool.position.set(W + 0.85, TOP, 0.4);
+  root.add(stool);
+  const bucket = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.3, 18, 1, true), P.plastic(0xd8643a, 0.6)));
+  bucket.material.side = THREE.DoubleSide;
+  bucket.position.set(W + 1.4, TOP + 0.15, 0.1);
+  root.add(bucket);
+
+  const angler = new THREE.Vector3(W + 0.85, TOP + 0.95, 0.5);
+  return {
+    id: 'ditch', root, water, heightFn: h, angler, look: new THREE.Vector3(-0.5, -0.26, -1).normalize(), shoreZ: 0,
+    cast: { minDist: 3, maxDist: 26 },
+    fishZone: (x, z) => Math.abs(x) < W && z < 0, depthAt: (x, z) => (Math.abs(x) < W ? -BED : 0),
+    defaults: { time: 'dusk', weather: 'cloudy' }, fog: makeFog(0x6e6a7a, 0.004, 0.06),
+    setNight(n) {
+      const on = clamp((n - 0.15) * 2, 0, 1);
+      for (const l of lamps) { l.userData.light.intensity = 60 * on; l.userData.bulb.material.color.setRGB(6 * on + 0.3, 4 * on + 0.3, 1.5 * on + 0.3); }
+      root.traverse((o) => { if (o.userData.windows) o.material.emissiveIntensity = 0.9 * on; });
+    },
+    update(dt, t) {
+      if (Math.random() < dt * 25) { const tr = trickles[(Math.random() * trickles.length) | 0]; ctx.fx && ctx.fx.drip(tr.x, tr.y, tr.z, 1); }
+      if (Math.random() < dt * 4) { const tr = trickles[(Math.random() * trickles.length) | 0]; water.addRipple(tr.x + 0.3, tr.z, 0.25); }
+      for (const l of litter) {
+        l.z += Math.sin(t * 0.1 + l.phase) * 0.002;
+        l.spin += dt * 0.02;
+        litterObj.position.set(l.x, Math.sin(t * 0.8 + l.phase) * 0.01, l.z);
+        litterObj.rotation.set(l.base.x, l.base.y + l.spin, l.base.z);
+        litterObj.updateMatrix();
+        l.im.setMatrixAt(l.i, litterObj.matrix);
+      }
+      for (const l of litter) l.im.instanceMatrix.needsUpdate = true;
+    },
+    dispose() {}
+  };
+}
+
+/* ---------- Juyuan Villa (聚源山庄) ---------- */
+
+export function buildVilla(ctx) {
+  const root = new THREE.Group();
+  const rng = seeded(23);
+  const q = quality(ctx);
+  const cx = 0, cz = -18, rx = 24, rz = 15;
+  const h = (x, z) => {
+    const dx = (x - cx) / rx, dz = (z - cz) / rz;
+    const a = Math.atan2(dz, dx);
+    const r = Math.hypot(dx, dz) / (1 + Math.sin(a * 3 + 1) * 0.08 + Math.sin(a * 5) * 0.04);
+    if (r < 1) return -0.25 - 1.7 * smooth(0, 0.35, 1 - r);
+    return 0.35 + smooth(0, 0.05, r - 1) * 0.15 + Math.max(0, fbm(x * 0.03, z * 0.03, 3)) * 2 * smooth(0.6, 1.6, r - 1);
+  };
+  const VX = 96, VZ0 = -124, VZ1 = 46;         // the detailed garden patch
+  root.add(buildTerrain(h, { x0: -VX, z0: VZ0, w: VX * 2, h: VZ1 - VZ0, res: 0.9, material: groundMaterial({
+    rockSlope: 0.5, wetBand: 0.14, repeat: 0.5, macro: 0.8,
+    warm: [1.04, 1.02, 0.84], cool: [0.8, 0.9, 0.74]
+  }) }));
+  // the hills the villa was built under: forested, with a layered ridge line behind them
+  {
+    // the land beyond the garden: it must agree with the garden's own ground where they meet,
+    // then climb away, or the pond ends up buried under a hill
+    const far = terrainFn((x, z) => {
+      const d = Math.hypot(x, z + 55);
+      const out = Math.max(0, d - 95);
+      const inner = h(x, z);
+      const t = smooth(80, 100, d);
+      return { y: inner * (1 - t) + (1.0 + Math.pow(out, 1.08) * 0.45) * t, relief: (10 + out * 0.7) * t, rough: 0.5 * t };
+    }, { seed: 21.1, relief: 1, gully: 0.8 });
+    // under the garden patch the outer mesh drops out of sight, so the two never z-fight
+    const farOut = (x, z) => ((x > -VX + 3 && x < VX - 3 && z > VZ0 + 3 && z < VZ1 - 3) ? -60 : far(x, z));
+    root.add(gradedTerrain(farOut, { cx: 0, cz: -55, half: 1100, growth: 0.05, centreRes: 6,
+      material: groundMaterial({ rockSlope: 0.62, wetBand: 0.5, repeat: 0.18, rockTop: 210, macro: 0.9, grassTint: 0xe6ecd4,
+        warm: [1.0, 0.98, 0.8], cool: [0.72, 0.84, 0.7] }) }));
+    const pineMap2 = tex('pine_card_slimshi.png'); pineMap2.wrapS = pineMap2.wrapT = THREE.ClampToEdgeWrapping;
+    const leafMap2 = tex('leaves_card_slimshi.png'); leafMap2.wrapS = leafMap2.wrapT = THREE.ClampToEdgeWrapping;
+    root.add(mixedForest({
+      heightFn: far, rng, eye: { x: 0, z: -2 }, nearR: 60, shadowR: 0,
+      area: { x: -900, z: -1000, w: 1800, h: 1200 }, count: Math.round(42000 * Math.max(0.4, q.grass)),
+      density: (x, z) => {
+        const d = Math.hypot(x, z + 55);
+        if (d < 105) return 0;                       // the garden and its wall own the inside
+        const y = far(x, z);
+        if (y < 3 || y > 200) return 0;
+        return smooth(0.1, 0.5, fbm(x * 0.006 + 2, z * 0.006, 4) + 0.35) * (1 - smooth(150, 200, y));
+      },
+      species: [
+        { key: 'vl-p', tpl: pineTemplate(19, { height: 13 }), mat: foliageMaterial(pineMap2, { sway: 0.1, translucency: 0.2, color: 0xa8bcae , leaf: 'evergreen' }), leafMap: pineMap2, leafColor: 0xa8bcae, s: [0.8, 1.5], weight: (x, z, y) => 0.6 + smooth(10, 80, y) },
+        { key: 'vl-b', tpl: broadleafTemplate(33, { height: 9, crown: 3.6, cards: 60 }), mat: foliageMaterial(leafMap2, { sway: 0.16, translucency: 0.4, color: 0xbcc8a4 }), leafMap: leafMap2, leafColor: 0xbcc8a4, s: [0.8, 1.4], weight: (x, z, y) => 1.1 - smooth(20, 120, y) }
+      ]
+    }));
+  }
+  root.add(farRidges({ radius: 1700, height: 330, color: 0x47594f, fogColor: 0xd0cdc0, seed: 9, center: [0, -60], layers: 3, jag: 0.85 }));
+  const bed = bakeBed(h, { x: -40, z: -50, w: 80, h: 64 }, 192, 0, 2.2);
+  const water = createPond({ size: 300, deep: 0x103028, shallow: 0x3e7660, clarity: 1.6, murk: 0.05, wave: 0.45, bed });
+  root.add(water.mesh);
+  // stone edging around the pond
+  const edge = [];
+  for (let i = 0; i < 140; i++) {
+    const a = (i / 140) * Math.PI * 2;
+    const R = 1 + Math.sin(a * 3 + 1) * 0.08 + Math.sin(a * 5) * 0.04;
+    const x = cx + Math.cos(a) * rx * R * 1.01, z = cz + Math.sin(a) * rz * R * 1.01;
+    if (z > -4 && Math.abs(x) < 2.5) continue;      // the deck goes here
+    edge.push({ x, y: 0.05, z, ry: rng() * 6, s: 0.35 + rng() * 0.3 });
+  }
+  root.add(scanRocks(edge.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.25 }));
+  // the deck where you sit
+  const swim = PL.fishingPlatform({ shoreZ: -2.3, height: 0.42, width: 2.2, depth: 2.8 });
+  root.add(swim.group);
+  // the angler stands at the back of this deck (z -1.6): the seat box goes beside him, on his
+  // right, so it is not under his legs
+  swim.box.position.set(0.74, swim.box.position.y, -1.5); swim.box.rotation.y = -0.3;
+  const pav = PL.pavilion(); pav.position.set(9, 0.3, -38); pav.rotation.y = 0.2; root.add(pav);
+  const br = PL.archBridge({ span: 7, width: 2.2, rise: 1.8 }); br.position.set(-23.5, -0.2, -18); br.rotation.y = Math.PI / 2; root.add(br);
+  for (const [x, z, r, L] of [[0, -58, 0, 120], [-56, -20, Math.PI / 2, 90], [56, -20, Math.PI / 2, 90]]) {
+    // the wall follows the ground: sample along its length and sink it to the lowest point
+    let lo = 1e9;
+    for (let t = -0.5; t <= 0.5; t += 0.05) {
+      const wx = x + (r ? 0 : L * t), wz = z + (r ? L * t : 0);
+      lo = Math.min(lo, h(wx, wz));
+    }
+    const w = PL.gardenWall(L, 2.8); w.position.set(x, lo - 0.25, z); w.rotation.y = r; root.add(w);
+  }
+  for (const [x, z, sd] of [[-14, -40, 1], [24, -36, 2], [30, -6, 3], [-30, -6, 4], [-8, -44, 5]]) { const b = PL.bamboo(sd, 11); b.position.set(x, h(x, z), z); root.add(b); }
+  for (const [x, z, sd, s] of [[18, -2, 1, 1.4], [-6, -36, 2, 1.1], [-20, -33, 3, 1.3]]) { const g = PL.gardenRock(sd, s); g.position.set(x, h(x, z), z); root.add(g); }
+  // maples in autumn colour and willows over the water
+  const autumnMap = tex('leaves_autumn_card_slimshi.png'); autumnMap.wrapS = autumnMap.wrapT = THREE.ClampToEdgeWrapping;
+  const maple = foliageMaterial(autumnMap, { sway: 0.15, translucency: 0.6 });
+  root.add(forest(broadleafTemplate(7, { height: 6, crown: 2.6 }), maple, [
+    { x: 20, y: h(20, -30), z: -30, ry: 1, s: 1 }, { x: -26, y: h(-26, -36), z: -36, ry: 2, s: 1.1 }, { x: 34, y: h(34, -20), z: -20, ry: 3, s: 0.9 }, { x: -40, y: h(-40, -12), z: -12, ry: 4, s: 1.2 }
+  ]));
+  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
+  root.add(forest(willowTemplate(5), foliageMaterial(willowMap, { sway: 0.5, translucency: 0.5, hang: true }), [
+    { x: -9, y: h(-9, -2.4), z: -2.4, ry: 0.5, s: 1.1 }, { x: 27, y: h(27, -14), z: -14, ry: 2, s: 1.0 }
+  ]));
+  weedBeds(root, h, { x: -24, z: -34, w: 48, h: 32 }, { count: 260, minDepth: 0.4, maxDepth: 2, seed: 95 });
+  // lily pads and lotus on the east side
+  const pads = samplePoints(90, { x: 8, z: -30, w: 14, h: 18 }, (x, z, r) => (h(x, z) < -0.5 ? { y: 0.012, ry: r() * 6, s: 0.6 + r() * 0.7 } : null), rng);
+  root.add(lilyPads(pads));
+  for (let i = 0; i < 9; i++) { const p = pads[(i * 7) % pads.length]; const f = P.bakeStatic(lotusFlower(i % 2 ? 0xf3b4c4 : 0xf8eef0)); f.position.set(p.x, 0.04, p.z); root.add(f); }
+  // stone lanterns-on-posts along the path, lit at dusk
+  const lamps = [];
+  {
+    // the posts are one mesh: six identical cylinders is six draw calls for nothing
+    const posts = new THREE.Group();
+    const postM = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.6 });
+    for (const [x, z] of [[-4, 0.5], [4, 0.5], [-12, -2], [12, -3], [16, -32], [2, -34]]) {
+      const post = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.6, 8), postM));
+      post.position.set(x, h(x, z) + 0.8, z); posts.add(post);
+      const l = P.lantern(); l.position.set(x, h(x, z) + 1.85, z); root.add(l); lamps.push(l);
+    }
+    root.add(P.bakeStatic(posts));
+  }
+  lamps.push(...pav.userData.lamps);
+  // the stone lanterns: merged per lantern (the lit panel keeps itself out of the merge)
+  for (const [x, z, r] of [[-6.5, -0.5, 0.3], [7, -0.8, -0.4], [14, -36, 2.5]]) { const sl = P.bakeStatic(PL.stoneLantern()); sl.position.set(x, h(x, z), z); sl.rotation.y = r; root.add(sl); }
+  const steps = [];
+  for (let i = 0; i < 7; i++) steps.push({ x: -16 - i * 0.9, y: 0.06, z: -5 - Math.sin(i) * 0.6, ry: i, s: 0.38 });
+  root.add(scanRocks(steps.map((p) => ({ ...p, s: p.s * 2.2, sy: 0.6 })), { kit: 'slabs', waterY: -1, moss: 0.1, sink: 0.3 }));
+  // grass on the lawns
+  const grassBlade = foliageMaterial(null, { sway: 0.15, translucency: 0.3, vertexColors: true, roughness: 0.8 });
+  const gc = bladeClump({ seed: 41, blades: 30, radius: 0.22, hMin: 0.1, hMax: 0.28, wBase: 0.006, lean: 0.4, segs: 3, green: [0.24, 0.36, 0.14], tip: [0.4, 0.5, 0.2] });
+  const gp = samplePoints(Math.round(3500 * q.grass), { x: -45, z: -55, w: 90, h: 60 }, (x, z, r) => { const y = h(x, z); return y > 0.3 ? { y: y - 0.02, ry: r() * 6, s: 0.8 + r() * 0.6 } : null; }, rng);
+  root.add(scatterInstances(gc, grassBlade.mat, grassBlade.depth, gp, { castShadow: false, tint: 0.28 }));
+  // koi you can see from the deck
+  const koi = swimmers(root, ['koi', 'koi', 'goldenkoi', 'koi', 'carp'], 7, (ph, r, w) => [cx + Math.cos(ph + w) * rx * (0.35 + r * 0.45), cz + Math.sin(ph * 1.3 + w) * rz * (0.35 + r * 0.4)], { depth: 0.35, scale: [0.45, 0.75], speed: 0.8 });
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, -2.3 + 0.7);
+  return {
+    id: 'villa', root, water, heightFn: h, life2: { ducks: 2, duckKind: 'mandarin', leaves: 24 }, angler, look: new THREE.Vector3(0.05, -0.12, -1).normalize(), swim, shoreZ: -2.3,
+    cast: { minDist: 4, maxDist: 22 }, fishZone: (x, z) => h(x, z) < -0.5, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    defaults: { time: 'golden', weather: 'clear' }, fog: makeFog(0xd6c0a0, 0.002, 0.07),
+    setNight(n) { const on = 0.4 + clamp(n * 2, 0, 1) * 1.6; for (const l of lamps) { l.userData.light.intensity = 2.2 * on; l.children[0].material.emissiveIntensity = 0.6 + on; } },
+    update(dt, t) { koi(dt, t); },
+    dispose() {}
+  };
+}
+
+/* ---------- Surge pond (Surge 鱼塘) ---------- */
+
+export function buildSurge(ctx) {
+  const root = new THREE.Group();
+  const rng = seeded(37);
+  const q = quality(ctx);
+  const cx = 0, cz = -60, rx = 90, rz = 58;
+  // the pond sits in a shallow bowl of farmland with wooded hills behind it; the far side
+  // climbs into a low ridge, and a lane runs along the bank behind the fence
+  const base = (x, z) => {
+    const dx = (x - cx) / rx, dz = (z - cz) / rz;
+    const r = Math.hypot(dx, dz) / (1 + fbm(Math.atan2(dz, dx) * 1.5, 2, 2) * 0.1);
+    if (r < 1) return { y: -0.4 - 7.5 * smooth(0, 0.3, 1 - r), relief: 0, rough: 0 };
+    const t = r - 1;
+    const near = dz > 0.25;
+    const lip = 1.4 * smooth(0, 0.03, t);
+    const field = (near ? 3 : 7) * smooth(0.03, 0.8, t) + (near ? 2 : 5) * t;
+    const hill = (near ? 16 : 52) * smooth(0.35, 3.2, t);
+    const relief = (near ? 5 : 18) * smooth(0.06, 0.9, t) + (near ? 10 : 34) * smooth(0.8, 3.4, t);
+    return { y: lip + field + hill, relief, rough: 0.3 * smooth(0.03, 0.4, t) };
+  };
+  const h = terrainFn(base, { seed: 9.3, relief: 1, gully: 0.8 });
+  const shoreZ0 = findShore(h, 0, -30, 20);
+  const woods = forestMask(h, [-900, -900, 1800, 1800], { res: 256, water: 0.3, seed: 6.1 });
+  root.add(gradedTerrain(h, {
+    cx: 0, cz: shoreZ0, half: 1200, growth: 0.03, centreRes: 0.45,
+    material: groundMaterial({
+      rockSlope: 0.66, wetBand: 0.45, repeat: 0.22, rockTop: 150, forest: woods, dry: 0.1,
+      warm: [1.04, 1.0, 0.8], cool: [0.76, 0.86, 0.7]
+    })
+  }));
+  root.add(farRidges({ radius: 1700, height: 300, color: 0x45544e, fogColor: 0xbfc8cc, seed: 13, center: [0, shoreZ0], layers: 2, jag: 0.95 }));
+  const bed = bakeBed(h, { x: -100, z: -125, w: 200, h: 135 }, 256, 0, 8);
+  const water = createPond({ size: 700, deep: 0x0c1a1c, shallow: 0x3a4e46, clarity: 0.8, murk: 0.3, wave: 1.0, bed });
+  root.add(water.mesh);
+  const shoreZ = findShore(h, 0, -30, 20);
+  weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93 });
+  const swim = PL.fishingPlatform({ shoreZ, height: Math.max(0.3, h(0, shoreZ + 1) + 0.06) });
+  root.add(swim.group);
+  const fence = PL.chainFence(60, 2.2); fence.position.set(0, h(0, shoreZ + 5), shoreZ + 5); root.add(fence);
+  const s1 = P.sign('Surge 鱼塘\n私人水域', { w: 1.6, h: 0.9, post: 1.2, bg: '#1f2a2e', fg: '#e8e2d0', border: '#c9a050', font: '700 64px "PingFang SC","Microsoft YaHei",sans-serif' });
+  s1.position.set(-3.2, h(-3.2, shoreZ + 4.6), shoreZ + 4.6); s1.rotation.y = Math.PI + 0.3; root.add(s1);
+  const s2 = P.sign('百斤巨物出没\n小心断线', { w: 1.3, h: 0.7, post: 1.0 });
+  s2.position.set(4.5, h(4.5, shoreZ + 1.5), shoreZ + 1.5); s2.rotation.y = -0.4; root.add(s2);
+  for (const [x, z, sd] of [[-30, shoreZ + 2, 1], [42, -20, 2], [-70, -40, 3], [60, -105, 4], [-20, -118, 5]]) { const t = PL.deadTree(sd); t.position.set(x, h(x, z) - 0.1, z); t.scale.setScalar(1.2 + rng()); root.add(t); }
+  const reedMat = foliageMaterial(null, { sway: 0.3, translucency: 0.25, vertexColors: true, roughness: 0.7 });
+  const reedGeo = bladeClump({ seed: 61, blades: 22, radius: 0.35, hMin: 1.3, hMax: 2.4, wBase: 0.018, plumes: 3, lean: 0.25, dryShare: 0.4 });
+  const reeds = samplePoints(Math.round(900 * Math.max(0.5, q.grass)), { x: -120, z: -140, w: 240, h: 150 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y > 0.3 || y < -0.7 || fbm(x * 0.05, z * 0.05, 2) < 0.1) return null;
+    if (Math.abs(x) < 4 && z > shoreZ - 8) return null;
+    return { y: y - 0.05, ry: r() * 6, s: 0.8 + r() * 0.5 };
+  }, rng);
+  root.add(scatterInstances(reedGeo, reedMat.mat, reedMat.depth, reeds, { tint: 0.3 }));
+  /* Trees: a ring of them round the bank in clumps (a private pond is screened), then
+     woodland over the hills behind — the same trees as impostors once they are far off. */
+  const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
+  const leafMap = tex('leaves_card_slimshi.png'); leafMap.wrapS = leafMap.wrapT = THREE.ClampToEdgeWrapping;
+  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
+  const shoreLeaf = foliageMaterial(leafMap, { sway: 0.16, translucency: 0.42, color: 0xc0ccb0 });
+  const leafDark = foliageMaterial(leafMap, { sway: 0.15, translucency: 0.38, color: 0x9fb092 });
+  const pineMat = foliageMaterial(pineMap, { sway: 0.1, translucency: 0.2, color: 0xaebfae , leaf: 'evergreen' });
+  const willowMat = foliageMaterial(willowMap, { sway: 0.5, translucency: 0.45, hang: true });
+  const eye = { x: 0, z: shoreZ };
+  // the bank ring: clumped, with gaps at the platform and the path
+  const ringD = (x, z) => {
+    const rr = Math.hypot((x - cx) / rx, (z - cz) / rz);
+    if (rr < 0.97 || rr > 1.45) return 0;
+    if (Math.abs(x) < 6 && z > shoreZ - 12) return 0;
+    if (h(x, z) < 0.15) return 0;
+    return smooth(-0.1, 0.25, fbm(x * 0.035 + 7, z * 0.035, 3)) * 0.9;
+  };
+  root.add(mixedForest({
+    heightFn: h, rng, eye, nearR: 95, shadowR: 28, area: { x: cx - rx * 1.6, z: cz - rz * 1.6, w: rx * 3.2, h: rz * 3.2 },
+    count: Math.round(620 * Math.max(0.5, q.grass)), density: ringD,
+    species: [
+      { key: 'sg-b21', tpl: broadleafTemplate(21, { height: 8, crown: 3.4, cards: 50 }), mat: shoreLeaf, leafMap, leafColor: 0xc0ccb0, s: [0.7, 1.5], weight: () => 1 },
+      { key: 'sg-b22', tpl: broadleafTemplate(22, { height: 11, crown: 4.4, cards: 44 }), mat: leafDark, leafMap, leafColor: 0x9fb092, s: [0.85, 1.3], weight: () => 0.7 },
+      { key: 'sg-w9', tpl: willowTemplate(9), mat: willowMat, leafMap: willowMap, s: [0.8, 1.15], weight: (x, z, y) => (y < 1.2 ? 0.8 : 0.05) }
+    ]
+  }));
+  // woodland on the hills behind
+  root.add(mixedForest({
+    heightFn: h, rng, eye, nearR: 110, shadowR: 0, area: { x: -900, z: -900, w: 1800, h: 1500 },
+    count: Math.round(60000 * Math.max(0.4, q.grass)),
+    density: (x, z) => {
+      const y = h(x, z);
+      if (y < 2 || y > 160) return 0;
+      const rr = Math.hypot((x - cx) / rx, (z - cz) / rz);
+      if (rr < 1.4) return 0;                      // the bank ring owns that band
+      return woods.at(x, z) * 1.3 * (1 - smooth(120, 158, y));
+    },
+    species: [
+      { key: 'sg-p4', tpl: pineTemplate(4), mat: pineMat, leafMap: pineMap, leafColor: 0xaebfae, s: [0.8, 1.5], weight: (x, z, y) => 0.5 + smooth(10, 60, y) },
+      { key: 'sg-b21', tpl: broadleafTemplate(21, { height: 8, crown: 3.4, cards: 50 }), mat: shoreLeaf, leafMap, leafColor: 0xc0ccb0, s: [0.8, 1.4], weight: (x, z, y) => 1.2 - smooth(10, 70, y) },
+      { key: 'sg-b22', tpl: broadleafTemplate(22, { height: 11, crown: 4.4, cards: 44 }), mat: leafDark, leafMap, leafColor: 0x9fb092, s: [0.85, 1.4], weight: (x, z, y) => 0.9 - smooth(20, 90, y) * 0.7 }
+    ]
+  }));
+  // the monster: a long dark shape that circles, sometimes close enough to see
+  const giant = buildFish('giant', { detail: 0.6 });
+  giant.group.scale.setScalar(1.7);
+  root.add(giant.group);
+  let gPhase = 0;
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
+  return {
+    id: 'surge', root, water, heightFn: h, life2: { heron: true }, angler, look: new THREE.Vector3(0, -0.1, -1).normalize(), swim, shoreZ,
+    cast: { minDist: 4, maxDist: 34 }, fishZone: (x, z) => h(x, z) < -0.8, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    defaults: { time: 'morning', weather: 'cloudy' }, fog: makeFog(0x8c949a, 0.004, 0.07),
+    update(dt, t) {
+      gPhase += dt * 0.025;
+      const x = Math.cos(gPhase) * 22, z = -40 + Math.sin(gPhase * 1.7) * 14;
+      const near = Math.max(0, Math.sin(gPhase * 0.6));
+      giant.group.position.set(x, -0.9 - (1 - near) * 2.5, z);
+      giant.group.lookAt(Math.cos(gPhase + 0.02) * 22, giant.group.position.y, -40 + Math.sin((gPhase + 0.02) * 1.7) * 14);
+      giant.animate(t, { speed: 0.35 });
+      if (near > 0.97 && Math.random() < dt * 0.6) water.addRipple(x, z, 1.4);
+    },
+    dispose() {}
+  };
+}
+
+/* ---------- open sea (远海 Harbor) ---------- */
+
+const islandRockMat = () => cliffMaterial({ strata: 1.1, wet: 2.6, tint: [0.6, 0.6, 0.58] });
+export function buildHarbor(ctx) {
+  const root = new THREE.Group();
+  const islandRock = islandRockMat();
+  const water = createOcean({ deep: 0x05305a, shallow: 0x1f7a84, amp: 0.85 });
+  root.add(water.mesh);
+  const b = sportBoat();
+  root.add(b);
+  /* Islands with real coastlines: a ridged heightfield each, rock at the waterline, scrub
+     and trees on the crest of the two nearest, a skerry or two off their points. */
+  const irng = seeded(88);
+  for (const [x, z, sd, r, hh] of [[-420, -900, 1, 170, 80], [600, -1300, 2, 280, 130], [-1100, -600, 3, 130, 46], [260, -520, 4, 60, 26], [1250, -1000, 5, 150, 60]]) {
+    const isl = islandMesh(sd, { r, h: hh, n: Math.min(72, Math.round(r / 3)) });
+    isl.position.set(x, 0, z);
+    root.add(isl);
+    const ih = isl.userData.heightFn;
+    // forest on the near islands, as impostors — at half a kilometre that is all you can see
+    if (r < 200) {
+      const pts = [];
+      const nIsl = Math.round(2600 * Math.max(0.4, (ctx.quality || { grass: 0.7 }).grass));
+      for (let i = 0; i < nIsl; i++) {
+        const a = irng() * 6.283, rr = Math.sqrt(irng()) * r * 1.05;
+        const lx = Math.cos(a) * rr, lz = Math.sin(a) * rr;
+        const y = ih(lx, lz);
+        if (y < 3 || y > hh * 0.8) continue;
+        pts.push({ x: x + lx, y: y - 0.6, z: z + lz, ry: irng() * 6.283, s: 1.6 + irng() * 1.4, sy: 0.9 + irng() * 0.3 });
+      }
+      if (pts.length) {
+        const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
+        const imp = bakeImpostor(pineTemplate(31, { height: 13 }), { leafMap: pineMap, leafColor: 0x8fa894, barkMap: tex('bark_albedo_slimshi.jpg'), key: 'isl-pine' });
+        root.add(impostorForest(imp, pts, { tint: 0.3 }));
+      }
+    }
+    // skerries: bare rocks off the island's points, awash
+    for (let k = 0; k < 3; k++) {
+      const a = irng() * 6.283, rr = r * (1.1 + irng() * 0.4);
+      const g = rockMass(400 + sd * 11 + k, { R: 4 + irng() * 9, H: 3 + irng() * 10, cols: 20, rows: 10, taper: 0.5, base: -10 });
+      const m = new THREE.Mesh(g, islandRock);
+      m.position.set(x + Math.cos(a) * rr, 0, z + Math.sin(a) * rr);
+      m.rotation.y = irng() * 6.283;
+      root.add(m);
+    }
+  }
+  const lh = PL.lighthouse(); lh.position.set(262, 8, -512); root.add(lh);
+  const buoys = [];
+  for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
+  const other = sportBoat(); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
+  const state = { y: 0, pitch: 0, roll: 0, offset: new THREE.Vector3(), eye: new THREE.Vector3() };
+  // the angler stands at the port rail looking out to sea
+  const angler = new THREE.Vector3(-0.55, 2.0, 0.3);
+  const spot = {
+    id: 'harbor', root, water, heightFn: () => -100, angler, look: new THREE.Vector3(-0.62, -0.2, -1).normalize(), shoreZ: 0,
+    cast: { minDist: 0, maxDist: 0 }, fishZone: () => true, depthAt: () => 100,
+    defaults: { time: 'morning', weather: 'clear' }, fog: makeFog(0xc8d6e0, 0.0012, 0.02),
+    underTint: 0x1f6070, underFogDensity: 0.07,
+    boat: {
+      update(dt, t) {
+        const hb = water.heightAt(0, -4.5, t), hs = water.heightAt(0, 3, t);
+        const hp = water.heightAt(-1.4, -0.5, t), hst = water.heightAt(1.4, -0.5, t);
+        const y = (hb + hs + hp + hst) / 4;
+        state.y = damp(state.y, y, 2.5, dt);
+        state.pitch = damp(state.pitch, Math.atan2(hb - hs, 7.5) * 0.8, 2.5, dt);
+        state.roll = damp(state.roll, Math.atan2(hst - hp, 2.8) * 0.8, 2.5, dt);
+        b.position.y = state.y;
+        b.rotation.set(state.pitch, 0, state.roll);
+        // the angler stands on the deck, so they ride the boat's full motion: the eye point
+        // turns with the hull (otherwise a big roll swings the cabin through the camera)
+        b.updateMatrixWorld();
+        state.eye.copy(angler).applyEuler(b.rotation);
+        state.offset.set(state.eye.x - angler.x, state.y + state.eye.y - angler.y, state.eye.z - angler.z);
+        return { offset: state.offset, roll: -state.roll * 0.6, pitch: state.pitch * 0.4 };
+      }
+    },
+    update(dt, t) {
+      lh.userData.lamp.material.emissiveIntensity = 2 + Math.sin(t * 1.5) * 1.5;
+      for (const bb of buoys) { bb.position.y = water.heightAt(bb.position.x, bb.position.z, t) - 0.1; bb.rotation.z = Math.sin(t * 0.9 + bb.position.x) * 0.15; }
+      other.position.y = water.heightAt(other.position.x, other.position.z, t) - 0.1; other.rotation.z = Math.sin(t * 0.7) * 0.06;
+    },
+    dispose() {}
+  };
+  return spot;
+}
+
+/* ---------- someone else's pond (D0 raids) ---------- */
+
+export function buildNeighbor(ctx) {
+  const root = new THREE.Group();
+  const rng = seeded((Date.now() / 1000) | 0);
+  const cx = 0, cz = -6.5, R = 6.5;
+  const h = (x, z) => {
+    const r = Math.hypot(x - cx, (z - cz) * 1.25) / R;
+    if (r < 1) return -0.2 - 1.1 * smooth(0, 0.4, 1 - r);
+    return 0.3 + Math.max(0, fbm(x * 0.05, z * 0.05, 2)) * 0.4;
+  };
+  root.add(buildTerrain(h, { x0: -40, z0: -40, w: 80, h: 60, res: 0.5, material: groundMaterial({
+    rockSlope: 0.6, wetBand: 0.12, repeat: 0.7, macro: 0.7,
+    warm: [1.04, 1.02, 0.84], cool: [0.8, 0.9, 0.74]
+  }) }));
+  // beyond the garden: fields rising into wooded hills, then a ridge line in the haze
+  {
+    const outH = terrainFn((x, z) => {
+      const d = Math.hypot(x, z + 6);
+      const out = Math.max(0, d - 34);
+      const t = smooth(26, 36, d);
+      return { y: h(x, z) * (1 - t) + (0.45 + Math.pow(out, 1.05) * 0.32) * t, relief: (4 + out * 0.55) * t, rough: 0.35 * t };
+    }, { seed: 26.4, relief: 1, gully: 0.8 });
+    const outOut = (x, z) => ((x > -37 && x < 37 && z > -37 && z < 17) ? -60 : outH(x, z));
+    root.add(gradedTerrain(outOut, { cx: 0, cz: -6, half: 1000, growth: 0.06, centreRes: 5,
+      material: groundMaterial({ rockSlope: 0.64, wetBand: 0.5, repeat: 0.2, rockTop: 190, macro: 0.9, grassTint: 0xe8eed6,
+        warm: [1.02, 1.0, 0.8], cool: [0.74, 0.86, 0.72] }) }));
+    const pineMapN = tex('pine_card_slimshi.png'); pineMapN.wrapS = pineMapN.wrapT = THREE.ClampToEdgeWrapping;
+    const leafMapN = tex('leaves_card_slimshi.png'); leafMapN.wrapS = leafMapN.wrapT = THREE.ClampToEdgeWrapping;
+    root.add(mixedForest({
+      heightFn: outH, rng, eye: { x: 0, z: 1 }, nearR: 55, shadowR: 0,
+      area: { x: -800, z: -900, w: 1600, h: 1100 }, count: Math.round(34000 * Math.max(0.4, (ctx.quality || { grass: 0.7 }).grass)),
+      density: (x, z) => {
+        const d = Math.hypot(x, z + 6);
+        if (d < 46) return 0;
+        const y = outH(x, z);
+        if (y < 2 || y > 180) return 0;
+        return smooth(0.1, 0.55, fbm(x * 0.007 + 5, z * 0.007, 4) + 0.3) * (1 - smooth(140, 180, y));
+      },
+      species: [
+        { key: 'nb-p', tpl: pineTemplate(29, { height: 12 }), mat: foliageMaterial(pineMapN, { sway: 0.1, translucency: 0.2, color: 0xaebfae , leaf: 'evergreen' }), leafMap: pineMapN, leafColor: 0xaebfae, s: [0.8, 1.4], weight: (x, z, y) => 0.5 + smooth(10, 70, y) },
+        { key: 'nb-b', tpl: broadleafTemplate(37, { height: 8, crown: 3.4, cards: 56 }), mat: foliageMaterial(leafMapN, { sway: 0.16, translucency: 0.4, color: 0xc0ccaa }), leafMap: leafMapN, leafColor: 0xc0ccaa, s: [0.8, 1.35], weight: (x, z, y) => 1.2 - smooth(20, 110, y) }
+      ]
+    }));
+  }
+  root.add(farRidges({ radius: 1500, height: 280, color: 0x51645a, fogColor: 0xc9d9e6, seed: 21, center: [0, -6], layers: 3, jag: 0.85 }));
+  const bed = bakeBed(h, { x: -10, z: -16, w: 20, h: 20 }, 128, 0, 1.4);
+  const water = createPond({ size: 200, deep: 0x123a36, shallow: 0x4a8a76, clarity: 2.2, murk: 0.02, wave: 0.35, bed });
+  root.add(water.mesh);
+  const stones = [];
+  for (let i = 0; i < 70; i++) {
+    const a = (i / 70) * Math.PI * 2;
+    stones.push({ x: cx + Math.cos(a) * R * 1.02, y: 0.12, z: cz + Math.sin(a) * R / 1.25 * 1.02, ry: rng() * 6, s: 0.25 + rng() * 0.15 });
+  }
+  root.add(scanRocks(stones.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.2 }));
+  // the owner's house, its back door onto the pond; set on the lowest ground under it
+  const house = PL.farmhouse({ w: 13, d: 8 });
+  { let lo = 1e9; for (let x = -6.5; x <= 6.5; x += 1) for (let z = -21; z <= -13; z += 1) lo = Math.min(lo, h(x, z)); house.position.set(0, lo - 0.05, -19); }
+  root.add(house);
+  // a low yard wall either side of the house, tying it to the garden
+  for (const sx of [-1, 1]) { const yw = PL.gardenWall(9, 1.4); yw.position.set(sx * 11, 0.25, -16); root.add(yw); }
+  const fence = [];
+  for (let x = -18; x <= 18; x += 0.5) fence.push({ x, y: 0.3, z: 4, s: 1 });
+  const picket = new THREE.BoxGeometry(0.09, 1.1, 0.03); picket.translate(0, 0.55, 0);
+  root.add(scatterInstances(picket, new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: 0.8 }), null, fence));
+  // an online raid (social_slimshi.js) brings a real player's name and fish in ctx.social
+  const soc = ctx && ctx.social;
+  const owners = ['T3 的鱼塘', 'E2 的鱼塘', '隔壁老王的鱼塘'];
+  const owner = soc ? soc.name : owners[(rng() * owners.length) | 0];
+  const board = P.sign(owner, { w: 1.4, h: 0.55, post: 0.9, bg: '#f2ead8', fg: '#2a2a24', border: '#6a5a40' });
+  board.position.set(-5.5, 0.3, -1); board.rotation.y = 0.5; root.add(board);
+  const chair = new THREE.Group();
+  const cm = P.plastic(0xf0f0ea, 0.5);
+  const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.5), cm)); seat.position.y = 0.45; chair.add(seat);
+  const backr = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), cm)); backr.position.set(0, 0.72, -0.23); backr.rotation.x = -0.15; chair.add(backr);
+  for (const x of [-0.22, 0.22]) for (const z of [-0.22, 0.22]) { const l = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), cm)); l.position.set(x, 0.22, z); chair.add(l); }
+  chair.position.set(5, 0.3, -1.2); chair.rotation.y = -0.6; root.add(chair);
+  const grassBlade = foliageMaterial(null, { sway: 0.15, translucency: 0.3, vertexColors: true, roughness: 0.8 });
+  const gc = bladeClump({ seed: 71, blades: 30, radius: 0.22, hMin: 0.1, hMax: 0.3, wBase: 0.006, lean: 0.4, segs: 3 });
+  root.add(scatterInstances(gc, grassBlade.mat, grassBlade.depth, samplePoints(1600, { x: -20, z: -16, w: 40, h: 22 }, (x, z, r) => { const y = h(x, z); return y > 0.28 ? { y: y - 0.02, ry: r() * 6, s: 0.8 + r() * 0.5 } : null; }, rng), { castShadow: false }));
+  // the owner's fish, all visible from the edge; online, the owner's real kept fish
+  const ids = ['koi', 'carp', 'crucian', 'grasscarp', 'goldenkoi', 'koi', 'bream', 'carp', 'koi', 'crucian'];
+  const fishes = (soc && soc.fish && soc.fish.length ? soc.fish.slice(0, 12) : ids.map((id) => {
+    const q0 = Math.round(40 + rng() * 55);
+    const sp0 = SPECIES_REF[id];
+    return { id, q: q0, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
+  })).map((f0, i) => {
+    const id = f0.id, q = f0.q;
+    const sp = SPECIES_REF[id];
+    const L = f0.cm || sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(q / 100, 0.9);
+    const f = buildFish(sp.look, { detail: 0.5 });
+    f.group.scale.setScalar(Math.min(L / 100, 0.7));
+    root.add(f.group);
+    return { id, q, f, pondId: f0.pondId || null, guarded: !!f0.guarded,
+      phase: rng() * 6, r: 0.25 + rng() * 0.6, speed: 0.6 + rng() * 0.5, depth: 0.25 + rng() * 0.35, wob: rng() * 9, dart: 0, alive: true };
+  });
+  const angler = new THREE.Vector3(0, 1.65, 1.2);
+  const spot = {
+    id: 'neighbor', root, water, heightFn: h, angler, look: new THREE.Vector3(0, -0.42, -1).normalize(), shoreZ: 0, owner,
+    cast: { minDist: 0, maxDist: 0 }, fishZone: (x, z) => h(x, z) < -0.4, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    defaults: { time: 'noon', weather: 'clear' }, fog: makeFog(0xc9d9e6, 0.0015, 0.05),
+    fishes,
+    update(dt, t) {
+      for (const s of fishes) {
+        if (!s.alive) continue;
+        s.dart = Math.max(0, s.dart - dt);
+        s.phase += dt * s.speed * 0.15 * (1 + s.dart * 3);
+        const x = cx + Math.cos(s.phase + s.wob) * R * 0.75 * s.r, z = cz + Math.sin(s.phase * 1.2 + s.wob) * R * 0.6 * s.r;
+        const nx = cx + Math.cos(s.phase + 0.01 + s.wob) * R * 0.75 * s.r, nz = cz + Math.sin((s.phase + 0.01) * 1.2 + s.wob) * R * 0.6 * s.r;
+        s.f.group.position.set(x, -s.depth, z);
+        s.f.group.lookAt(nx, -s.depth, nz);
+        s.f.animate(t + s.wob, { speed: s.speed + s.dart * 2, bend: 0.2 });
+      }
+    },
+    /* dynamite here kills the fish you can see */
+    blastFish() {
+      const out = [];
+      for (const s of fishes) if (s.alive) { s.alive = false; out.push(s); }
+      water.uniforms.uDeep.value.set(0x3a2c1c); water.uniforms.uShallow.value.set(0x6a5434); water.uniforms.uMurk.value = 0.9;
+      return out;
+    },
+    dispose() {}
+  };
+  return spot;
+}
+
+import { buildStream } from './spots2_slimshi.js';
+import { buildIce } from './spots3_slimshi.js';
+import { buildCoast } from './spots4_slimshi.js';
+
+/* every builder runs at the engine's quality, then through finishSpot (optimize_slimshi.js):
+   merged statics, sector-split scatters with light far models, mirror layers, shadow caps */
+const finished = (build) => (ctx = {}) => { setWorldQuality(ctx.quality); return finishSpot(build(ctx)); };
+export const SPOT_BUILDERS = {
+  stream: finished(buildStream),
+  ice: finished(buildIce),
+  coast: finished(buildCoast),
+  neighbor: finished(buildNeighbor),
+  reservoir: finished(buildReservoir),
+  ditch: finished(buildDitch),
+  villa: finished(buildVilla),
+  surge: finished(buildSurge),
+  harbor: finished(buildHarbor)
+};

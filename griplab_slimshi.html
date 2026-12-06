@@ -1,0 +1,201 @@
+<!doctype html><html><head><meta charset="utf-8"><title>grip lab</title>
+<script type="importmap">{ "imports": { "three": "./vendor_slimshi/three/build/three.module.js", "three/addons/": "./vendor_slimshi/three/examples/jsm/" } }</script>
+<style>body{margin:0;background:#777}#l{position:fixed;left:6px;top:4px;color:#fff;font:12px/1.35 monospace;white-space:pre;text-shadow:0 0 3px #000}</style></head><body><div id="l"></div>
+<script type="module">
+// developer page: one rod with its reel held by the body rig exactly as the game holds it
+// (holdBase -> rod.update -> holdsFor -> body.solve), seen from the eye and from close up round
+// each hand, with the skin-against-gear numbers. ?k=spin|bait|conv|fly|inline|pole&lift=0..1&crank=rad
+import * as THREE from 'three';
+import { createRod } from './js_slimshi/rod_slimshi.js';
+import { reelFor, flyReel, inlineReel } from './js_slimshi/reels_slimshi.js';
+import { createBody, holdsFor, holdBase } from './js_slimshi/body_slimshi.js';
+const Q = new URLSearchParams(location.search);
+const kind = Q.get('k') || 'spin', lift = +(Q.get('lift') || 0), crank = +(Q.get('crank') || 0), pitch = +(Q.get('pitch') || 0.35);
+const W = 1280, H = 720;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.setScissorTest(true); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8a9298);
+scene.add(new THREE.HemisphereLight(0xdde8ff, 0x55504a, 1.8));
+const sun = new THREE.DirectionalLight(0xffffff, 2.6); sun.position.set(1, 3, 2); scene.add(sun);
+const SPEC = {
+  spin: [{ kind: 'spin', size: 1 }, { length: 2.1, butt: 0.0105, tip: 0.0017, guides: 7, cork: true, decal: 'FIDA', decalSub: '702ML' }, 0.26],
+  inline: [null, { length: 0.86, butt: 0.0075, tip: 0.0011, guides: 4, decal: 'FIDA ICE', decalSub: '28" UL' }, 0.16],
+  bait: [{ kind: 'bait', size: 1 }, { length: 2.2, butt: 0.0125, tip: 0.0022, guides: 8, decal: 'FIDA BC', decalSub: '702H' }, 0.2],
+  conv: [{ kind: 'conv', size: 1 }, { length: 1.9, butt: 0.016, tip: 0.003, guides: 6, decal: 'FIDA JIG', decalSub: 'PE 3-5', blankColor: 0x3a0c10 }, 0.34],
+  fly: [null, { length: 2.75, butt: 0.0095, tip: 0.0012, guides: 10, decal: 'FIDA FLY', decalSub: '9 ft #5' }, 0.17],
+  pole: [null, { length: 5.4, butt: 0.013, tip: 0.0012 }, 0.42]
+};
+const [rs, ps, handle] = SPEC[kind];
+const reel = kind === 'fly' ? flyReel({}) : kind === 'inline' ? inlineReel({}) : rs ? reelFor(rs) : null;
+const rod = createRod({ ...ps, reel, handle });
+scene.add(rod.group);
+const cam = new THREE.PerspectiveCamera(55, W / H, 0.05, 200);
+cam.layers.enable(1); cam.position.set(0, 1.6, 0); cam.rotation.set(-0.18, 0, 0, 'YXZ'); cam.updateMatrixWorld();
+const body = createBody(scene);
+const lineHand = new THREE.Vector3();
+await new Promise((res) => setTimeout(res, 1500));     // the hand files
+const axis = new THREE.Vector3(0, Math.sin(pitch), -Math.cos(pitch)).normalize();
+const base = new THREE.Vector3();
+let holds;
+const t0 = performance.now();
+for (let i = 0; i < 4; i++) {
+  holdBase(cam, 0, kind, base, { axis, grip: kind === 'pole' ? -0.2 : 0 });
+  rod.pose(base, axis); rod.update(1 / 60);
+  if (reel && crank) reel.turn(crank * 60, 1 / 60);
+  holds = holdsFor(rod, kind, body.body, { lift, lineHand: null });
+  body.solve(cam, 0, holds, i / 60);
+}
+const t1 = performance.now();
+for (let i = 0; i < 10; i++) { holds = holdsFor(rod, kind, body.body, { lift }); body.solve(cam, 0, holds, 0.1); }
+const t2 = performance.now();
+const shapes = rod.shapes([]);
+const rri0 = new THREE.Vector3().crossVectors(rod.axis, new THREE.Vector3(0, 1, 0).addScaledVector(rod.axis, -rod.axis.y).normalize()).normalize();
+const rep = { kind, firstMs: +(t1 - t0).toFixed(0), steadyMs: +((t2 - t1) / 10).toFixed(1) };
+// what each hand is actually holding: the rod's handle for a rod hand, the knob for the crank
+// hand (its own shapes, so a finger 40 mm from the blank but on the knob is not reported as off)
+const held = { right: shapes, left: shapes };
+for (const s of ['right', 'left']) {
+  const hd = holds[s];
+  if (hd && hd.shapes && hd.shapes.length) held[s] = hd.shapes;
+}
+for (const s of ['right', 'left']) {
+  const a = body[s];
+  if (!a.group.visible) continue;
+  const sk = a.hand.skinCheck(held[s]);
+  const fing = {};
+  for (const f of ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky-finger']) {
+    fing[f.split('-')[0]] = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'].map((p) => sk[f + '-' + p] ? `${sk[f + '-' + p].pen}/${sk[f + '-' + p].gap}` : '-').join(' ');
+  }
+  fing.roles = (a.hand.roles || (holds[s] && holds[s].roles) || ['wrap', 'wrap', 'wrap', 'wrap']).map((r) => r[0]).join('');
+  fing.palm = ['wrist', 'index-finger-metacarpal', 'middle-finger-metacarpal', 'ring-finger-metacarpal', 'pinky-finger-metacarpal', 'thumb-metacarpal'].map((n) => sk[n] ? `${sk[n].pen}` : '-').join(' ');
+  rep[s] = fing;
+}
+rep.reel = reel ? { vis: reel.group.visible, pos: reel.group.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)), mount: rod.reelMount.toArray().map((v) => +v.toFixed(3)), kids: reel.group.children.length, parent: !!reel.group.parent, bodyY: reel.group.children[0].position.y } : null;
+rep.frame = {};
+for (const s of ['right', 'left']) {
+  const h = body[s].hand; if (!body[s].group.visible) continue;
+  const w = (n) => { const v = h.jointLocal(n); return v ? v.applyMatrix4(h.group.matrixWorld) : null; };
+  const ix = w('index-finger-phalanx-proximal'), px = w('pinky-finger-phalanx-proximal'), wr = w('wrist'), md = w('middle-finger-phalanx-proximal');
+  const q = h.group.getWorldQuaternion(new THREE.Quaternion());
+  rep.frame[s] = { sigma: h.sigma, knuckAlongRod: +ix.clone().sub(px).normalize().dot(rod.axis).toFixed(2), fingersAlongRod: +md.clone().sub(wr).normalize().dot(rod.axis).toFixed(2), backUp: +new THREE.Vector3(0, 1, 0).applyQuaternion(q).dot(new THREE.Vector3(0, 1, 0)).toFixed(2), backRight: +new THREE.Vector3(0, 1, 0).applyQuaternion(q).dot(rri0).toFixed(2) };
+}
+{
+  const h = body.right.hand; const out = {};
+  h.group.updateMatrixWorld(true);
+  h.group.traverse((o) => { if (o.isBone && /middle-finger-phalanx-(proximal|distal)|wrist|thumb-tip/.test(o.name)) { const a = o.getWorldPosition(new THREE.Vector3()); const b = h.jointLocal(o.name).applyMatrix4(h.group.matrixWorld); out[o.name] = +(a.distanceTo(b) * 1000).toFixed(2); } });
+  rep.jointErr = out; rep.boneR = Object.fromEntries(Object.entries(h.boneR).map(([k, v]) => [k, +(v * 1000).toFixed(1)]));
+}
+{
+  const dbg = {};
+  for (const s of ['right', 'left']) {
+    const a = body[s]; if (!a.group.visible) continue;
+    const q = a.hand.group.getWorldQuaternion(new THREE.Quaternion());
+    const f = (v) => v.toArray().map((x) => +x.toFixed(3));
+    dbg[s] = { x: f(new THREE.Vector3(1, 0, 0).applyQuaternion(q)), y: f(new THREE.Vector3(0, 1, 0).applyQuaternion(q)), z: f(new THREE.Vector3(0, 0, 1).applyQuaternion(q)),
+      shoulder: f(a.shoulder), elbow: f(a.elbow), wrist: f(a.wrist), hand: f(a.hand.group.position), upper: +a.shoulder.distanceTo(a.elbow).toFixed(3), fore: +a.elbow.distanceTo(a.wrist).toFixed(3) };
+  }
+  rep.armDbg = dbg;
+}
+window.__lab = { body, rod, reel, THREE, holds };
+// how the hand holds: the web's direction against the rod (deg), where the thumb's pad sits round
+// the handle (deg from the rod's top, + toward its right) and how far off it is (mm), and for a reel
+// with a stem the fingers ahead of / behind it
+{
+  const ra = rod.axis.clone(), ru = new THREE.Vector3(0, 1, 0).addScaledVector(ra, -ra.y).normalize(), rr = new THREE.Vector3().crossVectors(ra, ru).normalize();
+  rep.how = {};
+  for (const s of ['right', 'left']) {
+    const h = body[s].hand; if (!body[s].group.visible || !h.loaded) continue;
+    const w = (n) => h.jointLocal(n).applyMatrix4(h.group.matrixWorld);
+    const o = {};
+    const web = w('index-finger-phalanx-proximal').sub(w('pinky-finger-phalanx-proximal')).normalize();
+    o.web = +THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, web.dot(ra))))).toFixed(0);
+    const pad = w('thumb-phalanx-distal').lerp(w('thumb-tip'), 0.55);
+    const d = pad.clone().sub(rod.base); const al = d.dot(ra); d.addScaledVector(ra, -al);
+    o.thumbAt = +THREE.MathUtils.radToDeg(Math.atan2(d.dot(rr), d.dot(ru))).toFixed(0);
+    o.thumbS = +(al * 1000).toFixed(0);
+    o.thumbOff = +((d.length() - rod.surfaceR(al)) * 1000).toFixed(1);
+    // how far the thumb's pad is from the point the hold aims it at (a spool, a knob)
+    const ht = holds[s] && holds[s].thumbT;
+    if (ht) {
+      const tp = ht.point || ht.oppose || (ht.line ? ht.line[0].clone().lerp(ht.line[1], 0.5) : null);
+      if (tp) o.thumbTo = +(pad.distanceTo(tp) * 1000).toFixed(1);
+    }
+    const stem = shapes.find((q) => q.n === 'stem');
+    if (stem) {
+      const st = stem.c.clone().sub(rod.base).dot(ra);
+      o.split = ['index', 'middle', 'ring', 'pinky'].map((f) => (w(f + '-finger-phalanx-intermediate').sub(rod.base).dot(ra) > st ? 'F' : 'B')).join('');
+    }
+    rep.how[s] = o;
+  }
+}
+window.report = rep;
+// views: the eye, then for each visible hand three square views in the hand's own frame (from
+// the index side, from the fingertips, from the palm), orthographic, 15 cm across; ?shapes=1
+// draws the contact shapes as wireframes over the gear
+const hide = Q.get('nobody') ? true : false;
+if (hide) { body.chest.visible = false; for (const s of ['right', 'left']) body[s].group.children.forEach((c) => { if (c !== body[s].hand.group) c.visible = false; }); }
+if (Q.get('hand')) for (const s of ['right', 'left']) if (s !== Q.get('hand')) body[s].group.visible = false;
+if (Q.get('nohands')) for (const s of ['right', 'left']) body[s].hand.group.visible = false;
+if (Q.get('shapes')) {
+  const wm = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true, transparent: true, opacity: 0.5, depthTest: false });
+  const shp = rod.shapes([]);
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const q of shp) {
+    let m = null;
+    if (q.t === 'cap' || q.t === 'cyl') {
+      const L = q.a.distanceTo(q.b);
+      m = new THREE.Mesh(q.t === 'cap' ? new THREE.CapsuleGeometry(q.r, L, 4, 10) : new THREE.CylinderGeometry(q.r, q.r, L, 12), wm);
+      m.position.lerpVectors(q.a, q.b, 0.5); m.quaternion.setFromUnitVectors(up, q.b.clone().sub(q.a).normalize());
+    } else if (q.t === 'box') {
+      m = new THREE.Mesh(new THREE.BoxGeometry(q.h[0] * 2, q.h[1] * 2, q.h[2] * 2), wm);
+      m.position.copy(q.c); m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(q.x, q.y, q.z));
+    } else if (q.t === 'rod') {
+      const pts = []; for (let k = 0; k <= 60; k++) { const sv = q.s0 + (q.s1 - q.s0) * k / 60; pts.push(new THREE.Vector2(q.R(sv), sv)); }
+      m = new THREE.Mesh(new THREE.LatheGeometry(pts, 16), wm);
+      m.position.copy(q.p); m.quaternion.setFromUnitVectors(up, q.d);
+    }
+    if (m) { m.renderOrder = 10; m.layers.enable(1); scene.add(m); }
+  }
+}
+// views: the eye; then per visible hand the eye's own view zoomed on it (what the player sees
+// at half a metre), and three views in the ROD's frame: from its right, its left and from in
+// front along the blank (looking back at the hand)
+if (Q.get('dbg')) {
+  // the thumb's targets (red) and its pad (green)
+  const mk = (p, c, r = 0.003) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); m.position.copy(p); m.renderOrder = 20; m.layers.enable(1); scene.add(m); };
+  for (const s of ['right', 'left']) {
+    const hd = holds[s]; if (!hd || !body[s].group.visible) continue;
+    const t = hd.thumbT;
+    if (t && t.line) t.line.forEach((p) => mk(p, 0xff2020));
+    if (t && t.point) mk(t.point, 0xff2020);
+    if (t && t.oppose) mk(t.oppose, 0xff2020);
+    const h = body[s].hand, w = (n) => h.jointLocal(n).applyMatrix4(h.group.matrixWorld);
+    mk(w('thumb-phalanx-distal').lerp(w('thumb-tip'), 0.55), 0x20ff40);
+    mk(hd.at, 0x2040ff, 0.002);
+  }
+}
+const views = [['eye', null]];
+for (const s of ['right', 'left']) if (body[s].group.visible && (!Q.get('hand') || Q.get('hand') === s)) for (const v of ['E', 'R', 'L', 'F']) views.push([s, v]);
+const cols = views.length <= 5 ? 3 : 3, rows = Math.ceil(views.length / cols);
+const cw = W / cols, ch = H / rows;
+const span = +(Q.get('span') || 0.2);
+const c2 = new THREE.PerspectiveCamera(30, cw / ch, 0.01, 5); c2.layers.enable(1);
+const dist = span / 2 / Math.tan(THREE.MathUtils.degToRad(15));
+const ra = rod.axis.clone(), ru = new THREE.Vector3(0, 1, 0).addScaledVector(ra, -ra.y).normalize(), rr = new THREE.Vector3().crossVectors(ra, ru).normalize();
+views.forEach(([s, v], i) => {
+  const x = (i % cols) * cw, y = H - (Math.floor(i / cols) + 1) * ch;
+  r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch);
+  if (!v) { const c = cam.clone(); c.layers.enable(1); c.aspect = cw / ch; c.updateProjectionMatrix(); r.render(scene, c); return; }
+  const h = body[s].hand.group;
+  const at = new THREE.Vector3(0, -0.012, 0.03).applyMatrix4(h.matrixWorld);
+  if (v === 'E') {
+    const c = cam.clone(); c.layers.enable(1); c.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(span * 0.75 / 2 / at.distanceTo(cam.position))); c.aspect = cw / ch;
+    c.lookAt(at); c.updateProjectionMatrix(); r.render(scene, c); return;
+  }
+  const dir = v === 'R' ? rr.clone().addScaledVector(ru, 0.15) : v === 'L' ? rr.clone().negate().addScaledVector(ru, 0.15) : ra.clone().addScaledVector(ru, 0.35);
+  c2.position.copy(at).addScaledVector(dir.normalize(), dist); c2.up.copy(v === 'F' ? ru : ru); c2.lookAt(at);
+  r.render(scene, c2);
+});
+if (Q.get('text')) document.getElementById('l').textContent = JSON.stringify(rep, null, 1).replace(/[{}"]/g, '');
+window.done = true;
+</script></body></html>

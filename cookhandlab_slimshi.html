@@ -1,0 +1,121 @@
+<!doctype html><html><head><meta charset="utf-8"><title>cook hand lab</title>
+<script type="importmap">{ "imports": { "three": "./vendor_slimshi/three/build/three.module.js", "three/addons/": "./vendor_slimshi/three/examples/jsm/" } }</script>
+<style>body{margin:0;background:#666}#l{position:fixed;left:4px;top:4px;color:#fff;font:12px sans-serif;white-space:pre;text-shadow:0 1px 2px #000}</style></head><body><div id="l"></div>
+<script type="module">
+/* Developer page: the cook's hands on the kitchen's REAL tools, built by the same builders the
+   recipes use and gripped by the same rule (gripPose + handOnHandle with each tool's own handle
+   spec), plus the pinch, a flat hand draped on a curved flank, and both arms from a kitchen
+   camera. Each grip reports how far the hand's skin goes into the handle (mm, should be ≤ 0.5).
+   ?cells=knife,spatula,spider,spoon,tweezers,lid,potlid,wok,ladle,pinch,flat,arms */
+import * as THREE from 'three';
+import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, POSES, handSamples } from './js_slimshi/cookhands_slimshi.js';
+import { COOK_KIT as K } from './js_slimshi/cook_slimshi.js';
+import { longWok, ladle } from './js_slimshi/recipekit_slimshi.js';
+const q = new URLSearchParams(location.search);
+const W = innerWidth, H = innerHeight;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.setScissorTest(true); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping; r.outputColorSpace = THREE.SRGBColorSpace; r.shadowMap.enabled = true;
+const cells = (q.get('cells') || 'knife,spatula,spider,spoon,tweezers,lid,potlid,wok,ladle,pinch,flat,arms').split(',');
+// the tools, and how each is turned on the counter the way a recipe holds it
+const TOOLS = {
+  knife: () => { const t = K.chefKnife(); t.quaternion.copy(K.qOf(0, Math.PI / 2 + 0.5, -0.1)); return t; },
+  spatula: () => { const t = K.spatula(); t.rotation.set(0, Math.PI, 0); return t; },
+  spider: () => { const t = K.spider(0.13, 0.08, 0.026); t.rotation.set(0, -2.2, 0); return t; },
+  spoon: () => { const t = K.spoon(0.2); t.rotation.set(-0.2, 0.5, 0); return t; },
+  tweezers: () => { const t = K.tweezers(0.2); t.rotation.set(0, Math.PI / 2, -0.3); return t; },
+  lid: () => K.steamerLid(0.205),
+  potlid: () => K.potLid(0.168),
+  wok: () => longWok(0.19),
+  ladle: () => ladle(0.04)
+};
+const info = {};
+const scenes = [];
+const cam0 = new THREE.PerspectiveCamera(34, 1, 0.02, 10);
+for (const kind of cells) {
+  const s = new THREE.Scene(); s.background = new THREE.Color(0x707478);
+  s.add(new THREE.HemisphereLight(0xfff0e0, 0x403830, 0.5));
+  const key = new THREE.DirectionalLight(0xfff0dc, 2.4); key.position.set(-0.6, 1.2, 0.7); key.castShadow = true; s.add(key);
+  const rim = new THREE.DirectionalLight(0xbfd4ff, 1.0); rim.position.set(0.7, 1.4, -1.0); s.add(rim);
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2, 0.06, 1.4), new THREE.MeshStandardMaterial({ color: 0x5a4a3a, roughness: 0.7 }));
+  counter.position.set(0, -0.03, 0); counter.receiveShadow = true; s.add(counter);
+  scenes.push({ s, cam: new THREE.PerspectiveCamera(34, 1, 0.02, 10), arms: createChefArms(s), kind });
+}
+await Promise.all(scenes.map((c) => c.arms.ready));
+for (const C of scenes) {
+  const { s, arms, kind } = C;
+  const T = new THREE.Vector3(0, 0.08, 0.1);
+  if (TOOLS[kind]) {
+    const tool = TOOLS[kind](); tool.position.copy(T); s.add(tool); tool.updateMatrixWorld(true);
+    const hs = tool.userData.handle;
+    const h = arms.hand('R');
+    const g = gripPose(h, hs.kind || 'grip', hs.r);
+    arms.set('R', handOnHandle(h, tool, g, { c: hs.c, axis: hs.axis, up: hs.up }), g.pose, 1);
+    arms.idle('L');
+    cam0.position.set(T.x, T.y + 0.55, T.z + 0.75); cam0.lookAt(T); cam0.updateMatrixWorld();
+    arms.update(cam0, 0); arms.update(cam0, 0.016);
+    // penetration into the handle: hand samples inside the handle's cylinder (tool frame)
+    const inv = tool.matrixWorld.clone().invert(), ax = hs.axis.clone().normalize();
+    let worst = 0;
+    for (const p of handSamples(h, 1)) {
+      const l = p.clone().applyMatrix4(inv).sub(hs.c);
+      const along = l.dot(ax);
+      if (Math.abs(along) > 0.05) continue;
+      const d = hs.r - l.addScaledVector(ax, -along).length();
+      if (d > worst) worst = d;
+    }
+    info[kind] = { grip: hs.kind || 'grip', r_mm: +(hs.r * 1000).toFixed(1), into_handle_mm: +(worst * 1000).toFixed(2) };
+    const c = hs.c.clone().applyMatrix4(tool.matrixWorld);
+    C.look = c; C.views = [[0.0, 0.06, 0.28], [0.28, 0.04, 0.0], [-0.1, 0.24, 0.1]];
+  } else if (kind === 'pinch') {
+    const h = arms.hand('R');
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 8), new THREE.MeshStandardMaterial({ color: 0xc81a10 })); ball.position.copy(T); s.add(ball);
+    arms.set('R', handPinchAt(h, T, new THREE.Vector3(0, -0.4, -1), new THREE.Vector3(0.3, 1, 0.3)), POSES.pinch, 1);
+    arms.idle('L');
+    C.look = T; C.views = [[0.0, 0.08, 0.3], [0.3, 0.05, 0.0], [0.0, 0.32, 0.02]];
+  } else if (kind === 'flat') {
+    // a fish-shaped flank: the off hand drapes on it the way onFish() lays it in the kitchen
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshStandardMaterial({ color: 0x9aa490, roughness: 0.4 }));
+    dome.scale.set(0.22, 0.05, 0.07); dome.position.set(0, 0.0, 0.05); s.add(dome);
+    const surf = (x, z) => { const u = x / 0.22, v = (z - 0.05) / 0.07, k = 1 - u * u - v * v; return k > 0 ? 0.05 * Math.sqrt(k) : 0; };
+    const h = arms.hand('L');
+    const p = new THREE.Vector3(-0.03, surf(-0.03, 0.06), 0.06);
+    arms.set('L', handFlatOn(h, surf, p, new THREE.Vector3(0.1, 0, -1)), POSES.flat, 1, surf);
+    arms.idle('R');
+    cam0.position.set(p.x, p.y + 0.55, p.z + 0.75); cam0.lookAt(p); cam0.updateMatrixWorld(); arms.update(cam0, 0); arms.update(cam0, 0.016);
+    let worst = 0; for (const s2 of handSamples(h, 1)) { const y = surf(s2.x, s2.z); if (y - s2.y > worst) worst = y - s2.y; }
+    info.flat = { into_flank_mm: +(worst * 1000).toFixed(2) };
+    C.look = p.clone(); C.views = [[0.0, 0.1, 0.36], [0.36, 0.06, 0.0], [0.0, 0.38, 0.02]];
+  } else if (kind === 'arms') {
+    // the knife and a flat hand at once, seen from where the kitchen's camera stands
+    const knife = K.chefKnife(); knife.position.set(0.06, 0.06, 0.12); knife.quaternion.copy(K.qOf(0, Math.PI / 2 + 0.5, -0.05)); s.add(knife);
+    const hs = knife.userData.handle;
+    const hR = arms.hand('R'), hL = arms.hand('L');
+    const g = gripPose(hR, hs.kind, hs.r);
+    arms.set('R', handOnHandle(hR, knife, g, { c: hs.c, axis: hs.axis, up: hs.up }), g.pose, 1);
+    arms.set('L', handFlatOn(hL, () => 0, new THREE.Vector3(-0.16, 0.0, 0.08), new THREE.Vector3(0.3, 0, -1)), POSES.flat, 1, () => 0);
+    C.look = new THREE.Vector3(-0.04, 0.04, 0.06); C.views = [['cam', 0, 40, 0.95], ['cam', 25, 30, 0.9], ['cam', -20, 55, 0.8]];
+  }
+}
+const cols = cells.length, cw = W / cols, rows = 3, ch = H / rows;
+for (const [i, C] of scenes.entries()) {
+  C.views.forEach((v, row) => {
+    const cam = C.cam;
+    cam.aspect = cw / ch;
+    if (v[0] === 'cam') {
+      const az = THREE.MathUtils.degToRad(v[1]), el = THREE.MathUtils.degToRad(v[2]), d = v[3];
+      cam.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(d).add(C.look);
+      cam.fov = 34;
+    } else { cam.position.copy(C.look).add(new THREE.Vector3(...v)); cam.fov = 30; }
+    cam.lookAt(C.look); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    const armsCam = v[0] === 'cam' ? cam : cam0;
+    if (v[0] !== 'cam') { cam0.position.set(C.look.x, C.look.y + 0.55, C.look.z + 0.75); cam0.lookAt(C.look); cam0.updateMatrixWorld(); }
+    C.arms.update(armsCam, 0.016);
+    const x = i * cw, y = (rows - 1 - row) * ch;
+    r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch);
+    r.render(C.s, cam);
+  });
+}
+document.getElementById('l').textContent = cells.join('  |  ') + '\n' + JSON.stringify(info);
+window.info = info;
+window.done = true;
+</script></body></html>

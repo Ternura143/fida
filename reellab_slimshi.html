@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>reel lab</title>
+<script type="importmap">{ "imports": { "three": "./vendor_slimshi/three/build/three.module.js", "three/addons/": "./vendor_slimshi/three/examples/jsm/" } }</script>
+<style>body{margin:0;background:#666}#l{position:fixed;left:4px;top:4px;color:#fff;font:12px sans-serif;white-space:pre;text-shadow:0 1px 2px #000}</style></head><body><div id="l"></div>
+<script type="module">
+// developer page: each reel on a short rod stub, studio-lit, from four sides; ?open=1 opens bails
+import * as THREE from 'three';
+import { spinningReel, baitcaster, conventionalReel } from './js_slimshi/reels_slimshi.js';
+import { flyReel, inlineReel } from './js_slimshi/reels_slimshi.js';
+const q = new URLSearchParams(location.search);
+const W = innerWidth, H = innerHeight;
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.setScissorTest(true); document.body.appendChild(r.domElement);
+r.toneMapping = THREE.ACESFilmicToneMapping;
+const s = new THREE.Scene(); s.background = new THREE.Color(0x5e666c);
+{ const es = new THREE.Scene(); const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }', fragmentShader: 'varying vec3 p; void main(){ float y = normalize(p).y; vec3 c = mix(vec3(0.25,0.22,0.18), vec3(0.75,0.85,1.0), smoothstep(-0.2, 0.5, y)); c += vec3(3.0) * smoothstep(0.96, 0.99, dot(normalize(p), normalize(vec3(-0.4,0.6,0.5)))); gl_FragColor = vec4(c,1.0); }' })); es.add(sky); s.environment = new THREE.PMREMGenerator(r).fromScene(es, 0.02).texture; }
+s.add(new THREE.HemisphereLight(0xe8f0ff, 0x6a6050, 1.4));
+const key = new THREE.DirectionalLight(0xffffff, 3); key.position.set(-1, 2, 2); s.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.6); rim.position.set(1, 1, -2); s.add(rim);
+const reels = [['spinning', spinningReel()], ['baitcaster', baitcaster()], ['conventional', conventionalReel()], ['fly', flyReel()], ['inline (ice)', inlineReel()]];
+const axis = new THREE.Vector3(0, 0, -1);
+const blankM = new THREE.MeshPhysicalMaterial({ color: 0x15191c, roughness: 0.4, clearcoat: 0.7 });
+reels.forEach(([n, rl], i) => {
+  const at = new THREE.Vector3(i * 0.4, 0, 0);
+  const stub = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.3, 20), blankM); stub.rotation.x = Math.PI / 2; stub.position.copy(at); s.add(stub);
+  rl.place(at, axis, n === 'baitcaster' || n === 'conventional');
+  if (q.has('open')) rl.setBail(true);
+  rl.turn(q.has('turn') ? 20 : 0, 0.05); rl.turn(0, 1);
+  s.add(rl.group);
+});
+const views = [[0.22, 0.05, 0.02], [-0.22, 0.05, 0.02], [0.08, 0.12, -0.2], [0.1, -0.1, 0.16]];
+const cw = W / reels.length, ch = H / views.length;
+const cam = new THREE.PerspectiveCamera(30, cw / ch, 0.005, 10);
+views.forEach((v, row) => reels.forEach(([n, rl], i) => {
+  const c = new THREE.Box3().setFromObject(rl.group).getCenter(new THREE.Vector3());
+  cam.position.copy(c).add(new THREE.Vector3(...v)); cam.up.set(0, 1, 0); cam.lookAt(c);
+  r.setViewport(i * cw, (views.length - 1 - row) * ch, cw, ch); r.setScissor(i * cw, (views.length - 1 - row) * ch, cw, ch);
+  r.render(s, cam);
+}));
+document.getElementById('l').textContent = reels.map((x) => x[0]).join('   |   ') + '\nrows: from the right (+x, handle side for on-top reels), from the left, from in front and above, from behind and below';
+window.done = true;
+</script></body></html>

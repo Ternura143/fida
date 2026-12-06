@@ -1,0 +1,639 @@
+/* Rods built the way they are made.
+
+   A rod is a tapered carbon blank along a curve that keeps its length when it bends, plus the
+   hardware round it: grips turned from cork or EVA, a reel seat with hoods and lock nuts,
+   guides (a frame, a ceramic insert ring, stand-off legs, feet and epoxied thread wraps), a
+   tip-top, a hook keeper and a small printed band. Spinning and fly rods carry their guides
+   under the blank; baitcasting and conventional rods carry them on top, in line with the reel.
+   The line is drawn from the reel through every guide to the tip.
+
+   Bending: a damped spring toward the static bend. The static bend is the line pull across
+   the blank divided by the rod's power (the pull in kg that puts it in a full working curve).
+
+   Layout along the axis (s = 0 at `base`, positive toward the tip):
+     reel rods  rear grip [-handle, 0], reel seat [0, seatLen], foregrip after it
+     fly        fighting butt [-0.045, 0], reel seat [0, 0.085] (reel at the butt), cork above
+     pole       grip section [-handle, 0], then the telescopic blank */
+
+import * as THREE from 'three';
+import { clamp, lerp, V } from './core_slimshi.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
+const tQ = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
+
+/* ---------- procedural surface maps ---------- */
+const mapCache = new Map();
+function canvasTex(key, w, h, draw, { srgb = true, repeat = [1, 1] } = {}) {
+  const k = key + repeat.join(',');
+  if (mapCache.has(k)) return mapCache.get(k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d', { willReadFrequently: true }), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); t.anisotropy = 8;
+  mapCache.set(k, t);
+  return t;
+}
+/* a height field drawn as a normal map (from a grey canvas) */
+function heightToNormal(key, w, h, drawHeight, strength = 2, repeat = [1, 1]) {
+  return canvasTex(key, w, h, (g) => {
+    const hc = document.createElement('canvas'); hc.width = w; hc.height = h;
+    const hg = hc.getContext('2d', { willReadFrequently: true }); drawHeight(hg, w, h);
+    const src = hg.getImageData(0, 0, w, h).data;
+    const out = g.createImageData(w, h); const d = out.data;
+    const H = (x, y) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength;
+      const n = new THREE.Vector3(-dx, -dy, 1).normalize();
+      const i = (y * w + x) * 4;
+      d[i] = (n.x * 0.5 + 0.5) * 255; d[i + 1] = (n.y * 0.5 + 0.5) * 255; d[i + 2] = (n.z * 0.5 + 0.5) * 255; d[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+  }, { srgb: false, repeat });
+}
+// carbon twill weave, under a clear coat
+const weaveNormal = () => heightToNormal('weave', 128, 128, (g, w, h) => {
+  g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) {
+    const over = ((x + y) / 8) % 2 === 0;
+    const gr = over ? g.createLinearGradient(x, y, x + 8, y) : g.createLinearGradient(x, y, x, y + 8);
+    gr.addColorStop(0, '#5a5a5a'); gr.addColorStop(0.5, '#b0b0b0'); gr.addColorStop(1, '#5a5a5a');
+    g.fillStyle = gr; g.fillRect(x, y, 8, 8);
+  }
+}, 0.6, [6, 40]);
+// EVA foam: fine pores
+const evaNormal = () => heightToNormal('eva', 256, 256, (g, w, h) => {
+  g.fillStyle = '#909090'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(0,0,0,${0.25 + Math.random() * 0.4})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 0.6 + Math.random() * 1.4, 0, 7); g.fill(); }
+}, 3, [3, 6]);
+// cork: rings 13 mm long, each a slightly different tone, pitted with dark pores and filler
+function corkMaps(lenM) {
+  const rings = Math.max(4, Math.round(lenM / 0.0127));
+  const map = canvasTex('cork' + rings, 256, 512, (g, w, h) => {
+    for (let i = 0; i < rings; i++) {
+      const y0 = (i / rings) * h, y1 = ((i + 1) / rings) * h;
+      const t = 0.85 + Math.random() * 0.25;
+      g.fillStyle = `rgb(${Math.round(196 * t)},${Math.round(160 * t)},${Math.round(112 * t)})`; g.fillRect(0, y0, w, y1 - y0);
+      g.fillStyle = 'rgba(80,50,25,0.35)'; g.fillRect(0, y1 - 1, w, 1.5);
+    }
+    for (let i = 0; i < 1400; i++) {
+      const x = Math.random() * w, y = Math.random() * h, r = 0.6 + Math.random() * 2.6;
+      g.fillStyle = Math.random() < 0.15 ? 'rgba(190,150,100,0.9)' : `rgba(70,45,20,${0.35 + Math.random() * 0.4})`;
+      g.beginPath(); g.ellipse(x, y, r * 1.6, r, 0, 0, 7); g.fill();
+    }
+  });
+  const nor = heightToNormal('corkN' + rings, 256, 512, (g, w, h) => {
+    g.fillStyle = '#a0a0a0'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(0,0,0,${0.3 + Math.random() * 0.5})`; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 0.7 + Math.random() * 1.6, 0, 0, 7); g.fill(); }
+    for (let i = 0; i < rings; i++) { g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(0, (i + 1) / rings * h - 1, w, 1.5); }
+  }, 2.5);
+  return { map, nor };
+}
+// knurled grip on a pole butt: a fine diamond pattern
+const knurlNormal = () => heightToNormal('knurl', 128, 128, (g, w, h) => {
+  g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#404040'; g.lineWidth = 1.5;
+  for (let i = -h; i < w + h; i += 8) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); g.beginPath(); g.moveTo(i + h, 0); g.lineTo(i, h); g.stroke(); }
+}, 2.5, [8, 30]);
+// thread on a reel seat
+const threadNormal = () => heightToNormal('thread', 64, 64, (g, w, h) => {
+  for (let y = 0; y < h; y++) { const v = 128 + 100 * Math.sin((y / h) * Math.PI * 2 * 6); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(0, y, w, 1); }
+}, 3, [4, 1]);
+
+/* ---------- materials ---------- */
+export const ROD_MAT = {
+  blank: (color = 0x15191c) => { const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, metalness: 0.05, clearcoat: 0.35, clearcoatRoughness: 0.35, specularIntensity: 0.6, normalMap: weaveNormal() }); m.normalScale.set(0.35, 0.35); return m; },
+  eva: () => { const m = new THREE.MeshStandardMaterial({ color: 0x18191a, roughness: 0.93, normalMap: evaNormal() }); m.normalScale.set(0.8, 0.8); return m; },
+  cork: (len) => { const c = corkMaps(len); return new THREE.MeshStandardMaterial({ map: c.map, normalMap: c.nor, roughness: 0.88 }); },
+  knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
+  seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.45, metalness: 0.2, clearcoat: 0.4, normalMap: threadNormal() }),
+  hood: () => new THREE.MeshStandardMaterial({ color: 0x8c9196, roughness: 0.28, metalness: 1 }),
+  frame: () => new THREE.MeshStandardMaterial({ color: 0x3a3e43, roughness: 0.3, metalness: 1 }),
+  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x15171a, roughness: 0.08, metalness: 0.3, clearcoat: 1 }),
+  wrap: (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.52, clearcoat: 0.5, clearcoatRoughness: 0.25 }),
+  rubber: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 }),
+  wood: () => new THREE.MeshPhysicalMaterial({ color: 0x6a3a1e, roughness: 0.35, clearcoat: 1 })
+};
+
+/* a turned part along +y: profile [[r, y], ...] */
+function turned(profile, mat, seg = 28) {
+  const m = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat);
+  m.castShadow = true;
+  return m;
+}
+
+/* bake a group of small static parts into one mesh per material */
+function mergeByMaterial(g) {
+  g.updateMatrixWorld(true);
+  const by = new Map();
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    const geo = o.geometry.index ? o.geometry.clone() : o.geometry.clone();
+    geo.applyMatrix4(o.matrixWorld);
+    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+    const list = by.get(o.material) || []; list.push(geo.index ? geo : geo); by.set(o.material, list);
+  });
+  const out = new THREE.Group();
+  for (const [mat, list] of by) {
+    const ok = list.every((x) => !!x.index) || list.every((x) => !x.index);
+    const merged = ok ? mergeGeometries(list.map((x) => x.index ? x : x)) : mergeGeometries(list.map((x) => (x.index ? x.toNonIndexed() : x)));
+    const m = new THREE.Mesh(merged, mat); m.castShadow = true; out.add(m);
+  }
+  return out;
+}
+
+/* a flat bar from y=0 to y=len, tapering from w0 x t0 to w1 x t1 (width across the rod, thickness along it) */
+function taperBar(len, w0, w1, t0, t1) {
+  const g = new THREE.BoxGeometry(w1, len, t1, 1, 1, 1);
+  g.translate(0, len / 2, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k = clamp(p.getY(i) / len, 0, 1);
+    p.setX(i, p.getX(i) * (1 + (w0 / w1 - 1) * (1 - k)));
+    p.setZ(i, p.getZ(i) * (1 + (t0 / t1 - 1) * (1 - k)));
+  }
+  p.needsUpdate = true; g.computeVertexNormals();
+  return g;
+}
+/* a tapered bar laid between two points */
+function strut(a, b, w0, w1, t0, t1, mat) {
+  const len = Math.max(1e-4, a.distanceTo(b));
+  const m = new THREE.Mesh(taperBar(len, w0, w1, t0, t1), mat);
+  m.position.copy(a);
+  m.quaternion.setFromUnitVectors(Y, tA.subVectors(b, a).normalize());
+  return m;
+}
+
+/* one guide: a single ring in a frame, tapering legs, a flat foot seated on the blank and a
+   thin thread wrap over the foot. Built in the rod's frame at +y = stand-off from the blank,
+   +z = along the blank toward the tip; the blank runs through the origin. */
+function guide({ ring, height, blankR, rAt, wrapMat, frameMat, insertMat, single = false, snake = false }) {
+  const g = new THREE.Group();
+  const R = ring;                                     // outer radius of the frame
+  const ft = Math.max(0.00026, R * 0.075);            // frame wire
+  const it = Math.max(0.00024, R * 0.085);            // ceramic insert ring
+  const footLen = Math.max(0.0085, Math.min(0.021, height * 0.62));
+  const fz = footLen * (single ? 0.6 : 0.58);
+  const feet = single ? [fz] : [fz, -fz];
+  if (snake) {
+    // a snake guide: a wire spiral of 1.5 turns, leading along the blank, the ends dropping to the feet
+    const N = 34, pts = [];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, a = -Math.PI / 2 + u * Math.PI * 3;
+      pts.push(new THREE.Vector3(Math.cos(a) * R, height + Math.sin(a) * R, -fz * 0.42 + u * fz * 0.84));
+    }
+    const c = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, Math.max(0.0003, R * 0.13), 6, false), frameMat));
+    const w = Math.max(0.0004, R * 0.16);
+    strut(pts[0], new THREE.Vector3(0, rAt(-fz * 0.42) + 0.0002, -fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat);
+    strut(pts[N], new THREE.Vector3(0, rAt(fz * 0.42) + 0.0002, fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat);
+  } else {
+    const fr = new THREE.Mesh(new THREE.TorusGeometry(R - ft, ft, 8, 26), frameMat);
+    const ins = new THREE.Mesh(new THREE.TorusGeometry(R - 2 * ft - it, it, 8, 26), insertMat);
+    fr.position.y = ins.position.y = height; g.add(fr, ins);
+    // legs from the lower rim of the frame down onto the feet
+    const wTop = Math.max(0.00055, R * 0.26), wBot = Math.max(0.0008, R * 0.5);
+    const tTop = Math.max(0.0004, R * 0.14), tBot = Math.max(0.0005, R * 0.2);
+    for (const z of feet) {
+      const a = new THREE.Vector3(Math.sign(z) * R * 0.06, height - R * 0.86, z * 0.12);
+      const b = new THREE.Vector3(0, rAt(z) + 0.0005, z);
+      g.add(strut(a, b, wTop, wBot, tTop, tBot, frameMat));
+    }
+  }
+  // the feet: a flat pad on the blank, and the thread wrap over it
+  for (const z of feet) {
+    const fl = single ? footLen : footLen * 0.62;
+    const w = Math.max(0.0016, R * 0.72);
+    const r0 = rAt(z - fl / 2), r1 = rAt(z + fl / 2);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.00045, fl), frameMat);
+    pad.position.set(0, (r0 + r1) / 2 + 0.0002, z);
+    pad.rotation.x = -Math.atan2(r1 - r0, fl);
+    g.add(pad);
+    // thread: a thin taper over the blank, only as long as the foot, barely proud of it
+    const th = 0.00022;
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(r1 + th, r0 + th, fl * 0.92, 16, 1, true), wrapMat);
+    wrap.rotation.x = Math.PI / 2; wrap.position.set(0, 0, z);
+    g.add(wrap);
+  }
+  return { group: mergeByMaterial(g), ringCenter: new THREE.Vector3(0, height, 0), hole: R - 2 * ft - 2 * it };
+}
+
+export function createRod(spec) {
+  const {
+    length = 5.4, butt = 0.013, tip = 0.0012, segs = 48, radial = 16, guides = 0, reel = null, handle = 0.45,
+    stiffness = 1, tipColor = 0xd23c2c, joints = 5, kind = reel ? (reel.kind || 'spin') : 'pole'
+  } = spec;
+  const guidesUp = kind === 'bait' || kind === 'conv';
+  // power: the pull (kg) that puts the rod in its full working curve. Real ratings: an
+  // ultralight spinning rod 1–2 kg, medium 2–3, a heavy baitcaster 3–4, a jigging rod 8–12
+  const power = (spec.power || { pole: 0.8, spin: 1.8, inline: 0.45, bait: 2.6, conv: 8, fly: 0.9 }[kind] || 2) * Math.sqrt(stiffness);
+  const material = spec.material || ROD_MAT.blank(spec.blankColor);
+  material.vertexColors = true;
+  const group = new THREE.Group();
+
+  /* ---- the blank ---- */
+  const ringCount = segs + 1;
+  const pos = new Float32Array(ringCount * (radial + 1) * 3), nor = new Float32Array(ringCount * (radial + 1) * 3), uv = new Float32Array(ringCount * (radial + 1) * 2);
+  const idx = [];
+  for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) { const a = i * (radial + 1) + j, b = a + radial + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  // colour: a painted tip on poles (alternate bands, the last 25 cm) and a slightly lighter last metre
+  const col = new Float32Array(ringCount * (radial + 1) * 3);
+  const tipC = new THREE.Color(tipColor);
+  for (let i = 0; i <= segs; i++) {
+    const s = i / segs;
+    const paint = kind === 'pole' && s > 1 - 0.25 / length && ((Math.floor((1 - s) * length * 20)) % 2 === 0);
+    const tipPaint = kind !== 'pole' && s > 1 - 0.12 / length;
+    for (let j = 0; j <= radial; j++) {
+      const k = (i * (radial + 1) + j) * 3;
+      const c = paint || tipPaint ? tipC : new THREE.Color(1, 1, 1);
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+      uv[(i * (radial + 1) + j) * 2] = j / radial; uv[(i * (radial + 1) + j) * 2 + 1] = s * length;
+    }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true; mesh.frustumCulled = false;
+  group.add(mesh);
+  // a telescopic pole steps down a little at each joint, where the next section comes out
+  const jointAt = kind === 'pole' ? Array.from({ length: joints }, (_, i) => (i + 1) / (joints + 1)) : [];
+  const radiusAt = (s) => {
+    let r = lerp(butt, tip, Math.pow(s, 0.85));
+    for (const j of jointAt) if (s > j) r *= 0.985;
+    return r;
+  };
+
+  const frameMat = ROD_MAT.frame(), insertMat = ROD_MAT.insert(), wrapMat = ROD_MAT.wrap(spec.wrapColor || (kind === 'fly' ? 0x3a4a2a : 0x1a1f2a));
+  const shapesExtra = [];
+  /* a hook keeper: a wire loop on a short leg whose foot is whipped to the blank with thread;
+     the loop stands in the plane of the rod, its lowest point clear of the blank */
+  function keeperAt(parent, ky, sd, rk) {
+    const wr = T_([[rk * 1.0 + 0.0002, ky - 0.0045], [rk + 0.00045, ky - 0.004], [rk + 0.00045, ky + 0.0025], [rk + 0.0002, ky + 0.003]], wrapMat, 16);
+    parent.add(wr);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.006, 0.00045), frameMat);
+    foot.position.set(0, ky - 0.001, sd * (rk + 0.00045)); parent.add(foot);
+    const RL = 0.0026, wire = 0.00055;
+    const c = new THREE.Vector3(0, ky + 0.0042, sd * (rk + 0.0016 + RL));
+    parent.add(strut(new THREE.Vector3(0, ky + 0.0015, sd * (rk + 0.0006)), new THREE.Vector3(0, c.y - RL * 0.6, sd * (rk + 0.0016 + RL * 0.25)), 0.0011, 0.0009, 0.0006, 0.0005, frameMat));
+    const loop = new THREE.Mesh(new THREE.TorusGeometry(RL, wire, 6, 18), frameMat);
+    loop.rotation.y = Math.PI / 2; loop.position.copy(c); parent.add(loop);
+  }
+  /* ---- fixed hardware near the butt (rigid, along the unbent axis) ---- */
+  const hw = new THREE.Group(); group.add(hw);         // oriented +y along the rod, origin at base
+  // every turned part's profile is kept: the hands close on these surfaces (surfaceR below)
+  const prof = [];
+  const T_ = (p, mat, seg) => { prof.push(p); return turned(p, mat, seg); };
+  const R = butt;
+  let reelS = 0.05, foreEnd = 0.1, seatSurf = R * 1.02;
+  if (kind === 'pole') {
+    const grip = T_([[R * 0.9, -handle], [R * 1.28, -handle + 0.004], [R * 1.3, -handle * 0.5], [R * 1.18, -0.01], [R * 1.05, 0]], ROD_MAT.knurl(), 24);
+    const cap = T_([[0, -handle - 0.022], [R * 1.1, -handle - 0.022], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(), 22);
+    const band = T_([[R * 1.07, 0.0], [R * 1.1, 0.002], [R * 1.1, 0.06], [R * 1.07, 0.062]], ROD_MAT.blank(0x2a1a10), 22);
+    hw.add(grip, cap, band);
+    foreEnd = 0.06;
+  } else if (kind === 'fly') {
+    const fb = T_([[0, -0.045], [R * 1.6, -0.044], [R * 1.75, -0.03], [R * 1.5, -0.006], [R * 1.25, 0]], ROD_MAT.cork(0.045), 22);
+    // an up-locking seat: a fixed cap at the butt, the wood insert the foot lies on, and the
+    // threaded barrel with its knurled ring in front; each part ends where the next begins, so
+    // nothing passes through the cork above it
+    const footHalf = (reel && reel.footHalf) || 0.026, footTop = (reel && reel.footTop) || 0.0045;
+    const seatR = R * 1.3, Rh = seatR + footTop + 0.0012;
+    seatSurf = seatR;
+    reelS = 0.045;
+    const capS = T_([[R * 1.25, 0], [Rh, 0.002], [Rh, reelS - footHalf + 0.006], [seatR + 0.0006, reelS - footHalf + 0.009]], ROD_MAT.hood(), 24);
+    const insert = T_([[seatR, reelS - footHalf + 0.006], [seatR, reelS + footHalf - 0.006]], ROD_MAT.wood(), 24);
+    const ring = T_([[seatR + 0.0006, reelS + footHalf - 0.009], [Rh, reelS + footHalf - 0.006], [Rh + 0.0008, reelS + footHalf + 0.004], [Rh, 0.083], [R * 1.42, 0.085]], ROD_MAT.hood(), 28);
+    // full-wells cork: swells under the palm, flares at both ends
+    const L = handle, y0 = 0.085;
+    const cprof = [];
+    for (let i = 0; i <= 16; i++) { const u = i / 16; const r = R * (1.35 + 0.55 * Math.sin(u * Math.PI) * (u < 0.3 ? 1.1 : 1) + (u > 0.9 ? (u - 0.9) * 4 : 0) - (u < 0.08 ? (0.08 - u) * 3 : 0)); cprof.push([Math.max(r, u < 0.05 ? R * 1.42 : 0), y0 + u * L]); }
+    cprof.push([R * 1.05, y0 + L + 0.004]);
+    const cork = T_(cprof, ROD_MAT.cork(L), 26);
+    hw.add(fb, capS, insert, ring, cork);
+    keeperAt(hw, y0 + L + 0.03, -1, radiusAt((y0 + L + 0.03) / length));
+    foreEnd = y0 + L;
+  } else {
+    // rear grip, reel seat, foregrip; cork on the rods that are sold with it, EVA on the rest
+    const corky = kind === 'inline' || spec.cork;
+    const rearMat = corky ? ROD_MAT.cork(handle) : ROD_MAT.eva();
+    const rear = T_([[R * 0.95, -handle], [R * 1.22, -handle + 0.006], [R * 1.34, -handle * 0.55], [R * 1.25, -0.012], [R * 1.12, -0.002]], rearMat, 26);
+    const capMat = kind === 'conv' ? ROD_MAT.hood() : ROD_MAT.rubber();
+    const cap = T_([[0, -handle - 0.02], [R * 1.05, -handle - 0.02], [R * 1.3, -handle - 0.012], [R * 1.32, -handle + 0.002], [R * 1.1, -handle + 0.004]], capMat, 22);
+    hw.add(rear, cap);
+    if (kind === 'conv') {
+      // a gimbal butt: a knurled metal boss with a cross slot that drops into a fighting belt
+      const gm = T_([[0, -handle - 0.034], [R * 0.9, -handle - 0.034], [R * 1.15, -handle - 0.03], [R * 1.2, -handle - 0.02], [R * 1.05, -handle - 0.016]], ROD_MAT.hood(), 20);
+      hw.add(gm);
+      for (const rot of [0, Math.PI / 2]) {
+        const slot = new THREE.Mesh(new THREE.BoxGeometry(R * 2.5, 0.012, 0.0022), ROD_MAT.rubber());
+        slot.position.y = -handle - 0.032; slot.rotation.y = rot; hw.add(slot);
+      }
+    }
+    // the seat: a threaded barrel the foot lies on, a fixed hood cupping the foot's rear tip, a
+    // sliding hood over its front tip and the lock nut that drives it; the hoods are cut for the
+    // reel actually fitted (its foot's length and height), so the foot neither floats nor sinks
+    const footHalf = (reel && reel.footHalf) || 0.027, footTop = (reel && reel.footTop) || 0.0047;
+    const seatLen = Math.max(kind === 'conv' ? 0.12 : kind === 'inline' ? 0.07 : 0.105, footHalf * 2 + 0.03);
+    reelS = seatLen * 0.5;
+    const seatR = R * 1.02, Rh = seatR + footTop + 0.0013;
+    seatSurf = seatR;
+    const seat = T_([[R * 1.08, 0], [R * 1.12, 0.003], [seatR, 0.006], [seatR, seatLen - 0.006], [R * 1.12, seatLen - 0.003], [R * 1.08, seatLen]], ROD_MAT.seat(), 26);
+    const r0 = reelS - footHalf, r1 = reelS + footHalf;
+    const hoodR = T_([[R * 1.1, r0 - 0.012], [Rh, r0 - 0.009], [Rh + 0.0006, r0 - 0.002], [Rh, r0 + 0.007], [seatR + 0.0004, r0 + 0.0095]], ROD_MAT.hood(), 26);
+    const hoodF = T_([[seatR + 0.0004, r1 - 0.0095], [Rh, r1 - 0.007], [Rh + 0.0006, r1 + 0.002], [Rh, r1 + 0.006], [R * 1.12, r1 + 0.008]], ROD_MAT.hood(), 26);
+    const nut = T_([[R * 1.12, r1 + 0.008], [Rh + 0.0012, r1 + 0.010], [Rh + 0.0016, r1 + 0.022], [Rh + 0.0006, r1 + 0.026], [R * 1.12, r1 + 0.028]], ROD_MAT.hood(), 28);
+    hw.add(seat, hoodR, hoodF, nut);
+    if (kind === 'bait') {
+      // a trigger under the seat for the index finger: a hooked tab moulded to the seat, curving
+      // back toward the butt
+      const tp = [];
+      for (let i = 0; i <= 10; i++) { const u = i / 10, a = u * Math.PI * 0.62; tp.push(new THREE.Vector3(0, seatLen * 0.36 - Math.sin(a) * 0.006 - u * 0.004, -(R * 1.0 + (1 - Math.cos(a)) * 0.004 + u * 0.013))); }
+      const trig = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 16, 0.0026, 8, false), ROD_MAT.seat());
+      trig.scale.x = 1.9; hw.add(trig);
+      shapesExtra.push({ t: 'cap', n: 'trigger', a: tp[0].clone(), b: tp[10].clone(), r: 0.0034, hw: true });
+    }
+    const foreLen = kind === 'conv' ? 0.2 : kind === 'inline' ? 0 : 0.085;
+    if (foreLen > 0) {
+      const sl = r1 + 0.028;
+      const fore = T_([[R * 1.1, sl], [R * 1.25, sl + 0.006], [R * 1.22, sl + foreLen * 0.6], [R * 1.08, sl + foreLen - 0.002], [R * 1.02, sl + foreLen]], corky ? ROD_MAT.cork(foreLen) : ROD_MAT.eva(), 24);
+      hw.add(fore);
+      foreEnd = sl + foreLen;
+    } else foreEnd = Math.max(seatLen, r1 + 0.028);
+    // a winding check where the foregrip meets the blank: a short turned collar, then a band of
+    // thread epoxied round the blank (a trim wrap)
+    {
+      const rc = radiusAt(foreEnd / length);
+      const chk = T_([[rc * 1.9, foreEnd - 0.004], [rc * 1.75, foreEnd + 0.001], [rc * 1.3, foreEnd + 0.005], [rc * 1.06, foreEnd + 0.009]], ROD_MAT.seat(), 20);
+      hw.add(chk);
+      const tw = T_([[rc * 1.02, foreEnd + 0.009], [rc * 1.05, foreEnd + 0.010], [rc * 1.05, foreEnd + 0.024], [rc * 1.02, foreEnd + 0.025]], wrapMat, 18);
+      hw.add(tw);
+    }
+    keeperAt(hw, foreEnd + 0.045, guidesUp ? 1 : -1, radiusAt((foreEnd + 0.045) / length));
+  }
+  {
+    const merged = mergeByMaterial(hw);
+    while (hw.children.length) hw.remove(hw.children[0]);
+    while (merged.children.length) hw.add(merged.children[0]);
+  }
+
+  /* ---- the band: a narrow printed ring a hand above the grip, small type ---- */
+  const decalC = document.createElement('canvas'); decalC.width = 512; decalC.height = 64;
+  {
+    // the band repeats its print four times round the blank, each on its own panel, so the
+    // maker's name and the model line read from any side the angler turns the rod to
+    const x = decalC.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = spec.decalBg || '#1b2126'; x.fillRect(0, 0, 512, 64);
+    const fit = (txt, max, px, weight) => {
+      let f = px;
+      x.font = `${weight} ${f}px Georgia, serif`;
+      while (f > 8 && x.measureText(txt).width > max) { f -= 1; x.font = `${weight} ${f}px Georgia, serif`; }
+      return f;
+    };
+    for (let k = 0; k < 4; k++) {
+      const x0 = k * 128 + 5, w = 118;
+      x.fillStyle = '#2b3339'; x.fillRect(x0, 4, w, 56);
+      x.fillStyle = '#b89a5a'; x.fillRect(x0 + 4, 8, w - 8, 2.5); x.fillRect(x0 + 4, 54, w - 8, 2.5);
+      x.textBaseline = 'middle';
+      fit(spec.decal || '', w - 14, 30, 600);
+      x.fillStyle = '#e2c684';
+      x.fillText(spec.decal || '', x0 + 7, 27);
+      if (spec.decalSub) { fit(spec.decalSub, w - 14, 18, 400); x.fillStyle = 'rgba(226,198,132,.92)'; x.fillText(spec.decalSub, x0 + 7, 44); }
+    }
+  }
+  const decalT = new THREE.CanvasTexture(decalC); decalT.colorSpace = THREE.SRGBColorSpace; decalT.anisotropy = 8;
+  const decal = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true), new THREE.MeshStandardMaterial({ map: decalT, roughness: 0.62, metalness: 0, envMapIntensity: 0.35 }));
+  group.add(decal);
+  const decalS = foreEnd + 0.1, decalLen = Math.min(0.07, spec.decalLen || 0.05);
+
+  /* ---- guides or pole joints ---- */
+  const parts = [];
+  const nG = guides;
+  if (nG) {
+    const s0 = (foreEnd + (kind === 'fly' ? 0.35 : kind === 'conv' ? 0.18 : 0.42)) / length;
+    for (let i = 0; i < nG; i++) {
+      const u = i / Math.max(1, nG - 1);
+      const s = Math.min(0.985, s0 + (0.985 - s0) * (1 - Math.pow(1 - u, 1.35)));
+      // ring and height fall off from the butt guide to the small ones near the tip
+      let ring, height;
+      if (kind === 'spin') { ring = lerp(0.011, 0.0028, Math.pow(u, 0.6)); height = lerp(0.034, 0.006, Math.pow(u, 0.55)); }
+      else if (kind === 'fly') { ring = i === 0 ? 0.0055 : lerp(0.0032, 0.0022, u); height = i === 0 ? 0.016 : 0.0055; }
+      else if (kind === 'inline') { ring = lerp(0.0045, 0.0025, u); height = lerp(0.012, 0.005, u); }
+      else { ring = lerp(0.0055, 0.0028, u); height = lerp(0.013, 0.0055, u); }
+      const br = radiusAt(s);
+      const gd = guide({ ring, height, blankR: br, rAt: (dz) => radiusAt(clamp(s + dz / length, 0, 1)) * 1.002, wrapMat, frameMat, insertMat, single: u > 0.45, snake: kind === 'fly' && i > 0 });
+      gd.s = s; group.add(gd.group); parts.push(gd);
+    }
+  }
+  // the tip-top: a tube epoxied over the tip, a bent neck and a ring the line runs through.
+  // Built in the guide's frame: +y stands off the blank, +z runs along it toward the tip.
+  const tipTop = new THREE.Group();
+  const tipRingR = kind === 'pole' ? 0 : Math.max(0.0019, tip * 1.3);
+  const tipStand = tipRingR * 1.4;                      // the ring's centre, off the blank
+  const tipRingL = new THREE.Vector3();
+  if (kind !== 'pole') {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.16, tip * 1.34, 0.0075, 12, 1, true), frameMat);
+    tube.rotation.x = Math.PI / 2; tube.position.z = -0.0034; tipTop.add(tube);
+    const col = new THREE.Mesh(new THREE.TorusGeometry(tip * 1.2, tip * 0.2, 6, 14), frameMat);
+    col.position.z = 0.0004; tipTop.add(col);
+    tipTop.add(strut(new THREE.Vector3(0, 0.0004, 0.0002), new THREE.Vector3(0, tipStand - tipRingR * 0.24, 0), tip * 1.5, tipRingR * 0.46, tip * 1.1, tipRingR * 0.3, frameMat));
+    const fr = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.86, tipRingR * 0.2, 8, 18), frameMat); fr.position.y = tipStand; tipTop.add(fr);
+    const ins = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.62, tipRingR * 0.13, 8, 18), insertMat); ins.position.y = tipStand; tipTop.add(ins);
+    tipRingL.set(0, tipStand, 0);
+  } else {
+    // a pole ends in a tiny line connector
+    const con = new THREE.Mesh(new THREE.SphereGeometry(tip * 1.6, 8, 6), ROD_MAT.hood()); tipTop.add(con);
+  }
+  group.add(tipTop);
+  // the line along the rod: reel → (the line hand, when one holds it) → guides → tip-top
+  const lineN = nG + 3;
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(lineN * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const lineMat = new THREE.LineBasicMaterial({ color: spec.lineColor || 0xe8efe8, transparent: true, opacity: 0.8 });
+  const guideLine = new THREE.Line(lineGeo, lineMat);
+  guideLine.frustumCulled = false;
+  guideLine.visible = !!reel;
+  group.add(guideLine);
+
+  const P = Array.from({ length: ringCount }, () => new THREE.Vector3());
+  const T = Array.from({ length: ringCount }, () => new THREE.Vector3());
+  const NB = Array.from({ length: ringCount }, () => new THREE.Vector3());
+  const rod = {
+    group, mesh, length, P, T, kind, power, guidesUp, guideLine,
+    base: new THREE.Vector3(), axis: new THREE.Vector3(0, 0.3, -1).normalize(),
+    bendDir: new THREE.Vector3(0, -1, 0),
+    bend: 0, bendVel: 0, target: 0, sideBend: 0,
+    tipPos: new THREE.Vector3(), tipVel: new THREE.Vector3(),
+    reelMount: new THREE.Vector3(), reel, foreEnd, reelS,
+    guidePoints: parts.map(() => new THREE.Vector3()),
+    pose(base, axis) { rod.base.copy(base); rod.axis.copy(axis).normalize(); },
+    /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8) */
+    load(force, extra = 0) {
+      const along = force.dot(rod.axis);
+      tA.copy(force).addScaledVector(rod.axis, -along);
+      const mag = tA.length();
+      if (mag > 1e-4) rod.bendDir.lerp(tA.multiplyScalar(1 / mag), 0.35).normalize();
+      // a full working curve (about 1.6 here) at the rod's power; a little more under overload
+      const kg = mag / 9.8 + Math.max(0, along / 9.8) * 0.08;
+      rod.target = clamp(1.6 * kg / power, 0, 1.9) + extra + 0.03;
+    },
+    update(dt) {
+      // damped spring toward the static bend; carbon overshoots a little
+      const k = 140 * Math.min(2.5, Math.sqrt(stiffness)), c = 2 * Math.sqrt(k) * 0.32;
+      rod.bendVel += (k * (rod.target - rod.bend) - c * rod.bendVel) * dt;
+      rod.bend += rod.bendVel * dt;
+      rod.bend = clamp(rod.bend, -0.6, 2.0);
+      rod.t = (rod.t || 0) + dt;
+      const quiver = (rod.tremble || 0) > 0.4 ? Math.sin(rod.t * 63) * 0.012 * (rod.tremble - 0.4) + Math.sin(rod.t * 41) * 0.006 * (rod.tremble - 0.4) : 0;
+      rod.bendShow = rod.bend + quiver;
+      // integrate the curve: curvature grows toward the tip (fast-action blank); the handle
+      // section (inside the grips) stays straight
+      const n = segs, ds = length / n;
+      const bd = tB.copy(rod.bendDir).addScaledVector(rod.axis, -rod.bendDir.dot(rod.axis)).normalize();
+      if (!Number.isFinite(bd.x)) bd.set(0, -1, 0);
+      const side = V[0].crossVectors(rod.axis, bd).normalize();
+      P[0].copy(rod.base);
+      let ang = 0;
+      const sStiff = foreEnd / length;
+      for (let i = 1; i <= n; i++) {
+        const s = i / n;
+        const sv = Math.max(0, (s - sStiff) / (1 - sStiff));
+        const dAng = rod.bendShow * 2.0 * Math.pow(sv, 1.5) / n;
+        ang += dAng;
+        tQ.setFromAxisAngle(side, ang);
+        const d = V[1].copy(rod.axis).applyQuaternion(tQ);
+        P[i].copy(P[i - 1]).addScaledVector(d, ds);
+        T[i].copy(d);
+      }
+      T[0].copy(rod.axis);
+      // a stable frame along the blank: the rod's up carried along the curve
+      const up0 = tC.copy(Y).addScaledVector(rod.axis, -rod.axis.y);
+      if (up0.lengthSq() < 1e-6) up0.set(0, 0, 1);
+      up0.normalize();
+      NB[0].copy(up0);
+      for (let i = 1; i <= n; i++) { tQ.setFromUnitVectors(T[i - 1], T[i]); NB[i].copy(NB[i - 1]).applyQuaternion(tQ); }
+      // rebuild the tube
+      let k3 = 0;
+      const nx = V[3], ny = V[4];
+      for (let i = 0; i <= n; i++) {
+        const s = i / n;
+        const r = radiusAt(s);
+        ny.copy(NB[i]); nx.crossVectors(T[i], ny).normalize();
+        for (let j = 0; j <= radial; j++) {
+          const a = (j / radial) * Math.PI * 2;
+          const cx = Math.cos(a), cy = Math.sin(a);
+          const ox = nx.x * cx + ny.x * cy, oy = nx.y * cx + ny.y * cy, oz = nx.z * cx + ny.z * cy;
+          pos[k3] = P[i].x + ox * r; pos[k3 + 1] = P[i].y + oy * r; pos[k3 + 2] = P[i].z + oz * r;
+          nor[k3] = ox; nor[k3 + 1] = oy; nor[k3 + 2] = oz;
+          k3 += 3;
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.normal.needsUpdate = true;
+      // the hardware: a rigid group along the unbent axis, its +y on the rod, +z on the rod's up
+      // basis x = the rod's right (axis × up), y = the axis, z = up; right × axis = up
+      m4.makeBasis(tD.crossVectors(rod.axis, up0).normalize(), rod.axis, up0);
+      hw.quaternion.setFromRotationMatrix(m4);
+      hw.position.copy(rod.base);
+      // the band: a narrow print on the guide side of the blank (down for a spinning rod, up
+      // for a casting rod), so the type faces the angler
+      {
+        const sAt = decalS / length * n, i0 = Math.floor(sAt), i1 = Math.min(n, i0 + 1);
+        const rr = radiusAt(sAt / n) * 1.012;
+        decal.position.lerpVectors(P[i0], P[i1], sAt - i0);
+        // the band's own axis (the cylinder's y) runs along the blank; its seam faces the guides
+        const upS = V[16].copy(NB[i1]).multiplyScalar(guidesUp ? 1 : -1);
+        const xx = V[17].crossVectors(T[i1], upS).normalize();
+        m4.makeBasis(xx, T[i1], upS);
+        decal.quaternion.setFromRotationMatrix(m4);
+        // the print's seam sits behind the blank: turn the map round so the text faces +y
+        decal.rotateY(Math.PI * 0.71);
+        decal.scale.set(rr, decalLen, rr);
+      }
+      // guides ride the curve, standing off on the rod's up (or down) side
+      const lp = guideLine.geometry.attributes.position;
+      parts.forEach((gd, gi) => {
+        const f = gd.s * n, i0 = Math.floor(f), i1 = Math.min(n, i0 + 1), t = f - i0;
+        const at = V[6].lerpVectors(P[i0], P[i1], t);
+        const tt = V[7].copy(T[i1]);
+        const upS = V[8].copy(NB[i1]).multiplyScalar(guidesUp ? 1 : -1);
+        // basis: y = stand-off direction, z = along the rod
+        const xx = V[9].crossVectors(upS, tt).normalize();
+        m4.makeBasis(xx, upS, tt);
+        gd.group.quaternion.setFromRotationMatrix(m4);
+        gd.group.position.copy(at);
+        rod.guidePoints[gi].copy(gd.ringCenter).applyQuaternion(gd.group.quaternion).add(at);
+        lp.setXYZ(gi + 2, rod.guidePoints[gi].x, rod.guidePoints[gi].y, rod.guidePoints[gi].z);
+      });
+      // the tip-top rides the tip in the same frame as the guides, and the line ends in its ring
+      {
+        const upS = V[13].copy(NB[n]).multiplyScalar(guidesUp ? 1 : -1);
+        const xx = V[14].crossVectors(upS, T[n]).normalize();
+        m4.makeBasis(xx, upS, T[n]);
+        tipTop.quaternion.setFromRotationMatrix(m4);
+        tipTop.position.copy(P[n]);
+      }
+      const prevTip = V[10].copy(rod.tipPos);
+      rod.tipPos.copy(P[n]);
+      if (dt > 0) rod.tipVel.subVectors(rod.tipPos, prevTip).multiplyScalar(1 / dt);
+      rod.reelMount.copy(rod.base).addScaledVector(rod.axis, reelS);
+      if (reel) {
+        reel.place(rod.reelMount, rod.axis, guidesUp);
+        // where the line leaves the reel: its spool front (spinning), level-wind (on top) or face
+        reel.group.updateMatrixWorld(true);
+        const ex = V[11].copy(reel.lineExit || V[12].set(0, 0, 0)).applyMatrix4(reel.group.matrixWorld);
+        lp.setXYZ(0, ex.x, ex.y, ex.z);
+        const via = rod.lineVia || ex;
+        lp.setXYZ(1, via.x, via.y, via.z);
+        // through the tip-top's ring, not the bare tip
+        const tr = V[15].copy(tipRingL).applyQuaternion(tipTop.quaternion).add(rod.tipPos);
+        lp.setXYZ(parts.length + 2, tr.x, tr.y, tr.z);
+        lp.needsUpdate = true;
+      }
+    }
+  };
+  if (reel) {
+    group.add(reel.group);
+    // the reel's foot lies on the seat's barrel, not inside it
+    if (reel.setSeat) reel.setSeat(seatSurf);
+  }
+  /* the outer radius at station s along the axis: the turned parts where there are any (grips,
+     seat, hoods, nut, checks, wraps), the blank elsewhere */
+  const blankEnd = length;
+  rod.surfaceR = (s) => {
+    let r = s >= 0 && s <= blankEnd ? radiusAt(s / length) : 0;
+    for (const pr of prof) {
+      for (let i = 0; i + 1 < pr.length; i++) {
+        const [ra, ya] = pr[i], [rb, yb] = pr[i + 1];
+        if ((s - ya) * (s - yb) > 0 || ya === yb) continue;
+        const v = ra + (rb - ra) * (s - ya) / (yb - ya);
+        if (v > r) r = v;
+      }
+    }
+    return r;
+  };
+  rod.seatSurf = seatSurf; rod.handleLen = handle;
+  /* what a hand can touch or must keep out of, in world space: the handle and the stiff butt of
+     the blank as one turned surface, moulded extras (a trigger), and the reel's parts */
+  rod.shapes = (out = []) => {
+    out.length = 0;
+    out.push({ t: 'rod', n: 'rod', p: rod.base.clone(), d: rod.axis.clone(), s0: -handle - 0.036, s1: Math.min(length * 0.5, foreEnd + 0.35), R: rod.surfaceR });
+    if (shapesExtra.length) {
+      hw.updateMatrixWorld(true);
+      for (const e of shapesExtra) out.push({ t: e.t, n: e.n, a: e.a.clone().applyMatrix4(hw.matrixWorld), b: e.b.clone().applyMatrix4(hw.matrixWorld), r: e.r });
+    }
+    if (reel && reel.shapes) reel.shapes(out);
+    return out;
+  };
+  // hardware, guides and reel: kept out of the water's mirror (layer 1, like ground clutter);
+  // only the blank, the grips and the reel body cast shadows
+  const toDetail = (o) => o.traverse((x) => { if (x.isMesh || x.isLine) x.layers.set(1); });
+  parts.forEach((gd) => { toDetail(gd.group); gd.group.traverse((x) => { if (x.isMesh) x.castShadow = false; }); });
+  toDetail(tipTop); toDetail(decal); toDetail(guideLine);
+  if (reel) { toDetail(reel.group); let n = 0; reel.group.traverse((x) => { if (x.isMesh && n++ > 6) x.castShadow = false; }); }
+  return rod;
+}

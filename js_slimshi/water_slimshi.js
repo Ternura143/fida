@@ -1,0 +1,683 @@
+/* Water. Pond water: planar reflection, sky reflection from the scene's light probe,
+   clarity from the real lake-bed depth, ripple rings, sun glints and a view from below.
+   Ocean: Gerstner swells with crest foam. Both expose heightAt() so floats and boats
+   ride the same surface the player sees. */
+
+import * as THREE from 'three';
+import { SHARED } from './nature_slimshi.js';
+import { FOG_GLSL, tex, clamp } from './core_slimshi.js';
+
+const CUBEUV_DEFINES = {
+  ENVMAP_TYPE_CUBE_UV: '',
+  CUBEUV_TEXEL_WIDTH: (1 / 768).toFixed(8),
+  CUBEUV_TEXEL_HEIGHT: (1 / 1024).toFixed(8),
+  CUBEUV_MAX_MIP: '8.0'
+};
+
+const MAX_RIPPLES = 16;
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/* ---------- planar reflection (same maths as three's Reflector) ---------- */
+
+function createMirror(level) {
+  const rt = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType });
+  rt.texture.generateMipmaps = false;
+  const cam = new THREE.PerspectiveCamera();
+  cam.layers.set(0);                 // the mirror skips grass and other ground clutter
+  const plane = new THREE.Plane();
+  const normal = new THREE.Vector3(0, 1, 0);
+  const pos = new THREE.Vector3(0, level, 0);
+  const view = new THREE.Vector3(), target = new THREE.Vector3(), lookAt = new THREE.Vector3();
+  const rotM = new THREE.Matrix4(), q = new THREE.Vector4(), clipPlane = new THREE.Vector4();
+  const texMatrix = new THREE.Matrix4();
+  return {
+    rt, texMatrix, enabled: true, scale: 0.5,
+    setSize(w, h) { rt.setSize(Math.max(64, Math.floor(w)), Math.max(64, Math.floor(h))); },
+    render(renderer, scene, camera, hide) {
+      view.setFromMatrixPosition(camera.matrixWorld);
+      if (view.y < pos.y) return false;          // below the surface: no mirror
+      rotM.extractRotation(camera.matrixWorld);
+      lookAt.set(0, 0, -1).applyMatrix4(rotM).add(view);
+      target.subVectors(pos, lookAt).reflect(normal).negate().add(pos);
+      view.subVectors(pos, view).reflect(normal).negate().add(pos);
+      cam.position.copy(view);
+      cam.up.set(0, 1, 0).applyMatrix4(rotM).reflect(normal);
+      cam.lookAt(target);
+      cam.far = camera.far; cam.near = camera.near;
+      cam.updateMatrixWorld();
+      cam.projectionMatrix.copy(camera.projectionMatrix);
+      texMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+      texMatrix.multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+      // Oblique near plane so nothing under the water leaks into the reflection.
+      plane.setFromNormalAndCoplanarPoint(normal, pos).applyMatrix4(cam.matrixWorldInverse);
+      clipPlane.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+      const p = cam.projectionMatrix;
+      q.x = (Math.sign(clipPlane.x) + p.elements[8]) / p.elements[0];
+      q.y = (Math.sign(clipPlane.y) + p.elements[9]) / p.elements[5];
+      q.z = -1.0;
+      q.w = (1.0 + p.elements[10]) / p.elements[14];
+      clipPlane.multiplyScalar(2.0 / clipPlane.dot(q));
+      p.elements[2] = clipPlane.x; p.elements[6] = clipPlane.y;
+      p.elements[10] = clipPlane.z + 1.0 - 0.003; p.elements[14] = clipPlane.w;
+      const vis = hide.map((o) => o.visible);
+      hide.forEach((o) => { o.visible = false; });
+      const prevTarget = renderer.getRenderTarget();
+      const prevShadow = renderer.shadowMap.autoUpdate;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.setRenderTarget(rt);
+      renderer.clear();
+      renderer.render(scene, cam);
+      renderer.setRenderTarget(prevTarget);
+      renderer.shadowMap.autoUpdate = prevShadow;
+      hide.forEach((o, i) => { o.visible = vis[i]; });
+      return true;
+    }
+  };
+}
+
+/* ---------- pond ---------- */
+
+const POND_VERT = /* glsl */`
+uniform float uTime, uWave;
+uniform mat4 uTexMatrix;
+varying vec3 vWorld;
+varying vec4 vRefl;
+float wav(vec2 p, float t) {
+  return sin(dot(p, vec2(0.21, 0.13)) + t * 0.9) * 0.6
+       + sin(dot(p, vec2(-0.17, 0.27)) + t * 1.13) * 0.4
+       + sin(dot(p, vec2(0.41, -0.33)) + t * 1.71) * 0.22;
+}
+void main(){
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  wp.y += wav(wp.xz, uTime) * 0.018 * uWave;
+  vWorld = wp.xyz;
+  vRefl = uTexMatrix * wp;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const POND_FRAG = /* glsl */`
+uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver;
+uniform vec2 uFlow;
+uniform sampler2D uNormal, uRefl, uBed, uFoam;
+uniform vec4 uBedRect;     // minX, minZ, sizeX, sizeZ
+uniform float uBedMax;
+uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uScum;
+uniform vec4 uSeasonW;
+uniform vec4 uRip[${MAX_RIPPLES}];
+uniform vec3 fogColor; uniform float fogNear, fogFar;
+uniform sampler2D envMap;
+uniform vec3 uUnderFog;
+varying vec3 vWorld;
+varying vec4 vRefl;
+${FOG_GLSL}
+#include <cube_uv_reflection_fragment>
+
+vec3 rippleSlope(vec2 p) {
+  vec2 s = vec2(0.0);
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+    vec4 r = uRip[i];
+    if (r.w <= 0.0) continue;
+    float age = uTime - r.z;
+    if (age < 0.0 || age > 4.0) continue;
+    vec2 d = p - r.xy;
+    float dist = length(d) + 1e-4;
+    float front = age * 0.55;
+    float x = dist - front;
+    float env = exp(-x * x * 18.0) * exp(-age * 1.1) * r.w;
+    float k = 28.0;
+    s += (d / dist) * cos(x * k) * k * env * 0.012;
+  }
+  return vec3(s.x, 0.0, s.y);
+}
+
+void main(){
+  vec3 V = normalize(cameraPosition - vWorld);
+  float t = uTime;
+  vec2 uv = vWorld.xz;
+  // a river carries its ripples downstream; still water just breathes
+  vec2 fl = uFlow * t;
+  vec3 n1 = texture2D(uNormal, uv * 0.11 + vec2(t * 0.011, t * 0.007) - fl * 0.11).xzy * 2.0 - 1.0;
+  vec3 n2 = texture2D(uNormal, uv * 0.031 - vec2(t * 0.006, -t * 0.009) - fl * 0.031).xzy * 2.0 - 1.0;
+  vec3 n3 = texture2D(uNormal, uv * 0.37 + vec2(-t * 0.02, t * 0.015) - fl * 0.37 * 1.2).xzy * 2.0 - 1.0;
+  vec3 N = normalize(vec3(0.0, 1.0, 0.0) + (n1 * vec3(1,0,1)) * 0.22 * uWave + (n2 * vec3(1,0,1)) * 0.16 * uWave + (n3 * vec3(1,0,1)) * (0.08 + uRiver * 0.25) * uWave);
+  N = normalize(N + rippleSlope(uv));
+
+  bool below = cameraPosition.y < uLevel;
+  if (below) {
+    // Looking up from under the surface: Snell's window, then total internal reflection.
+    vec3 Nd = -N;
+    float c = dot(V, Nd);
+    float win = smoothstep(0.62, 0.72, -dot(-V, vec3(0.0, 1.0, 0.0)) );
+    vec3 skyc = textureCubeUV(envMap, refract(-V, Nd, 1.33), 0.05).rgb * uEnvI;
+    vec3 col = mix(uUnderFog * 0.6, skyc * 0.9 + uUnderFog * 0.3, win);
+    float dist = length(cameraPosition - vWorld);
+    col = mix(col, uUnderFog, 1.0 - exp(-dist * 0.09));
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+
+  float NdV = max(dot(N, V), 0.0);
+  // a real surface is never a perfect mirror at the horizon: the chop tilts facets toward the
+  // eye, so cap the Fresnel and keep some of the water's own colour in the far band
+  float fres = min(0.02 + 0.98 * pow(1.0 - NdV, 5.0), 0.88);
+
+  vec3 R = reflect(-V, N);
+  R.y = abs(R.y);
+  float viewDist = length(cameraPosition - vWorld);
+  // a rough reflection: the further and the flatter the angle, the more the facets scatter it
+  float rough = clamp(0.02 + viewDist * 0.0035 + (1.0 - NdV) * 0.06, 0.02, 0.22);
+  vec3 skyRefl = textureCubeUV(envMap, R, rough).rgb * uEnvI;
+  vec3 refl = skyRefl;
+  if (uUseRefl > 0.5) {
+    vec4 ru = vRefl;
+    ru.xy += N.xz * 0.9 * ru.w * 0.06;
+    // five taps smeared along the wave slope: water breaks a reflection into streaks rather
+    // than mirroring it, and the smear grows with distance
+    // the smear is in projected coordinates: a few pixels' worth, growing a little with
+    // distance. (Scaling it with the full view distance washes the mirror out to sky.)
+    float sm = (0.0012 + min(viewDist, 50.0) * 0.00010) * ru.w;
+    vec3 planar = texture2DProj(uRefl, ru).rgb * 0.36;
+    planar += texture2DProj(uRefl, ru + vec4( sm * 1.4, sm * 0.5, 0.0, 0.0)).rgb * 0.16;
+    planar += texture2DProj(uRefl, ru + vec4(-sm * 1.4, -sm * 0.5, 0.0, 0.0)).rgb * 0.16;
+    planar += texture2DProj(uRefl, ru + vec4( sm * 0.6, sm * 2.2, 0.0, 0.0)).rgb * 0.16;
+    planar += texture2DProj(uRefl, ru + vec4(-sm * 0.6, -sm * 2.2, 0.0, 0.0)).rgb * 0.16;
+    // the mirror keeps the far bank in it (that is what makes distant water dark); only the
+    // very far field, past the reflected geometry, gives way to the sky
+    refl = mix(planar, skyRefl, smoothstep(90.0, 260.0, viewDist));
+  }
+  // past the edge of the reflection buffer the projected lookup would clamp to its border
+  // (a bright smear right at the far shore). Fade the planar term out before it gets there.
+  if (uUseRefl > 0.5) {
+    vec2 rq = vRefl.xy / max(vRefl.w, 1e-4);
+    float inside = smoothstep(0.0, 0.06, rq.x) * smoothstep(1.0, 0.94, rq.x)
+                 * smoothstep(0.0, 0.06, rq.y) * smoothstep(1.0, 0.94, rq.y);
+    // and the water seen at a grazing angle is mostly its own colour, not the air above it
+    refl = mix(mix(skyRefl, uDeep * 1.6, 0.55), refl, inside);
+  }
+
+  // Depth of water under this point, from the baked bed map.
+  vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+  float depth = uBedMax;
+  if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) depth = texture2D(uBed, buv).r * uBedMax;
+  float path = depth / max(V.y, 0.12);
+  float trans = exp(-path * (0.55 + uMurk * 2.2) / max(uClarity, 0.05));
+  vec3 body = mix(uDeep, uShallow, trans * 0.65);
+  // the season in the water: a summer bloom turns still water greener and murkier, autumn a
+  // little tea-brown from leaf litter, winter water clears and goes cold blue-grey
+  body = mix(body, body * vec3(0.86, 1.12, 0.84) + vec3(0.0, 0.012, 0.0), uSeasonW.y * 0.8);
+  body = mix(body, body * vec3(1.08, 1.0, 0.82), uSeasonW.z * 0.6);
+  body = mix(body, body * vec3(0.9, 0.98, 1.12), uSeasonW.w * 0.7);
+  // light that scatters back out of the water body
+  float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
+  body *= 0.35 + 0.65 * sunUp + uNight * 0.2;
+  body += uScum * uMurk * 0.35 * (0.6 + 0.4 * sin(uv.x * 0.7 + uv.y * 0.5));
+
+  vec3 H = normalize(uSunDir + V);
+  float nh = max(dot(N, H), 0.0);
+  // sun glitter: a tight core plus a broad field of sparks broken up by the fine chop, so the
+  // sun path is a scatter of points rather than one smooth lobe
+  float grain = texture2D(uNormal, uv * 2.3 + vec2(t * 0.05, -t * 0.04)).r
+              * texture2D(uNormal, uv * 5.1 - vec2(t * 0.07, t * 0.06)).g;
+  float spec = pow(nh, 900.0) * 9.0 + pow(nh, 120.0) * 1.6 * smoothstep(0.25, 0.75, grain) + pow(nh, 30.0) * 0.1;
+  vec3 col = mix(body, refl, fres) + uSunColor * spec * sunUp;
+
+  // the shoreline: a still lake has no foam collar — it has a dark wet line where the water
+  // thins over the bed and takes the bank's colour. (Foam belongs to the river and the sea.)
+  float edge = 1.0 - smoothstep(0.0, 0.07, depth);
+  if (edge > 0.001) {
+    col = mix(col, uDeep * 0.5 * (0.5 + 0.5 * uNight), edge * edge * 0.5);
+  }
+
+  // White water. A riffle is not a texture laid on the surface: it is where the flow is fast
+  // and shallow, so the water breaks into small standing waves and lace. Draw two stretched
+  // noise fields scrolled at the current's speed, weight them by shallowness AND by the
+  // surface slope (a standing wave has a steep face), and keep the lace broken.
+  float foamA = 0.0;
+  if (uRiver > 0.0) {
+    // streaks run downstream: stretch the lookup along the flow, scroll it fast
+    vec2 dir = normalize(uFlow + 1e-4);
+    vec2 su = vec2(dot(uv, dir), dot(uv, vec2(-dir.y, dir.x)));
+    float f1 = texture2D(uFoam, su * vec2(0.16, 0.55) - vec2(t * 0.30, 0.0)).r;
+    float f2 = texture2D(uFoam, su * vec2(0.42, 1.20) + vec2(0.37 - t * 0.45, 0.0)).r;
+    float shallowF = 1.0 - smoothstep(0.10, 0.75, depth);
+    float steep = smoothstep(0.02, 0.30, length(N.xz));
+    float lace = f1 * 0.62 + f2 * 0.55;
+    // a standing wave's crest is a thin bright line; between them the water is clear
+    foamA = clamp(smoothstep(0.62, 0.9, lace) * (0.4 + 0.6 * shallowF) * uRiver
+                + shallowF * steep * smoothstep(0.45, 0.8, f2) * 1.1, 0.0, 1.0);
+    col = mix(col, vec3(0.92, 0.95, 0.95) * (0.1 + 0.9 * sunUp) * (1.0 - uNight * 0.6), foamA * 0.9);
+  }
+
+  float alpha = mix(1.0 - trans * 0.92, 1.0, fres);
+  alpha = max(alpha, foamA * 0.9);
+  alpha *= smoothstep(0.0, 0.06, depth);          // soft contact with the shore
+  // Height fog pools low. A flat sheet of water at y = 0 therefore takes far more of it than
+  // the hills standing behind it, and a full mix turns the far surface into a pale band that
+  // sits *in front of* the darker land. Water goes to its own deep colour with distance, and
+  // only takes a capped share of the haze.
+  float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
+  vec3 waterHaze = mix(uDeep * (0.9 + 0.5 * uNight), fogColor, 0.42);
+  float fogF = (1.0 - exp(-fogAmt * 1.6)) * 0.62;
+  col = mix(col, waterHaze, fogF);
+  alpha = mix(alpha, 1.0, min(1.0, fogAmt * 1.4));
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+export function createPond(opts = {}) {
+  const {
+    size = 600, level = 0, seg = 160,
+    deep = 0x0b2a2a, shallow = 0x4f7a5a, scum = 0x000000,
+    clarity = 1.0, murk = 0.15, wave = 1.0, bed = null
+  } = opts;
+  const geo = new THREE.PlaneGeometry(opts.w || size, opts.h || size, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
+  const mirror = createMirror(level);
+  const uniforms = {
+    uTime: { value: 0 }, uWave: { value: wave }, uLevel: { value: level },
+    uUseRefl: { value: 1 }, uClarity: { value: clarity }, uMurk: { value: murk }, uEnvI: { value: 1 }, uNight: { value: 0 },
+    uRiver: { value: opts.river || 0 }, uFlow: { value: new THREE.Vector2(...(opts.flow || [0, 0])) },
+    uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
+    uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
+    uRefl: { value: mirror.rt.texture }, uTexMatrix: { value: mirror.texMatrix },
+    uBed: { value: bed ? bed.texture : null }, uBedRect: { value: bed ? bed.rect : new THREE.Vector4(-1, -1, 2, 2) },
+    uBedMax: { value: bed ? bed.max : 6 },
+    uDeep: { value: new THREE.Color(deep) }, uShallow: { value: new THREE.Color(shallow) }, uScum: { value: new THREE.Color(scum) },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color(1, 1, 1) },
+    uRip: { value: ripples },
+    uUnderFog: { value: new THREE.Color(0x3c7c6c) },
+    uSeasonW: SHARED.uSeason,
+    envMap: { value: null },
+    fogColor: { value: new THREE.Color() }, fogNear: { value: 0.01 }, fogFar: { value: 0.05 }
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, vertexShader: POND_VERT, fragmentShader: POND_FRAG,
+    defines: { ...CUBEUV_DEFINES }, transparent: true, depthWrite: false, side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = level;
+  mesh.renderOrder = 5;
+  mesh.userData.noReflect = true;
+  mesh.frustumCulled = false;
+
+  let ri = 0;
+  const pond = {
+    mesh, mirror, uniforms, level, kind: 'pond', hide: [mesh],
+    heightAt(x, z, t) {
+      const w = Math.sin(x * 0.21 + z * 0.13 + t * 0.9) * 0.6 + Math.sin(-x * 0.17 + z * 0.27 + t * 1.13) * 0.4
+              + Math.sin(x * 0.41 - z * 0.33 + t * 1.71) * 0.22;
+      return level + w * 0.018 * uniforms.uWave.value;
+    },
+    addRipple(x, z, strength = 1, delay = 0) {
+      const r = ripples[ri];
+      r.set(x, z, uniforms.uTime.value + delay, strength);
+      ri = (ri + 1) % MAX_RIPPLES;
+    },
+    update(dt, time, ctx) {
+      uniforms.uTime.value = time;
+      if (ctx.sky) {
+        uniforms.uSunDir.value.copy(ctx.sky.sunDir);
+        uniforms.uSunColor.value.copy(ctx.sky.sun.color).multiplyScalar(ctx.sky.sun.intensity * 0.6);
+        uniforms.uEnvI.value = ctx.sky.envIntensity;
+        uniforms.uNight.value = ctx.sky.current.night;
+      }
+      if (ctx.scene) {
+        uniforms.envMap.value = ctx.scene.environment;
+        const f = ctx.scene.fog;
+        if (f) { uniforms.fogColor.value.copy(f.color); uniforms.fogNear.value = f.near; uniforms.fogFar.value = f.far; }
+      }
+    },
+    renderReflection(renderer, scene, camera, quality, w, h) {
+      const on = quality.reflect > 0 && mirror.enabled;
+      uniforms.uUseRefl.value = on ? 1 : 0;
+      if (!on) return;
+      mirror.setSize(w * quality.reflect, h * quality.reflect);
+      const ok = mirror.render(renderer, scene, camera, pond.hide);
+      if (!ok) uniforms.uUseRefl.value = 0;
+    }
+  };
+  return pond;
+}
+
+/* ---------- ocean ---------- */
+
+const WAVES = [
+  // direction (x,z), wavelength m, steepness
+  [1.0, 0.25, 38, 0.16], [0.7, 0.7, 22, 0.14], [0.2, 1.0, 14, 0.12],
+  [-0.5, 0.85, 9, 0.10], [0.9, -0.4, 6, 0.08], [-0.8, 0.3, 3.4, 0.06]
+];
+
+const OCEAN_VERT = /* glsl */`
+uniform float uTime, uAmp;
+uniform vec4 uW[6];
+uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore;
+varying vec3 vWorld; varying vec3 vNormal; varying float vCrest;
+void main(){
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vec3 p = wp.xyz;
+  vec3 disp = vec3(0.0);
+  vec3 tang = vec3(1.0, 0.0, 0.0), bin = vec3(0.0, 0.0, 1.0);
+  float crest = 0.0;
+  for (int i = 0; i < 6; i++) {
+    vec2 d = normalize(uW[i].xy);
+    float L = uW[i].z, S = uW[i].w * uAmp;
+    float k = 6.28318 / L;
+    float c = sqrt(9.8 / k);
+    float f = k * (dot(d, p.xz) - c * uTime);
+    float a = S / k;
+    disp.x += d.x * a * cos(f);
+    disp.y += a * sin(f);
+    disp.z += d.y * a * cos(f);
+    tang += vec3(-d.x * d.x * S * sin(f), d.x * S * cos(f), -d.x * d.y * S * sin(f));
+    bin  += vec3(-d.x * d.y * S * sin(f), d.y * S * cos(f), -d.y * d.y * S * sin(f));
+    crest += S * sin(f);
+  }
+  // fade the swell out far away so the horizon stays calm
+  float fade = 1.0 - smoothstep(250.0, 900.0, length(p.xz - cameraPosition.xz));
+  if (uShore > 0.5) {
+    // waves shoal: they shrink as the water shallows and die at the waterline, so a crest never
+    // stands over dry rock. (The same curve is in heightAt, read from these texels, so floats,
+    // lures, line and spray meet the surface that is drawn.)
+    vec2 buv = (p.xz - uBedRect.xy) / uBedRect.zw;
+    if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
+      float dep = texture2D(uBed, buv).r * uBedMax;
+      fade *= smoothstep(0.0, 4.0, dep) * smoothstep(0.0, 0.35, dep);
+    }
+  }
+  p += disp * fade;
+  vWorld = p;
+  vNormal = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(cross(bin, tang)), fade));
+  vCrest = crest * fade;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const OCEAN_FRAG = /* glsl */`
+uniform float uTime, uEnvI, uNight;
+uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore; uniform vec2 uShoreDir;
+uniform sampler2D uNormal, uFoam;
+uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uUnderFog;
+uniform vec4 uRip[${MAX_RIPPLES}];
+uniform vec3 fogColor; uniform float fogNear, fogFar;
+uniform sampler2D envMap;
+uniform mat4 uHullInv; uniform float uHullOn; uniform sampler2D uHullTab; uniform vec4 uHullRect;
+varying vec3 vWorld; varying vec3 vNormal; varying float vCrest;
+${FOG_GLSL}
+#include <cube_uv_reflection_fragment>
+void main(){
+  // a hull displaces the sea: no surface inside its skin (no water in the cockpit, none
+  // showing through the deck), whatever the swell does round it
+  if (uHullOn > 0.5) {
+    vec3 hl = (uHullInv * vec4(vWorld, 1.0)).xyz;
+    vec2 huv = vec2((hl.z - uHullRect.x) / uHullRect.y, (hl.y - uHullRect.z) / uHullRect.w);
+    if (huv.x > 0.0 && huv.x < 1.0 && huv.y > 0.0) {
+      float hw = texture2D(uHullTab, vec2(huv.x, min(huv.y, 0.999))).r * 2.0;
+      if (abs(hl.x) < hw - 0.004) discard;
+    }
+  }
+  vec3 V = normalize(cameraPosition - vWorld);
+  vec2 uv = vWorld.xz;
+  float t = uTime;
+  // wind chop in three octaves blowing the same way as the swell, capillaries close by
+  vec3 n1 = texture2D(uNormal, uv * 0.045 + vec2(t * 0.018, t * 0.006)).xzy * 2.0 - 1.0;
+  vec3 n2 = texture2D(uNormal, uv * 0.13 + vec2(t * 0.035, -t * 0.012)).xzy * 2.0 - 1.0;
+  vec3 n3 = texture2D(uNormal, uv * 0.42 + vec2(t * 0.06, t * 0.03)).xzy * 2.0 - 1.0;
+  vec3 n4 = texture2D(uNormal, uv * 1.3 - vec2(t * 0.09, t * 0.05)).xzy * 2.0 - 1.0;
+  float dist = length(cameraPosition - vWorld);
+  float detail = 1.0 - smoothstep(60.0, 500.0, dist);
+  float near = 1.0 - smoothstep(4.0, 40.0, dist);
+  vec3 N = normalize(vNormal + (n1 * vec3(1,0,1) * 0.42 + n2 * vec3(1,0,1) * 0.3) * detail + (n3 * vec3(1,0,1) * 0.22 + n4 * vec3(1,0,1) * 0.16) * near);
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+    vec4 r = uRip[i];
+    if (r.w <= 0.0) continue;
+    float age = uTime - r.z;
+    if (age < 0.0 || age > 3.0) continue;
+    vec2 d = uv - r.xy; float dd = length(d) + 1e-4; float x = dd - age * 1.2;
+    N.xz += (d / dd) * cos(x * 14.0) * exp(-x * x * 6.0) * exp(-age * 1.4) * r.w * 0.25;
+  }
+  N = normalize(N);
+  if (cameraPosition.y < vWorld.y) {
+    // seen from below: Snell's window (the sky through a 97° cone, rippling), and outside it
+    // the surface mirrors the dark water; far off it fades into the blue
+    vec3 Nd = -N;
+    float win = smoothstep(0.62, 0.74, dot(-V, vec3(0.0, 1.0, 0.0)));
+    vec3 skyc = textureCubeUV(envMap, refract(-V, Nd, 1.33), 0.06).rgb * uEnvI;
+    vec3 col = mix(uUnderFog * 0.55, skyc * 0.85 + uUnderFog * 0.25, win);
+    col += uSunColor * pow(max(dot(refract(-V, Nd, 1.33), uSunDir), 0.0), 60.0) * 2.0 * win;
+    float dist = length(cameraPosition - vWorld);
+    col = mix(col, uUnderFog, 1.0 - exp(-dist * 0.06));
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+  float NdV = max(dot(N, V), 0.0);
+  // water's Fresnel (F0 = 0.02); far out the facets tilt toward the eye, so cap the mirror
+  // at midday the open sea is deep blue with silver only near the horizon; a high Fresnel cap
+  // turns the whole sheet into pale sky
+  float fres = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+  fres = min(fres, 0.62);
+  vec3 R = reflect(-V, N); R.y = abs(R.y);
+  // a slightly rough reflection: the sea never mirrors the sky sharply
+  vec3 refl = textureCubeUV(envMap, R, 0.09).rgb * uEnvI * 0.78;
+  // the horizon reflects the brighter sky low down; the sky straight up reflects deep blue
+  float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
+  // light scattered through the thin backs of the waves: green-blue, toward the sun
+  float back = pow(max(dot(V, -uSunDir), 0.0), 4.0);
+  float thin = clamp(vCrest * 1.6, 0.0, 1.0);
+  vec3 sss = vec3(0.05, 0.32, 0.3) * (back * 1.4 + 0.25) * thin * sunUp;
+  // body colour: a deep, saturated blue that darkens when looking straight down
+  vec3 body = uDeep * (0.35 + 0.65 * sunUp + uNight * 0.15) * (0.7 + 0.3 * NdV) + sss + uShallow * max(vCrest, 0.0) * 0.12 * sunUp;
+  vec3 H = normalize(uSunDir + V);
+  float nh = max(dot(N, H), 0.0);
+  // sun glitter: a tight core and a broad sparkle field from the fine facets
+  float spark = pow(nh, 2200.0) * 14.0 * near + pow(nh, 400.0) * 3.5 + pow(nh, 40.0) * 0.12;
+  vec3 col = mix(body, refl, fres) + uSunColor * spark * sunUp;
+  // foam only where a crest is steep enough to break, torn into streaks downwind
+  float streak = texture2D(uFoam, vec2(uv.x * 0.05 + uv.y * 0.02, uv.y * 0.18) + vec2(t * 0.012, t * 0.004)).r;
+  float foam = smoothstep(0.62, 0.92, vCrest + (streak - 0.5) * 0.25) * smoothstep(0.35, 0.8, texture2D(uFoam, uv * 0.08 + vec2(t * 0.01)).r);
+  if (uShore > 0.5) {
+    vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+    if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
+      float dep = texture2D(uBed, buv).r * uBedMax;
+      // shallow water over rock and sand turns green-turquoise
+      col = mix(col, uShallow * (0.08 + 0.9 * sunUp) + refl * fres, (1.0 - smoothstep(0.3, 5.0, dep)) * 0.55);
+      // surf: bands of foam running shoreward, thick where it breaks, lace as it drains back
+      float along = dot(vWorld.xz, uShoreDir);
+      float wave = sin(along * 0.42 - t * 1.25) * 0.5 + 0.5;
+      float breakZone = 1.0 - smoothstep(0.2, 2.6, dep);
+      float lace = texture2D(uFoam, uv * 0.22 + vec2(t * 0.02, -t * 0.015)).r;
+      float lace2 = texture2D(uFoam, uv * 0.07 - vec2(t * 0.01, t * 0.02)).r;
+      float blot = smoothstep(0.45, 0.75, lace * 0.6 + lace2 * 0.6);
+      float surf = breakZone * smoothstep(0.55, 0.95, wave) * (0.35 + 0.65 * blot);
+      surf += (1.0 - smoothstep(0.05, 0.5, dep)) * blot * 0.7;
+      foam = max(foam, clamp(surf, 0.0, 1.0));
+    }
+  }
+  col = mix(col, vec3(0.9, 0.93, 0.95) * (0.3 + 0.7 * sunUp + uNight * 0.1), foam * 0.85);
+  // the sea keeps its colour into the distance and only washes toward the sky at the horizon;
+  // a full fog mix turns an offshore view into a pale sheet
+  float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
+  vec3 seaHaze = mix(uDeep * 1.5 + uShallow * 0.18, fogColor, 0.5);
+  float fogF = (1.0 - exp(-fogAmt * 1.25)) * 0.62;
+  col = mix(col, seaHaze, fogF);
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+function radialGrid(rings = 190, sectors = 160, inner = 0.35, outer = 2500) {
+  const pos = [], idx = [];
+  pos.push(0, 0, 0);
+  for (let r = 0; r < rings; r++) {
+    const t = r / (rings - 1);
+    const rad = inner + (outer - inner) * Math.pow(t, 2.6);
+    for (let s = 0; s < sectors; s++) {
+      const a = (s / sectors) * Math.PI * 2;
+      pos.push(Math.cos(a) * rad, 0, Math.sin(a) * rad);
+    }
+  }
+  for (let s = 0; s < sectors; s++) idx.push(0, 1 + ((s + 1) % sectors), 1 + s);
+  for (let r = 0; r < rings - 1; r++) {
+    for (let s = 0; s < sectors; s++) {
+      const a = 1 + r * sectors + s, b = 1 + r * sectors + ((s + 1) % sectors);
+      const c = a + sectors, d = b + sectors;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/* The sea. heightAt() is the same function the vertex shader draws: the same Gerstner sum,
+   the same shoaling over the baked bed (when shoalJS is set: the bed is sampled bilinearly from
+   the very texels the GPU reads), inverted for the sideways drift of each point. Anything that
+   floats, enters or rides the water samples this, so it meets the surface the player sees.
+   setHull(group, footprint): a boat's skin cuts its own hole in the sea, so the swell never
+   shows inside the cockpit or through the deck, at any phase or roll. */
+export function createOcean(opts = {}) {
+  const { deep = 0x07243a, shallow = 0x2a8a8a, amp = 1.0, bed = null, shoreDir = [0, 1], shoalJS = false } = opts;
+  const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
+  const uniforms = {
+    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 },
+    uW: { value: WAVES.map((w) => new THREE.Vector4(...w)) },
+    uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
+    uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
+    uDeep: { value: new THREE.Color(deep) }, uShallow: { value: new THREE.Color(shallow) },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color(1, 1, 1) },
+    uUnderFog: { value: new THREE.Color(0x0b3a52) },
+    uRip: { value: ripples },
+    uBed: { value: bed ? bed.texture : null }, uBedRect: { value: bed ? bed.rect : new THREE.Vector4(-1, -1, 2, 2) },
+    uBedMax: { value: bed ? bed.max : 6 }, uShore: { value: bed ? 1 : 0 }, uShoreDir: { value: new THREE.Vector2(...shoreDir).normalize() },
+    envMap: { value: null },
+    uHullInv: { value: new THREE.Matrix4() }, uHullOn: { value: 0 }, uHullTab: { value: null }, uHullRect: { value: new THREE.Vector4(0, 1, 0, 1) },
+    fogColor: { value: new THREE.Color() }, fogNear: { value: 0.01 }, fogFar: { value: 0.05 }
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG,
+    defines: { ...CUBEUV_DEFINES }, side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(radialGrid(), mat);
+  mesh.frustumCulled = false;
+  mesh.userData.noReflect = true;
+
+  const tmp = { x: 0, y: 0, z: 0 };
+  // the bed's depth as the shader's linear filter reads it (texel centres at (i + 0.5) / res)
+  const bedData = bed && bed.texture.image ? bed.texture.image : null;
+  function bedDepth(x, z) {
+    const r = bed.rect, W = bedData.width, H = bedData.height, d = bedData.data;
+    const u = (x - r.x) / r.z, v = (z - r.y) / r.w;
+    if (!(u > 0 && u < 1 && v > 0 && v < 1)) return null;
+    const fx = clamp(u * W - 0.5, 0, W - 1), fy = clamp(v * H - 0.5, 0, H - 1);
+    const i0 = Math.floor(fx), j0 = Math.floor(fy), i1 = Math.min(W - 1, i0 + 1), j1 = Math.min(H - 1, j0 + 1);
+    const tx = fx - i0, ty = fy - j0;
+    const at = (i, j) => d[(j * W + i) * 4] / 255;
+    const top = at(i0, j0) * (1 - tx) + at(i1, j0) * tx, bot = at(i0, j1) * (1 - tx) + at(i1, j1) * tx;
+    return (top * (1 - ty) + bot * ty) * bed.max;
+  }
+  function gerstner(x, z, t) {
+    let dx = 0, dy = 0, dz = 0;
+    for (const w of WAVES) {
+      const len = Math.hypot(w[0], w[1]);
+      const d0 = w[0] / len, d1 = w[1] / len;
+      const S = w[3] * uniforms.uAmp.value, L = w[2];
+      const k = (Math.PI * 2) / L, c = Math.sqrt(9.8 / k);
+      const f = k * (d0 * x + d1 * z - c * t);
+      const a = S / k;
+      dx += d0 * a * Math.cos(f); dy += a * Math.sin(f); dz += d1 * a * Math.cos(f);
+    }
+    // waves shrink over the shoals exactly as the vertex shader shrinks them (at the source point)
+    if (shoalJS && bedData) {
+      const dep = bedDepth(x, z);
+      if (dep != null) { const k = smoothstep(0, 4, dep) * smoothstep(0, 0.35, dep); dx *= k; dy *= k; dz *= k; }
+    }
+    tmp.x = dx; tmp.y = dy; tmp.z = dz;
+    return tmp;
+  }
+  // the hull cut-out follows the hull's matrix as it is drawn (after this frame's ride), so the
+  // hole and the skin never part by a frame's heave
+  let hullObj = null;
+  mesh.onBeforeRender = () => {
+    if (!hullObj) return;
+    uniforms.uHullInv.value.copy(hullObj.matrixWorld).invert();
+  };
+  let ri = 0;
+  const baseAmp = amp;
+  const ocean = {
+    mesh, uniforms, level: 0, kind: 'ocean', hide: [mesh],
+    /* Height of the displaced surface at (x, z). Gerstner moves points sideways, so
+       iterate twice to find the source point that lands at x, z. */
+    heightAt(x, z, t) {
+      // four fixed-point steps: the sideways drift is under a metre, the error after four is
+      // well under a millimetre even in a storm
+      let sx = x, sz = z;
+      for (let i = 0; i < 4; i++) { const d = gerstner(sx, sz, t); sx = x - d.x; sz = z - d.z; }
+      return gerstner(sx, sz, t).y;
+    },
+    /* the surface's slope at (x, z): finite differences of heightAt (for things that lie on it) */
+    slopeAt(x, z, t, out = { x: 0, z: 0 }) {
+      const e = 0.12, h0 = ocean.heightAt(x, z, t);
+      out.x = (ocean.heightAt(x + e, z, t) - h0) / e; out.z = (ocean.heightAt(x, z + e, t) - h0) / e;
+      return out;
+    },
+    /* a boat's skin cuts the sea: group — the hull's object (its matrixWorld is the hull frame);
+       footprint — { texture, rect: Vector4(z0, length, y0, height) } of half-widths / 2 m */
+    setHull(group, footprint) {
+      hullObj = group || null;
+      uniforms.uHullOn.value = group && footprint ? 1 : 0;
+      if (footprint) { uniforms.uHullTab.value = footprint.texture; uniforms.uHullRect.value.copy(footprint.rect); }
+      if (group) uniforms.uHullInv.value.copy(group.matrixWorld).invert();
+    },
+    addRipple(x, z, strength = 1, delay = 0) {
+      ripples[ri].set(x, z, uniforms.uTime.value + delay, strength);
+      ri = (ri + 1) % MAX_RIPPLES;
+    },
+    update(dt, time, ctx) {
+      uniforms.uTime.value = time;
+      if (ctx.camera) mesh.position.set(Math.round(ctx.camera.position.x / 4) * 4, 0, Math.round(ctx.camera.position.z / 4) * 4);
+      if (ctx.sky) {
+        uniforms.uSunDir.value.copy(ctx.sky.sunDir);
+        uniforms.uSunColor.value.copy(ctx.sky.sun.color).multiplyScalar(ctx.sky.sun.intensity * 0.6);
+        uniforms.uEnvI.value = ctx.sky.envIntensity;
+        uniforms.uNight.value = ctx.sky.current.night;
+        // the swell builds with the weather, slowly, and the sea breeze breathes through the
+        // day: night and early morning are glassy, the afternoon chops up — so the boat does
+        // not rock the same amount all session
+        const hour = ctx.sky.clock ? ctx.sky.clock.hour : 12;
+        const breeze = 0.45 + 0.55 * clamp(Math.sin(((hour - 6) / 14) * Math.PI), 0, 1);
+        const want = baseAmp * breeze * clamp(ctx.sky.weather.wave || 1, 0.6, 1.8);
+        uniforms.uAmp.value += (want - uniforms.uAmp.value) * Math.min(1, dt * 0.15);
+      }
+      if (ctx.scene) {
+        uniforms.envMap.value = ctx.scene.environment;
+        const f = ctx.scene.fog;
+        if (f) { uniforms.fogColor.value.copy(f.color); uniforms.fogNear.value = f.near; uniforms.fogFar.value = f.far; }
+      }
+    },
+    renderReflection() { /* the ocean reflects the sky probe only */ }
+  };
+  return ocean;
+}
+
+/* Bake a bed depth map for the pond shader from a height function. */
+export function bakeBed(heightFn, rect, res = 256, level = 0, maxDepth = 6) {
+  const data = new Uint8Array(res * res * 4);
+  for (let j = 0; j < res; j++) {
+    for (let i = 0; i < res; i++) {
+      const x = rect.x + (i + 0.5) / res * rect.w;
+      const z = rect.z + (j + 0.5) / res * rect.h;
+      const d = clamp((level - heightFn(x, z)) / maxDepth, 0, 1);
+      const k = (j * res + i) * 4;
+      data[k] = Math.round(d * 255); data[k + 1] = 0; data[k + 2] = 0; data[k + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, res, res, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return { texture: t, rect: new THREE.Vector4(rect.x, rect.z, rect.w, rect.h), max: maxDepth };
+}

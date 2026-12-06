@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index_slimshi.py": {
+      "maxDuration": 30,
+      "includeFiles": "{server_slimshi/**,js_slimshi/content_slimshi.js,js_slimshi/cook_slimshi.js}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:name",
+      "destination": "/api/index_slimshi"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(assets_slimshi|vendor_slimshi|fonts_slimshi)/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/js_slimshi/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/(index\\.html|.*\\.css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ]
+}

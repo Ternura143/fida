@@ -1,0 +1,1235 @@
+/* New methods: fly fishing on the stream, ice fishing through a drilled hole. They reuse
+   the shared fight model and the feel/sound helpers from modes_slimshi.js. */
+
+import { rodFor, rodPowerFor } from './gear_slimshi.js';
+import * as THREE from 'three';
+import { clamp, lerp, damp, rand, pick, smooth, bus, V } from './core_slimshi.js';
+import { createLeader, MAT } from './tackle_slimshi.js';
+import { createRod } from './rod_slimshi.js';
+import { holdBase } from './body_slimshi.js';
+import { flyReel, tubeLine, createFly, inlineReel, auger, tipUp, iceJig, springBobber } from './tackle2_slimshi.js';
+import { SHARED } from './nature_slimshi.js';
+const SHARED_TIME = SHARED.uTime;
+import { createFight, fightFeel, baseRig, hookedModel, yawDir, yawRight, keepWet, hookedPose } from './modes_slimshi.js';
+import { createLine, createRodLine } from './line_slimshi.js';
+import { profile, rollBite, biteRate, lineFor, selfHook } from './profile_slimshi.js';
+import { SPECIES } from './content_slimshi.js';
+import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
+import { disposeTree } from './props_slimshi.js';
+
+const UP = new THREE.Vector3(0, 1, 0);
+/* how far a fly fisher's line hand travels in one strip (an arm's length, near enough) */
+const STRIP_LEN = 0.42;
+const W = Array.from({ length: 18 }, () => new THREE.Vector3());
+const WQ = new THREE.Quaternion();          // scratch for the frame clamp
+
+/* ---------- 飞蝇钓 ---------- */
+
+export function createFlyMode(game) {
+  const R = baseRig(game);
+  const { scene, spot, fx, water } = game;
+  const reel = flyReel();
+  const rod = createRod(rodFor('fly', { length: 2.75, butt: 0.0095, tip: 0.0012, guides: 10, reel, handle: 0.17, stiffness: 1.0, tipColor: 0x2a3a2a, blankColor: 0x2c3424, decal: 'FIDA FLY', decalSub: '9 ft  #5', decalBg: '#26301f', lineColor: 0xd8dfc0 }));
+  const N = 44;
+  const tube = tubeLine(N, 0.0012, 0xd8dfc0);      // a #5 floater is about 1.1 mm: an olive-cream line, not neon
+  const leader = createLeader(0xe8f0e8, 0.55);
+  const fly = createFly(profile.fly || 'dry');
+  scene.add(rod.group, tube.mesh, leader.mesh, fly);
+  R.parts = [rod.group, tube.mesh, leader.mesh, fly];
+  R.rod = rod; R.line = { vib: 0 };
+  // the line from the reel, through the line hand, up the guides to the tip-top's ring
+  const rodLine = createRodLine(rod, game, { color: 0xd8dfc0 });
+  R.rodLine = rodLine;
+  const cam = game.camera;
+  const p = Array.from({ length: N }, () => new THREE.Vector3());
+  const q = Array.from({ length: N }, () => new THREE.Vector3());
+  R.ropePts = p;                      // the fly line itself, for the probes
+  R.L = 4; R.Lmax = 24;
+  R.pitch = 0.35; R.yaw = 0;
+  R.flyPos = new THREE.Vector3();
+  R.drag = 0; R.mendT = 0; R.dragMode = 0;
+  R.tension = 0;
+
+  function butt() {
+    return holdBase(cam, game.camYaw, rod.kind, V[13], { lead: R.fight ? R.fight.close || 0 : 0 });
+  }
+
+  /* the line at rest: down from the tip to the water, then lying out in front */
+  function resetRope(tip) {
+    const seg = R.L / (N - 1);
+    const fwd = yawDir(R.yaw, 0, W[0]);
+    let x = 0, y = tip.y;
+    for (let i = 0; i < N; i++) {
+      p[i].copy(tip).addScaledVector(fwd, x); p[i].y = y;
+      const wy = water.heightAt(p[i].x, p[i].z, game.time);
+      if (y - seg * 0.8 > wy) { y -= seg * 0.8; x += seg * 0.6; } else { y = wy; x += seg * 0.95; }
+      q[i].copy(p[i]);
+    }
+    R.ropeInit = true;
+  }
+
+  /* one verlet step; gravity is light while casting (air holds the line up) */
+  function stepRope(dt, tip, endPin, { g = 9.8, airDrag = 0.985, flow = false } = {}) {
+    const seg = R.L / (N - 1);
+    const gg = g * dt * dt;
+    for (let i = 1; i < N; i++) {
+      if (i === N - 1 && endPin) continue;
+      const v = W[1].subVectors(p[i], q[i]);
+      const wy = water.heightAt(p[i].x, p[i].z, game.time);
+      const wet = p[i].y <= wy + 0.004;
+      if (wet) {
+        // floating line: its velocity relaxes toward the current under it
+        v.y = 0;
+        if (flow && spot.flowAt && spot.heightFn(p[i].x, p[i].z) < wy - 0.03) { const f = spot.flowAt(p[i].x, p[i].z); v.multiplyScalar(0.8); v.x += f.x * dt * 0.2; v.z += f.y * dt * 0.2; }
+        else v.multiplyScalar(0.6);
+      } else v.multiplyScalar(airDrag);
+      q[i].copy(p[i]);
+      p[i].add(v);
+      p[i].y -= wet ? 0 : gg;
+      if (p[i].y < wy) p[i].y = wy;          // fly line floats
+      const gy = spot.heightFn(p[i].x, p[i].z);
+      if (p[i].y < gy + 0.02) p[i].y = gy + 0.02;
+    }
+    p[0].copy(rod.tipRing || tip); if (endPin) p[N - 1].copy(endPin);
+    for (let k = 0; k < 12; k++) {
+      for (let i = 0; i < N - 1; i++) {
+        const d = W[2].subVectors(p[i + 1], p[i]);
+        const len = d.length() || 1e-6;
+        if (len <= seg) continue;
+        const diff = (len - seg) / len;
+        const wa = i === 0 ? 0 : 0.5, wb = (i + 1 === N - 1 && endPin) ? 0 : 0.5;
+        const s = wa + wb || 1;
+        p[i].addScaledVector(d, diff * (wa / s));
+        p[i + 1].addScaledVector(d, -diff * (wb / s));
+      }
+      p[0].copy(rod.tipRing || tip); if (endPin) p[N - 1].copy(endPin);
+    }
+    // the bank has the last word: a line pulled tight across it lies on it, not through it
+    for (let i = 1; i < N - 1; i++) { const gy = spot.heightFn(p[i].x, p[i].z); if (p[i].y < gy + 0.02) p[i].y = gy + 0.02; }
+    tube.set(p, cam.position);
+  }
+
+  const fwdDir = () => yawDir(R.yaw, 0, W[3]);
+
+  R.reset = () => {
+    R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
+    R.state = 'ready'; R.L = 6; R.casts = 0; R.loopH = 0.6; R.shoot = 0; R.ropeInit = false;
+    R.rise = null; R.dragMode = 0;
+    bus.emit('fly-meter', null);
+    bus.emit('hint', 'flyReady');
+  };
+
+  function grade(text) { bus.emit('cast-grade', text); }
+
+  /* ---------- the casting loop ----------
+     A fly cast is a loop that rolls out: the rod leg lies straight from the tip to the loop
+     front, the fly leg runs back the other way, parallel and offset by the loop height. The
+     front travels from the tip to full length; each point of line blends toward that shape,
+     so the line peels off the water, rolls over and straightens. dir = -1 back, +1 forward. */
+  function startStroke(kind) {
+    R.state = kind; R.strokeT = 0; R.overT = 0; R.dropped = false;
+    if (kind === 'back') R.loopH = R.loopH || 0.6;
+    R.strokeLen = 0.32 + R.L * 0.03;
+    sfx.whoosh(0.3 + R.L / 40);
+    R.swish = 1;
+  }
+  function loop(dt, dir) {
+    R.strokeT += dt;
+    const u = clamp(R.strokeT / R.strokeLen, 0, 1);
+    if (u >= 1) R.overT += dt;
+    const tip = rod.tipPos;
+    const fwd = fwdDir();
+    // the rod leg aims a little up behind on the back cast and level in front on the forward cast
+    const lift = dir < 0 ? 0.22 : -0.03;
+    const legDir = W[4].copy(fwd).multiplyScalar(dir * Math.cos(lift)).addScaledVector(UP, Math.sin(lift)).normalize();
+    // the fly leg sits below the rod leg on the back cast, above it on the forward cast
+    const off = W[5].copy(UP).addScaledVector(legDir, -legDir.y).normalize().multiplyScalar(dir < 0 ? -R.loopH : R.loopH);
+    const front = u * R.L;
+    const r = R.loopH / 2;
+    for (let i = 1; i < N; i++) {
+      const sArc = (i / (N - 1)) * R.L;
+      const tgt = W[6];
+      if (sArc <= front) tgt.copy(tip).addScaledVector(legDir, sArc);
+      else {
+        const over = sArc - front;
+        const turn = Math.PI * r;
+        if (over < turn) {
+          const a = over / r;
+          tgt.copy(tip).addScaledVector(legDir, front + Math.sin(a) * r).addScaledVector(off, (1 - Math.cos(a)) / 2);
+        } else tgt.copy(tip).addScaledVector(legDir, front - (over - turn)).addScaledVector(off, 1);
+      }
+      // held too long behind: the straight line sags
+      if (u >= 1 && dir < 0) tgt.y -= Math.min(R.overT, 1.5) ** 2 * 1.2 * (i / (N - 1));
+      // the part already in the loop's rod leg follows tightly; the fly leg lags as it is dragged
+      const k = sArc <= front ? 22 : 9;
+      q[i].copy(p[i]);
+      p[i].lerp(tgt, 1 - Math.exp(-k * dt));
+      const wy = water.heightAt(p[i].x, p[i].z, game.time);
+      if (p[i].y < wy) p[i].y = wy;
+    }
+    p[0].copy(rod.tipRing || tip);
+    tube.set(p, cam.position);
+    bus.emit('fly-meter', { dir, u, over: R.overT });
+    return u;
+  }
+
+  R.update = (dt, inp) => {
+    R.t += dt;
+    R.rod.tremble = 0; R.line.vib = 0;
+    // a copy: V[13] is a shared scratch vector and is overwritten long before the line hand
+    // reads the grip below (which put the hand ~6 m away)
+    const b = (R.bHold || (R.bHold = new THREE.Vector3())).copy(butt());
+    let pitchT = 0.35;
+    if (['ready', 'back', 'fwd', 'settle'].includes(R.state)) R.yaw = damp(R.yaw, game.camYaw + clamp(inp.nx * 0.5, -0.5, 0.5), 6, dt);
+    const tip = rod.tipPos;
+
+    if (R.state === 'ready' || R.state === 'drift') {
+      if (inp.pressed && !(R.rise && R.rise.phase === 'sip')) {
+        // the backcast lifts the line off the water
+        if (R.state === 'drift') {
+          fx.splash(R.flyPos.x, R.flyPos.z, 0.15); water.addRipple(R.flyPos.x, R.flyPos.z, 0.3); fightSfx.zip(0.25);
+          if (R.rise) { bus.emit('result', 'early'); removeRise(true); }
+        }
+        startStroke('back');
+      }
+    }
+    if (R.state === 'back') {
+      pitchT = 1.72;
+      const u = loop(dt, -1);
+      if (u >= 1 && R.overT > 0.8 && !R.dropped) { R.dropped = true; grade('drop'); }
+      if (inp.released) {
+        // release timing sets the forward loop and how much line it can shoot
+        let gain, q;
+        if (u < 0.75) { gain = -0.3; q = 'early'; R.loopH = 0.12; }
+        else if (u < 1) { gain = 1.4; q = 'good'; R.loopH = 0.7; }
+        else if (R.overT < 0.35) { gain = 2.4; q = 'great'; R.loopH = 0.45; }
+        else if (R.overT < 0.8) { gain = 0.6; q = 'late'; R.loopH = 1.1; }
+        else { gain = -1; q = 'drop'; R.loopH = 1.3; }
+        if (q !== 'drop' || !R.dropped) grade(q);
+        R.lastGrade = q;
+        if (q === 'great') fightSfx.zip(0.35 + R.L / 50);
+        R.shoot = Math.max(0, gain);
+        R.L = clamp(R.L + Math.min(0, gain), 4, R.Lmax);
+        startStroke('fwd');
+        R.casts++;
+      }
+    } else if (R.state === 'fwd') {
+      pitchT = 0.2;
+      // line shoots through the guides while the loop unrolls
+      if (R.shoot > 0) { const d = Math.min(R.shoot, dt * 6); R.shoot -= d; R.L = Math.min(R.Lmax, R.L + d); }
+      const u = loop(dt, 1);
+      if (inp.pressed) startStroke('back');
+      else if (u >= 1) { R.state = 'settle'; R.settleT = 0; }
+    } else if (R.state === 'settle') {
+      // the unrolled line falls to the water, the fly last
+      R.settleT += dt;
+      pitchT = 0.12;
+      stepRope(dt, tip, null, { g: 7, airDrag: 0.97 });
+      if (inp.pressed) startStroke('back');
+      else {
+        const end = p[N - 1];
+        const wy = water.heightAt(end.x, end.z, game.time);
+        if (end.y < wy + 0.03 || R.settleT > 1.6) {
+          if (spot.heightFn(end.x, end.z) > wy - 0.05) { bus.emit('toast', 'flyBank'); R.state = 'ready'; }
+          else {
+            R.flyPos.set(end.x, wy, end.z);
+            R.state = 'drift'; R.driftT = 0; R.drag = 0; R.nextRise = rand(2, 6);
+            // a good loop turns over and lays the line down with a little slack
+            R.slack = R.L * ({ great: 0.14, good: 0.1, late: 0.06, early: 0.02, drop: 0.03 }[R.lastGrade] || 0.08);
+            fx.splash(end.x, end.z, 0.06); water.addRipple(end.x, end.z, 0.25); sfx.plop(0.015);
+            bus.emit('hint', 'flyDrift');
+          }
+        }
+      }
+    } else if (R.state === 'drift') {
+      R.driftT += dt;
+      // rod tip low, following the fly down the current
+      pitchT = -0.02;
+      R.yaw = damp(R.yaw, Math.atan2(-(R.flyPos.x - cam.position.x), -(R.flyPos.z - cam.position.z)) * 0.6 + game.camYaw * 0.4, 1.5, dt);
+      // Slack decides the drift. A cast lands with some slack in the line; the current
+      // eats it (faster where the fly sits in fast water and the line lies in slow water
+      // near the bank). With slack the fly rides the current like a real insect; once the
+      // line comes tight it pulls the fly across the current and it skates: drag.
+      // A mend throws the belly upstream and buys slack back.
+      const f = spot.flowAt(R.flyPos.x, R.flyPos.z);
+      const flowDir = W[5].set(f.x, 0, f.y);
+      if (flowDir.lengthSq() < 1e-6) flowDir.set(1, 0, 0);
+      flowDir.normalize();
+      const mid = p[N >> 1];
+      const fm = spot.heightFn(mid.x, mid.z) < 0 ? spot.flowAt(mid.x, mid.z) : W[9].set(0, 0, 0);
+      const eat = 0.06 + Math.abs(Math.hypot(f.x, f.y) - Math.hypot(fm.x, fm.y)) * 0.35 + Math.max(0, W[10].subVectors(R.flyPos, cam.position).dot(flowDir)) * 0.012;
+      R.slack = Math.max(0, R.slack - eat * dt);
+      if (inp.rightPressed) {
+        const add = Math.min(R.L * 0.3 - R.slack, R.L * 0.12 + 0.6);
+        R.slack += Math.max(0, add);
+        // the visible throw: the middle of the line flips upstream
+        for (let i = 2; i < N - 1; i++) {
+          const w = Math.sin(Math.PI * i / (N - 1));
+          p[i].addScaledVector(flowDir, -(0.5 + R.L * 0.07) * w);
+          p[i].y += 0.08 * w;
+        }
+        R.mendT = 0.35; sfx.whoosh(0.2); fightSfx.zip(0.12); water.addRipple(mid.x, mid.z, 0.35);
+        // a mend moves the fly a little; a fish looking at it may spook
+        if (R.rise && R.rise.phase === 'up' && Math.random() < 0.35) { removeRise(true); bus.emit('cast-grade', 'spook'); }
+        else bus.emit('cast-grade', 'mend');
+      }
+      R.mendT = Math.max(0, R.mendT - dt);
+      if (R.mendT > 0) pitchT = 0.6;
+      const dragT = clamp(1 - R.slack / (0.035 * R.L + 0.15), 0, 1);
+      R.drag = damp(R.drag, dragT, 4, dt);
+      // the fly: with the current, plus a swing toward the angler's bank when it drags
+      const swing = W[11].subVectors(tip, R.flyPos).setY(0);
+      swing.addScaledVector(flowDir, -swing.dot(flowDir)).normalize();
+      R.flyPos.x += (f.x * (1 - R.drag * 0.4) + swing.x * R.drag * 0.45 + flowDir.x * R.drag * 0.2) * dt;
+      R.flyPos.z += (f.y * (1 - R.drag * 0.4) + swing.z * R.drag * 0.45 + flowDir.z * R.drag * 0.2) * dt;
+      R.flyPos.y = water.heightAt(R.flyPos.x, R.flyPos.z, game.time) + 0.004;
+      if (R.drag > 0.4 && Math.random() < dt * 12 * R.drag) water.addRipple(R.flyPos.x, R.flyPos.z, 0.06 + R.drag * 0.06);
+      // the drawn line: as long as the slack says, never stretched
+      const Lnow = R.L;
+      R.L = Math.max(R.L, tip.distanceTo(R.flyPos) * 1.01 + R.slack * 0.5);
+      stepRope(dt, tip, R.flyPos, { g: 9.8, flow: true });
+      R.L = Lnow;
+      // fish rise only to a fly that drifts without drag
+      updateRise(dt, inp);
+      // drifted out of the run: pick it up and cast again
+      const along = W[8].subVectors(R.flyPos, cam.position).dot(flowDir);
+      if ((along > 9 || R.driftT > 30 || !spot.fishZone(R.flyPos.x, R.flyPos.z) && R.driftT > 3) && !R.rise) bus.emit('hint', 'flyPick');
+    } else if (R.state === 'fight' || R.state === 'landing') {
+      const fgt = R.fight;
+      if (R.state === 'fight') {
+        fgt.dragKg = lineFor('fly').breakKg * 0.4;
+        fgt.step(dt, { reel: inp.down, side: clamp(inp.nx * 1.3, -1, 1), gear: inp.gearMul || 1, rodAngle: Math.asin(clamp(rod.axis.y, -1, 1)) });
+        if (fgt.result) return R.lose(fgt.result);
+        bus.emit('hint', fgt.canLand ? 'land' : 'fight');
+        if (fgt.canLand && inp.space) R.land();
+      }
+      pitchT = inp.down ? 0.85 : 0.62;
+      const out = yawDir(R.yaw + fgt.lateral * 0.5, 0, W[9]);
+      const fp = W[10].copy(cam.position).addScaledVector(out, fgt.dist + 1.5);
+      // a hooked trout runs downstream with the current
+      if (spot.flowAt) { const f = spot.flowAt(fp.x, fp.z); fp.x += f.x * (1 - fgt.stamina) * 2; }
+      const wy = water.heightAt(fp.x, fp.z, game.time);
+      const bottom = clamp(spot.depthAt(fp.x, fp.z), 0.3, 3);
+      fp.y = wy - 0.12 - (bottom - 0.25) * fgt.depthFrac;
+      if (fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1) {
+        const u = fgt.jumpT / 1.1;
+        fp.y = wy + Math.sin(Math.PI * u) * (0.5 + R.catch.weightKg * 0.12);
+        if (fgt.jumpT < 0.03) { fx.splash(fp.x, fp.z, 0.8); sfx.splash(0.7); }
+        if (u > 0.97) { fx.splash(fp.x, fp.z, 1.0); sfx.splash(0.9); }
+      }
+      keepWet(spot, water, game.time, fp, R, { air: fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1 });
+      if (R.state === 'landing') fp.copy(game.netPose ? game.netPose.pos : R.landPos);
+      R.fishPos = (R.fishPos || fp.clone()).lerp(fp, 1 - Math.exp(-5 * dt));
+      let mouthF = hookedPose(R, R.fish, R.fishPos, W[12].subVectors(tip, R.fishPos), fgt, dt, game.time, { jump: fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1 });
+      if (R.hookAt) { const d = W[13].subVectors(R.hookAt, mouthF); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); mouthF = mouthF.clone().add(d); R.hookAt = null; }
+      R.fish.animate(game.time, { speed: fgt.behaviour === 'run' ? 2.4 : 0.9, struggle: fgt.behaviour === 'jump' ? 1 : fgt.stamina < 0.3 ? 0.3 : 0.1, bend: fgt.lateral * 0.3 });
+      R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(mouthF);
+      // what the strip took comes off the line that is out; the fight's own distance is the
+      // floor, so a strip can never pull the fish through the rod tip
+      R.stripIn = (R.stripIn || 0) + (R.stripM || 0);
+      R.L = Math.max(2, tip.distanceTo(mouthF) * 1.02);
+      stepRope(dt, tip, mouthF, { g: 9.8 });
+      R.tension = fgt.tension;
+      // fly: line is won by the line hand stripping it through the rod hand's fingers; nothing
+      // cranks the reel, so its handle stays still. The spool turns only when the fish takes line
+      // against the drag (payOut below), which is what a fly reel does on a trout.
+      reel.turn(0, dt);
+      { const dp = fgt.paid - (R.paid0 || 0); R.paid0 = fgt.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
+      if (R.state === 'fight') fightFeel(R, game, fgt, inp, dt, R.fishPos, inp.down && fgt.tension < fgt.dragKg ? 0.6 * (inp.gearMul || 1) : 0, fgt.tension > fgt.dragKg ? clamp((fgt.tension - fgt.dragKg) / (fgt.dragKg * 0.3) + 0.4, 0, 1) : 0);
+    } else if (R.state === 'ready') {
+      if (!R.ropeInit && R.t > 0.05) resetRope(tip);
+      stepRope(dt, tip, null, { g: 9.8 });
+    }
+    if (!['back', 'fwd'].includes(R.state) && R._meter !== false) { bus.emit('fly-meter', null); R._meter = false; }
+    if (['back', 'fwd'].includes(R.state)) R._meter = true;
+    // the casting stroke: a fast tilt with a hard stop
+    R.pitch = damp(R.pitch, pitchT, R.state === 'back' ? 11 : R.state === 'fwd' ? 13 : 6, dt);
+    // look up a little while the line is in the air so the loop shows
+    R.camBias = ['back', 'fwd'].includes(R.state) ? { pitch: 0.32, yaw: 0 } : R.state === 'settle' ? { pitch: 0.12, yaw: 0 } : null;
+    rod.pose(b, yawDir(R.yaw, R.pitch, W[11]));
+    // load: line pull bends the rod; the casting stroke loads it too
+    const force = V[11];
+    if (R.state === 'fight' || R.state === 'landing') force.subVectors(R.fishPos, tip).normalize().multiplyScalar(R.tension * 9.8);
+    else if (R.state === 'back' || R.state === 'fwd') force.subVectors(p[N - 1], tip).normalize().multiplyScalar(0.8 + R.L * 0.08);
+    else force.set(0, -0.4, 0);
+    rod.load(force, R.state === 'back' ? (R.strokeT < 0.25 ? 0.5 : 0.1) : R.state === 'fwd' ? (R.strokeT < 0.2 ? 0.45 : 0.08) : 0);
+    rod.update(dt);
+    // the line hand: the left hand holds the line below the stripping guide. It hauls on
+    // each stroke (a short sharp pull down) and strips slack in during the drift and the
+    // fight; the line runs reel → hand → guides
+    {
+      // the line hand belongs to the body, not to the rod: it sits by the hip and pulls down
+      // and back, whatever the casting arm is doing
+      const fw = W[13].set(-Math.sin(game.camYaw), 0, -Math.cos(game.camYaw));
+      const rr = W[14].set(Math.cos(game.camYaw), 0, -Math.sin(game.camYaw));
+      const lh = R.lineHand || (R.lineHand = new THREE.Vector3());
+      lh.copy(b).addScaledVector(rr, -0.15).addScaledVector(fw, 0.07).add(W[15].set(0, 0.01, 0));
+      const rup = UP;
+      const ax = W[0].copy(fw);
+      /* The strip. There is no crank on a fly reel: line is won by the line hand pulling it
+         through the rod hand's fingers, an ARM'S LENGTH at a time. A strip is one cycle:
+         0.42 s pulling back and down with the fingers closed on the line, then 0.26 s reaching
+         forward again with them open to take a fresh hold. `R.stripM` is how much line that
+         pull has taken this frame; the mode subtracts it from the line that is out, so the
+         fish really does come nearer by the length of the pull. The old motion was a 9 cm
+         twitch at 1.4 Hz that took in nothing. */
+      const stripping = (R.state === 'fight' && inp.down) || (R.state === 'drift' && inp.down);
+      R.stripT = R.stripT == null ? 0 : R.stripT;
+      R.stripM = 0;
+      let pull = 0, open = false;
+      if (R.state === 'back' || R.state === 'fwd') {
+        // the haul: one sharp pull inside the casting stroke
+        pull = Math.sin(clamp(R.strokeT / (R.strokeLen * 0.7), 0, 1) * Math.PI) * 0.22;
+        R.stripT = 0;
+      } else if (stripping) {
+        const PULL = 0.42, BACK = 0.26, CYC = PULL + BACK;
+        R.stripT = (R.stripT + dt) % CYC;
+        if (R.stripT < PULL) {
+          // the pull: eased in and out, so the hand accelerates and stops like an arm
+          const u = R.stripT / PULL, sm = u * u * (3 - 2 * u);
+          pull = sm * STRIP_LEN;
+          // the line that came in this frame is the distance the hand moved
+          const du = Math.min(1, (R.stripT + dt) / PULL);
+          R.stripM = Math.max(0, (du * du * (3 - 2 * du) - sm) * STRIP_LEN);
+        } else {
+          const u = (R.stripT - PULL) / BACK, sm = u * u * (3 - 2 * u);
+          pull = (1 - sm) * STRIP_LEN;
+          open = true;                       // the fingers let the line slide as the hand reaches
+        }
+      } else { R.stripT = 0; pull = R.state === 'drift' ? 0.03 : 0.01; }
+      // the hand stops stripping the way an arm does: it lets the line go and comes back, it
+      // does not teleport to its rest place the frame the player lets go of the button
+      R.pullS = R.pullS == null ? pull : R.pullS + clamp(pull - R.pullS, -dt * 1.1, dt * 2.2);
+      pull = R.pullS;
+      R.lineHandOpen = open;
+      // a strip goes BACK along the body and only a little down: pulling it mostly downward
+      // took the line hand off the bottom of the screen at the end of an arm's length
+      lh.addScaledVector(ax, -pull * 0.88).addScaledVector(rup, -pull * 0.2);
+      /* A strip takes the hand the better part of half a metre back toward the hip, which in a
+         first-person view is off the bottom of the picture. The hand is kept inside the frame
+         (with the glove's own width to spare) the same way the rod's base is: the strip still
+         reads as a long pull, it just finishes at the frame's edge instead of below it. */
+      {
+        const c = game.camera;
+        W[16].copy(lh).sub(c.position).applyQuaternion(WQ.copy(c.quaternion).invert());
+        const d = Math.max(0.12, -W[16].z);
+        const halfV = THREE.MathUtils.degToRad(c.fov) * 0.5;
+        const limV = Math.tan(halfV * 0.80) * d, limH = Math.tan(Math.atan(Math.tan(halfV) * c.aspect) * 0.86) * d;
+        W[16].y = clamp(W[16].y, -limV, limV);
+        W[16].x = clamp(W[16].x, -limH, limH);
+        lh.copy(W[16]).applyQuaternion(c.quaternion).add(c.position);
+      }
+      const handsOn = !!(game.arms && game.arms.right && game.arms.right.group && game.arms.right.group.visible);
+      if (!handsOn) {
+        /* No hands are drawn, so there is nothing for the line to be held by in mid-air. It runs
+           from the reel up through the guides, and what the haul and the strips take in hangs as a
+           loop of slack under the rod between the reel and the stripping guide: a short belly at
+           rest, deepening while line is being pulled in, falling back slowly when it stops. The
+           strip itself shows as the line's marks travelling down through the guides. */
+        const gp = rod.guideLine.geometry.attributes.position;
+        const ex = W[17].fromBufferAttribute(gp, 0), g0 = rod.guidePoints[0];
+        const want = 0.035 + (stripping || R.state === 'back' || R.state === 'fwd' ? 0.05 + pull * 0.45 : 0);
+        R.slackSag = R.slackSag == null ? want : R.slackSag + clamp(want - R.slackSag, -dt * 0.25, dt * 0.9);
+        const v1 = rod.lineVia = (R.via1 || (R.via1 = new THREE.Vector3()));
+        const v2 = rod.lineVia2 = (R.via2 || (R.via2 = new THREE.Vector3()));
+        // two points of a hanging curve, lowest a little nearer the reel than the guide
+        v1.lerpVectors(ex, g0, 0.3); v1.y -= R.slackSag * 0.95;
+        v2.lerpVectors(ex, g0, 0.68); v2.y -= R.slackSag * 0.7;
+        R.lineHandOpen = false;
+      } else rod.lineVia = lh;
+      /* the fly line is also trapped against the cork under the rod hand's index finger: between
+         the reel and the line hand it goes through that grip, not round it */
+      if (handsOn) {
+        const ra = game.arms && game.arms.right;
+        const bones = ra && ra._lineBones;
+        const tip = bones && bones['index-finger-tip'];
+        if (tip && ra.group.visible) {
+          ra.hand.group.updateMatrixWorld(true);
+          const q = (rod.lineVia2 || (rod.lineVia2 = new THREE.Vector3()));
+          // the pad's underside: the bone sits on the finger's axis, the line runs under the tip
+          q.copy(tip.getWorldPosition(q)).addScaledVector(UP, -0.006);
+        } else rod.lineVia2 = null;
+      }
+    }
+    rodLine.update();
+    // the spool: the fly line that is out is R.L (the rope's own length)
+    if (reel.setLineOut) reel.setLineOut(R.L);
+    // fly and leader at the end of the line
+    const end = R.state === 'drift' ? R.flyPos : p[N - 1];
+    fly.visible = !(R.rise && R.rise.phase === 'sip') && R.state !== 'fight' && R.state !== 'landing' && R.state !== 'reveal';
+    fly.position.copy(end);
+    const dir = W[0].subVectors(end, p[N - 3]);
+    if (dir.lengthSq() > 1e-6) fly.lookAt(end.x + dir.x, end.y, end.z + dir.z);
+    // the tube draws the tapered leader itself; this is only the last hand-span of tippet
+    leader.set(p[N - 1], end);
+    // a streamer's marabou breathes in the current
+    if (fly.userData.tail) fly.userData.tail.children.forEach((m, i) => { m.rotation.x = Math.sin(R.t * 7 + i) * 0.12; m.rotation.y = Math.sin(R.t * 5.3 + i * 1.7) * 0.1; });
+  };
+
+  /* ---------- rises ---------- */
+  function updateRise(dt, inp) {
+    if (!R.rise) {
+      R.nextRise -= dt;
+      if (R.nextRise > 0 || game.scared || !spot.fishZone(R.flyPos.x, R.flyPos.z)) return;
+      const rate = biteRate({ spotId: spot.id, mode: 'fly', chumActive: 0, time: game.timeName });
+      R.nextRise = clamp(-Math.log(1 - Math.random()) * 60 / rate, 2, 20);
+      const c = rollBite({ spotId: spot.id, mode: 'fly', lure: profile.fly || 'dry' });
+      if (c.kind !== 'fish') return;
+      const model = hookedModel(game, c);
+      const start = R.flyPos.clone().add(W[1].set(rand(-0.6, 0.6), -0.9, rand(-0.6, 0.6)));
+      model.group.position.copy(start);
+      scene.add(model.group);
+      R.rise = { c, model, start, t: 0, phase: 'up' };
+      return;
+    }
+    const r = R.rise;
+    r.t += dt;
+    const g = r.model.group;
+    if (r.phase === 'up') {
+      // the fish comes up under the fly and looks
+      const target = W[2].copy(R.flyPos).add(W[3].set(0, -0.12, 0));
+      g.position.lerp(target, 1 - Math.exp(-dt * 2.4));
+      g.lookAt(R.flyPos.x, R.flyPos.y, R.flyPos.z);
+      r.model.animate(game.time, { speed: 1.2 });
+      if (r.t > 0.9) {
+        if (R.drag > 0.18) {
+          // a dragging fly: it turns away
+          r.phase = 'refuse'; r.t = 0; water.addRipple(R.flyPos.x, R.flyPos.z, 0.15);
+          bus.emit('cast-grade', 'refuse');
+        } else {
+          r.phase = 'sip'; r.t = 0;
+          water.addRipple(R.flyPos.x, R.flyPos.z, 0.55); fx.splash(R.flyPos.x, R.flyPos.z, 0.18);
+          fightSfx.gulp(); bus.emit('signal', 'bite');
+        }
+      }
+    } else if (r.phase === 'sip') {
+      g.position.y = damp(g.position.y, R.flyPos.y - 0.05, 8, dt);
+      r.model.animate(game.time, { speed: 1.6, struggle: 0.2 });
+      if (inp.pressed) {
+        if (r.t > 0.12) { const c = r.c, m = r.model; R.rise = null; return R.hook(c, m); }
+        bus.emit('result', 'early'); removeRise(true);
+      } else if (r.t > 0.85 && selfHook('fly', 'wait', r.c)) { const c = r.c, m = r.model; R.rise = null; bus.emit('result', 'selfHook'); return R.hook(c, m); }
+      else if (r.t > 0.85) { bus.emit('result', 'late'); removeRise(true); }
+    } else if (r.phase === 'refuse' || r.phase === 'leave') {
+      g.position.y -= dt * 0.9;
+      g.rotateY(dt * 2.5);
+      r.model.animate(game.time, { speed: 2.2 });
+      if (r.t > 1.4) removeRise(false);
+    }
+  }
+  function removeRise(swimAway) {
+    if (!R.rise) return;
+    if (swimAway) { R.rise.phase = 'leave'; R.rise.t = 0; return; }
+    scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null;
+  }
+
+  R.hook = (c, model = null) => {
+    R.state = 'fight'; R.catch = c;
+    R.hookAt = R.flyPos.clone();      // the jaw takes the fly's place: the line does not jump
+    game.modeLineKg = lineFor('fly').breakKg; game.modeRodK = rodPowerFor('fly'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'fly', lineKg: lineFor('fly').breakKg, dragKg: lineFor('fly').breakKg * 0.4, maxDist: 60, landDist: 2.4 });
+    R.fight.dist = Math.max(2, cam.position.distanceTo(R.flyPos) - 1.5);
+    R.fish = model || hookedModel(game, c);
+    if (!model) scene.add(R.fish.group);
+    R.fishPos = R.fish.group.position.clone();
+    sfx.whoosh(0.6);
+    bus.emit('hooked', { c, quality: 1 });
+  };
+  R.forceHook = () => { if (R.state === 'drift') R.hook(rollBite({ spotId: spot.id, mode: 'fly', lure: profile.fly || 'dry' })); };
+  R.land = () => {
+    R.state = 'landing';
+    R.landPos = R.fishPos.clone(); R.landPos.y = water.heightAt(R.landPos.x, R.landPos.z, game.time) - 0.05;
+    bus.emit('landing', { pos: R.landPos.clone(), c: R.catch });
+    // a fish the tackle easily out-holds is swung out whole; anything near its limit needs the net
+    if (game.canSwing(R.catch)) game.swingLand(R.landPos, R.catch, () => R.finishLanding());
+    else game.netScoop(R.landPos, () => R.finishLanding());
+  };
+  R.finishLanding = () => {
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    R.fight = null; setContinuous({});
+    R.state = 'reveal';
+    bus.emit('landed', R.catch);
+  };
+  R.lose = (why) => {
+    if (why === 'snap' || why === 'spooled') sfx.snap();
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    R.fight = null; R.catch = null; setContinuous({});
+    bus.emit('result', why);
+    R.reset();
+  };
+  R.afterReveal = () => R.reset();
+  R.focus = () => (R.state === 'drift' ? R.flyPos : null);
+
+  // the fly cam: low on the water, downstream of the fly, looking up the current at it
+  const pipCam = new THREE.PerspectiveCamera(34, 1, 0.01, 200);
+  R.pipInfo = () => {
+    if (R.state !== 'drift') return null;
+    const f = spot.flowAt(R.flyPos.x, R.flyPos.z);
+    const fd = W[4].set(f.x, 0, f.y); if (fd.lengthSq() < 1e-6) fd.set(1, 0, 0); fd.normalize();
+    const side = W[5].crossVectors(fd, UP).normalize();
+    pipCam.position.copy(R.flyPos).addScaledVector(fd, 0.32).addScaledVector(side, 0.14);
+    pipCam.position.y = water.heightAt(pipCam.position.x, pipCam.position.z, game.time) + 0.05;
+    pipCam.lookAt(R.flyPos.x, R.flyPos.y + 0.01, R.flyPos.z);
+    return { camera: pipCam, label: 'fly', hide: [rod.group, tube.mesh], drag: R.drag };
+  };
+  R.dispose = () => { R.parts.forEach((o) => scene.remove(o)); if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; } if (R.rise) { scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null; } bus.emit('fly-meter', null); };
+  R.reset();
+  return R;
+}
+
+export const MODE_BUILDERS2 = { fly: createFlyMode };
+
+/* ---------- 冰钓 ----------
+   Drill a hole with the hand auger, sit on the bucket, drop a small jig to the depth the
+   flasher shows, and work it: lift, let it flutter down, pause. Fish come in on the
+   flasher as marks rising toward the jig; the spring bobber dips on a bite and a sharp
+   lift sets the hook. A tip-up waits at a second hole; when its flag springs up, run over
+   (T) and pull the fish in hand over hand. R moves to the next spot on the lake. */
+
+export function createIceMode(game) {
+  const R = baseRig(game);
+  const { scene, spot, fx, water } = game;
+  const cam = game.camera;
+  const ICE = spot.iceT || 0.32;
+  const reel = inlineReel();
+  const rod = createRod(rodFor('ice', { length: 0.86, butt: 0.0075, tip: 0.0011, guides: 4, reel, handle: 0.16, stiffness: 0.75, tipColor: 0xff6a1a, decal: 'FIDA ICE', decalSub: '28" UL', decalBg: '#14324a' }));
+  const rodLine = createRodLine(rod, game, { color: 0xe8f0f0 });
+  R.rodLine = rodLine;
+  const bob = springBobber();
+  const jig = iceJig();
+  // the line: from the spring bobber's eye, over the ice rim, down the bore to the jig. A rope of
+  // one length, its bore wall solid: nothing crosses the ice sheet, the rim or the drill.
+  const line = createLine({ points: 26, opacity: 0.85, color: 0xe8f0f0 });
+  line.heightAt = (x, z, t) => water.heightAt(x, z, t);
+  line.floatOnFilm = false; line.sunkDepth = 0.01; line.sink = true;
+  const lineMesh = line.mesh;
+  // the ice: its sheet is solid at the bore's rim. A point inside the sheet's thickness but
+  // outside the bore is pushed in through the wall; a point under the sheet's surface outside
+  // the bore is lifted onto it. (The bore is cut out of the ice sheet mesh, so this is the only
+  // solid the line can meet up here.)
+  line.colliders = [{ fn: (q) => {
+    // only the sheet's own thickness is solid: above it is air, below it open water
+    if (q.y > 0.004 || q.y < -ICE) return false;
+    const dx = q.x - R.holePos.x, dz = q.z - R.holePos.z, r = Math.hypot(dx, dz);
+    if (r < HR - 0.008) return false;                       // down the bore
+    if (r < 1e-4) return false;
+    // in the ice: pushed in to the bore's wall (the shorter way out of a 10 cm bore)
+    q.x = R.holePos.x + dx / r * (HR - 0.01); q.z = R.holePos.z + dz / r * (HR - 0.01);
+    return true;
+  } }];
+  R.iceLine = line;
+  const aug = auger();
+  const tu = tipUp();
+  scene.add(rod.group, bob.group, jig, lineMesh, aug.group, tu.group);
+  R.parts = [rod.group, bob.group, jig, lineMesh, aug.group, tu.group];
+  R.rod = rod; R.line = { vib: 0 };
+  R.camOffset = new THREE.Vector3();
+  R.fovT = 56;
+  R.camBias = null;
+
+  /* the hole: a 16 cm bore through clear blue ice with stacked growth layers, a wet grey
+     ring of slush at the rim, and the shavings the auger threw out lying in a soft low ring */
+  const HR = 0.105;   // a 21 cm bore: an 8-inch auger
+  // the bore wall: clear ice, lit from above, going dark toward the water
+  const iceWallMat = new THREE.MeshPhysicalMaterial({ color: 0x5c93a8, roughness: 0.1, transmission: 0.25, thickness: 0.05, side: THREE.BackSide, emissive: 0x08202a, emissiveIntensity: 0.25 });
+  iceWallMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vIY;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvIY = position.y;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vIY;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        // growth layers in the ice and trapped bubbles; whiter snow-ice in the top few cm
+        float band = 0.85 + 0.15 * sin(vIY * 160.0) * sin(vIY * 37.0);
+        diffuseColor.rgb *= band;
+        // white snow-ice in the top 3 cm, then the bore darkens down toward the water
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.91, 0.95), smoothstep(-0.03, 0.0, vIY));
+        diffuseColor.rgb *= 0.35 + 0.65 * smoothstep(-0.22, -0.01, vIY);`);
+  };
+  const shavingMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+  function makeHole() {
+    const g = new THREE.Group();
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(HR, HR * 0.98, ICE, 40, 8, true), iceWallMat);
+    wall.position.y = -ICE / 2;
+    // the shavings: a low lumpy ring from the rim out, wet and grey near the water
+    {
+      const RS = 48, AS = 64;
+      const pos = [], col = [], idx = [];
+      for (let i = 0; i <= RS; i++) for (let j = 0; j <= AS; j++) {
+        const u = i / RS, a = (j / AS) * Math.PI * 2;
+        // an irregular ring 25–35 cm out, thrown further on one side
+        const rOut = 0.165 + 0.022 * Math.sin(a * 3 + 0.7) * Math.sin(a * 2) + 0.022 * Math.cos(a - 0.6) + 0.008 * Math.sin(a * 9);
+        const r = lerp(HR, rOut, Math.pow(u, 1.15));
+        // thicker on the side the auger threw them, lumpy everywhere
+        const side = 0.65 + 0.35 * Math.cos(a - 0.6);
+        const n = 0.7 + 0.3 * Math.sin(a * 7 + u * 9) * Math.sin(a * 3 + 1.1) + 0.15 * Math.sin(a * 19 + u * 30);
+        // chips, not a sheet: a lumpy low bank that is highest just outside the rim
+        const lump = 0.6 + 0.4 * Math.sin(a * 13 + u * 21) * Math.sin(a * 5 + u * 8 + 0.6) + 0.25 * Math.sin(a * 31 + u * 44);
+        const h = 0.045 * Math.sin(Math.PI * Math.min(1, u * 1.3)) * Math.pow(1 - u, 1.1) * side * n * lump;
+        pos.push(Math.cos(a) * r, h, Math.sin(a) * r);
+        // shavings match the snow, wet grey slush at the lip, a darker damp ring under them
+        const wet = 1 - smooth(0.0, 0.22, u);
+        const c = lerp(0.74, 0.36, wet) * (0.92 + 0.08 * Math.sin(a * 17 + 2.3) * Math.sin(a * 7));
+        col.push(c * 0.95, c * 0.98, c);
+      }
+      for (let i = 0; i < RS; i++) for (let j = 0; j < AS; j++) { const a0 = i * (AS + 1) + j, b0 = a0 + AS + 1; idx.push(a0, a0 + 1, b0, b0, a0 + 1, b0 + 1); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geo.setIndex(idx); geo.computeVertexNormals();
+      const ring = new THREE.Mesh(geo, shavingMat); ring.receiveShadow = true; ring.castShadow = true;
+      g.add(ring);
+    }
+    g.add(wall);
+    // the water in the bore: dark, a few cm below the ice surface, slush floating on it
+    const hw = new THREE.Mesh(new THREE.CircleGeometry(HR * 0.99, 40), new THREE.MeshPhysicalMaterial({ color: 0x050c10, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05 }));
+    hw.rotation.x = -Math.PI / 2; hw.position.y = -0.03; g.add(hw);
+    const slushG = new THREE.RingGeometry(HR * 0.62, HR * 0.99, 40, 2);
+    const sp2 = slushG.attributes.position, sc2 = new Float32Array(sp2.count * 4);
+    for (let i = 0; i < sp2.count; i++) { const x = sp2.getX(i), y = sp2.getY(i); const r = Math.hypot(x, y) / HR; const nv = 0.5 + 0.5 * Math.sin(Math.atan2(y, x) * 11) * Math.sin(Math.atan2(y, x) * 4 + 1); sc2.set([0.66, 0.73, 0.76, Math.max(0, (r - 0.62) / 0.38) * (0.25 + 0.75 * nv) * 0.8], i * 4); }
+    slushG.setAttribute('color', new THREE.BufferAttribute(sc2, 4));
+    const slushM = new THREE.Mesh(slushG, new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, roughness: 0.5, depthWrite: false }));
+    slushM.rotation.x = -Math.PI / 2; slushM.position.y = -0.028; g.add(slushM);
+    // a few loose chips on top
+    const chipGeo = new THREE.DodecahedronGeometry(0.008, 0); chipGeo.scale(1.3, 0.4, 1);
+    const chips = new THREE.InstancedMesh(chipGeo, new THREE.MeshStandardMaterial({ color: 0xe8f0f4, roughness: 0.3 }), 70);
+    const o = new THREE.Object3D();
+    for (let i = 0; i < 70; i++) {
+      const a = rand(-3, 3), r = HR + 0.02 + Math.pow(Math.random(), 1.6) * 0.16;
+      o.position.set(Math.cos(a) * r, 0.02 * Math.max(0, 1 - r / 0.25) + 0.004, Math.sin(a) * r);
+      o.rotation.set(rand(-0.3, 0.3), rand(0, 6), rand(-0.3, 0.3)); o.scale.setScalar(rand(0.4, 1.4));
+      o.updateMatrix(); chips.setMatrixAt(i, o.matrix);
+    }
+    chips.castShadow = true;
+    g.add(chips);
+    // seen from below: daylight pouring through the hole
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(HR, 24), new THREE.MeshBasicMaterial({ color: 0xdff4ff }));
+    glow.rotation.x = Math.PI / 2; glow.position.y = -ICE - 0.002;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(HR, 0.9, 6, 20, 1, true), new THREE.ShaderMaterial({
+      uniforms: { uTime: SHARED_TIME },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform float uTime; varying vec2 vUv; void main(){ float a = pow(vUv.y, 2.2) * 0.22 * (0.8 + 0.2 * sin(vUv.x * 40.0 + uTime)); gl_FragColor = vec4(vec3(0.75, 0.92, 1.0) * a, 1.0); }',
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+    }));
+    shaft.position.y = -ICE - 3;
+    g.add(glow, shaft);
+    g.visible = false;
+    return g;
+  }
+  const hole = makeHole();
+  const tipHole = makeHole();
+  scene.add(hole, tipHole);
+
+  R.spotIdx = 0;
+  R.holePos = new THREE.Vector3();
+  R.tipPos = new THREE.Vector3();
+  R.jigPos = new THREE.Vector3();
+  R.jigDepth = 0; R.jigV = 0;
+  R.fishers = [];
+  R.flasher = { maxD: 12, bottom: 6, jig: 0, fish: [] };
+
+  const fwdDir = () => yawDir(game.camYaw, 0, W[3]);
+  const rightDir = () => yawRight(game.camYaw, W[4]);
+
+  function place(idx) {
+    const hs = spot.holes[idx];
+    R.spotIdx = idx;
+    R.holePos.set(hs.x, 0, hs.z);
+    // the angler stands 0.85 m behind the hole to drill, facing the camera's way
+    const stand = W[0].copy(R.holePos).addScaledVector(fwdDir(), -0.3);
+    R.standTarget = new THREE.Vector3(stand.x - spot.angler.x, 0, stand.z - spot.angler.z);
+    R.bottom = spot.depthAt(hs.x, hs.z);
+    R.flasher.maxD = Math.ceil((R.bottom + 1) / 3) * 3;
+    R.flasher.bottom = R.bottom;
+    R.tipPos.copy(R.holePos).addScaledVector(rightDir(), 2.0).addScaledVector(fwdDir(), 2.2);
+    tu.group.position.copy(R.tipPos); tu.group.rotation.y = game.camYaw + 0.4;
+    tipHole.position.copy(R.tipPos); tipHole.visible = true;
+    tu.flagArm.rotation.z = Math.PI / 2 - 0.1;
+    R.flag = null; R.nextFlag = rand(70, 160);
+  }
+
+  R.reset = () => {
+    R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
+    R.state = 'drill'; R.drill = 0; R.crankA = 0; R.augT = 0;
+    hole.visible = false; water.mesh.visible = false;
+    if (spot.cutHole) spot.cutHole(0, 0, 0);
+    aug.group.visible = true; aug.group.rotation.set(0, 0, 0);
+    R.jigDepth = 0; R.jigV = 0;
+    clearFishers();
+    place(R.spotIdx);
+    bus.emit('hint', 'iceDrill');
+  };
+  R.resetAfterCatch = () => {
+    R.state = 'ready'; R.jigDepth = 0; R.jigV = 0; R.fight = null; R.fish = null;
+    rod.group.visible = true; lineMesh.visible = true; jig.visible = true;
+    bus.emit('hint', 'iceReady');
+  };
+
+  function clearFishers() { R.fishers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); }); R.fishers = []; }
+
+  /* ---------- per frame ---------- */
+  let crunchT = 0, breathT = 2;
+  R.update = (dt, inp) => {
+    R.t += dt;
+    rod.tremble = 0;
+    // walking between holes and sitting down on the bucket
+    const sitting = ['ready', 'drop', 'jig', 'bite', 'fight', 'landing', 'reveal'].includes(R.state) && !R.walking;
+    const target = W[1].copy(R.walkTo || R.standTarget || W[2].set(0, 0, 0));
+    if (!R.walkTo) target.addScaledVector(fwdDir(), -(R.sitBack || 0));
+    const before = R.camOffset.clone();
+    R.camOffset.x = damp(R.camOffset.x, target.x, R.walkTo ? 1.6 : 4, dt);
+    R.camOffset.z = damp(R.camOffset.z, target.z, R.walkTo ? 1.6 : 4, dt);
+    const moving = before.distanceTo(R.camOffset) / Math.max(dt, 1e-3);
+    R.walkPhase = (R.walkPhase || 0) + moving * dt * 5.5;
+    const bobY = moving > 0.3 ? Math.abs(Math.sin(R.walkPhase)) * 0.035 : 0;
+    R.camOffset.y = damp(R.camOffset.y, (sitting ? -0.62 : 0) + bobY, 3, dt);
+    // sitting down means a step back onto the bucket, so the hole sits in front of the knees
+    R.sitBack = damp(R.sitBack || 0, sitting && !R.handing ? 0.6 : 0, 3, dt);
+    const fb = fwdDir();
+    R.camOffset.x -= fb.x * (R.sitBack - (R._sb || 0)); R.camOffset.z -= fb.z * (R.sitBack - (R._sb || 0));
+    R._sb = R.sitBack;
+    if (moving > 0.3 && Math.random() < dt * moving * 2.2) sfx.crunch(0.35);       // footsteps in snow
+    // breath in the cold air
+    breathT -= dt;
+    if (breathT <= 0) {
+      breathT = rand(3.2, 4.6);
+      const at = W[5].copy(cam.position).addScaledVector(fwdDir(), 0.5); at.y -= 0.18;
+      const day = game.sky ? 1 - game.sky.current.night * 0.8 : 1;
+      for (let i = 0; i < 6; i++) fx.normal.spawn(at.x + rand(-0.03, 0.03), at.y, at.z + rand(-0.03, 0.03), { life: 1.4 + Math.random(), vx: fwdDir().x * 0.3 + rand(-0.05, 0.05), vy: 0.1, vz: fwdDir().z * 0.3, drag: 1.2, size: 0.035, grow: 2.5, alpha: 0.07 * day, color: [0.92, 0.95, 1.0] });
+    }
+    // relocate
+    if (inp.keyR && ['drill', 'ready', 'jig', 'drop'].includes(R.state)) {
+      R.spotIdx = (R.spotIdx + 1) % spot.holes.length;
+      reel.turn(0, dt);
+      R.reset();
+      bus.emit('toast', `iceMove:${R.spotIdx}`);
+    }
+    tipUpUpdate(dt, inp);
+    const b = holdBase(cam, game.camYaw, 'inline', V[13], { lead: R.fight ? (R.holeK || 0) : 0 });
+    let pitchT = -0.5;
+    if (R.state === 'drill') {
+      drillUpdate(dt, inp);
+      rod.group.visible = false; bob.group.visible = false; lineMesh.visible = false; jig.visible = false;
+      R.camBias = { pitch: -0.62, yaw: 0 };
+      return;
+    }
+    // seated: look a little right of the rod so the hole and the bobber are clear of the left arm
+    R.camBias = R.state === 'hand' || R.state === 'tipland' ? { pitch: -0.62, yaw: 0 } : { pitch: -0.14, yaw: -0.12 };
+    // as a fish comes up the bore the angler leans over the hole to see it
+    if (R.state === 'fight' && R.holeK > 0.01) R.camBias = { pitch: lerp(-0.14, -0.32, R.holeK), yaw: lerp(-0.12, 0.02, R.holeK) };
+    if (R.state === 'hand' || R.state === 'tipland') { handUpdate(dt, inp); return; }
+    rod.group.visible = true; bob.group.visible = true; lineMesh.visible = R.state !== 'reveal'; jig.visible = !['fight', 'landing', 'reveal'].includes(R.state);
+    if (R.state === 'ready') {
+      R.jigDepth = 0;
+      if (inp.pressed) { R.state = 'drop'; reel.setBail(true); sfx.click(); bus.emit('hint', 'iceDrop'); }
+    } else if (R.state === 'drop') {
+      // free spool: the jig flutters down; click again to stop it, or it stops on the bottom
+      R.jigV = damp(R.jigV, -0.95, 3, dt);
+      R.jigDepth = Math.min(R.bottom - 0.05, R.jigDepth - R.jigV * dt);
+      // free spool: the spool runs on its own as the jig takes line; the handle stays still
+      reel.turn(0, dt); if (reel.payOut) reel.payOut(Math.max(0, -R.jigV) * dt);
+      if (inp.pressed || R.jigDepth >= R.bottom - 0.06) {
+        if (R.jigDepth >= R.bottom - 0.06) { sfx.thud(); bus.emit('cast-grade', 'bottom'); }
+        R.state = 'jig'; reel.setBail(false); R.lastLift = R.t; R.liftCount = 0; R.nextFish = rand(3, 8);
+        bus.emit('hint', 'iceJig');
+      }
+    } else if (R.state === 'jig' || R.state === 'bite') {
+      jigUpdate(dt, inp);
+      pitchT = -0.5 + (R.liftT || 0) * 0.55;
+    } else if (R.state === 'fight' || R.state === 'landing') {
+      fightUpdate(dt, inp);
+      pitchT = R.state === 'landing' ? 0.2 : (inp.down ? -0.05 : -0.3);
+    } else if (R.state === 'reveal') pitchT = -0.3;
+    R.liftT = Math.max(0, (R.liftT || 0) - dt * 3.2);
+    R.pitch = damp(R.pitch == null ? -0.5 : R.pitch, pitchT, 12, dt);
+    // the rod is aimed so its tip hangs over the hole; lifts and the fight raise it from there
+    {
+      const dx = R.holePos.x - b.x, dz = R.holePos.z - b.z, h = Math.hypot(dx, dz), L = rod.length;
+      const aimPitch = h < L * 0.98 ? -Math.acos(clamp(h / L, 0, 1)) : -0.05;
+      const yawH = Math.atan2(-dx, -dz);
+      rod.pose(b, yawDir(yawH, clamp(aimPitch + (R.pitch + 0.5), -1.3, 0.6), W[6]));
+    }
+    // the line pulls the tip toward the hole; a fish pulls hard
+    const tip = rod.tipPos;
+    const pull = R.state === 'fight' ? R.tension * 9.8 : 0.25 + (R.biteDip || 0) * 1.5;
+    const force = W[7].subVectors(R.holePos, tip).normalize().multiplyScalar(pull);
+    rod.load(force, 0);
+    rod.update(dt);
+    rodLine.update();
+    // the spool: the line out is the jig's depth plus the bit above the ice
+    if (reel.setLineOut) reel.setLineOut(R.jigDepth + ICE + 0.5);
+    // the spring bobber on the tip
+    R.biteDip = damp(R.biteDip || 0, R.state === 'bite' ? R.dipT : 0, 18, dt);
+    bob.set(tip, rod.axis, clamp((R.biteDip || 0) + (R.state === 'fight' ? 0.9 : 0) + (R.state === 'drop' ? 0.1 : 0) + Math.sin(R.t * 2.1) * 0.01, 0, 1));
+    bob.group.updateMatrixWorld(true);
+    const bobEnd = bob.endPos(W[8]);
+    // the jig on the line
+    const target2 = R.state === 'fight' || R.state === 'landing' ? (R.state === 'fight' && R.mouthPos ? R.mouthPos : R.fishPos) : R.jigPos.set(R.holePos.x + Math.sin(R.t * 0.7) * 0.03 * R.jigDepth * 0.2, -ICE - R.jigDepth, R.holePos.z + Math.cos(R.t * 0.5) * 0.03 * R.jigDepth * 0.2);
+    // back to just under the hole after a fish: reeled up, not snapped there
+    if (R.state === 'ready' || R.state === 'reveal') {
+      const want = W[11].set(R.holePos.x, water.level - 0.08, R.holePos.z);
+      if (R.jigPos.distanceTo(want) > 0.2) R.jigPos.lerp(want, 1 - Math.exp(-6 * dt)); else R.jigPos.copy(want);
+    }
+    jig.position.copy(R.jigPos);
+    jig.rotation.set(0.2 + (R.jigV > 0.2 ? -0.6 : R.jigV < -0.2 ? 0.5 : 0), R.t * 0.4 + Math.sin(R.t * 9) * (Math.abs(R.jigV) * 0.6), Math.sin(R.t * 13) * Math.abs(R.jigV) * 0.4);
+    // line: bobber end -> a slight sag -> the hole -> straight down to the jig
+    // line: from the bobber's end straight down through the hole to the jig
+    const top = W[9].set(bobEnd.x, water.level, bobEnd.z);
+    top.x = lerp(top.x, R.holePos.x, 0.5); top.z = lerp(top.z, R.holePos.z, 0.5);
+    // the jig's weight holds it straight; a bite dips the bobber end and the rope follows
+    line.length = Math.max(bobEnd.distanceTo(target2) * 1.002, 0.05);
+    line.step(dt, bobEnd, target2, { time: game.time });
+    // the flasher
+    R.flasher.jig = ['drop', 'jig', 'bite'].includes(R.state) ? R.jigDepth : R.state === 'fight' ? clamp(-(R.fishPos.y + ICE), 0, R.bottom) : -1;
+    R.flasher.fish = R.fishers.map((f) => ({ d: clamp(-(f.pos.y + ICE), 0, R.bottom), s: Math.min(1, f.c.weightKg / 3 + 0.3), near: Math.max(0, 1 - Math.hypot(f.pos.x - R.holePos.x, f.pos.z - R.holePos.z) / 2.5) }));
+    if (R.state === 'fight') R.flasher.fish = [{ d: R.flasher.jig, s: 1, near: 1 }];
+  };
+
+  /* ---------- drilling ---------- */
+  function drillUpdate(dt, inp) {
+    const gp = W[0].copy(R.holePos);
+    const down = inp.down;
+    if (down) {
+      R.crankA += dt * 9;
+      R.drill = Math.min(1, R.drill + dt / 3.2);
+      crunchT -= dt;
+      if (crunchT <= 0) { crunchT = 0.075 + Math.random() * 0.04; sfx.crunch(0.6 + R.drill * 0.4); }
+      // chips spin off the flights
+      for (let i = 0; i < 3; i++) {
+        const a = R.crankA * 3 + Math.random() * 6;
+        fx.normal.spawn(gp.x + Math.cos(a) * 0.08, 0.04, gp.z + Math.sin(a) * 0.08, {
+          life: 0.5 + Math.random() * 0.4, vx: Math.cos(a) * rand(0.4, 1.2), vy: rand(0.4, 1.4), vz: Math.sin(a) * rand(0.4, 1.2), grav: 9.8, drag: 0.8,
+          size: 0.012 + Math.random() * 0.016, alpha: 0.95, color: [0.95, 0.98, 1.0]
+        });
+      }
+      game.shake = Math.max(game.shake || 0, 0.12);
+    }
+    aug.spin(R.crankA);
+    const sink = R.drill * (ICE + 0.06);
+    aug.group.position.set(gp.x, -sink, gp.z);
+    if (R.drill >= 1 && R.state === 'drill') {
+      // through: water rushes up the hole
+      sfx.gurgle(); sfx.splash(0.4);
+      for (let i = 0; i < 50; i++) {
+        const a = Math.random() * 6.28;
+        fx.normal.spawn(gp.x + Math.cos(a) * 0.05, 0.02, gp.z + Math.sin(a) * 0.05, { life: 0.6, vx: Math.cos(a) * 0.5, vy: rand(0.5, 1.6), vz: Math.sin(a) * 0.5, grav: 9.8, drag: 0.6, size: 0.012, alpha: 0.7, color: [0.55, 0.7, 0.78] });
+      }
+      hole.position.copy(gp); hole.visible = true;
+      // cut the bore out of the ice sheet, or the solid sheet hides everything below it
+      if (spot.cutHole) spot.cutHole(gp.x, gp.z, HR);
+      water.mesh.position.set(gp.x, water.level, gp.z); water.mesh.visible = true;
+      R.state = 'augerOut'; R.augT = 0;
+      bus.emit('cast-grade', 'through');
+    }
+    // hands: right on the crank grip going round, left on the top knob
+    R.armsPose = () => {
+      aug.grip.updateWorldMatrix(true, false); aug.top.updateWorldMatrix(true, false);
+      const gw = aug.grip.getWorldPosition(W[1]);
+      const top = aug.top.getWorldPosition(W[2]).add(W[7].set(0, 0.03, 0));
+      // right hand round the turning grip, thumb up; left hand cupped over the knob, pressing down
+      return { right: { at: gw, axis: W[3].set(0, 1, 0), palm: W[4].subVectors(top, gw).setY(0).normalize(), pose: 'grip' }, left: { at: top, axis: W[5].copy(fwdDir()), palm: W[6].set(0, -1, 0), pose: 'rest' } };
+    };
+  }
+
+  R.armsCustom = (arms, camera) => {
+    /* The auger is turned by the drill, not by a hand in front of the lens: a hand that drags
+       the forearm round about the elbow reads as a puppet, so while the hole is being cut the
+       hands are simply not shown (the user allowed this outright). */
+    if (R.state === 'drill') { arms.free(camera, {}); return true; }
+    if (R.state === 'augerOut') { arms.free(camera, {}); return true; }
+    if ((R.state === 'hand' || R.state === 'tipland') && R.handPose) { arms.free(camera, R.handPose); return true; }
+    return false;
+  };
+
+  const prevUpdate = R.update;
+  R.update = (dt, inp) => {
+    if (R.state === 'augerOut') {
+      // lift the auger clear and lay it on the ice
+      R.augT += dt;
+      const u = clamp(R.augT / 1.2, 0, 1);
+      const side = W[0].copy(R.holePos).addScaledVector(rightDir(), -0.75).addScaledVector(fwdDir(), 0.3);
+      aug.group.position.lerpVectors(R.holePos, side, smooth(0.45, 1, u));
+      aug.group.position.y = Math.sin(Math.PI * Math.min(1, u * 1.4)) * 0.6 + (u > 0.7 ? -0.02 : 0);
+      aug.group.rotation.z = smooth(0.4, 1, u) * (Math.PI / 2 - 0.05);
+      aug.group.rotation.y = game.camYaw + 0.3;
+      R.camBias = { pitch: -0.15, yaw: 0 };
+      if (u >= 1) { R.state = 'ready'; bus.emit('hint', 'iceReady'); }
+      return prevUpdate(dt, { ...inp, pressed: false, down: false });
+    }
+    return prevUpdate(dt, inp);
+  };
+
+  /* ---------- jigging and the fish that come to it ---------- */
+  function jigUpdate(dt, inp) {
+    // tap: lift the jig; hold: reel up slowly; right click: shimmy in place
+    if (inp.pressed) {
+      R.pressT = R.t;
+      if (R.state === 'bite') return setHook();
+      R.jigV = 1.3; R.liftT = 1; R.lifts = (R.lifts || []).filter((t) => R.t - t < 4); R.lifts.push(R.t);
+      R.lastLift = R.t; sfx.whoosh(0.08);
+    }
+    if (inp.down && R.t - (R.pressT || 0) > 0.3) { R.jigDepth = Math.max(0.3, R.jigDepth - dt * 0.45 * (inp.gearMul || 1)); reel.turn(12, dt); R.lastLift = R.t; }
+    if (inp.rightPressed) { R.shimmy = 1.2; R.lastLift = R.t - 0.4; }
+    R.shimmy = Math.max(0, (R.shimmy || 0) - dt);
+    // hold F: open the reel and let the jig drop deeper (to the bottom if you keep holding)
+    if (inp.letOut && R.state === 'jig') {
+      if (!R.letting) { R.letting = true; reel.setBail(true); sfx.click(); }
+      R.jigDepth = Math.min(R.bottom - 0.05, R.jigDepth + dt * 0.9);
+      if (reel.payOut) reel.payOut(0.9 * dt); R.jigV = -0.4;
+    } else if (R.letting) { R.letting = false; reel.setBail(false); sfx.click(); R.lastLift = R.t; }
+    // jig physics: up fast, then a fluttering fall back to where the line holds it
+    R.jigV = damp(R.jigV, 0, 4.5, dt);
+    R.jigDepth = clamp(R.jigDepth - R.jigV * dt * 0.55 + (R.jigV < 0.3 ? dt * 0.12 : 0) * 0, 0.2, R.bottom - 0.05);
+    R.liftOffset = damp(R.liftOffset || 0, R.jigV > 0.2 ? 0.28 : 0, R.jigV > 0.2 ? 14 : 2.2, dt);
+    R.jigPos.y = -ICE - R.jigDepth + R.liftOffset + (R.shimmy > 0 ? Math.sin(R.t * 40) * 0.008 : 0);
+    // fish arrive
+    R.nextFish -= dt;
+    if (R.nextFish <= 0 && R.fishers.length < 2 && !game.scared) {
+      const ch = game.chumAt(R.holePos);
+      const rate = biteRate({ spotId: spot.id, mode: 'ice', chumActive: ch, time: game.timeName });
+      R.nextFish = clamp(-Math.log(1 - Math.random()) * 45 / rate, 4, 30);
+      const c = rollBite({ spotId: spot.id, mode: 'ice', depth: R.jigDepth + ICE, chum: ch });
+      if (c.kind === 'fish') {
+        const model = hookedModel(game, c);
+        const a = Math.random() * 6.28;
+        const pos = new THREE.Vector3(R.holePos.x + Math.cos(a) * 4, -ICE - clamp(R.jigDepth + rand(-1.5, 2.5), 0.5, R.bottom - 0.2), R.holePos.z + Math.sin(a) * 4);
+        model.group.position.copy(pos);
+        scene.add(model.group);
+        R.fishers.push({ c, model, pos, interest: 0.4, t: 0, missed: 0 });
+      }
+    }
+    const still = R.t - (R.lastLift || 0);
+    const lifts = (R.lifts || []).filter((t) => R.t - t < 4).length;
+    for (let i = R.fishers.length - 1; i >= 0; i--) {
+      const fo = R.fishers[i];
+      fo.t += dt;
+      // likes: a lift or two then a pause, or a shimmy; dislikes: frantic jigging or a jig left dead too long
+      let like = 0;
+      if (still < 0.4) like = lifts > 6 ? -0.5 : 0.25;
+      else if (still < 3.5) like = 0.45;
+      else like = -0.12;
+      if (R.shimmy > 0) like += 0.35;
+      fo.interest = clamp(fo.interest + like * dt * 0.45, 0, 1);
+      const to = W[0].copy(R.jigPos).add(W[1].set(Math.sin(fo.t) * 0.4 * (1 - fo.interest), -0.25 * (1 - fo.interest), Math.cos(fo.t * 0.8) * 0.4 * (1 - fo.interest)));
+      fo.pos.lerp(to, 1 - Math.exp(-dt * (0.35 + fo.interest * 1.4)));
+      fo.model.group.position.copy(fo.pos);
+      fo.model.group.lookAt(R.jigPos);
+      fo.model.animate(game.time, { speed: 0.6 + fo.interest });
+      const close = fo.pos.distanceTo(R.jigPos) < 0.35;
+      if (R.state === 'jig' && close && fo.interest > 0.72 && still > 0.5 && Math.random() < dt * 1.8) {
+        R.state = 'bite'; R.biteT = 0; R.biter = fo; R.dipT = rand(0.35, 1);
+        sfx.tick(); bus.emit('signal', 'bite');
+      }
+      if (fo.interest <= 0.02 || fo.t > 40) { scene.remove(fo.model.group); disposeTree(fo.model.group); R.fishers.splice(i, 1); }
+    }
+    if (R.state === 'bite') {
+      R.biteT += dt;
+      R.dipT = 0.3 + 0.7 * Math.abs(Math.sin(R.biteT * 9));       // the bobber nods
+      if (R.biteT > 0.75 && R.biter && selfHook('ice', 'wait', R.biter.c)) {
+        // nobody struck and it hooked itself on the lift
+        bus.emit('result', 'selfHook');
+        setHook();
+      } else if (R.biteT > 0.75) {
+        // it let go
+        R.state = 'jig'; R.biter.interest *= 0.6; R.biter.missed++; R.biter = null;
+        bus.emit('result', 'late');
+      }
+    }
+  }
+
+  function setHook() {
+    const fo = R.biter;
+    R.fishers = R.fishers.filter((f) => f !== fo);
+    clearFishers();
+    R.biter = null;
+    R.hook(fo.c, fo.model);
+  }
+
+  R.hook = (c, model = null) => {
+    R.state = 'fight'; R.catch = c;
+    R.hookAt = R.jigPos.clone();      // the jaw takes the jig's place: the line does not jump
+    const lk = lineFor('ice').breakKg;
+    // through a hole: the run is the lake's depth plus a little, not an open-water sprint
+    // through a hole: the run is bounded by the bore, not by open water
+    game.modeLineKg = lk; game.modeRodK = rodPowerFor('ice'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'ice', lineKg: lk, dragKg: lk * 0.4, maxDist: R.bottom + 16, landDist: 1.0, holdDist: R.bottom + 3 });
+    R.fight.dist = R.jigDepth + 0.3;
+    R.fish = model || hookedModel(game, c);
+    if (!model) scene.add(R.fish.group);
+    R.fishPos = R.fish.group.position.clone();
+    R.liftT = 1;
+    sfx.whoosh(0.4);
+    bus.emit('hooked', { c, quality: 1 });
+  };
+  R.forceHook = () => { if (['jig', 'bite'].includes(R.state)) R.hook(rollBite({ spotId: spot.id, mode: 'ice', depth: R.jigDepth + ICE })); };
+
+  function fightUpdate(dt, inp) {
+    const f = R.fight;
+    if (R.state === 'fight') {
+      f.dragKg = lineFor('ice').breakKg * 0.4;
+      f.step(dt, { reel: inp.down, side: clamp(inp.nx * 1.4, -1, 1), gear: inp.gearMul || 1, rodAngle: Math.asin(clamp(rod.axis.y, -1, 1)) });
+      if (f.result) return R.lose(f.result);
+      bus.emit('hint', f.canLand ? 'iceLand' : 'fight');
+      if (f.canLand && inp.space) { R.state = 'landing'; R.landT = 0; sfx.splash(0.5); }
+      // under the ice the fish is below the hole, out to the side when it runs
+      const vert = Math.min(Math.max(0.15, f.dist), R.bottom - 0.2);
+      const horiz = Math.sqrt(Math.max(0, f.dist * f.dist - vert * vert)) + Math.abs(f.lateral) * 0.6;
+      const dir = W[0].set(Math.cos(f.heading + f.lateral), 0, Math.sin(f.heading + f.lateral));
+      const fp = W[1].copy(R.holePos).addScaledVector(dir, horiz);
+      fp.y = -ICE - vert;
+      // the last of it: the beaten fish is drawn up into the bore, nose first, and shows in the
+      // hole just under the slush — the moment an ice angler waits for
+      const ck = clamp(((f.close || 0) - 0.45) / 0.45, 0, 1) * clamp((0.45 - f.stamina) / 0.3, 0, 1);
+      R.holeK = damp(R.holeK || 0, f.canLand ? 1 : ck, 1.5, dt);
+      if (R.holeK > 0.001) {
+        fp.x = lerp(fp.x, R.holePos.x, R.holeK); fp.z = lerp(fp.z, R.holePos.z, R.holeK);
+        fp.y = lerp(fp.y, -ICE + 0.1, R.holeK * R.holeK);
+      }
+      R.fishPos.lerp(fp, 1 - Math.exp(-4 * dt));
+      R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[12].subVectors(R.holePos, R.fishPos).setY(0), f, dt, game.time));
+      if (R.hookAt) { const d = W[13].subVectors(R.hookAt, R.mouthPos); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); R.mouthPos.add(d); R.hookAt = null; }
+      R.fish.animate(game.time, { speed: f.behaviour === 'run' ? 2.4 : 0.9, struggle: f.stamina < 0.3 ? 0.4 : 0.1, bend: f.lateral * 0.3 });
+      R.tension = f.tension;
+      reel.turn(inp.down && f.tension < f.dragKg ? 12 * (inp.gearMul || 1) : 0, dt);
+      { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
+      fightFeel(R, game, f, inp, dt, null, inp.down && f.tension < f.dragKg ? 0.6 * (inp.gearMul || 1) : 0, f.tension > f.dragKg ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.3) + 0.4, 0, 1) : 0);
+    } else {
+      // landing: up through the hole head first, then onto the ice to flop beside it
+      R.landT += dt;
+      const u = R.landT;
+      const len = R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.4;
+      const g = R.fish.group;
+      if (u < 0.7) {
+        const k = u / 0.7;
+        g.position.set(R.holePos.x, lerp(R.fishPos.y, len * 0.6, smooth(0, 1, k)), R.holePos.z);
+        g.lookAt(R.holePos.x, g.position.y + 1, R.holePos.z + 0.001);
+        if (k > 0.5 && !R.splashed) { R.splashed = true; fx.normal.spawn(R.holePos.x, 0.05, R.holePos.z, { life: 0.5, vy: 1.4, grav: 9.8, size: 0.03, alpha: 0.6 }); sfx.splash(0.6); for (let i = 0; i < 20; i++) fx.normal.spawn(R.holePos.x, 0.02, R.holePos.z, { life: 0.6, vx: rand(-0.8, 0.8), vy: rand(0.6, 1.8), vz: rand(-0.8, 0.8), grav: 9.8, size: 0.012, alpha: 0.7, color: [0.6, 0.72, 0.8] }); }
+      } else {
+        const k = clamp((u - 0.7) / 0.5, 0, 1);
+        const restP = W[2].copy(R.holePos).addScaledVector(rightDir(), 0.35).addScaledVector(fwdDir(), -0.1);
+        g.position.lerpVectors(W[3].set(R.holePos.x, len * 0.6, R.holePos.z), restP.setY(0.04 + Math.abs(Math.sin(u * 7)) * 0.06 * (1 - clamp((u - 1.2) / 1.5, 0, 1))), smooth(0, 1, k));
+        g.rotation.set(0, game.camYaw + 1.2, Math.PI / 2 * smooth(0, 1, k) + Math.sin(u * 14) * 0.25 * (1 - clamp((u - 1.2) / 1.5, 0, 1)));
+        if (k >= 1 && !R.thudded) { R.thudded = true; sfx.thud(); fightSfx.thrash(0.4); }
+      }
+      R.fish.animate(game.time, { speed: 1.5, struggle: 0.8 });
+      R.fishPos.copy(g.position);
+      if (u > 2.6) {
+        R.splashed = R.thudded = false;
+        bus.emit('landing', { pos: R.fishPos.clone(), c: R.catch, noNet: true });
+        R.finishLanding();
+      }
+    }
+  }
+
+  R.finishLanding = () => {
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    R.fight = null; setContinuous({});
+    R.state = R.state === 'tipland' ? 'reveal' : 'reveal';
+    R.afterTip = R.handing; R.handing = false;
+    if (R.afterTip) bus.emit('tipup-catch', R.catch);
+    bus.emit('landed', R.catch);
+  };
+  R.lose = (why) => {
+    if (why === 'snap' || why === 'spooled') sfx.snap();
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    R.fight = null; R.catch = null; setContinuous({});
+    bus.emit('result', why);
+    if (R.handing) { R.handing = false; R.walkTo = null; }
+    R.resetAfterCatch();
+  };
+  R.afterReveal = () => { if (R.afterTip) { R.walkTo = null; R.afterTip = false; } R.resetAfterCatch(); };
+
+  /* ---------- the tip-up ---------- */
+  function tipUpUpdate(dt, inp) {
+    const arm = tu.flagArm;
+    if (!R.flag) {
+      R.nextFlag -= dt;
+      arm.rotation.z = damp(arm.rotation.z, Math.PI / 2 - 0.1, 4, dt);
+      if (R.nextFlag <= 0 && ['jig', 'ready', 'drop'].includes(R.state)) {
+        const d = spot.depthAt(R.tipPos.x, R.tipPos.z);
+        const c = rollBite({ spotId: spot.id, mode: 'ice', depth: d * 0.6 });
+        if (c.kind === 'fish') { R.flag = { t: 0, c }; sfx.boing(); bus.emit('signal', 'flag'); bus.emit('hint', 'iceFlag'); }
+        R.nextFlag = rand(80, 180);
+      }
+      return;
+    }
+    R.flag.t += dt;
+    // the flag springs up and wobbles on its spring
+    const k = R.flag.t;
+    arm.rotation.z = Math.sin(k * 14) * 0.25 * Math.exp(-k * 2.2) + 0.05 * Math.sin(game.time * 3);
+    if (R.flag.t > 30 && !R.handing) { R.flag = null; bus.emit('result', 'tipLost'); bus.emit('hint', R.state === 'jig' ? 'iceJig' : 'iceReady'); return; }
+    if (inp.keyT && !R.handing && ['jig', 'ready', 'drop', 'bite'].includes(R.state)) {
+      // run over: leave the rod by the hole, take the tip-up line in hand
+      R.prevState = R.state;
+      R.handing = true;
+      R.walkTo = new THREE.Vector3().copy(R.tipPos).addScaledVector(fwdDir(), -0.55).sub(W[0].set(spot.angler.x, 0, spot.angler.z)).setY(0);
+      R.state = 'hand';
+      clearFishers();
+      R.handFight = createFight(R.flag.c, { mode: 'tai', rod: false, lineKg: 14, dragKg: null, maxDist: spot.depthAt(R.tipPos.x, R.tipPos.z) + 6, landDist: 1.2 });
+      R.handFight.dist = spot.depthAt(R.tipPos.x, R.tipPos.z) * 0.7;
+      R.catch = R.flag.c;
+      R.fish = hookedModel(game, R.flag.c); scene.add(R.fish.group);
+      R.fishPos = new THREE.Vector3(R.tipPos.x, -ICE - 2, R.tipPos.z);
+      R.flag = null;
+      bus.emit('hooked', { c: R.catch, quality: 1 });
+    }
+  }
+
+  /* hand over hand on the tip-up line: hold to pull, let go to let it run through the fingers */
+  const handLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x2a2a2a }));
+  handLine.frustumCulled = false; handLine.visible = false;
+  scene.add(handLine);
+  function handUpdate(dt, inp) {
+    rod.group.visible = false; bob.group.visible = false; lineMesh.visible = false; jig.visible = false;
+    handLine.visible = R.state === 'hand';
+    const f = R.handFight;
+    if (R.state === 'hand') {
+      const there = R.camOffset.distanceTo(R.walkTo) < 0.25;
+      if (!there) { bus.emit('hint', 'iceRun'); return; }
+      R.fight = f;
+      f.step(dt, { lift: inp.down, side: clamp(inp.nx * 1.4, -1, 1), gear: 1 });
+      if (f.result) { handLine.visible = false; return R.lose(f.result); }
+      bus.emit('hint', f.canLand ? 'iceLand' : 'iceHand');
+      const vert = Math.min(Math.max(0.15, f.dist), spot.depthAt(R.tipPos.x, R.tipPos.z) - 0.2);
+      const dir = W[0].set(Math.cos(f.heading + f.lateral), 0, Math.sin(f.heading + f.lateral));
+      const horiz = Math.sqrt(Math.max(0, f.dist * f.dist - vert * vert));
+      const fp = W[1].copy(R.tipPos).addScaledVector(dir, horiz); fp.y = -ICE - vert;
+      R.fishPos.lerp(fp, 1 - Math.exp(-4 * dt));
+      R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[12].subVectors(R.tipPos, R.fishPos).setY(0), f, dt, game.time));
+      R.fish.animate(game.time, { speed: f.behaviour === 'run' ? 2.2 : 0.8, struggle: f.stamina < 0.3 ? 0.4 : 0.1 });
+      R.tension = f.tension;
+      fightFeel(R, game, f, { ...inp }, dt, null, inp.down ? 0.0 : 0, !inp.down && f.behaviour === 'run' ? 0.5 : 0);
+      // hands: alternate pulling the line up out of the hole
+      R.pullPh = (R.pullPh || 0) + (inp.down ? dt * 4.5 : 0);
+      const up = W[2].set(0, 1, 0);
+      const base = W[3].copy(R.tipPos); base.y = 0.35;
+      const rp = W[4].copy(base).addScaledVector(rightDir(), 0.1).add(W[5].set(0, 0.15 + Math.max(0, Math.sin(R.pullPh)) * 0.3, 0));
+      const lp = W[6].copy(base).addScaledVector(rightDir(), -0.1).add(W[7].set(0, 0.15 + Math.max(0, -Math.sin(R.pullPh)) * 0.3, 0));
+      R.handPose = { right: { at: rp.clone(), axis: up.clone(), palm: rightDir().clone().negate(), pose: 'grip' }, left: { at: lp.clone(), axis: up.clone(), palm: rightDir().clone(), pose: 'grip' } };
+      const hp = handLine.geometry.attributes.position;
+      const hi = rp.y > lp.y ? rp : lp;
+      hp.setXYZ(0, hi.x, hi.y, hi.z); hp.setXYZ(1, R.tipPos.x, 0.02, R.tipPos.z); const mp = R.mouthPos || R.fishPos; hp.setXYZ(2, mp.x, mp.y, mp.z);
+      hp.needsUpdate = true;
+      if (f.canLand && inp.space) { R.state = 'tipland'; R.landT = 0; R.holeSave = R.holePos.clone(); R.holePos.copy(R.tipPos); }
+    } else if (R.state === 'tipland') {
+      R.state = 'landing';
+      R.fight = f;
+      fightUpdate(dt, inp);
+      if (R.state === 'landing') R.state = 'tipland';
+      if (!R.fish) { R.holePos.copy(R.holeSave); }
+    }
+  }
+
+  // under the ice: beside the jig, a little below, looking at it (or at the fish)
+  const pipCam = new THREE.PerspectiveCamera(50, 1, 0.02, 60);
+  R.pipInfo = () => {
+    if (!['drop', 'jig', 'bite', 'fight'].includes(R.state)) return null;
+    const target = R.state === 'fight' && R.fishPos ? R.fishPos : R.jigPos;
+    const side = rightDir();
+    pipCam.position.copy(target).addScaledVector(side, 0.7).addScaledVector(fwdDir(), 0.35);
+    pipCam.position.y = Math.min(target.y + 0.12, -ICE - 0.08);
+    pipCam.lookAt(target);
+    return { camera: pipCam, label: 'hole', under: true };
+  };
+  R.focus = () => null;
+  R.baitPos = () => (['drop', 'jig', 'bite'].includes(R.state) ? R.holePos : null);
+  R.dispose = () => { R.parts.forEach((o) => scene.remove(o)); scene.remove(hole, tipHole, handLine); clearFishers(); if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; } water.mesh.visible = false; };
+  R.reset();
+  return R;
+}
+
+MODE_BUILDERS2.ice = createIceMode;

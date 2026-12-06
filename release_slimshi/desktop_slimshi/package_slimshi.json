@@ -1,0 +1,10 @@
+{
+  "name": "__NAME__",
+  "productName": "__PRODUCT__",
+  "version": "0.1.0",
+  "description": "__DESCRIPTION__",
+  "main": "main_slimshi.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "__AUTHOR__"
+}

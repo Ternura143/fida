@@ -1,0 +1,18 @@
+// SteamPipe app build script. Upload with:
+//   steamcmd +login <steam_build_account> +run_app_build "<abs path>/app_build_slimshi.vdf" +quit
+// Replace 1000000 / 1000001 / 1000002 with the AppID and DepotIDs from Steamworks (App Admin > SteamPipe > Depots).
+// ContentRoot is the folder that holds the electron output (build_desktop_slimshi.sh writes OUT/dist/...).
+"AppBuild"
+{
+	"AppID" "1000000"
+	"Desc" "Qingxi Angler build"
+	"ContentRoot" "/root/.cache/fida_release_cache_slimshi/desktop_build_slimshi/dist/"
+	"BuildOutput" "/root/.cache/fida_release_cache_slimshi/steam_output_slimshi/"
+	"SetLive" ""          // leave empty; set the build live by hand on a beta branch first
+	"Preview" "0"         // 1 = dry run: checks the file list, uploads nothing
+	"Depots"
+	{
+		"1000001" "depot_build_windows_slimshi.vdf"
+		"1000002" "depot_build_linux_slimshi.vdf"
+	}
+}

@@ -1,0 +1,811 @@
+/* Social: player accounts, boards, other people's ponds and tables.
+
+   Loaded as its own module from index.html; it waits for the game to boot, then attaches
+   itself as game.social / ui.social. Everything goes through /api/ on the same server.
+   When that is not there (static hosting, the shared zip) the game runs exactly as before:
+   the chip says "offline" and the panels explain that accounts need the online server.
+
+   The browser rolls every fish, so the server is the referee: a fish is reported when it is
+   hooked (the server checks it fits its species and hands back a ticket) and redeemed when it
+   is landed. Raids, protection, meals and kinship are all settled on the server; this file
+   only shows them and plays them out in the world. */
+
+import * as THREE from 'three';
+import { bus, clamp } from './core_slimshi.js';
+import { SPECIES, RARITY } from './content_slimshi.js';
+import { COOKS } from './cook_slimshi.js';
+import * as P from './profile_slimshi.js';
+import { buildFish } from './fish_slimshi.js';
+import { sign } from './props_slimshi.js';
+import { sfx } from './audio_slimshi.js';
+
+const { profile, save, isDev, makeFish } = P;
+const qs = new URLSearchParams(location.search);
+const zh = () => profile.settings.lang !== 'en';
+const tr = (a, b) => (zh() ? a : b);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const spName = (id) => (SPECIES[id] ? (zh() ? SPECIES[id].zh : SPECIES[id].en) : id);
+const kitchen = (k) => COOKS.find((x) => x.key === k);
+const fmtKg = (kg) => (kg >= 10 ? kg.toFixed(1) : kg.toFixed(2));
+const pct = (x) => `${(x * 100).toFixed(1)}%`;
+const ago = (t) => {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return tr('刚刚', 'just now');
+  if (s < 3600) return tr(`${Math.round(s / 60)} 分钟前`, `${Math.round(s / 60)} min ago`);
+  if (s < 86400) return tr(`${Math.round(s / 3600)} 小时前`, `${Math.round(s / 3600)} h ago`);
+  return tr(`${Math.round(s / 86400)} 天前`, `${Math.round(s / 86400)} d ago`);
+};
+const wait = (s) => (s >= 3600 ? tr(`${Math.ceil(s / 3600)} 小时`, `${Math.ceil(s / 3600)} h`) : s >= 60 ? tr(`${Math.ceil(s / 60)} 分钟`, `${Math.ceil(s / 60)} min`) : tr(`${s} 秒`, `${s} s`));
+
+/* what the server's refusals mean, in the player's language */
+const ERR_ZH = {
+  name: '名字 2–16 个字：中文、英文、数字、空格和 - _ · 都行。',
+  pin: 'PIN 6–32 位，不能是连号、同一个字重复，也不能和名字一样。',
+  taken: '这个名字（或者看起来一样的名字）已经有人用了。',
+  wrong: '名字或 PIN 不对。',
+  slow: '试得太快了，等几分钟再来。',
+  login: '先登录。',
+  guarded: '这条鱼有保护，偷不走也炸不死。',
+  gone: '这条鱼已经不在了。',
+  new: '先自己钓上 3 条鱼，才能去别人家。',
+  owner: '这家今天已经丢得够多了，放过他吧。',
+  cap: '今天偷够了。',
+  wait: '塘主还盯着呢，过一会儿再来。',
+  full: '满了。',
+  self: '这是你自己家。',
+  used: '这条鱼已经处理过了。'
+};
+const errText = (r) => (zh() && ERR_ZH[r.code] ? ERR_ZH[r.code] : (r.msg || tr('出错了', 'Something went wrong')));
+
+export function createSocial(game, ui, engine) {
+  const S = {
+    online: null, user: null, me: null,
+    raid: null,                // the real pond being visited: { owner, name, fish }
+    blast: null,               // { promise, result } of a charge thrown into it
+    unseen: 0, notices: [], lastNotice: 0,
+    pond: null                 // my own pond as the server last said
+  };
+  const stolen = new Set();        // fish taken in a raid this session, until settled
+  const h = ui.h;
+
+  /* A small picture of a fish, drawn once per look from the real model (the same way the
+     game's own thumbnails are made), so the tank lists show fish rather than words. */
+  const art = new Map();
+  function fishArt(look) {
+    if (art.has(look)) return art.get(look);
+    let url = '';
+    try {
+      const W = 220, H = 96;
+      const sc = new THREE.Scene();
+      sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 1.5));
+      const dl = new THREE.DirectionalLight(0xffffff, 2.4); dl.position.set(1, 2, 3); sc.add(dl);
+      const cam = new THREE.PerspectiveCamera(20, W / H, 0.1, 20); cam.position.set(0, 0, 3.1);
+      const f = buildFish(look);
+      f.group.rotation.y = Math.PI / 2;
+      f.animate(0.5, { speed: 0.2 });
+      sc.add(f.group);
+      sc.environment = game.scene.environment;
+      const rt = new THREE.WebGLRenderTarget(W, H);
+      const r = engine && engine.renderer;
+      if (!r) throw new Error('no renderer');
+      const prevT = r.getRenderTarget();
+      r.setRenderTarget(rt); r.setClearColor(0x000000, 0); r.clear();
+      r.render(sc, cam);
+      const px = new Uint8Array(W * H * 4);
+      r.readRenderTargetPixels(rt, 0, 0, W, H, px);
+      r.setRenderTarget(prevT); r.setClearColor(0x000000, 1);
+      rt.dispose(); f.dispose && f.dispose();
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const g = c.getContext('2d'); const img = g.createImageData(W, H);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const s0 = ((H - 1 - y) * W + x) * 4, d = (y * W + x) * 4;
+        for (let k = 0; k < 3; k++) img.data[d + k] = Math.min(255, Math.pow(px[s0 + k] / 255, 1 / 2.2) * 255 * 1.05);
+        img.data[d + 3] = px[s0 + 3];
+      }
+      g.putImageData(img, 0, 0);
+      url = c.toDataURL();
+    } catch (_) { url = ''; }
+    art.set(look, url);
+    return url;
+  }
+
+  /* ---------- the wire ---------- */
+
+  async function api(name, body = {}, { timeout = 9000 } = {}) {
+    if (S.online === false) return { ok: false, status: 0, code: 'offline', msg: 'offline' };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const r = await fetch(`./api/${name}`, {
+        method: 'POST', credentials: 'same-origin', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      clearTimeout(timer);
+      // a body that cannot be read (cut off, aborted) is a failure, never an empty success
+      const data = await r.json().catch(() => null);
+      if (!data) return { ok: false, status: r.status, code: 'net', msg: tr('服务器的回答没收全', 'The reply from the server was cut off') };
+      if (r.status === 401 && name !== 'login') { S.user = null; paintChip(); }
+      return r.ok ? { ok: true, status: r.status, data } : { ok: false, status: r.status, code: data.error, msg: data.msg };
+    } catch (_) {
+      return { ok: false, status: 0, code: 'net', msg: tr('连不上服务器', 'Cannot reach the server') };
+    } finally { clearTimeout(timer); }
+  }
+
+  // Boot can stall the main thread for seconds (shader compiles), so the timeout is generous and an
+  // offline verdict is retried with backoff: a server that comes up later is still found.
+  let retryIn = 5000, retryTimer = 0;
+  async function ping() {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    let answered = false;
+    try {
+      const r = await fetch('./api/ping', { signal: ctl.signal, cache: 'no-store' });
+      answered = true;            // a static host that says 404 will not grow an API: no retries
+      const d = r.ok ? await r.json().catch(() => null) : null;
+      S.online = !!(d && d.ok);
+      if (S.online) S.user = d.user || null;
+    } catch (_) { S.online = false; } finally { clearTimeout(timer); }
+    clearTimeout(retryTimer);
+    if (!S.online && !answered && !document.hidden) {
+      retryTimer = setTimeout(async () => {
+        if (await ping() && S.user) { await refreshMe(); await pollNotices(false); syncPond(); }
+        paintChip();
+      }, retryIn);
+      retryIn = Math.min(retryIn * 2, 120000);
+    } else if (S.online) retryIn = 5000;
+    return S.online;
+  }
+
+  // catches made in developer mode do not go to the boards (everything is unlocked there)
+  const reporting = () => S.online && S.user && (!isDev || qs.has('socialdev'));
+
+  async function refreshMe() {
+    if (!S.online) return null;
+    const r = await api('me');
+    if (r.ok) { S.user = r.data.user; S.me = r.data; S.unseen = r.data.unseen; setLuck(r.data.luck); }
+    else if (r.status === 401) { S.user = null; S.me = null; setLuck(null); }
+    paintChip();
+    return S.me;
+  }
+
+  /* kinship's bonus goes where the bite roll reads it (profile.luck, when that exists) */
+  function setLuck(l) {
+    if (P.luck) { P.luck.bonus = l ? l.bonus : 0; P.luck.friend = l ? l.friend : null; }
+  }
+
+  /* ---------- the chip in the corner ---------- */
+
+  const chip = h('button', { id: 'so-chip', class: 'so-chip', 'aria-label': tr('好友与榜单', 'Friends and boards'), onclick: () => { sfx.click(); S.open(); } });
+  (document.getElementById('hud') || document.getElementById('ui')).append(chip);
+  function paintChip() {
+    chip.innerHTML = '';
+    const dot = h('i', { class: `dot ${S.online ? (S.user ? 'on' : 'idle') : 'off'}` });
+    const label = S.online === null ? tr('连接中…', 'Connecting…')
+      : !S.online ? tr('单机', 'Offline')
+        : S.user ? S.user.name : tr('登录 · 榜单', 'Sign in · Boards');
+    chip.append(dot, h('span', { class: 'nm' }, label));
+    if (S.user && S.me && S.me.luck && S.me.luck.bonus > 0) chip.append(h('span', { class: 'luck', title: tr('亲密度加成：大鱼和稀有鱼', 'Kinship bonus: big and rare fish') }, `+${(S.me.luck.bonus * 100).toFixed(1)}%`));
+    if (S.unseen > 0) chip.append(h('b', { class: 'badge' }, S.unseen > 9 ? '9+' : S.unseen));
+    if (typeof placeChip === 'function') requestAnimationFrame(placeChip);
+  }
+  /* The chip sits beside the ledger, to its left, on a wide screen. When the swim's name would
+     run into it (a narrow window) it moves under the swim's chips instead. On a phone the CSS
+     places it. Re-measured on resize and now and then, since the ledger's width follows the coins. */
+  function placeChip() {
+    const st = chip.style;
+    st.left = st.right = st.top = '';
+    if (innerWidth <= 860) return;
+    const L = document.getElementById('ledger'), W = document.getElementById('where'), C = document.getElementById('cond');
+    if (!L || !W) return;
+    const l = L.getBoundingClientRect(), w = W.getBoundingClientRect();
+    const cw = chip.offsetWidth, ch = chip.offsetHeight;
+    if (l.width && l.left - 12 - cw > w.right + 16) {
+      st.top = `${Math.round(l.top + (l.height - ch) / 2)}px`;
+      st.right = `${Math.round(innerWidth - l.left + 12)}px`;
+    } else {
+      const c = C && !C.classList.contains('hidden') ? C.getBoundingClientRect() : null;
+      st.left = `${Math.round(w.left)}px`; st.right = 'auto';
+      st.top = `${Math.round(Math.max(w.bottom, c && c.height ? c.bottom : 0) + 8)}px`;
+    }
+  }
+  addEventListener('resize', placeChip);
+  setInterval(placeChip, 1500);
+  paintChip();
+
+  /* ---------- catches: ticket at the hook, redeemed at landing ---------- */
+
+  bus.on('hooked', ({ c }) => {
+    if (c && c.kind === 'fish' && c.stolen) { stolenHook(c); return; }
+    if (!reporting() || !c || c.kind !== 'fish' || !game.spotDef || game.modeId === 'raid') return;
+    // a plain copy: some modes rebuild the catch object between hook and landing
+    const f = { id: c.id, cm: c.lengthCm, kg: c.weightKg, q: c.q };
+    const hook = api('hook', { species: f.id, cm: f.cm, kg: f.kg, q: f.q, spot: game.spotDef.id, mode: game.modeId })
+      .then((r) => (r.ok && r.data.ticket ? { ticket: r.data.ticket, at: performance.now(), f } : null));
+    S.pending = { id: f.id, cm: f.cm, kg: f.kg, q: f.q, hook, lost: false };
+  });
+
+  // a fish taken from someone's pond is already on the server; nothing to report
+  function stolenHook(c) { S.pending = { id: c.id, stolen: true, lost: false }; }
+
+  bus.on('landed', (c) => {
+    if (!c || c.kind !== 'fish') return;
+    const p = S.pending;
+    // a fish taken from someone's pond is already in mine on the server: if it is not kept
+    // (sold, cooked, let go) it has to leave again; syncKept settles that once the slip closes
+    if (c.stolen) { S.pending = null; if (c.pondId) stolen.add(c); return; }
+    if (!p || p.stolen || p.id !== c.id) return;
+    S.pending = null;
+    if (!p.hook) return;
+    const fight = (2 + 0.12 * p.kg) * 1000 + 600;
+    p.land = p.hook.then(async (hk) => {
+      if (!hk) return null;
+      // the server will not believe a fish landed faster than it can be fought
+      const need = fight - (performance.now() - hk.at);
+      if (need > 0) await sleep(Math.min(need, 15000));
+      const r = await api('land', { ticket: hk.ticket, species: hk.f.id, cm: hk.f.cm, kg: hk.f.kg, q: hk.f.q });
+      if (!r.ok) { if (r.status !== 401) ui.toast(tr(`这条没算进榜单：${errText(r)}`, `Not counted: ${errText(r)}`)); return null; }
+      c.serverCatch = r.data.catch;
+      save();
+      refreshMe();
+      return r.data.catch;
+    });
+    S.lastCatch = { c, p };
+  });
+
+  // a fish that was on and then was not: it got away (a snap, a pulled hook, or walking off
+  // to another swim mid-fight). 'spot-loaded' also fires when the time of day turns over, so
+  // the check is whether the mode still holds the fish, not the event itself.
+  const checkLost = () => setTimeout(() => {
+    const p = S.pending;
+    if (!p || p.stolen || p.lost) return;
+    // the mode still holds the fish while it fights it and while it plays out a landing
+    const m = game.mode;
+    if (m && m.catch && m.catch.id === p.id && m.state !== 'ready') return;
+    if (game.state === 'reveal') return;
+    p.lost = true;
+    S.pending = null;
+    if (p.hook) p.hook.then((hk) => hk && api('lost', { ticket: hk.ticket }).then(() => refreshMe()));
+  }, 50);
+  bus.on('result', checkLost);
+  bus.on('spot-loaded', checkLost);
+
+  /* ---------- keeping, cooking, and what happens to raided fish ---------- */
+
+  // a kept fish goes into the pond on the server (the catch slip itself is not changed)
+  async function syncKept() {
+    if (!reporting()) return;
+    for (const c of profile.aquarium) {
+      if (c.kind !== 'fish' || !c.serverCatch || c.pondId || c._keeping) continue;
+      c._keeping = true;
+      const r = await api('keep', { catch: c.serverCatch });
+      if (r.ok) { c.pondId = r.data.fish; save(); } else if (r.code === 'used' || r.code === 'none') c.pondId = -1;
+      delete c._keeping;
+    }
+    // a raided fish that was not kept (sold, cooked, let go) leaves the pond as well
+    if (game.state !== 'reveal' && game.state !== 'cook') {
+      for (const c of [...stolen]) {
+        stolen.delete(c);
+        if (!profile.aquarium.includes(c)) api('release', { fish: c.pondId });
+      }
+    }
+    // a fish let go from the aquarium panel leaves the pond on the server too
+    const here = new Set(profile.aquarium.filter((c) => c.pondId > 0).map((c) => c.pondId));
+    if (localIds) for (const id of localIds) if (!here.has(id) && !goneOnServer.has(id)) api('release', { fish: id });
+    localIds = here;
+  }
+  let localIds = null;
+  const goneOnServer = new Set();      // taken or blasted by someone else: nothing to release
+  setInterval(syncKept, 2500);
+
+  bus.on('cook-done', async (k, c) => {
+    if (!reporting() || !c || c.kind !== 'fish' || c.stolen) return;
+    const lc = S.lastCatch;
+    const id = c.serverCatch || (lc && lc.c === c && lc.p.land && await lc.p.land);
+    if (!id) return;
+    const r = await api('cook', { catch: id, kitchen: k });
+    if (r.ok) ui.toast(tr('这道菜摆上了你家的饭桌：朋友来吃，亲密度会涨', 'On your table at home: friends who eat it grow closer'));
+  });
+
+  /* my fish that were stolen or blasted leave my local tank too */
+  async function syncPond() {
+    if (!S.user) return null;
+    const r = await api('pond');
+    if (!r.ok) return null;
+    S.pond = r.data;
+    const alive = new Set(r.data.fish.map((f) => f.id));
+    const before = profile.aquarium.length;
+    for (let i = profile.aquarium.length - 1; i >= 0; i--) {
+      const c = profile.aquarium[i];
+      if (c.pondId > 0 && !alive.has(c.pondId) && !stolen.has(c)) { goneOnServer.add(c.pondId); profile.aquarium.splice(i, 1); }
+    }
+    if (profile.aquarium.length !== before) save();
+    return r.data;
+  }
+
+  /* ---------- notices ---------- */
+
+  const NOTICE = {
+    stolen: (d) => tr(`${d.by} 从你的鱼塘偷走了一条 ${spName(d.species)}（${fmtKg(d.kg)} kg）`, `${d.by} stole a ${spName(d.species)} (${fmtKg(d.kg)} kg) from your pond`),
+    blasted: (d) => tr(`${d.by} 往你的鱼塘里扔了雷管，炸死 ${(d.fish || []).length} 条`, `${d.by} blasted your pond: ${(d.fish || []).length} dead`),
+    sold: (d) => tr(`${d.by} 把炸死的 ${spName(d.species)} 卖了 ${d.coins} 金币`, `${d.by} sold your blasted ${spName(d.species)} for ${d.coins} coins`),
+    meal: (d) => tr(`${d.by} 来你家吃了 ${kitchen(d.kitchen) ? kitchen(d.kitchen).zh : ''}的${spName(d.species)}，亲密度 +${d.hearts}`, `${d.by} ate your ${spName(d.species)} (${kitchen(d.kitchen) ? kitchen(d.kitchen).en : ''}): kinship +${d.hearts}`)
+  };
+  const noticeText = (n) => (NOTICE[n.kind] ? NOTICE[n.kind](n.data) : n.kind);
+
+  async function pollNotices(toast = true) {
+    if (!S.user || document.hidden) return;
+    const r = await api('notices');
+    if (!r.ok) return;
+    S.notices = r.data.notices;
+    const fresh = S.notices.filter((n) => !n.seen && n.id > S.lastNotice);
+    if (toast && S.lastNotice) fresh.slice(0, 3).reverse().forEach((n) => ui.toast(noticeText(n)));
+    if (fresh.some((n) => n.kind === 'stolen' || n.kind === 'blasted')) syncPond();
+    S.lastNotice = Math.max(S.lastNotice, ...S.notices.map((n) => n.id), 0);
+    S.unseen = S.notices.filter((n) => !n.seen).length;
+    paintChip();
+  }
+  setInterval(() => pollNotices(true), 45000);
+
+  /* ---------- the panel ---------- */
+
+  let panelClose = null, tab = 'me';
+  S.open = (which = null) => {
+    if (which) tab = which;
+    if (panelClose) panelClose();
+    panelClose = ui.modal((paper, close) => {
+      paper.classList.add('so-panel');
+      const body = h('div', { class: 'so-body' });
+      const tabs = h('div', { class: 'so-tabs', role: 'tablist' });
+      const TABS = [['me', tr('我', 'Me')], ['boards', tr('榜单', 'Boards')], ['ponds', tr('串门', 'Visit')], ['news', tr('消息', 'News')]];
+      const paintTabs = () => {
+        tabs.innerHTML = '';
+        for (const [k, label] of TABS) {
+          tabs.append(h('button', { class: `so-tab ${tab === k ? 'on' : ''}`, role: 'tab', 'aria-selected': tab === k ? 'true' : 'false',
+            onclick: () => { sfx.click(); tab = k; paintTabs(); paint(); } }, label, k === 'news' && S.unseen > 0 ? h('b', { class: 'badge' }, S.unseen) : null));
+        }
+      };
+      paper.append(h('h2', {}, tr('钓友', 'Anglers')), tabs, body);
+      const paint = () => {
+        body.innerHTML = '';
+        if (!S.online) return body.append(offlineNote());
+        if (!S.user && tab !== 'boards') return body.append(loginForm(() => { paintTabs(); paint(); }));
+        ({ me: paintMe, boards: paintBoards, ponds: paintPonds, news: paintNews })[tab](body, close);
+      };
+      paintTabs(); paint();
+    }, { wide: true, onClose: () => { panelClose = null; } });
+  };
+
+  function offlineNote() {
+    return h('div', { class: 'so-offline' },
+      h('p', {}, tr('账号、榜单、串门和吃饭需要联网的服务器。现在这份游戏是从静态文件打开的，单机照常玩，进度存在这台电脑的浏览器里。',
+        'Accounts, boards, visits and meals need the online server. This copy of the game is running from static files: single-player works as usual and progress stays in this browser.')),
+      h('p', { class: 'note' }, tr('开服务器的人用这一行启动：', 'To host it with accounts, start the server with:')),
+      h('code', { class: 'so-cmd' }, 'python3 tools_slimshi/serve_slimshi.py 8812 0.0.0.0 --social'),
+      h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again')));
+  }
+
+  /* sign in or make an account: a name plus a PIN */
+  function loginForm(done) {
+    let mode = 'login';
+    const name = h('input', { class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('名字', 'Name'), 'aria-label': tr('名字', 'Name') });
+    const pin = h('input', { class: 'so-in', type: 'password', maxlength: 32, autocomplete: 'current-password', placeholder: 'PIN', 'aria-label': 'PIN' });
+    const msg = h('div', { class: 'so-msg', role: 'status' });
+    const go = h('button', { class: 'btn seal' });
+    const flip = h('button', { class: 'so-link' });
+    const paintMode = () => {
+      go.textContent = mode === 'login' ? tr('登录', 'Sign in') : tr('注册', 'Create account');
+      flip.textContent = mode === 'login' ? tr('还没有账号？注册一个', 'No account yet? Make one') : tr('已有账号？登录', 'Have an account? Sign in');
+      pin.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+      msg.textContent = '';
+    };
+    flip.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
+    const submit = async () => {
+      go.disabled = true; msg.textContent = '…';
+      const r = await api(mode, { name: name.value, pin: pin.value });
+      go.disabled = false;
+      if (!r.ok) { msg.textContent = errText(r); sfx.wrong && sfx.wrong(); return; }
+      pin.value = '';
+      S.user = r.data.user;
+      sfx.coin && sfx.coin();
+      await refreshMe(); await pollNotices(false); await syncPond();
+      done();
+    };
+    go.onclick = submit;
+    pin.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') submit(); });
+    name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pin.focus(); });
+    paintMode();
+    return h('div', { class: 'so-login' },
+      h('div', { class: 'so-form' }, name, pin, h('div', { class: 'so-row' }, go, flip), msg),
+      h('div', { class: 'so-why note' },
+        h('b', {}, tr('为什么要 PIN', 'Why a PIN')),
+        h('p', {}, tr('只凭名字登录，谁都能用你的名字进来偷你的鱼。PIN 在服务器上只存加盐哈希，没人能看到原文；登录试错太多会被暂停。',
+          'With a name alone anyone could sign in as you and empty your pond. The server keeps only a salted hash of the PIN, never the PIN itself, and pauses sign-in after too many wrong tries.')),
+        h('p', {}, tr('名字不分大小写，长得像的名字（比如 0 和 O、全角和半角）算同一个，别人冒充不了。',
+          'Names ignore case, and names that look alike (0 and O, full-width letters) count as the same, so no one can pass as you.'))));
+  }
+
+  async function paintMe(body, close) {
+    const me = await refreshMe();
+    if (!me) { body.append(loginForm(() => S.open('me'))); return; }
+    const stat = (label, v, sub) => h('div', { class: 'cell so-stat' }, h('div', { class: 's' }, label), h('div', { class: 't num' }, v), sub && h('div', { class: 's' }, sub));
+    const L = me.luck;
+    put(body,
+      h('div', { class: 'so-who' }, h('span', { class: 'so-name' }, me.user.name),
+        h('button', { class: 'btn', onclick: async () => { await api('logout'); S.user = null; S.me = null; setLuck(null); paintChip(); close(); ui.toast(tr('已退出', 'Signed out')); } }, tr('退出', 'Sign out'))),
+      isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜。用玩家模式（?dev=0）钓的才算。', 'Developer mode: catches here do not go on the boards. Play in player mode (?dev=0) for that.')),
+      h('div', { class: 'sec' }, tr('本周 / 全部', 'This week / all time')),
+      h('div', { class: 'so-stats' },
+        stat(tr('总尾数', 'Fish landed'), `${me.week.landed} / ${me.all.landed}`),
+        stat(tr('单尾最大', 'Biggest fish'), me.all.best ? `${fmtKg(me.all.best)} kg` : '—', me.week.best ? tr(`本周 ${fmtKg(me.week.best)} kg`, `week ${fmtKg(me.week.best)} kg`) : null),
+        stat(tr('图鉴', 'Fish log'), `${me.week.species} / ${me.all.species}`, tr('种', 'species')),
+        stat(tr('跑鱼', 'Got away'), `${me.week.lost} / ${me.all.lost}`)),
+      h('div', { class: 'sec' }, tr('亲密度加成', 'Kinship bonus')),
+      h('div', { class: 'so-luck' },
+        h('div', { class: 'so-meter' }, h('i', { style: { width: `${Math.round((L.bonus / me.rules.kin_bonus_max) * 100)}%` } })),
+        h('p', {}, L.bonus > 0
+          ? tr(`钓到大鱼和稀有鱼的机会 +${pct(L.bonus)}，来自你和 ${L.friend} 的亲密度（${L.kinship}）。只算最亲的一位，上限 +${pct(me.rules.kin_bonus_max)}。`,
+            `Big and rare fish +${pct(L.bonus)}, from your kinship with ${L.friend} (${L.kinship}). Only your closest friend counts; the cap is +${pct(me.rules.kin_bonus_max)}.`)
+          : tr(`去朋友家吃饭（他们做好的鱼）能涨亲密度。亲密度越高，钓到大鱼和稀有鱼的机会越大，最多 +${pct(me.rules.kin_bonus_max)}。`,
+            `Eat at a friend's home (the fish they cooked) to grow kinship. More kinship, better odds of big and rare fish, up to +${pct(me.rules.kin_bonus_max)}.`))),
+      h('div', { class: 'so-acts' },
+        h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(null); } }, tr('我的鱼塘', 'My pond')),
+        h('button', { class: 'btn', onclick: () => { tab = 'boards'; S.open(); } }, tr('看榜单', 'Boards')),
+        h('button', { class: 'btn', onclick: () => { tab = 'ponds'; S.open(); } }, tr('去串门', 'Visit someone'))));
+  }
+
+  /* ---------- boards ---------- */
+
+  const BOARDS = [['total', '总尾数', 'Fish landed'], ['biggest', '单尾最大', 'Biggest fish'], ['species', '图鉴', 'Fish log'], ['lost', '跑鱼数', 'Got away']];
+  const B = { board: 'total', scope: 'all', species: '', page: 0 };
+  async function paintBoards(body) {
+    const bar = h('div', { class: 'so-bbar' });
+    const list = h('div', { class: 'so-board' }, h('div', { class: 'so-loading' }, '…'));
+    body.append(bar, list);
+    const seg = (opts, cur, fn) => h('div', { class: 'seg' }, opts.map(([v, a, b]) => h('button', { class: v === cur ? 'on' : '', onclick: () => { sfx.click(); fn(v); B.page = 0; body.innerHTML = ''; paintBoards(body); } }, tr(a, b))));
+    bar.append(seg(BOARDS, B.board, (v) => { B.board = v; if (v !== 'biggest') B.species = ''; }),
+      seg([['all', '总榜', 'All time'], ['week', '本周', 'This week']], B.scope, (v) => { B.scope = v; }));
+    if (B.board === 'biggest') {
+      const sel = h('select', { class: 'so-sel', 'aria-label': tr('鱼种', 'Species'), onchange: () => { B.species = sel.value; B.page = 0; body.innerHTML = ''; paintBoards(body); } },
+        h('option', { value: '' }, tr('全部鱼种', 'Every species')),
+        Object.keys(SPECIES).map((id) => h('option', { value: id, selected: B.species === id }, spName(id))));
+      bar.append(sel);
+    }
+    const r = await api('board', { board: B.board, scope: B.scope, page: B.page, size: 10, ...(B.species ? { species: B.species } : {}) });
+    list.innerHTML = '';
+    if (!r.ok) { list.append(h('p', { class: 'note' }, errText(r))); return; }
+    const d = r.data;
+    const val = (row) => (B.board === 'biggest' ? h('span', {}, h('b', { class: 'num' }, fmtKg(row.value)), ' kg', h('small', {}, ` ${spName(row.species)}${row.cm ? ` · ${row.cm} cm` : ''}`))
+      : h('b', { class: 'num' }, row.value, h('small', {}, B.board === 'species' ? tr(' 种', ' species') : tr(' 尾', ' fish'))));
+    const row = (x, mine) => h('div', { class: `so-rank ${mine ? 'me' : ''} ${x.rank <= 3 ? 'top' + x.rank : ''}` },
+      h('span', { class: 'r num' }, x.rank), h('span', { class: 'n' }, x.name), h('span', { class: 'v' }, val(x)));
+    if (!d.rows.length) list.append(h('p', { class: 'note' }, tr('这一栏还没有人上榜。', 'Nobody on this board yet.')));
+    d.rows.forEach((x) => list.append(row(x, S.user && x.user === S.user.id)));
+    const pages = Math.max(1, Math.ceil(d.count / d.size));
+    list.append(h('div', { class: 'so-pager' },
+      h('button', { class: 'btn', disabled: B.page <= 0, onclick: () => { B.page--; body.innerHTML = ''; paintBoards(body); } }, '‹'),
+      h('span', { class: 'num' }, `${B.page + 1} / ${pages}`),
+      h('button', { class: 'btn', disabled: B.page >= pages - 1, onclick: () => { B.page++; body.innerHTML = ''; paintBoards(body); } }, '›')));
+    // your own place, always, even when it is on another page
+    if (S.user) list.append(d.me ? h('div', { class: 'so-mine' }, h('span', {}, tr('你的名次', 'Your place')), row(d.me, true))
+      : h('p', { class: 'note so-mine' }, tr('你还没上这个榜。', 'You are not on this board yet.')));
+    else list.append(h('p', { class: 'note so-mine' }, tr('登录后能看到自己的名次。', 'Sign in to see your own place.')));
+    if (B.scope === 'week') list.append(h('p', { class: 'note' }, tr('本周从周一 00:00（北京时间）算起。', 'The week starts Monday 00:00 (Beijing time).')));
+  }
+
+  /* ---------- other people's ponds ---------- */
+
+  async function paintPonds(body, close) {
+    const r = await api('ponds');
+    if (!r.ok) { body.append(h('p', { class: 'note' }, errText(r))); return; }
+    body.append(h('p', { class: 'note' }, tr('每个人钓上来放进水族馆的鱼，就住在他家的鱼塘里。去看看，去吃饭，或者趁塘主不在顺一条。',
+      "The fish each angler keeps live in their pond. Go and look, eat at their table, or take one while they're not watching.")));
+    if (!r.data.ponds.length) body.append(h('p', { class: 'note' }, tr('还没有别人。', 'Nobody else yet.')));
+    const grid = h('div', { class: 'so-ponds' });
+    for (const p of r.data.ponds) {
+      grid.append(h('div', { class: 'cell so-pond' },
+        h('div', { class: 't' }, p.name),
+        h('div', { class: 's' }, tr(`${p.alive} 条鱼 · ${p.guarded} 条有保护`, `${p.alive} fish · ${p.guarded} protected`), p.dishes ? h('span', { class: 'so-dish-tag' }, tr(`桌上 ${p.dishes} 道菜`, `${p.dishes} on the table`)) : null),
+        h('div', { class: 's' }, p.kin > 0 ? tr(`亲密度 ${p.kin} · 加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`) : tr('还不熟', 'Strangers')),
+        h('div', { class: 'row' }, h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, tr('去他家', 'Visit')))));
+    }
+    body.append(grid);
+  }
+
+  async function paintNews(body) {
+    await pollNotices(false);
+    if (!S.notices.length) body.append(h('p', { class: 'note' }, tr('没有新消息。', 'Nothing new.')));
+    body.append(h('div', { class: 'so-news' }, S.notices.map((n) => h('div', { class: `so-notice ${n.seen ? '' : 'new'} k-${n.kind}` }, h('span', {}, noticeText(n)), h('small', {}, ago(n.at))))));
+    if (S.notices.length) { await api('seen', { upto: S.notices[0].id }); S.unseen = 0; paintChip(); }
+  }
+
+  /* ---------- a tank: mine to look after, or someone's to visit ---------- */
+
+  let tankEl = null;
+  S.closeTank = () => {
+    if (!tankEl) return;
+    tankEl.remove(); tankEl = null;
+    if (ui.screen && ui.screen.id === 'so-tank') ui.screen = null;
+    if (game.aq) game.aq.setOwner && game.aq.setOwner(null);
+    game.closeAquarium(); game.paused = false; game.uiBlock = false;
+    const hud = document.getElementById('hud'); if (hud) hud.classList.remove('dim');
+  };
+  S.openTank = async (ownerId) => {
+    if (!S.user) return S.open('me');
+    const r = ownerId ? await api('pond', { user: ownerId }) : await syncPond().then((d) => (d ? { ok: true, data: d } : { ok: false, code: 'net' }));
+    if (!r.ok) { ui.toast(errText(r)); return; }
+    const d = r.data;
+    S.tank = d;
+    if (panelClose) panelClose();          // the panel goes; the tank takes the screen
+    S.closeTank();
+    if (ui.screen) { ui.screen.remove(); ui.screen = null; }
+    game.openAquarium();
+    game.paused = true;
+    const items = d.fish.map((f) => ({ kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id }));
+    game.aq.fill(items);
+    if (game.aq.setOwner) game.aq.setOwner(d.mine ? null : tr(`${d.owner.name} 的鱼塘`, `${d.owner.name}'s pond`));
+    const panel = h('div', { class: 'paper so-tankp' });
+    tankEl = h('div', { class: 'screen so-tank', id: 'so-tank' }, panel);
+    ui.screen = tankEl;
+    (document.getElementById('ui')).append(tankEl);
+    const hud = document.getElementById('hud'); if (hud) hud.classList.add('dim');
+    game.uiBlock = false;
+    paintTank(panel, d);
+  };
+
+  const thumb = (id) => (SPECIES[id] ? h('img', { class: 'so-thumb', alt: '', src: fishArt(SPECIES[id].look) })
+    : h('span', { class: 'so-thumb dot', style: { background: RARITY[0].color } }));
+
+  function paintTank(panel, d) {
+    panel.innerHTML = '';
+    const mine = d.mine;
+    const reload = async () => { const r = mine ? await syncPond() : (await api('pond', { user: d.owner.id })).data; if (r) { game.aq.fill(r.fish.map((f) => ({ kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id }))); paintTank(panel, r); } };
+    put(panel,
+      h('button', { class: 'x so-x', 'aria-label': 'close', onclick: () => { sfx.click(); S.closeTank(); } }, '×'),
+      h('h2', {}, mine ? tr('我的鱼塘', 'My pond') : tr(`${d.owner.name} 家`, `${d.owner.name}'s`)),
+      h('p', { class: 'note' }, tr(`${d.fish.length} 条鱼 · 总共钓过 ${d.stats.landed} 尾 · 图鉴 ${d.stats.species} 种`, `${d.fish.length} fish · ${d.stats.landed} landed · ${d.stats.species} species logged`)));
+    if (mine) {
+      panel.append(h('div', { class: 'so-slots' },
+        h('span', {}, tr('保护', 'Protection')),
+        h('span', { class: 'pips' }, Array.from({ length: d.slots }, (_, i) => h('i', { class: i < d.guarded ? 'on' : '' }))),
+        h('small', {}, tr(`${d.guarded}/${d.slots} · 有保护的鱼偷不走、炸不死。图鉴每多 6 种多一格。`, `${d.guarded}/${d.slots} · protected fish cannot be stolen or blasted. One more slot for every 6 species logged.`))));
+    } else {
+      const k = d.kinship || 0;
+      panel.append(h('div', { class: 'so-kin' },
+        h('span', {}, tr('亲密度', 'Kinship')), h('b', { class: 'num' }, k),
+        h('div', { class: 'so-meter' }, h('i', { style: { width: `${Math.min(100, k)}%` } })),
+        h('small', {}, tr(`钓大鱼和稀有鱼 +${pct(d.bonus || 0)}`, `big and rare fish +${pct(d.bonus || 0)}`))));
+    }
+    // the fish
+    panel.append(h('div', { class: 'sec' }, tr('塘里的鱼', 'In the pond')));
+    if (!d.fish.length) panel.append(h('p', { class: 'note' }, mine ? tr('还没有鱼。钓到好鱼时点“放进水族馆”，它就住进这里。', 'No fish yet. Choose "Keep in aquarium" after a catch and it lives here.') : tr('塘里空空的。', 'The pond is empty.')));
+    panel.append(h('div', { class: 'so-fish' }, d.fish.map((f) => h('div', { class: `so-f ${f.guarded ? 'guarded' : ''}` },
+      thumb(f.species),
+      h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(f.species), f.guarded ? h('span', { class: 'so-shield', title: tr('有保护', 'Protected') }, tr('保护中', 'Protected')) : null),
+        h('div', { class: 's num' }, `${fmtKg(f.kg)} kg · ${f.cm} cm · Fida ${f.q}`,
+          f.stolenFrom ? h('span', { class: 'so-from' }, tr(` · 从 ${f.stolenFrom} 家来的`, ` · from ${f.stolenFrom}'s`)) : null)),
+      mine && h('div', { class: 'so-fa' },
+        h('button', { class: `btn ${f.guarded ? '' : 'jade'}`, onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          const r = await api('guard', { fish: f.id, on: !f.guarded });
+          if (!r.ok) { ui.toast(errText(r)); e.currentTarget && (e.currentTarget.disabled = false); return; }
+          sfx.click(); ui.toast(r.data.guarded ? tr('保护上了', 'Protected') : tr('取消保护：十分钟内不能再保护这条', 'Protection off: it cannot be protected again for ten minutes'));
+          reload();
+        } }, f.guarded ? tr('取消保护', 'Unprotect') : tr('保护', 'Protect')))))));
+    if (mine) paintMyHome(panel, reload);
+    else paintVisit(panel, d, reload);
+  }
+
+  async function paintMyHome(panel, reload) {
+    const [dead, pond] = await Promise.all([api('carcasses'), Promise.resolve(S.pond)]);
+    if (pond && pond.dishes && pond.dishes.length) {
+      panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')),
+        h('div', { class: 'so-dishes' }, pond.dishes.map((x) => dishCard(x, null))),
+        h('p', { class: 'note' }, tr('朋友来吃会涨亲密度。菜放三天就坏了。', 'Friends who eat here grow closer. Dishes go off after three days.')));
+    } else {
+      panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')), h('p', { class: 'note' }, tr('桌上空着。把钓到的鱼“做成菜”，就会摆在这里等朋友来吃。', 'The table is empty. Cook a catch and it waits here for friends.')));
+    }
+    if (dead.ok && dead.data.carcasses.length) {
+      const row = (c) => h('div', { class: 'so-f dead' }, thumb(c.species),
+        h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(c.species)),
+          h('div', { class: 's num' }, `${fmtKg(c.kg)} kg · ${tr('死鱼，只能卖', 'dead: sell only')}`)),
+        h('div', { class: 'so-fa' }, h('button', { class: 'btn seal', onclick: async (e) => {
+          e.currentTarget.disabled = true; await S.sellCarcass(c); reload();
+        } }, `${tr('卖', 'Sell')} +${c.price}`)));
+      panel.append(h('div', { class: 'sec' }, tr('炸到的鱼', 'Blasted fish')), h('div', { class: 'so-fish' }, dead.data.carcasses.map(row)));
+    }
+  }
+
+  function dishCard(x, onEat) {
+    const k = kitchen(x.kitchen);
+    const age = Date.now() / 1000 - x.at;
+    const warm = age < 6 * 3600;
+    return h('div', { class: `so-dish ${warm ? 'warm' : ''}` },
+      h('div', { class: 'so-plate' }, thumb(x.species), warm && h('span', { class: 'steam' }, h('i'), h('i'), h('i'))),
+      h('div', { class: 'so-fm' }, h('div', { class: 't' }, k ? (zh() ? k.zh : k.en) : x.kitchen, h('span', { class: 'st' }, '★'.repeat(x.stars))),
+        h('div', { class: 's' }, `${spName(x.species)} · ${fmtKg(x.kg)} kg · ${ago(x.at)}`)),
+      onEat && h('button', { class: 'btn seal', onclick: onEat }, tr('吃', 'Eat')));
+  }
+
+  function paintVisit(panel, d, reload) {
+    const ra = d.raid;
+    // the table first: it is the friendly thing to do here
+    panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')));
+    if (!d.dishes.length) panel.append(h('p', { class: 'note' }, tr('今天没做菜。', 'Nothing cooked today.')));
+    else panel.append(h('div', { class: 'so-dishes' }, d.dishes.map((x) => dishCard(x, async (e) => {
+      e.currentTarget.disabled = true;
+      const r = await api('eat', { dish: x.id });
+      if (!r.ok) { ui.toast(errText(r)); reload(); return; }
+      sfx.coin && sfx.coin();
+      setLuck(r.data.luck);
+      if (S.me) S.me.luck = r.data.luck;
+      paintChip();
+      ui.toast(tr(`吃好了。亲密度 +${r.data.hearts}，现在 ${r.data.kinship}；钓大鱼和稀有鱼 +${pct(r.data.bonus)}`,
+        `Lovely. Kinship +${r.data.hearts}, now ${r.data.kinship}; big and rare fish +${pct(r.data.bonus)}`));
+      reload();
+    }))), h('p', { class: 'note' }, tr(`同一家一天最多吃 ${S.me ? S.me.rules.meals_pair_day : 3} 顿，越吃涨得越少。今天在这儿吃了 ${d.mealsHere || 0} 顿。`,
+      `At most ${S.me ? S.me.rules.meals_pair_day : 3} meals a day at one home, each worth less. Eaten here today: ${d.mealsHere || 0}.`)));
+    // and the pond
+    const blocked = ra.needCatches > 0 ? tr(`先自己钓上 ${ra.needCatches} 条鱼才能去塘边。`, `Land ${ra.needCatches} more fish of your own first.`)
+      : ra.ownerLossesLeft <= 0 ? tr('这家今天丢得够多了。', 'This pond has lost enough today.') : null;
+    panel.append(h('div', { class: 'sec' }, tr('塘边', 'At the pond')),
+      h('p', { class: 'note' }, blocked || tr(`今天还能偷 ${ra.stealsLeft} 条${ra.stealWait ? `（${wait(ra.stealWait)}后）` : ''}；雷管${ra.blastWait ? `要等 ${wait(ra.blastWait)}` : '现在能扔'}，一次最多炸死 ${S.me ? S.me.rules.blast_max_fish : 3} 条没保护的，炸死的鱼你能半价卖掉。`,
+        `${ra.stealsLeft} steals left today${ra.stealWait ? ` (in ${wait(ra.stealWait)})` : ''}; dynamite ${ra.blastWait ? `in ${wait(ra.blastWait)}` : 'ready'}, up to ${S.me ? S.me.rules.blast_max_fish : 3} unprotected fish per charge, and you can sell what it kills at under half price.`)),
+      h('div', { class: 'so-acts' },
+        h('button', { class: 'btn seal', disabled: !!blocked, onclick: () => { sfx.click(); S.visitPond(d); } }, tr('去塘边', 'Go to the pond'))));
+  }
+
+  /* ---------- the raid, played out at the neighbour swim with the owner's real fish ---------- */
+
+  S.visitPond = (d) => {
+    S.closeTank();
+    S.raid = { owner: d.owner.id, name: d.owner.name, fish: d.fish, raid: d.raid };
+    S.blast = null;
+    ui.go('neighbor', 'raid');
+  };
+
+  /* the neighbour swim is built with the owner's real fish (game_slimshi passes raidInfo() to
+     the spot builder); here the protected ones get their ring and the owner's sign is theirs */
+  S.raidInfo = () => (S.raid ? {
+    owner: S.raid.owner, name: S.raid.name,
+    // the spot builder reads species as id; the pond row id travels as pondId
+    fish: S.raid.fish.filter((f) => SPECIES[f.species]).map((f) => ({ id: f.species, q: f.q, cm: f.cm, pondId: f.id, guarded: f.guarded }))
+  } : null);
+
+  /* a dashed ring on the surface over each protected fish, like a float line laid round it */
+  const MARK_MAT = new THREE.MeshBasicMaterial({ color: 0xb8f0d4, transparent: true, opacity: 0.85, depthWrite: false });
+  const MARK_GEO = (() => {
+    const T = 48;
+    const g = new THREE.RingGeometry(0.42, 0.48, T, 1, 0, Math.PI * 2);
+    // RingGeometry keeps the inner circle's vertices first, then the outer; drop every fourth segment
+    const idx = [];
+    for (let i = 0; i < T; i++) if (i % 4 !== 3) idx.push(i, i + T + 1, i + 1, i + T + 1, i + T + 2, i + 1);
+    g.setIndex(idx);
+    return g;
+  })();
+
+  bus.on('spot-loaded', ({ spot }) => {
+    if (!spot || spot.id !== 'neighbor' || !S.raid || !game.spot) return;
+    const sp = game.spot;
+    if (sp.__socialMarks) return;
+    sp.__socialMarks = true;
+    sp.__socialOwner = S.raid.owner;
+    const marks = [];
+    for (const s of sp.fishes) {
+      if (!s.guarded) continue;
+      const m = new THREE.Mesh(MARK_GEO, MARK_MAT);
+      m.rotation.x = -Math.PI / 2; m.renderOrder = 8;
+      m.scale.setScalar(clamp((s.f.group.scale.x * 100) / 60, 0.7, 1.6));
+      sp.root.add(m);
+      marks.push({ m, s });
+    }
+    const up = sp.update;
+    sp.update = (dt, t) => {
+      up.call(sp, dt, t);
+      const e = game.camera.position;
+      for (const { m, s } of marks) {
+        m.visible = s.alive;
+        const p = s.f.group.position;
+        // laid on the surface where the line of sight to the fish crosses it, so from the bank the
+        // ring sits round the fish and not a hand's width beyond it (the fish swims ~0.5 m down)
+        const wy = (game.water && game.water.heightAt ? game.water.heightAt(p.x, p.z, game.time) : 0) + 0.03;
+        const k = e.y > p.y ? clamp((e.y - wy) / (e.y - p.y), 0, 1) : 1;
+        m.position.set(e.x + (p.x - e.x) * k, wy, e.z + (p.z - e.z) * k);
+        m.rotation.z += dt * 0.4;
+      }
+    };
+    // a charge here kills only what the server says it killed
+    sp.blastFish = () => {
+      const out = [];
+      const res = S.blast && S.blast.result;
+      if (res) for (const d of res.dead) { const s = sp.fishes.find((x) => x.pondId === d.fish && x.alive); if (s) { s.alive = false; out.push(s); } }
+      setTimeout(() => tagFloaters(res ? res.dead : []), 0);
+      return out;
+    };
+    if (S.raid.fish.length === 0) ui.toast(tr('塘里没有鱼。', 'There are no fish in this pond.'));
+    else ui.toast(tr(`${S.raid.name} 的鱼塘。带保护圈的偷不走也炸不死。`, `${S.raid.name}'s pond. Fish under a ring are protected.`));
+  });
+
+  // the floating dead fish carry their carcass id, so the slip can offer a sale
+  function tagFloaters(dead) {
+    for (const d of dead) {
+      const s = game.spot.fishes.find((x) => x.pondId === d.fish);
+      const fl = s && game.floaters.find((f) => f.model === s.f);
+      if (fl && fl.c) { fl.c.carcass = d.carcass; fl.c.price = d.price; }
+    }
+  }
+
+  /* modes_slimshi createRaid asks here first: true means this click was handled */
+  S.raidClick = (R, target) => {
+    if (!S.raid || !target || !target.pondId) return false;
+    if (target.guarded) { ui.toast(ERR_ZH.guarded && zh() ? ERR_ZH.guarded : 'That fish is protected.'); R.cool = 0.8; sfx.wrong && sfx.wrong(); return true; }
+    const pos = target.f.group.position.clone();
+    R.state = 'netting'; R.cool = 1.5;
+    const verdict = api('steal', { owner: S.raid.owner, fish: target.pondId });
+    game.netScoop(pos, () => {
+      verdict.then((r) => {
+        if (!r.ok) { target.dart = 1.5; ui.toast(errText(r)); R.state = 'ready'; return; }
+        if (!r.data.ok) { target.dart = 1.5; bus.emit('toast', 'netMiss'); R.state = 'ready'; return; }
+        target.alive = false; target.f.group.visible = false;
+        const f = r.data.fish;
+        const c = makeFish(f.species, SPECIES[f.species], f.q);
+        c.lengthCm = f.cm; c.weightKg = f.kg; c.stolen = true; c.pondId = f.id; c.from = S.raid.name;
+        R.state = 'reveal';
+        bus.emit('landed', c);
+      });
+    });
+    return true;
+  };
+
+  // the charge is settled when it is thrown; the fuse gives the answer time to arrive
+  const throwStick = game.blast;
+  game.blast = () => {
+    if (S.raid && game.spot && game.spot.__socialOwner === S.raid.owner) {
+      const ra = S.raid.raid || {};
+      if (ra.blastWait > 0) { ui.toast(tr(`雷管要等 ${wait(ra.blastWait)}。`, `Dynamite in ${wait(ra.blastWait)}.`)); return false; }
+      const ok = throwStick();
+      if (!ok) return ok;
+      const b = { result: null };
+      b.promise = api('blast', { owner: S.raid.owner }).then((r) => {
+        if (r.ok) { b.result = r.data; } else { b.result = { dead: [] }; ui.toast(errText(r)); }
+        return b.result;
+      });
+      S.blast = b;
+      return ok;
+    }
+    return throwStick();
+  };
+
+  S.sellCarcass = async (c) => {
+    const r = await api('sell', { carcass: c.carcass });
+    if (!r.ok) { ui.toast(errText(r)); return 0; }
+    profile.coins += r.data.coins; save();
+    sfx.coin && sfx.coin();
+    ui.toast(tr(`卖了 ${r.data.coins} 金币。塘主会收到消息。`, `Sold for ${r.data.coins} coins. The owner will hear of it.`));
+    bus.emit('tasks-changed');
+    return r.data.coins;
+  };
+
+  /* ---------- boot ---------- */
+
+  S.api = api;
+  S.state = () => ({ online: S.online, user: S.user && S.user.name, userId: S.user && S.user.id, luck: S.me && S.me.luck, raid: S.raid && S.raid.name, unseen: S.unseen });
+  S.tankData = () => S.tank;
+  (async () => {
+    await ping();
+    if (S.online && S.user) { await refreshMe(); await pollNotices(false); syncPond(); }
+    paintChip();
+  })();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) pollNotices(true); });
+  return S;
+}
+
+function put(el, ...kids) { for (const k of kids.flat()) if (k != null && k !== false && k !== '') el.append(k); return el; }
+
+/* Attach once the game has booted (index.html loads this module after main). */
+const boot = setInterval(() => {
+  const F = window.__fida;
+  if (!F || !F.game || !F.ui || !F.ui.h || F.game.social) return;
+  clearInterval(boot);
+  const s = createSocial(F.game, F.ui, F.engine);
+  F.game.social = s; F.ui.social = s; F.social = s;
+}, 120);
