@@ -56,9 +56,15 @@ export function applyCustomMap(mat, prop, filename, { repeat = [1, 1], srgb = tr
 }
 
 const SPOT_CARD_MAP = {
+  ditch: 'spot_ditch_slimshi.jpg',
+  reservoir: 'spot_reservoir_slimshi.jpg',
+  villa: 'spot_villa_slimshi.jpg',
+  surge: 'spot_surge_slimshi.jpg',
   harbor: 'spot_harbor_slimshi.jpg',
   stream: 'spot_stream_slimshi.jpg',
-  reservoir: 'title_hero_slimshi.jpg'
+  coast: 'spot_coast_slimshi.jpg',
+  ice: 'spot_ice_slimshi.jpg',
+  neighbor: 'spot_neighbor_slimshi.jpg'
 };
 export function spotCardUrl(spotId) {
   const f = SPOT_CARD_MAP[spotId];
