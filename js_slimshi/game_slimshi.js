@@ -17,6 +17,7 @@ import { createReveal } from './reveal_slimshi.js';
 import { createCook } from './cook_slimshi.js';
 import { setSwimFish, lineDiameter, liftKgFor, hasRod as hasRodNow } from './gear_slimshi.js';
 import { createLandingNet } from './net_slimshi.js';
+import { createSeaGaff, createHarpoonRig } from './gaff_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { profile, save, recordCatch, heatNow, checkAchievements, makeFish, env, lineFor } from './profile_slimshi.js';
@@ -59,7 +60,11 @@ export function createGame(engine, input) {
   const arms = new URLSearchParams(location.search).get('hands') === '1' ? createBody(scene) : null;
   const net = createLandingNet();
   net.group.visible = false;
-  scene.add(net.group);
+  const gaff = createSeaGaff();
+  gaff.group.visible = false;
+  const harpoon = createHarpoonRig();
+  harpoon.group.visible = false;
+  scene.add(net.group, gaff.group, harpoon.group);
 
   const game = {
     engine, scene, camera, sky, fx, reveal, input,
@@ -560,19 +565,38 @@ export function createGame(engine, input) {
      hoop, the rod leads the beaten fish head first over it, then the hoop comes up with the
      fish lying curled in the bag, dripping, and swings in to the angler. The handle telescopes
      to whatever length that takes (a high rock needs a long reach). */
-  const NET_T = 4.0;
+  const NET_T = 4.0, GAFF_T = 3.2, HARPOON_T = 4.2;
   game.netScoop = (pos, done) => {
-    net.group.visible = true;
+    const m = game.mode;
+    const c = m && m.catch;
+    const fishLen = c && c.lengthCm ? c.lengthCm / 100 : 0.35;
+    const fishKg = c && c.weightKg ? c.weightKg : 1.0;
+    const onBoat = !!(game.spot && game.spot.boat);
+
+    // Choose landing tool per 50 CFR 635.19 & species size:
+    // - Offshore giants (>45kg or bluefin/marlin): bronze-dart harpoon + tail rope secured at rail
+    // - Offshore medium-large (8..45kg): forged 316 sea gaff hoisted over gunwale
+    // - All freshwater, shore lure, & small boat catches: dynamically scaled landing net
+    let tool = 'net', dur = NET_T;
+    if (onBoat && c && c.kind === 'fish' && (fishKg > 45 || c.id === 'bluefin' || c.id === 'marlin')) {
+      tool = 'harpoon'; dur = HARPOON_T;
+    } else if (onBoat && c && c.kind === 'fish' && fishKg >= 8) {
+      tool = 'gaff'; dur = GAFF_T;
+    }
+
+    net.group.visible = tool === 'net';
+    gaff.group.visible = tool === 'gaff';
+    harpoon.group.visible = tool === 'harpoon';
+    if (tool === 'net' && net.fitTo) net.fitTo(fishLen);
+
     const eye = camera.position;
     const dirF = new THREE.Vector3(pos.x - eye.x, 0, pos.z - eye.z);
     const dist = Math.max(0.5, dirF.length()); dirF.normalize();
-    // as close as the water allows, over water deep enough to sink the hoop, and never
-    // further than the telescoped handle reaches from the hand
+    const reachCap = tool === 'harpoon' ? harpoon.maxReach : tool === 'gaff' ? gaff.maxReach : net.maxReach;
     const wy0 = game.water.heightAt(pos.x, pos.z, game.time);
     const drop = Math.max(0.3, eye.y - 0.4 - wy0);
-    const maxH = Math.max(1.0, Math.sqrt(Math.max(0, (net.maxReach - 0.5) ** 2 - drop * drop)));
-    // on a boat the hoop has to clear the gunwale, or it dips through the deck
-    const minIn = game.spot.boat ? 2.1 : 1.2;
+    const maxH = Math.max(1.0, Math.sqrt(Math.max(0, (reachCap - 0.45) ** 2 - drop * drop)));
+    const minIn = onBoat ? 1.85 : 1.2;
     let dIn = clamp(dist * 0.55, minIn, Math.max(minIn, Math.min(2.6, maxH)));
     const at = new THREE.Vector3();
     let sinkD = 0.22;
@@ -580,22 +604,22 @@ export function createGame(engine, input) {
       at.copy(eye).addScaledVector(dirF, dIn);
       const wy = game.water.heightAt(at.x, at.z, game.time);
       const ground = game.spot.heightFn ? game.spot.heightFn(at.x, at.z) : -99;
-      sinkD = clamp(wy - ground - 0.06, 0.06, 0.22);
+      sinkD = clamp(wy - ground - 0.06, 0.06, 0.26);
       if (ground < wy - 0.2 || dIn >= Math.min(dist, maxH)) break;
       dIn = Math.min(dIn + 0.2, maxH);
     }
     at.y = game.water.heightAt(at.x, at.z, game.time);
-    const m = game.mode;
     const kind = m && m.rod ? m.rod.kind : null;
     const side = kind === 'bait' || kind === 'conv' ? 1 : -1;
-    game.netAnim = { at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, t: 0, done, len: m && m.catch && m.catch.lengthCm ? m.catch.lengthCm / 100 : 0.35 };
+    game.netAnim = { tool, dur, at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, t: 0, done, len: fishLen };
     game.netPose = null;
-    sfx.whoosh(0.3);
+    sfx.whoosh(0.35);
   };
 
   // the hand's grip and the hoop's centre along the sequence
   const netGrip = new THREE.Vector3(), netHoop = new THREE.Vector3();
-  game.net = net; game.netHoop = netHoop; game.netGrip = netGrip;
+  game.net = net; game.gaff = gaff; game.harpoon = harpoon;
+  game.netHoop = netHoop; game.netGrip = netGrip;
   function netPoints(a) {
     const u = clamp(a.t / NET_T);
     const eye = camera.position, f = a.dirF;
@@ -722,7 +746,7 @@ export function createGame(engine, input) {
     return { at: new THREE.Vector3(eye.x + f.x * 0.5, eye.y - 0.72, eye.z + f.z * 0.5), inHand: true };
   }
   game.swingLand = (pos, c, done) => {
-    game.netAnim = null; net.group.visible = false;
+    game.netAnim = null; net.group.visible = false; gaff.group.visible = false; harpoon.group.visible = false;
     const size = c && c.lengthCm ? c.lengthCm / 100 : 0.3;
     const spot = dryLandingSpot(pos, size);
     game.swingAnim = { from: pos.clone(), to: spot.at, inHand: spot.inHand, t: 0, size, done, c, spin: rand(-2, 2) };
@@ -793,30 +817,79 @@ export function createGame(engine, input) {
     }
   }
 
-  /* before the mode moves its fish: where the net wants the fish this frame */
+  /* before the mode moves its fish: where the net / gaff / harpoon wants the fish this frame */
   function netPre(dt) {
     const a = game.netAnim;
-    if (!a) { if (!game.swingAnim) game.netPose = null; return; }   // a swing owns the pose
+    if (!a) { if (!game.swingAnim) game.netPose = null; return; }
     a.t += dt;
-    const { u, phase } = netPoints(a);
+    const dur = a.dur || NET_T;
+    const u = clamp(a.t / dur);
+    const fm = game.mode && game.mode.fish;
+    const eye = camera.position;
+
+    if (a.tool === 'gaff') {
+      const rVec = V[0].set(-a.dirF.z, 0, a.dirF.x);
+      netGrip.copy(eye).addScaledVector(rVec, a.side * 0.24).add(V[1].set(0, -0.44, 0)).addScaledVector(a.dirF, 0.42);
+      const wy = game.water ? game.water.heightAt(a.at.x, a.at.z, game.time) : a.wy;
+      const target = V[2].copy(a.at).setY(wy - 0.08);
+      const st = gaff.poseStrike(netGrip, target, u, fm && fm.group, { side: a.side, waterY: wy, eyePos: eye });
+      a.gaffState = st;
+      a.phase = st.phase;
+      if (st.strikeHit) {
+        fx.splash(st.splashPos.x, st.splashPos.z, 1.15);
+        sfx.splash(0.85);
+        sfx.thud && sfx.thud();
+      }
+      game.netPose = st.struck ? { pos: st.fishPos, quat: st.fishQuat } : { pos: target.clone(), quat: null };
+      if (fm && fm.group) a.fishGroup = fm.group;
+      return;
+    }
+
+    if (a.tool === 'harpoon') {
+      const wy = game.water ? game.water.heightAt(a.at.x, a.at.z, game.time) : a.wy;
+      const railPos = V[0].copy(eye).addScaledVector(a.dirF, 1.05);
+      railPos.y = Math.max(wy + 0.65, eye.y - 0.78);
+      const target = V[1].copy(a.at).setY(wy - 0.12);
+      const hs = harpoon.poseSecure(railPos, wy, target, u, a.len, { side: a.side, time: game.time, eyePos: eye });
+      a.harpoonState = hs;
+      a.phase = hs.phase;
+      if (hs.dartHit) {
+        fx.splash(hs.hitWorldPos.x, hs.hitWorldPos.z, 1.45);
+        sfx.splash(0.95);
+        sfx.thud && sfx.thud();
+      }
+      if (hs.nooseCinch) {
+        fx.splash(hs.tailWorldPos.x, hs.tailWorldPos.z, 0.85);
+        sfx.splash(0.55);
+      }
+      game.netPose = { pos: hs.fishPos, quat: hs.fishQuat };
+      if (fm && fm.group) a.fishGroup = fm.group;
+      return;
+    }
+
+    const { phase } = netPoints(a);
     a.phase = phase;
     net.pose(netGrip, netHoop);
-    const fm = game.mode && game.mode.fish;
     if (phase === 'lead') {
-      // drawn over the sunken hoop head first, on its side at the surface
       const k = smooth(0, 1, (u - 0.28) / 0.24);
       const p = (a.leadPos || (a.leadPos = new THREE.Vector3())).lerpVectors(a.fishFrom, V[10].copy(netHoop).setY(a.wy - 0.05), k);
       game.netPose = { pos: p, quat: null };
     } else if (phase === 'lift' || phase === 'home') {
-      // lying in the bag, across the hoop's long axis, on its side, curled
-      const p = net.inside(0.5, a.bagPos || (a.bagPos = new THREE.Vector3()));
-      const ax = net.axis(V[11]); ax.y = 0; ax.normalize().applyAxisAngle(V[12].set(0, 1, 0), 0.5 * a.side);
-      const q = a.bagQuat || (a.bagQuat = new THREE.Quaternion());
-      const o = new THREE.Object3D();
-      o.position.copy(p); o.lookAt(p.x + ax.x, p.y + 0.05, p.z + ax.z); o.rotateZ(Math.PI / 2 * -a.side);
-      q.copy(o.quaternion);
-      if (!a.splashed) { a.splashed = true; fx.splash(a.at.x, a.at.z, 0.9); sfx.splash(0.7); }
-      game.netPose = { pos: p, quat: q };
+      if (net.cradlePose) {
+        const cp = net.cradlePose(a.len, a.cradle || (a.cradle = { side: a.side }));
+        cp.side = a.side;
+        if (!a.splashed) { a.splashed = true; fx.splash(a.at.x, a.at.z, 0.9 + a.len * 0.35); sfx.splash(0.7); }
+        game.netPose = { pos: cp.pos, quat: cp.quat };
+      } else {
+        const p = net.inside(0.5, a.bagPos || (a.bagPos = new THREE.Vector3()));
+        const ax = net.axis(V[11]); ax.y = 0; ax.normalize().applyAxisAngle(V[12].set(0, 1, 0), 0.5 * a.side);
+        const q = a.bagQuat || (a.bagQuat = new THREE.Quaternion());
+        const o = new THREE.Object3D();
+        o.position.copy(p); o.lookAt(p.x + ax.x, p.y + 0.05, p.z + ax.z); o.rotateZ(Math.PI / 2 * -a.side);
+        q.copy(o.quaternion);
+        if (!a.splashed) { a.splashed = true; fx.splash(a.at.x, a.at.z, 0.9); sfx.splash(0.7); }
+        game.netPose = { pos: p, quat: q };
+      }
     } else {
       game.netPose = a.fishFrom ? { pos: a.fishFrom, quat: null } : null;
     }
@@ -827,21 +900,53 @@ export function createGame(engine, input) {
   function netPost(dt) {
     const a = game.netAnim;
     if (!a) return;
+    const dur = a.dur || NET_T;
+    const fm = game.mode && game.mode.fish;
+
+    if (a.tool === 'gaff') {
+      const st = a.gaffState;
+      if (fm && fm.animate && st) fm.animate(game.time, { speed: 0.35, bend: st.bend, struggle: st.struggle });
+      if (st && st.struck && Math.random() < dt * 22 && st.fishPos) {
+        fx.normal.spawn(st.fishPos.x + (Math.random() - 0.5) * 0.18, st.fishPos.y - a.len * 0.35, st.fishPos.z + (Math.random() - 0.5) * 0.18, { life: 0.65, vy: -0.3, grav: 9.8, size: 0.011, alpha: 0.8, color: [0.84, 0.92, 0.98] });
+      }
+      if (a.t >= dur) {
+        game.netAnim = null; game.netPose = null;
+        gaff.group.visible = false;
+        a.done && a.done();
+      }
+      return;
+    }
+
+    if (a.tool === 'harpoon') {
+      const hs = a.harpoonState;
+      if (fm && fm.animate && hs) fm.animate(game.time, { speed: 0.25, bend: hs.bend, struggle: hs.struggle });
+      if (a.t >= dur) {
+        game.netAnim = null; game.netPose = null;
+        harpoon.group.visible = false;
+        a.done && a.done();
+      }
+      return;
+    }
+
     const wy = a.wy;
     const bottom = net.bottom(V[13]);
     const wet = clamp((wy - bottom.y) / 0.25 + (netHoop.y < wy ? 1 : 0), 0, 1);
     let load = null;
-    const fm = game.mode && game.mode.fish;
     if (fm && fm.group && (a.phase === 'lift' || a.phase === 'home')) {
-      const g = fm.group, len = g.scale.x || a.len;
-      const fwd = V[14].set(0, 0, 1).applyQuaternion(g.quaternion);
-      load = { head: V[15].copy(g.position).addScaledVector(fwd, len * 0.45), tail: new THREE.Vector3().copy(g.position).addScaledVector(fwd, -len * 0.5), r: len * 0.13 };
-      if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: 0.55 * a.side, struggle: Math.sin(a.t * 2.7) > 0.75 ? 0.7 : 0.05 });
-      // water running out of the mesh
+      const cp = a.cradle;
+      if (cp && cp.load) {
+        load = cp.load;
+        if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: cp.bend, struggle: Math.sin(a.t * 2.7) > 0.75 ? 0.65 : 0.05 });
+      } else {
+        const g = fm.group, len = g.scale.x || a.len;
+        const fwd = V[14].set(0, 0, 1).applyQuaternion(g.quaternion);
+        load = { head: V[15].copy(g.position).addScaledVector(fwd, len * 0.45), tail: new THREE.Vector3().copy(g.position).addScaledVector(fwd, -len * 0.5), r: len * 0.13 };
+        if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: 0.55 * a.side, struggle: Math.sin(a.t * 2.7) > 0.75 ? 0.7 : 0.05 });
+      }
       if (bottom.y > wy && Math.random() < dt * (a.phase === 'lift' ? 40 : 14)) fx.normal.spawn(bottom.x + (Math.random() - 0.5) * 0.25, bottom.y, bottom.z + (Math.random() - 0.5) * 0.25, { life: 0.7, vy: -0.3, grav: 9.8, size: 0.01, alpha: 0.8, color: [0.82, 0.9, 0.96] });
     }
     net.update(dt, game.time, { wet, load });
-    if (a.t >= NET_T) {
+    if (a.t >= dur) {
       game.netAnim = null; game.netPose = null;
       net.group.visible = false;
       a.done && a.done();
@@ -1098,6 +1203,10 @@ export function createGame(engine, input) {
       const bp = m && m.baitPos ? m.baitPos() : null;
       env.bottom = m && m.bottomM ? m.bottomM : bp && spot.depthAt ? Math.max(0.3, spot.depthAt(bp.x, bp.z)) : 3;
     }
+    sky.holdEnv = game.state !== 'play'
+      || !!(game.netAnim || game.swingAnim)
+      || !!(m && ['fight', 'landing', 'hand', 'tipland', 'strike', 'striking', 'bite', 'take'].includes(m.state))
+      || !!(game.warmup && !game.warmup.status.ready);
     sky.update(dt, game.time);
     sky.sky.position.copy(camera.position);
     if (game.water) game.water.update(dt, game.time, { sky, scene, camera });

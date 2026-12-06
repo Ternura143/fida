@@ -514,11 +514,10 @@ export function createEngine(canvas, qualityName = 'medium') {
      object a second time into a refraction buffer: one small clear part doubled the frame.
      Below 'high' such a material is drawn as plain see-through instead. */
   const swapped = new WeakSet();
-  function noTransmission(scene) {
-    if (engine.quality.transmission) return;
-    scene.traverseVisible((o) => {
-      const m = o.material;
-      if (!m || Array.isArray(m) || !(m.transmission > 0) || swapped.has(m)) return;
+  function swapOneTransmission(o) {
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) {
+      if (!m || !(m.transmission > 0) || swapped.has(m)) continue;
       swapped.add(m);
       const t = m.transmission;
       m.transmission = 0;
@@ -526,8 +525,16 @@ export function createEngine(canvas, qualityName = 'medium') {
       m.opacity = Math.min(m.opacity, 1 - t * 0.55);
       m.depthWrite = m.opacity > 0.8;
       m.needsUpdate = true;
-    });
+    }
   }
+  function noTransmission(scene) {
+    if (engine.quality.transmission) return;
+    scene.traverseVisible(swapOneTransmission);
+  }
+  engine.noTransmissionAll = (root) => {
+    if (engine.quality.transmission || !root) return;
+    root.traverse(swapOneTransmission);
+  };
   let transTick = 0, lastTransScene = null;
   engine.render = (scene, camera, pip = null) => {
     // layer 2 (small things the water mirror skips) is seen by every other view

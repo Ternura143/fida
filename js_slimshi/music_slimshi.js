@@ -153,9 +153,20 @@ export function createMusic() {
     return ROOT + scale[((deg % n) + n) % n] + 12 * (o + oct);
   }
 
-  let melDeg = 5;
+  let melDeg = 5, warmIdx = 0;
+  const WARM_NOTES = [];
+  for (let d = 0; d <= 14; d++) {
+    WARM_NOTES.push([scaleNote(MIN, d, 0), 0], [scaleNote(MIN, d, 0), 1], [scaleNote(MAJ, d, 0), 1]);
+  }
   function schedule() {
     if (!A || A.state !== 'running') return;
+    if (M.mood === 'calm' && warmIdx < WARM_NOTES.length) {
+      while (warmIdx < WARM_NOTES.length) {
+        const [wm, wb] = WARM_NOTES[warmIdx++];
+        const wk = `${wm}|${wb}`;
+        if (!plucks.has(wk)) { pluckBuffer(wm, wb ? 0.9 : 0.4); break; }
+      }
+    }
     const now = A.currentTime;
     if (next < now) next = now + 0.05;
     // crossfade the mood

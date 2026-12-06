@@ -1,0 +1,1302 @@
+/* Offshore big-game landing tools: Sea Gaff (船钩) & Pelagic Harpoon + Tail-Rope Rig (铜镖鱼叉与尾绳套件).
+
+   Regulatory & sporting basis (HANDOVER §6.2 / U.S. 50 CFR 635.19):
+   Used exclusively on saltwater gamefish already hooked on rod & reel and played to boatside:
+   - createSeaGaff(): for 8–45 kg offshore/reef fish (yellowtail, amberjack, grouper, mahi-mahi,
+     skipjack). Anodised marine-blue/gunmetal tapered composite shaft, dual X-flock EVA grips,
+     machined gimbal butt with wrist lanyard, branded ferrule collar, and a cold-forged 316
+     stainless steel hook with variable bevelled section, needle taper and micro-barb.
+   - createHarpoonRig(): for > 45 kg pelagic giants (bluefin tuna, marlin/billfish) secured
+     alongside the hull rather than hoisted onto the deck. Teak/carbon cockpit harpoon pole,
+     weighted naval-brass shank, detachable phosphor-bronze toggle dart, braided Kevlar dart
+     line, heavy 3-strand marine tail noose round the caudal peduncle, and a stainless gunwale
+     horn cleat with figure-eight locking wraps.
+
+   Every static geometry and shared procedural texture carries `userData.shared = true` so
+   shader warmup and scene disposal never reallocate or drop shared GPU assets. */
+
+import * as THREE from 'three';
+import { clamp, lerp, smooth } from './core_slimshi.js';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const V = Array.from({ length: 24 }, () => new THREE.Vector3());
+const Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
+const M0 = new THREE.Matrix4(), M1 = new THREE.Matrix4();
+
+function sharedGeo(g) {
+  if (g) g.userData = { ...g.userData, shared: true };
+  return g;
+}
+
+function sharedTex(t) {
+  if (t) t.userData = { ...t.userData, shared: true };
+  return t;
+}
+
+/* Exact centerline point of a fish at station s in [0..1] (0 = snout +0.5, 1 = tail -0.5)
+   under shader curvature kap = 1.8 * bend, matching FISH_GLSL in fish_slimshi.js. */
+function fishArcUnit(s, kap, out) {
+  const SH = 0.03, d = s - SH, dp = Math.max(d, 0), th = kap * dp;
+  const x = Math.abs(kap) < 1e-3 ? 0.5 * kap * dp * dp : (1 - Math.cos(th)) / kap;
+  const z = (0.5 - SH) - (Math.abs(kap) < 1e-3 ? dp : Math.sin(th) / kap) - Math.min(d, 0);
+  return out.set(x, 0, z);
+}
+
+/* ---------- cached procedural PBR textures (built once, shared across instances) ---------- */
+
+const texCache = new Map();
+function onceTex(key, build) {
+  if (!texCache.has(key)) texCache.set(key, sharedTex(build()));
+  return texCache.get(key);
+}
+
+function anodizedShaftTex() {
+  return onceTex('gaff-shaft', () => {
+    const W = 512, H = 128;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    // Gradient along shaft: gunmetal-slate near ferrule -> deep marine ocean-blue -> gunmetal butt
+    const gr = g.createLinearGradient(0, 0, W, 0);
+    gr.addColorStop(0.0, '#232c36');
+    gr.addColorStop(0.18, '#18324c');
+    gr.addColorStop(0.62, '#1d3c5c');
+    gr.addColorStop(0.92, '#202b38');
+    gr.addColorStop(1.0, '#1a2028');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    // Subtle composite weave + fine CNC brushed circumferential grain
+    g.strokeStyle = 'rgba(255,255,255,0.045)'; g.lineWidth = 1;
+    for (let x = -H; x < W + H; x += 8) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H, H); g.stroke();
+      g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke();
+    }
+    for (let x = 0; x < W; x += 2) {
+      g.fillStyle = `rgba(${x & 2 ? '210,230,255' : '0,8,18'},0.035)`;
+      g.fillRect(x, 0, 1, H);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  });
+}
+
+function xFlockEvaMaps() {
+  return onceTex('gaff-eva', () => {
+    const SZ = 128;
+    const c = document.createElement('canvas'); c.width = c.height = SZ;
+    const g = c.getContext('2d');
+    g.fillStyle = '#1b1d20'; g.fillRect(0, 0, SZ, SZ);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${Math.random() * 0.07})`;
+      g.fillRect(Math.random() * SZ, Math.random() * SZ, 1.6, 1.6);
+    }
+    // Heat-shrunk X-flock diamond grip channels
+    g.strokeStyle = 'rgba(6,8,10,0.68)'; g.lineWidth = 2.6;
+    for (let k = -SZ; k <= SZ * 2; k += 24) {
+      g.beginPath(); g.moveTo(k, 0); g.lineTo(k + SZ, SZ); g.stroke();
+      g.beginPath(); g.moveTo(k, SZ); g.lineTo(k + SZ, 0); g.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(3, 8);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  });
+}
+
+function gaffNameplateTex() {
+  return onceTex('gaff-plate', () => {
+    const W = 512, H = 128;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#121820'; g.fillRect(0, 0, W, H);
+    // Gold-champagne double pinstripe bands
+    g.fillStyle = '#c8a252';
+    g.fillRect(0, 6, W, 5); g.fillRect(0, 15, W, 2);
+    g.fillRect(0, H - 11, W, 5); g.fillRect(0, H - 17, W, 2);
+    g.fillStyle = '#e6cf96';
+    g.font = '700 34px Georgia, "Times New Roman", serif';
+    g.textBaseline = 'middle';
+    g.fillText('FIDA OFFSHORE', 28, H * 0.44);
+    g.fillStyle = 'rgba(214,226,238,0.88)';
+    g.font = '600 20px "Menlo", monospace';
+    g.fillText('316 FORGED · MARINE GAFF', 30, H * 0.72);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  });
+}
+
+function harpoonWoodCarbonTex() {
+  return onceTex('harpoon-pole', () => {
+    const W = 512, H = 128;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, W, 0);
+    gr.addColorStop(0.0, '#181a1d');   // front carbon reinforcement socket
+    gr.addColorStop(0.16, '#1e2124');
+    gr.addColorStop(0.20, '#6e4726');  // varnished marine ash/teak shaft
+    gr.addColorStop(0.55, '#865830');
+    gr.addColorStop(0.84, '#6b4423');
+    gr.addColorStop(0.88, '#1b1e21');  // rear carbon wrap
+    gr.addColorStop(1.0, '#16181b');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    // Wood grain fibres along x (the pole axis)
+    for (let i = 0; i < 220; i++) {
+      const y = Math.random() * H;
+      g.strokeStyle = `rgba(${i % 3 ? '36,20,8' : '185,135,82'},${0.06 + Math.random() * 0.10})`;
+      g.lineWidth = 0.8 + Math.random() * 1.8;
+      g.beginPath();
+      g.moveTo(W * 0.18, y);
+      g.bezierCurveTo(W * 0.4, y + (Math.random() - 0.5) * 6, W * 0.65, y + (Math.random() - 0.5) * 6, W * 0.86, y);
+      g.stroke();
+    }
+    // Woven carbon-fibre bands at ends
+    g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 1.4;
+    for (const [x0, x1] of [[0, W * 0.19], [W * 0.86, W]]) {
+      for (let x = x0 - 32; x < x1 + 32; x += 7) {
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 32, H); g.stroke();
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  });
+}
+
+function braidedRopeTex(kind = 'manila') {
+  return onceTex(`rope-${kind}`, () => {
+    const SZ = 128;
+    const c = document.createElement('canvas'); c.width = c.height = SZ;
+    const g = c.getContext('2d');
+    const base = kind === 'kevlar' ? '#c8b45a' : '#dfd6c2';
+    const dark = kind === 'kevlar' ? '#584e22' : '#8c8068';
+    const hi = kind === 'kevlar' ? '#efe298' : '#f7f3ea';
+    g.fillStyle = base; g.fillRect(0, 0, SZ, SZ);
+    // 3-strand / braided diagonal lays
+    for (let k = -SZ; k < SZ * 2; k += 16) {
+      g.strokeStyle = dark; g.lineWidth = 5;
+      g.beginPath(); g.moveTo(0, k); g.lineTo(SZ, k + 48); g.stroke();
+      g.strokeStyle = hi; g.lineWidth = 3.5;
+      g.beginPath(); g.moveTo(0, k + 6); g.lineTo(SZ, k + 54); g.stroke();
+    }
+    if (kind === 'kevlar') {
+      // Black tracer flecks typical of offshore Kevlar/Spectra dart cord
+      g.fillStyle = 'rgba(24,28,22,0.55)';
+      for (let y = 0; y < SZ; y += 16) {
+        for (let x = ((y / 16) & 1) * 16; x < SZ; x += 32) g.fillRect(x, y, 6, 5);
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2, 18);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  });
+}
+
+/* ---------- geometry builders ---------- */
+
+/* Build a cold-forged 316 stainless gaff hook with variable bevelled cross-section, needle
+   point taper and recessed micro-barb. Local frame: shank enters ferrule at (0,0,0) from -z,
+   sweeps down (-y) through a 11.4 cm gape bend, and points back (+z) & slightly inward (+y). */
+function buildForgedGaffHook(mat) {
+  const grp = new THREE.Group();
+  const pts = [
+    new THREE.Vector3(0.0, 0.0, 0.016),
+    new THREE.Vector3(0.0, 0.0, -0.048),
+    new THREE.Vector3(0.0, -0.008, -0.108),
+    new THREE.Vector3(0.0008, -0.036, -0.148),
+    new THREE.Vector3(0.0020, -0.076, -0.156),
+    new THREE.Vector3(0.0030, -0.108, -0.128),  // deep throat / seat
+    new THREE.Vector3(0.0038, -0.114, -0.088),
+    new THREE.Vector3(0.0042, -0.094, -0.058),
+    new THREE.Vector3(0.0046, -0.066, -0.040)   // razor conical point
+  ];
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const SEGS = 72, RAD = 16;
+  const ringCount = SEGS + 1;
+  const pos = new Float32Array(ringCount * (RAD + 1) * 3);
+  const uv = new Float32Array(ringCount * (RAD + 1) * 2);
+  const idx = [];
+  for (let i = 0; i < SEGS; i++) {
+    for (let j = 0; j < RAD; j++) {
+      const a = i * (RAD + 1) + j, b = a + RAD + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+
+  // Parallel-transport frame along the 3D hook curve (twist-free!)
+  const pCur = new THREE.Vector3(), tan = new THREE.Vector3();
+  const nrm = new THREE.Vector3(1, 0, 0), bin = new THREE.Vector3();
+  const rotQ = new THREE.Quaternion(), prevTan = new THREE.Vector3();
+
+  for (let i = 0; i <= SEGS; i++) {
+    const u = i / SEGS;
+    curve.getPointAt(u, pCur);
+    curve.getTangentAt(u, tan).normalize();
+    if (i === 0) {
+      nrm.set(1, 0, 0);
+      nrm.addScaledVector(tan, -nrm.dot(tan)).normalize();
+    } else {
+      rotQ.setFromUnitVectors(prevTan, tan);
+      nrm.applyQuaternion(rotQ);
+      nrm.addScaledVector(tan, -nrm.dot(tan)).normalize();
+    }
+    prevTan.copy(tan);
+    bin.crossVectors(tan, nrm).normalize();
+
+    // Base wire radius: 6.4 mm heavy shank, forged flat-oval thickening in bend, sharp cone over last 26%
+    let rBase = 0.0064;
+    if (u > 0.74) {
+      const k = (u - 0.74) / 0.26;
+      rBase *= Math.max(0.045, Math.pow(1 - k, 0.88));
+    }
+    const bendZone = Math.sin(clamp((u - 0.18) / 0.60, 0, 1) * Math.PI);
+    const rLat = rBase * (1 - 0.16 * bendZone);    // flatter on sides (forged flat)
+    const rBend = rBase * (1 + 0.20 * bendZone);   // deeper in the plane of pull for strength
+
+    for (let j = 0; j <= RAD; j++) {
+      const th = (j / RAD) * Math.PI * 2;
+      // Subtle 4-lobe cold-forged bevel highlight along the bend
+      const bevel = 1 - 0.045 * bendZone * Math.cos(th * 4);
+      const lx = Math.cos(th) * rLat * bevel;
+      const ly = Math.sin(th) * rBend * bevel;
+      const k = (i * (RAD + 1) + j);
+      pos[k * 3] = pCur.x + nrm.x * lx + bin.x * ly;
+      pos[k * 3 + 1] = pCur.y + nrm.y * lx + bin.y * ly;
+      pos[k * 3 + 2] = pCur.z + nrm.z * lx + bin.z * ly;
+      uv[k * 2] = j / RAD;
+      uv[k * 2 + 1] = u * 4;
+    }
+  }
+
+  const geo = sharedGeo(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const hookMesh = new THREE.Mesh(geo, mat);
+  hookMesh.castShadow = true;
+  grp.add(hookMesh);
+
+  // Recessed offshore micro-barb just behind the conical point
+  const barbPos = curve.getPointAt(0.89);
+  const barbTan = curve.getTangentAt(0.89).normalize();
+  const barbGeo = sharedGeo(new THREE.ConeGeometry(0.0019, 0.0085, 6));
+  const barb = new THREE.Mesh(barbGeo, mat);
+  const barbDir = barbTan.clone().negate().add(new THREE.Vector3(0, 0.28, -0.12)).normalize();
+  barb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), barbDir);
+  barb.position.copy(barbPos).addScaledVector(barbDir, 0.0022).add(new THREE.Vector3(0, 0.0014, 0.0006));
+  barb.castShadow = true;
+  grp.add(barb);
+
+  const hookSeatLocal = curve.getPointAt(0.58);
+  const hookTipLocal = curve.getPointAt(1.0);
+  return { group: grp, hookSeatLocal, hookTipLocal };
+}
+
+/* Reusable dynamic rope tube (zero per-frame allocations) updated from a small control-point list */
+function createDynamicRope(segs, radial, radius, mat) {
+  const rings = segs + 1;
+  const pos = new Float32Array(rings * (radial + 1) * 3);
+  const nor = new Float32Array(rings * (radial + 1) * 3);
+  const uv = new Float32Array(rings * (radial + 1) * 2);
+  const idx = [];
+  for (let i = 0; i < segs; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * (radial + 1) + j, b = a + radial + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  for (let i = 0; i <= segs; i++) {
+    for (let j = 0; j <= radial; j++) {
+      const k = i * (radial + 1) + j;
+      uv[k * 2] = j / radial;
+      uv[k * 2 + 1] = (i / segs) * 14;
+    }
+  }
+  const geo = sharedGeo(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+
+  const P = Array.from({ length: rings }, () => new THREE.Vector3());
+  const Tng = new THREE.Vector3(), Nx = new THREE.Vector3(), Ny = new THREE.Vector3(), UpRef = new THREE.Vector3();
+
+  /* Set rope between world/local endpoints A -> midControl -> B using a smooth quadratic Bezier */
+  function setQuadratic(a, mid, b, rScale = 1) {
+    const rr = radius * rScale;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs, omt = 1 - t;
+      P[i].set(
+        omt * omt * a.x + 2 * omt * t * mid.x + t * t * b.x,
+        omt * omt * a.y + 2 * omt * t * mid.y + t * t * b.y,
+        omt * omt * a.z + 2 * omt * t * mid.z + t * t * b.z
+      );
+    }
+    let k3 = 0;
+    for (let i = 0; i <= segs; i++) {
+      if (i === 0) Tng.subVectors(P[1], P[0]);
+      else if (i === segs) Tng.subVectors(P[segs], P[segs - 1]);
+      else Tng.subVectors(P[i + 1], P[i - 1]);
+      if (Tng.lengthSq() < 1e-10) Tng.set(0, 1, 0); else Tng.normalize();
+      UpRef.set(0, 1, 0);
+      if (Math.abs(Tng.dot(UpRef)) > 0.94) UpRef.set(1, 0, 0);
+      Nx.crossVectors(Tng, UpRef).normalize();
+      Ny.crossVectors(Nx, Tng).normalize();
+      for (let j = 0; j <= radial; j++) {
+        const ang = (j / radial) * Math.PI * 2;
+        const cx = Math.cos(ang), cy = Math.sin(ang);
+        const ox = Nx.x * cx + Ny.x * cy;
+        const oy = Nx.y * cx + Ny.y * cy;
+        const oz = Nx.z * cx + Ny.z * cy;
+        pos[k3] = P[i].x + ox * rr;
+        pos[k3 + 1] = P[i].y + oy * rr;
+        pos[k3 + 2] = P[i].z + oz * rr;
+        nor[k3] = ox; nor[k3 + 1] = oy; nor[k3 + 2] = oz;
+        k3 += 3;
+      }
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.normal.needsUpdate = true;
+  }
+
+  // Initialise non-degenerate geometry for shader pre-compilation
+  setQuadratic(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.2, -0.5), new THREE.Vector3(0, 0, -1));
+  return { mesh, setQuadratic };
+}
+
+/* ============================================================================
+   1. SEA GAFF — createSeaGaff()  (8–45 kg offshore gamefish)
+   ============================================================================ */
+
+export function createSeaGaff({ shaftLen = 1.66, maxReach = 2.25 } = {}) {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const mats = {
+    steel316: new THREE.MeshPhysicalMaterial({
+      color: 0xe6edf4, metalness: 0.94, roughness: 0.14, clearcoat: 0.4, clearcoatRoughness: 0.10
+    }),
+    shaft: new THREE.MeshPhysicalMaterial({
+      map: anodizedShaftTex(), color: 0xd8e4f0, metalness: 0.78, roughness: 0.26,
+      clearcoat: 0.68, clearcoatRoughness: 0.16
+    }),
+    gunmetal: new THREE.MeshStandardMaterial({ color: 0x2c343d, metalness: 0.88, roughness: 0.28 }),
+    goldTrim: new THREE.MeshStandardMaterial({ color: 0xcba252, metalness: 0.95, roughness: 0.24 }),
+    eva: new THREE.MeshStandardMaterial({
+      map: xFlockEvaMaps(), bumpMap: xFlockEvaMaps(), bumpScale: 0.0022, roughness: 0.90, metalness: 0.02
+    }),
+    whipping: new THREE.MeshPhysicalMaterial({ color: 0x11161c, roughness: 0.34, clearcoat: 0.85, clearcoatRoughness: 0.12 }),
+    plate: new THREE.MeshPhysicalMaterial({ map: gaffNameplateTex(), roughness: 0.24, metalness: 0.35, clearcoat: 0.95 }),
+    lanyard: new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.85 })
+  };
+
+  // 1) Cold-forged 316 stainless steel big-game hook
+  const hook = buildForgedGaffHook(mats.steel316);
+  root.add(hook.group);
+
+  // 2) Stepped stainless compression ferrule collar + epoxy cord whipping at nose (z = 0..0.13)
+  {
+    const fPts = [
+      new THREE.Vector2(0.0072, -0.004),
+      new THREE.Vector2(0.0128, 0.004),
+      new THREE.Vector2(0.0138, 0.024),
+      new THREE.Vector2(0.0148, 0.032),
+      new THREE.Vector2(0.0148, 0.062),
+      new THREE.Vector2(0.0132, 0.068)
+    ];
+    const fGeo = sharedGeo(new THREE.LatheGeometry(fPts, 24));
+    fGeo.rotateX(Math.PI / 2);
+    const ferrule = new THREE.Mesh(fGeo, mats.gunmetal);
+    ferrule.castShadow = true;
+    root.add(ferrule);
+
+    // Stainless nose lock-nut ring where the 316 hook tang seats into the gunmetal ferrule
+    const nutGeo = sharedGeo(new THREE.CylinderGeometry(0.0098, 0.0116, 0.012, 6));
+    nutGeo.rotateX(Math.PI / 2);
+    const lockNut = new THREE.Mesh(nutGeo, mats.steel316);
+    lockNut.position.z = 0.002;
+    lockNut.castShadow = true;
+    root.add(lockNut);
+
+    // Gloss epoxy marline whipping reinforcing the ferrule transition
+    const wGeo = sharedGeo(new THREE.CylinderGeometry(0.0134, 0.0130, 0.065, 22));
+    wGeo.rotateX(Math.PI / 2);
+    const whip = new THREE.Mesh(wGeo, mats.whipping);
+    whip.position.z = 0.10;
+    whip.castShadow = true;
+    root.add(whip);
+
+    const trimRing = sharedGeo(new THREE.TorusGeometry(0.0135, 0.0014, 8, 24));
+    for (const z of [0.068, 0.133]) {
+      const r = new THREE.Mesh(trimRing, mats.goldTrim);
+      r.position.z = z;
+      root.add(r);
+    }
+  }
+
+  // 3) Tapered anodised deep-sea blue / gunmetal aluminium-composite shaft along +z
+  {
+    const sPts = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      const z = 0.065 + t * (shaftLen - 0.095);
+      const r = lerp(0.0122, 0.0156, Math.pow(t, 0.72));
+      sPts.push(new THREE.Vector2(r, z));
+    }
+    const sGeo = sharedGeo(new THREE.LatheGeometry(sPts, 24));
+    sGeo.rotateX(Math.PI / 2);
+    // Align U along shaft length so brushed anodised gradient spans nose -> butt
+    const uv = sGeo.attributes.uv, p = sGeo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const z = p.getZ(i), th = Math.atan2(p.getY(i), p.getX(i));
+      uv.setXY(i, clamp(z / shaftLen, 0, 1), (th / Math.PI + 1) * 0.5);
+    }
+    const shaftMesh = new THREE.Mesh(sGeo, mats.shaft);
+    shaftMesh.castShadow = true;
+    root.add(shaftMesh);
+  }
+
+  // 4) Dual contoured non-slip X-flock EVA grips (foregrip for power hoist + rear grip) & winding checks
+  const addEvaGrip = (z0, z1, rBase) => {
+    const pts = [];
+    const len = z1 - z0;
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18;
+      // Subtle ergonomic palm swell + finger grooves
+      const endTaper = Math.sin(Math.min(1, Math.min(t, 1 - t) * 8) * Math.PI * 0.5);
+      const fingerWave = Math.sin(t * Math.PI * 5) * 0.00055;
+      const palmSwell = Math.sin(t * Math.PI) * 0.0018;
+      const r = rBase + (0.0038 + palmSwell + fingerWave) * endTaper;
+      pts.push(new THREE.Vector2(r, z0 + t * len));
+    }
+    const gGeo = sharedGeo(new THREE.LatheGeometry(pts, 24));
+    gGeo.rotateX(Math.PI / 2);
+    const gm = new THREE.Mesh(gGeo, mats.eva);
+    gm.castShadow = true;
+    root.add(gm);
+
+    const checkGeo = sharedGeo(new THREE.TorusGeometry(rBase + 0.0022, 0.0019, 8, 24));
+    for (const zc of [z0, z1]) {
+      const ck = new THREE.Mesh(checkGeo, mats.goldTrim);
+      ck.position.z = zc;
+      root.add(ck);
+    }
+  };
+  addEvaGrip(0.56, 0.90, 0.0140);                      // forward lift grip
+  addEvaGrip(shaftLen - 0.40, shaftLen - 0.05, 0.0154); // rear butt grip
+
+  // 5) Branded metallic nameplate collar sleeve between grips (z = 0.93..1.09)
+  {
+    const pGeo = sharedGeo(new THREE.CylinderGeometry(0.0152, 0.0148, 0.15, 24, 1, true));
+    pGeo.rotateX(Math.PI / 2);
+    const plate = new THREE.Mesh(pGeo, mats.plate);
+    plate.position.z = 1.01;
+    root.add(plate);
+
+    const ferruleBandGeo = sharedGeo(new THREE.CylinderGeometry(0.0160, 0.0160, 0.012, 24));
+    ferruleBandGeo.rotateX(Math.PI / 2);
+    for (const zb of [0.932, 1.088]) {
+      const band = new THREE.Mesh(ferruleBandGeo, mats.gunmetal);
+      band.position.z = zb;
+      band.castShadow = true;
+      root.add(band);
+    }
+  }
+
+  // 6) Machined gimbal butt cap + stainless swivel eye + braided wrist lanyard loop
+  {
+    const bGeo = sharedGeo(new THREE.CylinderGeometry(0.0185, 0.0172, 0.036, 22));
+    bGeo.rotateX(Math.PI / 2);
+    const buttCollar = new THREE.Mesh(bGeo, mats.gunmetal);
+    buttCollar.position.z = shaftLen - 0.03;
+    buttCollar.castShadow = true;
+
+    const domeGeo = sharedGeo(new THREE.SphereGeometry(0.0184, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2));
+    domeGeo.rotateX(Math.PI / 2);
+    const buttDome = new THREE.Mesh(domeGeo, mats.gunmetal);
+    buttDome.position.z = shaftLen - 0.012;
+
+    const eyeGeo = sharedGeo(new THREE.TorusGeometry(0.0085, 0.0022, 8, 18));
+    const buttEye = new THREE.Mesh(eyeGeo, mats.steel316);
+    buttEye.position.set(0, -0.004, shaftLen + 0.010);
+    buttEye.rotation.y = Math.PI / 2;
+
+    // Braided wrist lanyard loop hanging from butt eye
+    const lanCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.006, shaftLen + 0.014),
+      new THREE.Vector3(0.014, -0.052, shaftLen + 0.036),
+      new THREE.Vector3(0.006, -0.118, shaftLen + 0.048),
+      new THREE.Vector3(-0.012, -0.106, shaftLen + 0.042),
+      new THREE.Vector3(-0.010, -0.046, shaftLen + 0.028)
+    ], true, 'centripetal');
+    const lanGeo = sharedGeo(new THREE.TubeGeometry(lanCurve, 32, 0.0028, 7, true));
+    const lanyard = new THREE.Mesh(lanGeo, mats.lanyard);
+    lanyard.castShadow = true;
+    root.add(buttCollar, buttDome, buttEye, lanyard);
+  }
+
+  // Persistent output state (zero allocations during poseStrike)
+  const outState = {
+    phase: 'aim',
+    u: 0,
+    strikeHit: false,
+    struck: false,
+    hoistClear: false,
+    splashPos: new THREE.Vector3(),
+    hookWorldPos: new THREE.Vector3(),
+    fishPos: new THREE.Vector3(),
+    fishQuat: new THREE.Quaternion(),
+    bend: 0.2,
+    struggle: 0.2
+  };
+  let prevU = -1;
+
+  /* Place gaff from ferrule world point `headW`, shaft direction `shaftZ` (+z toward hands),
+     and desired hook gape direction `gapeDir` (where local -y opens). */
+  function placeGaff(headW, shaftZ, gapeDir) {
+    const z = V[18].copy(shaftZ).normalize();
+    // Local -y should align with component of gapeDir perpendicular to z => local +y = -gapePerp
+    const y = V[19].copy(gapeDir).multiplyScalar(-1);
+    y.addScaledVector(z, -y.dot(z));
+    if (y.lengthSq() < 1e-6) y.set(0, 1, 0).addScaledVector(z, -z.y);
+    y.normalize();
+    const x = V[20].crossVectors(y, z).normalize();
+    y.crossVectors(z, x).normalize();
+    M0.makeBasis(x, y, z);
+    root.quaternion.setFromRotationMatrix(M0);
+    root.position.copy(headW);
+    root.updateMatrixWorld(true);
+  }
+
+  const STRIKE_U = 0.40; // crisp hook-set inside the 0.32..0.48 strike window
+
+  const gaff = {
+    group: root,
+    maxReach,
+    shaftLen,
+    hookSeatLocal: hook.hookSeatLocal.clone(),
+    hookTipLocal: hook.hookTipLocal.clone(),
+
+    hookWorld(out = new THREE.Vector3()) {
+      return root.localToWorld(out.copy(hook.hookSeatLocal));
+    },
+
+    /* Animate 3-stage sea gaff landing (u: 0 -> 1):
+       0.00..0.32 ('aim')    : Reach outboard over gunwale, poised above & behind gill cover.
+       0.32..0.48 ('strike') : Drop behind shoulder & snap-set 316 hook into firm dorsal shoulder
+                               (fires strikeHit + splashPos at u = 0.40).
+       0.48..1.00 ('hoist')  : Two-arm heave along gunwale-clearing arc inboard over the rail,
+                               returning exact gravity-hung fishPos, fishQuat and bend. */
+    poseStrike(gripPos, targetWorldPos, u, fishGroup = null, opts = {}) {
+      u = clamp(Number(u) || 0, 0, 1);
+      if (u < 0.15 && prevU > 0.25) prevU = -1; // auto-reset one-shot trigger on new sequence
+
+      const dirOut = V[0].set(targetWorldPos.x - gripPos.x, 0, targetWorldPos.z - gripPos.z);
+      if (dirOut.lengthSq() < 1e-6) dirOut.set(0, 0, -1); else dirOut.normalize();
+      const right = V[1].set(-dirOut.z, 0, dirOut.x);
+
+      const len = clamp(
+        (fishGroup && fishGroup.scale ? Math.abs(fishGroup.scale.x) : 0) || opts.fishLenM || 0.95,
+        0.42, 1.95
+      );
+
+      // 1) Floating fish orientation prior to gaff set (exhausted on its flank along the hull)
+      const floatFwd = V[2].copy(right).multiplyScalar(0.84).addScaledVector(dirOut, -0.54).normalize();
+      const floatUp = V[3].set(0, 0.26, 0).addScaledVector(dirOut, -0.96).normalize(); // rolled ~75 deg onto side
+      floatUp.addScaledVector(floatFwd, -floatUp.dot(floatFwd)).normalize();
+      const floatSide = V[4].crossVectors(floatUp, floatFwd).normalize();
+      M1.makeBasis(floatSide, floatUp, floatFwd);
+      Q0.setFromRotationMatrix(M1);
+
+      // Shoulder hook station in fish unit space (behind operculum/gill plate: s = 0.24 => z ≈ +0.26)
+      const floatBend = 0.18 + Math.sin(u * 16) * 0.04;
+      const shUnit0 = fishArcUnit(0.24, 1.8 * floatBend, V[5]);
+      shUnit0.x += 0.032; shUnit0.y += 0.048; // upper-flank shoulder meat
+      const shWorld0 = V[6].copy(shUnit0).multiplyScalar(len).applyQuaternion(Q0).add(targetWorldPos);
+
+      // Hand & gaff-seat trajectories across the three phases
+      const handRest = V[7].copy(gripPos).addScaledVector(right, 0.26).addScaledVector(UP, -0.24);
+      const handAim = V[8].copy(gripPos).addScaledVector(dirOut, 0.34).addScaledVector(right, 0.14).addScaledVector(UP, -0.06);
+      const handSet = V[9].copy(gripPos).addScaledVector(dirOut, 0.16).addScaledVector(right, 0.16).addScaledVector(UP, 0.06);
+      const handInboard = V[10].copy(gripPos).addScaledVector(dirOut, -0.22).addScaledVector(right, 0.18).addScaledVector(UP, -0.10);
+
+      const seatAbove = V[11].copy(shWorld0).addScaledVector(dirOut, 0.15).addScaledVector(UP, 0.30);
+      const seatDrop = V[12].copy(shWorld0); // exact shoulder contact at u = STRIKE_U
+      const seatSet = V[13].copy(shWorld0).addScaledVector(dirOut, -0.11).addScaledVector(UP, 0.18);
+      // Inboard deck-hovered finish: clear of camera lens (>= 0.82 m horizontally from gripPos)
+      const seatDeck = V[14].copy(gripPos).addScaledVector(dirOut, 0.84).addScaledVector(right, -0.06).addScaledVector(UP, 0.04 + len * 0.22);
+
+      const handW = V[15];
+      const desiredSeatW = V[16];
+      const gapeDir = V[17];
+      let phase = 'aim';
+
+      if (u < 0.32) {
+        phase = 'aim';
+        const k = smooth(0, 1, u / 0.32);
+        handW.lerpVectors(handRest, handAim, k);
+        desiredSeatW.lerpVectors(
+          V[21].copy(gripPos).addScaledVector(dirOut, 0.68).addScaledVector(right, 0.32).addScaledVector(UP, -0.42),
+          seatAbove,
+          k
+        );
+        desiredSeatW.y += Math.sin(k * Math.PI) * 0.16 + Math.sin(u * 19) * 0.008;
+        gapeDir.copy(UP).multiplyScalar(-0.88).addScaledVector(dirOut, -0.47).normalize();
+      } else if (u < 0.48) {
+        phase = 'strike';
+        if (u < STRIKE_U) {
+          // Fast crisp drop behind gill cover to exact shoulder seat
+          const kd = smooth(0, 1, (u - 0.32) / (STRIKE_U - 0.32));
+          handW.copy(handAim).addScaledVector(UP, -0.04 * kd);
+          desiredSeatW.lerpVectors(seatAbove, seatDrop, kd);
+          gapeDir.copy(UP).multiplyScalar(-0.92).addScaledVector(dirOut, -0.39).normalize();
+        } else {
+          // Crisp upward/inboard draw-set + metallic flesh thud impulse
+          const ks = smooth(0, 1, (u - STRIKE_U) / (0.48 - STRIKE_U));
+          const shock = Math.sin(ks * Math.PI * 2) * 0.018 * (1 - ks);
+          handW.lerpVectors(handAim, handSet, ks);
+          desiredSeatW.lerpVectors(seatDrop, seatSet, ks);
+          desiredSeatW.y += shock;
+          gapeDir.copy(UP).multiplyScalar(-0.96).addScaledVector(dirOut, -0.26 * (1 - ks)).normalize();
+        }
+      } else {
+        phase = 'hoist';
+        const kh = smooth(0, 1, (u - 0.48) / 0.52);
+        handW.lerpVectors(handSet, handInboard, kh);
+        handW.y += Math.sin(kh * Math.PI) * 0.10;
+        desiredSeatW.lerpVectors(seatSet, seatDeck, kh);
+        // Gunwale-clearing hoist arc: lifts tail well clear of the rail before swinging inboard
+        const railLift = Math.sin(kh * Math.PI) * (0.62 + len * 0.38);
+        desiredSeatW.y += railLift;
+        // Keep big fish at a comfortable heroic framing distance outside camera near-plane
+        const dx = desiredSeatW.x - gripPos.x, dz = desiredSeatW.z - gripPos.z;
+        const dh = Math.hypot(dx, dz);
+        const minH = 0.80;
+        if (dh < minH) {
+          const s = dh > 1e-4 ? minH / dh : 1;
+          desiredSeatW.x = gripPos.x + (dh > 1e-4 ? dx * s : dirOut.x * minH);
+          desiredSeatW.z = gripPos.z + (dh > 1e-4 ? dz * s : dirOut.z * minH);
+        }
+        gapeDir.set(0, -1, 0);
+      }
+
+      // Keep hand-to-hook span realistic for the 1.66 m gaff shaft (hands sit on the EVA grips!)
+      const spanVec = V[21].subVectors(handW, desiredSeatW);
+      const spanD = spanVec.length() || 1;
+      const clampedSpan = clamp(spanD, 0.92, Math.min(maxReach - 0.15, shaftLen - 0.14));
+      handW.copy(desiredSeatW).addScaledVector(spanVec, clampedSpan / spanD);
+
+      // Solve ferrule position iteratively (2 steps) so hookSeatLocal lands identically on desiredSeatW
+      const headGuess = V[22].copy(desiredSeatW);
+      for (let it = 0; it < 3; it++) {
+        const zAx = V[23].subVectors(handW, headGuess).normalize();
+        placeGaff(headGuess, zAx, gapeDir);
+        gaff.hookWorld(outState.hookWorldPos);
+        headGuess.add(V[23].subVectors(desiredSeatW, outState.hookWorldPos));
+      }
+      placeGaff(headGuess, V[23].subVectors(handW, headGuess).normalize(), gapeDir);
+      gaff.hookWorld(outState.hookWorldPos);
+
+      // Event flags
+      const struck = u >= STRIKE_U;
+      const strikeHit = prevU < STRIKE_U && u >= STRIKE_U;
+      prevU = u;
+      outState.phase = phase;
+      outState.u = u;
+      outState.struck = struck;
+      outState.strikeHit = strikeHit;
+      outState.hoistClear = u >= 0.72;
+      outState.splashPos.copy(shWorld0);
+
+      // 2) Fish world pose: floating before STRIKE_U, seamlessly locked to hookSeatLocal after STRIKE_U
+      if (!struck) {
+        outState.fishPos.copy(targetWorldPos);
+        outState.fishPos.y += Math.sin(u * 9) * 0.012;
+        outState.fishQuat.copy(Q0);
+        outState.bend = floatBend;
+        outState.struggle = 0.22;
+      } else {
+        const hangFrac = smooth(STRIKE_U, 0.74, u);
+        const kh = clamp((u - 0.48) / 0.52, 0, 1);
+        const pend = Math.sin((u - STRIKE_U) * 10.5) * 0.13 * (1 - kh * 0.65);
+
+        // Gravity-hung orientation: snout (+z) ~74 deg nose-up, heavy body & tail hanging down (-y)
+        const hangFwd = V[21].set(0, 0.955, 0)
+          .addScaledVector(dirOut, -0.22 + pend * 0.5)
+          .addScaledVector(right, 0.18 + pend)
+          .normalize();
+        // Flank faces mostly toward the angler so the full silver/gold profile gleams in view
+        const hangUp = V[22].copy(right).multiplyScalar(0.86).addScaledVector(dirOut, -0.50);
+        hangUp.addScaledVector(hangFwd, -hangUp.dot(hangFwd)).normalize();
+        const hangSide = V[23].crossVectors(hangUp, hangFwd).normalize();
+        M1.makeBasis(hangSide, hangUp, hangFwd);
+        Q1.setFromRotationMatrix(M1);
+
+        outState.fishQuat.copy(Q0).slerp(Q1, hangFrac);
+        outState.bend = lerp(floatBend, 0.30, hangFrac)
+          + Math.sin((u - STRIKE_U) * 18) * 0.20 * (1 - kh * 0.6);
+        outState.struggle = lerp(0.85, 0.22, kh);
+
+        // Pin deformed shoulder point directly onto the steel hook seat (0.0 mm gap!)
+        const shUnit = fishArcUnit(0.24, 1.8 * outState.bend, V[21]);
+        shUnit.x += 0.032; shUnit.y += 0.048;
+        const shOff = shUnit.multiplyScalar(len).applyQuaternion(outState.fishQuat);
+        outState.fishPos.copy(outState.hookWorldPos).sub(shOff);
+      }
+
+      if (fishGroup && fishGroup.isObject3D && opts.syncFish !== false && struck) {
+        fishGroup.position.copy(outState.fishPos);
+        fishGroup.quaternion.copy(outState.fishQuat);
+        fishGroup.updateMatrixWorld(true);
+      }
+
+      return outState;
+    }
+  };
+
+  return gaff;
+}
+
+/* ============================================================================
+   2. PELAGIC HARPOON + TAIL-ROPE RIG — createHarpoonRig()  (> 45 kg giants)
+   ============================================================================ */
+
+export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3.25 } = {}) {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const mats = {
+    pole: new THREE.MeshPhysicalMaterial({
+      map: harpoonWoodCarbonTex(), roughness: 0.34, metalness: 0.08, clearcoat: 0.72, clearcoatRoughness: 0.18
+    }),
+    brass: new THREE.MeshPhysicalMaterial({
+      color: 0xd8aa48, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.14
+    }),
+    bronzeDart: new THREE.MeshPhysicalMaterial({
+      color: 0xa86f30, metalness: 0.91, roughness: 0.20, clearcoat: 0.36, clearcoatRoughness: 0.12
+    }),
+    stainless: new THREE.MeshPhysicalMaterial({
+      color: 0xe4ebf2, metalness: 0.94, roughness: 0.16, clearcoat: 0.38
+    }),
+    kevlarLine: new THREE.MeshStandardMaterial({
+      map: braidedRopeTex('kevlar'), bumpMap: braidedRopeTex('kevlar'), bumpScale: 0.0016, roughness: 0.78
+    }),
+    tailHawser: new THREE.MeshStandardMaterial({
+      map: braidedRopeTex('manila'), bumpMap: braidedRopeTex('manila'), bumpScale: 0.0028, roughness: 0.84
+    }),
+    cordGrip: new THREE.MeshStandardMaterial({
+      map: braidedRopeTex('manila'), color: 0x3b352c, roughness: 0.92
+    })
+  };
+
+  /* --- A. Heavy Offshore Harpoon Pole + Weighted Naval-Brass Shank (`poleGroup`) ---
+     Local frame of poleGroup: origin (0,0,0) at the bare tip of the brass shank!
+     +z runs back up the brass shank (0 .. shankLen) and along the wood/carbon pole
+     (shankLen .. shankLen + poleLen) toward the cockpit thrower's hands. */
+  const poleGroup = new THREE.Group();
+  root.add(poleGroup);
+
+  {
+    // Weighted naval-brass shank: precision dart spigot at z = 0..0.065, tapered 9 mm rod to socket
+    const shPts = [
+      new THREE.Vector2(0.0028, 0.0),
+      new THREE.Vector2(0.0044, 0.058),
+      new THREE.Vector2(0.0056, 0.068),  // shoulder stop where bronze dart socket seats
+      new THREE.Vector2(0.0068, shankLen - 0.04),
+      new THREE.Vector2(0.0155, shankLen - 0.015),
+      new THREE.Vector2(0.0168, shankLen + 0.065), // heavy brass nose socket bell
+      new THREE.Vector2(0.0152, shankLen + 0.075)
+    ];
+    const shGeo = sharedGeo(new THREE.LatheGeometry(shPts, 22));
+    shGeo.rotateX(Math.PI / 2);
+    const shank = new THREE.Mesh(shGeo, mats.brass);
+    shank.castShadow = true;
+    poleGroup.add(shank);
+
+    // Hardwood / woven-carbon main cockpit shaft
+    const pPts = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      const z = shankLen + 0.07 + t * (poleLen - 0.09);
+      // Swells slightly at mid-body for forward throwing balance, tapers cleanly to butt ferrule
+      const r = 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0036 - t * 0.0012;
+      pPts.push(new THREE.Vector2(r, z));
+    }
+    const pGeo = sharedGeo(new THREE.LatheGeometry(pPts, 24));
+    pGeo.rotateX(Math.PI / 2);
+    const uv = pGeo.attributes.uv, pp = pGeo.attributes.position;
+    for (let i = 0; i < pp.count; i++) {
+      const z = pp.getZ(i), th = Math.atan2(pp.getY(i), pp.getX(i));
+      uv.setXY(i, clamp((z - shankLen) / poleLen, 0, 1), (th / Math.PI + 1) * 0.5);
+    }
+    const poleMesh = new THREE.Mesh(pGeo, mats.pole);
+    poleMesh.castShadow = true;
+    poleGroup.add(poleMesh);
+
+    // Traditional Turk's-head braided grip collars + brass butt cap
+    const turkGeo = sharedGeo(new THREE.TorusGeometry(0.0185, 0.0038, 10, 24));
+    for (const zg of [shankLen + 0.52, shankLen + 0.84, shankLen + 1.48, shankLen + 1.82]) {
+      const tk = new THREE.Mesh(turkGeo, mats.cordGrip);
+      tk.position.z = zg;
+      tk.castShadow = true;
+      poleGroup.add(tk);
+    }
+    const buttGeo = sharedGeo(new THREE.CylinderGeometry(0.0175, 0.0165, 0.045, 20));
+    buttGeo.rotateX(Math.PI / 2);
+    const butt = new THREE.Mesh(buttGeo, mats.brass);
+    butt.position.z = shankLen + poleLen;
+    poleGroup.add(butt);
+  }
+
+  /* --- B. Detachable Phosphor-Bronze Toggle Dart (`dartGroup`) ---
+     Local frame: sharp entry tip at (0, 0, -0.078), swept twin barbs & rear shank socket at
+     z = +0.055, transverse Kevlar bridle eye at (0, 0.009, -0.004). */
+  const dartGroup = new THREE.Group();
+  root.add(dartGroup);
+
+  const dartEyeLocal = new THREE.Vector3(0, 0.012, 0.002);
+  {
+    // True 3D 4-faceted hollow-ground diamond phosphor-bronze commercial tuna toggle dart:
+    // sharp dorsal/ventral central spine ridges meeting razor lateral edges & twin swept barbs!
+    const T_TIP = [0, 0, -0.092];
+    const T_MID_TOP = [0, 0.0078, -0.022];
+    const T_MID_BOT = [0, -0.0078, -0.022];
+    const T_EDGE_R = [0.0185, 0, -0.024];
+    const T_EDGE_L = [-0.0185, 0, -0.024];
+    const T_BARB_R = [0.0285, 0, 0.036];
+    const T_BARB_L = [-0.0285, 0, 0.036];
+    const T_NOTCH_R = [0.0085, 0, 0.014];
+    const T_NOTCH_L = [-0.0085, 0, 0.014];
+    const T_AFT_TOP = [0, 0.0068, 0.026];
+    const T_AFT_BOT = [0, -0.0068, 0.026];
+
+    const tris = [];
+    const pushTri = (a, b, c) => { tris.push(...a, ...b, ...c); };
+    // Upper 8 crisp facets (+y outward normals)
+    pushTri(T_TIP, T_MID_TOP, T_EDGE_R);
+    pushTri(T_TIP, T_EDGE_L, T_MID_TOP);
+    pushTri(T_MID_TOP, T_BARB_R, T_EDGE_R);
+    pushTri(T_MID_TOP, T_NOTCH_R, T_BARB_R);
+    pushTri(T_MID_TOP, T_AFT_TOP, T_NOTCH_R);
+    pushTri(T_MID_TOP, T_NOTCH_L, T_AFT_TOP);
+    pushTri(T_MID_TOP, T_BARB_L, T_NOTCH_L);
+    pushTri(T_MID_TOP, T_EDGE_L, T_BARB_L);
+    // Lower 8 crisp facets (-y outward normals)
+    pushTri(T_TIP, T_EDGE_R, T_MID_BOT);
+    pushTri(T_TIP, T_MID_BOT, T_EDGE_L);
+    pushTri(T_MID_BOT, T_EDGE_R, T_BARB_R);
+    pushTri(T_MID_BOT, T_BARB_R, T_NOTCH_R);
+    pushTri(T_MID_BOT, T_NOTCH_R, T_AFT_BOT);
+    pushTri(T_MID_BOT, T_AFT_BOT, T_NOTCH_L);
+    pushTri(T_MID_BOT, T_NOTCH_L, T_BARB_L);
+    pushTri(T_MID_BOT, T_BARB_L, T_EDGE_L);
+    // Aft closure facets (+z outward normals)
+    pushTri(T_AFT_TOP, T_AFT_BOT, T_NOTCH_R);
+    pushTri(T_AFT_TOP, T_NOTCH_L, T_AFT_BOT);
+
+    const bGeo = sharedGeo(new THREE.BufferGeometry());
+    bGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris), 3));
+    bGeo.computeVertexNormals();
+    const blade = new THREE.Mesh(bGeo, mats.bronzeDart);
+    blade.castShadow = true;
+
+    // Tapered machined bronze shank-socket tube + flared rear bell collar
+    const sockPts = [
+      new THREE.Vector2(0.0038, -0.032),
+      new THREE.Vector2(0.0074, 0.012),
+      new THREE.Vector2(0.0086, 0.056),
+      new THREE.Vector2(0.0098, 0.064),
+      new THREE.Vector2(0.0078, 0.068)
+    ];
+    const sockGeo = sharedGeo(new THREE.LatheGeometry(sockPts, 18));
+    sockGeo.rotateX(Math.PI / 2);
+    const sock = new THREE.Mesh(sockGeo, mats.bronzeDart);
+    sock.castShadow = true;
+
+    // Transverse toggle eye lug + stainless wire grommet shackle
+    const eyeGeo = sharedGeo(new THREE.TorusGeometry(0.0072, 0.0022, 8, 18));
+    const eye = new THREE.Mesh(eyeGeo, mats.stainless);
+    eye.position.copy(dartEyeLocal);
+    eye.rotation.y = Math.PI / 2;
+
+    dartGroup.add(blade, sock, eye);
+  }
+
+  /* --- C. Gunwale 316 Stainless Horn Cleat + Figure-Eight Rope Wraps (`cleatGroup`) --- */
+  const cleatGroup = new THREE.Group();
+  root.add(cleatGroup);
+  const cleatFwdHornLocal = new THREE.Vector3(0, 0.030, 0.048);
+  const cleatAftHornLocal = new THREE.Vector3(0, 0.030, -0.048);
+  let cleatWrapsMesh = null;
+  {
+    // Base flange with rounded bevel + twin Herreshoff hollow-style horns along local Z
+    const baseGeo = sharedGeo(new THREE.CylinderGeometry(0.024, 0.030, 0.008, 18));
+    baseGeo.scale(0.65, 1, 2.3);
+    const base = new THREE.Mesh(baseGeo, mats.stainless);
+    base.position.y = 0.004;
+    base.castShadow = true;
+    cleatGroup.add(base);
+
+    const legGeo = sharedGeo(new THREE.CylinderGeometry(0.0085, 0.0105, 0.028, 12));
+    for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(legGeo, mats.stainless);
+      leg.position.set(0, 0.016, sz * 0.026);
+      leg.rotation.x = sz * 0.16;
+      leg.castShadow = true;
+      cleatGroup.add(leg);
+    }
+
+    // Swept top bar & tapered horns
+    const hornPts = [
+      new THREE.Vector3(0, 0.033, -0.105),
+      new THREE.Vector3(0, 0.030, -0.045),
+      new THREE.Vector3(0, 0.031, 0.0),
+      new THREE.Vector3(0, 0.030, 0.045),
+      new THREE.Vector3(0, 0.033, 0.105)
+    ];
+    const hornGeo = sharedGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hornPts), 28, 0.0092, 10, false));
+    const horns = new THREE.Mesh(hornGeo, mats.stainless);
+    horns.castShadow = true;
+    cleatGroup.add(horns);
+
+    const tipGeo = sharedGeo(new THREE.SphereGeometry(0.0095, 10, 8));
+    for (const sz of [-1, 1]) {
+      const cap = new THREE.Mesh(tipGeo, mats.stainless);
+      cap.position.set(0, 0.033, sz * 0.105);
+      cleatGroup.add(cap);
+    }
+
+    // Figure-eight hawser wraps locked around the cleat horns
+    const wrapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.015, 0.024, 0.055),
+      new THREE.Vector3(-0.016, 0.034, 0.042),
+      new THREE.Vector3(0.016, 0.036, -0.042),
+      new THREE.Vector3(-0.016, 0.024, -0.055),
+      new THREE.Vector3(0.016, 0.026, -0.036),
+      new THREE.Vector3(-0.015, 0.038, 0.038)
+    ], true, 'centripetal');
+    const wrapGeo = sharedGeo(new THREE.TubeGeometry(wrapCurve, 48, 0.0068, 8, true));
+    cleatWrapsMesh = new THREE.Mesh(wrapGeo, mats.tailHawser);
+    cleatWrapsMesh.castShadow = true;
+    cleatGroup.add(cleatWrapsMesh);
+  }
+
+  /* --- D. Braided Tail Noose (`tailNoose`) + Dynamic `dartLine` & `tailRope` --- */
+  const tailNoose = new THREE.Group();
+  root.add(tailNoose);
+  const nooseEyeLocal = new THREE.Vector3(0, 0.068, 0);
+  {
+    // Teardrop spliced rope noose in X-Y plane (fish tail peduncle passes along Z through it)
+    const nPts = [];
+    const NR = 28;
+    for (let i = 0; i < NR; i++) {
+      const th = (i / NR) * Math.PI * 2;
+      // Pinched upward toward the spliced eye at th = PI/2
+      const pinch = Math.sin(th) > 0 ? 1 + 0.32 * Math.pow(Math.sin(th), 2) : 1;
+      const wScale = Math.sin(th) > 0.3 ? 1 - 0.35 * Math.pow((Math.sin(th) - 0.3) / 0.7, 1.5) : 1;
+      nPts.push(new THREE.Vector3(Math.cos(th) * 0.052 * wScale, Math.sin(th) * 0.052 * pinch, 0));
+    }
+    const nGeo = sharedGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(nPts, true), 48, 0.0078, 8, true));
+    const loopMesh = new THREE.Mesh(nGeo, mats.tailHawser);
+    loopMesh.castShadow = true;
+
+    // Spliced seizing collar + stainless thimble at top of noose
+    const seizeGeo = sharedGeo(new THREE.CylinderGeometry(0.0125, 0.0115, 0.032, 14));
+    const seize = new THREE.Mesh(seizeGeo, mats.cordGrip);
+    seize.position.copy(nooseEyeLocal);
+    seize.castShadow = true;
+
+    tailNoose.add(loopMesh, seize);
+  }
+
+  const dartLine = createDynamicRope(24, 6, 0.0028, mats.kevlarLine);
+  const tailRope = createDynamicRope(24, 7, 0.0072, mats.tailHawser);
+  root.add(dartLine.mesh, tailRope.mesh);
+
+  const outState = {
+    phase: 'aim',
+    u: 0,
+    dartHit: false,
+    darted: false,
+    nooseCinch: false,
+    secured: false,
+    hitWorldPos: new THREE.Vector3(),
+    tailWorldPos: new THREE.Vector3(),
+    cleatWorldPos: new THREE.Vector3(),
+    fishPos: new THREE.Vector3(),
+    fishQuat: new THREE.Quaternion(),
+    bend: 0.16,
+    struggle: 0.2
+  };
+  let prevU = -1;
+
+  const DART_U = 0.355;
+  const CINCH_U = 0.60;
+
+  const harpoon = {
+    group: root,
+    poleGroup,
+    dartGroup,
+    cleatGroup,
+    tailNoose,
+    dartLine: dartLine.mesh,
+    tailRope: tailRope.mesh,
+    maxReach,
+
+    /* Animate 3-stage pelagic harpoon + tail-rope boatside securing (u: 0 -> 1):
+       0.00..0.30 ('aim')         : Harpoon poised above rail aiming at exhausted giant's shoulder.
+       0.30..0.42 ('dart')        : Thrust drives bronze dart into dorsal shoulder (u = 0.355),
+                                    pole retracts & stows while Kevlar dart line snaps taut.
+       0.42..1.00 ('tail_secure') : Heavy tail noose slips over caudal fin, cinches round the narrow
+                                    peduncle (u = 0.60), and binds the giant parallel along the
+                                    waterline beside the gunwale cleat, rocking gently with swell. */
+    poseSecure(railPos, waterY, targetWorldPos, u, fishLenM = 2.1, opts = {}) {
+      u = clamp(Number(u) || 0, 0, 1);
+      if (u < 0.15 && prevU > 0.25) prevU = -1;
+
+      const L = clamp(Number(fishLenM) || 2.1, 1.15, 4.2);
+      // root sits at world origin so child sub-assemblies place directly in world coordinates
+      root.position.set(0, 0, 0);
+      root.quaternion.identity();
+
+      const dirOut = V[0].set(targetWorldPos.x - railPos.x, 0, targetWorldPos.z - railPos.z);
+      if (dirOut.lengthSq() < 1e-6) dirOut.set(0, 0, -1); else dirOut.normalize();
+      const alongHull = V[1].set(-dirOut.z, 0, dirOut.x);
+
+      // 1) Place gunwale horn cleat on railPos aligned parallel to the hull
+      M0.makeBasis(dirOut, UP, alongHull);
+      cleatGroup.quaternion.setFromRotationMatrix(M0);
+      cleatGroup.position.copy(railPos);
+      cleatGroup.updateMatrixWorld(true);
+      outState.cleatWorldPos.copy(railPos);
+
+      // 2) Giant fish trajectory alongside the boat waterline (never hoisted onto deck!)
+      const swell = Math.sin(u * Math.PI * 4) * 0.032;
+      const berthDist = clamp(0.62 + L * 0.12, 0.72, 1.15);
+      const startPos = V[2].copy(targetWorldPos);
+      startPos.y = waterY - 0.055 * L + swell;
+      const berthPos = V[3].copy(railPos)
+        .addScaledVector(dirOut, berthDist)
+        .addScaledVector(alongHull, 0.12 * L);
+      berthPos.y = waterY - 0.048 * L + swell;
+
+      const pullIn = smooth(0.36, 0.82, u);
+      outState.fishPos.lerpVectors(startPos, berthPos, pullIn);
+
+      // Impact flinch shudder right after bronze dart strikes at DART_U
+      const dartShock = u >= DART_U && u < 0.58
+        ? Math.sin(((u - DART_U) / 0.225) * Math.PI) * (1 - smooth(DART_U, 0.58, u))
+        : 0;
+      outState.fishPos.addScaledVector(alongHull, dartShock * 0.14);
+      outState.fishPos.y -= dartShock * 0.07;
+
+      // Orientation: exhausted ~52 deg silver-belly roll -> snug ~30 deg alongside berth with tail slightly lifted
+      const tailLift = smooth(0.54, 0.86, u) * 0.12; // ~7 deg tail-up toward cleat!
+      const fishFwd = V[4].copy(alongHull)
+        .addScaledVector(dirOut, lerp(-0.34, -0.04, pullIn))
+        .addScaledVector(UP, -tailLift)
+        .normalize();
+      const rollAng = lerp(0.92, 0.48, pullIn) + Math.sin(u * Math.PI * 4 + 0.8) * 0.05;
+      const fishUp = V[5].set(0, Math.cos(rollAng), 0)
+        .addScaledVector(dirOut, -Math.sin(rollAng))
+        .normalize();
+      fishUp.addScaledVector(fishFwd, -fishUp.dot(fishFwd)).normalize();
+      const fishSide = V[6].crossVectors(fishUp, fishFwd).normalize();
+      M1.makeBasis(fishSide, fishUp, fishFwd);
+      outState.fishQuat.setFromRotationMatrix(M1);
+
+      outState.bend = 0.15 + dartShock * 0.34 + Math.sin(u * Math.PI * 6) * 0.05 * (1 - pullIn * 0.6);
+      outState.struggle = dartShock > 0.05 ? 0.75 : lerp(0.28, 0.08, pullIn);
+
+      // Exact dorsal shoulder (s = 0.28) and caudal peduncle (s = 0.84) in world space
+      const kap = 1.8 * outState.bend;
+      const shLocal = fishArcUnit(0.28, kap, V[7]);
+      shLocal.x += 0.028; shLocal.y += 0.082; // thick dorsal muscle beside first dorsal
+      const shoulderW = V[8].copy(shLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
+      outState.hitWorldPos.copy(shoulderW);
+
+      const pedLocal = fishArcUnit(0.84, kap, V[9]);
+      const pedWorld = V[10].copy(pedLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
+      const tailTipLocal = fishArcUnit(1.02, kap, V[11]);
+      const tailTipW = V[12].copy(tailTipLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
+      outState.tailWorldPos.copy(pedWorld);
+
+      // 3) Harpoon Pole + Detachable Bronze Dart + Kevlar Dart Line
+      const darted = u >= DART_U;
+      const dartHit = prevU < DART_U && u >= DART_U;
+      const nooseCinch = prevU < CINCH_U && u >= CINCH_U;
+      const secured = u >= CINCH_U;
+      prevU = u;
+
+      const aimDir = V[13].subVectors(shoulderW, V[20].copy(railPos).addScaledVector(UP, 0.95).addScaledVector(dirOut, -0.18)).normalize();
+      // +z of poleGroup points BACK up the pole toward the thrower's hands (-aimDir)
+      const poleBack = V[14].copy(aimDir).negate();
+      let poleSide = V[15].crossVectors(UP, poleBack);
+      if (poleSide.lengthSq() < 1e-6) poleSide.set(1, 0, 0); else poleSide.normalize();
+      const poleUp = V[16].crossVectors(poleBack, poleSide).normalize();
+      M0.makeBasis(poleSide, poleUp, poleBack);
+      Q2.setFromRotationMatrix(M0);
+
+      let phase = 'aim';
+      if (u < 0.30) {
+        phase = 'aim';
+        const ka = smooth(0, 1, u / 0.30);
+        // Poise & cock back 18 cm before the downward thrust
+        const cockBack = u > 0.18 ? smooth(0.18, 0.30, u) * 0.18 : 0;
+        const distFromShoulder = lerp(1.05, 0.56, ka) + cockBack;
+        poleGroup.visible = true;
+        poleGroup.quaternion.copy(Q2);
+        poleGroup.position.copy(shoulderW).addScaledVector(poleBack, distFromShoulder);
+        poleGroup.updateMatrixWorld(true);
+
+        // Bronze dart seated snugly on the brass shank spigot
+        dartGroup.quaternion.copy(Q2);
+        dartGroup.position.copy(poleGroup.position).addScaledVector(poleBack, 0.012);
+        dartGroup.updateMatrixWorld(true);
+      } else if (u < 0.42) {
+        phase = 'dart';
+        if (!darted) {
+          // 0.30 .. 0.355: high-velocity downward strike into dorsal muscle!
+          const kt = smooth(0, 1, (u - 0.30) / (DART_U - 0.30));
+          const distFromShoulder = lerp(0.74, -0.03, kt * kt);
+          poleGroup.visible = true;
+          poleGroup.quaternion.copy(Q2);
+          poleGroup.position.copy(shoulderW).addScaledVector(poleBack, distFromShoulder);
+          poleGroup.updateMatrixWorld(true);
+
+          dartGroup.quaternion.copy(Q2);
+          dartGroup.position.copy(poleGroup.position).addScaledVector(poleBack, 0.012);
+          dartGroup.updateMatrixWorld(true);
+        } else {
+          // 0.355 .. 0.42: bronze dart stays embedded & toggles in fish back; brass shank withdraws!
+          const kr = smooth(0, 1, (u - DART_U) / (0.42 - DART_U));
+          poleGroup.visible = true;
+          poleGroup.quaternion.copy(Q2);
+          poleGroup.position.copy(shoulderW).addScaledVector(poleBack, 0.04 + kr * 0.92);
+          poleGroup.updateMatrixWorld(true);
+        }
+      } else {
+        phase = 'tail_secure';
+        // Smoothly retract & stow harpoon pole inboard along the gunwale rail
+        const ks = smooth(0.42, 0.64, u);
+        if (ks < 0.999) {
+          poleGroup.visible = true;
+          const stowPos = V[17].copy(railPos).addScaledVector(dirOut, -0.35).addScaledVector(UP, 0.25).addScaledVector(alongHull, 0.55);
+          poleGroup.position.lerpVectors(
+            V[18].copy(shoulderW).addScaledVector(poleBack, 0.96),
+            stowPos,
+            ks
+          );
+          M0.makeBasis(dirOut, UP, alongHull);
+          Q1.setFromRotationMatrix(M0);
+          poleGroup.quaternion.copy(Q2).slerp(Q1, ks);
+          poleGroup.updateMatrixWorld(true);
+        } else {
+          poleGroup.visible = false;
+        }
+      }
+
+      if (darted) {
+        // Bronze dart remains embedded in the giant's dorsal shoulder, toggled ~24 deg under line tension
+        const toggle = smooth(DART_U, 0.44, u) * 0.42;
+        const dartBack = V[17].copy(fishUp).multiplyScalar(0.82).addScaledVector(fishFwd, -0.45 - toggle).normalize();
+        const dartSide = V[18].crossVectors(UP, dartBack);
+        if (dartSide.lengthSq() < 1e-6) dartSide.set(1, 0, 0); else dartSide.normalize();
+        const dartUp = V[19].crossVectors(dartBack, dartSide).normalize();
+        M0.makeBasis(dartSide, dartUp, dartBack);
+        dartGroup.quaternion.setFromRotationMatrix(M0);
+        dartGroup.position.copy(shoulderW).addScaledVector(fishUp, -0.015);
+        dartGroup.updateMatrixWorld(true);
+      }
+
+      // Update braided Kevlar dartLine from bronze dart eye -> gunwale cleat forward horn
+      const dartEyeW = dartGroup.localToWorld(V[17].copy(dartEyeLocal));
+      const cleatFwdW = cleatGroup.localToWorld(V[18].copy(cleatFwdHornLocal));
+      const lineMid = V[19].addVectors(dartEyeW, cleatFwdW).multiplyScalar(0.5);
+      if (!darted) {
+        // Soft catenary slack loop held alongside the harpoon shaft before strike
+        lineMid.y -= 0.24;
+        lineMid.addScaledVector(dirOut, -0.08);
+      } else {
+        // Snaps drum-taut with tiny high-tension vibration right on impact!
+        const tautK = smooth(DART_U, 0.41, u);
+        const vib = (1 - tautK) * Math.sin((u - DART_U) * 140) * 0.018;
+        lineMid.y -= lerp(0.18, 0.012, tautK) - vib;
+      }
+      dartLine.setQuadratic(dartEyeW, lineMid, cleatFwdW, 1);
+
+      // 4) Tail Noose + Heavy Hawser Tail Rope + Cleat Figure-Eight Wraps (active from u >= 0.42)
+      if (u < 0.42) {
+        tailNoose.visible = false;
+        tailRope.mesh.visible = false;
+        cleatWrapsMesh.visible = false;
+      } else {
+        tailNoose.visible = true;
+        tailRope.mesh.visible = true;
+        const kn = smooth(0.42, CINCH_U, u); // 0: wide loop entering over caudal fin -> 1: snug on peduncle
+        const noosePos = V[20].lerpVectors(
+          V[21].copy(tailTipW).addScaledVector(UP, 0.14),
+          pedWorld,
+          kn
+        );
+        tailNoose.position.copy(noosePos);
+
+        // Align noose Z axis with fish body axis at peduncle, with spliced eye pointing toward cleat!
+        const toCleat = V[21].subVectors(railPos, noosePos);
+        toCleat.addScaledVector(fishFwd, -toCleat.dot(fishFwd));
+        if (toCleat.lengthSq() < 1e-6) toCleat.copy(UP); else toCleat.normalize();
+        const nSide = V[22].crossVectors(toCleat, fishFwd).normalize();
+        M0.makeBasis(nSide, toCleat, fishFwd);
+        tailNoose.quaternion.setFromRotationMatrix(M0);
+
+        // Cinch scale: shrinks from open lasso loop down to exact peduncle girth (~0.055 * L)
+        const pedScale = Math.max(0.55, (L / 2.1)) * lerp(1.95, 0.92, kn);
+        tailNoose.scale.set(pedScale, pedScale, 1);
+        tailNoose.updateMatrixWorld(true);
+
+        const nooseEyeW = tailNoose.localToWorld(V[21].copy(nooseEyeLocal));
+        const cleatAftW = cleatGroup.localToWorld(V[22].copy(cleatAftHornLocal));
+        const hawserMid = V[23].addVectors(nooseEyeW, cleatAftW).multiplyScalar(0.5);
+        const cinchTaut = smooth(0.55, 0.72, u);
+        hawserMid.y -= lerp(0.22, 0.018, cinchTaut);
+        tailRope.setQuadratic(nooseEyeW, hawserMid, cleatAftW, 1);
+
+        // Show figure-eight locking wraps once the crew snubs the tail hawser onto the cleat
+        cleatWrapsMesh.visible = u >= 0.56;
+      }
+
+      root.updateMatrixWorld(true);
+
+      outState.phase = phase;
+      outState.u = u;
+      outState.dartHit = dartHit;
+      outState.darted = darted;
+      outState.nooseCinch = nooseCinch;
+      outState.secured = secured;
+
+      if (opts.fishGroup && opts.fishGroup.isObject3D && opts.syncFish) {
+        opts.fishGroup.position.copy(outState.fishPos);
+        opts.fishGroup.quaternion.copy(outState.fishQuat);
+        opts.fishGroup.updateMatrixWorld(true);
+      }
+
+      return outState;
+    }
+  };
+
+  return harpoon;
+}

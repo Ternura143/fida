@@ -246,7 +246,7 @@ export function createSky(scene, renderer) {
     weather: WEATHER.clear, weatherName: 'clear', timeName: 'morning',
     focus: new THREE.Vector3(0, 0, -10),
     sunDir: new THREE.Vector3(0, 1, 0),
-    envDirty: true, envTimer: 0, blend: 1,
+    envDirty: true, envTimer: 0, blend: 1, holdEnv: false,
     fog: null
   };
 
@@ -376,18 +376,22 @@ export function createSky(scene, renderer) {
   function smoothstepJS(a, b, x) { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); }
 
   state.envIntensity = 1;
-  let clockEnvT = 0;
+  let clockEnvT = 0, lastEnvElev = -999, lastEnvAzim = -999;
   state.update = (dt, time) => {
     if (state.clock) {
       clockSky();
-      // the sky probe follows the sun: refresh it every second or so, not every frame
-      clockEnvT += dt; if (clockEnvT > 1.2) { clockEnvT = 0; state.envDirty = true; }
+      // refresh the sky probe only when calm and the sun has actually moved > 1°, never mid-fight/reveal
+      clockEnvT += dt;
+      if (!state.holdEnv && clockEnvT > 6.0 && (Math.abs(state.current.elev - lastEnvElev) > 1.0 || Math.abs(state.current.azim - lastEnvAzim) > 2.0)) {
+        clockEnvT = 0;
+        state.envDirty = true;
+      }
     } else if (state.blend < 1) {
       state.blend = Math.min(1, state.blend + dt / state.blendDur);
       const t = state.blend * state.blend * (3 - 2 * state.blend);
       blendInto(state.current, from, state.target, t);
       state.envTimer += dt;
-      if (state.envTimer > 0.5 || state.blend >= 1) { state.envDirty = true; state.envTimer = 0; }
+      if (!state.holdEnv && (state.envTimer > 0.8 || state.blend >= 1)) { state.envDirty = true; state.envTimer = 0; }
     } else {
       // rebuilt every frame so the weather adjustment below never compounds
       blendInto(state.current, state.target, state.target, 1);
@@ -399,6 +403,9 @@ export function createSky(scene, renderer) {
     state.envIntensity = state.current.envI * (1 - state.weather.grey * 0.3);
     if (state.envDirty) {
       state.envDirty = false;
+      lastEnvElev = state.current.elev;
+      lastEnvAzim = state.current.azim;
+      clockEnvT = 0;
       const old = envRT;
       envRT = pmrem.fromScene(envScene, 0, 0.1, 2000);
       scene.environment = envRT.texture;

@@ -445,7 +445,7 @@ export function createSea(game) {
     return true;
   }
   function setBait(c) {
-    if (R.bait) { scene.remove(R.bait.model.group); }
+    if (R.bait) dropBait();
     const model = buildFish(SPECIES[c.id].look);
     const s = c.lengthCm / 100;
     model.group.scale.setScalar(s);
@@ -463,6 +463,7 @@ export function createSea(game) {
   }
   function dropBait() {
     if (!R.bait) return;
+    hookHolder.removeFromParent();
     scene.remove(R.bait.model.group);
     disposeTree(R.bait.model.group);
     const i = R.parts.indexOf(R.bait.model.group); if (i >= 0) R.parts.splice(i, 1);
@@ -1624,7 +1625,7 @@ export function createSea(game) {
       extra = R.state === 'ready' ? R.charge * 0.25 : R.state === 'cast' && R.castT < 0.2 ? 0.5 : 0;
     }
     if (fighting && R.fishPos) end.copy(R.mouthPos || R.fishPos);
-    if (fighting) force.subVectors(end, tip).normalize().multiplyScalar(R.tension * 9.8);
+    if (fighting) force.subVectors(end, tip).normalize().multiplyScalar((R.tension || 0) * 9.8);
     // under the water the line runs on to the rig itself: the jig's tie, the live rig's swivel
     const hanging = R.state === 'ready' || R.state === 'throw';
     // after the landing the tackle comes back up to the tip (the fish is in the net or on deck)
@@ -1678,6 +1679,7 @@ export function createSea(game) {
     // a fish is never hooked with more line out than the reel holds: a long cast used to put the
     // fight at (or past) the spool limit and it reported 'spooled' in the first seconds
     R.fight.dist = Math.min(R.fight.dist, R.fight.maxDist - 4);
+    R.tension = R.fight.tension || 0;
     if (R.pendingModel && R.pendingModel !== model) dropPendingModel();
     else R.pendingModel = null;
     R.fish = model || hookedModel(game, c);

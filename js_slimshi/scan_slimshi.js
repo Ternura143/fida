@@ -23,6 +23,7 @@ function load(name) {
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         o.castShadow = true; o.receiveShadow = true;
+        if (o.geometry) o.geometry.userData.shared = true;
         // the scan's maps are loaded once and shared by every swim: never freed on unload
         for (const m of [].concat(o.material)) for (const k in m) if (m[k] && m[k].isTexture) m[k].userData.shared = true;
       });
@@ -104,6 +105,7 @@ function buildKit(kind) {
       g.scale(1 / size, 1 / size, 1 / size);
       g.computeBoundingSphere();
       g.userData.lodKind = 'rock';
+      g.userData.shared = true;
       kit.push({ geo: g, mat: o.material, h: (b.max.y - b.min.y) / size, src: name });
     });
   }

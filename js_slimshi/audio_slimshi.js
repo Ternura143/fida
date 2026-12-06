@@ -92,6 +92,7 @@ export function initAudio() {
   fightBus = ctx.createGain(); fightBus.gain.value = 0.9; fightBus.connect(master);
   // the low bed under a fight
   tensionBus = ctx.createGain(); tensionBus.gain.value = 0; tensionBus.connect(fightBus);
+  room();
   // make the textures in the background: in a worker when there is one (no frame pays for
   // them), else one every few frames; the line's first, so they are ready before the first
   // fish. Anything asked for before it arrives is made on the spot.
@@ -554,24 +555,34 @@ const rig = { reel: 'spin', size: 1, line: 'braid' };
 let vBad = 0, paidPrev = 0, payRate = 0, vSmooth = 0, panSmooth = 0, excite = 0, creakT = 0, duckCur = 1, heartPhase = 0;
 const nodes = {};
 
-export function setLineState(pan, v, d) { if (tap) tap('line', [pan, v, d]); line.pan = pan; line.v = v; if (d) line.d = d; }
+const fin = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+export function setLineState(pan, v, d) { if (tap) tap('line', [pan, v, d]); line.pan = fin(pan); line.v = fin(v); if (d && Number.isFinite(d)) line.d = d; }
 /* called by the game every frame while a fight runs; null when it ends */
 /* called by the game when the method or the tackle changes (cheap enough to call every frame) */
 export function setRig(reel, size = 1, lineKind = 'braid') {
-  rig.reel = RIGS[reel] ? reel : 'spin'; rig.size = size || 1; rig.line = lineKind;
+  rig.reel = RIGS[reel] ? reel : 'spin'; rig.size = fin(size, 1) || 1; rig.line = lineKind;
 }
 
-export function setFightState(st) { if (!st) { fight.on = false; return; } fight.on = true; Object.assign(fight, st); }
+export function setFightState(st) {
+  if (!st) { fight.on = false; return; }
+  fight.on = true;
+  Object.assign(fight, st);
+  fight.paid = fin(fight.paid);
+  fight.tension = fin(fight.tension);
+  fight.lineKg = fin(fight.lineKg, 1) || 1;
+  fight.near = fin(fight.near);
+  fight.t = fin(fight.t);
+}
 
 export function setContinuous(o = {}) {
   if (tap) tap('cont', o);
-  cont.reel = o.reel || 0; cont.drag = o.drag || 0; cont.creak = o.creak || 0;
-  cont.cut = o.cut || 0; cont.sing = o.sing != null ? o.sing : cont.creak; cont.heart = o.heart || 0;
+  cont.reel = fin(o.reel); cont.drag = fin(o.drag); cont.creak = fin(o.creak);
+  cont.cut = fin(o.cut); cont.sing = o.sing != null ? fin(o.sing, cont.creak) : cont.creak; cont.heart = fin(o.heart);
   if (o.gear) cont.gear = o.gear;
 }
 
 function fadeNode(name, gainNode, target, tc = 0.05) {
-  gainNode.gain.setTargetAtTime(target, ctx.currentTime, tc);
+  gainNode.gain.setTargetAtTime(fin(target), ctx.currentTime, tc);
 }
 
 function ensure(name, build) {

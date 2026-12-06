@@ -121,9 +121,10 @@ export function lengthAtLoad(span, T, w) {
 const BANDS = [[0.96, 0.95, 0.90], [1.00, 0.82, 0.24], [1.00, 0.38, 0.26], [0.34, 0.83, 0.56], [0.36, 0.66, 1.00]];
 const BAND_M = 10;
 function bandOf(s, L, arr, o) {
-  const fromEnd = Math.max(-4000, Math.min(4000, (L || 0) - s));
+  const d = (Number.isFinite(L) ? L : 0) - (Number.isFinite(s) ? s : 0);
+  const fromEnd = Math.max(-4000, Math.min(4000, d));
   const b = ((Math.floor(fromEnd / BAND_M) % BANDS.length) + BANDS.length) % BANDS.length;
-  const c = BANDS[b];
+  const c = BANDS[b] || BANDS[0];
   arr[o] = c[0]; arr[o + 1] = c[1]; arr[o + 2] = c[2];
 }
 
