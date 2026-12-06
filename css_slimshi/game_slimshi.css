@@ -67,47 +67,75 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 /* ---------- boot ---------- */
 
-#boot { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 60%, #16282a, #070d0e 70%); transition: opacity .9s ease; }
-#boot.gone { opacity: 0; pointer-events: none; }
-#boot .in { display: flex; flex-direction: column; align-items: center; padding: 24px; max-width: 92vw; }
-#boot .mark { font-family: var(--brush); font-size: clamp(44px, 8vw, 64px); color: var(--paper); letter-spacing: .08em; text-align: center; }
-#boot .bar { width: min(320px, 72vw); height: 4px; background: rgba(239,230,210,.14); margin: 22px auto 0; overflow: hidden; border-radius: 3px; }
-#boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), #f0d49a); transition: width .35s ease; }
-#boot .sub { display: flex; justify-content: space-between; gap: 12px; width: min(320px, 72vw); margin-top: 10px; font-family: var(--serif); font-size: 13px; color: rgba(239,230,210,.66); }
-#boot .sub b { font-family: var(--sans); font-weight: 500; font-variant-numeric: tabular-nums; }
-#boot .tip { margin-top: 30px; font-family: var(--serif); font-size: 13px; line-height: 1.6; color: rgba(239,230,210,.42); max-width: 30em; text-align: center; }
+@keyframes bootDrift { from { transform: scale(1.02); } to { transform: scale(1.08); } }
+#boot { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 55%, #132528, #060b0c 76%);
+  transition: opacity .75s cubic-bezier(.22,1,.36,1), transform .75s cubic-bezier(.22,1,.36,1); }
+#boot .boot-bg { position: absolute; inset: -4%; background-size: cover; background-position: center;
+  opacity: .24; filter: blur(3px) saturate(1.05); animation: bootDrift 14s ease-out forwards; pointer-events: none; }
+#boot::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, rgba(8,16,18,.35), rgba(5,10,11,.88) 78%); pointer-events: none; }
+#boot.gone { opacity: 0; transform: scale(1.025); pointer-events: none; }
+#boot .in { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: 28px; max-width: 92vw; }
+#boot .boot-seal { width: 42px; height: 42px; border-radius: 6px; background: var(--seal); color: #fbf3e6;
+  font-family: var(--brush); font-size: 26px; display: grid; place-items: center; margin-bottom: 12px;
+  box-shadow: 0 0 0 1px rgba(255,235,220,.28) inset, 0 8px 24px rgba(179,53,42,.42); transform: rotate(-3deg); }
+#boot .mark { font-family: var(--brush); font-size: clamp(46px, 8vw, 68px); color: var(--paper); letter-spacing: .08em; text-align: center; text-shadow: 0 6px 28px rgba(0,0,0,.6); }
+#boot .boot-kicker { margin-top: 4px; font-family: var(--serif); font-size: 12.5px; letter-spacing: .26em; color: rgba(239,230,210,.58); text-align: center; }
+#boot .bar { width: min(340px, 74vw); height: 4px; background: rgba(239,230,210,.14); margin: 24px auto 0; overflow: hidden; border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.06); }
+#boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--seal), var(--gold), #f6dfab); border-radius: 4px; transition: width .32s cubic-bezier(.22,1,.36,1); }
+#boot .sub { display: flex; justify-content: space-between; gap: 12px; width: min(340px, 74vw); margin-top: 10px; font-family: var(--serif); font-size: 13px; color: rgba(239,230,210,.72); }
+#boot .sub b { font-family: var(--sans); font-weight: 600; color: #f0d49a; font-variant-numeric: tabular-nums; }
+#boot .tip { margin-top: 28px; font-family: var(--serif); font-size: 13px; line-height: 1.65; color: rgba(239,230,210,.48); max-width: 32em; text-align: center; }
 #boot .fida, #title h1 .fida { font-family: var(--serif); font-size: .72em; letter-spacing: .01em; margin-right: .08em; }
 
-/* ---------- title ----------
-   One column that scrolls if it must: the corner switches, the hero, the two buttons, the
-   credit. Left-aligned over the dark side of the gradient on a wide window, centred on a tall one. */
+/* ---------- title (asymmetric two-zone stage: live brand left + Xuan-paper portal right) ---------- */
 
+@keyframes titlePortalIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .screen { position: absolute; inset: 0; pointer-events: auto; }
-#title { display: flex; flex-direction: column; padding: 78px 8vw 26px; overflow-x: hidden; overflow-y: auto; background: linear-gradient(90deg, rgba(6,12,13,.74), rgba(6,12,13,.2) 58%, transparent); }
-#title .hero { margin-block: auto; padding: 10px 0 18px; }
-#title .mp-hero svg { width: min(660px, 84vw, 118vh); }
-#title .mp-hero .mp-tag { margin: 10px 0 30px 4px; max-width: min(30em, 100%); }
-#title .row { display: flex; gap: 12px; flex-wrap: wrap; }
-#title .btn { font-size: 19px; padding: 12px 28px; min-height: 48px; }
-#title .lang { position: absolute; top: 18px; right: 20px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 40px); }
-#title .lang .btn { font-size: 15px; padding: 7px 16px; min-height: 40px; }
-#title .credits { flex: none; font-size: 12px; color: rgba(245,242,234,.48); line-height: 1.5; }
-.modeseg button { color: var(--snow); border-color: rgba(245,242,234,.4); background: rgba(12,20,20,.35); font-family: var(--serif); font-size: 13px; padding: 6px 12px; min-height: 40px; }
-.modeseg button.on { background: rgba(245,242,234,.92); color: var(--ink); }
-@media (max-aspect-ratio: 4/5) {
-  #title { align-items: center; text-align: center; padding: 84px 6vw 22px; background: linear-gradient(180deg, rgba(6,12,13,.6), rgba(6,12,13,.25) 60%, rgba(6,12,13,.55)); }
-  #title .row { justify-content: center; }
-  #title .mp-hero .mp-kick { justify-content: center; flex-wrap: wrap; margin-left: 0; letter-spacing: .3em; }
+#title { display: flex; flex-direction: column; justify-content: space-between; padding: 68px clamp(24px, 6vw, 88px) 22px; overflow-x: hidden; overflow-y: auto;
+  background:
+    radial-gradient(ellipse at 24% 50%, rgba(6,14,16,.72), transparent 65%),
+    linear-gradient(100deg, rgba(6,13,15,.82) 0%, rgba(6,13,15,.46) 52%, rgba(6,13,15,.64) 100%); }
+#title .title-topbar { position: absolute; top: 18px; right: clamp(18px, 4vw, 48px); display: flex; gap: 10px; align-items: center; z-index: 3; }
+#title .top-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; padding: 6px 15px; min-height: 36px; border-radius: 20px;
+  background: rgba(12, 20, 22, .52); border: 1px solid rgba(245, 242, 234, .28); backdrop-filter: blur(8px); }
+#title .top-pill:hover { background: rgba(245, 242, 234, .14); border-color: rgba(245, 242, 234, .5); }
+#title .top-pill .ico { display: inline-flex; width: 15px; height: 15px; opacity: .88; }
+#title .top-pill .ico svg { width: 100%; height: 100%; }
+
+#title .title-stage { margin-block: auto; width: min(1220px, 100%); margin-inline: auto;
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(350px, 430px); gap: clamp(24px, 4.5vw, 64px); align-items: center; padding: 8px 0 14px; }
+#title .title-brand { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+#title .mp-hero svg { width: min(600px, 100%); height: auto; filter: drop-shadow(0 10px 28px rgba(0,0,0,.42)); }
+#title .mp-hero .mp-tag { margin: 8px 0 20px 4px; max-width: min(32em, 100%); text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+#title .title-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-left: 4px; }
+#title .tpill { font-family: var(--serif); font-size: 12.5px; letter-spacing: .04em; padding: 4px 12px; border-radius: 16px;
+  color: rgba(245,242,234,.86); background: rgba(12, 22, 24, .48); border: 1px solid rgba(245,242,234,.18); backdrop-filter: blur(6px); }
+
+#title .title-portal { padding: 20px 22px 18px; border-radius: 8px; animation: titlePortalIn .42s cubic-bezier(.22,1,.36,1) both;
+  box-shadow: 0 1px 0 rgba(255,255,255,.65) inset, 0 0 0 1px rgba(90,70,30,.24), 0 28px 72px rgba(0,0,0,.55); }
+#title .title-portal::after { inset: 6px; border-radius: 5px; }
+#title .credits { flex: none; text-align: center; font-size: 12px; color: rgba(245,242,234,.46); line-height: 1.5; padding-top: 6px; }
+
+/* identity card polish */
+.id-screen .id-slip { width: min(760px, 94vw); padding: 26px 28px 24px; animation: titlePortalIn .35s cubic-bezier(.22,1,.36,1) both; }
+.id-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; margin-bottom: 6px; }
+
+@media (max-width: 920px), (max-aspect-ratio: 4/5) {
+  #title { padding: 68px 5vw 20px; background: linear-gradient(180deg, rgba(6,12,14,.74), rgba(6,12,14,.52) 55%, rgba(6,12,14,.8)); }
+  #title .title-stage { grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 480px; }
+  #title .title-brand { align-items: center; text-align: center; }
+  #title .mp-hero .mp-kick { justify-content: center; flex-wrap: wrap; margin-left: 0; letter-spacing: .28em; }
   #title .mp-hero .mp-kick::after { display: none; }
-  #title .mp-hero .mp-tag { margin-left: auto; margin-right: auto; }
-  #title .mp-hero svg { margin: 0 auto; width: min(660px, 92vw); }
-  #title .lang { left: 12px; right: 12px; justify-content: center; max-width: none; }
+  #title .mp-hero .mp-tag { margin: 6px auto 14px; font-size: 14.5px; }
+  #title .mp-hero svg { margin: 0 auto; width: min(460px, 88vw); }
+  #title .title-pills { justify-content: center; margin-left: 0; }
 }
-@media (max-height: 560px) {
-  #title { padding-top: 64px; }
-  #title .mp-hero svg { width: min(560px, 84vw, 96vh); }
-  #title .mp-hero .mp-tag { margin-bottom: 18px; font-size: 15px; }
-  #title .btn { padding: 9px 22px; }
+@media (max-height: 620px) and (min-width: 921px) {
+  #title { padding-top: 56px; padding-bottom: 14px; }
+  #title .mp-hero svg { width: min(460px, 100%); }
+  #title .mp-hero .mp-tag { margin-bottom: 12px; font-size: 14px; }
+  #title .title-portal { padding: 15px 18px 14px; }
 }
 
 /* ---------- map ----------

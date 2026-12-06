@@ -23,7 +23,7 @@ import { createFightHud } from './fighthud_slimshi.js';
 import { createCoach, COACH } from './coach_slimshi.js';
 import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred } from './layout_slimshi.js';
-import { spotCardUrl } from './customtex_slimshi.js';
+import { spotCardUrl, TITLE_HERO_URL } from './customtex_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -126,13 +126,16 @@ export function createUI(game, engine) {
      the shaders. Each stage says what it is doing, so a slow machine never looks frozen. */
   const bootZh = profile.settings.lang !== 'en';
   const bootPct = h('b', {}, '0%');
-  const bootSub = h('span', {}, bootZh ? '下载贴图和模型' : 'Fetching textures and models');
+  const bootSub = h('span', {}, bootZh ? '正在载入水体与高精度模型' : 'Loading waters & 3D assets');
   const boot = h('div', { id: 'boot' },
+    h('div', { class: 'boot-bg', style: { backgroundImage: `url("${TITLE_HERO_URL}")` } }),
     h('div', { class: 'in' },
-      h('div', { class: 'mark' }, h('span', { class: 'fida' }, 'Fida'), bootZh ? ' 钓场' : ' Angler'),
+      h('div', { class: 'boot-seal', 'aria-hidden': 'true' }, '钓'),
+      h('div', { class: 'mark' }, h('span', { class: 'fida' }, 'Fida'), bootZh ? ' 钓场' : ' Waters'),
+      h('div', { class: 'boot-kicker' }, bootZh ? '第一人称写实垂钓 · 鲜鱼料理 · 鱼塘江湖' : 'FIRST-PERSON REALISTIC ANGLING & CULINARY'),
       h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i')),
       h('div', { class: 'sub' }, bootSub, bootPct),
-      h('div', { class: 'tip' }, bootZh ? '小提示：台钓看漂，顿口、黑漂、送漂才提竿。' : 'Tip: on the float, strike on a knock, a sink or a lift, never on a nibble.')));
+      h('div', { class: 'tip' }, bootZh ? '垂钓要诀：台钓盯漂看顿口与黑漂；大物发力出线时稳住角度，待其翻白再下抄网。' : 'Tip: strike on a sharp sink or lift of the float; let trophy runs peel drag before netting.')));
   document.body.append(boot);
   let bootV = 0;
   const bootSet = (v, zh, en) => {
@@ -161,38 +164,56 @@ export function createUI(game, engine) {
   }
 
   function switchPlayMode(wantDev) {
-    setPlayMode(wantDev);
-    const u = new URL(location.href);
-    u.searchParams.delete('dev');
-    u.searchParams.delete('go');
-    const qs2 = u.searchParams.toString();
-    location.href = u.pathname + (qs2 ? '?' + qs2 : '');
+    initAudio();
+    sfx.click();
+    setPlayMode(wantDev, { live: true });
+    renderAll();
+    if (ui.screen && ui.screen.id === 'title') ui.title();
   }
+  ui.switchPlayMode = switchPlayMode;
 
-  /* the title: the corner switches, the hero (wordmark, tagline), account gate, buttons, credit.
-     It is one scrolling column, so a short or narrow window never cuts the buttons off. */
+  /* Opening title stage: left column showcases the calligraphic brand & live 3D water;
+     right column houses the Xuan-paper angler portal (mode switch, account login/pass, & entry). */
   ui.enterFromTitle = () => { initAudio(); sfx.click(); profile.identity ? ui.map() : ui.identity(); };
   ui.title = () => {
     game.state = 'idle';
     const t = T();
     const zh = profile.settings.lang !== 'en';
-    const authSlot = h('div', { id: 'title-auth', class: 'title-auth' });
-    const startBtn = h('button', { id: 'title-start-btn', class: 'btn seal', onclick: () => ui.enterFromTitle() }, profile.identity ? t.continue : t.start);
+    const portalBody = h('div', { id: 'title-auth', class: 'title-auth' });
+    const portalFallback = h('div', { class: 'tp-fallback' },
+      h('button', { class: 'btn seal tp-cta', onclick: () => ui.enterFromTitle() }, profile.identity ? t.continue : t.start));
+    portalBody.append(portalFallback);
+
+    const modeBar = h('div', { class: 'tp-modebar' },
+      h('div', { class: 'tp-modeseg', role: 'tablist', 'aria-label': zh ? '游戏模式' : 'Play mode' },
+        h('button', { class: !isDev ? 'on' : '', role: 'tab', 'aria-selected': !isDev ? 'true' : 'false', onclick: () => { if (isDev) switchPlayMode(false); } }, zh ? '玩家模式' : 'Player Mode'),
+        h('button', { class: isDev ? 'on' : '', role: 'tab', 'aria-selected': isDev ? 'true' : 'false', onclick: () => { if (!isDev) switchPlayMode(true); } }, zh ? '开发者模式' : 'Developer')),
+      h('div', { class: `tp-modenote ${isDev ? 'dev' : ''}` },
+        isDev
+          ? (zh ? '全钓场 · 顶级竿线拟饵全解锁 · 图鉴点鱼指定下一口 · 按 F2 呼出调试台' : 'All waters & top tackle unlocked · Click any fish in log to hook next · F2 panel')
+          : (zh ? '正式生涯养成 · 进度实时同步云端账号 · 参与全服鱼王榜与好友鱼塘互动' : 'Full career progression · Cloud save sync · Global leaderboards & friend ponds')));
+
+    const portal = h('div', { class: 'paper title-portal' },
+      modeBar,
+      portalBody
+    );
+
+    const pills = zh
+      ? ['9 大写实水域', '5 种专业钓法', '13 道鲜鱼料理', '云存档 · 鱼塘社交']
+      : ['9 Realistic Waters', '5 Angling Methods', '13 Culinary Dishes', 'Cloud Save & Ponds'];
+
     const el = h('div', { class: 'screen', id: 'title' },
-      h('div', { class: 'lang' },
-        h('div', { class: 'seg modeseg' },
-          h('button', { class: isDev ? '' : 'on', onclick: () => { if (isDev) switchPlayMode(false); } }, zh ? '玩家模式' : 'Player'),
-          h('button', { class: isDev ? 'on' : '', onclick: () => { if (!isDev) switchPlayMode(true); } }, zh ? '开发者模式' : 'Developer')),
-        h('button', { class: 'btn ghost', onclick: () => { profile.settings.lang = zh ? 'en' : 'zh'; save(); renderAll(); } }, zh ? 'English' : '中文')),
-      h('div', { class: 'hero' },
-        createTitleArt({ lang: profile.settings.lang }).el,
-        authSlot,
-        h('div', { class: 'row', id: 'title-main-actions' },
-          startBtn,
-          h('button', { class: 'btn ghost', onclick: () => { initAudio(); ui.settings(); } }, t.actions.settings)
-        )
+      h('div', { class: 'lang title-topbar' },
+        h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.settings(); } },
+          h('span', { class: 'ico', html: ICON.gear }), t.actions.settings),
+        h('button', { class: 'btn ghost top-pill', onclick: () => { sfx.click(); profile.settings.lang = zh ? 'en' : 'zh'; save(); renderAll(); ui.title(); } }, zh ? 'English' : '中文')),
+      h('div', { class: 'title-stage' },
+        h('div', { class: 'title-brand' },
+          createTitleArt({ lang: profile.settings.lang }).el,
+          h('div', { class: 'title-pills' }, pills.map((p) => h('span', { class: 'tpill' }, p)))),
+        portal
       ),
-      h('div', { class: 'credits' }, zh ? '全部画面、声音和鱼都是现场生成的。数据和人物均为虚构。' : 'Every image, sound and fish is generated live. All data in the game is made up.')
+      h('div', { class: 'credits' }, zh ? '全部画面、物理水体、声音与鱼类均由引擎实时运算生成。' : 'All visuals, water physics, audio and fish are generated in real time.')
     );
     setScreen(el);
     if (ui.social && ui.social.renderTitleAuth) ui.social.renderTitleAuth();
@@ -202,12 +223,16 @@ export function createUI(game, engine) {
 
   ui.identity = () => {
     const t = T();
-    const el = h('div', { class: 'screen center' },
-      h('div', { class: 'paper slip' },
-        h('h2', {}, t.pickIdentity),
-        h('p', { class: 'note' }, t.pickIdentityNote),
-        h('div', { class: 'ids' }, IDENTITIES.map((it) =>
-          h('button', { class: 'id-card', onclick: () => { sfx.thud(); setIdentity(it.id); ui.map(); } },
+    const zh = profile.settings.lang !== 'en';
+    const el = h('div', { class: 'screen center id-screen' },
+      h('div', { class: 'paper slip id-slip' },
+        h('div', { class: 'id-head' },
+          h('div', {},
+            h('h2', {}, t.pickIdentity),
+            h('p', { class: 'note' }, t.pickIdentityNote)),
+          h('button', { class: 'btn sm', onclick: () => { sfx.click(); ui.title(); } }, zh ? '返回主界面' : 'Back')),
+        h('div', { class: 'ids' }, IDENTITIES.map((it, idx) =>
+          h('button', { class: 'id-card', style: { animationDelay: `${idx * 35}ms` }, onclick: () => { sfx.thud(); setIdentity(it.id); ui.map(); } },
             h('div', { class: 'badge', style: { background: it.color } }, it.id === 'guest' ? (profile.settings.lang === 'zh' ? '客' : 'G') : it.id),
             h('b', {}, L(it)),
             h('span', {}, L(it, 'noteZh', 'noteEn'))

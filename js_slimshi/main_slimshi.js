@@ -26,7 +26,11 @@ const game = createGame(engine, input);
 const ui = createUI(game, engine);
 // modes reach the review desk through the game (a baitcaster's bird's nest is picked out there)
 game.ui = ui;
-const devPanel = isDev ? createDevPanel(game, ui, engine) : null;
+let devPanel = isDev ? createDevPanel(game, ui, engine) : null;
+bus.on('play-mode-changed', (on) => {
+  if (on && !devPanel) devPanel = createDevPanel(game, ui, engine);
+  if (devPanel && devPanel.setActive) devPanel.setActive(on);
+});
 const photo = createPhoto(game, engine, ui);
 ui.photo = photo;
 const meta = createMeta(game, ui);

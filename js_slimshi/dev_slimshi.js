@@ -35,6 +35,7 @@ export function createDevPanel(game, ui, engine) {
   const devParam = new URLSearchParams(location.search).has('dev') || new URLSearchParams(location.search).has('manual');
   if (!devParam) chip.style.display = 'none';
   document.body.append(panel, stats, chip);
+  let active = true;
   const zh = () => profile.settings.lang !== 'en';
   const t = (a, b) => (zh() ? a : b);
 
@@ -184,15 +185,22 @@ export function createDevPanel(game, ui, engine) {
     if (m && game.state === 'play' && m.forceHook) m.forceHook();
   }
 
-  chip.onclick = () => { panel.classList.toggle('hidden'); if (!panel.classList.contains('hidden')) paint(); };
+  chip.onclick = () => { if (!active) return; panel.classList.toggle('hidden'); if (!panel.classList.contains('hidden')) paint(); };
   window.addEventListener('keydown', (e) => {
+    if (!active) return;
     if (e.code === 'F2' || e.code === 'Backquote') { e.preventDefault(); chip.onclick(); }
   });
   bus.on('spot-loaded', () => { if (!panel.classList.contains('hidden')) paint(); });
 
   let acc = 0;
   return {
+    setActive(on) {
+      active = !!on;
+      chip.style.display = active ? '' : 'none';
+      if (!active) { panel.classList.add('hidden'); stats.style.display = 'none'; }
+    },
     update(dt) {
+      if (!active) return;
       acc += dt;
       if (acc < 0.25) return;
       acc = 0;

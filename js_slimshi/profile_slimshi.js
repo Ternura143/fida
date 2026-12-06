@@ -11,9 +11,8 @@ import { hookFor } from './gear_slimshi.js';
 const MODE_KEY = 'fida_mode_slimshi';
 const qs = new URLSearchParams(location.search);
 if (qs.has('dev')) localStorage.setItem(MODE_KEY, qs.get('dev') === '0' ? 'player' : 'dev');
-export const isDev = localStorage.getItem(MODE_KEY) === 'dev';
-export function setPlayMode(dev) { localStorage.setItem(MODE_KEY, dev ? 'dev' : 'player'); }
-const KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
+export let isDev = localStorage.getItem(MODE_KEY) === 'dev';
+let KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
 const HEAT_HALF_LIFE = 240;    // seconds: review heat halves every four minutes
 
 /* Developer-only overrides read by the catch roll. */
@@ -132,6 +131,38 @@ export function save() {
     if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(true); }, { timeout: 800 });
     else flushSave(true);
   }, 240);
+}
+
+export function setPlayMode(wantDev, { live = false } = {}) {
+  const nextDev = !!wantDev;
+  if (saveDirty) flushSave(true);
+  localStorage.setItem(MODE_KEY, nextDev ? 'dev' : 'player');
+  if (!live) return;
+  if (nextDev === isDev) return;
+  const keepLang = profile.settings && profile.settings.lang;
+  const keepSound = profile.settings && profile.settings.sound;
+  const keepVol = profile.settings && profile.settings.volume;
+  const keepQual = profile.settings && profile.settings.quality;
+  isDev = nextDev;
+  KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
+  const loaded = load();
+  for (const k of Object.keys(profile)) delete profile[k];
+  Object.assign(profile, loaded);
+  if (keepLang) profile.settings.lang = keepLang;
+  if (keepSound !== undefined) profile.settings.sound = keepSound;
+  if (keepVol !== undefined) profile.settings.volume = keepVol;
+  if (keepQual) profile.settings.quality = keepQual;
+  try {
+    const u = new URL(location.href);
+    if (isDev) u.searchParams.set('dev', '1');
+    else u.searchParams.delete('dev');
+    u.searchParams.delete('go');
+    const qStr = u.searchParams.toString();
+    history.replaceState(null, '', u.pathname + (qStr ? '?' + qStr : ''));
+  } catch (_) { /* ignore history errors */ }
+  bus.emit('play-mode-changed', isDev);
+  bus.emit('profile-restored', profile);
+  bus.emit('tasks-changed');
 }
 
 export function exportCloudSave() {

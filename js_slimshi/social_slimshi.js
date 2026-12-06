@@ -12,14 +12,14 @@
 
 import * as THREE from 'three';
 import { bus, clamp } from './core_slimshi.js';
-import { SPECIES, RARITY } from './content_slimshi.js';
+import { SPECIES, RARITY, RANKS, SPOTS } from './content_slimshi.js';
 import { COOKS } from './cook_slimshi.js';
 import * as P from './profile_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { sign } from './props_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 
-const { profile, save, isDev, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
+const { profile, save, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
 const qs = new URLSearchParams(location.search);
 const zh = () => profile.settings.lang !== 'en';
 const tr = (a, b) => (zh() ? a : b);
@@ -176,7 +176,7 @@ export function createSocial(game, ui, engine) {
   }
 
   // catches made in developer mode do not go to the boards (everything is unlocked there)
-  const reporting = () => S.online && S.user && (!isDev || qs.has('socialdev'));
+  const reporting = () => S.online && S.user && (!P.isDev || qs.has('socialdev'));
 
   async function refreshMe() {
     if (!S.online) return null;
@@ -196,10 +196,10 @@ export function createSocial(game, ui, engine) {
 
   let pushTimer = 0, pushing = false;
   async function pushCloudSave(immediate = false) {
-    if (!S.online || !S.user || isDev) return false;
+    if (!S.online || !S.user || P.isDev) return false;
     clearTimeout(pushTimer);
     const run = async () => {
-      if (pushing || !S.online || !S.user || isDev) return false;
+      if (pushing || !S.online || !S.user || P.isDev) return false;
       const payload = exportCloudSave && exportCloudSave();
       if (!payload) return false;
       payload.cloudUid = S.user.id;
@@ -222,7 +222,7 @@ export function createSocial(game, ui, engine) {
   }
 
   async function syncAccountSave(authMode = 'boot') {
-    if (!S.online || !S.user || isDev) return;
+    if (!S.online || !S.user || P.isDev) return;
     const uid = S.user.id;
     const pulled = await api('save_pull');
     if (!pulled.ok) return;
@@ -250,11 +250,16 @@ export function createSocial(game, ui, engine) {
   }
 
   bus.on('profile-saved', () => {
-    if (S.online && S.user && !isDev) pushCloudSave(false);
+    if (S.online && S.user && !P.isDev) pushCloudSave(false);
+  });
+  bus.on('play-mode-changed', (devNow) => {
+    if (!devNow && S.online && S.user) syncAccountSave('boot');
+    paintChip();
+    renderTitleAuth();
   });
 
   function beaconSaveOnExit() {
-    if (!S.online || !S.user || isDev || !exportCloudSave) return;
+    if (!S.online || !S.user || P.isDev || !exportCloudSave) return;
     const payload = exportCloudSave();
     if (!payload) return;
     payload.cloudUid = S.user.id;
@@ -274,6 +279,42 @@ export function createSocial(game, ui, engine) {
     if (P.luck) { P.luck.bonus = l ? l.bonus : 0; P.luck.friend = l ? l.friend : null; }
   }
 
+  const EYE_OPEN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_SHUT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l18 18M10.6 10.6a3 3 0 0 0 4.2 4.2M9.9 5.8A10.4 10.4 0 0 1 12 5.5c6.2 0 10 6.5 10 6.5a18.2 18.2 0 0 1-3.2 4.2M6.2 6.3C3.7 8.1 2 12 2 12s3.8 6.5 10 6.5c1.5 0 2.9-.3 4.2-.9"/></svg>';
+  const USER_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.6-3.8 4.4-5.5 7.5-5.5s5.9 1.7 7.5 5.5"/></svg>';
+  const LOCK_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>';
+
+  function makePasswordField(placeholderText, isNew = false, extraClass = '') {
+    const input = h('input', {
+      class: `so-in pw-in ${extraClass}`.trim(),
+      type: 'password',
+      maxlength: 64,
+      autocomplete: isNew ? 'new-password' : 'current-password',
+      placeholder: placeholderText,
+      'aria-label': tr('密码', 'Password')
+    });
+    let shown = false;
+    const toggle = h('button', {
+      type: 'button',
+      class: 'pw-eye',
+      title: tr('显示/隐藏密码', 'Show or hide password'),
+      'aria-label': tr('显示或隐藏密码', 'Toggle password visibility'),
+      html: EYE_OPEN,
+      onclick: (e) => {
+        e.preventDefault();
+        shown = !shown;
+        input.type = shown ? 'text' : 'password';
+        toggle.innerHTML = shown ? EYE_SHUT : EYE_OPEN;
+        input.focus();
+      }
+    });
+    const wrap = h('div', { class: 'field-wrap pw-wrap' },
+      h('span', { class: 'f-ico', html: LOCK_ICO }),
+      input,
+      toggle);
+    return { wrap, input };
+  }
+
   let titleAuthMode = 'login';
   function renderTitleAuth() {
     const slot = document.getElementById('title-auth');
@@ -283,63 +324,98 @@ export function createSocial(game, ui, engine) {
     if (!S.user && active && slot.contains(active) && slot.dataset.state === 'guest-online') return;
 
     slot.innerHTML = '';
-    const startBtn = document.getElementById('title-start-btn');
+    const lastSpotDef = SPOTS.find((s) => s.id === profile.lastSpot) || SPOTS[1];
+    const lastSpotLabel = lastSpotDef ? (zh() ? lastSpotDef.zh : lastSpotDef.en) : '';
+    const rankDef = RANKS[Math.min(RANKS.length - 1, Math.max(0, profile.rank || 0))];
+    const rankLabel = rankDef ? (zh() ? rankDef.zh : rankDef.en) : '';
 
     if (S.online === false) {
       slot.dataset.state = 'offline';
-      if (startBtn) startBtn.textContent = profile.identity ? tr('继续单机垂钓', 'Continue offline') : tr('开始单机垂钓', 'Play offline');
-      slot.append(h('div', { class: 'title-auth-card compact' },
-        h('div', { class: 'ta-row' },
-          h('span', { class: 'ta-sub' }, tr('当前为离线单机环境，进度保存在本机浏览器', 'Offline mode — progress is saved in this browser')),
-          h('button', { class: 'btn ghost sm', onclick: async () => { S.online = null; renderTitleAuth(); await ping(); if (S.online && S.user) await refreshMe(); renderTitleAuth(); } }, tr('重连服务器', 'Retry')))));
+      slot.append(h('div', { class: 'tp-section' },
+        h('div', { class: 'tp-offline-banner' },
+          h('span', {}, tr('离线单机模式 · 进度自动保存在本机浏览器', 'Offline mode · Progress saved locally')),
+          h('button', { class: 'so-link', onclick: async () => { S.online = null; renderTitleAuth(); await ping(); if (S.online && S.user) await refreshMe(); renderTitleAuth(); } }, tr('重试联网', 'Reconnect'))),
+        h('button', { class: 'btn seal tp-cta', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
+          profile.identity ? tr(`继续垂钓 · ${lastSpotLabel}`, `Continue · ${lastSpotLabel}`) : tr('开始单机垂钓', 'Start Fishing'))));
       return;
     }
 
     if (S.user) {
       slot.dataset.state = 'signed';
-      if (startBtn) startBtn.textContent = profile.identity
-        ? tr(`继续垂钓 · ${S.user.name}`, `Continue · ${S.user.name}`)
-        : tr(`进入钓场 · ${S.user.name}`, `Enter waters · ${S.user.name}`);
-      slot.append(h('div', { class: 'title-auth-card signed' },
-        h('div', { class: 'ta-head' },
-          h('div', { class: 'ta-who' },
-            h('i', { class: 'dot on' }),
-            h('b', { class: 'ta-user' }, S.user.name),
-            h('span', { class: 'ta-tag' }, tr('玩家 / 开发者模式共享账号', 'Shared across Player & Dev'))),
-          h('div', { class: 'ta-actions' },
-            h('button', { class: 'btn sm', onclick: () => { sfx.click(); S.open('me'); } }, tr('档案与榜单', 'Account & Boards')),
-            h('button', { class: 'btn ghost sm', onclick: async () => {
-              sfx.click();
-              await pushCloudSave(true);
-              await api('logout');
-              S.user = null; S.me = null; writeCachedUser(null); setLuck(null);
-              paintChip(); renderTitleAuth();
-            } }, tr('切换账号', 'Switch'))))));
+      const monogram = ([...String(S.user.name || '钓').trim()][0] || '钓').toUpperCase();
+      const coinsFmt = Math.round(profile.coins || 0).toLocaleString(zh() ? 'zh-CN' : 'en-US');
+      const dexCount = Object.keys(profile.dex || {}).length;
+      slot.append(h('div', { class: 'tp-section tp-signed' },
+        h('div', { class: 'tp-pass' },
+          h('div', { class: 'tp-seal-avatar', 'aria-hidden': 'true' }, monogram),
+          h('div', { class: 'tp-pass-meta' },
+            h('div', { class: 'tp-pass-row' },
+              h('b', { class: 'tp-username' }, S.user.name),
+              h('span', { class: 'tp-cloud-pill' }, h('i', { class: 'dot on' }), tr('云同步在线', 'Cloud Synced'))),
+            h('div', { class: 'tp-pass-sub' }, tr('玩家模式与开发者模式共享此账号', 'Shared across Player & Developer modes'))),
+          h('button', { class: 'btn sm tp-switch-btn', onclick: async () => {
+            sfx.click();
+            await pushCloudSave(true);
+            await api('logout');
+            S.user = null; S.me = null; writeCachedUser(null); setLuck(null);
+            paintChip(); renderTitleAuth();
+          } }, tr('切换账号', 'Switch'))),
+        h('div', { class: 'tp-ministats' },
+          h('div', { class: 'tp-mcell' }, h('span', {}, tr('当前段位', 'Rank')), h('b', {}, rankLabel)),
+          h('div', { class: 'tp-mcell' }, h('span', {}, tr('持有金币', 'Coins')), h('b', { class: 'num' }, P.isDev ? '∞' : coinsFmt)),
+          h('div', { class: 'tp-mcell' }, h('span', {}, tr('解锁图鉴', 'Fish Log')), h('b', { class: 'num' }, `${dexCount} / ${Object.keys(SPECIES).length}`))),
+        h('button', { class: 'btn seal tp-cta', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
+          profile.identity
+            ? h('span', { class: 'tp-cta-in' }, h('b', {}, tr('继续垂钓', 'Continue Fishing')), h('small', {}, `${lastSpotLabel}`))
+            : h('span', { class: 'tp-cta-in' }, h('b', {}, tr('进入钓场', 'Enter Waters')))),
+        h('div', { class: 'tp-subacts' },
+          h('button', { class: 'btn tp-subbtn', onclick: () => { sfx.click(); S.open('me'); } }, tr('个人档案', 'Profile')),
+          h('button', { class: 'btn tp-subbtn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('全服鱼王榜', 'Leaderboards')),
+          h('button', { class: 'btn tp-subbtn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('好友鱼塘', 'Visit Ponds')))));
       return;
     }
 
-    // Online (or connecting) and not signed in yet: show the primary Login / Register card right on the opening screen
+    // Online (or connecting) and not signed in yet: show sleek vertical Account + Password Portal
     slot.dataset.state = S.online === null ? 'connecting' : 'guest-online';
-    if (startBtn) startBtn.textContent = tr('先免登录试玩', 'Play as guest');
 
-    const nameIn = h('input', { class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('输入账号（2–16字）', 'Username (2–16 chars)'), 'aria-label': tr('账号', 'Username') });
-    const pwIn = h('input', { class: 'so-in ta-in', type: 'password', maxlength: 64, autocomplete: titleAuthMode === 'login' ? 'current-password' : 'new-password', placeholder: tr('输入密码', 'Password'), 'aria-label': tr('密码', 'Password') });
+    const nameIn = h('input', {
+      class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username',
+      placeholder: tr('请输入账号（2–16位中英文或数字）', 'Account name (2–16 chars)'),
+      'aria-label': tr('账号', 'Username')
+    });
+    const nameWrap = h('div', { class: 'field-wrap' }, h('span', { class: 'f-ico', html: USER_ICO }), nameIn);
+    const { wrap: pwWrap, input: pwIn } = makePasswordField(
+      titleAuthMode === 'register' ? tr('设置登录密码（至少 4 位）', 'Create password (4+ chars)') : tr('请输入密码', 'Enter password'),
+      titleAuthMode === 'register',
+      'ta-in'
+    );
     const msgEl = h('div', { class: 'so-msg ta-msg', role: 'status' });
-    const submitBtn = h('button', { class: 'btn seal ta-submit' },
-      titleAuthMode === 'login' ? tr('登录并进入钓场', 'Sign in & Play') : tr('注册并进入钓场', 'Register & Play'));
+    const submitBtn = h('button', { class: 'btn seal tp-cta' },
+      titleAuthMode === 'login' ? tr('登录并进入钓场', 'Sign In & Enter Waters') : tr('注册账号并进入钓场', 'Create Account & Enter'));
 
-    const tabLogin = h('button', { class: titleAuthMode === 'login' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'login'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('账号登录', 'Sign in'));
-    const tabReg = h('button', { class: titleAuthMode === 'register' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'register'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('注册账号', 'Register'));
+    const tabLogin = h('button', { class: titleAuthMode === 'login' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'login'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('账号登录', 'Sign In'));
+    const tabReg = h('button', { class: titleAuthMode === 'register' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'register'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('注册新账号', 'Register'));
 
     const doSubmit = async () => {
+      msgEl.classList.remove('shake');
+      if (!nameIn.value.trim() || !pwIn.value.trim()) {
+        msgEl.textContent = tr('请填写账号和密码', 'Please enter both username and password');
+        msgEl.classList.add('shake');
+        (!nameIn.value.trim() ? nameIn : pwIn).focus();
+        return;
+      }
       if (S.online === null) await ping();
-      if (!S.online) { msgEl.textContent = tr('正在连接服务器，请稍候再试', 'Connecting to server, try again'); return; }
+      if (!S.online) { msgEl.textContent = tr('服务器连接中，请稍候再试或先单机试玩', 'Connecting to server, try again or play as guest'); return; }
       submitBtn.disabled = true;
-      msgEl.textContent = tr('验证中…', 'Signing in…');
+      const origLabel = submitBtn.textContent;
+      submitBtn.textContent = titleAuthMode === 'login' ? tr('正在登录并同步档案…', 'Signing in…') : tr('正在创建云端账号…', 'Creating account…');
+      msgEl.textContent = '';
       const r = await api(titleAuthMode, { account: nameIn.value, name: nameIn.value, password: pwIn.value, pin: pwIn.value });
       submitBtn.disabled = false;
+      submitBtn.textContent = origLabel;
       if (!r.ok) {
         msgEl.textContent = errText(r);
+        msgEl.classList.add('shake');
         sfx.wrong && sfx.wrong();
         return;
       }
@@ -359,12 +435,16 @@ export function createSocial(game, ui, engine) {
     nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pwIn.focus(); });
     pwIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doSubmit(); });
 
-    slot.append(h('div', { class: 'title-auth-card' },
-      h('div', { class: 'ta-top' },
-        h('div', { class: 'seg ta-seg' }, tabLogin, tabReg),
-        h('span', { class: 'ta-hint' }, tr('玩家模式与开发者模式共用同一账号', 'One account for both Player & Dev modes'))),
-      h('div', { class: 'ta-fields' }, nameIn, pwIn, submitBtn),
-      msgEl));
+    slot.append(h('div', { class: 'tp-section tp-guest' },
+      h('div', { class: 'tp-auth-tabs' },
+        h('div', { class: 'tp-tabseg' }, tabLogin, tabReg),
+        h('span', { class: 'tp-share-tag' }, tr('双模式互通账号', 'Shared Account'))),
+      h('div', { class: 'tp-form' }, nameWrap, pwWrap, msgEl, submitBtn),
+      h('div', { class: 'tp-divider' }, h('span', {}, tr('或', 'OR'))),
+      h('div', { class: 'tp-guest-row' },
+        h('button', { class: 'btn tp-guest-btn', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
+          profile.identity ? tr(`免登录继续本机存档（${lastSpotLabel}）`, `Continue local guest save (${lastSpotLabel})`) : tr('先免登录游客试玩', 'Quick Play as Guest')),
+        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('查看鱼王榜', 'Boards')))));
   }
   S.renderTitleAuth = renderTitleAuth;
 
@@ -579,26 +659,34 @@ export function createSocial(game, ui, engine) {
       h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again')));
   }
 
-  /* sign in or make an account: standard username + password */
+  /* sign in or make an account: standard username + password with show/hide eye */
   function loginForm(done) {
     let mode = 'login';
-    const name = h('input', { class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('账号', 'Username'), 'aria-label': tr('账号', 'Username') });
-    const pw = h('input', { class: 'so-in', type: 'password', maxlength: 64, autocomplete: 'current-password', placeholder: tr('密码', 'Password'), 'aria-label': tr('密码', 'Password') });
+    const name = h('input', { class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username', placeholder: tr('输入账号（2–16字）', 'Username (2–16 chars)'), 'aria-label': tr('账号', 'Username') });
+    const nameWrap = h('div', { class: 'field-wrap' }, h('span', { class: 'f-ico', html: USER_ICO }), name);
+    const { wrap: pwWrap, input: pw } = makePasswordField(tr('输入密码', 'Password'), false);
     const msg = h('div', { class: 'so-msg', role: 'status' });
     const go = h('button', { class: 'btn seal' });
     const flip = h('button', { class: 'so-link' });
     const paintMode = () => {
-      go.textContent = mode === 'login' ? tr('登录', 'Sign in') : tr('注册账号', 'Create account');
-      flip.textContent = mode === 'login' ? tr('还没有账号？注册一个', 'No account yet? Register') : tr('已有账号？去登录', 'Have an account? Sign in');
+      go.textContent = mode === 'login' ? tr('登录账号', 'Sign in') : tr('注册新账号', 'Create account');
+      flip.textContent = mode === 'login' ? tr('还没有账号？点此注册', 'No account yet? Register') : tr('已有账号？点此登录', 'Have an account? Sign in');
       pw.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+      pw.placeholder = mode === 'login' ? tr('输入密码', 'Password') : tr('设置密码（至少 4 位）', 'Create password (4+ chars)');
       msg.textContent = '';
     };
     flip.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
     const submit = async () => {
-      go.disabled = true; msg.textContent = '…';
+      msg.classList.remove('shake');
+      if (!name.value.trim() || !pw.value.trim()) {
+        msg.textContent = tr('请输入账号和密码', 'Please enter username and password');
+        msg.classList.add('shake');
+        return;
+      }
+      go.disabled = true; msg.textContent = tr('验证中…', 'Signing in…');
       const r = await api(mode, { account: name.value, name: name.value, password: pw.value, pin: pw.value });
       go.disabled = false;
-      if (!r.ok) { msg.textContent = errText(r); sfx.wrong && sfx.wrong(); return; }
+      if (!r.ok) { msg.textContent = errText(r); msg.classList.add('shake'); sfx.wrong && sfx.wrong(); return; }
       pw.value = '';
       S.user = r.data.user;
       writeCachedUser(S.user);
@@ -613,7 +701,7 @@ export function createSocial(game, ui, engine) {
     name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pw.focus(); });
     paintMode();
     return h('div', { class: 'so-login' },
-      h('div', { class: 'so-form' }, name, pw, h('div', { class: 'so-row' }, go, flip), msg),
+      h('div', { class: 'so-form' }, nameWrap, pwWrap, h('div', { class: 'so-row' }, go, flip), msg),
       h('div', { class: 'so-why note' },
         h('b', {}, tr('账号与云存档说明', 'Account & Cloud Save')),
         h('p', {}, tr('密码仅以加盐哈希加密保存，服务器不存明文。玩家模式与开发者模式共用同一个账号，跨电脑或手机登录会自动同步你的金币、渔具、钓场与图鉴进度。',
@@ -628,9 +716,9 @@ export function createSocial(game, ui, engine) {
     put(body,
       h('div', { class: 'so-who' }, h('span', { class: 'so-name' }, me.user.name),
         h('button', { class: 'btn', onclick: async () => { await pushCloudSave(true); await api('logout'); S.user = null; S.me = null; writeCachedUser(null); setLuck(null); paintChip(); renderTitleAuth(); close(); ui.toast(tr('已保存云端并退出', 'Saved to cloud & signed out')); } }, tr('退出', 'Sign out'))),
-      isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜，开发档也不会覆盖你的正式云端存档。用玩家模式（?dev=0）游玩会自动同步云端进度。', 'Developer mode: catches here do not go on boards or overwrite your player cloud save. Play in player mode (?dev=0) for cloud sync.')),
-      !isDev && h('div', { class: 'sec' }, tr('云端玩家档案', 'Cloud player save')),
-      !isDev && h('div', { class: 'so-luck' },
+      P.isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜，开发档也不会覆盖你的正式云端存档。切回玩家模式即自动恢复正式养成档。', 'Developer mode: catches here do not go on boards or overwrite your player cloud save.')),
+      !P.isDev && h('div', { class: 'sec' }, tr('云端玩家档案', 'Cloud player save')),
+      !P.isDev && h('div', { class: 'so-luck' },
         h('p', {}, tr(
           `金币 ${profile.coins} · 已解锁 ${Object.keys(profile.spots || {}).filter((k) => profile.spots[k]).length} 个钓场 · 图鉴 ${Object.keys(profile.dex || {}).length} 种 · 水族箱 ${(profile.aquarium || []).length} 尾（${S.lastCloudSaveAt ? `上次云端记录：${ago(S.lastCloudSaveAt)}` : '自动同步已开启'}）`,
           `Coins ${profile.coins} · ${Object.keys(profile.spots || {}).filter((k) => profile.spots[k]).length} swims · ${Object.keys(profile.dex || {}).length} species in dex · ${(profile.aquarium || []).length} in tank (${S.lastCloudSaveAt ? `saved ${ago(S.lastCloudSaveAt)}` : 'auto-sync active'})`
