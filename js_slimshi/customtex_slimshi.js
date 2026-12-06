@@ -71,3 +71,21 @@ export function spotCardUrl(spotId) {
   return f ? `${DIR}${f}` : null;
 }
 export const TITLE_HERO_URL = `${DIR}title_hero_slimshi.jpg`;
+
+export const BACKDROP_MAP = {
+  ditch: 'backdrop_mist_mountains_slimshi.jpg',
+  reservoir: 'backdrop_mist_mountains_slimshi.jpg',
+  villa: 'backdrop_mist_mountains_slimshi.jpg',
+  surge: 'backdrop_mist_mountains_slimshi.jpg',
+  stream: 'backdrop_mist_mountains_slimshi.jpg',
+  neighbor: 'backdrop_mist_mountains_slimshi.jpg',
+  ice: 'backdrop_alpine_snow_slimshi.jpg',
+  coast: 'backdrop_coastal_cliffs_slimshi.jpg',
+  harbor: 'backdrop_coastal_cliffs_slimshi.jpg'
+};
+
+export function backdropTexForSpot(spotId) {
+  const f = BACKDROP_MAP[spotId];
+  return f ? customTexRecord(f, { srgb: true, clampEdge: false }) : null;
+}
+
