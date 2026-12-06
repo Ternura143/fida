@@ -18,8 +18,46 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { clamp, lerp } from './core_slimshi.js';
+import { clamp, lerp, damp } from './core_slimshi.js';
 import { bakeStatic } from './props_slimshi.js';
+import { profile } from './profile_slimshi.js';
+
+/* Three selectable boat & swell stabilization modes (profile.settings.seaMotion || 'comfort'):
+   - 'comfort' (default): knee-damping low-pass shock absorption + horizon micro-stabilization
+                          (roll: -st.r * 0.38, pitch: st.p * 0.28, wave amp capped ~0.62).
+   - 'realistic':         full open-ocean swell excursion with light high-frequency spike filtering.
+   - 'steady':            anti-motion-sickness ultra-stable deck (roll 0.15, pitch 0.12). */
+export const SEA_MOTION_MODES = {
+  comfort: {
+    waveBase: 0.58, waveCap: 0.62, waveInit: 0.50,
+    hullPitch: 0.78, hullRoll: 0.66,
+    kY: 24, dY: 7.4, kP: 18, dP: 6.8, kR: 10.5, dR: 4.8,
+    camRoll: 0.38, camPitch: 0.28,
+    kneeFollow: 1.5, kneeAbsorb: 0.58, kneeMax: 0.16,
+    eyeSmooth: 6.5, angSmooth: 5.5
+  },
+  realistic: {
+    waveBase: 0.85, waveCap: 1.15, waveInit: 0.78,
+    hullPitch: 0.90, hullRoll: 0.78,
+    kY: 26, dY: 7.1, kP: 20, dP: 6.3, kR: 11.0, dR: 3.5,
+    camRoll: 0.56, camPitch: 0.38,
+    kneeFollow: 4.5, kneeAbsorb: 0.16, kneeMax: 0.05,
+    eyeSmooth: 12.0, angSmooth: 11.0
+  },
+  steady: {
+    waveBase: 0.35, waveCap: 0.38, waveInit: 0.30,
+    hullPitch: 0.50, hullRoll: 0.40,
+    kY: 20, dY: 8.2, kP: 15, dP: 7.5, kR: 9.5, dR: 6.2,
+    camRoll: 0.15, camPitch: 0.12,
+    kneeFollow: 0.9, kneeAbsorb: 0.78, kneeMax: 0.24,
+    eyeSmooth: 4.2, angSmooth: 3.8
+  }
+};
+
+export function getSeaMotionMode() {
+  const key = (profile && profile.settings && profile.settings.seaMotion) || 'comfort';
+  return SEA_MOTION_MODES[key] || SEA_MOTION_MODES.comfort;
+}
 
 const L = 9.0, Z0 = -5.58;            // length; the transom's z
 const DECK = 0.42, TOE = DECK + 0.05; // the sole's top face
@@ -175,7 +213,12 @@ export function hullFootprint() {
    sea against the sole's height on the outside of the skin, the strictest line there is.
    angler: the eye's rest point in the boat frame (world while the boat sits at its origin). */
 export function boatRide(boat, water, { angler }) {
-  const st = { y: 0, vy: 0, p: 0, vp: 0, r: 0, vr: 0, ty: 0, tp: 0, tr: 0, primed: false, acc: 0 };
+  if (profile && profile.settings && !profile.settings.seaMotion) profile.settings.seaMotion = 'comfort';
+  const st = {
+    y: 0, vy: 0, p: 0, vp: 0, r: 0, vr: 0, ty: 0, tp: 0, tr: 0,
+    primed: false, eyePrimed: false, acc: 0,
+    kneeBaseY: 0, eyeX: 0, eyeY: 0, eyeZ: 0, camP: 0, camR: 0
+  };
   const eye = new THREE.Vector3(), offset = new THREE.Vector3(), q = new THREE.Vector3(), m = new THREE.Matrix4();
   const SAMPLES = [];
   for (let i = 0; i < 7; i++) {
@@ -184,7 +227,7 @@ export function boatRide(boat, water, { angler }) {
   }
   // the plane through the sea under the waterplane: h = h0 + ax·x + az·z (least squares, weighted
   // by the waterplane's width there)
-  function fit(t) {
+  function fit(t, mode) {
     const bx = boat.position.x, bz = boat.position.z;
     let sw = 0, sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, sh = 0, sxh = 0, szh = 0;
     for (const [x, z, w] of SAMPLES) {
@@ -200,7 +243,7 @@ export function boatRide(boat, water, { angler }) {
     // height of the plane under the boat's origin
     // a hull does not lie flat on every slope it spans: its own inertia and the wave's curvature
     // across the beam take a share off (more in roll, where the beam is short against the swell)
-    return { h: mh - ax * mx - az * mz, pitch: -Math.atan(az) * 0.9, roll: Math.atan(ax) * 0.78 };
+    return { h: mh - ax * mx - az * mz, pitch: -Math.atan(az) * mode.hullPitch, roll: Math.atan(ax) * mode.hullRoll };
   }
   function freeboard(t) {
     // the lowest clearance between the deck's level on the outside of the skin and the sea, along
@@ -219,8 +262,10 @@ export function boatRide(boat, water, { angler }) {
   const H = 1 / 120;
   return {
     state: st,
+    modes: SEA_MOTION_MODES,
     update(dt, t) {
-      const want = fit(t);
+      const mode = getSeaMotionMode();
+      const want = fit(t, mode);
       if (!st.primed) { st.y = want.h; st.p = want.pitch; st.r = want.roll; st.ty = want.h; st.tp = want.pitch; st.tr = want.roll; st.primed = true; }
       // the plane's own speed (the hull feels the water rising, not just where it is)
       const k = 1 / Math.max(1e-3, dt);
@@ -230,11 +275,9 @@ export function boatRide(boat, water, { angler }) {
       for (let i = 0; i < n; i++) {
         const u = (i + 1) / n;
         const ty = lerp(st.ty, want.h, u), tp = lerp(st.tp, want.pitch, u), tr = lerp(st.tr, want.roll, u);
-        // heave: about a 1.4 s period, well damped; pitch a touch softer; roll lightly damped,
-        // so the hull rolls on and settles a beat after the swell passes under it
-        st.vy += (26 * (ty - st.y) + 7.1 * (vty - st.vy)) * H; st.y += st.vy * H;
-        st.vp += (20 * (tp - st.p) + 6.3 * (vtp - st.vp)) * H; st.p += st.vp * H;
-        st.vr += (11 * (tr - st.r) + 3.3 * (vtr - st.vr)) * H; st.r += st.vr * H;
+        st.vy += (mode.kY * (ty - st.y) + mode.dY * (vty - st.vy)) * H; st.y += st.vy * H;
+        st.vp += (mode.kP * (tp - st.p) + mode.dP * (vtp - st.vp)) * H; st.p += st.vp * H;
+        st.vr += (mode.kR * (tr - st.r) + mode.dR * (vtr - st.vr)) * H; st.r += st.vr * H;
       }
       st.ty = want.h; st.tp = want.pitch; st.tr = want.roll;
       boat.position.y = st.y;
@@ -244,12 +287,32 @@ export function boatRide(boat, water, { angler }) {
       if (fb < 0.06) { st.y += 0.06 - fb; st.vy = Math.max(st.vy, 0); boat.position.y = st.y; }
       boat.updateMatrixWorld(true);
       st.freeboard = Math.max(fb, 0.06);
-      // the angler stands on the deck and rides its full motion: the eye turns with the hull
-      // (a big roll would otherwise swing the console through the camera)
+      // Angler deck follow + knee-damping low-pass stabilization:
+      // The angler stands on the deck and turns with the hull horizontally (so the console never
+      // swings into the lens), while flexed knees absorb rapid vertical surge and the inner ear
+      // stabilizes horizon roll/pitch according to seaMotion ('comfort' | 'realistic' | 'steady').
       m.makeRotationFromEuler(boat.rotation);
       eye.copy(angler).applyMatrix4(m);
-      offset.set(eye.x - angler.x, st.y + eye.y - angler.y, eye.z - angler.z);
-      return { offset, roll: -st.r * 0.6, pitch: st.p * 0.4 };
+      const rawX = eye.x - angler.x;
+      const rawY = st.y + eye.y - angler.y;
+      const rawZ = eye.z - angler.z;
+      if (!st.eyePrimed || dt <= 0) {
+        st.kneeBaseY = rawY;
+        st.eyeX = rawX; st.eyeY = rawY; st.eyeZ = rawZ;
+        st.camP = st.p; st.camR = st.r;
+        st.eyePrimed = true;
+      } else {
+        st.kneeBaseY = damp(st.kneeBaseY, rawY, mode.kneeFollow, dt);
+        const surgeY = rawY - st.kneeBaseY;
+        const flexY = clamp(surgeY * mode.kneeAbsorb, -mode.kneeMax, mode.kneeMax);
+        st.eyeX = damp(st.eyeX, rawX, mode.eyeSmooth, dt);
+        st.eyeY = damp(st.eyeY, rawY - flexY, mode.eyeSmooth, dt);
+        st.eyeZ = damp(st.eyeZ, rawZ, mode.eyeSmooth, dt);
+        st.camP = damp(st.camP, st.p, mode.angSmooth, dt);
+        st.camR = damp(st.camR, st.r, mode.angSmooth, dt);
+      }
+      offset.set(st.eyeX, st.eyeY, st.eyeZ);
+      return { offset, roll: -st.camR * mode.camRoll, pitch: st.camP * mode.camPitch };
     }
   };
 }
@@ -646,5 +709,6 @@ export function sportBoat() {
   // what the sea needs to cut the hull out of itself, and what tells the swim this is a hull
   out.userData.footprint = hullFootprint();
   out.userData.isHull = true;
+  out.userData.keep = true;
   return out;
 }

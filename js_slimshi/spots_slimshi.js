@@ -14,7 +14,7 @@ import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
-import { sportBoat } from './boat_slimshi.js';
+import { sportBoat, boatRide, getSeaMotionMode } from './boat_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { finishSpot, setWorldQuality } from './optimize_slimshi.js';
 import { SPECIES as SPECIES_REF } from './content_slimshi.js';
@@ -823,7 +823,23 @@ const islandRockMat = () => cliffMaterial({ strata: 1.1, wet: 2.6, tint: [0.6, 0
 export function buildHarbor(ctx) {
   const root = new THREE.Group();
   const islandRock = islandRockMat();
-  const water = createOcean({ deep: 0x05305a, shallow: 0x1f7a84, amp: 0.85 });
+  const seaMode0 = getSeaMotionMode();
+  const water = createOcean({ deep: 0x05305a, shallow: 0x1f7a84, amp: seaMode0.waveInit });
+  // Modulate ocean wave amplitude smoothly according to seaMotion ('comfort' caps at ~0.62
+  // while preserving dawn/morning/afternoon/night breeze modulation; 'realistic' & 'steady'
+  // can be switched live without reloading the spot).
+  const origWaterUpdate = water.update.bind(water);
+  water.update = (dt, time, uCtx) => {
+    const prevAmp = water.uniforms.uAmp.value;
+    origWaterUpdate(dt, time, uCtx);
+    if (uCtx && uCtx.sky) {
+      const m = getSeaMotionMode();
+      const hour = uCtx.sky.clock ? uCtx.sky.clock.hour : 12;
+      const breeze = 0.45 + 0.55 * clamp(Math.sin(((hour - 6) / 14) * Math.PI), 0, 1);
+      const want = Math.min(m.waveCap, m.waveBase * breeze * clamp(uCtx.sky.weather.wave || 1, 0.6, 1.8));
+      water.uniforms.uAmp.value = prevAmp + (want - prevAmp) * Math.min(1, dt * 0.25);
+    }
+  };
   root.add(water.mesh);
   const b = sportBoat();
   root.add(b);
@@ -866,30 +882,19 @@ export function buildHarbor(ctx) {
   const buoys = [];
   for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
   const other = sportBoat(); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
-  const state = { y: 0, pitch: 0, roll: 0, offset: new THREE.Vector3(), eye: new THREE.Vector3() };
-  // the angler stands at the port rail looking out to sea
+  // the angler stands at the port rail looking out to sea, stabilized by boatRide knee-damping
   const angler = new THREE.Vector3(-0.55, 2.0, 0.3);
+  const ride = boatRide(b, water, { angler });
   const spot = {
     id: 'harbor', root, water, heightFn: () => -100, angler, look: new THREE.Vector3(-0.62, -0.2, -1).normalize(), shoreZ: 0,
     cast: { minDist: 0, maxDist: 0 }, fishZone: () => true, depthAt: () => 100,
     defaults: { time: 'morning', weather: 'clear' }, fog: makeFog(0xc8d6e0, 0.0012, 0.02),
     underTint: 0x1f6070, underFogDensity: 0.07,
     boat: {
+      hull: b,
+      ride,
       update(dt, t) {
-        const hb = water.heightAt(0, -4.5, t), hs = water.heightAt(0, 3, t);
-        const hp = water.heightAt(-1.4, -0.5, t), hst = water.heightAt(1.4, -0.5, t);
-        const y = (hb + hs + hp + hst) / 4;
-        state.y = damp(state.y, y, 2.5, dt);
-        state.pitch = damp(state.pitch, Math.atan2(hb - hs, 7.5) * 0.8, 2.5, dt);
-        state.roll = damp(state.roll, Math.atan2(hst - hp, 2.8) * 0.8, 2.5, dt);
-        b.position.y = state.y;
-        b.rotation.set(state.pitch, 0, state.roll);
-        // the angler stands on the deck, so they ride the boat's full motion: the eye point
-        // turns with the hull (otherwise a big roll swings the cabin through the camera)
-        b.updateMatrixWorld();
-        state.eye.copy(angler).applyEuler(b.rotation);
-        state.offset.set(state.eye.x - angler.x, state.y + state.eye.y - angler.y, state.eye.z - angler.z);
-        return { offset: state.offset, roll: -state.roll * 0.6, pitch: state.pitch * 0.4 };
+        return ride.update(dt, t);
       }
     },
     update(dt, t) {
