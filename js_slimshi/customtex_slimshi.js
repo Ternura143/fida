@@ -73,19 +73,35 @@ export function spotCardUrl(spotId) {
 export const TITLE_HERO_URL = `${DIR}title_hero_slimshi.jpg`;
 
 export const BACKDROP_MAP = {
-  ditch: 'backdrop_mist_mountains_slimshi.jpg',
+  ditch: 'backdrop_jiangnan_watertown_slimshi.jpg',
   reservoir: 'backdrop_mist_mountains_slimshi.jpg',
-  villa: 'backdrop_mist_mountains_slimshi.jpg',
-  surge: 'backdrop_mist_mountains_slimshi.jpg',
-  stream: 'backdrop_mist_mountains_slimshi.jpg',
-  neighbor: 'backdrop_mist_mountains_slimshi.jpg',
+  villa: 'backdrop_jiangnan_watertown_slimshi.jpg',
+  surge: 'backdrop_sunset_lake_islands_slimshi.jpg',
+  stream: 'backdrop_autumn_stream_valley_slimshi.jpg',
+  neighbor: 'backdrop_moonlit_bamboo_hills_slimshi.jpg',
   ice: 'backdrop_alpine_snow_slimshi.jpg',
   coast: 'backdrop_coastal_cliffs_slimshi.jpg',
-  harbor: 'backdrop_coastal_cliffs_slimshi.jpg'
+  harbor: 'backdrop_offshore_storm_horizon_slimshi.jpg'
 };
 
-export function backdropTexForSpot(spotId) {
-  const f = BACKDROP_MAP[spotId];
+export function backdropFileFor(spotId, timeName = 'morning') {
+  if (timeName === 'night' && !['ice', 'harbor', 'coast'].includes(spotId)) return 'backdrop_moonlit_bamboo_hills_slimshi.jpg';
+  if ((timeName === 'dusk' || timeName === 'evening') && ['reservoir', 'surge', 'villa'].includes(spotId)) return 'backdrop_sunset_lake_islands_slimshi.jpg';
+  return BACKDROP_MAP[spotId] || 'backdrop_mist_mountains_slimshi.jpg';
+}
+
+export function backdropTexForSpot(spotId, timeName = 'morning') {
+  const f = backdropFileFor(spotId, timeName);
   return f ? customTexRecord(f, { srgb: true, clampEdge: false }) : null;
 }
+
+export const FISH_SKIN_MAP = {
+  carp: 'scale_freshwater_macro_slimshi.jpg',
+  pelagic: 'scale_pelagic_silver_slimshi.jpg',
+  trout: 'skin_trout_speckled_slimshi.jpg',
+  predator: 'skin_bass_pike_olive_slimshi.jpg',
+  snapper: 'skin_snapper_red_gold_slimshi.jpg',
+  mucus: 'skin_catfish_eel_mucus_slimshi.jpg',
+  crab: 'crab_carapace_mottled_slimshi.jpg'
+};
 
