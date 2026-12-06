@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+const GP = new THREE.Vector3();
 
 export function sdShape(p, s) {
   switch (s.t) {
@@ -61,6 +62,19 @@ export function sdMin(p, list) {
   let d = 1e9;
   for (const s of list) { const v = sdShape(p, s); if (v < d) d = v; }
   return d;
+}
+
+/* Outward unit gradient of the signed distance field at p, used for pad surface alignment
+   and contact push-out without sinking fingertips into grips. */
+export function sdGrad(p, list, out = new THREE.Vector3()) {
+  if (!list || !list.length) return out.set(0, 1, 0);
+  const e = 0.0005;
+  const dx = sdMin(GP.set(p.x + e, p.y, p.z), list) - sdMin(GP.set(p.x - e, p.y, p.z), list);
+  const dy = sdMin(GP.set(p.x, p.y + e, p.z), list) - sdMin(GP.set(p.x, p.y - e, p.z), list);
+  const dz = sdMin(GP.set(p.x, p.y, p.z + e), list) - sdMin(GP.set(p.x, p.y, p.z - e), list);
+  out.set(dx, dy, dz);
+  const len = out.length();
+  return len > 1e-9 ? out.multiplyScalar(1 / len) : out.set(0, 1, 0);
 }
 
 /* a copy of a shape moved by matrix m (rigid, no scale) */

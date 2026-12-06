@@ -1,11 +1,13 @@
-/* Clothing for the first-person angler: cloth materials, a fold-normal map drawn once, the
-   tube that makes a sleeve or a trouser leg (folds, seams, hems, knee patches), and knit rib.
+/* Clothing for the first-person angler: technical outdoor ripstop angling jacket & sun-hoodie
+   sleeves with Velcro cinch cuffs, fold-normal maps, progressive forearm twist distribution,
+   and trouser cloth tubes.
 
-   Units: every cloth uv is in metres / 0.12 (u round the tube, v along it), so the weave, the
-   wrinkles and the stitches are one real size on every garment, short forearm or long leg. */
+   Units: every cloth uv is in metres / 0.12 (u round the tube, v along it), so the micro-ripstop
+   grid, the wrinkles and the stitches are one real size on every garment, short forearm or long leg. */
 
 import * as THREE from 'three';
 import { clamp, lerp } from './core_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 /* Cloth right against the lens dissolves with an ordered dither instead of filling the screen. */
 export function nearFade(m, extra = null, near = 0.1, far = 0.17, key = '') {
@@ -26,21 +28,60 @@ export function nearFade(m, extra = null, near = 0.1, far = 0.17, key = '') {
   return m;
 }
 
-/* ---------- a fold-normal map ----------
-   A tileable height field of soft wrinkles (mostly running round the limb, as compression folds
-   do, a few diagonal), over a plain weave; 512 px covers 0.24 m of cloth. */
-const foldCache = {};
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+/* ---------- procedural micro-ripstop technical shell texture ----------
+   Neutral high-value albedo (~0.88) with crisp 2.4 mm ripstop reinforcing grid threads and fine
+   nylon plain-weave yarns; tinted by material.color until outdoor_sleeve_fabric_slimshi.jpg streams in. */
+const ripstopCache = {};
+export function ripstopFabricTexture(kind = 'jacket') {
+  if (ripstopCache[kind]) return ripstopCache[kind];
+  const N = 512, R = rng(kind === 'trouser' ? 41 : 23);
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e2e5e3';
+  g.fillRect(0, 0, N, N);
+  // Subtle organic DWR yarn variation
+  const img = g.getImageData(0, 0, N, N), d = img.data;
+  const step = kind === 'trouser' ? 16 : 12; // ~2.8 mm micro-ripstop grid over 0.12 m UV tile
+  for (let y = 0; y < N; y++) {
+    const ry = y % step;
+    const ribY = ry === 0 ? 1.075 : ry === 1 ? 0.935 : 1.0;
+    for (let x = 0; x < N; x++) {
+      const rx = x % step;
+      const ribX = rx === 0 ? 1.075 : rx === 1 ? 0.935 : 1.0;
+      // Fine 0.5 mm micro-denier plain weave inside each ripstop cell
+      const yarn = 1.0 + 0.024 * (((x >> 1) + (y >> 1)) % 2 === 0 ? 1 : -1);
+      const grain = 0.985 + 0.03 * R();
+      const v = clamp(226 * ribX * ribY * yarn * grain, 0, 255) | 0;
+      const i = (y * N + x) * 4;
+      d[i] = v; d[i + 1] = Math.min(255, (v * 1.01) | 0); d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  t.userData.shared = true;
+  ripstopCache[kind] = t;
+  return t;
+}
+
+/* ---------- a fold & micro-ripstop normal map ----------
+   A tileable height field of soft articulated wrinkles (mostly running round the limb, plus subtle
+   diagonal tension lines) over a crisp micro-ripstop weave; 512 px covers 0.24 m of cloth. */
+const foldCache = {};
 export function foldNormalTexture(kind = 'jacket') {
   if (foldCache[kind]) return foldCache[kind];
   const N = 512, h = new Float32Array(N * N), R = rng(kind === 'jacket' ? 7 : 19);
   const heavy = kind === 'trouser';
-  const count = heavy ? 120 : 170;
+  const count = heavy ? 120 : 155;
   for (let k = 0; k < count; k++) {
     const cx = R() * N, cy = R() * N;
-    const th = (R() - 0.5) * (R() < 0.25 ? 1.8 : 0.7);           // mostly round the limb
-    const L = 30 + R() * (heavy ? 150 : 110), W = 2.5 + R() * (heavy ? 9 : 6);
-    const A = (R() < 0.5 ? -1 : 1) * (0.4 + R() * 0.6);
+    const th = (R() - 0.5) * (R() < 0.25 ? 1.7 : 0.65);          // mostly round the limb
+    const L = 30 + R() * (heavy ? 150 : 105), W = 2.5 + R() * (heavy ? 9 : 5.5);
+    const A = (R() < 0.5 ? -1 : 1) * (0.36 + R() * 0.55);
     const c = Math.cos(th), s = Math.sin(th);
     const ex = Math.abs(c) * L / 2 + 3 * W, ey = Math.abs(s) * L / 2 + 3 * W;
     for (let y = Math.floor(cy - ey); y <= cy + ey; y++) for (let x = Math.floor(cx - ex); x <= cx + ex; x++) {
@@ -52,14 +93,17 @@ export function foldNormalTexture(kind = 'jacket') {
       h[(((y % N) + N) % N) * N + (((x % N) + N) % N)] += v;
     }
   }
-  // the weave: a plain over-under at ~1.4 mm, faint
+  // Micro-ripstop grid & plain weave relief
+  const rStep = heavy ? 18 : 14;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const wv = Math.sin((x / 3) * Math.PI) * Math.sin((y / 3) * Math.PI);
-    h[y * N + x] += wv * (heavy ? 0.05 : 0.035);
+    const wv = Math.sin((x / 2.5) * Math.PI) * Math.sin((y / 2.5) * Math.PI);
+    const rx = (x % rStep) === 0 ? 1 : 0, ry = (y % rStep) === 0 ? 1 : 0;
+    const rip = !heavy ? (rx + ry) * 0.042 : 0;
+    h[y * N + x] += wv * (heavy ? 0.05 : 0.028) + rip;
   }
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d'), img = g.createImageData(N, N);
-  const k = heavy ? 2.2 : 2.6;
+  const k = heavy ? 2.2 : 2.35;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const hx = h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)];
     const hy = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
@@ -72,23 +116,45 @@ export function foldNormalTexture(kind = 'jacket') {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(0.5, 0.5); t.anisotropy = 8;
+  t.userData.shared = true;
   foldCache[kind] = t;
   return t;
 }
 
 /* ---------- cloth materials ----------
-   A dull physical cloth with sheen, the fold-normal map, a slow mottle of dye and wear, and,
-   on tubes built here (marks = true), the seam with its two rows of topstitching and any
-   reinforcement patch with its stitched border. The inside of a garment is dark lining. */
+   Technical outdoor DWR ripstop shell for jacket/sleeves (supporting customtex_slimshi.js
+   `outdoor_sleeve_fabric_slimshi.jpg` with procedural micro-ripstop fallback) and heavy canvas
+   for waders/trousers, with double-stitched felled seams and articulated elbow/knee panels. */
 const GLSL_NOISE = `
   float clh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
   float cln(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(clh(i), clh(i + vec2(1, 0)), f.x), mix(clh(i + vec2(0, 1)), clh(i + vec2(1, 1)), f.x), f.y); }`;
-export function clothMaterial({ color = 0x34402f, sheenColor = 0x8e9a72, roughness = 0.82, sheen = 0.45, kind = 'jacket', marks = true,
-  near = 0.1, far = 0.17, thread = 0x9c8d66, patch = 0x1d1f1e, patchRough = 0.6, side = THREE.DoubleSide, normalScale = 0.75 } = {}) {
-  const m = new THREE.MeshPhysicalMaterial({ color, roughness, sheen, sheenRoughness: 0.6, sheenColor: new THREE.Color(sheenColor), side,
-    normalMap: foldNormalTexture(kind === 'trouser' ? 'trouser' : 'jacket'), vertexColors: marks });
+export function clothMaterial({ color = 0x3b4844, sheenColor = 0x8ea09a, roughness = 0.74, sheen = 0.38, kind = 'jacket', marks = true,
+  near = 0.1, far = 0.17, thread = 0x7c867e, patch = 0x26302d, patchRough = 0.64, side = THREE.DoubleSide, normalScale = 0.68 } = {}) {
+  const isTech = kind !== 'trouser';
+  const baseColor = new THREE.Color(color);
+  const customTint = baseColor.clone().lerp(new THREE.Color(0xffffff), 0.80);
+  const m = new THREE.MeshPhysicalMaterial({
+    color: baseColor,
+    map: isTech ? ripstopFabricTexture(kind) : null,
+    roughness,
+    sheen,
+    sheenRoughness: 0.58,
+    sheenColor: new THREE.Color(sheenColor),
+    clearcoat: isTech ? 0.06 : 0.0,
+    clearcoatRoughness: 0.72,
+    side,
+    normalMap: foldNormalTexture(kind === 'trouser' ? 'trouser' : 'jacket'),
+    vertexColors: marks
+  });
   m.normalScale.set(normalScale, normalScale);
+  if (isTech) {
+    applyCustomMap(m, 'map', 'outdoor_sleeve_fabric_slimshi.jpg', {
+      repeat: [1, 1],
+      srgb: true,
+      onApply: (mat) => { mat.color.copy(customTint); }
+    });
+  }
   const uThread = new THREE.Color(thread), uPatch = new THREE.Color(patch);
   nearFade(m, (sh) => {
     sh.uniforms.uThread = { value: uThread }; sh.uniforms.uPatch = { value: uPatch };
@@ -103,43 +169,35 @@ export function clothMaterial({ color = 0x34402f, sheenColor = 0x8e9a72, roughne
       if (!gl_FrontFacing) { diffuseColor.rgb *= 0.16; }
       else {
         vec2 mm = vClothUv * 0.12;
-        // dye and wear are never even: a slow mottle at a hand's width and a finer one
-        float mot = cln(mm * 13.0) * 0.6 + cln(mm * 43.0 + 7.0) * 0.4;
-        diffuseColor.rgb *= 0.88 + 0.16 * mot;
+        float mot = cln(mm * 14.0) * 0.6 + cln(mm * 46.0 + 7.0) * 0.4;
+        diffuseColor.rgb *= 0.92 + 0.12 * mot;
         ${marks ? `
         float pd = vMark.x, sd = vMark.y;
         cPatch = smoothstep(-0.0005, 0.0005, pd);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uPatch * (0.9 + 0.15 * mot), cPatch);
-        float dash = step(0.4, fract((mm.x + mm.y) / 0.0034));
-        // a felled seam: a dark crease with a row of stitches each side of it
-        float groove = 1.0 - smoothstep(0.0, 0.0011, sd);
-        float st = (1.0 - smoothstep(0.0003, 0.00075, abs(sd - 0.0042))) * dash;
-        // the patch is sewn down 4 mm in from its edge, and its edge throws a hair of shadow
-        float pst = (1.0 - smoothstep(0.0003, 0.00075, abs(pd - 0.0045))) * dash;
-        diffuseColor.rgb *= (1.0 - 0.45 * groove) * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.0012, abs(pd))));
-        diffuseColor.rgb = mix(diffuseColor.rgb, uThread, max(st, pst) * 0.55);` : ''}
+        diffuseColor.rgb = mix(diffuseColor.rgb, uPatch * (0.92 + 0.12 * mot), cPatch);
+        float dash = step(0.38, fract((mm.x + mm.y) / 0.0032));
+        // Welded / twin-needle felled outdoor seam
+        float groove = 1.0 - smoothstep(0.0, 0.0010, sd);
+        float st = (1.0 - smoothstep(0.00028, 0.0007, abs(sd - 0.0038))) * dash;
+        float pst = (1.0 - smoothstep(0.00028, 0.0007, abs(pd - 0.0042))) * dash;
+        diffuseColor.rgb *= (1.0 - 0.38 * groove) * (1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.0012, abs(pd))));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uThread, max(st, pst) * 0.48);` : ''}
       }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(${roughness.toFixed(3)}, ${patchRough.toFixed(3)}, cPatch);`);
-  }, near, far, kind + (marks ? 'm' : '') + roughness + patchRough);
+  }, near, far, kind + (marks ? 'm' : '') + roughness + patchRough + (isTech ? 'rip' : ''));
   return m;
 }
 
-/* ---------- a cloth tube: a sleeve or a trouser leg ----------
-   One tube from the root (shoulder, hip) round the joint (elbow, knee) to the end (wrist, ankle).
-   The path turns onto the hand's own axis at the wrist when one is given, so the cuff turns with
-   the glove. The end is a hem: a small roll, then the cloth turns in and closes on a hidden
-   centre, so there is never an open rim to see into.
-
-   Folds are in metres, the way a garment really makes them:
-     joint  compression ridges on the inside of a bent elbow or knee, running a little diagonal
-     stack  a concertina of soft rings above the hem where the slack collects
-     bag    the upper part sags under its own weight on the side facing the ground
-     twist  a long shallow drape down the lower part
-   Troughs and the underside are darker (occlusion baked in the vertex colours), ridges a hair
-   lighter where the wax or the dye has rubbed. */
+/* ---------- a cloth tube: an articulated jacket sleeve or trouser leg ----------
+   One continuous tube from the root (shoulder, hip) round the joint (elbow, knee) to the end
+   (wrist above the carpal styloid, or ankle).
+   Biomechanical forearm twist: when `tube.forearmUp` (distal dorsal normal) and `tube.foreTwist`
+   (pronation/supination angle in radians) are set on a sleeve, the cross-section and seam twist
+   progressively from 0% at the elbow to 100% at the distal wrist cuff, hiding the radioulnar
+   crossover inside natural diagonal sleeve drape folds without ever kinking at the wrist. */
 const UP = new THREE.Vector3(0, 1, 0);
-const tq = new THREE.Quaternion();
+const tq = new THREE.Quaternion(), tqTwist = new THREE.Quaternion();
 export function clothTube(mat, o = {}) {
   const {
     r0 = 0.062, r1 = 0.053, r2 = 0.041, rings = 60, seg = 28,
@@ -173,27 +231,29 @@ export function clothTube(mat, o = {}) {
   const P = Array.from({ length: NR }, () => new THREE.Vector3());
   const T = Array.from({ length: NR }, () => new THREE.Vector3());
   const RR = new Float32Array(rows), S = new Float32Array(NR);
-  const N0 = new THREE.Vector3(), B0 = new THREE.Vector3();
+  const N0 = new THREE.Vector3(), B0 = new THREE.Vector3(), Ntw = new THREE.Vector3(), Btw = new THREE.Vector3();
   const A1 = new THREE.Vector3(), A2 = new THREE.Vector3(), A3 = new THREE.Vector3(), END = new THREE.Vector3(), INS = new THREE.Vector3(), MID = new THREE.Vector3();
   const seed = Math.random() * 10;
   const T2 = Math.PI * 2;
   const tube = {
     mesh, end: new THREE.Vector3(), endDir: new THREE.Vector3(), endR: r2,
-    /* s root, e joint, w end (wrist), up the body's up, hdir the hand's axis when there is one */
+    handX: null, forearmUp: null, foreTwist: 0,
+    /* s root, e joint, w end (wrist), up the body's up, hdir optional distal cuff tangent */
     set(s, e, w, up, hdir) {
       let np = 0;
       const push = (p) => { if (np < PATH) poly[np++].copy(p); };
       END.copy(w);
-      if (hdir) END.addScaledVector(hdir, -endBack);
-      if (hdir) MID.copy(END).addScaledVector(hdir, -endLeg);
-      const V4 = hdir ? [s, e, MID, END] : [s, e, END];
+      if (hdir && endBack !== 0) END.addScaledVector(hdir, -endBack);
+      const useMid = hdir && endLeg > 0.005;
+      if (useMid) MID.copy(END).addScaledVector(hdir, -endLeg);
+      const V4 = useMid ? [s, e, MID, END] : [s, e, END];
       const last = V4.length - 1;
       push(V4[0]);
       for (let i = 1; i <= last; i++) {
         if (i === last) { push(V4[i]); break; }
         const Ap = V4[i - 1], Q = V4[i], Bp = V4[i + 1];
         const la = Ap.distanceTo(Q), lb = Q.distanceTo(Bp);
-        const d = Math.min(i === 1 ? Math.max(corner, r1 * 1.25) : 0.055, la * 0.45, lb * 0.45);
+        const d = Math.min(i === 1 ? Math.max(corner, r1 * 1.25) : 0.036, la * 0.45, lb * 0.45);
         if (d < 1e-3) { push(Q); continue; }
         A1.copy(Ap).sub(Q).normalize().multiplyScalar(d).add(Q);
         A2.copy(Bp).sub(Q).normalize().multiplyScalar(d).add(Q);
@@ -219,82 +279,99 @@ export function clothTube(mat, o = {}) {
         S[i] = target;
       }
       for (let i = 0; i < NR; i++) T[i].subVectors(P[Math.min(NR - 1, i + 1)], P[Math.max(0, i - 1)]).normalize();
-      // where the joint falls along the path, in metres from the root
       let ie = 0, bd = 1e9;
       for (let i = 0; i < NR; i++) { const d = P[i].distanceToSquared(e); if (d < bd) { bd = d; ie = i; } }
       const sE = clamp(S[ie], total * 0.12, total * 0.88);
-      const rAt = (s) => (s < sE ? lerp(r0, r1, s / sE) : lerp(r1, r2, Math.pow((s - sE) / (total - sE), 0.85)));
-      // the inside of the bend and how sharply it is bent (0 straight .. 1 at a right angle)
+      const rAt = (sArc) => (sArc < sE ? lerp(r0, r1, sArc / sE) : lerp(r1, r2, Math.pow((sArc - sE) / Math.max(1e-5, total - sE), 0.88)));
       INS.subVectors(s, e).normalize().add(A3.subVectors(w, e).normalize());
       const bendK = clamp(INS.length() * 0.9, 0, 1);
       if (INS.lengthSq() > 1e-8) INS.normalize(); else INS.copy(o.front || UP).negate();
-      // a patch faces the outside of the bend (elbow point, kneecap), or the front when straight
       const PD = A1.copy(INS).negate();
       if (o.front && bendK < 0.5) PD.lerp(o.front, 1 - bendK * 2).normalize();
+
+      // Parallel-transport initial pass to measure exact twist needed to align distal frame with forearmUp
       N0.copy(up0 || up).addScaledVector(T[0], -(up0 || up).dot(T[0]));
       if (N0.lengthSq() < 1e-8) N0.set(1, 0, 0).addScaledVector(T[0], -T[0].x);
       N0.normalize();
+      let endTwist = clamp(tube.foreTwist || 0, -1.48, 1.48);
+      if (tube.forearmUp) {
+        Ntw.copy(N0);
+        for (let i = 1; i < NR; i++) { tq.setFromUnitVectors(T[i - 1], T[i]); Ntw.applyQuaternion(tq); }
+        Btw.crossVectors(T[NR - 1], Ntw).normalize();
+        const fUp = A2.copy(tube.forearmUp).addScaledVector(T[NR - 1], -tube.forearmUp.dot(T[NR - 1]));
+        if (fUp.lengthSq() > 1e-6) {
+          fUp.normalize();
+          endTwist = clamp(Math.atan2(fUp.dot(Btw), fUp.dot(Ntw)), -1.52, 1.52);
+        }
+      }
+
       const hx = tube.handX || null;
+      let lastN = Ntw, lastB = Btw;
       for (let i = 0; i < NR; i++) {
         if (i > 0) { tq.setFromUnitVectors(T[i - 1], T[i]); N0.applyQuaternion(tq); }
-        B0.crossVectors(T[i], N0).normalize();
         const sArc = S[i];
+        // Uniformly distribute forearm pronation/supination twist from elbow (sE) to wrist (total)
+        const uFore = sArc > sE ? clamp((sArc - sE) / Math.max(1e-5, total - sE), 0, 1) : 0;
+        const twSmooth = uFore * uFore * (3 - 2 * uFore) * 0.35 + uFore * 0.65;
+        const phi = endTwist * twSmooth;
+        if (Math.abs(phi) > 1e-5) {
+          tqTwist.setFromAxisAngle(T[i], phi);
+          Ntw.copy(N0).applyQuaternion(tqTwist);
+        } else Ntw.copy(N0);
+        Btw.crossVectors(T[i], Ntw).normalize();
+
         RR[i] = rAt(sArc);
         const dE = sArc - sE;
         const envE = Math.abs(dE) < jointSpan ? Math.pow(Math.cos((dE / jointSpan) * Math.PI * 0.5), 2) : 0;
         const fromEnd = total - sArc;
-        const envC = fromEnd < stackSpan ? Math.sin((fromEnd / stackSpan) * Math.PI) * Math.min(1, fromEnd / 0.012) : 0;
+        const envC = fromEnd < stackSpan ? Math.sin((fromEnd / stackSpan) * Math.PI) * Math.min(1, fromEnd / 0.014) : 0;
         const envB = sArc < sE ? Math.sin((sArc / sE) * Math.PI) : 0;
-        // the patch's angle in this ring's frame
-        const pa = Math.atan2(PD.dot(B0), PD.dot(N0));
-        // near the end the tube flattens onto the hand's own cross-section (wider than deep)
+        const pa = Math.atan2(PD.dot(Btw), PD.dot(Ntw));
         let ex = 0, exA = 0;
-        if (hx && fromEnd < 0.07) { ex = (1 - fromEnd / 0.07) * (o.flat || 0.16); exA = Math.atan2(hx.dot(B0), hx.dot(N0)); }
+        if (hx && fromEnd < 0.085) {
+          const uFlat = 1 - fromEnd / 0.085;
+          ex = uFlat * uFlat * (o.flat || 0.17);
+          exA = Math.atan2(hx.dot(Btw), hx.dot(Ntw));
+        }
+        const twistTension = Math.abs(endTwist) * 0.45;
         for (let j = 0; j <= SEG; j++) {
           const ang = (j / SEG) * T2, cx = Math.cos(ang), cy = Math.sin(ang);
-          const dx = N0.x * cx + B0.x * cy, dy = N0.y * cx + B0.y * cy, dz = N0.z * cx + B0.z * cy;
+          const dx = Ntw.x * cx + Btw.x * cy, dy = Ntw.y * cx + Btw.y * cy, dz = Ntw.z * cx + Btw.z * cy;
           const wIn = Math.max(0, dx * INS.x + dy * INS.y + dz * INS.z);
           const wOut = Math.max(0, -(dx * INS.x + dy * INS.y + dz * INS.z));
-          // compression ridges on the inside of the bend, a little diagonal, strongest at the crease
           const ridge = Math.sin(((dE + (ang - pa) * 0.012) / jointLen) * T2 + seed);
           let f = joint * envE * bendK * Math.pow(wIn, 1.2) * (0.35 + 0.65 * Math.abs(ridge)) * Math.sign(ridge);
-          // the outside of the bend is pulled taut over the point of the elbow or the knee
           f -= stretch * envE * bendK * wOut;
-          // a concertina above the hem: rings, each kinked a little, not quite round
-          f += stack * (0.6 + 0.8 * bendK) * envC * Math.sin((fromEnd / stackLen) * T2 + Math.sin(ang * 2 + seed) * 0.9 + seed * 1.7) * (0.65 + 0.35 * Math.sin(ang * 3 + seed));
-          // the upper part bags on the side that faces the ground
+          f += stack * (0.55 + 0.75 * bendK) * envC * Math.sin((fromEnd / stackLen) * T2 + Math.sin(ang * 2 + seed) * 0.8 + seed * 1.7) * (0.65 + 0.35 * Math.sin(ang * 3 + seed));
           f += bag * envB * Math.max(0, -dy) * (0.7 + 0.3 * Math.sin(ang * 3 + sArc * 30 + seed));
-          // a long shallow drape on the lower part
-          f += twist * Math.sin(ang * 2 + sArc * 22 + seed) * (sArc > sE ? 1 : 0.4);
-          // the patch is a second layer: it stands proud by its own thickness
+          // Diagonal forearm torsion folds respond naturally to pronation/supination
+          f += twist * (1 + twistTension) * Math.sin(ang * 2 + sArc * 22 - endTwist * uFore * 1.6 + seed) * (sArc > sE ? 1 : 0.4);
           let pdist = -1;
           if (patch) {
-            let da = Math.abs(((ang - pa + Math.PI * 3) % T2) - Math.PI) * RR[i];
+            const da = Math.abs(((ang - pa + Math.PI * 3) % T2) - Math.PI) * RR[i];
             const qx = Math.abs(dE - patch.at) - patch.len + patch.round, qy = da - patch.wide + patch.round;
             pdist = patch.round - (Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0));
-            if (pdist > 0) f += Math.min(pdist * 0.6, 0.0018);
+            if (pdist > 0) f += Math.min(pdist * 0.6, 0.0016);
           }
           let rr = RR[i] + f;
           if (ex) { const c2 = Math.cos(2 * (ang - exA)); rr *= 1 + ex * c2; }
           const k = (i * (SEG + 1) + j) * 3;
           pos[k] = P[i].x + dx * rr; pos[k + 1] = P[i].y + dy * rr; pos[k + 2] = P[i].z + dz * rr;
-          const ao = 1 - Math.min(0.42, Math.max(0, -f) * 38) + Math.min(0.08, Math.max(0, f) * 9) - 0.13 * Math.max(0, -dy) - 0.2 * envE * bendK * wIn;
-          col[k] = col[k + 1] = col[k + 2] = clamp(ao, 0.38, 1.08);
+          const ao = 1 - Math.min(0.38, Math.max(0, -f) * 34) + Math.min(0.08, Math.max(0, f) * 9) - 0.11 * Math.max(0, -dy) - 0.18 * envE * bendK * wIn;
+          col[k] = col[k + 1] = col[k + 2] = clamp(ao, 0.42, 1.06);
           const km = (i * (SEG + 1) + j) * 2;
           mark[km] = pdist;
           let dj = Math.abs(j - seamJ) % SEG; dj = Math.min(dj, SEG - dj);
           mark[km + 1] = dj * (T2 * RR[i] / SEG);
         }
       }
-      // texture coordinates in metres / 0.12
       for (let i = 0; i < NR; i++) for (let j = 0; j <= SEG; j++) {
         const k2 = (i * (SEG + 1) + j) * 2;
         uv[k2] = (j / SEG) * (T2 * RR[i]) / 0.12; uv[k2 + 1] = S[i] / 0.12;
       }
-      // the hem: a roll, then the cloth turns in to `lip` and closes on a hidden centre
       const dEnd = T[NR - 1], rEnd = RR[NR - 1];
-      const rollR = [rEnd * hem[0], rEnd * hem[1], lip], rollO = [0.005, 0.011, 0.014];
-      const exEnd = hx ? (o.flat || 0.16) : 0, exA = hx ? Math.atan2(hx.dot(B0), hx.dot(N0)) : 0;
+      const rollR = [rEnd * hem[0], rEnd * hem[1], lip], rollO = [0.004, 0.009, 0.012];
+      const exEnd = hx ? (o.flat || 0.17) : 0, exA = hx ? Math.atan2(hx.dot(lastB), hx.dot(lastN)) : 0;
       for (let k = 0; k < ROLL; k++) {
         const i = NR + k;
         A2.copy(P[NR - 1]).addScaledVector(dEnd, rollO[k]);
@@ -302,16 +379,16 @@ export function clothTube(mat, o = {}) {
           const ang = (j / SEG) * T2, cx = Math.cos(ang), cy = Math.sin(ang);
           const rr = rollR[k] * (1 + exEnd * Math.cos(2 * (ang - exA)));
           const kk = (i * (SEG + 1) + j) * 3;
-          pos[kk] = A2.x + (N0.x * cx + B0.x * cy) * rr;
-          pos[kk + 1] = A2.y + (N0.y * cx + B0.y * cy) * rr;
-          pos[kk + 2] = A2.z + (N0.z * cx + B0.z * cy) * rr;
-          col[kk] = col[kk + 1] = col[kk + 2] = k === 0 ? 1.04 : 0.7;
+          pos[kk] = A2.x + (lastN.x * cx + lastB.x * cy) * rr;
+          pos[kk + 1] = A2.y + (lastN.y * cx + lastB.y * cy) * rr;
+          pos[kk + 2] = A2.z + (lastN.z * cx + lastB.z * cy) * rr;
+          col[kk] = col[kk + 1] = col[kk + 2] = k === 0 ? 1.03 : 0.62;
           const ku = (i * (SEG + 1) + j) * 2;
           uv[ku] = (j / SEG) * (T2 * rr) / 0.12; uv[ku + 1] = (total + rollO[k]) / 0.12;
           mark[ku] = -1; mark[ku + 1] = 1;
         }
       }
-      A1.copy(P[NR - 1]).addScaledVector(dEnd, -0.024);
+      A1.copy(P[NR - 1]).addScaledVector(dEnd, -0.022);
       pos[capC * 3] = A1.x; pos[capC * 3 + 1] = A1.y; pos[capC * 3 + 2] = A1.z;
       A1.copy(P[0]).addScaledVector(T[0], -0.012);
       pos[topC * 3] = A1.x; pos[topC * 3 + 1] = A1.y; pos[topC * 3 + 2] = A1.z;
@@ -324,10 +401,115 @@ export function clothTube(mat, o = {}) {
   return tube;
 }
 
-/* ---------- knit rib ----------
-   One tile is a knit wale (stacked V stitches, standing proud) beside a purl wale (sunk, with
-   the little horizontal bumps of the purl loops), four rows high. Used as colour detail and as
-   a bump map; the ribs themselves are real geometry (ribbedCuff). */
+/* ---------- Outdoor Technical Jacket Velcro Cuff (魔术贴收口袖箍) ----------
+   Oriented in distal forearm frame (+Z toward hand, +Y dorsal, +X radial/ulnar):
+   1. Tailored ripstop cuff band wrapping the wrist above the carpal styloid
+   2. Molded matte TPU / Hypalon Velcro cinch strap tab wrapping from ulnar to radial-dorsal side
+   3. Recessed dark neoprene inner storm seal so wrist flexion never exposes a gap. */
+let cuffTpuMat = null, cuffGasketMat = null;
+export function makeVelcroCuff(side = 1, shellMat = null) {
+  if (!cuffTpuMat) {
+    cuffTpuMat = nearFade(new THREE.MeshPhysicalMaterial({
+      color: 0x202625, roughness: 0.62, metalness: 0.04, clearcoat: 0.15, clearcoatRoughness: 0.55
+    }), null, 0.1, 0.17, 'cufftpu');
+    cuffGasketMat = nearFade(new THREE.MeshPhysicalMaterial({
+      color: 0x181c1d, roughness: 0.85, sheen: 0.35, sheenColor: new THREE.Color(0x3a4244)
+    }), null, 0.1, 0.17, 'cuffgasket');
+  }
+  const grp = new THREE.Group();
+  const bandMat = shellMat || cuffTpuMat;
+  // Elliptical tailored cuff collar (wider across wrist than deep: sx = 35.5 mm, sy = 27.5 mm)
+  const SEG = 36, ROWS = 6;
+  const bPos = [], bUv = [], bCol = [], bMark = [], bIdx = [];
+  for (let i = 0; i <= ROWS; i++) {
+    const u = i / ROWS;
+    const z = lerp(-0.028, 0.008, u);
+    const crown = Math.sin(u * Math.PI) * 0.0014;
+    const sx = lerp(0.0378, 0.0342, u) + crown;
+    const sy = lerp(0.0302, 0.0266, u) + crown;
+    for (let j = 0; j <= SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2;
+      bPos.push(Math.cos(a) * sx, Math.sin(a) * sy + 0.002, z);
+      bUv.push((j / SEG) * 2.0, (z + 0.03) / 0.12);
+      const sh = i === 0 || i === ROWS ? 0.84 : 1.0;
+      bCol.push(sh, sh, sh);
+      // Topstitch lines 3 mm from front & rear edges of cuff collar
+      const edgeD = Math.min(Math.abs(z - (-0.025)), Math.abs(z - 0.005));
+      bMark.push(-1, edgeD + 0.0038);
+    }
+  }
+  for (let i = 0; i < ROWS; i++) for (let j = 0; j < SEG; j++) {
+    const a = i * (SEG + 1) + j, b = a + SEG + 1;
+    bIdx.push(a, a + 1, b, b, a + 1, b + 1);
+  }
+  const bGeo = new THREE.BufferGeometry();
+  bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+  bGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bUv, 2));
+  bGeo.setAttribute('color', new THREE.Float32BufferAttribute(bCol, 3));
+  bGeo.setAttribute('aMark', new THREE.Float32BufferAttribute(bMark, 2));
+  bGeo.setIndex(bIdx);
+  bGeo.computeVertexNormals();
+  const collar = new THREE.Mesh(bGeo, bandMat);
+  collar.castShadow = true;
+  grp.add(collar);
+
+  // Molded Velcro cinch tab wrapping across the dorsal-outer aspect of the cuff
+  const tabPts = [];
+  const a0 = side > 0 ? Math.PI * 0.88 : Math.PI * 0.12;
+  const a1 = side > 0 ? Math.PI * 0.18 : Math.PI * 0.82;
+  const N = 16;
+  const tPos = [], tIdx = [];
+  const halfW = 0.0085, thick = 0.0020;
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const a = lerp(a0, a1, u);
+    // Taper slightly toward the rounded pull-tab tip
+    const w = halfW * (u > 0.78 ? lerp(1, 0.68, (u - 0.78) / 0.22) : 1);
+    const rLift = 0.0015 + (u > 0.85 ? 0.0008 : 0);
+    const sx = 0.0362 + rLift, sy = 0.0286 + rLift;
+    const cx = Math.cos(a) * sx, cy = Math.sin(a) * sy + 0.002;
+    const nx = Math.cos(a), ny = Math.sin(a);
+    const zMid = -0.0095;
+    // Outer & inner ribbon vertices for solid 3D strap
+    tPos.push(cx + nx * thick, cy + ny * thick, zMid - w);
+    tPos.push(cx + nx * thick, cy + ny * thick, zMid + w);
+    tPos.push(cx - nx * 0.0005, cy - ny * 0.0005, zMid - w);
+    tPos.push(cx - nx * 0.0005, cy - ny * 0.0005, zMid + w);
+    tabPts.push([cx, cy]);
+  }
+  for (let i = 0; i < N; i++) {
+    const k = i * 4;
+    // Top face, front edge, back edge
+    tIdx.push(k, k + 1, k + 4, k + 4, k + 1, k + 5);
+    tIdx.push(k + 1, k + 3, k + 5, k + 5, k + 3, k + 7);
+    tIdx.push(k + 2, k, k + 6, k + 6, k, k + 4);
+  }
+  // End caps of Velcro strap
+  tIdx.push(0, 2, 1, 1, 2, 3);
+  const L = N * 4;
+  tIdx.push(L, L + 1, L + 2, L + 2, L + 1, L + 3);
+  const tGeo = new THREE.BufferGeometry();
+  tGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+  tGeo.setIndex(tIdx);
+  tGeo.computeVertexNormals();
+  const strap = new THREE.Mesh(tGeo, cuffTpuMat);
+  strap.castShadow = true;
+  grp.add(strap);
+
+  // Inner dark neoprene storm seal recessed inside the cuff mouth
+  const gGeo = ribbedCuff([
+    [-0.026, 0.0325, 0.0252, 0.002],
+    [-0.010, 0.0312, 0.0242, 0.002],
+    [0.006, 0.0285, 0.0215, 0.003],
+    [0.014, 0.0258, 0.0192, 0.004]
+  ], { wales: 24, depth: 0.00025, sub: 2 });
+  const seal = new THREE.Mesh(gGeo, cuffGasketMat);
+  grp.add(seal);
+
+  return grp;
+}
+
+/* ---------- knit rib ---------- */
 let knitTex = null;
 export function knitTexture() {
   if (knitTex) return knitTex;
@@ -342,22 +524,17 @@ export function knitTexture() {
   };
   for (let r = 0; r < 4; r++) {
     const y0 = r * 16;
-    // knit: the two legs of a V, leaning in toward the bottom
     lobe(10.5, y0 + 9, 1.0, 8, 4.2, '#e6e6e6');
     lobe(21.5, y0 + 9, -1.0, 8, 4.2, '#e6e6e6');
-    // purl: a bump across the sunk wale
     lobe(48, y0 + 12, 0, 11, 3.6, '#9c9c9c');
     lobe(48, y0 + 4, 0, 7, 2.2, '#707070');
   }
-  // the gap where the wales meet
   for (const x of [0, 32]) { const gr = g.createLinearGradient(x - 3, 0, x + 3, 0); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - 3, 0, 6, 64); }
   g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(62, 0, 2, 64);
   knitTex = new THREE.CanvasTexture(c);
   knitTex.colorSpace = THREE.SRGBColorSpace; knitTex.wrapS = knitTex.wrapT = THREE.RepeatWrapping; knitTex.anisotropy = 8;
   return knitTex;
 }
-/* the same stitches for colour, at a quarter of the contrast: wool is lit by its relief, its
-   colour barely changes from loop to gap */
 let knitCol = null;
 function knitColorTexture() {
   if (knitCol) return knitCol;
@@ -370,15 +547,13 @@ function knitColorTexture() {
   knitCol.colorSpace = THREE.SRGBColorSpace; knitCol.wrapS = knitCol.wrapT = THREE.RepeatWrapping; knitCol.anisotropy = 8;
   return knitCol;
 }
-export function knitMaterial(color = 0x5a6052, { near = 0, far = 0 } = {}) {
-  const m = new THREE.MeshPhysicalMaterial({ color, map: knitColorTexture(), bumpMap: knitTexture(), bumpScale: 1.2, roughness: 0.96, sheen: 0.6, sheenRoughness: 0.8, sheenColor: new THREE.Color(0x6a7060) });
+export function knitMaterial(color = 0x232829, { near = 0, far = 0 } = {}) {
+  const m = new THREE.MeshPhysicalMaterial({ color, map: knitColorTexture(), bumpMap: knitTexture(), bumpScale: 0.65, roughness: 0.88, sheen: 0.4, sheenRoughness: 0.75, sheenColor: new THREE.Color(0x485254) });
   if (far > 0) nearFade(m, null, near, far);
   return m;
 }
-/* A ribbed knit tube on an elliptical section: profile [[z, sx, sy, cy], ...] (z along the hand,
-   sx across the knuckles, sy through the hand, cy the centre's offset toward the back of the
-   hand); `wales` knit-purl pairs round it; both ends closed. */
-export function ribbedCuff(profile, { wales = 22, depth = 0.0007, row = 0.0026, sub = 3 } = {}) {
+/* A ribbed tube on an elliptical section: profile [[z, sx, sy, cy], ...] */
+export function ribbedCuff(profile, { wales = 22, depth = 0.0005, row = 0.0026, sub = 3 } = {}) {
   const pr = [];
   for (let i = 0; i < profile.length - 1; i++) for (let k = 0; k < sub; k++) {
     const a = profile[i], b = profile[i + 1], t = k / sub;
