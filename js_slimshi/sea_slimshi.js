@@ -28,11 +28,12 @@ import { reelFor } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
-import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel } from './modes_slimshi.js';
+import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, pumpInput } from './modes_slimshi.js';
 import { seaSfx } from './seasound_slimshi.js';
 import { pencilLure, seaPopper, liveRig, gull, chumChunk, slickMaterial, foamMaterial } from './seagear_slimshi.js';
 import { registerSeaText } from './seatext_slimshi.js';
-import { rodFor, rodPowerFor, hookFor, hookFit } from './gear_slimshi.js';
+import { rodFor, rodPowerFor, hookFor, hookFit, rigFit } from './gear_slimshi.js';
+import { nearestCover } from './structure_slimshi.js';
 import { boatRide, HULL } from './boat_slimshi.js';
 import { createRodLine, hullCollider, endEaser } from './line_slimshi.js';
 
@@ -118,13 +119,15 @@ export function createSea(game) {
   }
   function rodInBoat(base, axis, len) {
     if (!hull) return 0;
-    inv.copy(hull.matrixWorld).invert();
+    // Evaluate clearance in heave-only level hull coordinates so ocean roll/pitch swells never
+    // pump railLift up and down or wobble the rod tip across the screen.
+    const hx = hull.position.x, hy = hull.position.y, hz = hull.position.z;
     let worst = 0;
     const nb = bendOff.length - 1;
     for (let s = -0.4; s <= len; s += 0.03) {
       rq.copy(base).addScaledVector(axis, s);
       if (s > 0 && nb > 0) { const f = Math.min(nb, s / len * nb), i0 = Math.floor(f), i1 = Math.min(nb, i0 + 1); rq.addScaledVector(bendOff[i0], 1 - (f - i0)).addScaledVector(bendOff[i1], f - i0); }
-      rq.applyMatrix4(inv);
+      rq.x -= hx; rq.y -= hy; rq.z -= hz;
       const u = (rq.z - HULL.Z0) / HULL.L;
       if (u < 0 || u > 1) continue;
       const rr = s < 0.6 ? 0.016 : 0.009;
@@ -613,7 +616,7 @@ export function createSea(game) {
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0; R.lureHead = null;
     R.state = 'ready'; R.depthM = 0; R.dropV = 0; R.slack = 0; R.thumbBrake = 0; R.falling = false; R.letting = false;
-    R.pendingBite = null; R.flag = null; R.charge = 0; R.lineOut = 0;
+    R.pendingBite = null; R.flag = null; R.charge = 0; R.lineOut = 0; R.jigNod = 0; R.jigTapT = 0; R.seaPumpPitch = 0.2;
     dropPendingModel(); dropStrikeModel();
     if (R.handAt !== 'knob' || R.handAnim) { R.handAnim = null; R.handAt = 'knob'; }
     if (R.leverT !== -0.35) leverTo(false);
@@ -762,6 +765,10 @@ export function createSea(game) {
       if (R.state === 'bite') {
         R.biteT += dt;
         pitchT = -0.05;
+        // Blind-fishing solid jig-rod transmission: sharp multi-nod slam & line vibration
+        jigRod.tremble = Math.max(jigRod.tremble || 0, 0.94 + 0.32 * Math.abs(Math.sin(R.biteT * 25)));
+        line.vib = Math.max(line.vib || 0, 0.018);
+        R.jigNod = Math.max(R.jigNod || 0, Math.exp(-R.biteT * 3.2) * 0.28 + Math.abs(Math.sin(R.biteT * 19)) * 0.12);
         if (inp.space || inp.rightPressed || inp.pressed) { const c = R.pendingBite, m = R.pendingModel; R.pendingBite = null; R.pendingModel = null; R.hook(c, { model: m }); }
         else if (R.biteT > 1.0 && selfHook('sea', R.letting ? 'letout' : 'retrieve', R.pendingBite)) { const c = R.pendingBite, m = R.pendingModel; R.pendingBite = null; R.pendingModel = null; bus.emit('result', 'selfHook'); R.hook(c, { model: m }); }
         else if (R.biteT > 1.0) { dropPendingModel(); R.pendingBite = null; R.state = 'jig'; bus.emit('result', 'late'); bus.emit('hint', 'seaJig'); }
@@ -771,17 +778,30 @@ export function createSea(game) {
   }
   function jigBites(dt, falling) {
     if (game.scared) return;
+    const fit = rigFit(spot.id, 'sea');
     const l = nearLayer(R.depthM);
     const chum = seaChum(R.depthM);
-    const rate = biteRate({ spotId: spot.id, mode: 'sea', chumActive: chum, time: game.timeName });
+    const rate = biteRate({ spotId: spot.id, mode: 'sea', chumActive: chum, time: game.timeName }) * fit;
     const hasFish = l && l.fish.length;
-    const p = hasFish ? rate / 60 * (0.6 + Math.max(R.rhythm || 0, falling ? 0.7 : 0) * 2.4) * (R.jerkT < 1.5 || falling ? 1.4 : 0.4) * Math.min(1.5, 0.5 + l.fish.length * 0.15) : 0.004;
+    // Blind-fishing pre-bite probe taps when working a jig through an active fish layer
+    if (hasFish && R.state === 'jig' && (R.rhythm > 0.22 || falling)) {
+      R.jigTapT = (R.jigTapT || 0) - dt;
+      if (R.jigTapT <= 0 && Math.random() < 0.45) {
+        R.jigTapT = rand(0.55, 1.25);
+        R.jigNod = Math.max(R.jigNod || 0, 0.075);
+        jigRod.tremble = Math.max(jigRod.tremble || 0, 0.56);
+        line.vib = Math.max(line.vib || 0, 0.007);
+      } else if (R.jigTapT <= 0) R.jigTapT = rand(0.4, 0.9);
+    }
+    const p = hasFish ? rate / 60 * (0.6 + Math.max(R.rhythm || 0, falling ? 0.7 : 0) * 2.4) * (R.jerkT < 1.5 || falling ? 1.4 : 0.4) * Math.min(1.5, 0.5 + l.fish.length * 0.15) : 0.004 * fit;
     if (Math.random() < p * dt * 2.2) {
       if (R.state === 'drop') {
         // hit on the fall: the drum stops dead under the thumb — engage and strike
         engage('jig');
       }
-      R.state = 'bite'; R.biteT = 0;
+      R.state = 'bite'; R.biteT = 0; R.jigNod = 0.34;
+      const entB = entryPoint(W[2]);
+      water.addRipple(entB.x, entB.z, 0.26);
       R.pendingBite = biteFor('jig', R.depthM, l);
       dropPendingModel();
       R.pendingModel = hookedModel(game, R.pendingBite);
@@ -978,25 +998,32 @@ export function createSea(game) {
       if (!R.pred && !game.scared) {
         R.nextPred = (R.nextPred ?? 10) - dt;
         if (R.nextPred <= 0) {
-          const rate = biteRate({ spotId: spot.id, mode: 'sea', chumActive: seaChum(R.depthM), time: game.timeName }) * (0.8 + b.vigor) * (1 + (nearLayer(R.depthM) ? nearLayer(R.depthM).big : 0));
+          const rate = biteRate({ spotId: spot.id, mode: 'sea', chumActive: seaChum(R.depthM), time: game.timeName }) * rigFit(spot.id, 'sea') * (0.8 + b.vigor) * (1 + (nearLayer(R.depthM) ? nearLayer(R.depthM).big : 0));
           R.nextPred = clamp(-Math.log(1 - Math.random()) * 60 / Math.max(0.2, rate), 6, 60);
           R.nervousShown = false;
           spawnPredator();
         }
       }
       updatePredator(dt);
-      // the rod tip: small nods as the bait swims, sharp knocks when it panics
+      // the rod tip: small nods as the bait swims, sharp knocks & quiver when it panics
+      if (b.nervous > 0.22) {
+        jigRod.tremble = Math.max(jigRod.tremble || 0, 0.48 + b.nervous * 0.48);
+        line.vib = Math.max(line.vib || 0, 0.006 + b.nervous * 0.01);
+      }
       R.knockT = (R.knockT || 0) - dt;
       if (b.nervous > 0.35 && R.knockT <= 0) {
         R.knockT = rand(0.18, 0.7) / (0.4 + b.nervous);
-        R.knock = 0.16 + b.nervous * 0.25;
+        R.knock = 0.18 + b.nervous * 0.28;
         seaSfx.knock(0.5 + b.nervous * 0.6);
       }
       if (b.vigor <= 0.16 && !R.pred) { bus.emit('result', 'baitDead'); dropBait(); R.reset(); }
     } else if (R.state === 'take') {
       // line going against a light drag, the clicker screaming; count, then set the hook
       R.takeT += dt;
-      pitchT = -0.02;
+      pitchT = -0.04;
+      jigRod.tremble = Math.max(jigRod.tremble || 0, 0.82 + 0.26 * Math.abs(Math.sin(R.takeT * 18)));
+      line.vib = Math.max(line.vib || 0, 0.018);
+      if (Math.random() < dt * 5) { const entT = entryPoint(W[2]); water.addRipple(entT.x, entT.z, 0.22); }
       const run = 2.2 + Math.min(3, (R.pred.c.weightKg || 10) * 0.05);
       payOut(run * dt); seaSfx.ratchet(run, dt);
       R.depthM = Math.min(R.bottomM - 0.5, R.depthM + run * 0.35 * dt);
@@ -1264,7 +1291,9 @@ export function createSea(game) {
       if (R.state === 'retrieve') topStrikes(dt, vmag);
       if (R.state === 'strike') {
         R.strikeT += dt;
-        pitchT = 0.0;
+        pitchT = -0.02;
+        popRod.tremble = Math.max(popRod.tremble || 0, 0.90 + 0.28 * Math.abs(Math.sin(R.strikeT * 22)));
+        line.vib = Math.max(line.vib || 0, 0.016);
         const strike = inp.pressed || inp.space || inp.rightPressed;
         if (strike && R.strikeT < 0.16 && Math.random() < 0.7) { dropStrikeModel(); bus.emit('result', 'early'); R.state = 'retrieve'; R.pendingBite = null; bus.emit('hint', 'topRetrieve'); }
         else if (strike) { const c = R.pendingBite; R.pendingBite = null; R.hook(c, { model: R.strikeModel }); R.strikeModel = null; }
@@ -1286,11 +1315,13 @@ export function createSea(game) {
     const working = R.t - (R.lastWork || -9) < 0.9 || vmag > 0.45;
     const d = B ? Math.hypot(R.lurePos.x - B.pos.x, R.lurePos.z - B.pos.z) : 1e9;
     const inBoil = B && d < B.r + 4;
-    const rate = inBoil ? (0.12 + (working ? 0.42 : 0.05)) * B.k * (R.topLure === 'pencil' ? 1.1 : 1) : working ? 0.012 : 0.002;
+    const fit = rigFit(spot.id, 'sea');
+    const rate = (inBoil ? (0.12 + (working ? 0.42 : 0.05)) * B.k * (R.topLure === 'pencil' ? 1.1 : 1) : working ? 0.012 : 0.002) * fit;
     // a fish comes up behind it first: a bulge and a wake before the strike
     if (!R.follow && Math.random() < rate * dt * 3) R.follow = { t: 0, dur: rand(0.5, 1.4) };
     if (R.follow) {
       R.follow.t += dt;
+      popRod.tremble = Math.max(popRod.tremble || 0, 0.46);
       const back = W[11].copy(R.lureVel).setY(0); if (back.lengthSq() < 1e-4) back.subVectors(popRod.tipPos, R.lurePos).setY(0); back.normalize();
       if (Math.random() < dt * 14) water.addRipple(R.lurePos.x - back.x * 0.6, R.lurePos.z - back.z * 0.6, 0.3);
       if (R.follow.t > R.follow.dur) { R.follow = null; blowUp(B, inBoil); }
@@ -1363,18 +1394,36 @@ export function createSea(game) {
   function updateFight(dt, inp) {
     const f = R.fight;
     const rod = R.rod, rl = rod === popRod ? popReel : reel;
-    const pump = inp.dy < -2;
+    const pumpLift = pumpInput(game, inp) || inp.dy < -2.5;
+    const usePump = ((profile && profile.settings && profile.settings.fightControl) || 'pump') !== 'classic';
     const size = R.catch && R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.4;
     const kg = R.catch && R.catch.weightKg ? R.catch.weightKg : 1;
     const side = clamp(inp.nx * 1.2, -1, 1);
+    const vertical = R.fightGeom !== 'horizontal';
+    R.seaPumpPitch = damp(R.seaPumpPitch == null ? 0.20 : R.seaPumpPitch, pumpLift ? 0.90 : (inp.down ? 0.16 : 0.22), pumpLift ? 5.4 : 8.4, dt);
     if (R.state === 'fight') {
       f.dragKg = R.drag;
-      f.step(dt, { reel: inp.down, side, pump, gear: inp.gearMul || 1, rodAngle: Math.asin(clamp(R.rod.axis.y, -1, 1)) });
-      if (f.result) { R.lose(f.result); return 0.4; }
+      const isJumping = f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1;
+      const curFishDepth = vertical ? R.depthM : (R.fishPos && !isJumping ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y) : R.depthM);
+      let cov = R.fishPos ? nearestCover(spot, R.fishPos) : null;
+      // Deep benthic reef dwellers (grouper, red sea bream, amberjack) bolt for rocky seabed caves when near bottom
+      if (!cov && vertical && R.catch && ['grouper', 'seabream', 'yellowtail'].includes(R.catch.id) && R.hard > 0.45) {
+        const clearance = R.bottomM - R.depthM;
+        if (clearance < 9.0) {
+          const px = R.fishPos ? R.fishPos.x : cam.position.x, pz = R.fishPos ? R.fishPos.z : cam.position.z;
+          cov = { type: 'reef', x: px, y: -R.bottomM, z: pz, r: 2.6, dist: Math.max(0, clearance), edge: clearance - 1.8, inside: clearance < 1.8, abrasion: 0.90 };
+        }
+      }
+      f.step(dt, {
+        reel: inp.down, pumpLift, pitch: R.seaPumpPitch, topPitch: 0.90, rodLen: rod.length * 1.1,
+        side, pump: inp.dy < -2.5, gear: inp.gearMul || 1,
+        rodAngle: Math.asin(clamp(R.rod.axis.y, -1, 1)),
+        fishDepth: curFishDepth, fishPos: R.fishPos, spot, cover: cov, anglerPos: cam.position, rodYaw: R.yaw
+      });
+      if (f.result) { R.lose(f.result); return 0.25; }
       // a last dive along the hull: the fish takes line and heads for the keel; pushing the rod
       // the other way (side pressure) turns it out, leaving it there chafes the line on the chine
       const closeNow = f.close || 0;
-      // (it comes when the fish first sees the hull, before it is beaten — never once it can be netted)
       if (f.canLand) R.beaten = true;
       if (!R.dive && !R.beaten && f.stamina > 0.3 && (R.dives || 0) < 2 && kg > 3 && closeNow > 0.4 && f.stamina > 0.12 && f.stamina < 0.5 && Math.random() < dt * 0.35) {
         R.dive = { t: 0, dur: rand(2.2, 3.6), side: Math.random() < 0.5 ? -1 : 1, k: 0, chafe: 0 };
@@ -1385,31 +1434,23 @@ export function createSea(game) {
       if (R.dive) {
         const D = R.dive;
         D.t += dt;
-        const steer = -side * D.side > 0.3;
+        const steer = -side * D.side > 0.3 || pumpLift;
         if (steer) D.t += dt * 1.4;                         // turned: the dive ends sooner
-        // winding hard against a fish that is on the hull grinds the line on the chine
-        // (only a heavy fish pulls hard enough on the chine to wear through braid)
-        // pushing the rod the same way as the fish leads the line straight onto the hull: that
-        // wears fast; holding it neutral wears slowly; steering it out wears nothing
         else if (D.k > 0.5 && inp.down && f.peak > 9) D.chafe += dt * (side * D.side > 0.3 ? 1 : 0.35);
         D.k = smooth(0, 0.5, D.t) * (1 - smooth(D.dur - 0.7, D.dur, D.t));
         f.dist += (1.3 * D.k) * dt; f.paid += 1.3 * D.k * dt;
         f.tension = Math.max(f.tension, Math.min(f.dragKg * 1.01, f.peak * 0.6 * D.k));
         if (steer) f.stamina = Math.max(0, f.stamina - dt * 0.03);
         f.canLand = false;
-        if (D.chafe > 2.3) { R.dive = null; bus.emit('toast', 'chafe'); R.lose('snap'); return 0.4; }
+        if (D.chafe > 2.3) { R.dive = null; bus.emit('toast', 'chafe'); R.lose('snap'); return 0.25; }
         if (D.t >= D.dur) { R.dive = null; bus.emit('hint', 'fight'); }
       }
       if (!R.dive) bus.emit('hint', f.canLand ? 'land' : 'fight');
       if (f.canLand && inp.space) R.land();
     }
-    const vertical = R.fightGeom !== 'horizontal';
-    // how deep the fish is cannot outrun the line that is out: straight down under the boat the
-    // depth IS the line out, less what the fish has moved out sideways. (It used to be dist×1.6,
-    // so a fish with three metres of line left showed five metres down — too deep to see, and
-    // the eye framed water instead of the fish.)
+    // how deep the fish is cannot outrun the line that is out
     R.depthM = vertical ? clamp(f.dist * (0.55 + 0.4 * f.depthFrac), 0.4, R.bottomM) : clamp(0.5 + f.depthFrac * Math.min(20, f.dist * 0.45), 0.4, R.bottomM);
-    rl.turn(inp.down && f.tension < f.dragKg ? 10 : 0, dt);
+    rl.turn(!f.paying && inp.down ? 12 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
     { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0) payOut(dp); }
     R.tension = f.tension;
     let close = f.close || 0;
@@ -1417,25 +1458,25 @@ export function createSea(game) {
       const out = yawDir(R.yaw + f.lateral * 0.4, 0, W[14]);
       const fp = W[15].copy(cam.position).addScaledVector(out, vertical ? 2 + f.dist * 0.25 : 2 + f.dist);
       let wy = water.heightAt(fp.x, fp.z, game.time);
-      // (a vertical fight is played within sight of the hull: the fish is drawn up from the depth
-      // it was hooked at to that band, not moved there at once)
       R.depthCap = damp(R.depthCap == null ? 4 + f.depthFrac * 10 : R.depthCap, 4 + f.depthFrac * 10, 0.5, dt);
       fp.y = wy - (vertical ? Math.min(R.depthM, R.depthCap) : 0.3 + Math.min(R.depthM, 2 + f.depthFrac * 8));
       close = seaClose(f, Math.max(0, wy - fp.y), dt);
-      // brought in: the fish comes to the rail beside the angler, a little ahead, just outside
-      // the hull where the hoop can be slid under it
       const rail = W[18].set(SIDE * (HULL_HALF + 0.95 + size * 0.4), 0, cam.position.z + out.z * 0.9 + f.lateral * 0.35);
       const bk = smooth(0.35, 0.9, close);
       fp.x = lerp(fp.x, rail.x, bk); fp.z = lerp(fp.z, rail.z, bk);
       wy = water.heightAt(fp.x, fp.z, game.time);
-      // "colour": it planes up over a couple of seconds once it is beaten
       const endT = Math.max(clamp(close * 1.6 - 0.45, 0, 1) * clamp((0.5 - f.stamina) / 0.22, 0, 1), f.canLand ? 1 : 0);
-      // (and the depth it is played at comes in with it, so a spent fish is not left hanging
-      // three metres down beside the hull where the eye cannot follow it)
       R.depthCap = Math.min(R.depthCap, lerp(12, 0.9, smooth(0.35, 0.95, close)));
       R.endK = damp(R.endK || 0, R.dive ? 0 : endT, R.dive ? 3 : f.canLand ? 2.6 : 1.2, dt);
-      // planed up, its back breaks the surface
       if (R.endK > 0.001) fp.y = lerp(fp.y, wy - 0.04 - size * 0.04, R.endK);
+      // Shallow surface jump (< 1.15m depth only, e.g. marlin / sea bass / skipjack)
+      const jumping = f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1;
+      if (jumping) {
+        const u = f.jumpT / 1.1;
+        fp.y = wy + Math.sin(Math.PI * u) * (0.65 + Math.min(1.5, kg * 0.04));
+        if (f.jumpT < 0.035) { fx.splash(fp.x, fp.z, 1.1); sfx.splash(0.9); }
+        if (u > 0.96) { fx.splash(fp.x, fp.z, 1.3); sfx.splash(1.0); }
+      }
       // the dive: down and along the hull, toward the keel
       if (R.dive) {
         const D = R.dive;
@@ -1443,23 +1484,18 @@ export function createSea(game) {
         fp.x = lerp(fp.x, SIDE * (HULL_HALF + 0.35 + size * 0.3), D.k * 0.8);
         fp.z += D.side * 2.6 * D.k;
       }
-      // never under or inside the hull: the fish is played off the side the line comes from
       keepOffHull(fp, size * 0.3);
-      // the first time it breaks the surface, it throws spray
       if (R.endK > 0.55 && !R.surfaced) { R.surfaced = true; fx.splash(fp.x, fp.z, 0.6 + Math.min(1, size)); sfx.splash(0.6 + Math.min(0.6, kg / 15)); water.addRipple(fp.x, fp.z, 0.9); }
       if (R.endK < 0.2) R.surfaced = false;
       if (R.state === 'landing') { fp.copy(game.netPose ? game.netPose.pos : R.landPos); R.depthM = Math.max(0.15, R.depthM - 8 * dt); }
       R.fishPos = (R.fishPos || fp.clone()).lerp(fp, 1 - Math.exp(-(R.state === 'landing' ? 16 : 3) * dt));
-      R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[16].subVectors(cam.position, R.fishPos), f, dt, game.time));
-      // the hook-set: the jaw sits where the hook was, so the line does not jump
+      R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[16].subVectors(cam.position, R.fishPos), f, dt, game.time, { jump: jumping }));
       if (R.hookAt) { const d = W[16].subVectors(R.hookAt, R.mouthPos); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); R.mouthPos.add(d); R.hookAt = null; }
-      R.fish.animate(game.time, { speed: R.dive ? 3 : 2, struggle: f.stamina < 0.3 ? 0.4 : 0.15, bend: f.lateral * 0.3 });
-      R.fish.group.visible = R.fishPos.y > wy - 12;
-      // a flash of flank deep down: the fish rolls and its side catches the light
+      R.fish.animate(game.time, { speed: R.dive ? 3 : 2, struggle: jumping ? 1 : f.stamina < 0.3 ? 0.4 : 0.15, bend: f.lateral * 0.3 });
+      R.fish.group.visible = R.fishPos.y > wy - 12 || jumping;
       const deep = wy - R.fishPos.y;
       const roll = Math.pow(Math.max(0, Math.sin(game.time * 2.6 + 1.3)), 10);
-      // (the sea is opaque from above, so below ~0.3 m the fish itself is not seen: this is what is)
-      const fk = smooth(10, 6, deep) * smooth(0.25, 0.7, deep) * (lerp(0.25, 0.6, smooth(4, 1, deep)) + 0.4 * roll) * (R.state === 'landing' ? 0 : 1);
+      const fk = smooth(10, 6, deep) * smooth(0.25, 0.7, deep) * (lerp(0.25, 0.6, smooth(4, 1, deep)) + 0.4 * roll) * (R.state === 'landing' || jumping ? 0 : 1);
       flash.visible = fk > 0.02 && game.state !== 'idle';
       if (flash.visible) {
         flash.position.set(R.fishPos.x, wy + 0.03, R.fishPos.z);
@@ -1471,24 +1507,27 @@ export function createSea(game) {
     } else flash.visible = false;
     if (R.state === 'fight') {
       const ent = entryPoint(W[17]);
-      fightFeel(R, game, f, inp, dt, ent, inp.down && f.tension < f.dragKg ? 0.7 * (inp.gearMul || 1) : 0, f.tension > f.dragKg || R.dive ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.25) + 0.4 + (R.dive ? 0.5 : 0), 0, 1) : 0);
+      fightFeel(R, game, f, inp, dt, ent, !f.paying && inp.down ? 0.7 * (inp.gearMul || 1) : 0, f.paying || R.dive ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.25) + 0.4 + (R.dive ? 0.5 : 0), 0, 1) : 0);
     }
-    // the rod: toward the fish; over the rail and bent hard once it is beside the boat; short
-    // pumps on a heavy fish (lift slowly, drop and wind)
     if (R.fishPos) {
       const d = W[19].subVectors(R.fishPos, cam.position);
       const yawTo = Math.atan2(-d.x, -d.z);
       let dy = Math.atan2(Math.sin(yawTo - R.yaw), Math.cos(yawTo - R.yaw));
       R.yaw += dy * (1 - Math.exp(-(0.6 + close * 2.5) * dt)) * (vertical ? close : 0.6);
     }
-    let pitchT = R.state === 'landing' ? 0.9 : inp.down ? 0.85 : 0.55;
-    if (kg > 6 && inp.down && close < 0.6 && !R.dive) {
-      R.pumpPh = ((R.pumpPh || 0) + dt / 1.15) % 1;
-      const w = R.pumpPh < 0.72 ? R.pumpPh / 0.72 : 1 - (R.pumpPh - 0.72) / 0.28;
-      pitchT = lerp(0.4, 1.0, w);
+    // Keep boat fight rod pitch within ergonomic viewport bounds so close-in downward camera look
+    // never drives the rod tip into #fishbar or the top HUD bar.
+    let pitchT;
+    if (R.state === 'landing') {
+      pitchT = 0.34;
+    } else if (usePump) {
+      const hiP = lerp(0.58, 0.28, smooth(0.25, 0.92, close));
+      const loP = lerp(0.10, -0.14, smooth(0.25, 0.92, close));
+      pitchT = pumpLift ? hiP : (inp.down ? loP : loP + 0.06);
+    } else {
+      pitchT = lerp(inp.down ? 0.56 : 0.34, 0.24, smooth(0.25, 0.92, close));
     }
-    if (R.state !== 'landing') pitchT = lerp(pitchT, 0.5, smooth(0.3, 0.9, close));
-    if (R.dive) pitchT = lerp(pitchT, 0.12, R.dive.k);
+    if (R.dive) pitchT = lerp(pitchT, 0.06, R.dive.k);
     return pitchT;
   }
 
@@ -1496,24 +1535,49 @@ export function createSea(game) {
   const tieW = new THREE.Vector3();
   function finish(dt, inp, pitchT) {
     const rod = R.rod;
+    R.jigNod = Math.max(0, (R.jigNod || 0) - dt * 3.8);
     // leaning out over the gunwale to look down the hull at the fish
     const lean = R.fight ? smooth(0.25, 0.95, R.fight.close || 0) : 0;
-    // (the gunwale stands a metre out from the eye: only leaning well out shows the water at the hull)
     R.camOffset.x = damp(R.camOffset.x, SIDE * 0.5 * lean, 3, dt);
     R.camOffset.y = damp(R.camOffset.y, -0.16 * lean, 3, dt);
     R.camOffset.z = 0;
-    // and turning to look out and down past the rail, not along the deck
     R.camBias = lean > 0.01 ? { yaw: -SIDE * 0.3 * lean, pitch: -0.12 * lean } : null;
     const b = butt();
+    if (lean > 0.01) b.x += SIDE * 0.16 * lean;
     const fast = R.rig === 'topwater' && (R.state === 'cast' || (R.state === 'ready' && R.charge > 0));
-    R.pitch = damp(R.pitch, pitchT, fast ? (R.state === 'cast' ? 22 : 11) : 9, dt);
-    // over the rail, never through it: lift (or drop) the rod by just what clears the boat; the
-    // lift comes in at once as the rod meets the rail and eases off once it is clear
+    const pRate = fast ? (R.state === 'cast' ? 22 : 11) : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 5.6 : 8.5) : 9;
+    R.pitch = damp(R.pitch, pitchT, pRate, dt);
+    // over the rail, never through it (evaluated in roll-decoupled hull frame)
     sampleBend(rod);
     const need = railClearance(b, R.yaw, R.pitch, rod.length);
     R.railLift = Math.abs(need) > Math.abs(R.railLift) - 1e-4 && need !== 0 ? need : damp(R.railLift, need, 5, dt);
     if (Math.abs(R.railLift) > 1e-4 && rodInBoat(b, yawDir(R.yaw, R.pitch + R.railLift, W[34]), rod.length) > 0) R.railLift = need;
-    rod.pose(b, yawDir(R.yaw, R.pitch + R.railLift, W[34]));
+    let pitchEff = R.pitch + R.railLift;
+    // Decouple rod orientation from boat-roll screen wobble & enforce top UI bar frustum ceiling
+    const camFwd = W[43].set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const rollStabilize = -(cam.rotation.z || 0) * 0.88;
+    const castingOverhead = R.rig === 'topwater' && (R.state === 'cast' || (R.state === 'ready' && R.charge > 0.06));
+    if (!castingOverhead) {
+      const qInv = Q.copy(cam.quaternion).invert();
+      const halfTan = Math.tan(THREE.MathUtils.degToRad(cam.fov || 50) * 0.5);
+      const maxNdcY = (R.state === 'fight' || R.state === 'landing') ? 0.50 : 0.64;
+      const tipNdcY = (pTest) => {
+        const ax = yawDir(R.yaw, pTest, W[44]).applyAxisAngle(camFwd, rollStabilize);
+        const tp = W[45].copy(b).addScaledVector(ax, rod.length).sub(cam.position).applyQuaternion(qInv);
+        return tp.y / (Math.max(0.18, -tp.z) * halfTan);
+      };
+      if (tipNdcY(pitchEff) > maxNdcY) {
+        let lo = -0.60, hi = pitchEff;
+        for (let it = 0; it < 10; it++) {
+          const mid = (lo + hi) * 0.5;
+          if (tipNdcY(mid) > maxNdcY) hi = mid; else lo = mid;
+        }
+        pitchEff = lo;
+        R.pitch = Math.min(R.pitch, pitchEff - R.railLift);
+      }
+    }
+    const rodAxis = yawDir(R.yaw, pitchEff, W[34]).applyAxisAngle(camFwd, rollStabilize).normalize();
+    rod.pose(b, rodAxis);
     const tip = rod.tipPos;
     const entry = entryPoint(W[35]);
     const fighting = R.state === 'fight' || R.state === 'landing';
@@ -1560,8 +1624,8 @@ export function createSea(game) {
       tieW.copy(jig.tieLocal).applyMatrix4(jig.group.matrixWorld);
       jig.group.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
       end.copy(R.state === 'ready' || R.state === 'throw' ? tieW : entry);
-      force.set(0, R.state === 'ready' || R.state === 'throw' ? -1.5 : R.state === 'drop' ? -2.2 : R.state === 'bottom' ? -0.2 : R.state === 'bite' ? -40 : -6, 0);
-      extra = R.jerkT < 0.2 ? 0.25 : 0;
+      force.set(0, R.state === 'ready' || R.state === 'throw' ? -1.5 : R.state === 'drop' ? -2.2 : R.state === 'bottom' ? -0.2 : R.state === 'bite' ? -48 : -6, 0);
+      extra = (R.jerkT < 0.2 ? 0.25 : 0) + (R.jigNod || 0);
       if (R.depthM > 0.5 && !fighting) subLine.set(tieW, W[38].copy(tieW).addScaledVector(W[39].subVectors(entry, tieW).normalize(), Math.min(8, R.depthM)));
       subLine.mesh.visible = R.depthM > 0.5 && !fighting && game.state !== 'idle';
     } else if (R.rig === 'live') {
@@ -1589,8 +1653,9 @@ export function createSea(game) {
       force.set(0, -4.2, 0);
       if (R.state === 'bottom') force.set(0, -0.4, 0);
       if (R.state === 'take') force.copy(R.takeDir).multiplyScalar(60).add(W[0].set(0, -90, 0));
-      if (R.knock > 0) { extra = R.knock; R.knock = Math.max(0, R.knock - dt * 2.2); jigRod.tremble = 0.5; }
-      else if (bt && R.state === 'soak') extra = Math.max(0, Math.sin(R.t * 3.1) * Math.sin(R.t * 1.7)) * 0.04 * (1 + bt.nervous);
+      if (R.state === 'take') extra = 0.22 + 0.11 * Math.abs(Math.sin((R.takeT || 0) * 16));
+      else if (R.knock > 0) { extra = R.knock; R.knock = Math.max(0, R.knock - dt * 2.2); jigRod.tremble = Math.max(jigRod.tremble || 0, 0.65); }
+      else if (bt && R.state === 'soak') extra = Math.max(0, Math.sin(R.t * 3.1) * Math.sin(R.t * 1.7)) * 0.04 * (1 + bt.nervous * 2.2);
       if (R.depthM > 0.5 && !fighting) subLine.set(S, W[38].copy(S).addScaledVector(W[39].subVectors(entry, S).normalize(), Math.min(8, R.depthM)));
       subLine.mesh.visible = R.depthM > 0.5 && !fighting && R.state !== 'ready' && game.state !== 'idle';
     } else {
@@ -1620,9 +1685,9 @@ export function createSea(game) {
       }
       end.copy(tieW);
       if (R.state === 'retrieve') force.subVectors(R.lurePos, tip).normalize().multiplyScalar(inp.down ? 1.2 : 0.3);
-      else if (R.state === 'strike') force.subVectors(R.lurePos, tip).normalize().multiplyScalar(4);
+      else if (R.state === 'strike') force.subVectors(R.lurePos, tip).normalize().multiplyScalar(9);
       else force.set(0, -0.4, 0);
-      extra = R.state === 'ready' ? R.charge * 0.25 : R.state === 'cast' && R.castT < 0.2 ? 0.5 : 0;
+      extra = R.state === 'ready' ? R.charge * 0.25 : R.state === 'cast' && R.castT < 0.2 ? 0.5 : R.state === 'strike' ? (0.26 * Math.exp(-(R.strikeT || 0) * 3) + 0.1 * Math.abs(Math.sin((R.strikeT || 0) * 20))) : 0;
     }
     if (fighting && R.fishPos) end.copy(R.mouthPos || R.fishPos);
     if (fighting) force.subVectors(end, tip).normalize().multiplyScalar((R.tension || 0) * 9.8);
@@ -1673,8 +1738,9 @@ export function createSea(game) {
     if (R.handAt !== 'knob' || R.handAnim) { R.handAnim = null; R.handAt = 'knob'; leverTo(false); }
     const lk = lineFor('sea').breakKg;
     R.fightGeom = R.rig === 'topwater' ? 'horizontal' : 'vertical';
-    R.dive = null; R.dives = 0; R.endK = 0; R.surfaced = false; R.pumpPh = 0; R.beaten = false;
-    game.modeLineKg = lk; game.modeRodK = rodPowerFor('sea'); R.paid0 = 0; R.fight = createFight(c, { mode: 'sea', gearMode: 'sea', lineKg: lk, dragKg: R.drag, maxDist: R.rig === 'topwater' ? POP_TK.spool : 220, landDist: 2.5 });
+    R.dive = null; R.dives = 0; R.endK = 0; R.surfaced = false; R.pumpPh = 0; R.beaten = false; R.seaPumpPitch = 0.2;
+    const initD = R.rig === 'topwater' ? 0.45 : Math.max(1.2, R.depthM);
+    game.modeLineKg = lk; game.modeRodK = rodPowerFor('sea'); R.paid0 = 0; R.fight = createFight(c, { mode: 'sea', gearMode: 'sea', lineKg: lk, dragKg: R.drag, maxDist: R.rig === 'topwater' ? POP_TK.spool : 220, landDist: 2.5, rodLen: R.rod.length * 1.1, initialDepth: initD });
     R.fight.dist = R.fightGeom === 'horizontal' ? Math.max(3, Math.hypot(R.lurePos.x - cam.position.x, R.lurePos.z - cam.position.z) - 2) : R.depthM / 1.6 + 2;
     // a fish is never hooked with more line out than the reel holds: a long cast used to put the
     // fight at (or past) the spool limit and it reported 'spooled' in the first seconds
@@ -1714,7 +1780,7 @@ export function createSea(game) {
   };
   R.lose = (why) => {
     R.dive = null; flash.visible = false;
-    if (why === 'snap') sfx.snap();
+    if (why === 'snap' || why === 'abrasion') sfx.snap();
     if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
     R.fight = null; R.catch = null; setContinuous({});
     bus.emit('result', why);

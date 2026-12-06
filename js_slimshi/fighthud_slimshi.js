@@ -26,6 +26,51 @@ export function createFightHud(h, game) {
   const zh = () => profile.settings.lang !== 'en';
   const L = (o) => (zh() ? o.zh : o.en);
 
+  if (typeof document !== 'undefined' && !document.getElementById('fida-fighthud-ext')) {
+    const st = document.createElement('style');
+    st.id = 'fida-fighthud-ext';
+    st.textContent = `
+      #fight .pump-badge {
+        flex-basis: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
+        padding: 4px 10px; margin-top: 2px; border-radius: 999px;
+        font-family: var(--serif); font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+        border: 1px solid rgba(245,242,234,.22); background: rgba(245,242,234,.08); color: #f5f2ea;
+        transition: background .16s ease, border-color .16s ease, color .16s ease, transform .14s ease;
+      }
+      #fight .pump-badge:empty { display: none; }
+      #fight .pump-badge.up { background: rgba(240,190,90,.18); border-color: rgba(240,190,90,.55); color: #ffe2a4; }
+      #fight .pump-badge.lifting { background: rgba(240,190,90,.28); border-color: rgba(255,214,120,.8); color: #fff1cc; }
+      #fight .pump-badge.drop { background: rgba(128,214,168,.20); border-color: rgba(128,214,168,.72); color: #ccf8de; animation: pumpCue .65s ease-in-out infinite alternate; }
+      #fight .pump-badge.wind { background: rgba(96,210,152,.30); border-color: rgba(144,240,186,.92); color: #eafff2; box-shadow: 0 0 12px rgba(110,225,165,.28); }
+      #fight .pump-badge.grind { background: rgba(228,84,62,.28); border-color: rgba(255,126,96,.88); color: #ffd4c8; animation: dialShake .16s linear infinite; }
+      #fight .row.abrasion.hidden { display: none; }
+      #fight .row.abrasion b { color: #ffcf8a; font-size: 14px; }
+      #fight .row.abrasion.scraping b { color: #ff8a70; }
+      #fight .row.abrasion .spool i { background: linear-gradient(90deg, #f0be5a, #e4543e); transition: width .1s linear; }
+      #fight .row.abrasion.scraping .spool { box-shadow: 0 0 0 1px rgba(255,110,80,.75); }
+      #fishbar .cover-alert {
+        display: none; margin: 7px auto 0; padding: 5px 12px 6px; max-width: 96%; border-radius: 10px;
+        background: linear-gradient(90deg, rgba(185,56,28,.86), rgba(218,116,28,.86));
+        border: 1px solid rgba(255,212,140,.9); color: #fff8ec;
+        font-family: var(--serif); font-size: 13.5px; font-weight: 600;
+        box-shadow: 0 4px 16px rgba(220,68,36,.42);
+        animation: coverFlash .48s ease-in-out infinite alternate;
+      }
+      #fishbar .cover-alert.on { display: block; }
+      #fishbar .cover-alert .turn-bar {
+        height: 4px; margin-top: 4px; border-radius: 2px; background: rgba(10,16,16,.45); overflow: hidden;
+      }
+      #fishbar .cover-alert .turn-bar i {
+        display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffe08a, #98f0b8);
+        transition: width .08s linear;
+      }
+      #hud.portrait #fight .pump-badge { display: none; }
+      @keyframes pumpCue { from { transform: translateY(0); } to { transform: translateY(1.5px); } }
+      @keyframes coverFlash { from { opacity: .86; transform: scale(.992); } to { opacity: 1; transform: scale(1.012); } }
+    `;
+    document.head.appendChild(st);
+  }
+
   /* ---------- the instrument card ---------- */
   const dial = document.createElementNS(NS, 'svg');
   dial.setAttribute('viewBox', '0 0 220 120');
@@ -54,14 +99,21 @@ export function createFightHud(h, game) {
   const reelRow = h('div', { class: 'row reel' }, h('span', { class: 'k' }), h('span', { class: 'dots' }), h('span', { class: 'drag' }));
   // steering: the fish's way across and the rod's lean, on one short strip
   const steer = h('div', { class: 'row steer' }, h('span', { class: 'k' }), h('span', { class: 'strip' }, h('i', { class: 'fish' }), h('i', { class: 'rod' })), h('em', {}));
+  // leader abrasion against underwater cover (0..100%)
+  const abrasionRow = h('div', { class: 'row abrasion hidden' }, h('span', { class: 'k' }), h('b', {}), h('span', { class: 'spool' }, h('i')));
+  const pumpBadge = h('div', { class: 'pump-badge' });
   const feel = h('div', { class: 'feel' });
-  const card = h('div', { id: 'fight', class: 'shadowed' }, dialBox, h('div', { class: 'rows' }, lineRow, reelRow, steer), feel);
+  const card = h('div', { id: 'fight', class: 'shadowed' }, dialBox, h('div', { class: 'rows' }, lineRow, reelRow, steer, abrasionRow), pumpBadge, feel);
 
   /* ---------- the fish bar ---------- */
+  const coverTxt = h('div', { class: 'cover-txt' });
+  const coverTurnFill = h('i');
+  const coverAlert = h('div', { class: 'cover-alert' }, coverTxt, h('div', { class: 'turn-bar' }, coverTurnFill));
   const fishbar = h('div', { id: 'fishbar' },
     h('div', { class: 'nm' }),
     h('div', { class: 'bar' }, h('i', { class: 'ghost' }), h('i', { class: 'fill' })),
-    h('div', { class: 'tag' }, h('span', { class: 'arrow' }), h('span', { class: 'txt' }), h('kbd', { class: 'cap land' })));
+    h('div', { class: 'tag' }, h('span', { class: 'arrow' }), h('span', { class: 'txt' }), h('kbd', { class: 'cap land' })),
+    coverAlert);
   // the red rim of danger: opacity follows how close the line is to breaking
   const edge = h('div', { id: 'dangeredge' });
 
@@ -73,7 +125,10 @@ export function createFightHud(h, game) {
   F.run = () => { runT = 1.3; fishbar.classList.remove('kick'); void fishbar.offsetWidth; fishbar.classList.add('kick'); };
   F.reset = () => {
     card.classList.remove('on'); fishbar.classList.remove('on', 'land', 'tiring', 'run', 'big', 'kick');
-    edge.style.opacity = 0; ghost = 1; seen = false; runT = 0; landed0 = false; tired0 = false; sx = null; vx = 0;
+    coverAlert.classList.remove('on');
+    abrasionRow.classList.add('hidden');
+    pumpBadge.textContent = ''; pumpBadge.className = 'pump-badge';
+    edge.style.opacity = 0; ghost = 1; seen = false; runT = 0; landed0 = false; tired0 = false; sx = null, vx = 0;
   };
 
   F.update = (m, dt, W, H) => {
@@ -126,6 +181,45 @@ export function createFightHud(h, game) {
       ? (Z ? `${SPECIALS.shiba.fakeZh} 约 ${c.fakeKg} kg` : `${SPECIALS.shiba.fakeEn}, about ${c.fakeKg} kg`)
       : (Z ? `手感 约 ${feelKg.toFixed(feelKg < 10 ? 1 : 0)} kg` : `Feels like ${feelKg.toFixed(feelKg < 10 ? 1 : 0)} kg`)) : '';
 
+    /* leader abrasion row (0..100%) */
+    const abr = clamp(f.abrasion || 0, 0, 1);
+    const showAbr = abr > 0.004 || !!f.coverTarget || !!f.inCover;
+    abrasionRow.classList.toggle('hidden', !showAbr);
+    abrasionRow.classList.toggle('scraping', !!f.inCover);
+    if (showAbr) {
+      const abrPct = Math.round(abr * 100);
+      abrasionRow.querySelector('.k').textContent = Z ? '磨线' : 'Chafe';
+      abrasionRow.querySelector('b').textContent = `${abrPct}%`;
+      abrasionRow.querySelector('.spool i').style.width = `${abrPct}%`;
+    }
+
+    /* Pump + Wind live rhythm badge (shown for reel fights on fish >= 2.0 kg or whenever pumping) */
+    const showPump = !tai && !!f.usePump && !f.canLand && (c.weightKg >= 2.0 || f.pumpLift || f.windWindow || f.grinding || (f.pumpSlack || 0) > 0.03);
+    if (showPump) {
+      let pCls = 'pump-badge', pTxt = '';
+      if (f.grinding) {
+        pCls += ' grind';
+        pTxt = Z ? '⚠️ 顶牛硬摇 0.22×！松左键，改按 右键/W 扬竿 ▲' : '⚠️ Grinding 0.22×! Release LMB, hold RMB/W ▲';
+      } else if (f.windWindow && game.input && game.input.down) {
+        pCls += ' wind';
+        pTxt = Z ? '⚡ 压竿快收 2.0× 收虚线中 ▼' : '⚡ Wind on Drop 2.0× Recovering slack ▼';
+      } else if (f.pumpTopped || (!f.pumpLift && (f.windWindow || (f.pumpSlack || 0) > 0.025))) {
+        pCls += ' drop';
+        pTxt = Z ? '松右键 + 左键压竿快收 ▼' : 'Release RMB + Hold LMB Wind ▼';
+      } else if (f.pumpLift) {
+        pCls += ' lifting';
+        pTxt = Z ? '▲ 正在高扬拔鱼… 到顶松手快收' : '▲ Pumping fish in… Release at top';
+      } else if (!f.paying) {
+        pCls += ' up';
+        pTxt = Z ? '右键/W 扬竿拔鱼 ▲' : 'Hold RMB/W · Pump Up ▲';
+      }
+      if (pumpBadge.className !== pCls) pumpBadge.className = pCls;
+      if (pumpBadge.textContent !== pTxt) pumpBadge.textContent = pTxt;
+    } else if (pumpBadge.textContent) {
+      pumpBadge.textContent = '';
+      pumpBadge.className = 'pump-badge';
+    }
+
     /* fish bar */
     const big = c.kind === 'shiba' ? true : c.weightKg >= 2.5 || (c.rarity || 0) >= 3;
     if (!seen && f.dist < 6 && f.depthFrac < 0.5) seen = true;
@@ -163,6 +257,8 @@ export function createFightHud(h, game) {
       key.textContent = ''; arrow.textContent = '';
     } else if (f.behaviour === 'jump') {
       tag.textContent = Z ? '跳了！松一松' : 'It jumped! Ease off'; key.textContent = ''; arrow.textContent = '';
+    } else if (f.behaviour === 'headshake') {
+      tag.textContent = Z ? '深水猛摆头洗鳃 · 稳住竿角！' : 'Deep head-shake · keep steady pressure!'; key.textContent = ''; arrow.textContent = '';
     } else if (running) {
       const side = Math.abs(vx) > W * 0.02 ? (vx > 0 ? '→' : '←') : '';
       arrow.textContent = side;
@@ -172,6 +268,19 @@ export function createFightHud(h, game) {
       arrow.textContent = '';
       tag.textContent = f.behaviour === 'dig' ? (Z ? '往底下钻' : 'Diving') : f.behaviour === 'rise' ? (Z ? '在往上走' : 'Coming up') : (Z ? '在和你较劲' : 'Holding');
       key.textContent = '';
+    }
+
+    /* Structure Rush & Cover Scraping urgent alert banner */
+    const covActive = !f.canLand && (!!f.coverTarget || !!f.inCover);
+    coverAlert.classList.toggle('on', covActive);
+    if (covActive) {
+      const liftKey = tai ? (Z ? '左键' : 'LMB') : (Z ? '右键/W' : 'RMB/W');
+      const alertMsg = f.inCover
+        ? (Z ? `⚠️ 子线正在蹭障碍（磨线 ${Math.round(abr * 100)}%）！快按住 ${liftKey} 高扬拔出来！` : `⚠️ Scraping cover (${Math.round(abr * 100)}% chafe)! Hold ${liftKey} to pull clear!`)
+        : (Z ? `⚠️ 鱼冲向障碍！快按住 ${liftKey} 高扬顶住！` : `⚠️ Rushing for cover! Hold ${liftKey} high to turn it!`);
+      if (coverTxt.textContent !== alertMsg) coverTxt.textContent = alertMsg;
+      const turnProg = f.coverTarget ? clamp((f.coverTarget.turnT || 0) / Math.max(0.2, f.coverTarget.turnNeed || 1.2), 0, 1) : (f.inCover ? 0 : 1);
+      coverTurnFill.style.width = `${(turnProg * 100).toFixed(1)}%`;
     }
     fishbar.classList.toggle('big', big);
     fishbar.classList.toggle('tiring', tiring);
