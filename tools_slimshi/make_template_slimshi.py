@@ -61,7 +61,7 @@ for sub in ['js_slimshi']:
         t = swap(fix_paths(f.read_text()))
         used.update(t)
         (out / rename(sub) / rename(f.name)).write_text(t)
-for f in ['index.html', 'game_slimshi.css', 'scanview_slimshi.html', 'handlab_slimshi.html', 'fishlab_slimshi.html', 'tacklelab_slimshi.html']:
+for f in ['index.html', 'css_slimshi/game_slimshi.css', 'labs_slimshi/scanview_slimshi.html', 'labs_slimshi/handlab_slimshi.html', 'labs_slimshi/fishlab_slimshi.html', 'labs_slimshi/tacklelab_slimshi.html']:
     t = swap(fix_paths((game / f).read_text()))
     used.update(t)
     (out / rename(f)).write_text(t)

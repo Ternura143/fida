@@ -336,7 +336,7 @@ export function createSocial(game, ui, engine) {
       if (!S.online) { msgEl.textContent = tr('正在连接服务器，请稍候再试', 'Connecting to server, try again'); return; }
       submitBtn.disabled = true;
       msgEl.textContent = tr('验证中…', 'Signing in…');
-      const r = await api(titleAuthMode, { account: nameIn.value, password: pwIn.value });
+      const r = await api(titleAuthMode, { account: nameIn.value, name: nameIn.value, password: pwIn.value, pin: pwIn.value });
       submitBtn.disabled = false;
       if (!r.ok) {
         msgEl.textContent = errText(r);
@@ -596,7 +596,7 @@ export function createSocial(game, ui, engine) {
     flip.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
     const submit = async () => {
       go.disabled = true; msg.textContent = '…';
-      const r = await api(mode, { account: name.value, password: pw.value });
+      const r = await api(mode, { account: name.value, name: name.value, password: pw.value, pin: pw.value });
       go.disabled = false;
       if (!r.ok) { msg.textContent = errText(r); sfx.wrong && sfx.wrong(); return; }
       pw.value = '';

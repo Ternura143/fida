@@ -34,7 +34,7 @@
       ]
     },
     {
-      "source": "/(index\\.html|.*\\.css)",
+      "source": "/(index\\.html|css_slimshi/.*\\.css)",
       "headers": [
         {
           "key": "Cache-Control",

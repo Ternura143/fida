@@ -18,7 +18,7 @@ with sync_playwright() as p:
         pg.on('console', lambda m: logs.append(f'[{m.type}] {m.text}') if m.type in ('error', 'warning') else None)
         pg.on('pageerror', lambda e: logs.append('[pageerror] ' + str(e)))
         t0 = time.time()
-        pg.goto('http://127.0.0.1:8812/fishlab_slimshi.html?' + qs)
+        pg.goto('http://127.0.0.1:8812/labs_slimshi/fishlab_slimshi.html?' + qs)
         try:
             pg.wait_for_function('() => window.done', timeout=200000)
         except Exception as e:

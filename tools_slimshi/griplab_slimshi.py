@@ -22,7 +22,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errs.append(str(e)[:300]))
     pg.on('console', lambda m: errs.append(m.text[:300]) if m.type == 'error' else None)
     for k in kinds:
-        pg.goto(f'{base}/griplab_slimshi.html?k={k}&{extra}')
+        pg.goto(f'{base}/labs_slimshi/griplab_slimshi.html?k={k}&{extra}')
         pg.wait_for_function('() => window.done || window.report === undefined && false', timeout=240000) if False else pg.wait_for_function('() => !!window.done', timeout=240000)
         rep = pg.evaluate('window.report')
         pg.screenshot(path=str(OUT / f'grip_{k}{("_" + extra.replace("=", "").replace("&", "_")) if extra else ""}.png'))

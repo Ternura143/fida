@@ -64,13 +64,13 @@ STAMP = time.strftime('%Y%m%d-%H%M')
 problems = []
 
 # ---------- what to copy: the code folders, plus every local file or folder index.html links
-KEEP = ['index.html', 'game_slimshi.css', 'social_slimshi.css', 'bait_slimshi.css', 'js_slimshi', 'vendor_slimshi', 'assets_slimshi', 'fonts_slimshi']
+KEEP = ['index.html', 'css_slimshi', 'js_slimshi', 'vendor_slimshi', 'assets_slimshi', 'fonts_slimshi']
 html = (GAME / 'index.html').read_text(encoding='utf-8')
 for ref in re.findall(r'''(?:href|src)=["']\./([^"'#?]+)["']''', html):
     top = ref.split('/')[0]
     if top not in KEEP and (GAME / top).exists():
         KEEP.append(top)
-# every stylesheet at the top level (some are added by code at run time, not linked from the page)
+# every stylesheet at the top level or under css_slimshi/
 for css in sorted(GAME.glob('*_slimshi.css')):
     if css.name not in KEEP:
         KEEP.append(css.name)
@@ -112,7 +112,10 @@ if A.public:
     # rules the public edition adds to the copy's stylesheet (e.g. hiding the developer-mode switch on the title)
     extra = json.loads(NAMES.read_text(encoding='utf-8')).get('public_css', '')
     if extra:
-        with open(DEST / 'game_slimshi.css', 'a', encoding='utf-8') as fh:
+        target_css = DEST / 'css_slimshi/game_slimshi.css'
+        if not target_css.exists():
+            target_css = DEST / 'game_slimshi.css'
+        with open(target_css, 'a', encoding='utf-8') as fh:
             fh.write('\n' + extra.strip() + '\n')
 
 
