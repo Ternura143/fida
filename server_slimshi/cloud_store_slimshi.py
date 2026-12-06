@@ -1,24 +1,28 @@
-"""Cloud database adapters for Fida Social API (Vercel Neon Postgres / Turso libSQL / Local SQLite).
+"""Cloud database adapters for Fida Social & Player Save API.
 
-Priority order:
+Priority order (automatic, zero manual code changes):
   1. POSTGRES_URL or DATABASE_URL -> PgStore (Vercel Marketplace Neon / Supabase / standard Postgres)
   2. TURSO_DATABASE_URL           -> TursoStore (Turso libSQL HTTP v2 pipeline, zero pip deps)
-  3. Local / VPS                  -> Store (local SQLite in server_slimshi/data_slimshi)
-  4. On Vercel with no DB env var -> returns None unless FIDA_VERCEL_DEMO_DB=1 (so static mode stays clean
-     and never silently loses player accounts on serverless cold starts).
+  3. BLOB_READ_WRITE_TOKEN        -> BlobSqliteStore (Vercel 1st-party Blob persistent SQLite snapshot)
+  4. Local / Vercel instant mode  -> Store (local SQLite in server_slimshi/data_slimshi, or /tmp on Vercel)
 """
 import base64
 import json
 import os
 import re
+import sqlite3
+import threading
+import time
+import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from pathlib import Path
 
 from store_slimshi import SCHEMA, Store
 
 
 class FlexRow:
-    """Supports both dict-key access (row['id']), positional index (row[0]), and dict(row)."""
+    """Supports dict-key access (row['id']), positional index (row[0]), and dict(row)."""
     __slots__ = ('_cols', '_vals', '_map')
 
     def __init__(self, cols, vals):
@@ -114,6 +118,8 @@ PG_SCHEMA = [
       id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, at DOUBLE PRECISION NOT NULL, kind TEXT NOT NULL,
       data TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)""",
     "CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id)",
+    """CREATE TABLE IF NOT EXISTS saves (
+      user_id BIGINT PRIMARY KEY, data TEXT NOT NULL, updated DOUBLE PRECISION NOT NULL)""",
 ]
 
 _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', 'meals', 'notices'}
@@ -122,23 +128,18 @@ _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', '
 def _sqlite_to_pg(sql):
     """Translate api_slimshi.py's SQLite idioms into standard PostgreSQL."""
     s = sql.strip()
-    # 1. SQLite bare-column MAX(kg) leaderboard query -> DISTINCT ON (user_id)
     s = re.sub(
         r"SELECT\s+user_id,\s*MAX\(kg\)\s+v,\s*species,\s*cm\s+FROM\s+catches\s+WHERE\s+([^\n]+?)\s+GROUP\s+BY\s+user_id",
         r"SELECT DISTINCT ON (user_id) user_id, kg AS v, species, cm FROM catches WHERE \1 ORDER BY user_id, kg DESC, id ASC",
         s,
         flags=re.I,
     )
-    # 2. SQLite boolean SUM(...) expressions -> SUM(CASE WHEN ... THEN 1 ELSE 0 END)
     s = s.replace("SUM(state='landed')", "SUM(CASE WHEN state='landed' THEN 1 ELSE 0 END)")
     s = s.replace("SUM(state='lost')", "SUM(CASE WHEN state='lost' THEN 1 ELSE 0 END)")
     s = s.replace("SUM(kind='steal' AND at>=?)", "SUM(CASE WHEN kind='steal' AND at>=? THEN 1 ELSE 0 END)")
-    # 3. Scalar MIN(a, b) in kin upsert -> LEAST(...)
     s = s.replace("VALUES (?,?,MIN(?,?))", "VALUES (?,?,LEAST(?,?))")
     s = s.replace("SET points=MIN(?, points+excluded.points)", "SET points=LEAST(?, kin.points+EXCLUDED.points)")
-    # 4. Parameter placeholders: ? -> %s
     s = s.replace('?', '%s')
-    # 5. Append RETURNING id on auto-increment INSERTs so .lastrowid works identically
     m = re.match(r'^INSERT\s+INTO\s+(\w+)\b', s, flags=re.I)
     returning_id = False
     if m and m.group(1).lower() in _AUTO_ID_TABLES and 'RETURNING' not in s.upper():
@@ -171,6 +172,8 @@ class _PgTx:
 
 
 class PgStore:
+    storage_mode = 'postgres'
+
     def __init__(self, dsn):
         import psycopg
         self._psycopg = psycopg
@@ -228,7 +231,7 @@ class PgStore:
 
 
 # ====================================================================
-# 2. Turso / libSQL HTTPS Pipeline Adapter (100% native SQLite dialect, 0 deps)
+# 2. Turso / libSQL HTTPS Pipeline Adapter (100% SQLite dialect, 0 deps)
 # ====================================================================
 
 def _turso_arg(v):
@@ -299,6 +302,8 @@ class _TursoSession:
 
 
 class TursoStore:
+    storage_mode = 'turso'
+
     def __init__(self, url, token=''):
         u = url.strip().rstrip('/')
         if u.startswith('libsql://'):
@@ -351,6 +356,113 @@ class TursoStore:
 
 
 # ====================================================================
+# 3. Vercel Blob Persistent SQLite Adapter (BLOB_READ_WRITE_TOKEN, 0 deps)
+# ====================================================================
+
+class BlobSqliteStore:
+    """Persists the SQLite database file in Vercel Blob Storage across serverless cold starts."""
+    storage_mode = 'vercel-blob'
+    BLOB_KEY = 'fida_state_slimshi/social_slimshi.sqlite3'
+
+    def __init__(self, token, folder='/tmp/fida_blob_slimshi'):
+        self.token = token.strip()
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.path = self.folder / 'social_slimshi.db'
+        self.lock = threading.RLock()
+        self._last_pull = 0.0
+        self._pull_from_blob(force=True)
+        self._open_db()
+
+    def _open_db(self):
+        self.db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None, timeout=10)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute('PRAGMA journal_mode=DELETE')
+        self.db.execute('PRAGMA synchronous=NORMAL')
+        self.db.executescript(SCHEMA)
+
+    def _pull_from_blob(self, force=False):
+        now_t = time.time()
+        if not force and now_t - self._last_pull < 8.0:
+            return
+        try:
+            list_url = f'https://blob.vercel-storage.com?prefix={self.BLOB_KEY}&limit=5'
+            req = urllib.request.Request(list_url, headers={'Authorization': f'Bearer {self.token}'})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                listing = json.loads(resp.read().decode('utf-8'))
+            blobs = listing.get('blobs') or []
+            match = next((b for b in blobs if b.get('pathname') == self.BLOB_KEY), blobs[0] if blobs else None)
+            dl_url = match and (match.get('downloadUrl') or match.get('url'))
+            if dl_url:
+                dreq = urllib.request.Request(dl_url, headers={'Authorization': f'Bearer {self.token}'})
+                with urllib.request.urlopen(dreq, timeout=10) as dresp:
+                    raw = dresp.read()
+                if raw and raw[:15] == b'SQLite format 3':
+                    if hasattr(self, 'db') and self.db:
+                        self.db.close()
+                    tmp = self.path.with_suffix('.tmp')
+                    tmp.write_bytes(raw)
+                    tmp.replace(self.path)
+                    if hasattr(self, 'db'):
+                        self._open_db()
+            self._last_pull = now_t
+        except Exception:
+            self._last_pull = now_t
+
+    def _push_to_blob(self):
+        try:
+            raw = self.path.read_bytes()
+            put_url = f'https://blob.vercel-storage.com/{self.BLOB_KEY}'
+            req = urllib.request.Request(
+                put_url,
+                data=raw,
+                headers={
+                    'Authorization': f'Bearer {self.token}',
+                    'Content-Type': 'application/octet-stream',
+                    'x-add-random-suffix': '0',
+                    'x-cache-control-max-age': '0',
+                },
+                method='PUT',
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                resp.read()
+            self._last_pull = time.time()
+        except Exception:
+            pass
+
+    @contextmanager
+    def tx(self):
+        with self.lock:
+            self._pull_from_blob(force=False)
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                yield self.db
+            except BaseException:
+                self.db.execute('ROLLBACK')
+                raise
+            else:
+                self.db.execute('COMMIT')
+                self._push_to_blob()
+
+    def all(self, sql, args=()):
+        with self.lock:
+            self._pull_from_blob(force=False)
+            return [dict(r) for r in self.db.execute(sql, args).fetchall()]
+
+    def one(self, sql, args=()):
+        with self.lock:
+            self._pull_from_blob(force=False)
+            r = self.db.execute(sql, args).fetchone()
+            return dict(r) if r else None
+
+    def val(self, sql, args=(), dflt=0):
+        with self.lock:
+            self._pull_from_blob(force=False)
+            r = self.db.execute(sql, args).fetchone()
+            return r[0] if r and r[0] is not None else dflt
+
+
+# ====================================================================
 # Factory
 # ====================================================================
 
@@ -367,10 +479,10 @@ def create_store(default_dir=None):
     if turso_url:
         return TursoStore(turso_url, os.environ.get('TURSO_AUTH_TOKEN', ''))
 
-    # On Vercel Serverless without a cloud DB configured yet: stay cleanly in offline single-player
-    # mode unless FIDA_VERCEL_DEMO_DB=1 is explicitly set.
-    if os.environ.get('VERCEL') and not os.environ.get('FIDA_VERCEL_DEMO_DB'):
-        return None
+    blob_token = os.environ.get('BLOB_READ_WRITE_TOKEN')
+    if blob_token:
+        return BlobSqliteStore(blob_token)
 
+    is_vercel = bool(os.environ.get('VERCEL'))
     target = default_dir or os.environ.get('FIDA_DATA_DIR_SLIMSHI') or '/tmp/fida_social_slimshi'
-    return Store(target)
+    return Store(target, mode='sqlite-ephemeral' if is_vercel else 'sqlite-local')

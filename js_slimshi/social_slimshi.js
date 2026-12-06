@@ -19,7 +19,7 @@ import { buildFish } from './fish_slimshi.js';
 import { sign } from './props_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 
-const { profile, save, isDev, makeFish } = P;
+const { profile, save, isDev, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
 const qs = new URLSearchParams(location.search);
 const zh = () => profile.settings.lang !== 'en';
 const tr = (a, b) => (zh() ? a : b);
@@ -162,11 +162,91 @@ export function createSocial(game, ui, engine) {
   async function refreshMe() {
     if (!S.online) return null;
     const r = await api('me');
-    if (r.ok) { S.user = r.data.user; S.me = r.data; S.unseen = r.data.unseen; setLuck(r.data.luck); }
-    else if (r.status === 401) { S.user = null; S.me = null; setLuck(null); }
+    if (r.ok) {
+      S.user = r.data.user; S.me = r.data; S.unseen = r.data.unseen;
+      if (r.data.savedAt) S.lastCloudSaveAt = r.data.savedAt;
+      setLuck(r.data.luck);
+    } else if (r.status === 401) { S.user = null; S.me = null; setLuck(null); }
     paintChip();
     return S.me;
   }
+
+  /* ---------- full player save cloud sync ---------- */
+
+  let pushTimer = 0, pushing = false;
+  async function pushCloudSave(immediate = false) {
+    if (!S.online || !S.user || isDev) return false;
+    clearTimeout(pushTimer);
+    const run = async () => {
+      if (pushing || !S.online || !S.user || isDev) return false;
+      const payload = exportCloudSave && exportCloudSave();
+      if (!payload) return false;
+      payload.cloudUid = S.user.id;
+      pushing = true;
+      try {
+        const r = await api('save_push', { save: payload });
+        if (r.ok) {
+          profile.cloudUid = S.user.id;
+          S.lastCloudSaveAt = r.data.updated || (Date.now() / 1000);
+          return true;
+        }
+      } finally {
+        pushing = false;
+      }
+      return false;
+    };
+    if (immediate) return run();
+    pushTimer = setTimeout(run, 1800);
+    return true;
+  }
+
+  async function syncAccountSave(authMode = 'boot') {
+    if (!S.online || !S.user || isDev) return;
+    const uid = S.user.id;
+    const pulled = await api('save_pull');
+    if (!pulled.ok) return;
+    const cloudSave = pulled.data && pulled.data.save;
+    const cloudAt = (pulled.data && pulled.data.updated) || 0;
+    const localOwner = profile.cloudUid || null;
+    const localAt = profile.updatedAt || 0;
+
+    if (cloudSave) {
+      // Same user on same browser with strictly newer local edits -> push local up; otherwise restore cloud save
+      if (localOwner === uid && localAt > cloudAt + 3 && authMode === 'boot') {
+        await pushCloudSave(true);
+      } else {
+        applyCloudSave(cloudSave, uid);
+        S.lastCloudSaveAt = cloudAt;
+        if (authMode === 'login') ui.toast(tr(`欢迎回来，${S.user.name}！已恢复云端存档`, `Welcome back, ${S.user.name}! Cloud save restored`));
+      }
+    } else {
+      // Brand new cloud save slot: if local belonged to another account, start fresh; if guest or same user, upload local progress
+      if (localOwner && localOwner !== uid) resetForAccount(uid);
+      else profile.cloudUid = uid;
+      await pushCloudSave(true);
+      if (authMode === 'register') ui.toast(tr('账号已创建，当前进度已自动存入云端', 'Account created & progress saved to cloud'));
+    }
+  }
+
+  bus.on('profile-saved', () => {
+    if (S.online && S.user && !isDev) pushCloudSave(false);
+  });
+
+  function beaconSaveOnExit() {
+    if (!S.online || !S.user || isDev || !exportCloudSave) return;
+    const payload = exportCloudSave();
+    if (!payload) return;
+    payload.cloudUid = S.user.id;
+    try {
+      fetch('./api/save_push', {
+        method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ save: payload })
+      }).catch(() => {});
+    } catch (_) { /* ignore unload abort */ }
+  }
+  addEventListener('pagehide', beaconSaveOnExit);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') beaconSaveOnExit(); });
 
   /* kinship's bonus goes where the bite roll reads it (profile.luck, when that exists) */
   function setLuck(l) {
@@ -407,6 +487,7 @@ export function createSocial(game, ui, engine) {
       pin.value = '';
       S.user = r.data.user;
       sfx.coin && sfx.coin();
+      await syncAccountSave(mode);
       await refreshMe(); await pollNotices(false); await syncPond();
       done();
     };
@@ -431,8 +512,24 @@ export function createSocial(game, ui, engine) {
     const L = me.luck;
     put(body,
       h('div', { class: 'so-who' }, h('span', { class: 'so-name' }, me.user.name),
-        h('button', { class: 'btn', onclick: async () => { await api('logout'); S.user = null; S.me = null; setLuck(null); paintChip(); close(); ui.toast(tr('已退出', 'Signed out')); } }, tr('退出', 'Sign out'))),
-      isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜。用玩家模式（?dev=0）钓的才算。', 'Developer mode: catches here do not go on the boards. Play in player mode (?dev=0) for that.')),
+        h('button', { class: 'btn', onclick: async () => { await pushCloudSave(true); await api('logout'); S.user = null; S.me = null; setLuck(null); paintChip(); close(); ui.toast(tr('已保存云端并退出', 'Saved to cloud & signed out')); } }, tr('退出', 'Sign out'))),
+      isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜，开发档也不会覆盖你的正式云端存档。用玩家模式（?dev=0）游玩会自动同步云端进度。', 'Developer mode: catches here do not go on boards or overwrite your player cloud save. Play in player mode (?dev=0) for cloud sync.')),
+      !isDev && h('div', { class: 'sec' }, tr('云端玩家档案', 'Cloud player save')),
+      !isDev && h('div', { class: 'so-luck' },
+        h('p', {}, tr(
+          `金币 ${profile.coins} · 已解锁 ${Object.keys(profile.spots || {}).filter((k) => profile.spots[k]).length} 个钓场 · 图鉴 ${Object.keys(profile.dex || {}).length} 种 · 水族箱 ${(profile.aquarium || []).length} 尾（${S.lastCloudSaveAt ? `上次云端记录：${ago(S.lastCloudSaveAt)}` : '自动同步已开启'}）`,
+          `Coins ${profile.coins} · ${Object.keys(profile.spots || {}).filter((k) => profile.spots[k]).length} swims · ${Object.keys(profile.dex || {}).length} species in dex · ${(profile.aquarium || []).length} in tank (${S.lastCloudSaveAt ? `saved ${ago(S.lastCloudSaveAt)}` : 'auto-sync active'})`
+        )),
+        me.storage === 'sqlite-ephemeral' && h('p', { class: 'note' }, tr(
+          '提示：当前服务器使用 Serverless 临时实例存储；管理员在 Vercel 项目 Storage 中一键连接 Neon Postgres 或 Vercel Blob 后即可永久跨重启保存。',
+          'Note: server is currently using ephemeral serverless storage; attach Neon Postgres or Vercel Blob in Vercel Storage for permanent persistence.'
+        )),
+        h('div', { class: 'row', style: { marginTop: '6px' } },
+          h('button', { class: 'btn', onclick: async () => {
+            const ok = await pushCloudSave(true);
+            ui.toast(ok ? tr('玩家数据已同步到云端！换设备登录即可恢复', 'Player data saved to cloud!') : tr('云端保存失败，请稍后重试', 'Cloud save failed'));
+            S.open('me');
+          } }, tr('立即同步存档', 'Sync save now')))),
       h('div', { class: 'sec' }, tr('本周 / 全部', 'This week / all time')),
       h('div', { class: 'so-stats' },
         stat(tr('总尾数', 'Fish landed'), `${me.week.landed} / ${me.all.landed}`),
@@ -792,7 +889,17 @@ export function createSocial(game, ui, engine) {
   S.tankData = () => S.tank;
   (async () => {
     await ping();
-    if (S.online && S.user) { await refreshMe(); await pollNotices(false); syncPond(); }
+    if (S.online && S.user) {
+      await syncAccountSave('boot');
+      await refreshMe();
+      await pollNotices(false);
+      syncPond();
+    } else if (!S.online && retryIn <= 5000) {
+      retryTimer = setTimeout(async () => {
+        if (await ping() && S.user) { await syncAccountSave('boot'); await refreshMe(); await pollNotices(false); syncPond(); }
+        paintChip();
+      }, 4000);
+    }
     paintChip();
   })();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) pollNotices(true); });

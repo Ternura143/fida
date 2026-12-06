@@ -20,6 +20,7 @@ from rules_slimshi import dumps
 COOKIE = 'fida_sid_slimshi'
 LOG = bool(os.environ.get('FIDA_SOCIAL_LOG_SLIMSHI'))      # print refusals to stderr (debugging)
 MAX_BODY = 8192
+MAX_SAVE_BODY = 262144
 
 
 class Social:
@@ -57,12 +58,16 @@ class Social:
             # tells the client whether it is online, and whether this browser is already signed in
             uid = self.api.session_user(self.token(h))
             u = self.api.user(uid) if uid else None
-            return self.send(h, 200, {'ok': True, 'api': 1, 'user': {'id': u['id'], 'name': u['name']} if u else None})
+            return self.send(h, 200, {
+                'ok': True, 'api': 1,
+                'storage': getattr(self.store, 'storage_mode', 'sqlite-local'),
+                'user': {'id': u['id'], 'name': u['name']} if u else None
+            })
         if method != 'POST':
             return self.send(h, 405, {'error': 'method', 'msg': 'POST only.'}, extra=[('Allow', 'POST')])
         origin = h.headers.get('Origin')
-        host = h.headers.get('Host', '')
-        if origin and origin.split('://', 1)[-1] != host:
+        host = (h.headers.get('X-Forwarded-Host') or h.headers.get('Host') or '').split(',')[0].strip()
+        if origin and host and origin.split('://', 1)[-1].rstrip('/') != host.rstrip('/'):
             return self.send(h, 403, {'error': 'origin', 'msg': 'Cross-site requests are not accepted.'})
         if h.headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none'):
             return self.send(h, 403, {'error': 'origin', 'msg': 'Cross-site requests are not accepted.'})
@@ -75,7 +80,8 @@ class Social:
             n = int(h.headers.get('Content-Length', ''))
         except ValueError:
             return self.send(h, 411, {'error': 'length', 'msg': 'Content-Length required.'})
-        if n < 0 or n > MAX_BODY:
+        limit = MAX_SAVE_BODY if name == 'save_push' else MAX_BODY
+        if n < 0 or n > limit:
             return self.send(h, 413, {'error': 'size', 'msg': 'Request too large.'})
         raw = h.rfile.read(n) if n else b'{}'
         try:

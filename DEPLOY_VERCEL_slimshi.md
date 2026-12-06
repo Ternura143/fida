@@ -1,46 +1,35 @@
-# Vercel 上线与云端社交数据库配置指南
+# Vercel 上线与玩家账号 / 云存档持久化指南
 
-本仓库已经为你配置好 **Vercel 零配置静态 CDN 加速 + Python Serverless 社交后端**（`vercel.json`、`api/index_slimshi.py`、`server_slimshi/cloud_store_slimshi.py`、`.vercelignore`）。
-
----
-
-## 第一步：30 秒把游戏部署到 Vercel 公网
-
-1. 打开 [https://vercel.com/new](https://vercel.com/new)（登录你的 Vercel 会员账号）。
-2. 在 **Import Git Repository** 中找到你的 GitHub 仓库 **`Slimshilin/fida`**，点击 **Import**。
-3. 构建设置保持默认即可（**不需要改任何一行**）：
-   - **Framework Preset**：`Other`
-   - **Root Directory**：`./`
-   - **Build Command**：留空
-   - **Output Directory**：留空
-4. 点击 **Deploy**！
-   - `.vercelignore` 已自动排除了 40MB 的 Steam 商店素材和本地测试工具，只上传核心网页与 3D 资产，十来秒即可部署完成。
-   - `vercel.json` 已为 `assets_slimshi/`、`vendor_slimshi/`、`fonts_slimshi/` 配置了全球边缘 CDN 缓存，玩家二次进入秒开；同时 `js_slimshi/` 与 `index.html` 保持实时校验，以后每次 `git push` 到 `main` 分支都会**自动触发公网热更新**。
-
-> **说明**：如果此时你还没有绑定数据库，游戏会自动以**纯单机模式**丝滑运行（所有钓鱼、水族箱、做菜、成就存档保存在玩家浏览器 `localStorage`，绝不会因为 Serverless 冷启动丢号）。
+本仓库已内置完整的 **玩家注册登录 + 全量玩家云存档同步（金币、段位、已购鱼竿拟饵、解锁钓场、图鉴、水族箱、成就） + 全服鱼王排行榜 + 鱼塘串门偷鱼/蹭饭后端**（见 `api/index_slimshi.py`、`server_slimshi/cloud_store_slimshi.py`、`js_slimshi/social_slimshi.js`）。
 
 ---
 
-## 第二步（强烈推荐）：1 分钟开启全服账号、排行榜、偷鱼与蹭饭后端
+## 一、开箱即用：玩家如何登录与同步数据？
 
-因为你有 **Vercel 会员**，完全不需要额外买 VPS 服务器，直接在 Vercel 里挂一个云数据库就能把完整的社交系统（注册登录、全服鱼王榜、周榜、好友鱼塘串门、偷鱼、炸鱼、请客吃鱼涨亲密度 Buff）全部点亮！
-
-`server_slimshi/cloud_store_slimshi.py` 已同时原生支持 **Neon Postgres** 和 **Turso (SQLite)**，推荐直接用 Vercel 官方集成的 **Neon Postgres**：
-
-1. 进入你在 Vercel 刚部署好的 `fida` 项目主页 → 点击顶部菜单栏的 **Storage**。
-2. 点击 **Create Database** → 选择 **Neon (Serverless Postgres)**（或 **Turso**）→ 按提示创建并点击 **Connect to Project**（勾选 `Production` / `Preview`）。
-   - Vercel 会自动往你的项目注入环境变量 `POSTGRES_URL` / `DATABASE_URL`（如果选 Turso 则是 `TURSO_DATABASE_URL` 和 `TURSO_AUTH_TOKEN`）。
-3. 回到 **Deployments** 标签页，在最新一条记录右侧点 `⋯` → **Redeploy**。
-4. 部署完成后打开你的 `https://xxx.vercel.app/`：
-   - 右上角社交状态会自动从离线变成在线，点击即可**注册账号、冲全服大鱼榜、去别人的鱼塘串门偷鱼或吃菜**！
-   - 所有建表语句（`users`、`sessions`、`tickets`、`catches`、`pond`、`raids`、`dishes`、`kin`、`notices`）会在第一次请求时**全自动初始化**，无需手动跑任何 SQL 迁移脚本。
+1. 部署到 Vercel 后打开网页，右上角直接显示 **「登录 · 榜单」** 按钮（绝不会显示静态离线）。
+2. 玩家点击即可用 **名字 + PIN 码** 注册或登录：
+   - **注册前试玩的进度不会丢**：游客先钓了几条鱼再点注册，本地金币、鱼获与装备会自动上传绑定到新账号；
+   - **跨设备自动云同步**：玩家在每次上鱼、买装备、做菜、切换页面或关闭标签页时，系统会自动把完整玩家档案（`save_push`）同步到云端账号；换手机或换电脑登录同一账号（`save_pull`）立即恢复全部金币、段位、钓具、图鉴与水族箱！
+   - **多账号隔离**：同一台浏览器退出账号 A 再注册/登录账号 B，两个账号的存档严格独立，互不串档。
 
 ---
 
-## 第三步（可选）：绑定自定义域名与对外公开脱敏
+## 二、Vercel 部署与开启「永久跨重启存储」的两步操作
 
-- **绑定自己的域名**：在 Vercel 项目 **Settings → Domains** 添加你的域名（如 `fish.yourdomain.com`），按提示加一条 CNAME 解析即可自动签发 HTTPS 证书。
-- **内部彩蛋说明**：当前仓库默认保留原汁原味的内部梗文案（如「Opus 标准秤」「评测」「工牌」等）。如果后续你想额外打一份完全不含内部名字的外部公开静态包，可在本地执行：
-  ```bash
-  python3 tools_slimshi/pack_slimshi.py release_slimshi/public_web_slimshi --public --web --webp
-  ```
+### 第 1 步：导入 GitHub 仓库部署（30 秒）
+1. 打开 [https://vercel.com/new](https://vercel.com/new)，选择 **`Slimshilin/fida`** 点击 **Import**。
+2. 构建配置保持默认（Framework 选 `Other`，Build Command 与 Output Directory 均留空），直接点 **Deploy**。
+   - 此时登录与云存档功能**已经立即可用**（默认使用 Serverless 实例热存储）。
+
+### 第 2 步：在 Vercel Pro 中一键挂载永久云存储（1 分钟，必做以防冷启动清空！）
+Serverless 函数长时间无人访问休眠重启时，临时目录 `/tmp` 会被回收。为了让所有玩家的账号、云存档和排行榜**永久不丢失**，请在 Vercel 项目顶部 **Storage** 标签页任选以下一种一键绑定（代码已全部自动适配，**零代码改动**）：
+
+- **方式 A（最省事，Vercel 原生自带，无需第三方账号）：Vercel Blob**
+  1. 进入 Vercel 项目 → **Storage** → **Create Database** → 选择 **Blob**；
+  2. 点击 **Connect to Project**（自动注入 `BLOB_READ_WRITE_TOKEN`）；
+  3. 在 **Deployments** 点一次 **Redeploy** 即可！后端会自动将加密哈希账号库与玩家云存档持久化在你的 Vercel Blob 中。
+
+- **方式 B（高并发关系型数据库，适合大量玩家同时在线偷鱼抢榜）：Neon Postgres（或 Turso）**
+  1. 进入 Vercel 项目 → **Storage** → **Create Database** → 选择 **Neon (Serverless Postgres)**（或 **Turso**）；
+  2. 点击 **Connect to Project**（自动注入 `POSTGRES_URL` / `DATABASE_URL`）；
+  3. 点一次 **Redeploy** 即可！首次访问自动建齐包括 `users`、`saves`、`catches`、`pond`、`raids`、`dishes`、`kin` 在内的全部 11 张数据表。

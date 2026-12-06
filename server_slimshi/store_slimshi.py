@@ -64,11 +64,16 @@ CREATE TABLE IF NOT EXISTS notices (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, at REAL NOT NULL, kind TEXT NOT NULL,
   data TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
+CREATE TABLE IF NOT EXISTS saves (
+  user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
 """
 
 
 class Store:
-    def __init__(self, folder):
+    storage_mode = 'sqlite-local'
+
+    def __init__(self, folder, mode='sqlite-local'):
+        self.storage_mode = mode
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         try:

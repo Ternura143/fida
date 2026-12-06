@@ -116,20 +116,66 @@ function load() {
 }
 
 let saveTimer = null, saveIdle = 0, saveDirty = false;
-function flushSave() {
+function flushSave(emitCloud = true) {
   if (!saveDirty) return;
   saveDirty = false;
+  profile.updatedAt = Date.now() / 1000;
   try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch (_) { /* storage full */ }
+  if (emitCloud) bus.emit('profile-saved', profile);
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', flushSave);
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => flushSave(true));
 export function save() {
   saveDirty = true;
   clearTimeout(saveTimer);
   if (saveIdle && typeof cancelIdleCallback === 'function') { cancelIdleCallback(saveIdle); saveIdle = 0; }
   saveTimer = setTimeout(() => {
-    if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(); }, { timeout: 800 });
-    else flushSave();
+    if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(true); }, { timeout: 800 });
+    else flushSave(true);
   }, 240);
+}
+
+export function exportCloudSave() {
+  if (isDev) return null;
+  const copy = JSON.parse(JSON.stringify(profile));
+  if (Array.isArray(copy.aquarium)) {
+    for (const c of copy.aquarium) if (c && typeof c === 'object') delete c._keeping;
+  }
+  return copy;
+}
+
+export function applyCloudSave(rawObj, uid) {
+  if (!rawObj || typeof rawObj !== 'object' || isDev) return false;
+  const p = Object.assign(fresh(), JSON.parse(JSON.stringify(rawObj)));
+  p.lines = { l10: true, l20: true, ...(p.lines || {}) };
+  p.line = { fly: 'l10', ice: 'l10', ...(p.line || {}) };
+  p.flies = { dry: true, ...(p.flies || {}) };
+  p.fly = p.fly || 'dry';
+  if (!p.rods) p.rods = rodsInUse(p);
+  p.baitBucket = p.baitBucket || {};
+  p.learned = p.learned || {};
+  p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
+  p.cloudUid = uid;
+  for (const k of Object.keys(profile)) delete profile[k];
+  Object.assign(profile, p);
+  saveDirty = true;
+  flushSave(false);
+  bus.emit('profile-restored', profile);
+  bus.emit('tasks-changed');
+  return true;
+}
+
+export function resetForAccount(uid) {
+  if (isDev) return;
+  const f = fresh();
+  f.rods = rodsInUse(f);
+  f.settings = { ...profile.settings };
+  f.cloudUid = uid;
+  for (const k of Object.keys(profile)) delete profile[k];
+  Object.assign(profile, f);
+  saveDirty = true;
+  flushSave(false);
+  bus.emit('profile-restored', profile);
+  bus.emit('tasks-changed');
 }
 export function resetProfile() {
   const f = isDev ? devFresh() : fresh();

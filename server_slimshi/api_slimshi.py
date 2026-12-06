@@ -59,7 +59,8 @@ class Api:
         # name -> (handler, needs a signed-in user)
         self.routes = {
             'register': (self.register, False), 'login': (self.login, False),
-            'me': (self.me, True), 'hook': (self.hook, True), 'land': (self.land, True), 'lost': (self.lost, True),
+            'me': (self.me, True), 'save_pull': (self.save_pull, True), 'save_push': (self.save_push, True),
+            'hook': (self.hook, True), 'land': (self.land, True), 'lost': (self.lost, True),
             'pond': (self.pond, True), 'keep': (self.keep, True), 'guard': (self.guard, True),
             'release': (self.release, True), 'board': (self.board, False), 'ponds': (self.ponds, True),
             'steal': (self.steal, True), 'blast': (self.blast, True), 'carcasses': (self.carcasses, True),
@@ -170,12 +171,47 @@ class Api:
     def me(self, ctx, body):
         uid = ctx['uid']
         u = self.user(uid)
+        saved_at = self.store.val('SELECT updated FROM saves WHERE user_id=?', (uid,), None)
         return {'user': {'id': u['id'], 'name': u['name']}, 'all': self.counts(uid),
                 'week': self.counts(uid, R.week_start()), 'luck': self.luck(uid), 'slots': self.slots(uid),
                 'unseen': self.store.val('SELECT COUNT(*) FROM notices WHERE user_id=? AND seen=0', (uid,)),
                 'carcasses': self.store.val('SELECT COUNT(*) FROM carcasses WHERE holder_id=? AND sold IS NULL', (uid,)),
+                'savedAt': saved_at,
+                'storage': getattr(self.store, 'storage_mode', 'sqlite-local'),
                 'rules': {k: B[k] for k in ('steal_pair_day', 'steal_raid_day', 'owner_losses_day', 'blast_max_fish',
                                             'blast_share', 'kin_bonus_max', 'meals_pair_day', 'protect_base')}}
+
+    # ------------------------------------------------------------ cloud player save
+
+    def save_pull(self, ctx, body):
+        uid = ctx['uid']
+        row = self.store.one('SELECT data, updated FROM saves WHERE user_id=?', (uid,))
+        if not row:
+            return {'save': None, 'updated': None}
+        try:
+            parsed = json.loads(row['data'])
+        except (TypeError, ValueError):
+            parsed = None
+        return {'save': parsed, 'updated': row['updated']}
+
+    def save_push(self, ctx, body):
+        uid = ctx['uid']
+        if not self.take('save', uid, 40 / 60, 40):
+            raise Bad(429, 'slow', 'Saving too fast.')
+        sv = body.get('save')
+        if not isinstance(sv, dict):
+            raise Bad(400, 'bad', 'Save payload must be a JSON object.')
+        if sv.get('__dev'):
+            raise Bad(400, 'dev', 'Developer saves are not stored in player accounts.')
+        raw = dumps(sv)
+        if len(raw) > 240000:
+            raise Bad(413, 'size', 'Save data too large.')
+        t = now()
+        with self.store.tx() as db:
+            db.execute('''INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)
+                          ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated=excluded.updated''',
+                       (uid, raw, t))
+        return {'ok': True, 'updated': t}
 
     # ------------------------------------------------------------ catches
 
