@@ -100,7 +100,7 @@ function partGrids(F) {
   F.fish.group.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || !o.material || o.material.transparent || !o.geometry.attributes.position) return;
     // a part carried in a hidden group (a valve taken off and set aside) is not food any more
-    for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible) return;
+    for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible || (q.userData && q.userData.noClip)) return;
     parts.push(o);
   });
   if (!parts.length) return null;

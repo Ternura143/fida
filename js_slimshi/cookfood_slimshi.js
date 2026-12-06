@@ -69,6 +69,128 @@ export function restPos(F, x, y, z) {
   return r;
 }
 
+/* Exact inner profile of a lathed serving vessel (plate, platter, deepBowl, sandPot, heapedPlate):
+   monotonic [[r, y], ...] in the lathe mesh's local space from r = 0 out to the rim. */
+const _vp = V3(), _vs = V3(), _vq = new THREE.Quaternion(), _vinv = new THREE.Matrix4();
+function vesselInnerProfile(dish) {
+  if (!dish) return null;
+  if (dish.userData && dish.userData._innerProf) return dish.userData._innerProf;
+  let mesh = null;
+  dish.traverse((o) => { if (o.isMesh && o.userData && o.userData.prof && !mesh) mesh = o; });
+  if (!mesh) return null;
+  const prof = mesh.userData.prof;
+  // The rim crest is the highest point in y; everything after it in prof runs down the inner wall to the well floor
+  let kRim = 0;
+  for (let i = 1; i < prof.length; i++) if (prof[i][1] >= prof[kRim][1] - 1e-5) kRim = i;
+  const raw = prof.slice(kRim).reverse();
+  const inner = raw[0][0] > 1e-4 ? [[0, raw[0][1]], ...raw] : raw.slice();
+  // Ensure monotonic non-decreasing radius for clean interpolation
+  for (let i = 1; i < inner.length; i++) if (inner[i][0] < inner[i - 1][0]) inner[i] = [inner[i - 1][0], Math.max(inner[i - 1][1], inner[i][1])];
+  const info = { mesh, inner };
+  dish.userData._innerProf = info;
+  return info;
+}
+
+/* World height of a lathed vessel's inner well/wall at world (wx, wz), or null outside its rim. */
+export function vesselInnerY(dish, wx, wz) {
+  const info = vesselInnerProfile(dish);
+  if (!info) return null;
+  const { mesh, inner } = info;
+  mesh.updateWorldMatrix(true, false);
+  _vinv.copy(mesh.matrixWorld).invert();
+  _vp.set(wx, dish.position.y, wz).applyMatrix4(_vinv);
+  const r = Math.hypot(_vp.x, _vp.z);
+  const rMax = inner[inner.length - 1][0];
+  if (r > rMax * 1.005) return null;
+  let ly = inner[0][1];
+  if (r >= rMax) ly = inner[inner.length - 1][1];
+  else {
+    for (let i = 1; i < inner.length; i++) {
+      if (r <= inner[i][0]) {
+        const [r0, y0] = inner[i - 1], [r1, y1] = inner[i];
+        ly = mix(y0, y1, (r - r0) / Math.max(1e-6, r1 - r0));
+        break;
+      }
+    }
+  }
+  return _vp.set(_vp.x, ly, _vp.z).applyMatrix4(mesh.matrixWorld).y;
+}
+
+/* World inner semi-axes { rx, rz } of a lathed vessel at world height wy (for fitting soup/sauce pools with 0 gap & 0 poke-through). */
+export function vesselInnerRXZ(dish, wy) {
+  const info = vesselInnerProfile(dish);
+  if (!info) return { rx: 0.08, rz: 0.08 };
+  const { mesh, inner } = info;
+  mesh.updateWorldMatrix(true, false);
+  mesh.matrixWorld.decompose(_vp, _vq, _vs);
+  _vinv.copy(mesh.matrixWorld).invert();
+  const ly = _vp.set(dish.position.x, wy, dish.position.z).applyMatrix4(_vinv).y;
+  let lr = inner[0][0];
+  if (ly <= inner[0][1]) lr = inner[1] ? inner[1][0] * 0.92 : inner[0][0];
+  else if (ly >= inner[inner.length - 1][1]) lr = inner[inner.length - 1][0];
+  else {
+    for (let i = 1; i < inner.length; i++) {
+      if (ly <= inner[i][1]) {
+        const [r0, y0] = inner[i - 1], [r1, y1] = inner[i];
+        lr = mix(r0, r1, (ly - y0) / Math.max(1e-6, y1 - y0));
+        break;
+      }
+    }
+  }
+  return { rx: Math.abs(lr * _vs.x), rz: Math.abs(lr * _vs.z) };
+}
+
+/* Seat posed food F on lathed vessel `dish` centered at (x, z) so no opaque kept vertex goes below
+   the vessel's curved inner surface (minimum vertical clearance = `clearance` metres). */
+export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
+  syncClip(F);
+  F.pivot.updateWorldMatrix(true, true);
+  const box = new THREE.Box3(), v = V3();
+  const keepW = (pw) => {
+    if (!F.clipWorld) return true;
+    for (const q of F.clipWorld) if (q.distanceToPoint(pw) < -0.0005) return false;
+    return true;
+  };
+  const pts = [];
+  F.fish.group.traverse((o) => {
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || (o.material && o.material.transparent)) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    if (!vis) return;
+    const p = o.geometry.attributes.position;
+    const st = Math.max(1, Math.floor(p.count / 1200));
+    for (let i = 0; i < p.count; i += st) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      if (!keepW(v)) continue;
+      box.expandByPoint(v);
+      pts.push(v.clone());
+    }
+  });
+  if (!pts.length) return;
+  const c = box.getCenter(V3());
+  const dx = x - c.x, dz = z - c.z;
+  const floorFallback = dish ? (vesselInnerY(dish, x, z) ?? (dish.position.y + (dish.userData.floor || 0.01))) : 0;
+  let dyNeed = -1e9;
+  for (const p of pts) {
+    const sy = dish ? vesselInnerY(dish, p.x + dx, p.z + dz) : floorFallback;
+    if (sy != null) dyNeed = Math.max(dyNeed, sy + clearance - p.y);
+  }
+  if (dyNeed < -1e8) dyNeed = floorFallback + clearance - box.min.y;
+  F.pivot.position.add(V3(dx, dyNeed, dz));
+  F.pivot.updateWorldMatrix(true, true);
+  syncClip(F);
+}
+
+export function restVesselPos(F, dish, x, z, clearance = 0.0006) {
+  const keep = F.pivot.position.clone();
+  restOnVessel(F, dish, x, z, clearance);
+  const r = F.pivot.position.clone();
+  F.pivot.position.copy(keep);
+  F.pivot.updateWorldMatrix(true, true);
+  syncClip(F);
+  return r;
+}
+
 /* The kept part's extent in the pivot frame (opaque meshes only, the fins left out): what rests
    on a plate is its lowest point, not the whole fish's. */
 export function partBox(F) {
@@ -430,10 +552,10 @@ export function gm(name) {
     case 'pepper': m = new THREE.MeshStandardMaterial({ color: 0x5a2010, roughness: 0.7 }); break;
     case 'pineNut': m = new THREE.MeshPhysicalMaterial({ color: 0xf0dcb0, roughness: 0.4, clearcoat: 0.5, sheen: 0.4, sheenColor: new THREE.Color(0xfff2d0) }); break;
     case 'pea': m = new THREE.MeshPhysicalMaterial({ color: 0x5aa030, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.1 }); break;
-    case 'garlic': m = new THREE.MeshPhysicalMaterial({ color: 0xf0e0b0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2 }); break;
-    case 'garlicGold': m = new THREE.MeshPhysicalMaterial({ color: 0xd8a040, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.12 }); break;
-    case 'sesame': m = new THREE.MeshStandardMaterial({ color: 0xf2e6c8, roughness: 0.5 }); break;
-    case 'scallion': m = new THREE.MeshPhysicalMaterial({ color: 0x3f8a2a, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.2, side: THREE.DoubleSide }); break;
+    case 'garlic': m = new THREE.MeshPhysicalMaterial({ color: 0xf4e6be, roughness: 0.34, clearcoat: 0.85, clearcoatRoughness: 0.12 }); break;
+    case 'garlicGold': m = new THREE.MeshPhysicalMaterial({ color: 0xd89a34, roughness: 0.28, clearcoat: 0.94, clearcoatRoughness: 0.08 }); break;
+    case 'sesame': m = new THREE.MeshPhysicalMaterial({ color: 0xf3e4bc, roughness: 0.38, clearcoat: 0.45, sheen: 0.35, sheenColor: new THREE.Color(0xfff6dc) }); break;
+    case 'scallion': m = new THREE.MeshPhysicalMaterial({ color: 0x3b8c26, roughness: 0.3, clearcoat: 0.85, clearcoatRoughness: 0.14, side: THREE.DoubleSide }); break;
     case 'scallionPale': m = new THREE.MeshPhysicalMaterial({ color: 0xd6e8b0, roughness: 0.4, clearcoat: 0.6, side: THREE.DoubleSide }); break;
     case 'cilantro': m = new THREE.MeshPhysicalMaterial({ color: 0x3a7a22, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.3, side: THREE.DoubleSide, sheen: 0.4, sheenColor: new THREE.Color(0xd0ff9a) }); break;
     case 'cumin': m = new THREE.MeshStandardMaterial({ color: 0x7a5a30, roughness: 0.8 }); break;
@@ -655,3 +777,155 @@ export function bloomFillet(L, W, T, { rows = 14, cols = 5 } = {}) {
   g.userData.dims = { L, W, T };
   return g;
 }
+
+/* ------------------------------------------------------------------ Michelin garnish pieces */
+
+/* Plump ruby-red goji berries (枸杞) soaked in milky fish soup */
+export function gojiBerries(n = 12) {
+  const out = [];
+  const berryM = new THREE.MeshPhysicalMaterial({
+    color: 0xc92416, roughness: 0.22, clearcoat: 0.95, clearcoatRoughness: 0.06,
+    transmission: 0.14, thickness: 0.004, sheen: 0.35, sheenColor: new THREE.Color(0xff6848)
+  });
+  berryM.userData.shared = true;
+  const tipM = new THREE.MeshStandardMaterial({ color: 0xe8d09a, roughness: 0.7 });
+  tipM.userData.shared = true;
+  const bGeo = geo('gojiBerry', () => {
+    const g = new THREE.SphereGeometry(1, 12, 8);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const taper = 1 - 0.35 * x * x;
+      p.setXYZ(i, x * 0.0056, (y * 0.0024 + x * x * 0.0006) * taper, z * 0.0025 * taper);
+    }
+    g.computeVertexNormals();
+    return g;
+  });
+  const tGeo = geo('gojiTip', () => new THREE.SphereGeometry(0.0007, 6, 4));
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.Group();
+    g.userData.noClip = true;
+    const m = new THREE.Mesh(bGeo, berryM);
+    m.castShadow = true;
+    const tp = new THREE.Mesh(tGeo, tipM);
+    tp.position.x = 0.0052;
+    g.add(m, tp);
+    const sc = 0.88 + Math.random() * 0.28;
+    g.scale.setScalar(sc);
+    g.userData.h = 0.0024 * sc;
+    g.userData.ph = Math.random() * TAU;
+    out.push(g);
+  }
+  return out;
+}
+
+/* Thick bevelled slices of braised shiitake mushroom (香菇片): dark velvety glazed cap, cream-amber flesh */
+export function shiitakeSlices(n = 6) {
+  const out = [];
+  const capM = new THREE.MeshPhysicalMaterial({
+    color: 0x2c150a, roughness: 0.2, clearcoat: 0.95, clearcoatRoughness: 0.06,
+    sheen: 0.45, sheenColor: new THREE.Color(0x8a4824)
+  });
+  const fleshM = new THREE.MeshPhysicalMaterial({
+    color: 0xd8b484, roughness: 0.32, clearcoat: 0.85, clearcoatRoughness: 0.1
+  });
+  capM.userData.shared = true; fleshM.userData.shared = true;
+  const sGeo = geo('shiitakeSlice', () => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.016, 0);
+    sh.quadraticCurveTo(-0.017, 0.006, -0.010, 0.0085);
+    sh.quadraticCurveTo(0, 0.0105, 0.010, 0.0085);
+    sh.quadraticCurveTo(0.017, 0.006, 0.016, 0);
+    sh.quadraticCurveTo(0, 0.0018, -0.016, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.0065, bevelEnabled: true, bevelThickness: 0.001, bevelSize: 0.0009, bevelSegments: 2, curveSegments: 12 });
+    g.translate(0, 0, -0.00325);
+    g.rotateX(Math.PI / 2);
+    if (g.groups.length >= 2) {
+      const gs = g.groups.slice();
+      g.clearGroups();
+      g.addGroup(gs[0].start, gs[0].count, 1);
+      for (let k = 1; k < gs.length; k++) g.addGroup(gs[k].start, gs[k].count, 0);
+    }
+    return g;
+  });
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.Group();
+    g.userData.noClip = true;
+    const sc = 0.88 + Math.random() * 0.25;
+    const m = new THREE.Mesh(sGeo, [capM, fleshM]);
+    m.scale.setScalar(sc);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    g.userData.h = 0.0044 * sc;
+    out.push(g);
+  }
+  return out;
+}
+
+/* Crisp amber-ivory winter bamboo shoot slices (冬笋片) glazed in red-braise sauce */
+export function bambooSlices(n = 6) {
+  const out = [];
+  const bamM = new THREE.MeshPhysicalMaterial({
+    color: 0xe2be78, roughness: 0.24, clearcoat: 0.92, clearcoatRoughness: 0.07,
+    transmission: 0.06, thickness: 0.003
+  });
+  bamM.userData.shared = true;
+  const bGeo = geo('bambooSlice', () => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.009, -0.013);
+    sh.lineTo(0.009, -0.013);
+    sh.lineTo(0.0055, 0.014);
+    sh.quadraticCurveTo(0, 0.016, -0.0055, 0.014);
+    sh.closePath();
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.0026, bevelEnabled: true, bevelThickness: 0.0005, bevelSize: 0.0005, bevelSegments: 1, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, -0.0013, 0);
+    return g;
+  });
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.Group();
+    g.userData.noClip = true;
+    const sc = 0.88 + Math.random() * 0.24;
+    const m = new THREE.Mesh(bGeo, bamM);
+    m.scale.setScalar(sc);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    g.userData.h = 0.0018 * sc;
+    out.push(g);
+  }
+  return out;
+}
+
+/* Whole caramelized golden-amber garlic cloves (红烧蒜瓣) */
+export function braisedGarlicCloves(n = 6) {
+  const out = [];
+  const clvM = new THREE.MeshPhysicalMaterial({
+    color: 0xcf9444, roughness: 0.22, clearcoat: 0.95, clearcoatRoughness: 0.06,
+    sheen: 0.35, sheenColor: new THREE.Color(0xffe0a8)
+  });
+  clvM.userData.shared = true;
+  const cGeo = geo('garlicClove', () => {
+    const g = new THREE.SphereGeometry(1, 14, 10);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const t = 1 - 0.38 * Math.max(0, x);
+      p.setXYZ(i, x * 0.0105, (y * 0.0058 + x * x * 0.0012) * t, z * 0.0065 * t);
+    }
+    g.computeVertexNormals();
+    return g;
+  });
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.Group();
+    g.userData.noClip = true;
+    const sc = 0.85 + Math.random() * 0.28;
+    const m = new THREE.Mesh(cGeo, clvM);
+    m.scale.setScalar(sc);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    g.userData.h = 0.0058 * sc;
+    out.push(g);
+  }
+  return out;
+}
+
