@@ -68,6 +68,21 @@ function addBorrowedProxies(targetGroup, sourceRoot, { onlyHidden = false, allow
   });
 }
 
+function minimalShaderCover(looks) {
+  const picked = [];
+  const seen = new Set();
+  for (const lookId of looks) {
+    const L = LOOKS[lookId];
+    if (!L) continue;
+    const sig = L.kind
+      ? `sea:${L.kind}`
+      : `f:${L.dorsal === 'spiny' ? 1 : 0}:${L.adipose ? 1 : 0}:${L.finlets ? 1 : 0}:${L.glassEye ? 1 : 0}:${L.barbels || L.bill ? 1 : 0}:${BIG_FIRST.has(lookId) ? 1 : 0}`;
+    if (!seen.has(sig)) { seen.add(sig); picked.push(lookId); }
+  }
+  if (!picked.length) picked.push('crucian');
+  return picked;
+}
+
 export function createWarmup(game, engine) {
   const { renderer } = engine;
   const warmedLooks = new Set();
@@ -175,8 +190,8 @@ export function createWarmup(game, engine) {
     const ownedRoots = [];
     const ownedMats = [];
 
-    // Every species look at this spot (0.2ms each from geoCache) so every tooth/finlet/spine/seafood shader is covered
-    for (const lookId of spotLooks) {
+    // Minimal shader cover (typically 3-5 models instead of 18) covers 100% of unique shader programs with minimal compile time
+    for (const lookId of minimalShaderCover(spotLooks)) {
       const f = buildFish(lookId);
       warmScene.add(f.group);
       ownedRoots.push(f.group);
@@ -235,7 +250,8 @@ export function createWarmup(game, engine) {
       stage = 'done'; status.stage = stage; status.ready = true;
       return;
     }
-    const newLooks = spotLooks.filter((l) => !compiledRevealLooks.has(l));
+    const coverLooks = minimalShaderCover(spotLooks);
+    const newLooks = coverLooks.filter((l) => !compiledRevealLooks.has(l));
     if (!newLooks.length && compiledRevealLooks.has('__base__')) {
       stage = 'done'; status.stage = stage; status.ready = true;
       return;

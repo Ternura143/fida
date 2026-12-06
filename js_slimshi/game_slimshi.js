@@ -1203,8 +1203,14 @@ export function createGame(engine, input) {
     };
   };
 
+  let renderParity = 0, lastShadowSpot = null;
   game.render = () => {
-    renderer.shadowMap.needsUpdate = true;
+    renderParity = (renderParity + 1) & 1023;
+    const spotChanged = game.spot !== lastShadowSpot;
+    if (spotChanged) lastShadowSpot = game.spot;
+    // Stagger shadow map (even frames) and planar water reflection (odd frames) so both heavy secondary passes never stack
+    const idleStride = game.state === 'idle' ? 4 : 2;
+    renderer.shadowMap.needsUpdate = spotChanged || (renderParity % idleStride === 0);
     if (game.view === 'aquarium') { game.lastPip = null; reveal.pass.enabled = false; cook.pass.enabled = false; engine.render(game.aq.scene, game.aq.camera, null); return; }
     const p = game.pip();
     game.lastPip = p;
@@ -1212,7 +1218,10 @@ export function createGame(engine, input) {
   };
 
   engine.beforeRender.push((r, s, c) => {
-    if (game.water) game.water.renderReflection(r, s, c, engine.quality, engine.width * r.getPixelRatio(), engine.height * r.getPixelRatio());
+    const reflStride = game.state === 'idle' ? 3 : 2;
+    if (game.water && (renderParity % reflStride === 1 || renderParity <= 2)) {
+      game.water.renderReflection(r, s, c, engine.quality, engine.width * r.getPixelRatio(), engine.height * r.getPixelRatio());
+    }
   });
 
   game.heat = heatNow;

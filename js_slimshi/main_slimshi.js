@@ -54,10 +54,13 @@ window.addEventListener('keydown', firstGesture);
 const manual = params.has('manual');
 let last = performance.now();
 let frames = 0, bootShown = true;
-let autoT = 0, autoN = 0, autoSum = 0, autoDone = profile.settings.quality !== 'auto' || params.has('q');
+let autoT = 0, autoN = 0, autoSum = 0, autoWorkSum = 0, autoCooldown = 0;
+const isAutoQuality = () => profile.settings.quality === 'auto' && !params.has('q');
+bus.on('quality', () => { autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0; });
 
 function frame(now, fixedDt = null, draw = true) {
-  const dt = fixedDt != null ? fixedDt : Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  const rawDt = (now - last) / 1000;
+  const dt = fixedDt != null ? fixedDt : Math.min(0.05, Math.max(0.0005, rawDt));
   last = now;
   const t0 = performance.now();
   game.update(dt);
@@ -68,7 +71,8 @@ function frame(now, fixedDt = null, draw = true) {
   music.update(dt, game);
   if (devPanel) devPanel.update(dt);
   input.endFrame();
-  engine.sample(performance.now() - t0);
+  const workMs = performance.now() - t0;
+  engine.sample(workMs);
   frames++;
   if (bootShown && (loadedOnce || frames > 240) && frames > 3) {
     bootShown = false;
@@ -76,14 +80,25 @@ function frame(now, fixedDt = null, draw = true) {
     if (params.has('go')) ui.go(params.get('spot') || 'reservoir', params.get('mode') || 'tai');
     else ui.title();
   }
-  // pick a quality level from real frame times during the first seconds of play
-  if (!autoDone && game.state === 'play' && fixedDt == null) {
-    autoT += dt; autoN++; autoSum += dt;
-    if (autoT > 4) {
-      const avg = autoSum / autoN;
-      autoDone = true;
-      if (avg > 0.034 && engine.quality.name !== 'low') engine.setQuality('low');
-      else if (avg < 0.013 && engine.quality.name === 'medium') engine.setQuality('high');
+  // Continuous adaptive quality governor: steps down promptly if FPS dips below ~42fps, steps up only when plenty of headroom
+  if (isAutoQuality() && fixedDt == null && !document.hidden && rawDt < 0.25) {
+    if (autoCooldown > 0) autoCooldown -= dt;
+    else if (game.state === 'play' || game.state === 'idle') {
+      autoT += dt; autoN++; autoSum += dt; autoWorkSum += workMs;
+      if (autoT >= 2.5 && autoN >= 30) {
+        const avgDt = autoSum / autoN;
+        const avgWork = autoWorkSum / autoN;
+        const cur = engine.quality.name;
+        autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0;
+        if (avgDt > 0.024 || avgWork > 18) {
+          if (cur === 'high') { engine.setQuality('medium'); autoCooldown = 10; }
+          else if (cur === 'medium' && (avgDt > 0.030 || avgWork > 23)) { engine.setQuality('low'); autoCooldown = 12; }
+        } else if (game.state === 'play' && cur === 'medium' && avgDt < 0.011 && avgWork < 7.0) {
+          engine.setQuality('high'); autoCooldown = 15;
+        } else if (game.state === 'play' && cur === 'low' && avgDt < 0.013 && avgWork < 8.0) {
+          engine.setQuality('medium'); autoCooldown = 12;
+        }
+      }
     }
   }
   if (!manual) requestAnimationFrame(frame);

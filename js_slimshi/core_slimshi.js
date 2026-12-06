@@ -131,9 +131,9 @@ export function makeFog(color, density, falloff) {
 /* ---------- quality ---------- */
 
 export const QUALITY = {
-  low:    { name: 'low',    pixelRatio: 0.75, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 256, shadowSoft: false, ao: 0, transmission: false },
-  medium: { name: 'medium', pixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.35, bloom: true,  grass: 0.7,  pip: 320, shadowSoft: true, ao: 0.5, transmission: false },
-  high:   { name: 'high',   pixelRatio: 1.5,  msaa: 4, shadows: 2048, reflect: 0.5,  bloom: true,  grass: 1.0,  pip: 400, shadowSoft: true, ao: 1, transmission: true }
+  low:    { name: 'low',    pixelRatio: 0.75, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false },
+  medium: { name: 'medium', pixelRatio: 1.0,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0.4,  transmission: false },
+  high:   { name: 'high',   pixelRatio: 1.25, msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.5,  transmission: false }
 };
 
 /* ---------- post shaders ---------- */
@@ -429,6 +429,7 @@ export function createEngine(canvas, qualityName = 'medium') {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const engine = {
@@ -463,8 +464,8 @@ export function createEngine(canvas, qualityName = 'medium') {
     if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
     if (q.ao > 0 && engine.aoEnabled !== false) {
       const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * q.ao)), Math.max(2, Math.floor(h * q.ao)));
-      ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: q.ao >= 1 ? 16 : 12, distanceFallOff: 1.0, screenSpaceRadius: false });
-      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+      ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: q.name === 'high' ? 12 : 8, distanceFallOff: 1.0, screenSpaceRadius: false });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 8 });
       ao.blendIntensity = 0.85;
       composer.addPass(ao);
       engine.ao = ao;
@@ -472,7 +473,7 @@ export function createEngine(canvas, qualityName = 'medium') {
     for (const p of engine.extraPasses) composer.addPass(p);
     const atmos = new ShaderPass(AtmosShader);
     atmos.uniforms.uAspect.value = w / h;
-    atmos.uniforms.uSamples.value = q.name === 'low' ? 16 : q.name === 'medium' ? 32 : 48;
+    atmos.uniforms.uSamples.value = q.name === 'low' ? 10 : q.name === 'medium' ? 14 : 22;
     composer.addPass(atmos);
     engine.atmos = atmos;
     // bloom only for what is really bright (the sun, glints, lamps), not the whole sky
@@ -489,7 +490,7 @@ export function createEngine(canvas, qualityName = 'medium') {
     grade.uniforms.uRes.value.set(w, h);
     composite.uniforms.uAspect.value = w / h;
     if (engine.pipTarget) engine.pipTarget.dispose();
-    engine.pipTarget = new THREE.WebGLRenderTarget(q.pip, q.pip, { type: THREE.HalfFloatType, samples: q.msaa ? 2 : 0 });
+    engine.pipTarget = new THREE.WebGLRenderTarget(q.pip, q.pip, { type: THREE.HalfFloatType, samples: 0 });
     composite.uniforms.tPip.value = engine.pipTarget.texture;
     renderer.shadowMap.type = q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   }
@@ -527,17 +528,19 @@ export function createEngine(canvas, qualityName = 'medium') {
       m.needsUpdate = true;
     });
   }
+  let transTick = 0, lastTransScene = null;
   engine.render = (scene, camera, pip = null) => {
     // layer 2 (small things the water mirror skips) is seen by every other view
     camera.layers.enable(2);
     if (pip && pip.camera) pip.camera.layers.enable(2);
     runCull(camera.position);
-    noTransmission(scene);
-    // before the hooks: the mirror's render is the first of the frame and draws the shadow map
-    if (renderer.shadowMap.needsUpdate || renderer.shadowMap.autoUpdate) {
-      if (!scene.userData.sun || scene.userData.sun.parent !== scene) scene.userData.sun = scene.children.find((o) => o.isDirectionalLight && o.castShadow) || null;
-      trimCasters(scene, scene.userData.sun);
+    if (scene !== lastTransScene || (transTick++ % 12) === 0) {
+      lastTransScene = scene;
+      noTransmission(scene);
     }
+    const wantShadow = renderer.shadowMap.needsUpdate;
+    // before the hooks: run hooks & PIP with shadowMap.needsUpdate held off so only the main pass draws shadows once
+    renderer.shadowMap.needsUpdate = false;
     for (const hook of engine.beforeRender) hook(renderer, scene, camera);
     const comp = engine.composite.uniforms;
     if (pip) {
@@ -551,14 +554,23 @@ export function createEngine(canvas, qualityName = 'medium') {
     } else {
       comp.uPip.value.w = 0;
     }
+    if (wantShadow) {
+      if (!scene.userData.sun || scene.userData.sun.parent !== scene) scene.userData.sun = scene.children.find((o) => o.isDirectionalLight && o.castShadow) || null;
+      trimCasters(scene, scene.userData.sun);
+      renderer.shadowMap.needsUpdate = true;
+    }
     engine.renderPass.scene = scene;
     engine.renderPass.camera = camera;
     if (engine.ao) {
       if (engine.ao.camera !== camera || engine.ao.scene !== scene) engine.ao.bind(scene, camera);
     }
+    if (engine.atmos) {
+      const au = engine.atmos.uniforms;
+      engine.atmos.enabled = (au.uSunOn.value > 0.002 || au.uFlare.value > 0.002 || au.uRain.value > 0.002);
+    }
     engine.grade.uniforms.uTime.value = engine.time;
     engine.composer.render();
-    restoreCasters();
+    if (wantShadow) restoreCasters();
   };
 
   engine.sample = (ms) => {

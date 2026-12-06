@@ -159,28 +159,42 @@ export function createUI(game, engine) {
     game.uiBlock = !!el || ui.modalOpen;
   }
 
-  /* the title: the corner switches, the hero (wordmark, tagline), the two buttons, the credit.
+  function switchPlayMode(wantDev) {
+    setPlayMode(wantDev);
+    const u = new URL(location.href);
+    u.searchParams.delete('dev');
+    u.searchParams.delete('go');
+    const qs2 = u.searchParams.toString();
+    location.href = u.pathname + (qs2 ? '?' + qs2 : '');
+  }
+
+  /* the title: the corner switches, the hero (wordmark, tagline), account gate, buttons, credit.
      It is one scrolling column, so a short or narrow window never cuts the buttons off. */
+  ui.enterFromTitle = () => { initAudio(); sfx.click(); profile.identity ? ui.map() : ui.identity(); };
   ui.title = () => {
     game.state = 'idle';
     const t = T();
     const zh = profile.settings.lang !== 'en';
+    const authSlot = h('div', { id: 'title-auth', class: 'title-auth' });
+    const startBtn = h('button', { id: 'title-start-btn', class: 'btn seal', onclick: () => ui.enterFromTitle() }, profile.identity ? t.continue : t.start);
     const el = h('div', { class: 'screen', id: 'title' },
       h('div', { class: 'lang' },
         h('div', { class: 'seg modeseg' },
-          h('button', { class: isDev ? '' : 'on', onclick: () => { if (isDev) { setPlayMode(false); location.search = ''; } } }, zh ? '玩家模式' : 'Player'),
-          h('button', { class: isDev ? 'on' : '', onclick: () => { if (!isDev) { setPlayMode(true); location.search = ''; } } }, zh ? '开发者模式' : 'Developer')),
+          h('button', { class: isDev ? '' : 'on', onclick: () => { if (isDev) switchPlayMode(false); } }, zh ? '玩家模式' : 'Player'),
+          h('button', { class: isDev ? 'on' : '', onclick: () => { if (!isDev) switchPlayMode(true); } }, zh ? '开发者模式' : 'Developer')),
         h('button', { class: 'btn ghost', onclick: () => { profile.settings.lang = zh ? 'en' : 'zh'; save(); renderAll(); } }, zh ? 'English' : '中文')),
       h('div', { class: 'hero' },
         createTitleArt({ lang: profile.settings.lang }).el,
-        h('div', { class: 'row' },
-          h('button', { class: 'btn seal', onclick: () => { initAudio(); sfx.click(); profile.identity ? ui.map() : ui.identity(); } }, profile.identity ? t.continue : t.start),
+        authSlot,
+        h('div', { class: 'row', id: 'title-main-actions' },
+          startBtn,
           h('button', { class: 'btn ghost', onclick: () => { initAudio(); ui.settings(); } }, t.actions.settings)
         )
       ),
       h('div', { class: 'credits' }, zh ? '全部画面、声音和鱼都是现场生成的。数据和人物均为虚构。' : 'Every image, sound and fish is generated live. All data in the game is made up.')
     );
     setScreen(el);
+    if (ui.social && ui.social.renderTitleAuth) ui.social.renderTitleAuth();
     // prepare the chart in idle time so the first visit to the map does not stall
     warmMapArt();
   };
