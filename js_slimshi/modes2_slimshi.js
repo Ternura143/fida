@@ -6,11 +6,12 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, rand, pick, smooth, bus, V } from './core_slimshi.js';
 import { createLeader, MAT } from './tackle_slimshi.js';
 import { createRod } from './rod_slimshi.js';
+import { buildReelSpecForTheme } from './reels_slimshi.js';
 import { holdBase } from './body_slimshi.js';
 import { flyReel, tubeLine, createFly, inlineReel, auger, tipUp, iceJig, springBobber } from './tackle2_slimshi.js';
 import { SHARED } from './nature_slimshi.js';
 const SHARED_TIME = SHARED.uTime;
-import { createFight, fightFeel, baseRig, hookedModel, yawDir, yawRight, keepWet, hookedPose, pumpInput } from './modes_slimshi.js';
+import { createFight, fightFeel, baseRig, hookedModel, releaseHookedFish, yawDir, yawRight, keepWet, hookedPose, pumpInput } from './modes_slimshi.js';
 import { createLine, createRodLine, hangRope } from './line_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, selfHook } from './profile_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
@@ -52,8 +53,9 @@ export function createFlyMode(game) {
   }
   const R = baseRig(game);
   const { scene, spot, fx, water } = game;
-  const reel = flyReel();
-  const rod = createRod(rodFor('fly', { length: 2.75, butt: 0.0095, tip: 0.0012, guides: 10, reel, handle: 0.17, stiffness: 1.0, tipColor: 0x2a3a2a, blankColor: 0x2c3424, decal: 'FIDA FLY', decalSub: '9 ft  #5', decalBg: '#26301f', lineColor: 0xd8dfc0 }));
+  const flyActionId = 'L';
+  const reel = flyReel(buildReelSpecForTheme({ kind: 'fly' }, flyActionId, { lineColor: 0xd8dfc0 }));
+  const rod = createRod({ ...rodFor('fly', { length: 2.75, butt: 0.0095, tip: 0.0012, guides: 10, reel, handle: 0.17, stiffness: 1.0, tipColor: 0x2a3a2a, blankColor: 0x2c3424, decal: 'FIDA FLY', decalSub: '9 ft  #5', decalBg: '#26301f', lineColor: 0xd8dfc0 }), actionId: flyActionId });
   const N = 44;
   const tube = tubeLine(N, 0.0012, 0xd8dfc0);      // a #5 floater is about 1.1 mm: an olive-cream line, not neon
   // 16-point physical catenary slack loop under the reel & stripping guide (+ 4 guide blend points)
@@ -1058,7 +1060,7 @@ export function createFlyMode(game) {
     R.hookAt = R.flyPos.clone();      // the jaw takes the fly's place: the line does not jump
     game.modeLineKg = lineFor('fly').breakKg; game.modeRodK = rodPowerFor('fly'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'fly', lineKg: lineFor('fly').breakKg, dragKg: lineFor('fly').breakKg * 0.4, maxDist: 60, landDist: 2.4, rodLen: rod.length, initialDepth: 0.45 });
     R.fight.dist = Math.max(2, cam.position.distanceTo(R.flyPos) - 1.5);
-    R.fish = model || hookedModel(game, c);
+    R.fish = model || hookedModel(game, c, { preferPool: true });
     if (!model) scene.add(R.fish.group);
     R.fishPos = R.fish.group.position.clone();
     sfx.whoosh(0.6);
@@ -1075,14 +1077,14 @@ export function createFlyMode(game) {
     else game.netScoop(R.landPos, () => R.finishLanding());
   };
   R.finishLanding = () => {
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; setContinuous({});
     R.state = 'reveal';
     bus.emit('landed', R.catch);
   };
   R.lose = (why) => {
     if (why === 'snap' || why === 'spooled' || why === 'abrasion') sfx.snap();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; R.catch = null; setContinuous({});
     bus.emit('result', why);
     R.reset();
@@ -1107,7 +1109,7 @@ export function createFlyMode(game) {
     silkGeo.dispose(); silkMat.dispose();
     tipHalo.geometry.dispose(); tipHaloMat.dispose();
     flyMeniscus.geometry.dispose(); meniscusMat.dispose();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     if (R.rise) { scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null; }
     bus.emit('fly-meter', null);
   };
@@ -1132,8 +1134,9 @@ export function createIceMode(game) {
   const { scene, spot, fx, water } = game;
   const cam = game.camera;
   const ICE = spot.iceT || 0.32;
-  const reel = inlineReel();
-  const rod = createRod(rodFor('ice', { length: 0.86, butt: 0.0075, tip: 0.0011, guides: 4, reel, handle: 0.16, stiffness: 0.75, tipColor: 0xff6a1a, decal: 'FIDA ICE', decalSub: '28" UL', decalBg: '#14324a' }));
+  const iceActionId = 'UL';
+  const reel = inlineReel(buildReelSpecForTheme({ kind: 'inline' }, iceActionId, { lineColor: 0xe8f0f0 }));
+  const rod = createRod({ ...rodFor('ice', { length: 0.86, butt: 0.0075, tip: 0.0011, guides: 4, reel, handle: 0.16, stiffness: 0.75, tipColor: 0xff6a1a, decal: 'FIDA ICE', decalSub: '28" UL', decalBg: '#14324a' }), actionId: iceActionId });
   const rodLine = createRodLine(rod, game, { color: 0xe8f0f0 });
   R.rodLine = rodLine;
   const bob = springBobber();
@@ -1824,7 +1827,7 @@ export function createIceMode(game) {
     // through a hole: the run is bounded by the bore, not by open water
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('ice'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'ice', lineKg: lk, dragKg: lk * 0.4, maxDist: R.bottom + 16, landDist: 1.0, holdDist: R.bottom + 3, rodLen: rod.length * 1.35, initialDepth: Math.max(0.5, R.jigDepth + ICE) });
     R.fight.dist = R.jigDepth + 0.3;
-    R.fish = model || hookedModel(game, c);
+    R.fish = model || hookedModel(game, c, { preferPool: true });
     if (!model) scene.add(R.fish.group);
     R.fishPos = R.fish.group.position.clone();
     R.liftT = 1;
@@ -1902,7 +1905,7 @@ export function createIceMode(game) {
   }
 
   R.finishLanding = () => {
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; setContinuous({});
     R.state = R.state === 'tipland' ? 'reveal' : 'reveal';
     R.afterTip = R.handing; R.handing = false;
@@ -1911,7 +1914,7 @@ export function createIceMode(game) {
   };
   R.lose = (why) => {
     if (why === 'snap' || why === 'spooled' || why === 'abrasion') sfx.snap();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; R.catch = null; setContinuous({});
     bus.emit('result', why);
     if (R.handing) { R.handing = false; R.walkTo = null; }
@@ -1948,7 +1951,7 @@ export function createIceMode(game) {
       R.handFight = createFight(R.flag.c, { mode: 'tai', rod: false, lineKg: 14, dragKg: null, maxDist: spot.depthAt(R.tipPos.x, R.tipPos.z) + 6, landDist: 1.2 });
       R.handFight.dist = spot.depthAt(R.tipPos.x, R.tipPos.z) * 0.7;
       R.catch = R.flag.c;
-      R.fish = hookedModel(game, R.flag.c); scene.add(R.fish.group);
+      R.fish = hookedModel(game, R.flag.c, { preferPool: true }); scene.add(R.fish.group);
       R.fishPos = new THREE.Vector3(R.tipPos.x, -ICE - 2, R.tipPos.z);
       R.flag = null;
       bus.emit('hooked', { c: R.catch, quality: 1 });
@@ -2019,7 +2022,7 @@ export function createIceMode(game) {
     if (flasherCueEl && flasherCueEl.parentNode) { flasherCueEl.parentNode.removeChild(flasherCueEl); flasherCueEl = null; }
     scene.remove(hole, tipHole, handLine);
     clearFishers();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     water.mesh.visible = false;
   };
   R.reset();

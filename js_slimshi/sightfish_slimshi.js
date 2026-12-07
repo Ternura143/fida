@@ -10,6 +10,12 @@ import { buildFish } from './fish_slimshi.js';
 import { rigFit, hookFor, hookFit } from './gear_slimshi.js';
 import { hookedModel, lineEntry } from './modes_slimshi.js';
 import { clamp, lerp, damp, rand, smooth, bus, weightedPick } from './core_slimshi.js';
+import {
+  getSightVisDepthM,
+  getSightWaterTintRGB,
+  SIGHT_VIS_HIDE_DIST_M,
+  SIGHT_VIS_FADE_NEAR_M
+} from './water_slimshi.js';
 import { sfx, fightSfx } from './audio_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 
@@ -57,6 +63,7 @@ const SPOT_FISH_COUNT = {
 
 const COS_85_DEG = Math.cos((85 * Math.PI) / 180);
 const TWO_PI = Math.PI * 2;
+const SURFACE_BROWSER_MAX = 2;
 const DIRS8 = [
   [1, 0], [-1, 0], [0, 1], [0, -1],
   [0.70710678, 0.70710678], [-0.70710678, 0.70710678],
@@ -98,14 +105,29 @@ const BOIL_GLINT_SPEC = {
 };
 
 function wrapAngle(a) {
-  let x = a;
-  while (x > Math.PI) x -= TWO_PI;
-  while (x < -Math.PI) x += TWO_PI;
-  return x;
+  if (!Number.isFinite(a)) return 0;
+  return ((a + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
 }
 
 function angleLerp(a, b, t) {
   return a + wrapAngle(b - a) * t;
+}
+
+function smoothstepRange(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function glimpseSubMin(visDepthM) {
+  return clamp(Math.min(0.10, visDepthM * 0.72), 0.06, 0.10);
+}
+
+function glimpseSubMax(visDepthM) {
+  return clamp(Math.min(0.24, visDepthM * 0.92), 0.09, 0.24);
+}
+
+function hiddenCruiseFloor(visDepthM) {
+  return Math.max(0.28, visDepthM + 0.04);
 }
 
 export function createSightFishing(game) {
@@ -137,10 +159,21 @@ export function createSightFishing(game) {
     return (game && Number.isFinite(game.time)) ? game.time : performance.now() * 0.001;
   }
 
-  function setAgentVisible(agent, vis) {
-    agent.visible = vis;
+  function applyRenderVisible(agent) {
+    const vis = !!(agent.visible && agent.sightVisible);
     agent.fish.group.visible = vis;
     agent.fish.group.userData.keepHidden = !vis;
+  }
+
+  function setAgentVisible(agent, vis) {
+    agent.visible = vis;
+    if (!vis) agent.sightVisible = false;
+    applyRenderVisible(agent);
+  }
+
+  function setSightVisible(agent, vis) {
+    agent.sightVisible = vis;
+    applyRenderVisible(agent);
   }
 
   function waterYAt(spot, x, z, now) {
@@ -157,6 +190,100 @@ export function createSightFishing(game) {
       return Math.max(0, waterYAt(spot, x, z, now) - spot.heightFn(x, z));
     }
     return 1.6;
+  }
+
+  function finalizeBaitInfo(modeId, m, canStrike, spot, now, { underwater = true } = {}) {
+    if (!Number.isFinite(V1.x) || !Number.isFinite(V1.y) || !Number.isFinite(V1.z)) return null;
+    if (underwater) {
+      const cam = game && game.camera && game.camera.position ? game.camera.position : null;
+      if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
+        let dx = V1.x - cam.x;
+        let dz = V1.z - cam.z;
+        let horiz = Math.hypot(dx, dz);
+        if (!(horiz >= 1.6)) {
+          if (horiz < 1e-4) {
+            const yaw = (game && Number.isFinite(game.camYaw)) ? game.camYaw : 0;
+            dx = -Math.sin(yaw);
+            dz = -Math.cos(yaw);
+            horiz = 1;
+          }
+          const k = 1.6 / Math.max(horiz, 1e-4);
+          V1.x = cam.x + dx * k;
+          V1.z = cam.z + dz * k;
+        }
+      }
+      if (spot && typeof spot.clampInWater === 'function') spot.clampInWater(V1, 0.16);
+      const wy = waterYAt(spot, V1.x, V1.z, now);
+      if (!Number.isFinite(wy)) return null;
+      const depth = Math.max(0.24, depthAtPoint(spot, V1.x, V1.z, now));
+      const sink = clamp(Math.abs(wy - V1.y), 0.18, Math.max(0.18, depth - 0.04));
+      V1.y = wy - sink;
+    }
+    if (!Number.isFinite(V1.x) || !Number.isFinite(V1.y) || !Number.isFinite(V1.z)) return null;
+    BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
+    return BAIT_INFO;
+  }
+
+  function applySightAppearance(agent, spot, now, visDepthM, tintRGB, polarized) {
+    if (!agent.visible) {
+      setSightVisible(agent, false);
+      return;
+    }
+
+    const cam = (game && game.camera && game.camera.position) ? game.camera.position : DEFAULT_ANG;
+    const dx = cam.x - agent.pos.x;
+    const dz = cam.z - agent.pos.z;
+    const camDist = Math.hypot(dx, dz);
+    const wy = waterYAt(spot, agent.pos.x, agent.pos.z, now);
+    const subDepth = Math.max(0, wy - agent.pos.y);
+    agent.subDepth = subDepth;
+
+    if (subDepth > visDepthM || camDist > SIGHT_VIS_HIDE_DIST_M) {
+      setSightVisible(agent, false);
+      return;
+    }
+
+    const dy = cam.y - wy;
+    const losDist = Math.hypot(camDist, dy);
+    const viewCos = losDist > 1e-4 ? clamp(Math.abs(dy) / losDist, 0, 1) : 1;
+    const fresnel = Math.pow(1 - viewCos, 5);
+    const polarizedFactor = polarized ? 1.0 : clamp(0.74 - fresnel * 0.38, 0.28, 0.74);
+    const distFade = smoothstepRange(SIGHT_VIS_HIDE_DIST_M, SIGHT_VIS_FADE_NEAR_M, camDist);
+    const visFactor = Math.exp(-2.6 * subDepth / Math.max(visDepthM, 0.05)) * distFade * polarizedFactor;
+
+    if (visFactor <= 0.015) {
+      setSightVisible(agent, false);
+      return;
+    }
+
+    setSightVisible(agent, true);
+
+    const tintMix = clamp(0.86 - visFactor * 0.70 + fresnel * (polarized ? 0.08 : 0.22), 0.20, 0.97);
+    const shadowMul = clamp(0.22 + visFactor * 0.58, 0.18, 0.78);
+    const alpha = clamp(
+      0.035 + visFactor * visFactor * (polarized ? 0.88 : 0.62),
+      0.03,
+      polarized ? 0.74 : 0.46
+    );
+
+    for (let i = 0, j = 0; i < agent.sightMats.length; i++, j += 3) {
+      const mat = agent.sightMats[i];
+      if (!mat) continue;
+      if (mat.color) {
+        const r = (agent.sightBaseRgb[j] * (1 - tintMix) + tintRGB[0] * tintMix) * shadowMul;
+        const g = (agent.sightBaseRgb[j + 1] * (1 - tintMix) + tintRGB[1] * tintMix) * shadowMul;
+        const b = (agent.sightBaseRgb[j + 2] * (1 - tintMix) + tintRGB[2] * tintMix) * shadowMul;
+        mat.color.setRGB(r, g, b);
+      }
+      if ('opacity' in mat) mat.opacity = alpha;
+      if (mat.emissive) {
+        mat.emissive.setRGB(
+          tintRGB[0] * visFactor * 0.04,
+          tintRGB[1] * visFactor * 0.05,
+          tintRGB[2] * visFactor * 0.04
+        );
+      }
+    }
   }
 
   function keepOutsideHarborHull(spot, p, margin) {
@@ -276,6 +403,7 @@ export function createSightFishing(game) {
     const spread = opts.spread ?? 1.05;
     const minDep = opts.minDepth ?? 0.38;
     const maxDep = opts.maxDepth ?? 3.6;
+    const allowShallow = !!opts.allowShallow;
 
     if (spot.id === 'ditch') {
       const halfW = (spot.channelHalfW || 3.6) - 0.58;
@@ -320,7 +448,7 @@ export function createSightFishing(game) {
       if (spot.clampInWater) spot.clampInWater(V0, 0.45);
       const clampShift = Math.hypot(V0.x - rawX, V0.z - rawZ);
       const dep = depthAtPoint(spot, V0.x, V0.z, now);
-      const inZone = typeof spot.fishZone === 'function' ? spot.fishZone(V0.x, V0.z) : dep >= 0.35;
+      const inZone = typeof spot.fishZone === 'function' ? spot.fishZone(V0.x, V0.z) : dep >= minDep || allowShallow;
       if (dep >= minDep && dep <= maxDep && clampShift < 1.8 && inZone) {
         return V0.clone();
       }
@@ -425,6 +553,8 @@ export function createSightFishing(game) {
     const veteranCount = Math.random() < 0.55 ? 2 : 1;
     const vetSet = VETERAN_PREF[spotId] || new Set();
     const [qLo, qHi] = currentSpotDef.quality || [20, 85];
+    const sightVisDepthPol = getSightVisDepthM(spotId, true);
+    const shallowBrowseMaxDep = clamp(Math.max(0.22, sightVisDepthPol + 0.14), 0.22, 0.42);
 
     // Create 3 smooth 3-waypoint contour loops so shoaling species cruise continuously without endpoint stalls
     const podCount = 3;
@@ -484,10 +614,39 @@ export function createSightFishing(game) {
       fish.group.scale.setScalar(lengthM);
       fish.group.frustumCulled = true;
       fish.group.userData.keep = true;
+      const sightMats = [];
+      const sightBaseRgb = [];
       fish.group.traverse((o) => {
         if (o.isMesh) {
           o.frustumCulled = true;
           o.castShadow = false;
+          if (Array.isArray(o.material)) {
+            for (let mi = 0; mi < o.material.length; mi++) {
+              const src = o.material[mi];
+              if (!src) continue;
+              const mat = src.clone();
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.opacity = 0.01;
+              if (mat.emissive) mat.emissive.setRGB(0, 0, 0);
+              mat.needsUpdate = true;
+              o.material[mi] = mat;
+              sightMats.push(mat);
+              if (mat.color) sightBaseRgb.push(mat.color.r, mat.color.g, mat.color.b);
+              else sightBaseRgb.push(1, 1, 1);
+            }
+          } else if (o.material) {
+            const mat = o.material.clone();
+            mat.transparent = true;
+            mat.depthWrite = false;
+            mat.opacity = 0.01;
+            if (mat.emissive) mat.emissive.setRGB(0, 0, 0);
+            mat.needsUpdate = true;
+            o.material = mat;
+            sightMats.push(mat);
+            if (mat.color) sightBaseRgb.push(mat.color.r, mat.color.g, mat.color.b);
+            else sightBaseRgb.push(1, 1, 1);
+          }
         }
       });
       group.add(fish.group);
@@ -554,7 +713,8 @@ export function createSightFishing(game) {
 
       const localDep = Math.max(0.36, depthAtPoint(spot, pos.x, pos.z, now));
       const spMinD = sp.depth ? sp.depth[0] : 0.35;
-      // Layer preference within visible sight column (0.16m .. min(depth - 0.14, 2.2m))
+      // Most fish spend their time just below realistic murky-water visibility, only
+      // occasionally rising into a thin shallow browsing window.
       let prefSub;
       if (speciesId === 'sharpbelly' || speciesId === 'culter' || speciesId === 'snakehead' || speciesId === 'skipjack') {
         prefSub = rand(0.20, 0.58);
@@ -565,6 +725,23 @@ export function createSightFishing(game) {
       } else {
         prefSub = clamp(rand(0.26, Math.min(1.45, localDep * 0.72)), 0.20, 1.85);
       }
+      const deepSubMin = hiddenCruiseFloor(sightVisDepthPol);
+      const deepSubMax = clamp(
+        Math.min(0.75, localDep - 0.14),
+        deepSubMin + 0.06,
+        Math.max(deepSubMin + 0.06, Math.min(0.92, localDep - 0.12))
+      );
+      const deepCruiseSub = clamp(prefSub, deepSubMin, deepSubMax);
+      const surfaceSubMin = glimpseSubMin(sightVisDepthPol);
+      const surfaceSubMax = Math.max(surfaceSubMin + 0.02, glimpseSubMax(sightVisDepthPol));
+      const shallowAnchor = findSightWaterPoint(spot, frame, {
+        minDist: 3.1,
+        maxDist: Math.min(maxCastR, 10.8),
+        spread: 1.28,
+        minDepth: 0.06,
+        maxDepth: shallowBrowseMaxDep,
+        allowShallow: true
+      });
 
       const podRef = activePods[idx % activePods.length];
       const agent = {
@@ -579,6 +756,9 @@ export function createSightFishing(game) {
         bodyH: (fish.look && fish.look.h) || 0.13,
         fish,
         visible: true,
+        sightVisible: true,
+        sightMats,
+        sightBaseRgb,
         habitat,
         coverAnchor,
         ambAngle,
@@ -594,8 +774,16 @@ export function createSightFishing(game) {
         pitch: 0,
         speed: habitat === 'cruise' ? 0.45 : 0.15,
         cruiseSpeed: clamp(0.32 + (sp.run || 0.5) * 0.34 + rand(-0.06, 0.08), 0.26, 0.92),
-        subDepth: prefSub,
-        prefSub,
+        subDepth: deepCruiseSub,
+        prefSub: deepCruiseSub,
+        deepCruiseSub,
+        deepCruiseBand: clamp((deepSubMax - deepSubMin) * 0.22, 0.05, 0.16),
+        surfaceSub: rand(surfaceSubMin, surfaceSubMax),
+        surfaceSubMin,
+        surfaceSubMax,
+        surfaceWindowLeft: 0,
+        surfaceGapLeft: rand(5.5, 15.0),
+        shallowAnchor,
         state: 'patrol',
         stateT: 0,
         spookLeft: 0,
@@ -777,8 +965,7 @@ export function createSightFishing(game) {
         const setD = Math.min(realD - 0.03, m.castSetDepth || m.setDepth || realD * 0.85);
         V1.set(raw.x, wy - Math.max(0.16, setD), raw.z);
       }
-      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
-      return BAIT_INFO;
+      return finalizeBaitInfo(modeId, m, canStrike, spot, now, { underwater: true });
     }
 
     if (modeId === 'lure') {
@@ -788,8 +975,7 @@ export function createSightFishing(game) {
       const raw = typeof m.baitPos === 'function' ? m.baitPos() : m.lurePos;
       if (!raw) return null;
       V1.copy(raw);
-      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
-      return BAIT_INFO;
+      return finalizeBaitInfo(modeId, m, canStrike, spot, now, { underwater: true });
     }
 
     if (modeId === 'fly') {
@@ -802,8 +988,7 @@ export function createSightFishing(game) {
       const flyKind = profile.fly || 'dry';
       if (flyKind === 'nymph') V1.y -= 0.18;
       else if (flyKind === 'streamer') V1.y -= 0.24;
-      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
-      return BAIT_INFO;
+      return finalizeBaitInfo(modeId, m, canStrike, spot, now, { underwater: flyKind !== 'dry' });
     }
 
     if (modeId === 'sea') {
@@ -824,8 +1009,7 @@ export function createSightFishing(game) {
       else raw = m.lurePos || m.sinkerPos || m.jigPos;
       if (!raw) return null;
       V1.copy(raw);
-      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
-      return BAIT_INFO;
+      return finalizeBaitInfo(modeId, m, canStrike, spot, now, { underwater: m.rig !== 'topwater' });
     }
 
     return null;
@@ -926,6 +1110,7 @@ export function createSightFishing(game) {
     agent.state = 'spook';
     agent.stateT = 0;
     agent.spookLeft = Math.max(agent.spookLeft || 0, duration);
+    agent.surfaceWindowLeft = 0;
     agent.interest = 0;
     agent.dartAt = now;
     agent.dartSide = Math.random() < 0.5 ? -1 : 1;
@@ -1188,7 +1373,6 @@ export function createSightFishing(game) {
         m.bait.eaten = true;
         if (m.bait.model && m.bait.model.group) m.bait.model.group.visible = false;
         m.takeDir = (m.drift ? m.drift.clone() : new THREE.Vector3(-1, 0, -0.3)).setY(0).normalize();
-        if (sfx && sfx.thud) sfx.thud();
         bus.emit('signal', 'take');
         bus.emit('hint', 'liveTake');
 
@@ -1258,7 +1442,7 @@ export function createSightFishing(game) {
     }
   }));
 
-  function updateHookedWait(agent, dt, now) {
+  function updateHookedWait(agent, dt, now, visDepthM, tintRGB, polarized) {
     agent.stateT += dt;
     const m = game && game.mode;
     if (!m) {
@@ -1302,6 +1486,7 @@ export function createSightFishing(game) {
           agent.fish.group.position.copy(agent.pos);
           agent.fish.group.lookAt(bp.x, bp.y, bp.z);
           agent.fish.animate(now, TAI_MOUTH_ANIM);
+          applySightAppearance(agent, currentSpot, now, visDepthM, tintRGB, polarized);
         }
         return;
       }
@@ -1332,6 +1517,12 @@ export function createSightFishing(game) {
     }
   }
 
+  function beginSurfaceBrowse(agent) {
+    agent.surfaceWindowLeft = rand(3.8, 8.4);
+    agent.surfaceGapLeft = rand(16.0, 30.0);
+    agent.surfaceSub = rand(agent.surfaceSubMin, agent.surfaceSubMax);
+  }
+
   function updatePatrolGoal(agent, spot, chumPos, chumActive, dt, now) {
     // Chum magnet: non-predatory species within 16m drift toward an active groundbait patch
     if (chumActive && chumPos && CHUM_LOVERS.has(agent.speciesId)) {
@@ -1346,6 +1537,17 @@ export function createSightFishing(game) {
         );
         return agent.cruiseSpeed * 1.05;
       }
+    }
+
+    if (agent.surfaceWindowLeft > 0 && agent.shallowAnchor) {
+      const browseA = now * 0.22 + agent.seed * 0.9;
+      const browseR = 0.14 + (agent.seed % 0.22);
+      agent.goal.set(
+        agent.shallowAnchor.x + Math.cos(browseA) * browseR,
+        0,
+        agent.shallowAnchor.z + Math.sin(browseA) * browseR
+      );
+      return agent.cruiseSpeed * 0.62;
     }
 
     if (agent.habitat === 'ambush' && agent.coverAnchor) {
@@ -1398,6 +1600,10 @@ export function createSightFishing(game) {
 
     const now = getNow();
     const w = spot.water || (game && game.water);
+    const spotId = spot.id || currentSpotId;
+    const polarized = !!(game && game.polarized);
+    const visDepthM = getSightVisDepthM(spotId, polarized);
+    const tintRGB = getSightWaterTintRGB(spotId);
 
     // Detect dynamite blast scare
     const scaredNow = !!(game && game.scared);
@@ -1500,11 +1706,13 @@ export function createSightFishing(game) {
     const baitBoilZone = baitInfo ? findActiveBoilAt(baitInfo.pos.x, baitInfo.pos.z, now) : null;
     let activeStalkers = 0;
     let activeStriker = null;
+    let surfaceBrowsers = 0;
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a.visible) continue;
       if (a.state === 'stalk') activeStalkers++;
       else if (a.state === 'strike') activeStriker = a;
+      else if (a.state === 'patrol' && a.surfaceWindowLeft > 0 && a.shallowAnchor) surfaceBrowsers++;
     }
 
     // Prevent legacy timer-spawned invisible duplicates while a persistent sight fish is actively closing on the bait
@@ -1529,6 +1737,9 @@ export function createSightFishing(game) {
         if (a.respawnLeft <= 0) {
           a.pos.copy(a.home);
           a.subDepth = a.prefSub;
+          a.surfaceWindowLeft = 0;
+          a.surfaceGapLeft = rand(7.0, 15.0);
+          a.surfaceSub = rand(a.surfaceSubMin, a.surfaceSubMax);
           a.state = 'patrol';
           a.stateT = 0;
           a.interest = 0;
@@ -1539,21 +1750,48 @@ export function createSightFishing(game) {
       }
 
       if (a.state === 'hooked_wait') {
-        updateHookedWait(a, stepDt, now);
+        updateHookedWait(a, stepDt, now, visDepthM, tintRGB, polarized);
         continue;
+      }
+
+      if (a.surfaceWindowLeft > 0) {
+        a.surfaceWindowLeft -= stepDt;
+        if (a.surfaceWindowLeft <= 0) a.surfaceWindowLeft = 0;
+      } else {
+        a.surfaceGapLeft -= stepDt;
       }
 
       a.stateT += stepDt;
       const prevHeading = a.heading;
       let wantHeading = a.heading;
       let wantSpeed = a.cruiseSpeed;
-      let wantSub = a.prefSub + Math.sin(now * 0.55 + a.seed) * 0.05;
+      const cruiseSub = a.surfaceWindowLeft > 0 ? a.surfaceSub : a.deepCruiseSub;
+      let wantSub = cruiseSub + Math.sin(now * 0.55 + a.seed) * (a.surfaceWindowLeft > 0 ? 0.016 : a.deepCruiseBand);
       let turnRate = 2.6;
       let animAlarm = 0;
       let animGape = 0;
       let animSpeedMul = 1.0;
       const inBoilFrenzy = (a.boilFrenzyUntil > now)
         || !!(baitBoilZone && (a === baitBoilZone.agent || PREDATOR_BOIL_SPECIES.has(a.speciesId)));
+
+      if (
+        a.state === 'patrol'
+        && a.shallowAnchor
+        && a.surfaceWindowLeft <= 0
+        && a.surfaceGapLeft <= 0
+        && !scaredNow
+        && !inBoilFrenzy
+        && surfaceBrowsers < SURFACE_BROWSER_MAX
+      ) {
+        const shallowDep = depthAtPoint(spot, a.shallowAnchor.x, a.shallowAnchor.z, now);
+        if (shallowDep >= 0.06 && shallowDep <= 0.52) {
+          beginSurfaceBrowse(a);
+          surfaceBrowsers++;
+          wantSub = a.surfaceSub;
+        } else {
+          a.surfaceGapLeft = rand(6.0, 12.0);
+        }
+      }
 
       // Sensory lock check -> transition from patrol / curious into 'stalk'
       if ((a.state === 'patrol' || a.state === 'curious') && baitInfo && (now >= a.ignoreUntil || inBoilFrenzy) && activeStalkers < 3) {
@@ -1839,6 +2077,7 @@ export function createSightFishing(game) {
       ANIM_OPTS.dart = a.dartAt;
       ANIM_OPTS.dartSide = a.dartSide;
       a.fish.animate(now, ANIM_OPTS);
+      applySightAppearance(a, spot, now, visDepthM, tintRGB, polarized);
     }
   }
 

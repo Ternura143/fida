@@ -138,6 +138,10 @@ function grainTex(seed, dens = 1) {
 
 const shellMat = (o) => new THREE.MeshPhysicalMaterial({ roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.22, sheen: 0.2, sheenRoughness: 0.5, ...o });
 
+export function lobsterShellTex({ srgb = true, clampEdge = false } = {}) {
+  return customTexRecord('skin_lobster_crimson_mottled_shell_slimshi.jpg', { srgb, clampEdge }).tex;
+}
+
 /* Fuse zero-mean, non-darkening micro-detail from an optional custom skin onto a procedural shell canvas. */
 function fuseSeafoodSkin(texObj, stem, strength = 0.28) {
   if (!texObj || !stem || !OPTIONAL_CUSTOM_STEMS.has(stem) || texObj.userData.customFused) return;
@@ -547,6 +551,12 @@ function buildCrab(detail) {
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
   }));
   const shell = shellMat({ map: shellTex, bumpMap: grainTex(5, 1.2), bumpScale: 0.03, roughness: 0.32, clearcoat: 0.9, clearcoatRoughness: 0.14, sheen: 0.3, sheenColor: new THREE.Color('#8fb0e0') });
+  applyOptionalCustomStem(shell, 'map', 'crab_carapace_calcified_bumps', { repeat: [1, 1], srgb: true });
+  applyOptionalCustomStem(shell, 'bumpMap', 'crab_carapace_calcified_bumps', {
+    repeat: [1, 1],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.038; }
+  });
   const legMat = shellMat({ color: new THREE.Color('#5a7fc0'), roughness: 0.34, clearcoat: 0.85, clearcoatRoughness: 0.16 });
   const tipMat = shellMat({ color: new THREE.Color('#3c2a24'), roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.12 });
   const bellyMat = shellMat({ color: new THREE.Color('#efe8d8'), roughness: 0.5, clearcoat: 0.5 });
@@ -767,6 +777,12 @@ function buildSquid(detail) {
     g.fillStyle = dl; g.fillRect(0, H * 0.42, W, H * 0.16);
   }));
   const skin = shellMat({ map: skinTex, bumpMap: grainTex(9, 0.4), bumpScale: 0.012, roughness: 0.34, clearcoat: 0.95, clearcoatRoughness: 0.1, sheen: 0.35, sheenColor: new THREE.Color('#f0c8b4') });
+  applyOptionalCustomStem(skin, 'map', 'skin_squid_chromatophore_mantle', { repeat: [1, 1], srgb: true });
+  applyOptionalCustomStem(skin, 'bumpMap', 'skin_squid_chromatophore_mantle', {
+    repeat: [1, 1],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.016; }
+  });
   const flesh = shellMat({ color: new THREE.Color('#e8c8bc'), roughness: 0.4, clearcoat: 0.9, clearcoatRoughness: 0.12 });
   const armMat = shellMat({ color: new THREE.Color('#e6bcae'), roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.12 });
   const suckerMat = new THREE.MeshPhysicalMaterial({ color: 0xe8d4c8, roughness: 0.35, clearcoat: 0.6 });

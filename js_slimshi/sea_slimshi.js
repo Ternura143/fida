@@ -24,11 +24,11 @@ import { profile, save, rollBite, biteRate, lineFor, makeFish as makeCatch, isDe
 import { takeLiveBait, liveBaitPull } from './bait_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { SPECIES, SPOTS, tackleFor } from './content_slimshi.js';
-import { reelFor } from './reels_slimshi.js';
+import { reelFor, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
-import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, pumpInput } from './modes_slimshi.js';
+import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, releaseHookedFish, pumpInput } from './modes_slimshi.js';
 import { seaSfx } from './seasound_slimshi.js';
 import { pencilLure, seaPopper, liveRig, gull, chumChunk, slickMaterial, foamMaterial } from './seagear_slimshi.js';
 import { registerSeaText } from './seatext_slimshi.js';
@@ -178,12 +178,16 @@ export function createSea(game) {
 
   /* ---------- tackle ---------- */
   const TK = tackleFor(spot.id, 'sea');
-  const reel = reelFor(TK.reel);
+  const seaLine = lineFor('sea');
+  const seaLineColor = seaLine
+    ? (seaLine.breakKg >= 120 ? 0x86e8ff : seaLine.breakKg >= 80 ? 0xffd86d : seaLine.breakKg >= 40 ? 0x58d39f : seaLine.breakKg >= 20 ? 0x6ab7ff : 0xf4a7b8)
+    : 0x4aa870;
+  const reel = reelFor(buildReelSpecForTheme(TK.reel, 'H', { lineColor: seaLineColor }));
   // the player's rod length and power (the tackle box) apply to the jigging rod; the popping
   // rod keeps its own length and takes the chosen power
-  const jigRod = createRod({ ...rodFor('sea', TK.rod), reel, handle: 0.34, blankColor: 0x3a0c10, decalBg: '#3a0c0e', lineColor: 0x4aa870 });
-  const popReel = reelFor(POP_TK.reel);
-  const popRod = createRod({ ...rodFor('sea', POP_TK.rod), length: POP_TK.rod.length, butt: POP_TK.rod.butt, decalSub: POP_TK.rod.decalSub, reel: popReel, handle: 0.44, blankColor: 0x16202c, decalBg: '#141c26', lineColor: 0xd8e4ea });
+  const jigRod = createRod({ ...rodFor('sea', TK.rod), actionId: 'H', reel, handle: 0.34, blankColor: 0x3a0c10, decalBg: '#3a0c0e', lineColor: seaLineColor });
+  const popReel = reelFor(buildReelSpecForTheme(POP_TK.reel, 'MH', { lineColor: 0xd8e4ea }));
+  const popRod = createRod({ ...rodFor('sea', POP_TK.rod), actionId: 'MH', length: POP_TK.rod.length, butt: POP_TK.rod.butt, decalSub: POP_TK.rod.decalSub, reel: popReel, handle: 0.44, blankColor: 0x16202c, decalBg: '#141c26', lineColor: 0xd8e4ea });
   const LIVE_TK = { ...TK, zh: TK.zh + ' · 活饵组', en: TK.en + ' · live-bait rig' };
   // the parts of the conventional reel that move on their own: the clutch lever and the drum
   const rbody = reel.group.children[0];
@@ -2162,7 +2166,7 @@ export function createSea(game) {
     R.tension = R.fight.tension || 0;
     if (R.pendingModel && R.pendingModel !== model) dropPendingModel();
     else R.pendingModel = null;
-    R.fish = model || hookedModel(game, c);
+    R.fish = model || hookedModel(game, c, { preferPool: true });
     R.fish.group.visible = true;
     if (!R.fish.group.parent) scene.add(R.fish.group);
     // the fish starts where the hook was taken (not where the last one was netted), and only
@@ -2187,7 +2191,7 @@ export function createSea(game) {
   };
   R.finishLanding = () => {
     flash.visible = false;
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; setContinuous({});
     R.state = 'reveal';
     R.lastLanded = R.catch;
@@ -2196,7 +2200,7 @@ export function createSea(game) {
   R.lose = (why) => {
     R.dive = null; flash.visible = false;
     if (why === 'snap' || why === 'abrasion') sfx.snap();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; R.catch = null; setContinuous({});
     bus.emit('result', why);
     R.reset();
@@ -2425,7 +2429,7 @@ export function createSea(game) {
     dropStrikeModel();
     R.parts.forEach((p) => scene.remove(p));
     leaderLine.dispose();
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     clearPredator(false);
     scene.remove(abyss); abyss.geometry.dispose(); abyssMat.dispose();
     scene.remove(flash); flash.geometry.dispose(); flash.material.dispose(); flashTex.dispose();

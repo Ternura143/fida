@@ -20,12 +20,60 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 import { peBraidColor } from './line_slimshi.js';
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
 const SEAT = 0.0125;
 const SPOOL_COL = new THREE.Color();
+
+export const REEL_VISUAL_THEMES = Object.freeze({
+  UL: Object.freeze({ spin: { body: 0xd6dee8, accent: 0xe7edf5, lineColor: 0x9fe5ff }, bait: { body: 0xc7d7e8, accent: 0xe8eef6, lineColor: 0x9fe5ff }, conv: { body: 0x3a4652, accent: 0xcbb88d, lineColor: 0x9fe5ff }, fly: { body: 0xcfd8e2, accent: 0xe8edf4, backing: 0xf3efe4, lineColor: 0xb9f0c6 }, inline: { body: 0xbfd9ec, lineColor: 0x9fe5ff } }),
+  L: Object.freeze({ spin: { body: 0xbda179, accent: 0xd8bc90, lineColor: 0xe4d08e }, bait: { body: 0x9e8a73, accent: 0xd2c1a8, lineColor: 0xe4d08e }, conv: { body: 0x56493a, accent: 0xc6a06b, lineColor: 0xe4d08e }, fly: { body: 0x6a5846, accent: 0xd1ae76, backing: 0xf3e7d0, lineColor: 0xcfe071 }, inline: { body: 0xa39b8f, lineColor: 0xe4d08e } }),
+  ML: Object.freeze({ spin: { body: 0x1f5a90, accent: 0xd8b45b, lineColor: 0x5ebdff }, bait: { body: 0x203d63, accent: 0xd2ad52, lineColor: 0x5ebdff }, conv: { body: 0x274362, accent: 0xd1aa52, lineColor: 0x5ebdff }, fly: { body: 0x385b79, accent: 0xc9a956, backing: 0xf4eee2, lineColor: 0xb9dc74 }, inline: { body: 0x2a5f9a, lineColor: 0x5ebdff } }),
+  M: Object.freeze({ spin: { body: 0x1f2125, accent: 0xd4ac57, lineColor: 0x58d39f }, bait: { body: 0x2c333d, accent: 0xd2ab57, lineColor: 0x58d39f }, conv: { body: 0x2a2e34, accent: 0xc8962e, lineColor: 0x58d39f }, fly: { body: 0x2f3438, accent: 0xa8874b, backing: 0xf2efe6, lineColor: 0xd6e84a }, inline: { body: 0x33536c, lineColor: 0x58d39f } }),
+  MH: Object.freeze({ spin: { body: 0x35161b, accent: 0xbf4f41, lineColor: 0xff8e72 }, bait: { body: 0x3a151b, accent: 0xbe5142, lineColor: 0xff8e72 }, conv: { body: 0x3a1c24, accent: 0xc45d45, lineColor: 0xff8e72 }, fly: { body: 0x452a2f, accent: 0xc36a4c, backing: 0xf2efe6, lineColor: 0xf0d45d }, inline: { body: 0x5b2b33, lineColor: 0xff8e72 } }),
+  H: Object.freeze({ spin: { body: 0x121418, accent: 0xb89239, lineColor: 0xffd768 }, bait: { body: 0x1a1d21, accent: 0xc89c34, lineColor: 0xffd768 }, conv: { body: 0x20242a, accent: 0xc8962e, lineColor: 0xffd768 }, fly: { body: 0x262b30, accent: 0xb18a3d, backing: 0xf2efe6, lineColor: 0xcce26b }, inline: { body: 0x364856, lineColor: 0xffd768 } })
+});
+
+function normalizeThemeId(themeId = 'M') {
+  const raw = String(themeId || 'M').toUpperCase();
+  if (REEL_VISUAL_THEMES[raw]) return raw;
+  if (raw.startsWith('TAI_')) return raw === 'TAI_LONG' ? 'H' : raw === 'TAI_MID' ? 'M' : 'L';
+  return 'M';
+}
+
+export function buildReelSpecForTheme(baseSpec = {}, themeId = 'M', opts = {}) {
+  const kind = baseSpec.kind || opts.kind || 'spin';
+  const palette = REEL_VISUAL_THEMES[normalizeThemeId(themeId)];
+  const theme = palette[kind] || palette.spin;
+  const lineColor = opts.lineColor != null ? opts.lineColor : theme.lineColor;
+  if (kind === 'fly') {
+    return {
+      ...baseSpec,
+      kind,
+      frameColor: opts.body != null ? opts.body : theme.body,
+      accent: opts.accent != null ? opts.accent : theme.accent,
+      backing: opts.backing != null ? opts.backing : theme.backing,
+      lineColor
+    };
+  }
+  if (kind === 'inline') {
+    return {
+      ...baseSpec,
+      kind,
+      color: opts.body != null ? opts.body : theme.body,
+      lineColor
+    };
+  }
+  return {
+    ...baseSpec,
+    kind,
+    body: opts.body != null ? opts.body : theme.body,
+    accent: opts.accent != null ? opts.accent : theme.accent,
+    lineColor
+  };
+}
 
 /* ---------- materials ---------- */
 let flake = null;
@@ -78,10 +126,61 @@ function corkKnobTex() {
   corkFallback.userData.shared = true;
   return corkFallback;
 }
+let walnutFallback = null;
+function walnutTex() {
+  if (walnutFallback) return walnutFallback;
+  const c = document.createElement('canvas'); c.width = 192; c.height = 512;
+  const x = c.getContext('2d');
+  const gr = x.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0.00, '#342016');
+  gr.addColorStop(0.22, '#6b4428');
+  gr.addColorStop(0.46, '#2f1d13');
+  gr.addColorStop(0.72, '#7a5132');
+  gr.addColorStop(1.00, '#26170f');
+  x.fillStyle = gr; x.fillRect(0, 0, 192, 512);
+  x.strokeStyle = 'rgba(255,210,150,0.12)';
+  x.lineWidth = 1.3;
+  for (let i = -32; i < 224; i += 12) {
+    x.beginPath();
+    x.moveTo(i, 0);
+    x.bezierCurveTo(i + 18, 90, i - 10, 220, i + 24, 512);
+    x.stroke();
+  }
+  for (let i = 0; i < 260; i++) {
+    x.fillStyle = `rgba(24,12,6,${0.12 + Math.random() * 0.26})`;
+    x.beginPath();
+    x.ellipse(Math.random() * 192, Math.random() * 512, 0.7 + Math.random() * 3.4, 0.3 + Math.random() * 1.6, Math.random() * Math.PI, 0, 7);
+    x.fill();
+  }
+  walnutFallback = new THREE.CanvasTexture(c);
+  walnutFallback.colorSpace = THREE.SRGBColorSpace;
+  walnutFallback.wrapS = walnutFallback.wrapT = THREE.RepeatWrapping;
+  walnutFallback.userData.shared = true;
+  return walnutFallback;
+}
 const M = {
   // metallic paint with flake under a clear coat
   body: (c = 0x1c2024) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.55, roughness: 0.38, roughnessMap: flakeMap(), clearcoat: 1, clearcoatRoughness: 0.06 }),
+  flagshipBody: (c = 0x3b424c) => new THREE.MeshPhysicalMaterial({
+    color: c,
+    metalness: 0.90,
+    roughness: 0.13,
+    roughnessMap: flakeMap(),
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06
+  }),
+  darkGunmetalChrome: (c = 0x2c333d) => new THREE.MeshPhysicalMaterial({
+    color: c,
+    metalness: 0.92,
+    roughness: 0.11,
+    roughnessMap: flakeMap(),
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.045,
+    envMapIntensity: 1.25
+  }),
   anod: (c = 0xb8862e) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.24, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
+  champagne: (c = 0xd1a654) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.18, clearcoat: 0.55, clearcoatRoughness: 0.08 }),
+  nitrideGold: (c = 0xe0b85a) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.14, clearcoat: 0.72, clearcoatRoughness: 0.05 }),
   chrome: () => new THREE.MeshStandardMaterial({ color: 0xe4e8ec, metalness: 1, roughness: 0.08 }),
   steel: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 1, roughness: 0.30 }),
   alu: (c = 0x8a9096) => new THREE.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.22 }),
@@ -114,6 +213,12 @@ const M = {
     });
     return m;
   },
+  walnut: () => new THREE.MeshPhysicalMaterial({
+    map: walnutTex(),
+    roughness: 0.30,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08
+  }),
   rubber: () => new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.7 })
 };
 
@@ -146,6 +251,20 @@ function screw(r, mat) {
   const g = new THREE.Group();
   g.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, r * 0.6, 14), mat));
   const slot = new THREE.Mesh(new THREE.BoxGeometry(r * 1.8, r * 0.3, r * 0.35), M.rubber()); slot.position.y = r * 0.3; g.add(slot);
+  return g;
+}
+function chamferedHex(radius, depth, mat, capMat = mat) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 6), mat);
+  core.rotation.z = Math.PI / 2;
+  g.add(core);
+  const capGeo = new THREE.CylinderGeometry(radius * 0.84, radius, depth * 0.18, 6);
+  for (const sd of [-1, 1]) {
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.rotation.z = Math.PI / 2;
+    cap.position.x = sd * (depth * 0.5 + depth * 0.09);
+    g.add(cap);
+  }
   return g;
 }
 /* line wound on a spool: fine crossing turns; cached for non-PE lines (fly backing / mono) */
@@ -188,8 +307,14 @@ function peSpoolMat(repeat = [8, 4]) {
     clearcoat: 0.16,
     clearcoatRoughness: 0.32
   });
+  applyOptionalCustomStem(m, 'line_pe_8braid_multicolor_macro', { repeat, srgb: true });
   applyCustomMap(m, 'map', 'braid_pe8_normal_slimshi.jpg', { repeat, srgb: true });
   applyCustomMap(m, 'bumpMap', 'braid_pe8_normal_slimshi.jpg', { repeat, srgb: false });
+  return m;
+}
+function reelSpoolAccentMat(color, repeat = [1.5, 1]) {
+  const m = M.anod(color);
+  applyOptionalCustomStem(m, 'reel_spool_anodized_cnc_gold', { repeat, srgb: true });
   return m;
 }
 /* Sculpted 3D swept crank arm from a path of [x, y, z] points with rectangular rounded cross-section */
@@ -215,6 +340,55 @@ function sweptCrankArm(pts, r0, r1, mat) {
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
   return m;
+}
+/* multi-section sculpted shell along local z; each section is { z, rx, ry, x, y, flat, crown, under } */
+function loftSectionsZ(sections, mat, radial = 36) {
+  const pos = [], uv = [], idx = [];
+  const rings = sections.length;
+  for (let i = 0; i < rings; i++) {
+    const s = sections[i];
+    for (let j = 0; j <= radial; j++) {
+      const u = j / radial;
+      const a = u * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const side = 1 - (s.flat || 0) * Math.pow(Math.abs(sa), 1.7);
+      const crown = 1 + (s.crown || 0) * Math.max(0, sa);
+      const under = 1 - (s.under || 0) * Math.max(0, -sa);
+      pos.push(
+        (s.x || 0) + ca * s.rx * side,
+        (s.y || 0) + sa * s.ry * crown * under,
+        s.z
+      );
+      uv.push(u, i / Math.max(1, rings - 1));
+      if (i < rings - 1 && j < radial) {
+        const a0 = i * (radial + 1) + j;
+        const b0 = a0 + radial + 1;
+        idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+      }
+    }
+  }
+  const addCap = (si, flip) => {
+    const base = si * (radial + 1);
+    const c = sections[si];
+    const ci = pos.length / 3;
+    pos.push(c.x || 0, c.y || 0, c.z);
+    uv.push(0.5, si / Math.max(1, rings - 1));
+    for (let j = 0; j < radial; j++) {
+      if (flip) idx.push(ci, base + j + 1, base + j);
+      else idx.push(ci, base + j, base + j + 1);
+    }
+  };
+  addCap(0, true);
+  addCap(rings - 1, false);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 /* merge the meshes that are direct children of each group (recursively), one per material;
@@ -333,7 +507,7 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
   const s = size;
   const g = new THREE.Group();
   const body = new THREE.Group(); body.scale.setScalar(s); body.position.y = SEAT; g.add(body);
-  const bm = M.body(bodyColor), am = M.anod(accent), ch = M.chrome(), st = M.steel(), rb = M.rubber(), ck = M.cork();
+  const bm = M.flagshipBody(bodyColor || 0x343a42), am = M.champagne(accent), spoolAm = reelSpoolAccentMat(accent, [1.8, 1.1]), ch = M.chrome(), st = M.steel(), rb = M.rubber(), ck = M.cork(), tiGold = M.nitrideGold(0xe0bc62);
   const AX = 0.058;                                      // spool axis, below the foot
   const FT = 0.027;                                      // half the foot's length (a 54 mm foot)
   // foot: a flat tongue 54 x 13 mm with a low crown, its underside seated in the reel seat
@@ -354,8 +528,13 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
   }
   // gearbox: a squat housing, 31 wide x 44 tall x 46 long, a right screw-cap, the left drive plate
   {
-    const gb = latheZ([[0, -0.017], [0.019, -0.016], [0.0222, -0.011], [0.0232, -0.002], [0.022, 0.009], [0.0175, 0.021], [0.0095, 0.028], [0, 0.029]], bm, 44);
-    gb.scale.set(0.66, 1, 1.0); gb.position.set(0, AX, 0.006); body.add(gb);
+    const gb = loftSectionsZ([
+      { z: -0.020, rx: 0.014, ry: 0.016, y: AX + 0.001, flat: 0.16, crown: 0.08 },
+      { z: -0.008, rx: 0.019, ry: 0.021, y: AX + 0.003, flat: 0.24, crown: 0.10, under: 0.08 },
+      { z: 0.007, rx: 0.023, ry: 0.023, y: AX + 0.002, flat: 0.28, crown: 0.12, under: 0.10 },
+      { z: 0.020, rx: 0.018, ry: 0.018, y: AX + 0.001, flat: 0.18, crown: 0.06 }
+    ], bm, 44);
+    body.add(gb);
     // right-side dust cap (-x in local = world right since spinning reel hangs with !onTop)
     const cov = latheZ([[0, 0], [0.0112, 0], [0.0126, 0.0018], [0.0122, 0.0038], [0, 0.0044]], bm, 32);
     cov.scale.set(1, 1.42, 1); cov.rotation.y = -Math.PI / 2; cov.position.set(-0.0146, AX, 0.008); body.add(cov);
@@ -397,10 +576,20 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     // the line roller: a teardrop bail-arm cam housing on +x, polished titanium/chrome line roller
     const housing = new THREE.Mesh(new RoundedBoxGeometry(0.0058, 0.0080, 0.0110, 2, 0.0020), am);
     housing.position.set(BR - 0.0016, -0.0012, 0.0022); housing.rotation.z = -0.28; bailPivot.add(housing);
-    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.0029, 0.0029, 0.0064, 20), ch);
+    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0021, 0.0068, 20), tiGold);
+    roller.rotation.z = Math.PI / 2;
     roller.position.set(BR + 0.0012, -0.0016, 0.0022); bailPivot.add(roller);
-    const rollerNut = new THREE.Mesh(new THREE.CylinderGeometry(0.0015, 0.0015, 0.0076, 12), am);
-    rollerNut.position.copy(roller.position); bailPivot.add(rollerNut);
+    const rollerCollarGeo = new THREE.CylinderGeometry(0.00115, 0.00115, 0.0078, 12);
+    for (const dz of [-0.0027, 0.0027]) {
+      const collar = new THREE.Mesh(rollerCollarGeo, ch);
+      collar.rotation.z = Math.PI / 2;
+      collar.position.set(BR + 0.0012, -0.0016, 0.0022 + dz);
+      bailPivot.add(collar);
+    }
+    const rollerNut = chamferedHex(0.00155, 0.0082, am, tiGold);
+    rollerNut.position.set(BR + 0.0012, -0.0016, 0.0022);
+    rollerNut.rotation.x = Math.PI / 2;
+    bailPivot.add(rollerNut);
     // the hinge: a boss on the -x arm and its pivot screw
     const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.010, 16), bm);
     boss.position.set(-BR + 0.0016, -0.0012, 0.0022); bailPivot.add(boss);
@@ -419,14 +608,21 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     spoolG.add(latheZ([
       [0.0184, 0.0068], [0.0210, 0.0060], [0.0222, 0.0018], [0.0222, -0.0026],
       [0.0208, -0.0034], [0.0046, -0.0036], [0.0046, -0.0230], [0.0206, -0.0234]
-    ], am, 48));
+    ], spoolAm, 48));
     // Machined lightening flutes around the skirt
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
-      const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.0017, 0.0017, 0.0012, 10), bm);
+      const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.0016, 0.0016, 0.0021, 10), spoolAm);
       fl.position.set(Math.cos(a) * 0.0218, Math.sin(a) * 0.0218, 0.0015);
       fl.rotation.z = a + Math.PI / 2;
       spoolG.add(fl);
+    }
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.0010, 0.0062, 0.0013), bm);
+      slot.position.set(Math.cos(a) * 0.0205, Math.sin(a) * 0.0205, 0.0012);
+      slot.rotation.z = a;
+      spoolG.add(slot);
     }
     // 8-strand PE wound line cylinder (inner radius 0.0032 sits inside 0.0046 metal arbor)
     spoolLineMat = peSpoolMat([9, 4]);
@@ -434,12 +630,19 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
       [0.0032, -0.0035], [R_SPIN_FULL * 0.96, -0.0035], [R_SPIN_FULL, -0.0050],
       [R_SPIN_FULL, -0.0215], [R_SPIN_FULL * 0.95, -0.0231], [0.0032, -0.0231]
     ], spoolLineMat, 48));
-    // Front flange, polished AR-C propulsion lip, carbon-fibre drag washer & fluted drag knob
+    // Front flange, polished AR-C propulsion lip with TiN slant ring, carbon-fibre drag washer & fluted drag knob
     spoolG.add(latheZ([[0.0155, -0.0233], [0.0208, -0.0238], [0.0222, -0.0256], [0.0212, -0.0274], [0.0156, -0.0277]], bm, 48));
+    spoolG.add(latheZ([[0.0208, -0.0242], [0.0226, -0.0255], [0.0219, -0.0269], [0.0205, -0.0264]], tiGold, 48));
     spoolG.add(latheZ([[0.0214, -0.0248], [0.0223, -0.0256], [0.0216, -0.0265], [0.0206, -0.0264]], ch, 48));
     spoolG.add(latheZ([[0.0096, -0.0276], [0.0156, -0.0278], [0.0166, -0.0289]], M.carbonDrag(), 36));
-    spoolG.add(latheZ([[0, -0.0405], [0.0042, -0.0403], [0.0098, -0.0392], [0.0114, -0.0368], [0.0114, -0.0308], [0.0104, -0.0288]], rb, 36));
-    for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI * 2; const r = new THREE.Mesh(new THREE.BoxGeometry(0.0015, 0.0012, 0.0066), am); r.position.set(Math.cos(a) * 0.0114, Math.sin(a) * 0.0114, -0.0345); spoolG.add(r); }
+    spoolG.add(latheZ([[0, -0.0408], [0.0036, -0.0407], [0.0082, -0.0398], [0.0109, -0.0376], [0.0116, -0.0342], [0.0104, -0.0303], [0.0088, -0.0285]], rb, 42));
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2;
+      const petal = new THREE.Mesh(new THREE.BoxGeometry(0.0015, 0.0014, 0.0076), spoolAm);
+      petal.position.set(Math.cos(a) * 0.0116, Math.sin(a) * 0.0116, -0.0342);
+      petal.rotation.set(0.24, 0, a);
+      spoolG.add(petal);
+    }
   }
   /* Left-side 3D swept handle (`handleSide = -1`):
      Because a spinning reel hangs under the rod (`!onTop`), `makePlace(g, false)` orients local `+x`
@@ -448,9 +651,12 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
   const handle = new THREE.Group(); handle.position.set(0.0152, AX, 0.006); body.add(handle);
   const KX = 0.044, KY = 0.033, knobG = new THREE.Group();
   {
-    // Hex/fluted screw-in drive collar on the left gear hub
+    // Hex/fluted screw-in folding-nut collar on the left gear hub
     const nut = lathe([[0, 0], [0.0064, 0], [0.0070, 0.0045], [0.0052, 0.0095], [0, 0.010]], am, 24);
     nut.rotation.z = -Math.PI / 2; handle.add(nut);
+    const foldHex = chamferedHex(0.0058, 0.0084, am, tiGold);
+    foldHex.position.set(0.0018, 0, 0);
+    handle.add(foldHex);
     // 3D outward-swept sculpted forged-carbon crank arm (sweeps well clear of the 23.8 mm rotor/bail!)
     const arm3d = sweptCrankArm([
       [0.0075, -0.004, 0.000],
@@ -481,7 +687,7 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
   const ledger = lineLedger();
   const spoolCap = specCap || specSpool || Math.round(110 * s * s);
   const GEAR_SPIN = 5.6;                                           // authentic 5.6 : 1 bevel gear ratio
-  let spin = 0, bailA = 0, bailT = 0, spiral = 0, rLine = R_SPIN_FULL * s, coneAct = 0;
+  let spin = 0, bailA = 0, bailT = 0, bailLift = 0, bailLiftT = 0, spiral = 0, rLine = R_SPIN_FULL * s, coneAct = 0;
   const crank = crankEase();
   // Bail stops: closed (0) to ~92° open (-92° = -1.6057 rad)
   const bailT0 = 0, bailT1 = -92 * Math.PI / 180;
@@ -548,10 +754,11 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
       rotor.rotation.z = -spin * GEAR_SPIN;
       // Locomotive / worm-shaft cross-wind oscillation strokes spool evenly fore-and-aft
       const osc = (2 / Math.PI) * Math.asin(0.92 * Math.sin(spin * 0.95));
-      spoolG.position.z = -0.020 + 0.0068 * osc;
+      spoolG.position.z = -0.020 + 0.0022 * osc;
       if (bailDriven) { bailA = bailT0 + (bailT1 - bailT0) * bailK; bailDriven = false; }
       else bailA += (bailT - bailA) * Math.min(1, (dt || 0.016) * 16);
-      bailPivot.rotation.x = bailA;
+      bailLift += (bailLiftT - bailLift) * Math.min(1, (dt || 0.016) * 12);
+      bailPivot.rotation.x = bailA + (R.bailOpen ? 0 : -0.18 * bailLift);
       R.route();
     },
     route() {
@@ -575,6 +782,8 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     },
     setBail(open) { this.bailOpen = open; bailT = open ? bailT1 : bailT0; },
     bailDrive(k) { bailK = clamp(k, 0, 1); bailDriven = true; },
+    bailLift(k) { bailLiftT = clamp(k, 0, 1); },
+    bailPreview(k) { bailLiftT = clamp(k, 0, 1); },
     bailK: () => bailK,
     bailPoint(out) {
       rotor.updateWorldMatrix(true, true);
@@ -655,53 +864,134 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
 export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: bodyColor = 0x1a1d21, spoolCap: specCap = 0, spool: specSpool = 0 } = {}) {
   const g = new THREE.Group();
   const body = new THREE.Group(); body.position.y = SEAT; g.add(body);
-  const bm = M.body(bodyColor), am = M.anod(accent), ch = M.chrome(), al = M.alu(0x4e545a), st = M.steel(), ck = M.cork();
+  const bm = M.darkGunmetalChrome(bodyColor || 0x2c333d), am = M.champagne(0xd2ab57), spoolAm = reelSpoolAccentMat(0xc89c34, [1.6, 1.1]), ch = M.chrome(), al = M.alu(0x4e545a), st = M.steel(), ck = M.cork(), tiGold = M.nitrideGold(0xe0bc62);
+  applyCustomMap(bm, 'map', 'reel_baitcaster_gunmetal_pearl_coat_slimshi.jpg', {
+    repeat: [2.2, 1.6],
+    srgb: true,
+    onApply: (mat) => {
+      mat.color.setHex(0x2c333d);
+      mat.metalness = 0.92;
+      mat.roughness = 0.11;
+      mat.envMapIntensity = 1.25;
+    }
+  });
+  applyCustomMap(bm, 'bumpMap', 'reel_baitcaster_gunmetal_pearl_coat_slimshi.jpg', {
+    repeat: [2.2, 1.6],
+    srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.0010; }
+  });
   const SY = 0.030;                                        // spool axis, above the foot
   const HALF = 0.0245;                                     // half the width across the cheeks
   // foot: a 54 x 13 mm tongue with a crown, a stem up to the frame
   const foot = slab([[-0.027, 0.001], [0.027, 0.001], [0.0235, 0.0055], [-0.0235, 0.0055]], 0.013, bm, 0.001);
   foot.rotation.y = Math.PI / 2; body.add(foot);
-  const stem = slab([[-0.012, 0.005], [0.012, 0.005], [0.0155, SY - 0.019], [-0.0155, SY - 0.019]], 0.014, bm, 0.0018);
-  stem.rotation.y = Math.PI / 2; body.add(stem);
-  // side plates: left (-x) is the left-hand gearbox cheek, right (+x) is the smooth palming cheek
-  const tear = (rz, ry) => {
-    const sh = new THREE.Shape();
-    sh.moveTo(-rz, 0);
-    sh.bezierCurveTo(-rz, ry * 0.92, -rz * 0.15, ry * 1.12, rz * 0.55, ry * 0.98);
-    sh.bezierCurveTo(rz * 1.12, ry * 0.8, rz * 1.16, -ry * 0.72, rz * 0.6, -ry * 0.96);
-    sh.bezierCurveTo(-rz * 0.15, -ry * 1.1, -rz, -ry * 0.82, -rz, 0);
-    return sh;
-  };
-  const PLATE_T = 0.0105;
+  const stem = loftSectionsZ([
+    { z: -0.006, rx: 0.0095, ry: 0.0042, y: 0.010, flat: 0.12 },
+    { z: 0.010, rx: 0.0118, ry: 0.0070, y: 0.018, flat: 0.20, crown: 0.06 },
+    { z: 0.018, rx: 0.0125, ry: 0.0085, y: SY - 0.011, flat: 0.24, crown: 0.08 }
+  ], bm, 30);
+  body.add(stem);
+  // one-piece sculpted droplet frame with open thumb window and rounded palming cup
+  const shell = loftSectionsZ([
+    { z: -0.033, rx: 0.0118, ry: 0.0106, y: SY + 0.002, flat: 0.14, crown: 0.08 },
+    { z: -0.025, rx: 0.0178, ry: 0.0150, y: SY + 0.006, flat: 0.20, crown: 0.12 },
+    { z: -0.012, rx: 0.0228, ry: 0.0192, y: SY + 0.008, flat: 0.28, crown: 0.18, under: 0.10 },
+    { z: 0.005, rx: 0.0250, ry: 0.0208, y: SY + 0.007, flat: 0.30, crown: 0.16, under: 0.14 },
+    { z: 0.020, rx: 0.0215, ry: 0.0176, y: SY + 0.001, flat: 0.24, crown: 0.08, under: 0.12 },
+    { z: 0.031, rx: 0.0152, ry: 0.0125, y: SY - 0.006, flat: 0.18, crown: 0.04 }
+  ], bm, 48);
+  body.add(shell);
   for (const sd of [-1, 1]) {
-    const big = sd > 0 ? 1 : 0.94;
-    const pl = shapeSlab(tear(0.031 * big, 0.020 * big), PLATE_T, bm, 0.0022);
-    pl.rotation.y = Math.PI / 2;
-    pl.position.set(sd * (HALF - PLATE_T / 2), SY, -0.002 * sd);
-    body.add(pl);
-    const ringG = new THREE.Mesh(new THREE.TorusGeometry(0.0125, 0.00055, 6, 40), sd < 0 ? am : al);
-    ringG.rotation.y = Math.PI / 2; ringG.position.set(sd * (HALF + 0.0002), SY, 0.004); body.add(ringG);
+    const cup = loftSectionsZ([
+      { z: -0.012, rx: 0.0076, ry: 0.0100, x: sd * 0.0205, y: SY + 0.004, flat: 0.10, crown: 0.08 },
+      { z: 0.002, rx: 0.0100, ry: 0.0132, x: sd * 0.0215, y: SY + 0.006, flat: 0.10, crown: 0.10 },
+      { z: 0.018, rx: 0.0086, ry: 0.0110, x: sd * 0.0202, y: SY + 0.001, flat: 0.08, crown: 0.04 }
+    ], bm, 28);
+    body.add(cup);
   }
-  // frame rails across the top and bottom of the plates
-  for (const [y, z, r] of [[SY + 0.0165, -0.014, 0.0026], [SY - 0.0195, -0.014, 0.0034], [SY + 0.014, 0.021, 0.0024]]) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, HALF * 2 - 0.004, 16), bm);
-    b.rotation.z = Math.PI / 2; b.position.set(0, y, z); body.add(b);
+  // open thumb window rails and rear palm bridge
+  for (const sd of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.CapsuleGeometry(0.0022, 0.040, 5, 12), bm);
+    rail.rotation.z = Math.PI / 2;
+    rail.position.set(sd * 0.0115, SY + 0.0205, -0.002);
+    body.add(rail);
   }
-  // Left-side (-x = angler's left, camera-facing!) gear housing bulge & anodized cast-control cap
+  const bridge = new THREE.Mesh(new RoundedBoxGeometry(0.020, 0.006, 0.008, 2, 0.0024), bm);
+  bridge.position.set(0, SY + 0.0172, 0.0215);
+  body.add(bridge);
+  for (const x of [-0.0105, 0.0105]) {
+    const innerFrame = new THREE.Mesh(new THREE.TorusGeometry(0.0178, 0.0008, 8, 34), ch);
+    innerFrame.rotation.y = Math.PI / 2;
+    innerFrame.position.set(x, SY + 0.0004, -0.001);
+    body.add(innerFrame);
+  }
+  const rearHatch = new THREE.Mesh(new RoundedBoxGeometry(0.032, 0.008, 0.016, 3, 0.0032), M.rubber());
+  rearHatch.position.set(0, SY - 0.0108, 0.0185);
+  rearHatch.rotation.x = 0.34;
+  body.add(rearHatch);
+  // Left-side (-x = angler's left, camera-facing!) gear housing bulge & knurled cast-control cap
   {
-    const gh = latheX([[0, 0], [0.0145, 0], [0.0162, -0.004], [0.0142, -0.009], [0, -0.0105]], bm, 36);
-    gh.position.set(-HALF - 0.001, SY - 0.001, 0.006); body.add(gh);
-    const cc = latheX([[0, 0], [0.0055, 0], [0.0062, -0.0028], [0.0052, -0.005], [0, -0.0058]], am, 24);
-    cc.position.set(-HALF - 0.006, SY + 0.002, -0.009); body.add(cc);
+    const gh = loftSectionsZ([
+      { z: -0.006, rx: 0.0078, ry: 0.0100, x: -HALF - 0.0050, y: SY + 0.004, flat: 0.10 },
+      { z: 0.008, rx: 0.0104, ry: 0.0144, x: -HALF - 0.0068, y: SY + 0.006, flat: 0.12, crown: 0.08 },
+      { z: 0.022, rx: 0.0078, ry: 0.0106, x: -HALF - 0.0052, y: SY + 0.001, flat: 0.08 }
+    ], bm, 24);
+    body.add(gh);
+    const ccMat = M.champagne(0xd2ab57);
+    applyCustomMap(ccMat, 'map', 'reel_machined_knurl_tension_cap_slimshi.jpg', {
+      repeat: [1.4, 1.4],
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xe6ddc7); }
+    });
+    applyCustomMap(ccMat, 'bumpMap', 'reel_machined_knurl_tension_cap_slimshi.jpg', {
+      repeat: [1.4, 1.4],
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00075; }
+    });
+    const cc = latheX([[0, 0], [0.0056, 0], [0.0064, -0.0028], [0.0060, -0.0050], [0, -0.0062]], ccMat, 28);
+    cc.position.set(-HALF - 0.0078, SY + 0.002, -0.011);
+    body.add(cc);
+    for (const rr of [0.0042, 0.0032]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.00022, 6, 24), rr > 0.0035 ? M.rubber() : tiGold);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(-HALF - 0.0105, SY + 0.002, -0.011);
+      body.add(ring);
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const kn = new THREE.Mesh(new THREE.BoxGeometry(0.0009, 0.0010, 0.0023), ch);
+      kn.position.set(-HALF - 0.0088, SY + Math.cos(a) * 0.0048 + 0.002, -0.011 + Math.sin(a) * 0.0048);
+      kn.rotation.x = -a;
+      body.add(kn);
+    }
   }
-  // Magnetic brake dial on the right (+x) palming plate, with tick marks
+  // Magnetic brake dial on the right (+x) palming plate, with machined rings and tick marks
   {
-    const dial = latheX([[0, 0], [0.0105, 0], [0.0112, 0.0018], [0.0098, 0.0028], [0, 0.0032]], al, 32);
-    dial.position.set(HALF + 0.001, SY, 0.002); body.add(dial);
+    const dialMat = M.alu(0x4e545a);
+    applyCustomMap(dialMat, 'map', 'reel_baitcaster_dc_brake_dial_slimshi.jpg', {
+      repeat: [1.2, 1.2],
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xdadfe5); }
+    });
+    applyCustomMap(dialMat, 'bumpMap', 'reel_baitcaster_dc_brake_dial_slimshi.jpg', {
+      repeat: [1.2, 1.2],
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00075; }
+    });
+    const dial = latheX([[0, 0], [0.0105, 0], [0.0115, 0.0018], [0.0108, 0.0032], [0.0085, 0.0041], [0, 0.0044]], dialMat, 36);
+    dial.position.set(HALF + 0.0016, SY, 0.002); body.add(dial);
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(0.0080, 0.00055, 8, 32), am);
+    goldRing.rotation.y = Math.PI / 2; goldRing.position.set(HALF + 0.0034, SY, 0.002); body.add(goldRing);
+    const blackBrakeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0060, 0.00040, 8, 28), M.rubber());
+    blackBrakeRing.rotation.y = Math.PI / 2; blackBrakeRing.position.set(HALF + 0.0037, SY, 0.002); body.add(blackBrakeRing);
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.0042, 0.00035, 8, 28), ch);
+    innerRing.rotation.y = Math.PI / 2; innerRing.position.set(HALF + 0.0031, SY, 0.002); body.add(innerRing);
+    const centerCap = latheX([[0, 0], [0.0020, 0], [0.0026, 0.0008], [0.0024, 0.0016], [0, 0.0019]], tiGold, 24);
+    centerCap.position.set(HALF + 0.0040, SY, 0.002); body.add(centerCap);
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       const t = new THREE.Mesh(new THREE.BoxGeometry(0.0007, 0.0005, 0.0018), ch);
-      t.position.set(HALF + 0.0032, SY + Math.cos(a) * 0.0082, 0.002 + Math.sin(a) * 0.0082); t.rotation.x = -a; body.add(t);
+      t.position.set(HALF + 0.0046, SY + Math.cos(a) * 0.0082, 0.002 + Math.sin(a) * 0.0082); t.rotation.x = -a; body.add(t);
     }
   }
   /* spool: deep V-machined anodized flanges 34.8 mm across + solid deep arbor core;
@@ -716,7 +1006,7 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
       [0.0036, -0.0155], [0.0174, -0.0155], [0.0177, -0.0142],
       [0.0038, -0.0136], [0.0038, 0.0136],
       [0.0177, 0.0142], [0.0174, 0.0155], [0.0036, 0.0155]
-    ], am, 44));
+    ], spoolAm, 44));
     spoolLineMat = peSpoolMat([7, 3]);
     spoolG.add(latheX([
       [0.0028, -0.0138], [R_BAIT_FULL * 0.95, -0.0138], [R_BAIT_FULL, -0.0110],
@@ -727,10 +1017,51 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
       const h = new THREE.Mesh(new THREE.CylinderGeometry(0.0019, 0.0019, 0.0011, 10), M.rubber());
       h.rotation.z = Math.PI / 2; h.position.set(-0.0156, Math.cos(a) * 0.0108, Math.sin(a) * 0.0108); spoolG.add(h);
     }
+    for (let row = -1; row <= 1; row++) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + row * 0.24;
+        const port = new THREE.Mesh(new THREE.CylinderGeometry(0.00135, 0.00115, 0.0011, 6), am);
+        port.rotation.z = Math.PI / 2;
+        port.position.set(0.0146, Math.cos(a) * (0.0068 + Math.abs(row) * 0.0022), Math.sin(a) * (0.0068 + Math.abs(row) * 0.0022));
+        spoolG.add(port);
+      }
+    }
+    for (let row = -1; row <= 1; row++) {
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + row * 0.34 + Math.PI / 5;
+        const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.00175, 0.00155, 0.00052, 6), tiGold);
+        frame.rotation.z = Math.PI / 2;
+        frame.position.set(0.01515, Math.cos(a) * (0.0060 + Math.abs(row) * 0.0020), Math.sin(a) * (0.0060 + Math.abs(row) * 0.0020));
+        spoolG.add(frame);
+      }
+    }
   }
   // thumb bar (clutch): behind the spool, between the cheeks
   const thumb = new THREE.Group(); thumb.position.set(0, SY - 0.0175, 0.0155); body.add(thumb);
-  { const bar = slab([[-0.0155, -0.0018], [0.0155, -0.0018], [0.0145, 0.0032], [-0.0145, 0.0032]], 0.0092, am, 0.0016); bar.rotation.x = Math.PI / 2 + 0.3; thumb.add(bar); }
+  {
+    const bar = loftSectionsZ([
+      { z: -0.010, rx: 0.014, ry: 0.0032, y: 0.0004, flat: 0.20, crown: 0.10 },
+      { z: 0.000, rx: 0.016, ry: 0.0045, y: 0.0014, flat: 0.22, crown: 0.12 },
+      { z: 0.010, rx: 0.0136, ry: 0.0034, y: -0.0002, flat: 0.18, crown: 0.08 }
+    ], M.rubber(), 24);
+    bar.rotation.x = Math.PI / 2 + 0.26;
+    thumb.add(bar);
+  }
+  // T-wing style line guide nose and worm-slider jewel
+  const tWing = new THREE.Group(); tWing.position.set(0, SY + 0.0028, -0.0278); body.add(tWing);
+  const tTop = new THREE.Mesh(new RoundedBoxGeometry(0.0118, 0.0028, 0.0064, 2, 0.0010), am);
+  const tStem = new THREE.Mesh(new RoundedBoxGeometry(0.0038, 0.0068, 0.0040, 2, 0.0010), am);
+  const tFunnelL = new THREE.Mesh(new RoundedBoxGeometry(0.0044, 0.0044, 0.0034, 2, 0.0010), ch);
+  const tFunnelR = tFunnelL.clone();
+  tFunnelL.position.set(-0.0040, -0.0034, 0);
+  tFunnelR.position.set(0.0040, -0.0034, 0);
+  tTop.position.y = 0.0028;
+  tStem.position.y = -0.0012;
+  tWing.add(tTop, tStem, tFunnelL, tFunnelR);
+  const guideSlide = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 0.0072, 10), ch);
+  guideSlide.rotation.z = Math.PI / 2;
+  guideSlide.position.set(0, -0.0096, 0);
+  tWing.add(guideSlide);
   // level-wind: diamond-grooved worm shaft + travelling pawl guide whose ceramic eye moves lineExit.x
   const lw = new THREE.Group(); lw.position.set(0, SY - 0.0035, -0.0245); body.add(lw);
   const wormG = new THREE.Group(); wormG.position.y = 0.0038; lw.add(wormG);
@@ -756,9 +1087,14 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
     const hub = latheX([[0, 0], [0.0042, 0], [0.0042, -0.0032], [0, -0.0032]], am, 20); star.add(hub);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const p = new THREE.Mesh(new RoundedBoxGeometry(0.0026, 0.0125, 0.0042, 2, 0.0012), am);
-      p.position.set(-0.0018 - Math.abs(Math.sin(a)) * 0.001, Math.cos(a) * 0.0085, Math.sin(a) * 0.0085);
-      p.rotation.set(-a, 0, 0.18); star.add(p);
+      const p = new THREE.Mesh(new RoundedBoxGeometry(0.0027, 0.0148, 0.0048, 2, 0.0012), am);
+      p.position.set(-0.0016 - Math.abs(Math.sin(a)) * 0.0011, Math.cos(a) * 0.0094, Math.sin(a) * 0.0094);
+      p.rotation.set(-a, 0, 0.20);
+      star.add(p);
+      const facet = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0021, 0.0034, 4), tiGold);
+      facet.position.set(-0.0033, Math.cos(a) * 0.0134, Math.sin(a) * 0.0134);
+      facet.rotation.set(-a, 0, Math.PI / 4);
+      star.add(facet);
     }
   }
   // Left-side (`-x` = World Left, `handleSide = -1`) gull-wing swept handle + Cork/EVA paddles
@@ -775,15 +1111,27 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
       [0.0145, PY, 0]
     ], [0.0019, 0.0044], [0.0019, 0.0044], M.carbonHandle());
     handle.add(gullArm);
+    const knobMat = M.eva();
+    applyCustomMap(knobMat, 'map', 'reel_paddle_knob_eva_softtouch_slimshi.jpg', {
+      repeat: [1.6, 2.2],
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xcfd7db); }
+    });
+    applyCustomMap(knobMat, 'bumpMap', 'reel_paddle_knob_eva_softtouch_slimshi.jpg', {
+      repeat: [1.6, 2.2],
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.0011; }
+    });
     for (const sd of [-1, 1]) {
       const stemH = new THREE.Mesh(new THREE.CylinderGeometry(0.0017, 0.0017, PX - 0.0145, 10), st);
       stemH.rotation.z = Math.PI / 2; stemH.position.set(0.0145 + (PX - 0.0145) / 2, sd * PY, 0); handle.add(stemH);
       const pg = new THREE.Group(); pg.position.set(PX, sd * PY, 0); handle.add(pg); paddles.push(pg);
-      const padEva = new THREE.Mesh(new RoundedBoxGeometry(0.0076, 0.0195, 0.0088, 3, 0.0034), M.eva());
-      const padCork = new THREE.Mesh(new RoundedBoxGeometry(0.0056, 0.0135, 0.0092, 2, 0.0026), ck);
-      const capK = latheX([[0, 0], [0.0030, 0], [0.0030, 0.0014], [0, 0.0018]], am, 14);
-      capK.position.x = 0.0038;
-      pg.add(padEva, padCork, capK);
+      const padEva = new THREE.Mesh(new RoundedBoxGeometry(0.0096, 0.0172, 0.0072, 4, 0.0028), knobMat);
+      const padInset = new THREE.Mesh(new RoundedBoxGeometry(0.0064, 0.0115, 0.0056, 2, 0.0018), ck);
+      padInset.position.z = -0.0002;
+      const capK = latheX([[0, 0], [0.0036, 0], [0.0036, 0.0015], [0, 0.0020]], am, 16);
+      capK.position.x = 0.0048;
+      pg.add(padEva, padInset, capK);
     }
   }
   bake(body);
@@ -929,7 +1277,7 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
   const body = new THREE.Group(); body.position.y = SEAT; g.add(body);
   // a 300-class CNC lever-drag jigging reel: plates 68 mm across, drum 60, left power handle
   const K = 0.76; body.scale.setScalar(K);
-  const gold = M.anod(0xc8962e), bm = M.body(bodyColor), al = M.alu(0x3a4046), ch = M.chrome(), st = M.steel(), ck = M.cork();
+  const gold = M.champagne(0xc8962e), spoolGold = reelSpoolAccentMat(0xc8962e, [1.8, 1.2]), bm = M.flagshipBody(bodyColor), al = M.alu(0x3a4046), ch = M.chrome(), st = M.steel(), ck = M.walnut();
   const SY = 0.05;
   // the rod clamp: a saddle on the seat, two bolts
   const clampM = slab([[-0.035, 0], [0.035, 0], [0.03, 0.006], [-0.03, 0.006]], 0.02, bm, 0.0015); clampM.rotation.y = Math.PI / 2; body.add(clampM);
@@ -939,6 +1287,12 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
     const plate = lathe([[0, 0], [0.04, 0], [0.044, 0.002], [0.045, 0.006], [0.044, 0.011], [0.041, 0.013], [0.03, 0.013], [0.029, 0.014], [0.018, 0.014], [0.016, 0.017], [0, 0.018]], sd < 0 ? gold : al, 56);
     plate.rotation.z = -sd * Math.PI / 2; plate.position.set(sd * 0.033, SY, 0); body.add(plate);
     const groove = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.0008, 6, 48), sd < 0 ? al : gold); groove.rotation.y = Math.PI / 2; groove.position.set(sd * 0.0462, SY, 0); body.add(groove);
+    for (let i = 0; i < 4; i++) {
+      const heat = new THREE.Mesh(new THREE.TorusGeometry(0.029 + i * 0.0024, 0.00034, 6, 42), sd < 0 ? gold : ch);
+      heat.rotation.y = Math.PI / 2;
+      heat.position.set(sd * 0.0452, SY, 0);
+      body.add(heat);
+    }
     for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.3; const sc = screw(0.0014, st); sc.rotation.z = -sd * Math.PI / 2; sc.position.set(sd * 0.0465, SY + Math.cos(a) * 0.038, Math.sin(a) * 0.038); body.add(sc); }
   }
   for (const [y, z] of [[SY + 0.04, 0.012], [SY - 0.035, 0.026], [SY - 0.035, -0.026]]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.066, 18), bm); b.rotation.z = Math.PI / 2; b.position.set(0, y, z); body.add(b); }
@@ -950,12 +1304,34 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
     [0.0085, -0.028], [0.0395, -0.028], [0.0405, -0.0258],
     [0.0088, -0.0242], [0.0088, 0.0242],
     [0.0405, 0.0258], [0.0395, 0.028], [0.0085, 0.028]
-  ], gold, 56));
+  ], spoolGold, 56));
   const drumLineMat = peSpoolMat([10, 5]);
   drumG.add(latheX([
     [0.0068, -0.0240], [R_CONV_FULL * 0.96, -0.0238], [R_CONV_FULL, -0.020],
     [R_CONV_FULL, 0.020], [R_CONV_FULL * 0.96, 0.0238], [0.0068, 0.0240]
   ], drumLineMat, 56));
+  const lw = new THREE.Group(); lw.position.set(0, SY + 0.003, -0.031); body.add(lw);
+  const wormG = new THREE.Group(); wormG.position.y = 0.0046; lw.add(wormG);
+  {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.071, 16), bm);
+    tube.rotation.z = Math.PI / 2; lw.add(tube);
+    const worm = new THREE.Mesh(new THREE.CylinderGeometry(0.0020, 0.0020, 0.071, 12), st);
+    worm.rotation.z = Math.PI / 2; wormG.add(worm);
+    for (let i = -6; i <= 6; i++) {
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.0021, 0.00026, 5, 12), ch);
+      collar.rotation.y = Math.PI / 2 + 0.28; collar.position.x = i * 0.0052; wormG.add(collar);
+    }
+    const guide = new THREE.Group(); lw.add(guide);
+    const pawlCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0031, 0.0031, 0.0064, 12), spoolGold);
+    pawlCap.rotation.z = Math.PI / 2; pawlCap.position.y = 0.0046; guide.add(pawlCap);
+    const post = new THREE.Mesh(new RoundedBoxGeometry(0.0050, 0.0130, 0.0062, 2, 0.0014), bm);
+    post.position.y = 0.0078; guide.add(post);
+    const eyeFrame = new THREE.Mesh(new THREE.TorusGeometry(0.0027, 0.00068, 8, 20), spoolGold);
+    eyeFrame.position.y = 0.0142; guide.add(eyeFrame);
+    const eyeSic = new THREE.Mesh(new THREE.TorusGeometry(0.0020, 0.00046, 8, 18), M.rubber());
+    eyeSic.position.y = 0.0142; guide.add(eyeSic);
+    lw.userData.guide = guide;
+  }
   // lever drag (kept at +0.047 for sea_slimshi right-hand lever animation), clicker, left swept power handle
   const lever = new THREE.Group(); lever.position.set(0.047, SY + 0.012, -0.006); body.add(lever);
   {
@@ -996,6 +1372,17 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
   const LOG = turnLog();
   const lineMesh = drumG.children.find((c) => c.material === drumLineMat);
   const ledger = lineLedger();
+  function syncLevelWind() {
+    const spoolTheta = spin * GEAR_CONV + out;
+    drumG.rotation.x = spoolTheta;
+    wormG.rotation.x = spoolTheta * 0.32;
+    const guide = lw.userData.guide;
+    if (guide) {
+      const tri = (2 / Math.PI) * Math.asin(0.96 * Math.sin(spoolTheta * 0.058));
+      guide.position.x = tri * 0.0245;
+      R.lineExit.x = guide.position.x * K;
+    }
+  }
 
   function applySpoolFill(outM) {
     const fill = clamp(1 - outM / spoolCap, 0.25, 1.0);
@@ -1011,7 +1398,8 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
   const CONV_SHAPES = [
     box('foot', v3(0, 0.003, 0), [0.012, 0.003, 0.035], 0.0015),
     cyl('body', v3(-0.051, SY, 0), v3(0.051, SY, 0), 0.0455),
-    box('body', v3(0, 0.012, 0), [0.03, 0.007, 0.027], 0.003)
+    box('body', v3(0, 0.012, 0), [0.03, 0.007, 0.027], 0.003),
+    cyl('levelwind', v3(-0.0355, SY + 0.003, -0.031), v3(0.0355, SY + 0.003, -0.031), 0.0042)
   ];
   const CONV_HANDLE = [
     cap('crank', v3(0.006, -0.014, 0), v3(0.0195, CY_KNOB, 0), 0.0055),
@@ -1032,7 +1420,7 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
       const rawD = dt === undefined ? (rate || 0) : rate * dt;
       LOG.crank += rawD; LOG.wound += Math.abs(rawD) * GEAR_CONV * rLine;
       handle.rotation.x = spin;
-      drumG.rotation.x = spin * GEAR_CONV + out;
+      syncLevelWind();
     },
     setBail(open) { this.bailOpen = open; lever.rotation.x = open ? 0.6 : -0.35; },
     // Falling jig or surging pelagic strips line off the drum (-x forward spin); crank stays locked
@@ -1040,7 +1428,7 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
       if (!(m > 0)) return;
       LOG.paid += m;
       out -= m / Math.max(1e-4, rLine);
-      drumG.rotation.x = spin * GEAR_CONV + out;
+      syncLevelWind();
       ledger.paid += m;
     },
     peel(ds) { R.payOut(ds); },
@@ -1051,8 +1439,8 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
       updateSpoolColor(m + (R._guideLen || 1.75));
       if (free > 0) {
         out -= free / Math.max(1e-4, rLine);
-        drumG.rotation.x = spin * GEAR_CONV + out;
       }
+      syncLevelWind();
     },
     syncLineColor(sTotal, lineOutOpt) {
       updateSpoolColor(sTotal);
@@ -1066,6 +1454,7 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
       return pushShapes(o, handle, CONV_HANDLE, K);
     }
   };
+  syncLevelWind();
   return R;
 }
 
@@ -1081,7 +1470,7 @@ export function reelFor(spec = { kind: 'spin', size: 1 }) {
 export function flyReel({ lineColor = 0xd6e84a, backing = 0xf2efe6, frameColor = 0x2a3034, accent = 0x8a6a3a } = {}) {
   const g = new THREE.Group();
   const body = new THREE.Group(); body.position.y = SEAT; g.add(body);
-  const fm = M.anod(frameColor), am = M.anod(accent), st = M.steel();
+  const fm = M.flagshipBody(frameColor), am = M.champagne(accent), st = M.steel();
   const CY = 0.060, R = 0.0425, Wd = 0.030;
   const foot = slab([[-0.026, 0.001], [0.026, 0.001], [0.0225, 0.005], [-0.0225, 0.005]], 0.012, fm, 0.001); foot.rotation.y = Math.PI / 2; body.add(foot);
   const pillar = slab([[-0.008, 0.002], [0.008, 0.002], [0.012, CY - R + 0.004], [-0.012, CY - R + 0.004]], 0.008, fm, 0.0015); pillar.rotation.y = Math.PI / 2; body.add(pillar);
@@ -1092,6 +1481,12 @@ export function flyReel({ lineColor = 0xd6e84a, backing = 0xf2efe6, frameColor =
   for (const a of [Math.PI * 0.75, Math.PI * 1.25, Math.PI]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, Wd + 0.006, 10), fm); p.rotation.z = Math.PI / 2; p.position.set(0, CY + Math.cos(a) * (R + 0.001), Math.sin(a) * (R + 0.001)); body.add(p); }
   // drag knob on the back plate
   const dk = latheX([[0, 0], [0.011, 0], [0.012, 0.004], [0.01, 0.008], [0, 0.0085]], am, 28); dk.rotation.z = Math.PI / 2; dk.position.set(-Wd / 2 - 0.004, CY, 0); body.add(dk);
+  for (let i = 0; i < 3; i++) {
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.031 + i * 0.0032, 0.00034, 6, 44), am);
+    trim.rotation.y = Math.PI / 2;
+    trim.position.set(-Wd / 2 - 0.0005, CY, 0);
+    body.add(trim);
+  }
   // spool: front face with ports, a wide arbor with backing and fly line, the handle
   const spool = new THREE.Group(); spool.position.y = CY; body.add(spool);
   spool.add(latheX([[0.006, Wd / 2 - 0.001], [R, Wd / 2 - 0.001], [R + 0.0015, Wd / 2 + 0.0015], [R, Wd / 2 + 0.003], [0.006, Wd / 2 + 0.003]], fm, 64));
@@ -1102,7 +1497,7 @@ export function flyReel({ lineColor = 0xd6e84a, backing = 0xf2efe6, frameColor =
   // +x is World Left on a hanging (!onTop) fly reel
   const handle = new THREE.Group(); handle.position.x = Wd / 2 + 0.0032; spool.add(handle);
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 0.006, 10), st); stem.rotation.z = Math.PI / 2; stem.position.set(0.003, 0.033, 0); handle.add(stem);
-  const kn = latheX([[0, 0], [0.0055, 0.0005], [0.0062, 0.006], [0.0058, 0.02], [0.0048, 0.023], [0, 0.0235]], M.cork(), 24); kn.position.set(0.005, 0.033, 0); handle.add(kn);
+  const kn = latheX([[0, 0], [0.0055, 0.0005], [0.0062, 0.006], [0.0058, 0.02], [0.0048, 0.023], [0, 0.0235]], M.walnut(), 24); kn.position.set(0.005, 0.033, 0); handle.add(kn);
   bake(body);
   let spin = 0, rLine = 0.0385;
   const crank = crankEase();

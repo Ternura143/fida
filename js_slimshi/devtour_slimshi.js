@@ -36,6 +36,17 @@ const tourCss = `
   font: 13px/1.55 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 #devtour-root.off { display: none !important; }
+#devtour-root.modal-yield .dt-pill,
+#devtour-root.modal-yield .tour-card.dt-card {
+  opacity: .88;
+  box-shadow: 0 18px 42px -18px rgba(29, 58, 80, .26), 0 5px 14px -6px rgba(29, 58, 80, .12);
+}
+#devtour-root.modal-yield .dt-pill {
+  transform: scale(.96);
+}
+#devtour-root.modal-yield .tour-card.dt-card {
+  max-width: min(336px, calc(100vw - 24px));
+}
 
 /* Mini Q-bouncy capsule in bottom-left upper safe zone */
 .dt-pill {
@@ -412,6 +423,7 @@ export function createDevTour(game, ui, engine) {
   let active = true;
   let drawerOpen = false;
   let runSeq = 0;
+  let modalYielding = false;
 
   const zh = () => profile.settings.lang !== 'en';
   const tr = (a, b) => (zh() ? a : b);
@@ -479,6 +491,406 @@ export function createDevTour(game, ui, engine) {
     return makeFishLen(spId, sp, lenForWeightKg(spId, wantKg));
   }
 
+  function runGuarded(label, fn) {
+    try {
+      return fn && fn();
+    } catch (err) {
+      console.warn('[DevTour]', label, err);
+      return null;
+    }
+  }
+
+  function neutralInput(extra = {}) {
+    const gear = clamp(Math.round(game.reelGear || 3), 1, 5);
+    return {
+      nx: 0, ny: 0,
+      down: false, pressed: false, released: false, rightPressed: false,
+      dx: 0, dy: 0, wheel: 0, dragDelta: 0,
+      gear,
+      gearMul: [0.45, 0.7, 1, 1.35, 1.75][gear - 1] || 1,
+      space: false, keyT: false, keyR: false, letOut: false,
+      ...extra
+    };
+  }
+
+  function afterFrames(frames, fn) {
+    if (frames <= 0) {
+      runGuarded('afterFrames', fn);
+      return;
+    }
+    requestAnimationFrame(() => afterFrames(frames - 1, fn));
+  }
+
+  function tickModeOnce(extra = {}) {
+    const m = game.mode;
+    if (!m || typeof m.update !== 'function') return;
+    m.update(0.016, neutralInput(extra));
+  }
+
+  function queueAutoSpace(frames = 2, repeat = 2) {
+    afterFrames(frames, () => {
+      if (!active) return;
+      if (game.mode && typeof game.mode.land === 'function') game.mode.land();
+      else game.input?.keyPressed?.add('Space');
+      if ((!game.mode || typeof game.mode.land !== 'function') && repeat > 1) queueAutoSpace(2, repeat - 1);
+    });
+  }
+
+  function waitForSwimReady(fn, { maxFrames = 180 } = {}) {
+    let frames = 0;
+    const poll = () => {
+      if (!active) return;
+      const ready = game.view === 'swim'
+        && game.state === 'play'
+        && !!game.spot
+        && !!game.water
+        && !!game.mode
+        && !game.warmingCurtain;
+      if (ready) {
+        runGuarded('waitForSwimReady', () => fn(game.mode));
+        return;
+      }
+      if (frames++ < maxFrames) requestAnimationFrame(poll);
+    };
+    poll();
+  }
+
+  function resolveWaterPlacement(distM = 13, opts = {}) {
+    if (!game.spot || !game.water) return null;
+    const cam = engine.camera;
+    const yaw = game.camYaw || 0;
+    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const shorePad = opts.shorePad ?? 1.2;
+    const minCamDist = Math.max(0, opts.minCamDist ?? 12);
+    const attempts = [];
+    if (opts.point && opts.point.isVector3) attempts.push(opts.point.clone());
+    else if (Number.isFinite(opts.x) && Number.isFinite(opts.z)) attempts.push(new THREE.Vector3(opts.x, 0, opts.z));
+    else {
+      const baseDist = Math.max(distM, minCamDist > 0 ? minCamDist : 0);
+      for (let i = 0; i < 6; i++) attempts.push(cam.position.clone().addScaledVector(fwd, baseDist + i * 1.5));
+    }
+    let best = null;
+    for (const raw of attempts) {
+      const pt = raw.clone();
+      pt.y = 0;
+      if (game.spot.clampInWater) game.spot.clampInWater(pt, shorePad);
+      const wy = game.water.heightAt(pt.x, pt.z, game.time);
+      const depthM = Math.max(0.8, game.spot.depthAt ? game.spot.depthAt(pt.x, pt.z) : 1.8);
+      const bedY = wy - depthM;
+      const dist = Math.hypot(pt.x - cam.position.x, pt.z - cam.position.z);
+      const info = { pt, wy, bedY, depthM, dist };
+      best = best || info;
+      if (dist >= Math.max(0, minCamDist - 0.25)) {
+        best = info;
+        break;
+      }
+    }
+    if (best) best.pt.y = best.wy;
+    return best;
+  }
+
+  function syncFishAtPoint(m, pos, y = pos.y) {
+    if (!m) return;
+    const p = new THREE.Vector3(pos.x, y, pos.z);
+    if (m.fishPos) m.fishPos.copy(p);
+    else m.fishPos = p.clone();
+    if (m.fish && m.fish.group) {
+      m.fish.group.position.copy(p);
+      m.fish.group.visible = true;
+      m.fish.group.updateMatrixWorld(true);
+    }
+    if (m.landPos) m.landPos.copy(p);
+    if ('hookAt' in m) m.hookAt = null;
+  }
+
+  function applyFightPreset(m, opts = {}) {
+    const f = m && m.fight;
+    if (!f) return;
+    if (opts.dist != null) f.dist = opts.dist;
+    if (opts.stamina != null) f.stamina = opts.stamina;
+    if (opts.runNow) {
+      f.behaviour = 'run';
+      f.btime = Math.max(f.btime || 0, opts.runTime || 3.2);
+      f.heading = opts.heading != null ? opts.heading : (Math.random() < 0.5 ? -1.05 : 1.05);
+      f.lateral = opts.lateral != null ? opts.lateral : 0.82;
+      if ('lateralVel' in f) f.lateralVel = opts.lateralVel != null ? opts.lateralVel : 1.25;
+      if (f.lineKg) f.tension = Math.min(f.lineKg * 0.84, (f.dragKg || f.lineKg * 0.72) * 1.05);
+    }
+    if (opts.coverTarget) {
+      const cov = opts.coverTarget;
+      f.behaviour = 'run';
+      f.t = 3.0;
+      f.coverTarget = {
+        x: cov.x, z: cov.z,
+        r: cov.r || 3.0,
+        type: cov.type || 'snag',
+        abrasion: cov.abrasion != null ? cov.abrasion : 0.65,
+        turnNeed: cov.turnNeed != null ? cov.turnNeed : 1.0,
+        turnT: 0,
+        dur: 0,
+        maxDur: cov.maxDur != null ? cov.maxDur : 9.0
+      };
+      f.coverWorld = { x: cov.x, z: cov.z, r: cov.r || 3.0 };
+      f.inCover = true;
+      f.abrasion = cov.startAbrasion != null ? cov.startAbrasion : 0.18;
+    }
+    if (opts.readyToLand) {
+      f.stamina = opts.stamina != null ? opts.stamina : 0.01;
+      f.dist = opts.landDist != null ? opts.landDist : 1.9;
+      f.close = 1;
+      f.canLand = true;
+      f.behaviour = 'rest';
+      const landInfo = resolveWaterPlacement(opts.landWaterDist || 2.1, {
+        shorePad: opts.landShorePad ?? 0.55,
+        minCamDist: 1.8
+      });
+      if (landInfo) syncFishAtPoint(m, landInfo.pt, landInfo.wy - (opts.landDepthOffset != null ? opts.landDepthOffset : 0.08));
+      if (game.modeId === 'sea') {
+        m.depthM = opts.seaLandDepthM != null ? opts.seaLandDepthM : 0.55;
+        m.depthCap = m.depthM;
+        m.endK = 1;
+        m.beaten = true;
+        m.surfaced = false;
+      }
+    }
+  }
+
+  function deployTaiRig(m, distM = 13, opts = {}) {
+    if (!m) return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'reveal') m.reset && m.reset();
+    else if (!['ready', 'settling', 'waiting', 'striking'].includes(m.state) && m.reset) m.reset();
+    const info = resolveWaterPlacement(distM, { ...opts, minCamDist: opts.minCamDist ?? 9 });
+    if (!info) return null;
+    if (m.floatPos) m.floatPos.set(info.pt.x, info.wy, info.pt.z);
+    if (m.rigPos) m.rigPos.copy(m.floatPos);
+    if (m.rigPrev) m.rigPrev.copy(m.floatPos);
+    m.castSetDepth = clamp(info.depthM, 0.6, 4.5);
+    m.setDepth = clamp(info.depthM, 0.22, 4.5);
+    m.floatDy = 0;
+    m.dflyDy = 0;
+    m.biteNod = 0;
+    m.lie = 0;
+    m.pending = null;
+    m.schedule = [];
+    m.signal = null;
+    m.settleT = 2.2;
+    m.nextBiteIn = opts.nextBiteIn != null ? opts.nextBiteIn : 1.8;
+    m.state = opts.keepSettling ? 'settling' : 'waiting';
+    if (m.line && m.rod && m.rod.tipPos) {
+      m.line.pinEnd = true;
+      m.line.length = Math.max(m.rod.tipPos.distanceTo(m.floatPos) + 0.04, 0.68);
+    }
+    if (game.water && game.water.addRipple) game.water.addRipple(info.pt.x, info.pt.z, 0.14);
+    return info;
+  }
+
+  function deployLureRig(m, distM = 13, opts = {}) {
+    if (!m) return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'reveal') m.reset && m.reset();
+    else if (!['ready', 'retrieve', 'bite', 'snag'].includes(m.state) && m.reset) m.reset();
+    const info = resolveWaterPlacement(distM, opts);
+    if (!info) return null;
+    const depthOffset = opts.depthOffset != null ? opts.depthOffset : 0.35;
+    if (m.lurePos) m.lurePos.set(info.pt.x, info.wy - depthOffset, info.pt.z);
+    if (m.lureVel) m.lureVel.set(0, 0, 0);
+    m.depth = depthOffset;
+    m.state = 'retrieve';
+    m.falling = false;
+    m.pendingBite = null;
+    m.linePullKg = 0;
+    m.tension = 0;
+    m.nextFollow = Math.min(m.nextFollow || 9, 0.85);
+    if (m.lineOut != null) m.lineOut = Math.max(0.62, engine.camera.position.distanceTo(m.lurePos));
+    if (game.water && game.water.addRipple) game.water.addRipple(info.pt.x, info.pt.z, 0.18);
+    return info;
+  }
+
+  function deploySeaRig(m, distM = 13, opts = {}) {
+    if (!m) return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'reveal') m.reset && m.reset();
+    else if (!['ready', 'throw', 'drop', 'bottom', 'jig', 'soak', 'retrieve', 'bite', 'strike'].includes(m.state) && m.reset) m.reset();
+    if (opts.seaRig && m.rig !== opts.seaRig && typeof m.setRig === 'function' && ['ready', 'reveal'].includes(m.state)) {
+      m.setRig(opts.seaRig);
+    }
+    if (m.rig === 'topwater') {
+      const infoTop = resolveWaterPlacement(distM, opts);
+      if (!infoTop) return null;
+      if (m.lurePos) m.lurePos.set(infoTop.pt.x, infoTop.wy - 0.06, infoTop.pt.z);
+      m.depthM = 0.45;
+      m.state = 'retrieve';
+      if (game.water && game.water.addRipple) game.water.addRipple(infoTop.pt.x, infoTop.pt.z, 0.2);
+      return infoTop;
+    }
+    const bottomM = Math.max(6, m.bottomM || 48);
+    const targetDepth = clamp(opts.seaDepthM != null ? opts.seaDepthM : Math.min(bottomM - 0.6, Math.max(12, bottomM * 0.68)), 1.2, bottomM - 0.5);
+    m.depthM = targetDepth;
+    m.dropV = 0;
+    m.slack = 0;
+    m.letting = false;
+    m.falling = false;
+    m.pendingBite = null;
+    m.state = m.rig === 'live' ? 'soak' : 'jig';
+    if (m.bait) {
+      m.bait.placed = true;
+      m.bait.eaten = false;
+    }
+    tickModeOnce();
+    return { depthM: targetDepth };
+  }
+
+  function deployFlyRig(m, distM = 13, opts = {}) {
+    if (!m) return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'reveal') m.reset && m.reset();
+    else if (!['ready', 'drift', 'settle'].includes(m.state) && m.reset) m.reset();
+    const info = resolveWaterPlacement(distM, { ...opts, minCamDist: opts.minCamDist ?? 10 });
+    if (!info) return null;
+    if (m.flyPos) m.flyPos.set(info.pt.x, info.wy + 0.004, info.pt.z);
+    m.state = 'drift';
+    m.driftT = 0;
+    m.drag = 0;
+    m.rise = null;
+    m.risePulse = 0;
+    m.flyNod = 0;
+    m.nextRise = opts.nextRise != null ? opts.nextRise : 1.2;
+    if ('ropeInit' in m) m.ropeInit = false;
+    if ('slack' in m) m.slack = opts.slack != null ? opts.slack : Math.max(0.36, (m.L || 6) * 0.08);
+    if (m.rod && m.rod.tipPos && m.L != null) m.L = Math.max(m.L, m.rod.tipPos.distanceTo(m.flyPos) * 1.02 + 0.28);
+    if (game.water && game.water.addRipple) game.water.addRipple(info.pt.x, info.pt.z, 0.18);
+    return info;
+  }
+
+  function deployIceRig(m, distM = 13, opts = {}) {
+    if (!m) return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'tipland') {
+      if (m.resetAfterCatch) m.resetAfterCatch();
+      else if (m.reset) m.reset();
+    }
+    if (m.state === 'drill' || m.state === 'augerOut') {
+      m.drill = 1.05;
+      m.augT = 2;
+      if (game.spot && game.spot.cutHole && m.holePos) game.spot.cutHole(m.holePos.x, m.holePos.z, 0.105);
+      if (game.water && game.water.mesh && m.holePos) {
+        game.water.mesh.position.set(m.holePos.x, game.water.level, m.holePos.z);
+        game.water.mesh.visible = true;
+      }
+    }
+    if (!['ready', 'jig', 'bite'].includes(m.state)) {
+      if (m.resetAfterCatch) m.resetAfterCatch();
+      else if (m.reset) m.reset();
+    }
+    const bottom = Math.max(1.5, m.bottom || 5.5);
+    m.state = 'jig';
+    m.jigDepth = clamp(opts.jigDepth != null ? opts.jigDepth : bottom * 0.65, 0.8, bottom - 0.25);
+    m.jigV = 0;
+    m.nextFish = opts.nextFish != null ? opts.nextFish : 0.2;
+    if (m.jigPos && m.holePos) m.jigPos.set(m.holePos.x, game.water.level - 0.08 - m.jigDepth, m.holePos.z);
+    tickModeOnce();
+    return { depthM: m.jigDepth };
+  }
+
+  /* 防弹级合法水域抛投点与就位合成器 */
+  function ensureRigDeployedInWater(distM = 13, opts = {}) {
+    if (!game.spot || !game.water || !game.mode || game.warmingCurtain) {
+      waitForSwimReady(() => ensureRigDeployedInWater(distM, opts));
+      return null;
+    }
+    const m = game.mode;
+    return runGuarded('ensureRigDeployedInWater', () => {
+      if (game.modeId === 'tai') return deployTaiRig(m, distM, opts);
+      if (game.modeId === 'sea') return deploySeaRig(m, distM, opts);
+      if (game.modeId === 'fly') return deployFlyRig(m, distM, opts);
+      if (game.modeId === 'ice') return deployIceRig(m, distM, opts);
+      return deployLureRig(m, distM, opts);
+    });
+  }
+
+  function hookLiveFish(m, spId, wantKg, opts = {}) {
+    if (!game.spot || !game.water || !game.mode || game.warmingCurtain) {
+      waitForSwimReady(() => hookLiveFish(game.mode, spId, wantKg, opts));
+      return null;
+    }
+    if (!m || typeof m.hook !== 'function') return null;
+    const c = buildCatchByKg(spId, wantKg);
+    const deployDist = opts.deployDist != null ? opts.deployDist : (opts.dist != null ? opts.dist : (game.modeId === 'tai' ? 13 : 14));
+    if (game.modeId === 'tai') {
+      deployTaiRig(m, deployDist, opts);
+      m.hook(c, 1, opts.signalType || 'hei', 0);
+    } else if (game.modeId === 'sea') {
+      deploySeaRig(m, deployDist, opts);
+      tickModeOnce();
+      m.hook(c, {});
+    } else if (game.modeId === 'fly') {
+      deployFlyRig(m, deployDist, opts);
+      m.hook(c);
+    } else if (game.modeId === 'ice') {
+      deployIceRig(m, deployDist, opts);
+      tickModeOnce();
+      m.hook(c);
+    } else {
+      deployLureRig(m, deployDist, opts);
+      m.hook(c);
+    }
+    applyFightPreset(m, opts);
+    return c;
+  }
+
+  function triggerFlySipShowcase(spId = 'rainbow', wantKg = 2.8, opts = {}) {
+    waitForSwimReady((m) => {
+      const fallback = buildCatchByKg(spId, wantKg);
+      deployFlyRig(m, opts.deployDist != null ? opts.deployDist : 13, { ...opts, nextRise: 0.01, slack: 0.62 });
+      let frames = 0;
+      const poll = () => {
+        if (!active || game.modeId !== 'fly' || game.mode !== m) return;
+        const rise = m.rise;
+        if (rise && rise.phase === 'sip' && rise.t > 0.12) {
+          const c = rise.c || fallback;
+          const model = rise.model || null;
+          m.rise = null;
+          m.hook(c, model);
+          applyFightPreset(m, { ...opts, runNow: true, stamina: opts.stamina != null ? opts.stamina : 0.9, dist: opts.dist != null ? opts.dist : 11 });
+          return;
+        }
+        if (frames++ > 150) {
+          m.hook(fallback);
+          applyFightPreset(m, { ...opts, runNow: true, stamina: opts.stamina != null ? opts.stamina : 0.9, dist: opts.dist != null ? opts.dist : 11 });
+          return;
+        }
+        requestAnimationFrame(poll);
+      };
+      poll();
+    });
+  }
+
+  function triggerIceLockBite(opts = {}) {
+    waitForSwimReady((m) => {
+      deployIceRig(m, 13, opts);
+      const align = () => {
+        if (!active || game.modeId !== 'ice' || game.mode !== m) return;
+        const btm = m.bottom || 5.5;
+        m.state = 'jig';
+        m.jigDepth = clamp(opts.jigDepth != null ? opts.jigDepth : btm * 0.65, 1.2, btm - 0.5);
+        m.nextFish = -1;
+        tickModeOnce();
+        const fo = m.fishers && m.fishers[0];
+        if (!fo) {
+          if ((align.tries = (align.tries || 0) + 1) < 40) requestAnimationFrame(align);
+          return;
+        }
+        fo.interest = 0.95;
+        if (m.jigPos) fo.pos.copy(m.jigPos);
+        fo.model.group.position.copy(fo.pos);
+        m.state = 'bite';
+        m.biteT = 0;
+        m.biter = fo;
+        m.dipT = 0.98;
+        m.iceNod = 0.42;
+        sfx.tick && sfx.tick();
+        bus.emit('signal', 'bite');
+      };
+      align();
+    });
+  }
+
   /* Navigate to (spotId, modeId) if needed, wait safely for spot-loaded & curtain clear, then run fn */
   function goSwimAndRun(spotId, modeId, afterFn, { forceReload = false } = {}) {
     const mySeq = ++runSeq;
@@ -487,22 +899,10 @@ export function createDevTour(game, ui, engine) {
 
     const runSafe = () => {
       if (mySeq !== runSeq || !active) return;
-      let tries = 0;
-      const poll = () => {
+      waitForSwimReady(() => {
         if (mySeq !== runSeq || !active) return;
-        tries++;
-        const curtainBusy = !!game.warmingCurtain && tries < 55;
-        if (curtainBusy || game.state !== 'play' || !game.mode) {
-          if (tries < 90) requestAnimationFrame(poll);
-          return;
-        }
-        try {
-          afterFn && afterFn(game.mode);
-        } catch (err) {
-          console.warn('[DevTour] action warning:', err);
-        }
-      };
-      requestAnimationFrame(poll);
+        runGuarded('action warning', () => afterFn && afterFn(game.mode));
+      }, { maxFrames: 180 });
     };
 
     const alreadyHere = !forceReload
@@ -536,67 +936,17 @@ export function createDevTour(game, ui, engine) {
     }, 950);
   }
 
-  /* Place bait/lure at a clean forward point in the water and hook a fish safely */
-  function hookLiveFish(m, spId, wantKg, opts = {}) {
-    if (!m || typeof m.hook !== 'function') return null;
-    if (m.state === 'fight' || m.state === 'landing') m.reset && m.reset();
-
-    const c = buildCatchByKg(spId, wantKg);
-    const cam = engine.camera;
-    const yaw = game.camYaw || 0;
-    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-    const castDist = opts.dist || (game.modeId === 'tai' ? 8.5 : 13.5);
-    const pt = cam.position.clone().addScaledVector(fwd, castDist);
-    if (game.spot && game.spot.clampInWater) game.spot.clampInWater(pt, 0.45);
-    const wy = game.water ? game.water.heightAt(pt.x, pt.z, game.time) : 0;
-    pt.y = wy - (opts.depthOffset || 0.35);
-
-    if (game.modeId === 'tai') {
-      if (m.floatPos) m.floatPos.copy(pt).setY(wy);
-      m.hook(c, 1, 'hei', 0);
-    } else if (game.modeId === 'sea') {
-      m.depthM = opts.seaDepthM != null ? opts.seaDepthM : 18;
-      m.hook(c);
-    } else if (game.modeId === 'fly') {
-      if (m.flyPos) m.flyPos.copy(pt).setY(wy);
-      m.hook(c);
-    } else if (game.modeId === 'ice') {
-      m.jigDepth = opts.jigDepth || 3.2;
-      m.hook(c);
-    } else {
-      if (m.lurePos) m.lurePos.copy(pt);
-      m.depth = opts.depthOffset || 0.45;
-      m.hook(c);
+  game.devEnsureRigDeployedInWater = (distM = 13, opts = {}) => ensureRigDeployedInWater(distM, opts);
+  game.devAutoHookCurrentMode = () => {
+    const tgt = profile.devTarget && SPECIES[profile.devTarget.id]
+      ? { id: profile.devTarget.id, kg: (SPECIES[profile.devTarget.id].a * Math.pow(profile.devTarget.len, SPECIES[profile.devTarget.id].b)) / 1000 }
+      : null;
+    if (tgt) hookLiveFish(game.mode, tgt.id, tgt.kg, {});
+    else {
+      ensureRigDeployedInWater(game.modeId === 'tai' ? 13 : 14, {});
+      afterFrames(1, () => { if (game.mode && game.mode.forceHook) game.mode.forceHook(); });
     }
-
-    const f = m.fight;
-    if (f) {
-      if (opts.dist != null) f.dist = opts.dist;
-      if (opts.stamina != null) f.stamina = opts.stamina;
-      if (opts.runNow) {
-        f.behaviour = 'run';
-        f.btime = 3.2;
-        f.tension = Math.min(f.lineKg * 0.84, (f.dragKg || f.lineKg * 0.72) * 1.05);
-        f.lateral = 0.42;
-      }
-      if (opts.readyToLand) {
-        f.stamina = 0.03;
-        f.dist = opts.landDist || 1.55;
-        f.close = 1;
-        f.canLand = true;
-        f.behaviour = 'rest';
-        if (game.modeId === 'sea') {
-          m.depthM = 0.55;
-          m.depthCap = 0.55;
-          m.endK = 1;
-          m.beaten = true;
-          m.surfaced = false;
-          m.hookAt = null;
-        }
-      }
-    }
-    return c;
-  }
+  };
 
   function seedAquariumShowcase() {
     if (!Array.isArray(profile.aquarium)) profile.aquarium = [];
@@ -671,8 +1021,9 @@ export function createDevTour(game, ui, engine) {
           run: () => goSwimAndRun('reservoir', 'lure', () => {
             game.setTime('morning', 'clear');
             if (game.setPolarized) game.setPolarized(true);
+            ensureRigDeployedInWater(13, { depthOffset: 0.28 });
             ui.renderAll && ui.renderAll();
-            ui.toast && ui.toast(tr('🕶️ 偏振墨镜已开启（按 G 可随时摘戴对比反光）', '🕶️ Polarized lens ON (press G to compare)'));
+            ui.toast && ui.toast(tr('🕶️ 偏振墨镜已开启，路亚已自动落在合法浅水区（按 G 可随时摘戴对比）', '🕶️ Polarized lens ON, lure auto-deployed into legal water.'));
           })
         },
         {
@@ -695,19 +1046,21 @@ export function createDevTour(game, ui, engine) {
       tipEn: 'Combine <b>Left-Click reel + Right-Click/W pump</b> to feel the rod arc and line water-cut scream!',
       actions: [
         {
-          zh: '⚡ 一键挂 26kg 大青鱼（台钓切水啸叫）', en: '⚡ Hook 26kg Black Carp', tone: 'mint',
+          zh: '⚡ 14m 水中央挂 18kg 大青鱼狂冲切水', en: '⚡ 18kg Black Carp at 14m', tone: 'mint',
           run: () => goSwimAndRun('surge', 'tai', (m) => {
             game.setTime('morning', 'clear');
-            hookLiveFish(m, 'blackcarp', 26, { dist: 8.5, stamina: 0.94, runNow: true });
-            ui.toast && ui.toast(tr('🎣 26kg 巨青发力横冲！注意听大线切水啸叫与满弓竿弧！', '🎣 26kg Black Carp running hard!'));
+            ensureRigDeployedInWater(14, { keepSettling: false });
+            hookLiveFish(m, 'blackcarp', 18, { deployDist: 14, dist: 8.8, stamina: 0.94, runNow: true, lateral: 0.96 });
+            ui.toast && ui.toast(tr('🎣 18kg 大青鱼已在前方 14m 水中央高速横冲，立刻能听到紧绷主线切水啸叫！', '🎣 18kg Black Carp is already streaking across the water at 14m!'));
           })
         },
         {
-          zh: '⚡ 一键挂 8kg 狂暴海鲈（路亚双键连携）', en: '⚡ Hook 8kg Sea Bass', tone: 'amber',
+          zh: '⚡ 14m 水中央挂 18kg 海鲈狂冲切水', en: '⚡ 18kg Sea Bass at 14m', tone: 'amber',
           run: () => goSwimAndRun('coast', 'lure', (m) => {
             game.setTime('golden', 'clear');
-            hookLiveFish(m, 'seabass', 8.0, { dist: 14, stamina: 0.92, runNow: true });
-            ui.toast && ui.toast(tr('🌊 8kg 礁石海鲈狂冲洗鳃！按住右键/W 扬竿再松手收线！', '🌊 8kg Sea Bass on! Pump with Right-Click/W!'));
+            ensureRigDeployedInWater(14, { depthOffset: 0.35 });
+            hookLiveFish(m, 'seabass', 18, { deployDist: 14, dist: 14, stamina: 0.92, runNow: true, lateral: 1.02 });
+            ui.toast && ui.toast(tr('🌊 18kg 海鲈已在前方 14m 水中央横冲切水，直接右键/W 扬竿顶鱼即可！', '🌊 18kg Sea Bass is already ripping sideways at 14m!'));
           })
         }
       ]
@@ -728,22 +1081,17 @@ export function createDevTour(game, ui, engine) {
             if (game.setPolarized) game.setPolarized(true);
             const covList = (game.spot && game.spot.cover) || [];
             const snag = covList.find((c) => c.type === 'snag') || covList[0] || { x: -10, z: -18, r: 3.0, type: 'snag' };
-            if (m.state === 'fight' || m.state === 'landing') m.reset && m.reset();
-            const c = buildCatchByKg('bass', 4.2);
-            const wy = game.water ? game.water.heightAt(snag.x, snag.z, game.time) : 0;
-            if (m.lurePos) m.lurePos.set(snag.x, wy - 0.55, snag.z);
-            m.hook(c);
-            const f = m.fight;
-            if (f) {
-              const d = Math.hypot(snag.x - engine.camera.position.x, snag.z - engine.camera.position.z);
-              f.dist = Math.max(4, d - 1.5);
-              f.stamina = 0.85;
-              f.t = 3.0;
-              f.coverTarget = { x: snag.x, z: snag.z, r: snag.r || 3.0, type: snag.type || 'snag', abrasion: 0.65, turnNeed: 1.0, turnT: 0, dur: 0, maxDur: 9.0 };
-              f.coverWorld = { x: snag.x, z: snag.z, r: snag.r || 3.0 };
-              f.inCover = true;
-              f.abrasion = 0.18;
-            }
+            hookLiveFish(m, 'bass', 4.2, {
+              deployDist: 12,
+              x: snag.x,
+              z: snag.z,
+              depthOffset: 0.42,
+              dist: 6.8,
+              stamina: 0.85,
+              runNow: true,
+              lateral: 0.72,
+              coverTarget: snag
+            });
             ui.toast && ui.toast(tr('⚠️ 大鲈鱼已钻入水下老树桩！快按住右键/W 反向高扬拔出！', '⚠️ Bass in drowned stumps! Hold Right-Click/W & pull clear!'));
           })
         }
@@ -763,13 +1111,15 @@ export function createDevTour(game, ui, engine) {
           run: () => goSwimAndRun('ditch', 'tai', () => {
             game.setTime('morning', 'clear');
             if (game.setPolarized) game.setPolarized(true);
+            ensureRigDeployedInWater(12, { keepSettling: false, nextBiteIn: 2.4 });
             ui.renderAll && ui.renderAll();
-            ui.toast && ui.toast(tr('🪝 已抵臭水沟！晃动竿梢可看 3D 鱼钩摆锤触地，贴青苔墙抛竿测试防穿墙', '🪝 Move mouse before casting to see 3D hook pendulum & wall clamp'));
+            ui.toast && ui.toast(tr('🪝 已抵臭水沟，浮漂已自动稳稳落在合法深水区；现在可直接测青苔墙防穿模与跑铅躺底。', '🪝 Float auto-settled in legal water for instant wall-clamp and bottom-lead testing.'));
           })
         },
         {
           zh: '⚡ 打开水柱调漂切重铅跑铅躺底', en: '⚡ Open Float Tuner (Bottom Lead)', tone: 'mint',
           run: () => goSwimAndRun('ditch', 'tai', () => {
+            ensureRigDeployedInWater(12, { keepSettling: false, nextBiteIn: 2.0 });
             ui.tune && ui.tune();
           })
         }
@@ -785,21 +1135,23 @@ export function createDevTour(game, ui, engine) {
       tipEn: 'Click either button below, then <b>press [Space] immediately</b> to lunge the bronze toggle harpoon!',
       actions: [
         {
-          zh: '⚡ 远海船舷刷翻白 65kg 蓝鳍金枪', en: '⚡ Boat Rail: 65kg Bluefin Tuna', tone: 'amber',
+          zh: '⚡ 直接刺出鱼叉：船舷 65kg 蓝鳍金枪', en: '⚡ Harpoon 65kg Bluefin Now', tone: 'amber',
           run: () => goSwimAndRun('harbor', 'sea', (m) => {
             profile.settings.landingGear = 'auto'; save();
             game.setTime('morning', 'clear');
-            hookLiveFish(m, 'bluefin', 65, { readyToLand: true, landDist: 1.5 });
-            ui.toast && ui.toast(tr('🔱 65kg 蓝鳍金枪已在船舷翻白！请直接按【空格】刺出青铜鱼叉！', '🔱 65kg Bluefin belly-up at rail! Press [SPACE] to harpoon!'));
+            hookLiveFish(m, 'bluefin', 65, { readyToLand: true, landDist: 1.9, landWaterDist: 2.1, seaLandDepthM: 0.55 });
+            queueAutoSpace();
+            ui.toast && ui.toast(tr('🔱 65kg 蓝鳍金枪已在船舷外 2.1m 合法海水翻白，并已自动刺出青铜鱼叉！', '🔱 65kg Bluefin is already harpooned beside the rail in legal water!'));
           })
         },
         {
-          zh: '⚡ 礁石岸边刷翻白 22kg 黄条鰤巨物', en: '⚡ Reef Shore: 22kg Amberjack', tone: 'mint',
+          zh: '⚡ 直接刺出鱼叉：岸边 12kg 海鲈', en: '⚡ Harpoon 12kg Sea Bass Now', tone: 'mint',
           run: () => goSwimAndRun('coast', 'lure', (m) => {
             profile.settings.landingGear = 'auto'; save();
             game.setTime('golden', 'clear');
-            hookLiveFish(m, 'yellowtail', 22, { readyToLand: true, landDist: 1.65 });
-            ui.toast && ui.toast(tr('🔱 22kg 黄条鰤已在礁石浪边翻白！请直接按【空格】刺鱼叉！', '🔱 22kg Amberjack belly-up at rocks! Press [SPACE] to harpoon!'));
+            hookLiveFish(m, 'seabass', 12, { readyToLand: true, landDist: 1.9, landWaterDist: 2.1 });
+            queueAutoSpace();
+            ui.toast && ui.toast(tr('🔱 12kg 海鲈已在岸前 2.1m 合法水面翻白，并已自动刺出青铜鱼叉！', '🔱 12kg Sea Bass is already harpooned 2.1m off the bank!'));
           })
         }
       ]
@@ -814,21 +1166,23 @@ export function createDevTour(game, ui, engine) {
       tipEn: 'Press <b>[Space]</b> to gaff/net the tired fish, then <b>drag mouse</b> on the reveal stage to inspect 360°!',
       actions: [
         {
-          zh: '⚡ 刷 9kg 深海石斑（按空格 316 搭钩）', en: '⚡ 9kg Grouper (Space -> 316 Gaff)', tone: 'amber',
+          zh: '⚡ 直接下搭钩：12kg 海鲈 316 过舷', en: '⚡ Auto-Gaff 12kg Sea Bass', tone: 'amber',
           run: () => goSwimAndRun('coast', 'lure', (m) => {
-            profile.settings.landingGear = 'auto'; save();
+            profile.settings.landingGear = 'gaff'; save();
             game.setTime('morning', 'clear');
-            hookLiveFish(m, 'grouper', 9.0, { readyToLand: true, landDist: 1.55 });
-            ui.toast && ui.toast(tr('🪝 9kg 大石斑已翻白！按【空格】体验 316 不锈钢海钓搭钩 + 360° 端详！', '🪝 9kg Grouper tired! Press [SPACE] for 316 sea gaff!'));
+            hookLiveFish(m, 'seabass', 12.0, { readyToLand: true, landDist: 1.9, landWaterDist: 2.1 });
+            queueAutoSpace();
+            ui.toast && ui.toast(tr('🪝 12kg 海鲈已在脚前 2.1m 合法水面翻白，并已自动完成 316 搭钩过舷！', '🪝 12kg Sea Bass auto-gaffed beside the bank in legal water!'));
           })
         },
         {
-          zh: '⚡ 刷 3.2kg 极品鳜鱼（按空格硅胶抄网）', en: '⚡ 3.2kg Mandarin (Space -> Silicone Net)', tone: 'mint',
+          zh: '⚡ 直接下抄网：3.5kg 鳜鱼进硅胶网', en: '⚡ Auto-Net 3.5kg Mandarin', tone: 'mint',
           run: () => goSwimAndRun('reservoir', 'lure', (m) => {
             profile.settings.landingGear = 'net'; save();
             game.setTime('morning', 'clear');
-            hookLiveFish(m, 'mandarin', 3.2, { readyToLand: true, landDist: 1.5 });
-            ui.toast && ui.toast(tr('🕸️ 3.2kg 极品鳜鱼已翻白！按【空格】体验零摩尔纹硅胶蜂窝抄网！', '🕸️ 3.2kg Mandarin tired! Press [SPACE] for silicone net!'));
+            hookLiveFish(m, 'mandarin', 3.5, { readyToLand: true, landDist: 1.9, landWaterDist: 2.1 });
+            queueAutoSpace();
+            ui.toast && ui.toast(tr('🕸️ 3.5kg 鳜鱼已在脚前 2.1m 合法水面翻白，并已自动完成硅胶抄网起鱼！', '🕸️ 3.5kg Mandarin auto-netted beside the bank in legal water!'));
           })
         }
       ]
@@ -846,16 +1200,20 @@ export function createDevTour(game, ui, engine) {
           zh: '🚀 登船出海（远海黑潮）', en: '🚀 Board Offshore Boat', tone: 'sky',
           run: () => goSwimAndRun('harbor', 'sea', () => {
             game.setTime('morning', 'clear');
+            ensureRigDeployedInWater(13, { seaDepthM: 18 });
             ui.renderAll && ui.renderAll();
           })
         },
         {
           zh: '⚡ 挂活鲭鱼切圆钩放流 (Live Rig)', en: '⚡ Rig Live Mackerel Circle Hook', tone: 'mint',
           run: () => goSwimAndRun('harbor', 'sea', (m) => {
+            if (game.spot && game.spot.setSeaZone) game.spot.setSeaZone('trench');
+            m.reset && m.reset();
             const baitFish = buildCatchByKg('mackerel', 0.45);
             if (m.addLiveBait) m.addLiveBait(baitFish);
             if (m.setRig) m.setRig('live');
-            ui.toast && ui.toast(tr('🐟 已挂鲜活鲭鱼切换圆钩活饵钓组！左键抛投入水观察 18 节前导线与声呐！', '🐟 Live mackerel rigged on circle hook! Click to drop!'));
+            ensureRigDeployedInWater(13, { seaRig: 'live', seaDepthM: 32 });
+            ui.toast && ui.toast(tr('🐟 已将鲜活鲭鱼圆钩放流直接下放到当前海沟约 -32m 合法海水层，可立即看声呐金框与活饵姿态！', '🐟 Live mackerel is already soaking in legal trench water around -32m!'));
           })
         },
         {
@@ -866,6 +1224,7 @@ export function createDevTour(game, ui, engine) {
               const order = ['port', 'stern', 'bow'];
               const next = order[(order.indexOf(sp.stationId || 'port') + 1) % order.length];
               sp.setStation(next);
+              ensureRigDeployedInWater(13, { seaDepthM: game.mode && game.mode.depthM ? game.mode.depthM : 18 });
               const names = { port: '左舷铁板位', stern: '船尾放流位', bow: '船首波扒甲板' };
               ui.toast && ui.toast(tr(`⚓ 已走位至：${names[next]}`, `⚓ Deck station: ${next}`));
             }
@@ -879,6 +1238,7 @@ export function createDevTour(game, ui, engine) {
               const order = ['reef', 'kuroshio', 'trench'];
               const next = order[(order.indexOf(sp.seaZoneId || 'kuroshio') + 1) % order.length];
               sp.setSeaZone(next);
+              ensureRigDeployedInWater(13, { seaDepthM: next === 'trench' ? 32 : next === 'reef' ? 12 : 20 });
               const names = { reef: '浅海珊瑚礁盘', kuroshio: '黑潮暖流锋面', trench: '百米深海海沟' };
               ui.toast && ui.toast(tr(`🌊 已驶入海域：${names[next]}`, `🌊 Sea zone: ${next}`));
             }
@@ -896,18 +1256,20 @@ export function createDevTour(game, ui, engine) {
       tipEn: 'Rhythm-cast in the air to see the 7-layer silk ribbon, or summon an acrobatic Rainbow Trout strike!',
       actions: [
         {
-          zh: '🚀 前往山溪飞蝇钓', en: '🚀 Go to Stream Fly', tone: 'sky',
+          zh: '🎣 回到挥竿态亲自试 7 层丝绸流光节拍', en: '🎣 Return to Manual Fly Casting', tone: 'sky',
           run: () => goSwimAndRun('stream', 'fly', () => {
             game.setTime('morning', 'clear');
+            if (game.mode && game.mode.reset) game.mode.reset();
             ui.renderAll && ui.renderAll();
+            ui.toast && ui.toast(tr('🎣 已回到山溪飞蝇挥竿待机态，可亲自练 7 层丝绸流光节拍。', '🎣 Returned to manual fly-casting ready stance.'));
           })
         },
         {
-          zh: '⚡ 实机复现：大虹鳟咬毛钩连环跃水', en: '⚡ Hook Acrobatic Rainbow Trout', tone: 'mint',
-          run: () => goSwimAndRun('stream', 'fly', (m) => {
+          zh: '⚡ 自动把毛钩投进流缝并秒诱虹鳟吸蝇', en: '⚡ Auto-Drift Fly & Trigger Rise', tone: 'mint',
+          run: () => goSwimAndRun('stream', 'fly', () => {
             game.setTime('morning', 'clear');
-            hookLiveFish(m, 'rainbow', 2.8, { dist: 11, stamina: 0.92, runNow: true });
-            ui.toast && ui.toast(tr('🦋 溪流大虹鳟咬中毛钩腾空洗鳃！', '🦋 Trophy Rainbow Trout on the fly!'));
+            triggerFlySipShowcase('rainbow', 2.8, { deployDist: 12.5, dist: 11, stamina: 0.92 });
+            ui.toast && ui.toast(tr('🦋 毛钩已自动落进溪流流缝，虹鳟会直接破水吸蝇并进入细线搏鱼！', '🦋 Fly auto-drifted into the seam; trout rise and hookup will happen automatically!'));
           })
         }
       ]
@@ -922,43 +1284,17 @@ export function createDevTour(game, ui, engine) {
       tipEn: 'Click the live demo button to finish drilling, merge sonar marks, and trigger an instant spring-bobber bite!',
       actions: [
         {
-          zh: '🚀 前往冰湖体验手摇钻冰洞', en: '🚀 Frozen Lake (Drill Ice Hole)', tone: 'sky',
-          run: () => goSwimAndRun('ice', 'ice', () => {
-            ui.toast && ui.toast(tr('❄️ 按住鼠标左键摇动螺旋冰镩钻透冰层！', '❄️ Hold Left-Click to drill through the lake ice!'));
+          zh: '🚀 直达冰洞下竿态（免手摇钻冰）', en: '🚀 Ready Ice Hole, No Manual Drill', tone: 'sky',
+          run: () => goSwimAndRun('ice', 'ice', (m) => {
+            deployIceRig(m, 13, { jigDepth: 2.8 });
+            ui.toast && ui.toast(tr('❄️ 已自动钻洞并直达冰洞下竿态，可直接观察探鱼器与钩饵深度。', '❄️ Ice hole auto-drilled and dropped straight into the fishing state.'));
           }, { forceReload: true })
         },
         {
-          zh: '⚡ 一键钻通冰洞 + 声呐重合触发弹簧梢顿口', en: '⚡ Auto-Drill + Flasher Lock Bite', tone: 'mint',
-          run: () => goSwimAndRun('ice', 'ice', (m) => {
-            const triggerIceBite = () => {
-              if (!game.mode || game.modeId !== 'ice') return;
-              const md = game.mode;
-              const btm = md.bottom || 5.5;
-              md.state = 'jig';
-              md.jigDepth = clamp(btm * 0.65, 1.2, btm - 0.5);
-              md.nextFish = -1;
-              if (typeof md.update === 'function') md.update(0.016, { nx: 0, ny: 0 });
-              const fo = md.fishers && md.fishers[0];
-              if (fo) {
-                fo.interest = 0.95;
-                if (md.jigPos) fo.pos.copy(md.jigPos);
-                fo.model.group.position.copy(fo.pos);
-                md.state = 'bite';
-                md.biteT = 0;
-                md.biter = fo;
-                md.dipT = 0.98;
-                md.iceNod = 0.42;
-                sfx.tick && sfx.tick();
-                bus.emit('signal', 'bite');
-              }
-              ui.toast && ui.toast(tr('🎯 探鱼器红金重合锁定！弹簧梢猛顿——快按左键/空格刺鱼！', '🎯 Flasher locked & spring-bobber nodding—strike now!'));
-            };
-            if (m.state === 'drill') {
-              m.drill = 1.05;
-              setTimeout(triggerIceBite, 1150);
-            } else {
-              triggerIceBite();
-            }
+          zh: '⚡ 让红点鲑回波重合触发弹簧梢顿口', en: '⚡ Merge Flasher Marks & Trigger Bite', tone: 'mint',
+          run: () => goSwimAndRun('ice', 'ice', () => {
+            triggerIceLockBite({ jigDepth: 3.1 });
+            ui.toast && ui.toast(tr('🎯 已让鱼影与钩饵深度瞬间重合，红金回波与弹簧梢顿口会立刻出现！', '🎯 Fish mark and jig are now aligned for an immediate flasher-lock bite!'));
           })
         }
       ]
@@ -1019,6 +1355,7 @@ export function createDevTour(game, ui, engine) {
               if (game.setHandsVisible) game.setHandsVisible(true);
             }
             game.setTime('golden', 'clear');
+            ensureRigDeployedInWater(13, { depthOffset: 0.24 });
             ui.renderAll && ui.renderAll();
             renderCardBody(false);
           })
@@ -1239,8 +1576,7 @@ export function createDevTour(game, ui, engine) {
   dotsWrap.className = 'tour-dots dt-dots';
   const dotEls = STATIONS.map((s, i) => {
     const d = document.createElement('i');
-    d.title = `${i + 1}/16 · ${s.zh}`;
-    d.onclick = (e) => { e.stopPropagation(); goToStation(i); };
+    bindDotJump(d, s, i);
     dotsWrap.append(d);
     return d;
   });
@@ -1315,9 +1651,21 @@ export function createDevTour(game, ui, engine) {
 
     dotEls.forEach((d, i) => {
       const s = STATIONS[i];
+      bindDotJump(d, s, i);
       d.className = `${i === st.idx ? 'on' : ''} ${st.done[s.id] ? 'done' : ''}`.trim();
-      d.title = `${i + 1}/16 · ${zh() ? s.zh : s.en}${st.done[s.id] ? ' ✓' : ''}`;
     });
+  }
+
+  function bindDotJump(dotEl, station, idx) {
+    const stationName = zh() ? station.zh : station.en;
+    const hoverTip = zh() ? `第 ${idx + 1} 站：${stationName}` : `Stop ${idx + 1}: ${stationName}`;
+    dotEl.style.cursor = 'pointer';
+    dotEl.title = hoverTip;
+    dotEl.setAttribute('aria-label', hoverTip);
+    dotEl.onclick = (e) => {
+      e.stopPropagation();
+      goToStation(idx);
+    };
   }
 
   function renderDrawer() {
@@ -1408,7 +1756,7 @@ export function createDevTour(game, ui, engine) {
           e.stopPropagation();
           sfx.click && sfx.click();
           markDone(cur.id);
-          act.run && act.run();
+          runGuarded(`station-${cur.id}`, () => act.run && act.run());
         };
         acts.append(b);
       }
@@ -1463,7 +1811,29 @@ export function createDevTour(game, ui, engine) {
 
   /* ---------- Dragging & Viewport Clamping ---------- */
 
+  function hasVisibleModal() {
+    return !!document.querySelector('.modal:not(.hidden)');
+  }
+
+  function syncModalYield() {
+    const next = hasVisibleModal();
+    if (modalYielding === next) return;
+    modalYielding = next;
+    root.classList.toggle('modal-yield', modalYielding);
+    clampPosition();
+  }
+
   function applyPosToEl(el) {
+    if (modalYielding) {
+      const rect = el.getBoundingClientRect();
+      const w = rect.width || (el === card ? 336 : 188);
+      const x = Math.max(8, window.innerWidth - w - 12);
+      const y = 12;
+      el.style.left = `${Math.round(x)}px`;
+      el.style.top = `${Math.round(y)}px`;
+      el.style.bottom = 'auto';
+      return;
+    }
     if (!st.pos) {
       el.style.left = '14px';
       el.style.bottom = '84px';
@@ -1476,6 +1846,11 @@ export function createDevTour(game, ui, engine) {
   }
 
   function clampPosition() {
+    if (modalYielding) {
+      applyPosToEl(pill);
+      applyPosToEl(card);
+      return;
+    }
     if (!st.pos) {
       applyPosToEl(pill);
       applyPosToEl(card);
@@ -1585,8 +1960,19 @@ export function createDevTour(game, ui, engine) {
     if (active && st.open && st.idx === 10) renderCardBody(false);
   });
 
+  const modalObserver = new MutationObserver(() => syncModalYield());
+  if (document.body) {
+    modalObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class']
+    });
+  }
+
   // Initial paint
   renderCardBody(false);
+  syncModalYield();
   applyOpenState();
 
   return {

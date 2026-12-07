@@ -195,10 +195,21 @@ function injectSlimStyles() {
       --r-xl: 26px;
       --r-pill: 999px;
 
-      --sl-ui-font: "Inter", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+      --sl-formal-font: var(--formal, "Fida Formal Serif", "Cormorant Garamond", "EB Garamond", "Baskerville", "Palatino Linotype", "Georgia", serif);
+      --sl-title-font: var(--brush, var(--sl-formal-font));
+      --sl-ui-font: var(--serif, var(--sl-formal-font));
+      --sl-num-font: var(--mono, var(--sl-formal-font));
       --sl-ease: cubic-bezier(.22, .8, .24, 1);
       --sl-spring: cubic-bezier(.34, 1.56, .64, 1);
       --sl-enter: cubic-bezier(.22, 1, .36, 1);
+      --sl-fs-section: 17px;
+      --sl-fw-section: 650;
+      --sl-fs-title: 14.5px;
+      --sl-fw-title: 650;
+      --sl-fs-body: 13px;
+      --sl-fw-body: 500;
+      --sl-fs-meta: 12px;
+      --sl-fw-meta: 550;
     }
 
     :root[data-accent="lagoon"], [data-accent="lagoon"] {
@@ -337,6 +348,7 @@ function injectSlimStyles() {
     }
 
     #ui .modal {
+      z-index: 180;
       background: rgba(18, 36, 54, .36);
       backdrop-filter: blur(8px) saturate(1.06);
       -webkit-backdrop-filter: blur(8px) saturate(1.06);
@@ -360,14 +372,21 @@ function injectSlimStyles() {
     }
 
     #ui .modal > .paper h2 {
+      font-family: var(--sl-title-font);
       color: var(--sl-ink);
-      letter-spacing: .01em;
+      font-size: var(--sl-fs-section);
+      font-weight: 400;
+      line-height: 1.4;
+      letter-spacing: .03em;
     }
 
     #ui .modal > .paper .note,
     #ui .modal > .paper .subnote {
       color: var(--sl-ink-2);
       font-family: var(--sl-ui-font);
+      font-size: var(--sl-fs-body);
+      font-weight: var(--sl-fw-body);
+      line-height: 1.5;
     }
 
     #ui .modal .x {
@@ -417,7 +436,7 @@ function injectSlimStyles() {
       border-radius: 10px;
       font-family: var(--sl-ui-font);
       font-weight: 600;
-      font-size: 13.5px;
+      font-size: var(--sl-fs-body);
       letter-spacing: 0;
       padding: 8px 15px;
       background: var(--sl-wash);
@@ -451,7 +470,8 @@ function injectSlimStyles() {
     }
     #ui .modal .btn.sm {
       padding: 5px 11px;
-      font-size: 12.5px;
+      font-size: var(--sl-fs-meta);
+      font-weight: var(--sl-fw-meta);
       border-radius: 8px;
       min-height: 28px;
     }
@@ -475,8 +495,9 @@ function injectSlimStyles() {
       background: transparent;
       color: var(--sl-ink-2);
       font-family: var(--sl-ui-font);
-      font-size: 13px;
-      font-weight: 500;
+      font-size: var(--sl-fs-meta);
+      font-weight: var(--sl-fw-meta);
+      font-variant-numeric: tabular-nums;
       padding: 6px 14px;
       min-height: 32px;
     }
@@ -532,11 +553,13 @@ function injectSlimStyles() {
       background: var(--sl-wash);
       color: var(--sl-ink-2);
       border: 0;
+      font-size: var(--sl-fs-meta);
       font-weight: 600;
       padding: 8px 12px;
     }
     #ui .modal td {
       border: 0;
+      font-size: var(--sl-fs-body);
       padding: 8px 12px;
     }
     #ui .modal tbody tr:nth-child(even) td {

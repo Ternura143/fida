@@ -58,7 +58,7 @@ function lbInjectStyles() {
       display: flex;
       flex-direction: column;
       gap: 12px;
-      font-family: var(--sl-ui-font, "Inter", "PingFang SC", system-ui, sans-serif);
+      font-family: var(--sl-ui-font, var(--serif, "Fida Formal Serif", "Noto Serif SC", "Songti SC", "STSong", serif));
       color: var(--sl-ink, #1d3a50);
     }
     .lb-num {

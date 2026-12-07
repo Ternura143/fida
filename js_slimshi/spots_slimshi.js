@@ -13,7 +13,7 @@ import { scanRocks, scanProp, wetRock } from './scan_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, bus, FOG_GLSL } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -264,6 +264,76 @@ function upgradeBambooGroveCutout(bambooGroup, seed = 1) {
   }
   bambooGroup.add(scatterInstances(sharedBambooCardGeo, bambooLeaf.mat, bambooLeaf.depth, leafPts, { castShadow: false, tint: 0.22 }));
   return bambooGroup;
+}
+
+function patchStemmedSurface(mat, stem, opts = {}) {
+  const out = mat ? mat.clone() : new THREE.MeshStandardMaterial();
+  applyOptionalCustomStem(out, stem, opts);
+  return out;
+}
+
+function patchJiangnanArchitecture(group) {
+  if (!group) return group;
+  group.traverse((o) => {
+    if (!o.isMesh || !o.material || Array.isArray(o.material) || !o.geometry) return;
+    o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    if (!bb) return;
+    const xSpan = bb.max.x - bb.min.x;
+    const ySpan = bb.max.y - bb.min.y;
+    const zSpan = bb.max.z - bb.min.z;
+    const lum = o.material.color ? (o.material.color.r + o.material.color.g + o.material.color.b) / 3 : 1;
+    if (ySpan < 0.28 && Math.max(xSpan, zSpan) > 0.55) {
+      o.material = patchStemmedSurface(o.material, 'arch_jiangnan_grey_clay_roof_tiles', {
+        repeat: [Math.max(1.5, xSpan * 0.7), Math.max(1.5, zSpan * 0.7)],
+        srgb: true
+      });
+      return;
+    }
+    if (lum > 0.58 && ySpan > 0.5) {
+      o.material = patchStemmedSurface(o.material, 'arch_whitewashed_stucco_damp_base', {
+        repeat: [Math.max(1, xSpan * 0.45), Math.max(1.4, ySpan * 0.42)],
+        srgb: true
+      });
+    }
+  });
+  return group;
+}
+
+function patchBoatTeak(group) {
+  if (!group) return group;
+  group.traverse((o) => {
+    if (!o.isMesh || !o.material || Array.isArray(o.material) || !o.geometry) return;
+    o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    if (!bb) return;
+    const xSpan = bb.max.x - bb.min.x;
+    const ySpan = bb.max.y - bb.min.y;
+    const zSpan = bb.max.z - bb.min.z;
+    if (ySpan < 0.12 && Math.max(xSpan, zSpan) > 0.45 && Math.min(xSpan, zSpan) > 0.08) {
+      o.material = patchStemmedSurface(o.material, 'arch_cabin_marine_teak_slats', {
+        repeat: [Math.max(1.4, xSpan * 1.5), Math.max(1.2, zSpan * 1.2)],
+        srgb: true
+      });
+    }
+  });
+  return group;
+}
+
+function addVallisneriaBed(root, h, area, count, rng) {
+  const vMap = customCutoutAlphaTex('foliage_underwater_vallisneria_cutout', {
+    size: 512, low: 8, high: 38, chromaWeight: 0.58, clampEdge: true
+  });
+  const pair = foliageMaterial(vMap, { sway: 0.56, translucency: 0.32, color: 0xc2ddb6 });
+  pair.mat.side = THREE.DoubleSide;
+  pair.mat.alphaTest = 0.28;
+  if (pair.depth) { pair.depth.side = THREE.DoubleSide; pair.depth.alphaTest = 0.28; }
+  const pts = samplePoints(count, area, (x, z, r) => {
+    const y = h(x, z);
+    if (y > -0.38 || y < -1.35) return null;
+    return { y: y + 0.03, ry: r() * 6.28, s: 0.7 + r() * 0.55 };
+  }, rng);
+  if (pts.length) root.add(scatterInstances(cardGeometry(0.55, 0.92, 3), pair.mat, pair.depth, pts, { castShadow: false, tint: 0.22 }));
 }
 
 function barnacleTimberPilingMaterial(repeatX = 1.4) {
@@ -578,7 +648,8 @@ export function buildReservoir(ctx) {
   // the bait boxes and the bucket stand on the boards, inside the rim (the deck is 1.9 m wide)
   const deckTop = swim.seatY - 0.44 + 0.024;
   const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
-  const bucket = scanProp('wooden_bucket_01', { ry: 1.1 }); bucket.position.set(0.62, deckTop, swim.front + 1.72); root.add(bucket);
+  const bucket = P.aeratedBucket(); bucket.position.set(0.62, deckTop, swim.front + 1.72); bucket.rotation.y = 1.1; root.add(bucket);
+  const creel = P.bambooCreel(); creel.position.set(-0.26, deckTop, swim.front + 1.76); creel.rotation.y = -0.45; creel.scale.setScalar(0.9); root.add(creel);
   // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
   const pierShoreZ = findShore(h, -24, -45, 45);
   {
@@ -592,6 +663,7 @@ export function buildReservoir(ctx) {
     ], { lashing: true }));
     // Weathered timber shore boardwalk leading onto the angler's platform
     const walkMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xc8baa0, roughness: 0.88 });
+    applyOptionalCustomStem(walkMat, 'arch_weathered_boardwalk_planks', { repeat: [1.4, 3.4], srgb: true });
     applyCustomMap(walkMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
     for (let i = 0; i < 4; i++) {
       const bz = shoreZ + 1.15 + i * 0.34;
@@ -907,6 +979,7 @@ export function buildDitch(ctx) {
   const STAGE_Z = -11.5, STAGE_W = 1.16, STAGE_D = 0.92, STAGE_Y = 0.28;
   {
     const ditchBoardMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xbca98e, roughness: 0.88 });
+    applyOptionalCustomStem(ditchBoardMat, 'arch_weathered_boardwalk_planks', { repeat: [1.4, 3.4], srgb: true });
     applyCustomMap(ditchBoardMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
     // 4 planks covering [W + 0.345, W + 1.775] so both the stool and bucket sit 100% on the boards
     for (let i = 0; i < 4; i++) {
@@ -1186,7 +1259,7 @@ export function buildVilla(ctx) {
       const wx = x + (r ? 0 : L * t), wz = z + (r ? L * t : 0);
       lo = Math.min(lo, h(wx, wz));
     }
-    const w = PL.gardenWall(L, 2.8); w.position.set(x, lo - 0.25, z); w.rotation.y = r; root.add(w);
+    const w = patchJiangnanArchitecture(PL.gardenWall(L, 2.8)); w.position.set(x, lo - 0.25, z); w.rotation.y = r; root.add(w);
   }
   for (const [x, z, sd] of [[-14, -40, 1], [24, -36, 2], [30, -6, 3], [-30, -6, 4], [-8, -44, 5]]) {
     const b = upgradeBambooGroveCutout(PL.bamboo(sd, 11), sd);
@@ -1543,7 +1616,7 @@ export function buildHarbor(ctx) {
   // Panoramic coastal cliff & sea-mist horizon backdrop cylinder (1180..1400 m)
   root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 0.82, botFeather: 0.32, topFeather: 0.64 }));
 
-  const b = sportBoat();
+  const b = patchBoatTeak(sportBoat());
   root.add(b);
 
   /* Islands with real coastlines: a ridged heightfield each, rock at the waterline, scrub
@@ -1599,7 +1672,7 @@ export function buildHarbor(ctx) {
   }
   const buoys = [];
   for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
-  const other = sportBoat(); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
+  const other = patchBoatTeak(sportBoat()); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
 
   /* ---------- Multi-Station Deck Positions ('port' | 'stern' | 'bow') ---------- */
   const stationDefs = [
@@ -1954,11 +2027,11 @@ export function buildNeighbor(ctx) {
   }
   root.add(scanRocks(stones.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.2 }));
   // the owner's house, its back door onto the pond; set on the lowest ground under it
-  const house = PL.farmhouse({ w: 13, d: 8 });
+  const house = patchJiangnanArchitecture(PL.farmhouse({ w: 13, d: 8 }));
   { let lo = 1e9; for (let x = -6.5; x <= 6.5; x += 1) for (let z = -21; z <= -13; z += 1) lo = Math.min(lo, h(x, z)); house.position.set(0, lo - 0.05, -19); }
   root.add(house);
   // a low yard wall either side of the house, tying it to the garden, framed by Jiangnan Moso bamboo
-  for (const sx of [-1, 1]) { const yw = PL.gardenWall(9, 1.4); yw.position.set(sx * 11, 0.25, -16); root.add(yw); }
+  for (const sx of [-1, 1]) { const yw = patchJiangnanArchitecture(PL.gardenWall(9, 1.4)); yw.position.set(sx * 11, 0.25, -16); root.add(yw); }
   for (const [bx, bz, sd] of [[-9.6, -13.2, 6], [9.6, -12.8, 7], [-11.2, -4.8, 8]]) {
     const bg = upgradeBambooGroveCutout(PL.bamboo(sd, 9), sd);
     bg.position.set(bx, h(bx, bz), bz);
@@ -2021,6 +2094,7 @@ export function buildNeighbor(ctx) {
       return { y, ry: r() * 6.28, s: 0.65 + r() * 0.45 };
     }, rng);
     if (fwPts.length) freshDecor.add(scatterInstances(fwGeo, fwMat.mat, fwMat.depth, fwPts, { castShadow: false }));
+    addVallisneriaBed(freshDecor, h, { x: cx - R * 0.9, z: cz - RZ * 0.9, w: R * 1.8, h: RZ * 1.8 }, 34, rng);
     const fSign = P.sign('淡水锦鲤塘\nFRESHWATER KOI', { w: 1.05, h: 0.42, post: 0.72, bg: '#e8f2e6', fg: '#1d3b2c', border: '#4e7a5e' });
     fSign.position.set(-3.8, 0.3, -0.65); fSign.rotation.y = 0.38;
     freshDecor.add(fSign);

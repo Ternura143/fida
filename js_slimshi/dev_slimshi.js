@@ -197,7 +197,12 @@ export function createDevPanel(game, ui, engine) {
 
   function hookNow() {
     const m = game.mode;
-    if (m && game.state === 'play' && m.forceHook) m.forceHook();
+    if (!m || game.state !== 'play') return;
+    if (game.devAutoHookCurrentMode) {
+      game.devAutoHookCurrentMode();
+      return;
+    }
+    if (m.forceHook) m.forceHook();
   }
 
   chip.onclick = () => { if (!active) return; panel.classList.toggle('hidden'); if (!panel.classList.contains('hidden')) paint(); };

@@ -73,38 +73,70 @@ let last = performance.now();
 const bootStartAt = performance.now();
 let frames = 0, bootShown = true, bootSmoothStreak = 0, bootSweepIdx = 0;
 const BOOT_YAW_SWEEP = [-0.68, 0.68, -0.28, 0.28, 0];
+const BOOT_CUSTOM_TARGET = 40;
+const BOOT_MIN_MS = 1500;
+const BOOT_SOFT_MS = 2600;
+const BOOT_HARD_MS = 3000;
+const BOOT_FAILSAFE_MS = 14000;
 let autoT = 0, autoN = 0, autoSum = 0, autoWorkSum = 0, autoCooldown = 0;
 const isAutoQuality = () => profile.settings.quality === 'auto' && !params.has('q');
 bus.on('quality', () => { autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0; });
+
+function customReadyForBoot(ct, bootElapsed) {
+  if (!ct || ct.ready) return true;
+  const total = Math.max(0, ct.total || 0);
+  if (total <= 0) return bootElapsed >= 600;
+  const target = Math.min(BOOT_CUSTOM_TARGET, total);
+  const softTarget = Math.min(total, Math.max(8, Math.ceil(target * 0.5)));
+  return ct.done >= target || (bootElapsed >= BOOT_SOFT_MS && ct.done >= softTarget);
+}
+
+function warmupReadyForBoot(wst, bootElapsed) {
+  if (!wst || wst.ready) return true;
+  const total = Math.max(0, wst.looksTotal || 0);
+  if (total <= 0) return bootElapsed >= BOOT_SOFT_MS;
+  return (wst.looksDone || 0) >= Math.min(4, total) || bootElapsed >= BOOT_SOFT_MS;
+}
 
 function frame(now, fixedDt = null, draw = true) {
   const rawDt = (now - last) / 1000;
   const dt = fixedDt != null ? fixedDt : Math.min(0.05, Math.max(0.0005, rawDt));
   last = now;
   const t0 = performance.now();
+  const bootElapsed = now - bootStartAt;
+
+  flushCustomTexGPU(engine.renderer, bootShown ? 14 : 4);
+  if (game.warmup && !game.warmup.status.ready) {
+    const passes = bootShown ? 5 : 1;
+    const stepDt = bootShown ? 0.005 : 0.003;
+    for (let i = 0; i < passes && !game.warmup.status.ready; i++) game.warmup.update(stepDt);
+  }
 
   if (bootShown) {
     game.warmingCurtain = true;
-    flushCustomTexGPU(engine.renderer);
-    if (game.warmup && !game.warmup.status.ready) {
-      for (let i = 0; i < 5 && !game.warmup.status.ready; i++) game.warmup.update(0.005);
-    }
     const ct = customTexStatus();
     const wst = game.warmup && game.warmup.status;
+    const customBootReady = customReadyForBoot(ct, bootElapsed);
+    const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
+    const customTarget = ct.total > 0 ? Math.min(BOOT_CUSTOM_TARGET, ct.total) : 0;
+    const customBootFrac = ct.ready ? 1 : customTarget > 0 ? clamp(ct.done / customTarget, 0, 0.96) : clamp(bootElapsed / BOOT_SOFT_MS, 0.45, 1);
+    const warmBootTarget = wst && wst.looksTotal > 0 ? Math.min(4, wst.looksTotal) : 0;
+    const warmBootFrac = !wst ? 1 : wst.ready ? 1 : warmBootTarget > 0 ? clamp(wst.looksDone / warmBootTarget, 0, 0.92) : clamp(bootElapsed / BOOT_SOFT_MS, 0.5, 1);
+    const warmLabelTotal = Math.max(1, warmBootTarget || (wst && wst.looksTotal) || 1);
     const baseDone = loadedOnce ? 1 : 0.45;
-    const customFrac = ct.total > 0 ? ct.done / ct.total : 1;
-    const warmFrac = wst && wst.looksTotal > 0 ? (wst.looksDone / wst.looksTotal) * 0.75 + (wst.ready ? 0.25 : 0) : (wst && wst.ready ? 1 : 0.5);
-    if (loadedOnce && ct.ready && (!wst || wst.ready) && bootSweepIdx < BOOT_YAW_SWEEP.length) {
+    if (loadedOnce && customBootReady && warmBootReady && bootSweepIdx < BOOT_YAW_SWEEP.length) {
       game.preBakeYaw = BOOT_YAW_SWEEP[bootSweepIdx++];
       engine.renderer.shadowMap.needsUpdate = true;
     } else {
       game.preBakeYaw = null;
     }
     const sweepFrac = bootSweepIdx / BOOT_YAW_SWEEP.length;
-    const overall = clamp(baseDone * 0.25 + customFrac * 0.30 + warmFrac * 0.30 + sweepFrac * 0.15, 0.05, 0.99);
+    const overall = clamp(baseDone * 0.25 + customBootFrac * 0.30 + warmBootFrac * 0.30 + sweepFrac * 0.15, 0.05, 0.99);
     if (ui.bootDetail) {
-      if (!loadedOnce || !ct.ready) ui.bootDetail(overall, `正在解码高清材质贴图 (${ct.done}/${Math.max(1, ct.total)})…`, `Decoding PBR textures (${ct.done}/${Math.max(1, ct.total)})…`);
-      else if (wst && !wst.ready) ui.bootDetail(overall, `正在预编译水体光影与鱼群管线 (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`, `Compiling shaders & species (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`);
+      if (!loadedOnce) ui.bootDetail(overall, '正在载入核心场景资源…', 'Loading core scene assets…');
+      else if (!customBootReady) ui.bootDetail(overall, `正在预热首屏高清材质 (${ct.done}/${Math.max(1, customTarget || ct.total)})…`, `Warming launch textures (${ct.done}/${Math.max(1, customTarget || ct.total)})…`);
+      else if (wst && !warmBootReady) ui.bootDetail(overall, `正在预编译首屏鱼群与水体管线 (${wst.looksDone}/${warmLabelTotal})…`, `Compiling launch shaders & fish (${wst.looksDone}/${warmLabelTotal})…`);
+      else if (!ct.ready) ui.bootDetail(overall, `核心已就绪，剩余高清贴图后台流式上传 (${ct.done}/${Math.max(1, ct.total)})…`, `Core ready; streaming optional HD textures in background (${ct.done}/${Math.max(1, ct.total)})…`);
       else ui.bootDetail(overall, '正在执行全视角帧缓冲稳帧校验…', 'Stabilizing full-viewport framebuffers…');
     }
   }
@@ -124,11 +156,12 @@ function frame(now, fixedDt = null, draw = true) {
   if (bootShown) {
     const ct = customTexStatus();
     const wst = game.warmup && game.warmup.status;
-    const allAssetsAndShadersReady = loadedOnce && ct.ready && (!wst || wst.ready) && bootSweepIdx >= BOOT_YAW_SWEEP.length;
-    if (allAssetsAndShadersReady && workMs < 25) bootSmoothStreak++;
-    else if (allAssetsAndShadersReady) bootSmoothStreak = Math.max(0, bootSmoothStreak - 1);
-    const bootElapsed = now - bootStartAt;
-    if ((allAssetsAndShadersReady && bootSmoothStreak >= 4) || bootElapsed > 14000 || manual) {
+    const customBootReady = customReadyForBoot(ct, bootElapsed);
+    const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
+    const bootCanExit = loadedOnce && customBootReady && warmBootReady && (bootSweepIdx >= BOOT_YAW_SWEEP.length || bootElapsed >= BOOT_SOFT_MS);
+    if (bootCanExit && workMs < 25) bootSmoothStreak++;
+    else if (bootCanExit) bootSmoothStreak = Math.max(0, bootSmoothStreak - 1);
+    if ((bootCanExit && bootElapsed >= BOOT_MIN_MS && bootSmoothStreak >= 3) || (loadedOnce && bootElapsed >= BOOT_HARD_MS) || bootElapsed > BOOT_FAILSAFE_MS || manual) {
       bootShown = false;
       game.warmingCurtain = false;
       game.preBakeYaw = null;

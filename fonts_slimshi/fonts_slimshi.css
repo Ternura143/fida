@@ -1,3 +1,60 @@
+/* Formal Latin serif for engraved English titles, subtitles and labels. */
+@font-face {
+  font-family: 'Fida Formal Serif';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src:
+    local('Cormorant Garamond'),
+    local('EB Garamond'),
+    local('Cinzel'),
+    local('Baskerville'),
+    local('Palatino'),
+    local('Palatino Linotype'),
+    local('Book Antiqua'),
+    local('Georgia'),
+    local('Times New Roman');
+  unicode-range: U+0000-024F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2113,U+2122,U+2191,U+2193,U+2212,U+2215;
+}
+
+@font-face {
+  font-family: 'Fida Formal Serif';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src:
+    local('Cormorant Garamond SemiBold'),
+    local('Cormorant Garamond Medium'),
+    local('EB Garamond SemiBold'),
+    local('EB Garamond Medium'),
+    local('Cinzel SemiBold'),
+    local('Baskerville Bold'),
+    local('Palatino Bold'),
+    local('Palatino Linotype Bold'),
+    local('Book Antiqua Bold'),
+    local('Georgia Bold'),
+    local('Times New Roman Bold');
+  unicode-range: U+0000-024F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2113,U+2122,U+2191,U+2193,U+2212,U+2215;
+}
+
+@font-face {
+  font-family: 'Fida Formal Serif';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src:
+    local('Cormorant Garamond Bold'),
+    local('EB Garamond Bold'),
+    local('Cinzel Bold'),
+    local('Baskerville Bold'),
+    local('Palatino Bold'),
+    local('Palatino Linotype Bold'),
+    local('Book Antiqua Bold'),
+    local('Georgia Bold'),
+    local('Times New Roman Bold');
+  unicode-range: U+0000-024F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2113,U+2122,U+2191,U+2193,U+2212,U+2215;
+}
+
 /* ma-shan-zheng-[5]-400-normal */
 @font-face {
   font-family: 'Ma Shan Zheng';

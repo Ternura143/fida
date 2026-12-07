@@ -9,6 +9,7 @@
    z across (the back toward -z). */
 
 import * as THREE from 'three';
+import { applyOptionalCustomStem, customTexRecord } from './customtex_slimshi.js';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const TAU = Math.PI * 2;
@@ -579,6 +580,8 @@ export function sectionCap(F, xc, dir = 1, opts = {}) {
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   geo.setIndex(idx);
   const m = new THREE.MeshPhysicalMaterial({ map: tx, roughness: 0.34, clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0.3, sheenColor: new THREE.Color(0xffe0d0), side: THREE.DoubleSide });
+  applyOptionalCustomStem(m, 'map', 'food_fish_fillet_translucent_myomere', { srgb: true });
+  applyOptionalCustomStem(m, 'bumpMap', 'food_fish_fillet_translucent_myomere', { srgb: false, onApply: (mat) => { mat.bumpScale = 0.001; } });
   if (opts.clip && F.clipWorld) { m.clippingPlanes = F.clipWorld; m.clipShadows = true; }
   const cap = new THREE.Mesh(geo, m);
   cap.castShadow = true; cap.receiveShadow = true;
@@ -790,6 +793,8 @@ export function bloomFillet(L, W, T, { rows = 14, cols = 5 } = {}) {
     blockGeo.computeVertexNormals();
   }
   const mat = new THREE.MeshPhysicalMaterial({ color: 0xe8b8a8, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.25, sheen: 0.3, sheenColor: new THREE.Color(0xffe0c8), vertexColors: true });
+  const crustMap = customTexRecord('food_crispy_fried_golden_crust_slimshi.jpg', { srgb: true }).tex;
+  const crustBump = customTexRecord('food_crispy_fried_golden_crust_slimshi.jpg', { srgb: false }).tex;
   const im = new THREE.InstancedMesh(blockGeo, mat, rows * cols);
   im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   im.frustumCulled = false;
@@ -804,12 +809,24 @@ export function bloomFillet(L, W, T, { rows = 14, cols = 5 } = {}) {
   g.add(im);
   // the uncut fillet: one slab of flesh over the cells not yet scored, cut back as the knife goes
   const slabM = new THREE.MeshPhysicalMaterial({ color: 0xe8b4a4, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2, sheen: 0.3, sheenColor: new THREE.Color(0xffe0d0), map: fleshLines() });
+  applyOptionalCustomStem(slabM, 'map', 'food_fish_fillet_translucent_myomere', { repeat: [2.2, 1.1], srgb: true });
+  applyOptionalCustomStem(slabM, 'bumpMap', 'food_fish_fillet_translucent_myomere', {
+    repeat: [2.2, 1.1],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0012; }
+  });
   const slab = new THREE.Mesh(new THREE.BoxGeometry(L, T * 0.98, W, 1, 1, 1), slabM);
   slab.position.y = T * 0.49; slab.castShadow = true; slab.receiveShadow = true;
   slab.userData.clipFood = 'fillet';
   g.add(slab);
   // the skin underneath: a thin strip with the scale pattern, silver-grey raw, then fried
   const skinM = new THREE.MeshPhysicalMaterial({ color: 0x8a8e88, roughness: 0.4, clearcoat: 0.6, side: THREE.DoubleSide });
+  applyOptionalCustomStem(skinM, 'map', 'food_steamed_fish_scallion_ginger', { repeat: [2.4, 1], srgb: true });
+  applyOptionalCustomStem(skinM, 'bumpMap', 'food_steamed_fish_scallion_ginger', {
+    repeat: [2.4, 1],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0014; }
+  });
   const skin = new THREE.Mesh(new THREE.PlaneGeometry(L, W, rows * 2, 2), skinM);
   skin.rotation.x = -Math.PI / 2;
   skin.castShadow = true;
@@ -869,6 +886,11 @@ export function bloomFillet(L, W, T, { rows = 14, cols = 5 } = {}) {
       mat.roughness = mix(0.9, 0.55, fry); mat.clearcoat = mix(0, 0.4, fry);
       if (sauce > 0) { c.lerp(new THREE.Color(0xc8381a), sauce * 0.75); mat.roughness = mix(mat.roughness, 0.12, sauce); mat.clearcoat = mix(mat.clearcoat, 1, sauce); mat.clearcoatRoughness = mix(0.25, 0.05, sauce); }
     }
+    const crustOn = fry > 0.04 || sauce > 0.12;
+    mat.map = crustOn ? crustMap : null;
+    mat.bumpMap = crustOn ? crustBump : null;
+    mat.bumpScale = crustOn ? mix(0.0035, 0.0105, Math.max(fry, sauce)) : 0;
+    mat.needsUpdate = true;
     skinM.color.setHex(0x8a8e88).lerp(new THREE.Color(0x8a5a22), Math.max(0, fry));
   };
   g.userData.bloom(0); g.userData.colour(0);

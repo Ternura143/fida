@@ -1,9 +1,9 @@
 /* Game feel: 6-DOF second-order underdamped camera spring inertia, trophy hookset
-   tactile hit-stop (0.045s-0.065s), -1.8° FOV focus breath, high-tension / drag-run
-   physiological micro-tremor, cast follow-through breath, and offshore horizon
-   stabilization. Every effect answers a physical event the player can read. */
+   recoil, -1.8° FOV focus breath, high-tension / drag-run physiological
+   micro-tremor, cast follow-through breath, and offshore horizon stabilization.
+   Every effect answers a physical event the player can read without ever slowing time. */
 
-import { bus, clamp, damp, lerp, noise1 } from './core_slimshi.js';
+import { bus, clamp, damp, noise1 } from './core_slimshi.js';
 import { profile } from './profile_slimshi.js';
 
 /* Three selectable camera-shake profiles (profile.settings.camShake || 'natural'):
@@ -62,8 +62,7 @@ export function createFeel(game, engine) {
     ca: 0,                // chromatic fringe
     radial: 0,            // speed blur toward the centre
     vig: 0,               // extra vignette
-    timeScale: 1, slowT: 0,
-    hitStopT: 0, hitStopScale: 1, hitStopRecover: false,
+    timeScale: 1,
     strain: 0, strainPhase: 0,
     castBreathT: -1, castBreathPow: 0, _lastCastAt: -9, _prevModeState: null, _prevModeRef: null,
     spring: sp, springVel: sv,
@@ -120,10 +119,9 @@ export function createFeel(game, engine) {
     }
   });
 
-  /* Hookset Impact & Tactile Hit-Stop:
-     When setting the hook into a heavy fish (especially >= 2.5 kg), deliver a restrained
-     0.045s ~ 0.065s tactile hit-stop arrest + 2nd-order underdamped upward recoil impulse
-     + -1.8° instantaneous FOV focus breath ("竿尖突然挂住水底重物！"). */
+  /* Hookset Impact:
+     Deliver upward recoil impulse + -1.8° instantaneous FOV focus breath
+     ("竿尖突然挂住水底重物！") without freezing the world on the hook frame. */
   bus.on('hooked', ({ c, quality = 1 } = {}) => {
     const mode = getShakeMode();
     const kg = !c ? 1 : c.kind === 'lurker' ? 28 : c.kind === 'shiba' ? (c.fakeKg || 12) : (Number(c.weightKg) || 1);
@@ -132,22 +130,7 @@ export function createFeel(game, engine) {
     const heavyK = isTrophy ? clamp((kg - 2.5) / 9.5, 0, 1) : 0;
     const qMul = clamp(0.85 + 0.15 * (Number.isFinite(quality) ? quality : 1), 0.8, 1.05);
 
-    // 1) Restrained, razor-sharp 0.045s ~ 0.065s tactile Hit-Stop on >= 2.5 kg monsters
-    //    (with a subtle 0.022s ~ 0.034s solid jaw-check on 1.2..2.5 kg medium fish)
-    if (isTrophy) {
-      F.hitStopT = lerp(0.045, 0.065, heavyK);
-      const rawFloor = lerp(0.16, 0.08, heavyK);
-      F.hitStopScale = lerp(0.32, rawFloor, clamp(mode.punchMul, 0.45, 1));
-      F.timeScale = F.hitStopScale;
-      F.hitStopRecover = true;
-    } else if (kg >= 1.2) {
-      F.hitStopT = lerp(0.020, 0.034, (kg - 1.2) / 1.3);
-      F.hitStopScale = lerp(0.52, 0.38, clamp(mode.punchMul, 0.45, 1));
-      F.timeScale = F.hitStopScale;
-      F.hitStopRecover = true;
-    }
-
-    // 2) 2nd-order underdamped 6-DOF spring upward recoil & torso brace impulse
+    // 1) 2nd-order underdamped 6-DOF spring upward recoil & torso brace impulse
     const wScale = (isTrophy ? (1.0 + 0.52 * heavyK) : (0.34 + 0.52 * clamp(kg / 2.5, 0, 1))) * qMul;
     sp.pitch = Math.max(sp.pitch, 0.008 * wScale * mode.punchMul);
     sv.pitch += 1.26 * wScale * mode.punchMul;
@@ -157,14 +140,14 @@ export function createFeel(game, engine) {
     sv.roll += torqueSide * 0.38 * wScale * mode.ampMul;
     sv.yaw += torqueSide * 0.16 * wScale * mode.ampMul;
 
-    // 3) -1.8° instantaneous FOV focus breath locking onto the arching rod tip & boil
+    // 2) -1.8° instantaneous FOV focus breath locking onto the arching rod tip & boil
     const fovFocus = isTrophy
       ? -1.8 * (1 + 0.10 * heavyK)
       : -(0.65 + 0.95 * clamp(kg / 2.5, 0, 1));
     F.punch = Math.min(F.punch, fovFocus * mode.punchMul);
     F.punchV = Math.min(F.punchV, -2.4 * wScale * mode.punchMul);
 
-    // 4) Trauma, warm pulse & haptic thump
+    // 3) Trauma, warm pulse & haptic thump
     F.trauma = Math.min(1, F.trauma + (0.45 + big * 0.32));
     F.pulse = Math.max(F.pulse, 0.68 + heavyK * 0.20);
     F.ca = Math.max(F.ca, 0.72 + heavyK * 0.24);
@@ -173,8 +156,6 @@ export function createFeel(game, engine) {
   });
 
   bus.on('fish-jump', () => {
-    // a beat of slow motion while the fish hangs in the air
-    F.slowT = 0.75;
     kick(0.45, 4, 0.6, 0.6);
     sv.pitch += 0.42 * getShakeMode().punchMul;
     F.sat = 0.35;
@@ -274,35 +255,16 @@ export function createFeel(game, engine) {
     F.pulse = damp(F.pulse, 0, 3.2, dt);
     F.ca = damp(F.ca, f ? clamp(r - 0.7, 0, 0.3) : 0, 3, dt);
 
-    // ---- Time-scale: tactile Hit-Stop (0.045s ~ 0.065s) -> silky rebound to 1.0, or jump slow-mo ----
-    if (F.hitStopT > 0) {
-      F.hitStopT -= dt;
-      F.timeScale = F.hitStopScale;
-    } else if (F.slowT > 0) {
-      F.slowT -= dt;
-      F.hitStopRecover = false;
-      F.timeScale = damp(F.timeScale, 0.35, 12, dt);
-    } else {
-      const recRate = F.hitStopRecover ? 22 : 6;
-      F.timeScale = damp(F.timeScale, 1, recRate, dt);
-      if (F.hitStopRecover && F.timeScale > 0.992) {
-        F.timeScale = 1;
-        F.hitStopRecover = false;
-      }
-    }
-
-    // While inside the brief Hit-Stop arrest, hold spring evolution at 35% rate so the recoil
-    // peak unleashes right as full speed resumes — maximizing perceived mass on the rod tip
-    const springDt = F.hitStopT > 0 ? dt * 0.35 : dt;
+    F.timeScale = 1;
 
     // ---- Field-of-view spring (underdamped focus/breath) ----
-    const fovStep = Math.min(springDt, 0.033);
+    const fovStep = Math.min(dt, 0.033);
     F.punchV += (-F.punch * 136 - F.punchV * 13.8) * fovStep;
     F.punch = clamp(F.punch + F.punchV * fovStep, -3.5, 3.2);
 
     // ---- 6-DOF 2nd-order underdamped camera spring (2 substeps for unconditional stability) ----
     {
-      const h = Math.min(springDt, 0.04) * 0.5;
+      const h = Math.min(dt, 0.04) * 0.5;
       const kAng = 380, dAng = 17.8;   // ωn ≈ 19.5 rad/s, ζ ≈ 0.456 (crisp weighty recoil + 1 rebound)
       const kPos = 305, dPos = 18.0;   // ωn ≈ 17.5 rad/s, ζ ≈ 0.515 (grounded chest/shoulder inertia)
       for (let s = 0; s < 2; s++) {

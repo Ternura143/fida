@@ -8,7 +8,7 @@
      switching organically between Jiangnan Guzheng/Xiao, Lakeside Cedar Fingerstyle Guitar,
      and Frozen-Lake Crystalline Harmonics by spot, mode, and day/night;
    - `bite`: Tianyuan Deng Gang "black-float breath-hold" (-9 dB instant hush + faint heartbeat harmonic);
-   - `fight`: Layered low drum pulse + syncopated Pipa/Guitar tremolo drive + -5 dB dynamic
+   - `fight`: Restrained fingerpicked Guitar/Pipa syncopation over a warm Cello bed + -5 dB dynamic
      mid-high sidechain ducking whenever reel drag screams or taut line slices/whistles;
    - `win`: Warm radiant acoustic harmonic arpeggio & wide cello chord bloom (zero harsh gong). */
 
@@ -202,6 +202,9 @@ export function createMusic() {
   let calmPhase = 'play'; // 'play' | 'rest'
   let curTheme = THEMES[0], themeStep = 0, restUntil = 0, lastThemeIdx = -1;
   let winT = 0, lostT = 0;
+  let nextWarmAt = 0, fightStartedAt = -1;
+  const deferredWarm = [];
+  const deferredWarmKeys = new Set();
 
   function init() {
     const a = audioCtx();
@@ -264,6 +267,7 @@ export function createMusic() {
     padBus.connect(padRev); padRev.connect(rev);
 
     pickNextTheme(true);
+    nextWarmAt = 0;
     timer = setInterval(schedule, 85);
     return true;
   }
@@ -304,7 +308,7 @@ export function createMusic() {
     if (plucks.has(key)) return plucks.get(key);
 
     const sr = A.sampleRate, f = hz(m);
-    const durS = variant === 'pipa' ? 1.9 : (m < 48 ? 3.4 : 2.8);
+    const durS = variant === 'pipa' ? 1.1 : (m < 48 ? 3.4 : 2.8);
     const len = Math.floor(sr * durS);
     const buf = A.createBuffer(1, len, sr);
     const out = buf.getChannelData(0);
@@ -397,6 +401,51 @@ export function createMusic() {
     return buf;
   }
 
+  function queueWarmNote(mRaw, variant) {
+    const m = Math.round(finClamp(mRaw, 32, 92, 50));
+    const key = `${m}|${variant}`;
+    if (plucks.has(key) || deferredWarmKeys.has(key)) return;
+    deferredWarmKeys.add(key);
+    deferredWarm.push([m, variant]);
+  }
+
+  function fallbackVariants(style) {
+    if (style === 'pipa') return ['pipa', 'guitar', 'guzheng', 'harm'];
+    if (style === 'guzheng') return ['guzheng', 'guitar', 'harm', 'pipa'];
+    if (style === 'harm') return ['harm', 'guzheng', 'guitar'];
+    return ['guitar', 'guzheng', 'harm', 'pipa'];
+  }
+
+  function nearestCachedPluck(m, style) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const [key, buffer] of plucks.entries()) {
+      const [mk, st] = key.split('|');
+      if (st !== style) continue;
+      const midi = Number(mk);
+      const dist = Math.abs(midi - m);
+      if (dist < bestDist) {
+        best = { midi, buffer, style };
+        bestDist = dist;
+        if (dist === 0) break;
+      }
+    }
+    return best;
+  }
+
+  function borrowPluckSample(mRaw, style) {
+    const m = Math.round(finClamp(mRaw, 32, 92, 50));
+    const key = `${m}|${style}`;
+    const direct = plucks.get(key);
+    if (direct) return { buffer: direct, rate: 1 };
+    queueWarmNote(m, style);
+    for (const variant of fallbackVariants(style)) {
+      const hit = nearestCachedPluck(m, variant);
+      if (hit) return { buffer: hit.buffer, rate: Math.pow(2, (m - hit.midi) / 12) };
+    }
+    return null;
+  }
+
   /* Trigger an expressive plucked note through the 4-stage wooden body resonator bank,
      with optional Guzheng/Guitar grace bend (滑音) or left-hand string vibrato (吟揉) */
   function pluck(mRaw, tRaw, velRaw = 0.5, brightRaw = 0.6, { style = null, ornament = null } = {}) {
@@ -409,22 +458,24 @@ export function createMusic() {
     const activeStyle = ornament === 'harm'
       ? 'harm'
       : (style || (curTheme && M.mood === 'calm' ? (curTheme.style === 'harmonic' ? (m >= 58 ? 'harm' : 'guitar') : curTheme.style) : 'guitar'));
+    const sample = borrowPluckSample(m, activeStyle);
+    if (!sample) return;
 
     const src = A.createBufferSource();
-    src.buffer = pluckBuffer(m, activeStyle);
+    src.buffer = sample.buffer;
 
     // Subtle human micro-tuning & Guzheng 吟揉微滑音 (Pitch Vibrato & Grace Bend)
     let vibOsc = null, vibGain = null;
-    const detuneRate = 1 + (Math.random() - 0.5) * 0.0024;
+    const noteRate = sample.rate * (1 + (Math.random() - 0.5) * 0.0024);
     const orn = ornament || (activeStyle === 'guzheng' && m >= 62 && Math.random() < 0.32 ? (Math.random() < 0.45 ? 'slide' : 'vib') : null);
 
     if (orn === 'slide' && activeStyle !== 'harm') {
       // Expressive upward grace bend (-105 cents -> 0 over ~105 ms)
-      const startRate = detuneRate * (activeStyle === 'guzheng' ? 0.938 : 0.956);
+      const startRate = noteRate * (activeStyle === 'guzheng' ? 0.938 : 0.956);
       src.playbackRate.setValueAtTime(startRate, t);
-      src.playbackRate.exponentialRampToValueAtTime(detuneRate, t + (activeStyle === 'guzheng' ? 0.115 : 0.085));
+      src.playbackRate.exponentialRampToValueAtTime(noteRate, t + (activeStyle === 'guzheng' ? 0.115 : 0.085));
     } else {
-      src.playbackRate.setValueAtTime(detuneRate, t);
+      src.playbackRate.setValueAtTime(noteRate, t);
     }
 
     if (orn === 'vib' && m >= 57 && activeStyle !== 'harm') {
@@ -432,7 +483,7 @@ export function createMusic() {
       vibOsc.type = 'sine';
       vibOsc.frequency.value = activeStyle === 'guzheng' ? 4.65 : 4.2;
       vibGain = A.createGain();
-      const depth = activeStyle === 'guzheng' ? 0.0082 : 0.0042;
+      const depth = noteRate * (activeStyle === 'guzheng' ? 0.0082 : 0.0042);
       vibGain.gain.setValueAtTime(0.0001, t);
       vibGain.gain.linearRampToValueAtTime(0.0001, t + 0.18);
       vibGain.gain.linearRampToValueAtTime(depth, t + 0.42);
@@ -563,34 +614,21 @@ export function createMusic() {
     o1.stop(stopAt); o2.stop(stopAt); o3.stop(stopAt); vib.stop(stopAt); nb.stop(stopAt);
   }
 
-  /* Warm Organic Low Frame/Taiko Drum for `fight` (compact, deep wooden shell, zero harsh click) */
-  function drum(tRaw, velRaw = 0.55, low = true) {
-    if (!A || !bus) return;
-    const t = Math.max(A.currentTime, fin(tRaw, A.currentTime));
+  /* Restrained fight pulse: ghosted fingerpicked string accents, never a low drum thud */
+  function drum(tRaw, velRaw = 0.55, low = true, noteRaw = ROOT) {
+    const t = Math.max(A ? A.currentTime : 0, fin(tRaw, 0));
     const vel = finClamp(velRaw, 0.04, 1.1, 0.5);
-    const o = A.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(low ? 112 : 178, t);
-    o.frequency.exponentialRampToValueAtTime(low ? 58 : 94, t + (low ? 0.15 : 0.10));
-    const g = A.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vel * (low ? 0.44 : 0.28), t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0005, t + (low ? 0.34 : 0.19));
-    o.connect(g); g.connect(bus);
-    const drRev = A.createGain(); drRev.gain.value = 0.18;
-    g.connect(drRev); drRev.connect(rev);
-    o.start(t); o.stop(t + 0.42);
-
-    // Soft felt-mallet / wooden rim skin transient
-    if (breathBuf) {
-      const n = A.createBufferSource(); n.buffer = breathBuf;
-      const bp = A.createBiquadFilter(); bp.type = 'bandpass';
-      bp.frequency.value = low ? 420 : 1120; bp.Q.value = low ? 1.4 : 2.2;
-      const ng = A.createGain();
-      ng.gain.setValueAtTime(0.0001, t);
-      ng.gain.linearRampToValueAtTime(vel * (low ? 0.12 : 0.16), t + 0.002);
-      ng.gain.exponentialRampToValueAtTime(0.0002, t + (low ? 0.038 : 0.028));
-      n.connect(bp); bp.connect(ng); ng.connect(bus);
-      n.start(t, Math.random()); n.stop(t + 0.06);
+    const note = finClamp(noteRaw, 34, 86, ROOT);
+    const style = low ? 'guitar' : 'pipa';
+    const baseVel = low ? (0.045 + vel * 0.075) : (0.038 + vel * 0.060);
+    const bright = low ? (0.18 + vel * 0.12) : (0.30 + vel * 0.18);
+    pluck(note, t, baseVel, bright, { style });
+    if (vel > 0.10) {
+      const answer = low ? Math.min(note + 12, 74) : Math.min(note + 7, 84);
+      pluck(answer, t + (low ? 0.020 : 0.016), baseVel * (low ? 0.62 : 0.74), bright + (low ? 0.08 : 0.12), {
+        style: low ? 'guitar' : 'pipa',
+        ornament: low ? null : 'slide'
+      });
     }
   }
 
@@ -657,13 +695,50 @@ export function createMusic() {
     return ROOT + scale[((deg % n) + n) % n] + 12 * (o + oct);
   }
 
-  /* Pre-warm common acoustic guitar & guzheng string buffers gradually during idle frames */
+  /* Pre-warm calm + fight pluck buffers gradually during idle frames */
   let warmIdx = 0;
+  const warmCatalog = new Set();
   const WARM_NOTES = [];
-  for (const st of ['guitar', 'guzheng', 'pipa']) {
-    for (let d = -4; d <= 12; d++) WARM_NOTES.push([scaleNote(MAJ, d, 0), st]);
+  const addWarmNote = (mRaw, style) => {
+    const m = Math.round(finClamp(mRaw, 32, 92, 50));
+    const key = `${m}|${style}`;
+    if (warmCatalog.has(key)) return;
+    warmCatalog.add(key);
+    WARM_NOTES.push([m, style]);
+  };
+  for (const st of ['guitar', 'guzheng']) {
+    for (let d = -6; d <= 14; d++) addWarmNote(scaleNote(MAJ, d, 0), st);
   }
-  for (let d = 0; d <= 10; d++) WARM_NOTES.push([scaleNote(MIN, d, 0), 'pipa']);
+  for (let d = -2; d <= 12; d++) {
+    addWarmNote(scaleNote(MIN, d, 0), 'pipa');
+    addWarmNote(scaleNote(MIN, d, 0), 'guitar');
+    addWarmNote(scaleNote(MIN, d, 0), 'guzheng');
+    if (d >= 0 && d <= 8) addWarmNote(scaleNote(MIN, d, 1), 'harm');
+  }
+  for (const m of [34, 38, 43, 45]) addWarmNote(m, 'guitar');
+  for (const theme of THEMES) {
+    for (const note of theme.notes || []) {
+      const [, midi, , , orn] = note;
+      const st = theme.style === 'harmonic' ? (orn === 'harm' ? 'harm' : 'guitar') : theme.style;
+      addWarmNote(midi, st);
+    }
+  }
+
+  function warmOneNote(now) {
+    let item = null;
+    while (deferredWarm.length > 0 && !item) {
+      const cand = deferredWarm.shift();
+      deferredWarmKeys.delete(`${cand[0]}|${cand[1]}`);
+      if (!plucks.has(`${cand[0]}|${cand[1]}`)) item = cand;
+    }
+    while (!item && warmIdx < WARM_NOTES.length) {
+      const cand = WARM_NOTES[warmIdx++];
+      if (!plucks.has(`${cand[0]}|${cand[1]}`)) item = cand;
+    }
+    if (!item) return;
+    pluckBuffer(item[0], item[1]);
+    nextWarmAt = now + 0.09;
+  }
 
   /* Radiant `win` flourish: wide Cello open-chord bloom + sparkling natural harmonic arpeggio (ZERO gong!) */
   const WIN_ARP = [
@@ -697,12 +772,9 @@ export function createMusic() {
 
   function schedule() {
     if (!A || A.state !== 'running') return;
-    if (M.mood === 'calm' && warmIdx < WARM_NOTES.length) {
-      const [wm, wst] = WARM_NOTES[warmIdx++];
-      pluckBuffer(wm, wst);
-    }
-
     const now = A.currentTime;
+    const fightLock = M.mood === 'fight' && fightStartedAt >= 0 && (now - fightStartedAt) < 0.5;
+    if (now >= nextWarmAt && !fightLock && M.mood !== 'fight' && M.target !== 'fight') warmOneNote(now);
     if (next < now) next = now + 0.04;
 
     // Seamless state-driven mood transitions
@@ -725,6 +797,7 @@ export function createMusic() {
         padBus.gain.setTargetAtTime(0.016, now, 0.22);
         setPad([38, 45], 0.028, now);
       } else if (M.mood === 'fight') {
+        fightStartedAt = now;
         padBus.gain.setTargetAtTime(0.062, now, 0.45);
         setPad([38, 45, 50, 53], 0.048, now, { brightCello: true });
       } else if (M.mood === 'win') {
@@ -741,7 +814,8 @@ export function createMusic() {
       }
     }
 
-    while (next < now + 0.24) {
+    let loopGuard = 0;
+    while (next < now + 0.24 && loopGuard++ < 16) {
       const t = next;
 
       if (M.mood === 'calm') {
@@ -818,7 +892,7 @@ export function createMusic() {
         next += spb;
         beat++;
       } else if (M.mood === 'fight') {
-        // Progressive big-game battle score: tight frame/taiko pulse + syncopated Pipa/Guitar tremolo drive
+        // Progressive big-game battle score: restrained fingerpicked syncopation + warm Cello bed
         const e = clamp(M.excite, 0, 1);
         const tens = clamp(M.tension, 0, 1);
         const drive = clamp(e * 0.62 + tens * 0.38, 0, 1);
@@ -835,26 +909,24 @@ export function createMusic() {
             [43, 50, 55, 58], // Gm7
             [45, 52, 57, 62]  // Asus4
           ];
-          setPad(fightChords[progIdx], 0.044 + drive * 0.022, t, { brightCello: true });
+          setPad(fightChords[progIdx], 0.050 + drive * 0.024, t, { brightCello: drive > 0.64 });
         }
 
         const progIdx = Math.floor(bar / 2) % 4;
         const bassRoots = [38, 34, 43, 45];
         const rootNow = bassRoots[progIdx];
-
-        // Layer 1: Compact, warm low drum heartbeat & syncopated 3+3+2 pulse
-        if (step === 0) drum(t, 0.28 + drive * 0.32, true);
-        if ((step === 3 || step === 6) && drive > 0.22) drum(t, 0.20 + drive * 0.28, true);
-        if (step === 4 && drive > 0.42) drum(t, 0.16 + drive * 0.18, false);
-        if (drive > 0.72 && (step === 2 || step === 7)) drum(t, 0.11 + (drive - 0.72) * 0.28, false);
-
-        // Layer 2: Syncopated Pipa / Acoustic Guitar ostinato & rapid tremolo rolls ("切分轮指驱动")
         const ostPattern = [0, 2, 3, 4, 2, 3, 5, 4];
         const deg = ostPattern[step] + (drive > 0.55 ? 2 : 0);
         const noteM = scaleNote(MIN, deg, 0);
 
+        // Layer 1: ultra-light fingerpicked ghost accents, no synthetic low drum
+        if (step === 0 && drive > 0.14) drum(t + spb * 0.16, 0.10 + drive * 0.08, true, rootNow + 12);
+        if (step === 3 && drive > 0.22) drum(t, 0.11 + drive * 0.09, true, noteM);
+        if (step === 6 && drive > 0.34) drum(t, 0.10 + drive * 0.09, false, noteM + (drive > 0.62 ? 12 : 7));
+
+        // Layer 2: Syncopated Pipa / Acoustic Guitar ostinato & rapid tremolo rolls ("切分轮指驱动")
         if (step === 0) {
-          pluck(rootNow, t, 0.34 + drive * 0.22, 0.46 + drive * 0.25, { style: 'guitar' });
+          pluck(rootNow, t, 0.26 + drive * 0.16, 0.34 + drive * 0.18, { style: 'guitar' });
         }
         if ((step === 0 || step === 3 || step === 6) && drive > 0.34) {
           // Signature syncopated Pipa/Guitar tremolo roll on 3+3+2 accents!

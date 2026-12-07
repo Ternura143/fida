@@ -11,7 +11,7 @@ import {
 import { createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 import { rockMass, cliffMaterial, groundMaterial, farRidges, terrainFn } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -124,7 +124,7 @@ export function buildCoast(ctx) {
   root.add(water.mesh);
   // Nearshore wet-moss tidal reef rocks right along the surge belt (preserving waterY wet gloss + WET_GLSL)
   {
-    const tidalMossMat = riverRockMaterial(0x9e9a8e, 0.32, { moss: 0.55, wet: 1.05 });
+    const tidalMossMat = riverRockMaterial(0x9e9a8e, 0.32, { moss: 0.55, wet: 1.05, stem: 'rock_coastal_wet_basalt_barnacles' });
     const nearReefPts = boulders.slice(0, 14).map((b, idx) => ({
       x: b.x, y: h(b.x, b.z) - b.r * 0.35, z: b.z,
       ry: idx * 1.61, s: b.r * 0.92, sy: 0.72
@@ -138,6 +138,7 @@ export function buildCoast(ctx) {
      dark and wet to a splash line, with a skirt of scanned boulders at its foot where the
      swell has broken pieces off it. */
   const cliffMat = cliffMaterial({ strata: 1.5, wet: 2.4, tint: [0.68, 0.68, 0.66] });
+  applyOptionalCustomStem(cliffMat, 'rock_coastal_wet_basalt_barnacles', { repeat: [2.1, 2.1], srgb: true });
   if (cliffMat.userData && cliffMat.userData.u && cliffMat.userData.u.tGRock) {
     applyCustomMap(cliffMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
   }

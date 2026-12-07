@@ -1,14 +1,14 @@
 /* Fida 钓场 — interface.
-   Paper slips and ink over a live world. Titles in brush, labels in a quiet serif,
-   numbers in the system face. The world stays the loudest thing on screen. */
+   Paper slips and ink over a live world. Titles mix formal Latin engraving with
+   brush-and-kai Chinese, while the body stays in a calm Song-style serif. */
 
 :root {
   --paper: #efe6d2;
   --paper-2: #e5d9bf;
   --paper-edge: #c9b892;
-  --ink: #1f201b;
-  --ink-2: #4a483f;
-  --ink-3: #7d786a;
+  --ink: #1c221e;
+  --ink-2: #46504b;
+  --ink-3: #6c756f;
   --seal: #b3352a;
   --seal-2: #d4503e;
   --jade: #2d6b5c;
@@ -17,17 +17,18 @@
   --smoke: rgba(12, 20, 20, .58);
   --smoke-2: rgba(12, 20, 20, .78);
   --line: rgba(245, 242, 234, .22);
-  /* one type system: brush for Chinese titles only (its Latin falls through to the text
-     face), a book serif for all text, and Inter with tabular figures for numbers */
-  --brush: 'Ma Shan Zheng', 'Noto Serif SC', 'STKaiti', 'KaiTi', serif;
-  --serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
-  --sans: 'Inter', 'Noto Serif SC', system-ui, sans-serif;
-  --mono: 'Inter', 'Noto Serif SC', system-ui, sans-serif;
+  /* Formal Latin leads every stack so English stays engraved and upright, while Chinese
+     falls through to ink-brush or Song-style serif faces without jumping into sans-serif. */
+  --formal: 'Fida Formal Serif', 'Cormorant Garamond', 'EB Garamond', 'Cinzel', 'Baskerville', 'Palatino', 'Palatino Linotype', 'Book Antiqua', 'Georgia', 'Times New Roman', serif;
+  --brush: 'Fida Formal Serif', 'Ma Shan Zheng', 'STKaiti', 'Kaiti SC', 'DFKai-SB', 'KaiTi', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+  --serif: 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'Kaiti SC', 'SimSun', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+  --sans: 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+  --mono: 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
   --paper-tex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .3 0 0 0 0 .2 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1416; color: var(--snow); font-family: var(--serif); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1416; color: var(--snow); font-family: var(--serif); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-variant-numeric: tabular-nums lining-nums; }
 #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #ui { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
 #ui .live { pointer-events: auto; }
@@ -82,13 +83,13 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   font-family: var(--brush); font-size: 26px; display: grid; place-items: center; margin-bottom: 12px;
   box-shadow: 0 0 0 1px rgba(255,235,220,.28) inset, 0 8px 24px rgba(179,53,42,.42); transform: rotate(-3deg); }
 #boot .mark { font-family: var(--brush); font-size: clamp(46px, 8vw, 68px); color: var(--paper); letter-spacing: .08em; text-align: center; text-shadow: 0 6px 28px rgba(0,0,0,.6); }
-#boot .boot-kicker { margin-top: 4px; font-family: var(--serif); font-size: 12.5px; letter-spacing: .26em; color: rgba(239,230,210,.58); text-align: center; }
+#boot .boot-kicker { margin-top: 4px; font-family: var(--formal); font-size: 12.5px; letter-spacing: .26em; color: rgba(239,230,210,.58); text-align: center; }
 #boot .bar { width: min(340px, 74vw); height: 4px; background: rgba(239,230,210,.14); margin: 24px auto 0; overflow: hidden; border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.06); }
 #boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--seal), var(--gold), #f6dfab); border-radius: 4px; transition: width .32s cubic-bezier(.22,1,.36,1); }
 #boot .sub { display: flex; justify-content: space-between; gap: 12px; width: min(340px, 74vw); margin-top: 10px; font-family: var(--serif); font-size: 13px; color: rgba(239,230,210,.72); }
 #boot .sub b { font-family: var(--sans); font-weight: 600; color: #f0d49a; font-variant-numeric: tabular-nums; }
 #boot .tip { margin-top: 28px; font-family: var(--serif); font-size: 13px; line-height: 1.65; color: rgba(239,230,210,.48); max-width: 32em; text-align: center; }
-#boot .fida, #title h1 .fida { font-family: var(--serif); font-size: .72em; letter-spacing: .01em; margin-right: .08em; }
+#boot .fida, #title h1 .fida { font-family: var(--formal); font-size: .72em; letter-spacing: .04em; margin-right: .08em; }
 
 /* ---------- title (asymmetric two-zone stage: live brand left + Xuan-paper portal right) ---------- */
 
@@ -111,7 +112,7 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 #title .mp-hero svg { width: min(600px, 100%); height: auto; filter: drop-shadow(0 10px 28px rgba(0,0,0,.42)); }
 #title .mp-hero .mp-tag { margin: 8px 0 20px 4px; max-width: min(32em, 100%); text-shadow: 0 2px 12px rgba(0,0,0,.6); }
 #title .title-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-left: 4px; }
-#title .tpill { font-family: var(--serif); font-size: 12.5px; letter-spacing: .04em; padding: 4px 12px; border-radius: 16px;
+#title .tpill { font-family: var(--formal); font-size: 12.5px; letter-spacing: .08em; padding: 4px 12px; border-radius: 16px;
   color: rgba(245,242,234,.86); background: rgba(12, 22, 24, .48); border: 1px solid rgba(245,242,234,.18); backdrop-filter: blur(6px); }
 
 #title .title-portal { padding: 20px 22px 18px; border-radius: 8px; animation: titlePortalIn .42s cubic-bezier(.22,1,.36,1) both;
@@ -150,7 +151,7 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 #map .side .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
 #map .side .kind { font-family: var(--serif); color: var(--ink-3); font-size: 13px; margin-top: 4px; }
 #map .side h3 { font-family: var(--brush); font-weight: 400; font-size: 38px; margin: 0; line-height: 1.1; }
-#map .side .en { font-family: var(--serif); color: var(--ink-3); font-size: 14px; margin-top: -4px; }
+#map .side .en { font-family: var(--formal); color: var(--ink-3); font-size: 14px; letter-spacing: .05em; margin-top: -4px; }
 #map .side p { font-size: 14px; line-height: 1.6; color: var(--ink-2); margin: 4px 0; }
 #map .side .acts { flex: none; display: flex; gap: 10px; flex-wrap: wrap; padding-top: 14px; margin-top: 10px; border-top: 1px solid rgba(31,32,27,.12); }
 #map .side .acts .go { flex: 1 1 8em; font-size: 18px; min-height: 46px; }
@@ -546,7 +547,7 @@ kbd.cap.touch { border-radius: 12px; border-bottom-width: 1px; font-family: var(
 #card .kind { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-family: var(--serif); font-size: 12.5px; color: var(--ink-3); letter-spacing: .06em; }
 #card .kind .no { font-family: var(--sans); font-size: 11.5px; letter-spacing: .1em; color: var(--ink-2); padding: 1px 6px; border: 1px solid rgba(31,32,27,.25); border-radius: 3px; }
 #card .name { font-family: var(--brush); font-size: clamp(40px, 5vw, 54px); line-height: 1.08; margin: 4px 0 2px; overflow-wrap: anywhere; }
-#card .en { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-family: var(--serif); font-size: 14px; color: var(--ink-3); }
+#card .en { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-family: var(--formal); font-size: 14px; letter-spacing: .04em; color: var(--ink-3); }
 #card .rar { font-family: var(--serif); font-size: 12.5px; padding: 2px 9px; border-radius: 3px; color: #1f201b; box-shadow: inset 0 0 0 1px rgba(31,32,27,.15); }
 #card .stamp { width: 96px; height: 96px; margin-top: 4px; opacity: 0; transform: rotate(-12deg) scale(1.6); transition: opacity .12s ease, transform .22s cubic-bezier(.3,1.4,.5,1); pointer-events: none; mix-blend-mode: multiply; }
 #card .stamp.on { opacity: .9; transform: rotate(-12deg) scale(1); }

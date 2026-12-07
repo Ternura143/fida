@@ -20,7 +20,7 @@
 .bait-row.on { box-shadow: inset 0 0 0 2px var(--jade); background: rgba(45, 107, 92, .07); }
 .bait-row .nm { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .bait-row .nm b { font-family: var(--serif); font-size: 16px; font-weight: 500; white-space: nowrap; }
-.bait-row .lat { font-size: 11px; color: var(--ink-3); letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; }
+.bait-row .lat { font-family: var(--formal); font-size: 11px; color: var(--ink-3); letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; }
 .bait-row .n { font-variant-numeric: tabular-nums; font-size: 15px; text-align: right; }
 .bait-row .eats { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; min-width: 0; }
 .bait-row .life { height: 4px; border-radius: 2px; background: rgba(31, 32, 27, .12); overflow: hidden; }

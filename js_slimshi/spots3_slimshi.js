@@ -13,7 +13,7 @@ import { scanRocks, scanProp } from './scan_slimshi.js';
 import { farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -46,9 +46,14 @@ const GLSL_NOISE = `
 /* Snow over ice. World-space sampling at two scales hides tiling; noise opens windows of
    black clear ice where the wind swept the snow off; the snow glitters toward the sun. */
 let ICE_SHEET_U = null;
+let ICE_VOL7_CARRIER = null;
 function iceSheetMaterial({ clearShare = 0.3 } = {}) {
   const snow = tex('snow_albedo_slimshi.jpg');
   const m = new THREE.MeshStandardMaterial({ map: snow, roughness: 0.85, metalness: 0, envMapIntensity: 1.4 });
+  if (!ICE_VOL7_CARRIER) {
+    ICE_VOL7_CARRIER = new THREE.MeshStandardMaterial({ color: 0xa6d8f2, roughness: 0.22 });
+    applyOptionalCustomStem(ICE_VOL7_CARRIER, 'ice_blue_glacier_deep_cracks', { repeat: [3.2, 3.2], srgb: true });
+  }
   const u = {
     tIce: { value: tex('ice_albedo_slimshi.jpg') }, tIceN: { value: tex('ice_normal_slimshi.jpg', { srgb: false }) },
     tSnowN: { value: tex('snow_normal_slimshi.jpg', { srgb: false }) }, uClear: { value: clearShare },
@@ -56,6 +61,8 @@ function iceSheetMaterial({ clearShare = 0.3 } = {}) {
     uHole: { value: new THREE.Vector3(0, 0, 0) }
   };
   ICE_SHEET_U = u;
+  m.userData.vol7IceCarrier = ICE_VOL7_CARRIER;
+  m.userData.vol7IceUniform = u.tIce;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, { uSunDir: SHARED.uSunDir, uSunCol: SHARED.uSunCol, uTime: SHARED.uTime });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vIW;')
@@ -678,6 +685,9 @@ export function buildIce(ctx) {
     life: { water: false, insects: false, birdColor: 0x1c1c20 },
     update(dt, t) {
       const night = sky ? sky.current.night : 0;
+      const iceCarrier = sheet.material && sheet.material.userData && sheet.material.userData.vol7IceCarrier;
+      const iceUniform = sheet.material && sheet.material.userData && sheet.material.userData.vol7IceUniform;
+      if (iceCarrier && iceCarrier.map && iceUniform && iceUniform.value !== iceCarrier.map) iceUniform.value = iceCarrier.map;
       aur.material.uniforms.uAmt.value = clamp((night - 0.4) / 0.5, 0, 1) * (sky && sky.weather.cloud > 0.4 ? 0.25 : 1);
       const wind = sky ? sky.weather.wind : 0.6;
       flakes.update(dt, t, wind, sky ? (sky.weather.snow != null ? sky.weather.snow : sky.weather.cloud > 0.2 ? 0.6 : 0.15) : 0.5);

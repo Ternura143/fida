@@ -17,6 +17,44 @@ const CUBEUV_DEFINES = {
 const MAX_RIPPLES = 48;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// Real-world sight-fishing visibility caps by water body (polarized view baseline, meters).
+export const SIGHT_VIS_DEPTH_M = Object.freeze({
+  ditch: 0.10,
+  surge: 0.18,
+  neighbor: 0.18,
+  villa: 0.18,
+  reservoir: 0.24,
+  coast: 0.28,
+  harbor: 0.28,
+  stream: 0.36
+});
+
+// Without polarized glasses, surface Fresnel glare collapses effective subsurface visibility.
+export const SIGHT_UNPOLARIZED_VIS_MULT = 0.48;
+export const SIGHT_VIS_HIDE_DIST_M = 11.5;
+export const SIGHT_VIS_FADE_NEAR_M = 3.5;
+
+// Murky-water extinction tint used to sink fish back into the suspended algae / silt column.
+export const SIGHT_WATER_TINT_RGB = Object.freeze({
+  ditch: [0.17, 0.21, 0.16],
+  surge: [0.22, 0.27, 0.19],
+  neighbor: [0.22, 0.27, 0.19],
+  villa: [0.21, 0.26, 0.18],
+  reservoir: [0.18, 0.26, 0.22],
+  coast: [0.16, 0.30, 0.29],
+  harbor: [0.17, 0.28, 0.27],
+  stream: [0.24, 0.34, 0.30]
+});
+
+export function getSightVisDepthM(spotId, polarized = true) {
+  const base = SIGHT_VIS_DEPTH_M[spotId] || SIGHT_VIS_DEPTH_M.reservoir;
+  return base * (polarized ? 1 : SIGHT_UNPOLARIZED_VIS_MULT);
+}
+
+export function getSightWaterTintRGB(spotId) {
+  return SIGHT_WATER_TINT_RGB[spotId] || SIGHT_WATER_TINT_RGB.reservoir;
+}
+
 /* Continuous zero-GC wavelet allocator for pond & ocean surface ripples:
    1. Coalesces ultra-dense sub-frame / micro-step emissions (< minSpacing & young age) in-place
       so 60 Hz line-slicing, lure wakes & dorsal runs fuse into a silky Huygens Kelvin wave train

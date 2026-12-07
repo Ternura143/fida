@@ -632,6 +632,31 @@ export function sportBoat() {
     const glove = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.16, 0.02, 2, 0.01), mats.seam);
     glove.position.set(0.22, TOE + 0.30, cz + 0.512); g.add(glove);
     const dash = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.04, 0.44, 2, 0.015), mats.black); dash.position.set(0, TOE + 0.76, cz - 0.40); dash.rotation.x = 0.5; g.add(dash);
+    const dashPanelMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.28,
+      metalness: 0.18,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.08
+    });
+    applyCustomMap(dashPanelMat, 'map', 'boat_console_radar_gauge_panel_slimshi.jpg', {
+      repeat: [1, 1],
+      srgb: true,
+      onApply: (mat) => {
+        mat.color.setHex(0xe9eef5);
+        mat.emissive.setHex(0x102229);
+        mat.emissiveIntensity = 0.22;
+      }
+    });
+    applyCustomMap(dashPanelMat, 'bumpMap', 'boat_console_radar_gauge_panel_slimshi.jpg', {
+      repeat: [1, 1],
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.0022; }
+    });
+    const dashPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.28), dashPanelMat);
+    dashPanel.position.set(0.02, TOE + 0.806, cz - 0.392);
+    dashPanel.rotation.x = 0.5;
+    g.add(dashPanel);
     for (const x of [-0.30, -0.12]) { const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.012, 18), mats.alu); gauge.rotation.x = 0.5 + Math.PI / 2; gauge.position.set(x, TOE + 0.78, cz - 0.40); g.add(gauge); }
     const plot = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.22, 0.02, 2, 0.01), mats.black); plot.position.set(0.28, TOE + 0.80, cz - 0.38); plot.rotation.x = 0.5; g.add(plot);
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.18), new THREE.MeshStandardMaterial({ color: 0x123028, roughness: 0.25, emissive: 0x0d2a26, emissiveIntensity: 0.6 }));

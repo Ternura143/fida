@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from './core_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const V = Array.from({ length: 32 }, () => new THREE.Vector3());
@@ -415,6 +415,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
     plate: new THREE.MeshPhysicalMaterial({ map: gaffNameplateTex(), roughness: 0.24, metalness: 0.35, clearcoat: 0.95 }),
     lanyard: new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.85 })
   };
+  applyOptionalCustomStem(mats.steel316, 'tool_gaff_brushed_316_steel', { repeat: [2.2, 6.2], srgb: true });
 
   // 1) Cold-forged 316 stainless steel big-game hook
   const hook = buildForgedGaffHook(mats.steel316);
@@ -905,6 +906,14 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       tk.castShadow = true;
       poleGroup.add(tk);
     }
+    const ferruleGeo = sharedGeo(new THREE.CylinderGeometry(0.0192, 0.0188, 0.010, 22));
+    ferruleGeo.rotateX(Math.PI / 2);
+    for (const zf of [shankLen + 0.514, shankLen + 0.846, shankLen + 1.474, shankLen + 1.826]) {
+      const ferrule = new THREE.Mesh(ferruleGeo, mats.brass);
+      ferrule.position.z = zf;
+      ferrule.castShadow = true;
+      poleGroup.add(ferrule);
+    }
     const buttGeo = sharedGeo(new THREE.CylinderGeometry(0.0175, 0.0165, 0.045, 20));
     buttGeo.rotateX(Math.PI / 2);
     const butt = new THREE.Mesh(buttGeo, mats.brass);
@@ -964,6 +973,13 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     const blade = new THREE.Mesh(bGeo, mats.bronzeDart);
     blade.castShadow = true;
 
+    // Stainless penetrator rod projecting ahead of the bronze toggle body
+    const penGeo = sharedGeo(new THREE.CylinderGeometry(0.00215, 0.00285, 0.116, 16));
+    penGeo.rotateX(Math.PI / 2);
+    const penetrator = new THREE.Mesh(penGeo, mats.stainless);
+    penetrator.position.z = -0.036;
+    penetrator.castShadow = true;
+
     // Tapered machined bronze shank-socket tube + flared rear bell collar
     const sockPts = [
       new THREE.Vector2(0.0038, -0.032),
@@ -977,13 +993,29 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     const sock = new THREE.Mesh(sockGeo, mats.bronzeDart);
     sock.castShadow = true;
 
+    // Central pivot-pin hole and bronze bosses for the toggle hinge
+    const pivotBossGeo = sharedGeo(new THREE.CylinderGeometry(0.0062, 0.0062, 0.010, 14));
+    const pivotHoleGeo = sharedGeo(new THREE.CylinderGeometry(0.0026, 0.0026, 0.043, 18));
+    const pivotBossA = new THREE.Mesh(pivotBossGeo, mats.bronzeDart);
+    pivotBossA.rotation.z = Math.PI / 2;
+    pivotBossA.position.set(0.015, 0, 0.004);
+    const pivotBossB = pivotBossA.clone();
+    pivotBossB.position.x *= -1;
+    const pivotHole = new THREE.Mesh(pivotHoleGeo, new THREE.MeshBasicMaterial({ color: 0x16120e }));
+    pivotHole.rotation.z = Math.PI / 2;
+    pivotHole.position.set(0, 0, 0.004);
+    const pivotPin = new THREE.Mesh(sharedGeo(new THREE.CylinderGeometry(0.00135, 0.00135, 0.040, 12)), mats.stainless);
+    pivotPin.rotation.z = Math.PI / 2;
+    pivotPin.position.set(0, 0, 0.004);
+    pivotPin.castShadow = true;
+
     // Transverse toggle eye lug + stainless wire grommet shackle
     const eyeGeo = sharedGeo(new THREE.TorusGeometry(0.0072, 0.0022, 8, 18));
     const eye = new THREE.Mesh(eyeGeo, mats.stainless);
     eye.position.copy(dartEyeLocal);
     eye.rotation.y = Math.PI / 2;
 
-    dartGroup.add(blade, sock, eye);
+    dartGroup.add(penetrator, blade, sock, pivotBossA, pivotBossB, pivotHole, pivotPin, eye);
   }
 
   /* --- C. Gunwale 316 Stainless Horn Cleat + Figure-Eight Rope Wraps (`cleatGroup`) --- */
@@ -1069,8 +1101,24 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     const seize = new THREE.Mesh(seizeGeo, mats.cordGrip);
     seize.position.copy(nooseEyeLocal);
     seize.castShadow = true;
+    const tailRing = new THREE.Mesh(sharedGeo(new THREE.TorusGeometry(0.0155, 0.0030, 8, 22)), mats.brass);
+    tailRing.position.set(0, 0.092, 0);
+    tailRing.rotation.x = Math.PI / 2;
+    tailRing.castShadow = true;
+    const tailCoil = new THREE.Mesh(
+      sharedGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.0, 0.084, -0.010),
+        new THREE.Vector3(0.010, 0.096, -0.004),
+        new THREE.Vector3(0.006, 0.106, 0.006),
+        new THREE.Vector3(-0.006, 0.106, 0.006),
+        new THREE.Vector3(-0.010, 0.096, -0.004),
+        new THREE.Vector3(0.0, 0.084, -0.010)
+      ], true), 48, 0.0016, 6, true)),
+      mats.brass
+    );
+    tailCoil.castShadow = true;
 
-    tailNoose.add(loopMesh, seize);
+    tailNoose.add(loopMesh, seize, tailRing, tailCoil);
   }
 
   const dartLine = createDynamicRope(24, 6, 0.0028, mats.kevlarLine);

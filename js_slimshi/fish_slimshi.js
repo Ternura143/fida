@@ -6,34 +6,37 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
 import { SEAFOOD_LOOKS, buildSeafood } from './seafood_slimshi.js';
-import { applyOptionalCustomStem, customTexRecord, FISH_SKIN_MAP, OPTIONAL_CUSTOM_STEMS } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem } from './customtex_slimshi.js';
 
 const FIN_RAYS_STEM = 'fish_fin_membrane_rays';
-const GILL_DETAIL_STEM = 'fish_gill_operculum_detail';
+const GILL_DETAIL_STEM = 'fish_operculum_gill_plate';
+const BODY_SCALE_NORMAL_STEM = 'fish_scales_normal_diamond';
+const EYE_IRIS_STEM = 'fish_eye_gold_iris_crystalline';
+const MOUTH_PALATE_STEM = 'fish_mouth_palate_cartilage';
 
 const SPECIES_SKIN_STEMS = {
-  crucian: 'scale_freshwater_macro',
-  carp: 'scale_freshwater_macro',
+  crucian: 'skin_crucian_wild_gold',
+  carp: 'skin_carp_yellowriver_bronze',
   grasscarp: 'skin_grasscarp_brass',
   blackcarp: 'skin_blackcarp_obsidian',
   bream: 'skin_bream_silver_slate',
-  sharpbelly: 'scale_pelagic_silver',
+  sharpbelly: 'skin_sharpbelly_silver_flash',
   loach: 'skin_catfish_eel_mucus',
   tilapia: 'skin_tilapia_banded',
   bass: 'skin_bass_pike_olive',
-  culter: 'scale_pelagic_silver',
+  culter: 'skin_culter_mirror_chrome',
   mandarin: 'skin_mandarin_leopard',
   snakehead: 'skin_snakehead_python',
   koi: 'skin_koi_kohaku_calico',
   goldenkoi: 'skin_mahi_dorado_gold',
-  seabass: 'scale_pelagic_silver',
+  seabass: 'skin_seabass_sevenstar_spotted',
   seabream: 'skin_snapper_red_gold',
   grouper: 'skin_grouper_coral_bars',
   skipjack: 'skin_skipjack_belly_stripes',
-  bluefin: 'scale_pelagic_silver',
+  bluefin: 'skin_bluefin_pelagic_indigo',
   marlin: 'skin_marlin_cobalt_bars',
   hairtail: 'skin_hairtail_mirror_chrome',
-  bighead: 'scale_freshwater_macro',
+  bighead: 'skin_bighead_marble_mottled',
   rainbow: 'skin_trout_speckled',
   browntrout: 'skin_trout_speckled',
   char: 'skin_char_arctic_crimson',
@@ -43,19 +46,18 @@ const SPECIES_SKIN_STEMS = {
   walleye: 'skin_walleye_gold_olive',
   burbot: 'skin_burbot_leopard_amber',
   catfish: 'skin_catfish_eel_mucus',
-  mackerel: 'scale_pelagic_silver',
+  mackerel: 'skin_mackerel_emerald_tiger',
   yellowtail: 'skin_mahi_dorado_gold',
-  giant: 'scale_freshwater_macro',
-  topmouth: 'scale_freshwater_macro',
-  sardine: 'scale_pelagic_silver',
-  horsemackerel: 'scale_pelagic_silver'
+  giant: 'skin_giant_ancient_obsidian',
+  topmouth: 'skin_topmouth_nuptial_rainbow',
+  sardine: 'skin_horsemackerel_scute_lateral',
+  horsemackerel: 'skin_horsemackerel_scute_lateral'
 };
 
 function resolveOptionalStem(raw) {
   if (!raw) return null;
   const clean = String(raw).replace(/\.jpg$/i, '').replace(/_slimshi$/i, '');
-  if (OPTIONAL_CUSTOM_STEMS.has(clean)) return clean;
-  if (OPTIONAL_CUSTOM_STEMS.has(`${clean}_slimshi`)) return `${clean}_slimshi`;
+  if (hasOptionalCustomStem(clean)) return clean;
   return null;
 }
 
@@ -918,7 +920,7 @@ function paintSkin(id, L, variant = 0) {
     if (rec.loaded) fuse(rec.tex);
     else if (!rec.failed) rec.clones.push(fuse);
   }
-  // Auto-detect optional high-res gill operculum detail map (fish_gill_operculum_detail_slimshi)
+  // Auto-detect optional high-res operculum plate detail map (fish_operculum_gill_plate_slimshi)
   const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
   if (gillStem) {
     const gRec = customTexRecord(`${gillStem}_slimshi.jpg`, { srgb: true });
@@ -1217,6 +1219,22 @@ function eyeTexture(gold = '#c9a040') {
   g.fillStyle = hl2; g.beginPath(); g.arc(S * 0.64, S * 0.68, S * 0.065, 0, Math.PI * 2); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.userData.shared = true;
+  const irisStem = resolveOptionalStem(EYE_IRIS_STEM);
+  if (irisStem) {
+    const irisRec = customTexRecord(`${irisStem}_slimshi.jpg`, { srgb: true, clampEdge: true });
+    const applyIris = (irisTex) => {
+      const img = irisTex && irisTex.image;
+      if (t.userData.customIrisFused || !img) return;
+      t.userData.customIrisFused = true;
+      g.clearRect(0, 0, S, S);
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, S, S);
+      g.drawImage(img, 0, 0, S, S);
+      t.needsUpdate = true;
+    };
+    if (irisRec.loaded) applyIris(irisRec.tex);
+    else if (!irisRec.failed) irisRec.clones.push(applyIris);
+  }
   skinCache.set(key, t);
   return t;
 }
@@ -2086,13 +2104,24 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         applyOptionalCustomStem(bodyMat, 'bumpMap', customStem, {
           repeat: [1, 2],
           srgb: false,
-          onApply: (m, t) => {
-            t.wrapS = THREE.RepeatWrapping;
-            t.wrapT = THREE.MirroredRepeatWrapping;
-            t.needsUpdate = true;
-            m.bumpScale = 0.012;
-          }
+          wrapS: THREE.RepeatWrapping,
+          wrapT: THREE.MirroredRepeatWrapping,
+          onApply: (m) => { m.bumpScale = 0.012; }
         });
+      }
+      if (L.scale > 0 && resolveOptionalStem(BODY_SCALE_NORMAL_STEM)) {
+        const scaleNormal = customNormalTex(BODY_SCALE_NORMAL_STEM, {
+          repeat: [1, 2],
+          clampEdge: false,
+          wrapS: THREE.RepeatWrapping,
+          wrapT: THREE.MirroredRepeatWrapping
+        });
+        const detailScale = 0.24;
+        bodyMat.normalMap = scaleNormal;
+        bodyMat.normalScale = new THREE.Vector2(detailScale, detailScale);
+        bodyMat.clearcoatNormalMap = scaleNormal;
+        bodyMat.clearcoatNormalScale = new THREE.Vector2(detailScale * 0.45, detailScale * 0.45);
+        bodyMat.needsUpdate = true;
       }
       return bodyMat;
     }
@@ -2147,8 +2176,15 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
       return swimify(new THREE.MeshStandardMaterial({ color: new THREE.Color(L.flank).multiplyScalar(0.8), roughness: 0.6 }), U);
     case 'bill':
       return swimify(new THREE.MeshStandardMaterial({ color: 0x1a2236, roughness: 0.4 }), U);
-    case 'cavity':
-      return swimify(new THREE.MeshPhysicalMaterial({ map: cavityTexture(L), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.18, side: THREE.DoubleSide, envMapIntensity: 0.3 }), U);
+    case 'cavity': {
+      const cavityMat = swimify(new THREE.MeshPhysicalMaterial({ map: cavityTexture(L), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.18, side: THREE.DoubleSide, envMapIntensity: 0.3 }), U);
+      const palateStem = resolveOptionalStem(MOUTH_PALATE_STEM);
+      if (palateStem) {
+        applyOptionalCustomStem(cavityMat, 'map', palateStem, { srgb: true });
+        applyOptionalCustomStem(cavityMat, 'bumpMap', palateStem, { srgb: false, onApply: (m) => { m.bumpScale = 0.0011; } });
+      }
+      return cavityMat;
+    }
     case 'tongue':
       return swimify(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(L.mouthIn || '#d9c0b4').lerp(new THREE.Color('#c88a86'), 0.4), roughness: 0.4, clearcoat: 0.6 }), U);
     case 'teeth':

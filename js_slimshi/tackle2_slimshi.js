@@ -199,18 +199,24 @@ export function createFly(kind = 'dry') {
       w.position.set(sd * 0.0006, 0.0012, 0.0058); w.rotation.set(-0.18, 0, -sd * 0.32);
       g.add(w);
     }
-    // Dense 3-whorl radial rooster neck hackle (放射状多层公鸡颈毛纤毛): grizzly cream + furnace brown + ginger
-    const hBrown = fibreRing(62, 0.0066, 0.00065, 0.0, new THREE.MeshStandardMaterial({ color: 0x8e6638, roughness: 0.78 }), 0.85, 0.09, 0.0014);
+    // Dense 4-whorl radial rooster neck hackle (放射状多层公鸡颈毛纤毛): grizzly cream + furnace brown + ginger
+    const hBrown = fibreRing(76, 0.0069, 0.00068, 0.0, new THREE.MeshStandardMaterial({ color: 0x8e6638, roughness: 0.78 }), 0.92, 0.09, 0.0016);
     hBrown.rotation.y = Math.PI / 2; hBrown.position.z = 0.0068;
-    const hGrizzly = fibreRing(50, 0.0062, 0.00062, 0.0, new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.75 }), 1.05, -0.07, 0.0012);
+    const hGrizzly = fibreRing(64, 0.0064, 0.00064, 0.0, new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.75 }), 1.08, -0.07, 0.0013);
     hGrizzly.rotation.y = Math.PI / 2; hGrizzly.position.z = 0.0079;
-    const hFront = fibreRing(38, 0.0055, 0.00058, 0.0, new THREE.MeshStandardMaterial({ color: 0x5c4228, roughness: 0.8 }), 1.15, 0.11, 0.0009);
+    const hGinger = fibreRing(44, 0.0059, 0.00060, 0.0, new THREE.MeshStandardMaterial({ color: 0xc2a06a, roughness: 0.78 }), 1.10, 0.05, 0.0011);
+    hGinger.rotation.y = Math.PI / 2; hGinger.position.z = 0.0084;
+    const hFront = fibreRing(46, 0.0057, 0.00058, 0.0, new THREE.MeshStandardMaterial({ color: 0x5c4228, roughness: 0.8 }), 1.18, 0.11, 0.0010);
     hFront.rotation.y = Math.PI / 2; hFront.position.z = 0.0090;
-    g.add(hBrown, hGrizzly, hFront);
+    g.add(hBrown, hGrizzly, hGinger, hFront);
   } else if (kind === 'nymph') {
     // High-polish slotted tungsten gold bead head + fluorescent fire-orange hot-spot thread collar!
     const bead = new THREE.Mesh(new THREE.SphereGeometry(0.00285, 20, 16), goldMat);
     bead.position.z = 0.0096; g.add(bead);
+    const beadRim = new THREE.Mesh(new THREE.TorusGeometry(0.00255, 0.00028, 8, 20), new THREE.MeshPhysicalMaterial({ color: 0xffe2a2, metalness: 1, roughness: 0.05, clearcoat: 1 }));
+    beadRim.position.z = 0.0092; g.add(beadRim);
+    const beadHot = new THREE.Mesh(new THREE.SphereGeometry(0.00155, 12, 8), new THREE.MeshPhysicalMaterial({ color: 0xfff3c8, emissive: 0xffd060, emissiveIntensity: 0.18, metalness: 0.65, roughness: 0.08, transparent: true, opacity: 0.42 }));
+    beadHot.position.set(0, 0.0010, 0.0111); g.add(beadHot);
     const slot = new THREE.Mesh(new THREE.CylinderGeometry(0.00085, 0.0011, 0.0014, 10), new THREE.MeshStandardMaterial({ color: 0x3a2a10, metalness: 0.8, roughness: 0.35 }));
     slot.rotation.x = Math.PI / 2; slot.position.set(0, 0.0006, 0.0074); g.add(slot);
     const hotSpot = new THREE.Mesh(new THREE.TorusGeometry(0.00165, 0.00052, 8, 16), new THREE.MeshStandardMaterial({ color: 0xff4814, emissive: 0xff3800, emissiveIntensity: 0.25, roughness: 0.4 }));
@@ -227,7 +233,7 @@ export function createFly(kind = 'dry') {
     const tailM = new THREE.MeshStandardMaterial({ color: 0x523e24, roughness: 0.85 });
     for (const sd of [-1, 0, 1]) { const f = new THREE.Mesh(new THREE.CylinderGeometry(0.00009, 0.00026, 0.0068, 4), tailM); f.rotation.x = Math.PI / 2; f.rotation.y = sd * 0.26; f.position.z = -0.0112; g.add(f); }
     // Splayed soft-hackle partridge throat & legs
-    const legs = fibreRing(22, 0.0048, 0.0011, 0, new THREE.MeshStandardMaterial({ color: 0x7c6444, roughness: 0.82 }), 1.6, 0.18, 0.0012);
+    const legs = fibreRing(34, 0.0054, 0.0011, 0, new THREE.MeshStandardMaterial({ color: 0x7c6444, roughness: 0.82 }), 1.75, 0.18, 0.0015);
     legs.rotation.y = Math.PI / 2; legs.position.set(0, -0.0005, 0.0052); legs.scale.set(1.1, 0.72, 1); g.add(legs);
   } else {
     // Machined tungsten/brass gold cone-head + 3D amber micro-eyes + holographic body + palmered hackle
@@ -245,8 +251,10 @@ export function createFly(kind = 'dry') {
     const body = taperBody(0.016, 0.0013, 0.0022, streamBodyMat);
     body.position.z = 0.0008; g.add(body);
     // Spiral palmered rooster hackle radiating along the streamer's body
-    const palmer = fibreRing(46, 0.0052, 0.0015, 0, new THREE.MeshStandardMaterial({ color: 0x3e4e28, roughness: 0.82 }), 1.35, 0.22, 0.013);
+    const palmer = fibreRing(62, 0.0055, 0.0015, 0, new THREE.MeshStandardMaterial({ color: 0x3e4e28, roughness: 0.82 }), 1.42, 0.22, 0.0135);
     palmer.rotation.y = Math.PI / 2; palmer.position.z = 0.0008; g.add(palmer);
+    const shoulder = fibreRing(30, 0.0050, 0.0011, 0, new THREE.MeshStandardMaterial({ color: 0xb8905a, roughness: 0.80 }), 1.14, 0.08, 0.0015);
+    shoulder.rotation.y = Math.PI / 2; shoulder.position.z = 0.0065; g.add(shoulder);
     // Marabou tail plume + gold Krystal-flash lateral strands
     const marM = new THREE.MeshStandardMaterial({ color: 0x46582e, transparent: true, opacity: 0.86, side: THREE.DoubleSide, roughness: 0.95 });
     const tail = new THREE.Group();
@@ -370,6 +378,19 @@ export function iceJig() {
   const g = new THREE.Group();
   const spoonGeo = new THREE.SphereGeometry(0.01, 18, 12);
   spoonGeo.scale(0.55, 0.16, 1.4);
+  const p = spoonGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const u = clamp((z + 0.014) / 0.028, 0, 1);
+    const belly = Math.sin(Math.PI * u);
+    p.setXYZ(
+      i,
+      x * (0.84 + 0.16 * belly),
+      y * (1.0 + 0.32 * belly) - 0.0008 * (1 - Math.min(1, Math.abs(x) / 0.0045)),
+      z
+    );
+  }
+  spoonGeo.computeVertexNormals();
   const spoonMat = new THREE.MeshPhysicalMaterial({ color: 0xeeb94c, metalness: 0.94, roughness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.04, iridescence: 0.55 });
   applyCustomMap(spoonMat, 'map', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
     repeat: [1, 1], srgb: true,
@@ -383,6 +404,14 @@ export function iceJig() {
   spoon.rotation.x = 0.2;
   const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0035, 14), new THREE.MeshStandardMaterial({ color: 0x9aff7a, emissive: 0x6aff4a, emissiveIntensity: 0.9 }));
   dot.position.set(0, 0.0018, 0.004); dot.rotation.x = -Math.PI / 2;
+  const redShoulder = new THREE.Mesh(new THREE.CircleGeometry(0.0026, 14), new THREE.MeshStandardMaterial({ color: 0xd41c1c, emissive: 0xa80808, emissiveIntensity: 0.4 }));
+  redShoulder.position.set(0, 0.0017, 0.0092); redShoulder.rotation.x = -Math.PI / 2;
+  const headEye = lureEye(0.0018, 0xf0b22c);
+  headEye.position.set(0.0032, 0.0012, 0.0106);
+  headEye.rotation.z = -Math.PI / 2;
+  const headEyeL = headEye.clone();
+  headEyeL.position.x *= -1;
+  headEyeL.rotation.z = Math.PI / 2;
   const ring = splitRing(0.0022); ring.position.z = 0.0145;
   const tailRing = splitRing(0.0018); tailRing.position.z = -0.0145;
   const tr = trebleHook(0.55); tr.position.z = -0.0165; tr.rotation.x = Math.PI;
@@ -392,7 +421,7 @@ export function iceJig() {
     w.position.set(s * 0.003, -0.002, -0.027); w.rotation.set(0.3, 0, s * 0.5);
     g.add(w);
   }
-  g.add(spoon, dot, ring, tailRing, tr);
+  g.add(spoon, dot, redShoulder, headEye, headEyeL, ring, tailRing, tr);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   g.scale.setScalar(1.8);
   return g;

@@ -17,11 +17,58 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, V } from './core_slimshi.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 
 const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3(), tE = new THREE.Vector3();
 const tQ = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
+const THEME_COLOR_A = new THREE.Color();
+const THEME_COLOR_B = new THREE.Color();
+const THEME_COLOR_C = new THREE.Color();
+const THEME_COLOR_D = new THREE.Color();
+
+export const ROD_VISUAL_THEMES = Object.freeze({
+  UL: Object.freeze({ id: 'UL', blankBase: 0x48c7a6, blankGradient: [0xcff8ea, 0x2e7569], blankAccent: 0x9ef3de, wrapColor: 0x4e8f74, trimColor: 0xe7edf5, hoodColor: 0xd9e5ef, frameColor: 0xb7c7d7, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf5e0bb, seatBodyColor: 0xced7df, seatCarbonColor: 0xecf1f5, blankButtMul: 0.92, blankTipMul: 0.78, guideScale: 0.92, decalBg: '#1b3e3a', badgeCurve: 'parabolic', badgeColor: '#8de8c2', badgeGlow: '#e8fff6' }),
+  L: Object.freeze({ id: 'L', blankBase: 0xb57a42, blankGradient: [0xf0cd96, 0x7d4924], blankAccent: 0xe8b765, wrapColor: 0x7e4f2b, trimColor: 0xb48353, hoodColor: 0xd6c0a3, frameColor: 0x8f8e90, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf1d3a6, seatBodyColor: 0x302722, seatCarbonColor: 0xcbb49a, blankButtMul: 0.95, blankTipMul: 0.84, guideScale: 0.95, decalBg: '#4d3021', badgeCurve: 'round', badgeColor: '#efc77d', badgeGlow: '#fff2d6' }),
+  ML: Object.freeze({ id: 'ML', blankBase: 0x17538f, blankGradient: [0x6cc9ff, 0x0d315e], blankAccent: 0x2d9fe8, wrapColor: 0x123f77, trimColor: 0xe0b758, hoodColor: 0xc7d4e5, frameColor: 0x9ab5d4, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xe9d4b0, seatBodyColor: 0x203144, seatCarbonColor: 0x8bb8d7, blankButtMul: 0.98, blankTipMul: 0.9, guideScale: 0.98, decalBg: '#142f57', badgeCurve: 'supple', badgeColor: '#76c7ff', badgeGlow: '#edf7ff' }),
+  M: Object.freeze({ id: 'M', blankBase: 0x242424, blankGradient: [0x4a4a4a, 0x090909], blankAccent: 0xcda34d, wrapColor: 0x1a1a1a, trimColor: 0xd7b15b, hoodColor: 0xcfb168, frameColor: 0xb1a488, rearGripMat: 'eva', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf0dab3, evaColor: 0x1f2022, evaTextureTint: 0x66707a, seatBodyColor: 0x181818, seatCarbonColor: 0xa2a08e, blankButtMul: 1.02, blankTipMul: 0.96, guideScale: 1.0, decalBg: '#19160f', badgeCurve: 'progressive', badgeColor: '#f0d07a', badgeGlow: '#fff5dd' }),
+  MH: Object.freeze({ id: 'MH', blankBase: 0x68141d, blankGradient: [0xdb5766, 0x29070b], blankAccent: 0xc58a44, wrapColor: 0x60111a, trimColor: 0xcf4f42, hoodColor: 0xced0d5, frameColor: 0x7a8089, rearGripMat: 'eva', seatGripMat: 'eva', foreGripMat: 'eva', evaColor: 0x1a1c20, evaTextureTint: 0x646a71, seatBodyColor: 0x1d1d1f, seatCarbonColor: 0x8f969f, blankButtMul: 1.08, blankTipMul: 1.02, guideScale: 1.06, decalBg: '#2a0a11', badgeCurve: 'fast', badgeColor: '#ff8b76', badgeGlow: '#ffe6df' }),
+  H: Object.freeze({ id: 'H', blankBase: 0x101214, blankGradient: [0x52565c, 0x050607], blankAccent: 0xb89139, wrapColor: 0x141415, trimColor: 0xb89139, hoodColor: 0xcdba7c, frameColor: 0x9ba2ab, rearGripMat: 'eva', seatGripMat: 'eva', foreGripMat: 'eva', evaColor: 0x121418, evaTextureTint: 0x545e68, seatBodyColor: 0x101113, seatCarbonColor: 0x7f858d, blankButtMul: 1.2, blankTipMul: 1.08, guideScale: 1.14, forceDoubleFoot: true, decalBg: '#12110d', badgeCurve: 'extra-fast', badgeColor: '#e1be67', badgeGlow: '#fff3d4' }),
+  TAI_SHORT: Object.freeze({ id: 'TAI_SHORT', blankBase: 0x9d6130, blankGradient: [0xf4d1a2, 0x5e2e18], blankAccent: 0xd6a36a, wrapColor: 0x61311a, trimColor: 0xc29d69, hoodColor: 0xdcc4a4, frameColor: 0xa99782, blankButtMul: 0.98, blankTipMul: 0.92, guideScale: 0.98, decalBg: '#5e3421', badgeCurve: 'tanago', badgeColor: '#f1d0a2', badgeGlow: '#fff2df' }),
+  TAI_MID: Object.freeze({ id: 'TAI_MID', blankBase: 0x34564f, blankGradient: [0x9fd2bf, 0x1a2f2c], blankAccent: 0xcab25f, wrapColor: 0x213f3a, trimColor: 0xbfa25b, hoodColor: 0xd5d9c8, frameColor: 0x97aaa2, blankButtMul: 1.03, blankTipMul: 0.96, guideScale: 1.0, decalBg: '#213b36', badgeCurve: 'progressive', badgeColor: '#9fd4c2', badgeGlow: '#ecfff6' }),
+  TAI_LONG: Object.freeze({ id: 'TAI_LONG', blankBase: 0x181818, blankGradient: [0x5f1f17, 0x050505], blankAccent: 0xe0b160, wrapColor: 0x2b0909, trimColor: 0xd9b063, hoodColor: 0xcaa25b, frameColor: 0x8f8f94, blankButtMul: 1.1, blankTipMul: 1.0, guideScale: 1.04, forceDoubleFoot: true, decalBg: '#22110e', badgeCurve: 'cannon', badgeColor: '#f0bb68', badgeGlow: '#fff1db' })
+});
+
+function poleThemeIdForLength(length = 4.5) {
+  if (length <= 4.5) return 'TAI_SHORT';
+  if (length <= 6.3) return 'TAI_MID';
+  return 'TAI_LONG';
+}
+
+function actionIdFromStiffness(stiffness = 1) {
+  if (stiffness <= 0.72) return 'UL';
+  if (stiffness <= 0.9) return 'L';
+  if (stiffness <= 1.08) return 'ML';
+  if (stiffness <= 1.3) return 'M';
+  if (stiffness <= 1.58) return 'MH';
+  return 'H';
+}
+
+export function resolveRodVisualProfile(spec = {}) {
+  const rawId = (spec.actionId || spec.visualThemeId || '').toUpperCase();
+  if (rawId && ROD_VISUAL_THEMES[rawId]) return ROD_VISUAL_THEMES[rawId];
+  if (spec.kind === 'pole') return ROD_VISUAL_THEMES[poleThemeIdForLength(spec.length || 4.5)];
+  if (spec.kind === 'inline') return ROD_VISUAL_THEMES.UL;
+  if (spec.kind === 'fly') return ROD_VISUAL_THEMES.L;
+  if (spec.kind === 'conv') return ROD_VISUAL_THEMES.H;
+  return ROD_VISUAL_THEMES[actionIdFromStiffness(spec.stiffness || 1)];
+}
+
+function cssHex(color, fallback = '#d7b15b') {
+  try { return `#${new THREE.Color(color).getHexString()}`; } catch (_) {}
+  return fallback;
+}
 
 /* ---------- procedural surface maps ---------- */
 const mapCache = new Map();
@@ -162,15 +209,15 @@ function tipSightMaps(kind) {
 /* ---------- materials ---------- */
 export const ROD_MAT = {
   blank: (color = 0x15191c) => {
-    const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.38);
+    const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.44);
     const m = new THREE.MeshPhysicalMaterial({
-      color, roughness: 0.36, metalness: 0.08,
-      clearcoat: 0.86, clearcoatRoughness: 0.14, specularIntensity: 0.85,
+      color, roughness: 0.30, metalness: 0.12,
+      clearcoat: 0.94, clearcoatRoughness: 0.09, specularIntensity: 0.92,
       normalMap: weaveNormal()
     });
     m.normalScale.set(0.38, 0.38);
-    applyCustomMap(m, 'map', 'carbon_3k_twill_slimshi.jpg', {
-      repeat: [3, 26], srgb: true,
+    applyCustomMap(m, 'map', 'rod_blank_xwrap_toray_carbon_slimshi.jpg', {
+      repeat: [2, 22], srgb: true,
       onApply: (mat) => { mat.color.copy(tint); }
     });
     return m;
@@ -195,22 +242,52 @@ export const ROD_MAT = {
       clearcoatRoughness: 0.05
     });
   },
-  eva: () => { const m = new THREE.MeshStandardMaterial({ color: 0x18191a, roughness: 0.93, normalMap: evaNormal() }); m.normalScale.set(0.8, 0.8); return m; },
-  cork: (len) => {
+  eva: (len = 0.18, opts = {}) => {
+    const m = new THREE.MeshStandardMaterial({ color: opts.color || 0x22262b, roughness: 0.91, normalMap: evaNormal() });
+    m.normalScale.set(0.7, 0.7);
+    applyOptionalCustomStem(m, 'rod_eva_camo_highdensity', {
+      repeat: [1.15, Math.max(1, Math.round(Math.max(0.08, len) / 0.075))],
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(opts.textureTint || opts.color || 0x889098); }
+    });
+    return m;
+  },
+  cork: (len, opts = {}) => {
     const c = corkMaps(len);
-    const m = new THREE.MeshStandardMaterial({ map: c.map, normalMap: c.nor, roughness: 0.84 });
+    const m = new THREE.MeshStandardMaterial({ color: opts.color || 0xffffff, map: c.map, normalMap: c.nor, roughness: 0.82 });
     const ry = Math.max(1, Math.round((len || 0.2) / 0.14));
-    applyCustomMap(m, 'map', 'cork_grip_slimshi.jpg', { repeat: [1, ry], srgb: true });
+    applyCustomMap(m, 'map', 'rod_cork_grip_aaaa_pitted_slimshi.jpg', { repeat: [1, ry], srgb: true });
     return m;
   },
   knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
-  seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
-  hood: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.22, metalness: 1 }),
-  frame: () => {
-    const m = new THREE.MeshPhysicalMaterial({ color: 0x5c636c, roughness: 0.21, metalness: 0.96, clearcoat: 0.35, clearcoatRoughness: 0.12 });
+  graphite: (color = 0x171a1d) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.58, metalness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.10 }),
+  seat: (color = 0x1e2124) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
+  seatCarbon: (color = 0x242930) => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color, roughness: 0.26, metalness: 0.28,
+      clearcoat: 0.92, clearcoatRoughness: 0.08, normalMap: weaveNormal()
+    });
+    m.normalScale.set(0.24, 0.24);
+    applyCustomMap(m, 'map', 'rod_reelseat_fuji_woven_hood_slimshi.jpg', {
+      repeat: [2, 1], clampT: true, srgb: true,
+      onApply: (mat) => { mat.color.setHex(color); }
+    });
+    return m;
+  },
+  champagne: (color = 0xd8ac57) => {
+    const m = new THREE.MeshPhysicalMaterial({ color, metalness: 0.94, roughness: 0.18, clearcoat: 0.72, clearcoatRoughness: 0.08 });
+    applyCustomMap(m, 'map', 'rod_butt_anodized_winding_check_slimshi.jpg', {
+      repeat: [2, 1], clampT: true, srgb: true,
+      onApply: (mat) => { mat.color.setHex(color); }
+    });
+    return m;
+  },
+  hood: (color = 0x9aa0a6) => new THREE.MeshStandardMaterial({ color, roughness: 0.22, metalness: 1 }),
+  frame: (color = 0x5c636c) => {
+    const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.21, metalness: 0.96, clearcoat: 0.35, clearcoatRoughness: 0.12 });
     applyCustomMap(m, 'map', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
       repeat: [2, 2], srgb: true,
-      onApply: (mat) => { mat.color.setHex(0xbcc4ce); }
+      onApply: (mat) => { mat.color.setHex(color); }
     });
     return m;
   },
@@ -253,9 +330,9 @@ export const ROD_MAT = {
     return m;
   },
   // Metallic 24K gold trim band (金色细装饰箍圈)
-  goldTrim: () => new THREE.MeshPhysicalMaterial({ color: 0xdfa93a, metalness: 1.0, roughness: 0.15, clearcoat: 0.72, clearcoatRoughness: 0.08 }),
-  rubber: () => new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85 }),
-  wood: () => new THREE.MeshPhysicalMaterial({ color: 0x6a3a1e, roughness: 0.35, clearcoat: 1 })
+  goldTrim: (color = 0xdfa93a) => new THREE.MeshPhysicalMaterial({ color, metalness: 1.0, roughness: 0.15, clearcoat: 0.72, clearcoatRoughness: 0.08 }),
+  rubber: (color = 0x141414) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 }),
+  wood: (color = 0x6a3a1e) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 1 })
 };
 
 /* a turned part along +y: profile [[r, y], ...] */
@@ -404,11 +481,37 @@ export function createRod(spec) {
     length = 5.4, butt = 0.013, tip = 0.0012, segs = 48, radial = 16, guides = 0, reel = null, handle = 0.45,
     stiffness = 1, tipColor = 0xd23c2c, joints = 5, kind = reel ? (reel.kind || 'spin') : 'pole'
   } = spec;
+  const visual = spec.visualTheme || resolveRodVisualProfile({ ...spec, kind, stiffness, length });
+  const buttR = butt * (visual.blankButtMul || 1);
+  const tipR = tip * (visual.blankTipMul || 1);
+  const trimColor = spec.trimColor || visual.trimColor || 0xdfa93a;
+  const frameColor = spec.frameColor || visual.frameColor || 0x5c636c;
+  const hoodColor = spec.hoodColor || visual.hoodColor || 0x9aa0a6;
+  const seatBodyColor = spec.seatBodyColor || visual.seatBodyColor || 0x1e2124;
+  const seatCarbonColor = spec.seatCarbonColor || visual.seatCarbonColor || 0x7a828c;
+  const corkTint = spec.corkTint || visual.corkTint || 0xffffff;
+  const evaColor = spec.evaColor || visual.evaColor || 0x22262b;
+  const evaTextureTint = spec.evaTextureTint || visual.evaTextureTint || evaColor;
   const guidesUp = kind === 'bait' || kind === 'conv';
   // power: the pull (kg) that puts the rod in its full working curve. Real ratings: an
   // ultralight spinning rod 1–2 kg, medium 2–3, a heavy baitcaster 3–4, a jigging rod 8–12
   const power = (spec.power || { pole: 0.8, spin: 1.8, inline: 0.45, bait: 2.6, conv: 8, fly: 0.9 }[kind] || 2) * Math.sqrt(stiffness);
-  const material = spec.material || ROD_MAT.blank(spec.blankColor);
+  const material = spec.material || (() => {
+    const blank = ROD_MAT.blank(spec.blankColor != null ? spec.blankColor : (visual.blankBase || 0x15191c));
+    if (kind === 'pole') {
+      applyCustomMap(blank, 'map', 'rod_pole_bamboo_lacquer_urushi_slimshi.jpg', {
+        repeat: [1.4, 11],
+        srgb: true,
+        onApply: (mat) => { mat.color.setHex(visual.blankGradient ? visual.blankGradient[0] : 0xe9ddd0); }
+      });
+      applyCustomMap(blank, 'bumpMap', 'rod_pole_bamboo_lacquer_urushi_slimshi.jpg', {
+        repeat: [1.4, 11],
+        srgb: false,
+        onApply: (mat) => { mat.bumpScale = 0.00085; }
+      });
+    }
+    return blank;
+  })();
   material.vertexColors = true;
   const group = new THREE.Group();
 
@@ -430,11 +533,20 @@ export function createRod(spec) {
   const tipRingStart = Math.max(1, Math.min(segs - 2, Math.round((1 - tipSightLen / length) * segs)));
   const sTip0 = tipRingStart / segs;
   const col = new Float32Array(ringCount * (radial + 1) * 3);
+  THEME_COLOR_A.setHex(visual.blankGradient ? visual.blankGradient[0] : (spec.blankColor != null ? spec.blankColor : (visual.blankBase || 0x15191c)));
+  THEME_COLOR_B.setHex(visual.blankGradient ? visual.blankGradient[1] : (spec.blankColor != null ? spec.blankColor : (visual.blankBase || 0x15191c)));
+  THEME_COLOR_C.setHex(visual.blankAccent || THEME_COLOR_B.getHex());
   for (let i = 0; i <= segs; i++) {
     const s = i / segs;
+    const tint = THEME_COLOR_D.copy(THEME_COLOR_A).lerp(THEME_COLOR_B, Math.pow(s, kind === 'pole' ? 0.92 : 0.74));
+    if (visual.blankAccent != null) {
+      const bandA = Math.exp(-Math.pow((s - 0.16) / 0.08, 2)) * (kind === 'pole' ? 0.18 : 0.25);
+      const bandB = Math.exp(-Math.pow((s - 0.34) / 0.11, 2)) * (kind === 'pole' ? 0.08 : 0.14);
+      tint.lerp(THEME_COLOR_C, Math.min(0.32, bandA + bandB));
+    }
     for (let j = 0; j <= radial; j++) {
       const k = (i * (radial + 1) + j) * 3;
-      col[k] = 1; col[k + 1] = 1; col[k + 2] = 1;
+      col[k] = tint.r; col[k + 1] = tint.g; col[k + 2] = tint.b;
       uv[(i * (radial + 1) + j) * 2] = j / radial; uv[(i * (radial + 1) + j) * 2 + 1] = s * length;
     }
   }
@@ -450,14 +562,14 @@ export function createRod(spec) {
   // a telescopic pole steps down a little at each joint, where the next section comes out
   const jointAt = kind === 'pole' ? Array.from({ length: joints }, (_, i) => (i + 1) / (joints + 1)) : [];
   const radiusAt = (s) => {
-    let r = lerp(butt, tip, Math.pow(s, 0.85));
+    let r = lerp(buttR, tipR, Math.pow(s, 0.85));
     for (const j of jointAt) if (s > j) r *= 0.985;
     return r;
   };
 
-  const frameMat = ROD_MAT.frame(), insertMat = ROD_MAT.insert();
-  const wrapMat = ROD_MAT.wrap(spec.wrapColor || (kind === 'fly' ? 0x263822 : kind === 'conv' ? 0x2b1014 : 0x161c28));
-  const goldTrimMat = ROD_MAT.goldTrim();
+  const frameMat = ROD_MAT.frame(frameColor), insertMat = ROD_MAT.insert();
+  const wrapMat = ROD_MAT.wrap(spec.wrapColor || visual.wrapColor || (kind === 'fly' ? 0x263822 : kind === 'conv' ? 0x2b1014 : 0x161c28));
+  const goldTrimMat = ROD_MAT.goldTrim(trimColor);
   const shapesExtra = [];
   /* a hook keeper: a wire loop on a short leg whose foot is whipped to the blank with thread;
      the loop stands in the plane of the rod, its lowest point clear of the blank */
@@ -477,16 +589,16 @@ export function createRod(spec) {
   // every turned part's profile is kept: the hands close on these surfaces (surfaceR below)
   const prof = [];
   const T_ = (p, mat, seg) => { prof.push(p); return turned(p, mat, seg); };
-  const R = butt;
+  const R = buttR;
   let reelS = 0.05, foreEnd = 0.1, seatSurf = R * 1.02;
   if (kind === 'pole') {
     const grip = T_([[R * 0.9, -handle], [R * 1.28, -handle + 0.004], [R * 1.3, -handle * 0.5], [R * 1.18, -0.01], [R * 1.05, 0]], ROD_MAT.knurl(), 24);
-    const cap = T_([[0, -handle - 0.022], [R * 1.1, -handle - 0.022], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(), 22);
-    const band = T_([[R * 1.07, 0.0], [R * 1.1, 0.002], [R * 1.1, 0.06], [R * 1.07, 0.062]], ROD_MAT.blank(0x2a1a10), 22);
+    const cap = T_([[0, -handle - 0.022], [R * 1.1, -handle - 0.022], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(0x17181a), 22);
+    const band = T_([[R * 1.07, 0.0], [R * 1.1, 0.002], [R * 1.1, 0.06], [R * 1.07, 0.062]], ROD_MAT.blank(visual.blankAccent || visual.blankBase || 0x2a1a10), 22);
     hw.add(grip, cap, band);
     foreEnd = 0.06;
   } else if (kind === 'fly') {
-    const fb = T_([[0, -0.045], [R * 1.6, -0.044], [R * 1.75, -0.03], [R * 1.5, -0.006], [R * 1.25, 0]], ROD_MAT.cork(0.045), 22);
+    const fb = T_([[0, -0.045], [R * 1.6, -0.044], [R * 1.75, -0.03], [R * 1.5, -0.006], [R * 1.25, 0]], ROD_MAT.cork(0.045, { color: corkTint }), 22);
     // an up-locking seat: a fixed cap at the butt, the wood insert the foot lies on, and the
     // threaded barrel with its knurled ring in front; each part ends where the next begins, so
     // nothing passes through the cork above it
@@ -494,29 +606,50 @@ export function createRod(spec) {
     const seatR = R * 1.3, Rh = seatR + footTop + 0.0012;
     seatSurf = seatR;
     reelS = 0.045;
-    const capS = T_([[R * 1.25, 0], [Rh, 0.002], [Rh, reelS - footHalf + 0.006], [seatR + 0.0006, reelS - footHalf + 0.009]], ROD_MAT.hood(), 24);
-    const insert = T_([[seatR, reelS - footHalf + 0.006], [seatR, reelS + footHalf - 0.006]], ROD_MAT.wood(), 24);
-    const ring = T_([[seatR + 0.0006, reelS + footHalf - 0.009], [Rh, reelS + footHalf - 0.006], [Rh + 0.0008, reelS + footHalf + 0.004], [Rh, 0.083], [R * 1.42, 0.085]], ROD_MAT.hood(), 28);
+    const capS = T_([[R * 1.25, 0], [Rh, 0.002], [Rh, reelS - footHalf + 0.006], [seatR + 0.0006, reelS - footHalf + 0.009]], ROD_MAT.hood(hoodColor), 24);
+    const insert = T_([[seatR, reelS - footHalf + 0.006], [seatR, reelS + footHalf - 0.006]], ROD_MAT.wood(0x6a3a1e), 24);
+    const ring = T_([[seatR + 0.0006, reelS + footHalf - 0.009], [Rh, reelS + footHalf - 0.006], [Rh + 0.0008, reelS + footHalf + 0.004], [Rh, 0.083], [R * 1.42, 0.085]], ROD_MAT.hood(hoodColor), 28);
     // full-wells cork: swells under the palm, flares at both ends
     const L = handle, y0 = 0.085;
     const cprof = [];
     for (let i = 0; i <= 16; i++) { const u = i / 16; const r = R * (1.35 + 0.55 * Math.sin(u * Math.PI) * (u < 0.3 ? 1.1 : 1) + (u > 0.9 ? (u - 0.9) * 4 : 0) - (u < 0.08 ? (0.08 - u) * 3 : 0)); cprof.push([Math.max(r, u < 0.05 ? R * 1.42 : 0), y0 + u * L]); }
     cprof.push([R * 1.05, y0 + L + 0.004]);
-    const cork = T_(cprof, ROD_MAT.cork(L), 26);
+    const cork = T_(cprof, ROD_MAT.cork(L, { color: corkTint }), 26);
     hw.add(fb, capS, insert, ring, cork);
     keeperAt(hw, y0 + L + 0.03, -1, radiusAt((y0 + L + 0.03) / length));
     foreEnd = y0 + L;
   } else {
     // rear grip, reel seat, foregrip; cork on the rods that are sold with it, EVA on the rest
-    const corky = kind === 'inline' || spec.cork;
-    const rearMat = corky ? ROD_MAT.cork(handle) : ROD_MAT.eva();
-    const rear = T_([[R * 0.95, -handle], [R * 1.22, -handle + 0.006], [R * 1.34, -handle * 0.55], [R * 1.25, -0.012], [R * 1.12, -0.002]], rearMat, 26);
-    const capMat = kind === 'conv' ? ROD_MAT.hood() : ROD_MAT.rubber();
+    const gripEva = ROD_MAT.eva(Math.max(0.12, handle * 0.48), { color: evaColor, textureTint: evaTextureTint });
+    const gripCork = ROD_MAT.cork(Math.max(0.07, handle * 0.22), { color: corkTint });
+    const rearGripMat = visual.rearGripMat === 'cork' ? gripCork : gripEva;
+    const seatGripMat = visual.seatGripMat === 'cork' ? gripCork : gripEva;
+    const foreGripMat = visual.foreGripMat === 'cork' ? gripCork : gripEva;
+    const ringMat = ROD_MAT.champagne(trimColor);
+    const rearSplitEnd = -Math.max(0.15, handle * 0.36);
+    const rearSeatGripStart = -0.072;
+    const rear = T_([
+      [R * 0.98, -handle],
+      [R * 1.24, -handle + 0.010],
+      [R * 1.42, -handle * 0.82],
+      [R * 1.44, rearSplitEnd + 0.024],
+      [R * 1.16, rearSplitEnd]
+    ], rearGripMat, 28);
+    const rearGrip = T_([
+      [R * 1.00, rearSeatGripStart],
+      [R * 1.22, rearSeatGripStart + 0.010],
+      [R * 1.34, -0.026],
+      [R * 1.28, -0.008],
+      [R * 1.08, -0.001]
+    ], seatGripMat, 24);
+    const capMat = kind === 'conv' ? ROD_MAT.hood(hoodColor) : ROD_MAT.rubber();
     const cap = T_([[0, -handle - 0.02], [R * 1.05, -handle - 0.02], [R * 1.3, -handle - 0.012], [R * 1.32, -handle + 0.002], [R * 1.1, -handle + 0.004]], capMat, 22);
-    hw.add(rear, cap);
+    const buttRing = T_([[R * 1.10, rearSplitEnd - 0.004], [R * 1.18, rearSplitEnd - 0.002], [R * 1.18, rearSplitEnd + 0.005], [R * 1.10, rearSplitEnd + 0.007]], ringMat, 20);
+    const seatRingRear = T_([[R * 1.04, rearSeatGripStart - 0.004], [R * 1.16, rearSeatGripStart - 0.002], [R * 1.16, rearSeatGripStart + 0.005], [R * 1.04, rearSeatGripStart + 0.007]], ringMat, 20);
+    hw.add(rear, rearGrip, cap, buttRing, seatRingRear);
     if (kind === 'conv') {
       // a gimbal butt: a knurled metal boss with a cross slot that drops into a fighting belt
-      const gm = T_([[0, -handle - 0.034], [R * 0.9, -handle - 0.034], [R * 1.15, -handle - 0.03], [R * 1.2, -handle - 0.02], [R * 1.05, -handle - 0.016]], ROD_MAT.hood(), 20);
+      const gm = T_([[0, -handle - 0.034], [R * 0.9, -handle - 0.034], [R * 1.15, -handle - 0.03], [R * 1.2, -handle - 0.02], [R * 1.05, -handle - 0.016]], ROD_MAT.hood(hoodColor), 20);
       hw.add(gm);
       for (const rot of [0, Math.PI / 2]) {
         const slot = new THREE.Mesh(new THREE.BoxGeometry(R * 2.5, 0.012, 0.0022), ROD_MAT.rubber());
@@ -531,32 +664,60 @@ export function createRod(spec) {
     reelS = seatLen * 0.5;
     const seatR = R * 1.02, Rh = seatR + footTop + 0.0013;
     seatSurf = seatR;
-    const seat = T_([[R * 1.08, 0], [R * 1.12, 0.003], [seatR, 0.006], [seatR, seatLen - 0.006], [R * 1.12, seatLen - 0.003], [R * 1.08, seatLen]], ROD_MAT.seat(), 26);
+    const seatBodyMat = kind === 'bait' ? ROD_MAT.graphite(seatBodyColor) : ROD_MAT.seat(seatBodyColor);
+    const seat = T_([
+      [R * 1.08, 0],
+      [R * 1.18, 0.006],
+      [seatR * 1.22, seatLen * 0.16],
+      [seatR * 1.08, seatLen * 0.34],
+      [seatR * 1.26, seatLen * 0.56],
+      [seatR * 1.10, seatLen * 0.80],
+      [R * 1.12, seatLen]
+    ], seatBodyMat, 34);
     const r0 = reelS - footHalf, r1 = reelS + footHalf;
-    const hoodR = T_([[R * 1.1, r0 - 0.012], [Rh, r0 - 0.009], [Rh + 0.0006, r0 - 0.002], [Rh, r0 + 0.007], [seatR + 0.0004, r0 + 0.0095]], ROD_MAT.hood(), 26);
-    const hoodF = T_([[seatR + 0.0004, r1 - 0.0095], [Rh, r1 - 0.007], [Rh + 0.0006, r1 + 0.002], [Rh, r1 + 0.006], [R * 1.12, r1 + 0.008]], ROD_MAT.hood(), 26);
-    const nut = T_([[R * 1.12, r1 + 0.008], [Rh + 0.0012, r1 + 0.010], [Rh + 0.0016, r1 + 0.022], [Rh + 0.0006, r1 + 0.026], [R * 1.12, r1 + 0.028]], ROD_MAT.hood(), 28);
-    hw.add(seat, hoodR, hoodF, nut);
+    const hoodR = T_([[R * 1.1, r0 - 0.012], [Rh, r0 - 0.010], [Rh + 0.0008, r0 - 0.002], [Rh + 0.0002, r0 + 0.006], [seatR + 0.0004, r0 + 0.0102]], ROD_MAT.hood(hoodColor), 28);
+    const hoodF = T_([[seatR + 0.0004, r1 - 0.0102], [Rh + 0.0002, r1 - 0.006], [Rh + 0.0009, r1 + 0.002], [Rh, r1 + 0.006], [R * 1.12, r1 + 0.009]], ROD_MAT.hood(hoodColor), 28);
+    const nut = T_([[R * 1.10, r1 + 0.008], [Rh + 0.0018, r1 + 0.010], [Rh + 0.0026, r1 + 0.026], [Rh + 0.0009, r1 + 0.033], [R * 1.08, r1 + 0.035]], ROD_MAT.seatCarbon(seatCarbonColor), 28);
+    const nutRingA = T_([[R * 1.08, r1 + 0.009], [Rh + 0.0026, r1 + 0.0105], [Rh + 0.0026, r1 + 0.0138], [R * 1.08, r1 + 0.0150]], ringMat, 24);
+    const nutRingB = T_([[R * 1.08, r1 + 0.028], [Rh + 0.0020, r1 + 0.0292], [Rh + 0.0020, r1 + 0.0324], [R * 1.08, r1 + 0.0336]], ringMat, 24);
+    hw.add(seat, hoodR, hoodF, nut, nutRingA, nutRingB);
+    if (kind !== 'conv' && kind !== 'inline') {
+      const seatShell = new THREE.Group();
+      const palm = new THREE.Mesh(new RoundedBoxGeometry(0.017, seatLen * 0.54, 0.0066, 3, 0.0030), ROD_MAT.graphite(seatBodyColor));
+      palm.position.set(0, seatLen * 0.50, seatR * 0.78);
+      seatShell.add(palm);
+      for (const sd of [-1, 1]) {
+        const window = new THREE.Mesh(new RoundedBoxGeometry(0.0044, seatLen * 0.36, 0.017, 2, 0.0014), ROD_MAT.seatCarbon(seatCarbonColor));
+        window.position.set(sd * (seatR * 0.82), seatLen * 0.52, seatR * 0.18);
+        seatShell.add(window);
+        const trim = new THREE.Mesh(new RoundedBoxGeometry(0.0022, seatLen * 0.33, 0.019, 2, 0.0008), ringMat);
+        trim.position.set(sd * (seatR * 0.90), seatLen * 0.52, seatR * 0.22);
+        seatShell.add(trim);
+      }
+      hw.add(seatShell);
+    }
     if (kind === 'bait') {
       // a trigger under the seat for the index finger: a hooked tab moulded to the seat, curving
       // back toward the butt
       const tp = [];
-      for (let i = 0; i <= 10; i++) { const u = i / 10, a = u * Math.PI * 0.62; tp.push(new THREE.Vector3(0, seatLen * 0.36 - Math.sin(a) * 0.006 - u * 0.004, -(R * 1.0 + (1 - Math.cos(a)) * 0.004 + u * 0.013))); }
-      const trig = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 16, 0.0026, 8, false), ROD_MAT.seat());
+      for (let i = 0; i <= 10; i++) { const u = i / 10, a = u * Math.PI * 0.68; tp.push(new THREE.Vector3(0, seatLen * 0.38 - Math.sin(a) * 0.0068 - u * 0.0052, -(R * 1.02 + (1 - Math.cos(a)) * 0.005 + u * 0.015))); }
+      const trig = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 16, 0.0028, 8, false), ROD_MAT.graphite(seatBodyColor));
       trig.scale.x = 1.9; hw.add(trig);
       shapesExtra.push({ t: 'cap', n: 'trigger', a: tp[0].clone(), b: tp[10].clone(), r: 0.0034, hw: true });
     }
     const foreLen = kind === 'conv' ? 0.2 : kind === 'inline' ? 0 : 0.085;
     if (foreLen > 0) {
       const sl = r1 + 0.028;
-      const fore = T_([[R * 1.1, sl], [R * 1.25, sl + 0.006], [R * 1.22, sl + foreLen * 0.6], [R * 1.08, sl + foreLen - 0.002], [R * 1.02, sl + foreLen]], corky ? ROD_MAT.cork(foreLen) : ROD_MAT.eva(), 24);
-      hw.add(fore);
+      const fore = T_([[R * 1.02, sl], [R * 1.20, sl + 0.006], [R * 1.22, sl + foreLen * 0.36], [R * 1.14, sl + foreLen * 0.76], [R * 1.02, sl + foreLen]], foreGripMat, 24);
+      const foreRingA = T_([[R * 1.01, sl - 0.003], [R * 1.12, sl - 0.0015], [R * 1.12, sl + 0.0015], [R * 1.01, sl + 0.003]], ringMat, 18);
+      const foreRingB = T_([[R * 1.01, sl + foreLen - 0.004], [R * 1.10, sl + foreLen - 0.003], [R * 1.10, sl + foreLen - 0.001], [R * 1.01, sl + foreLen]], ringMat, 18);
+      hw.add(fore, foreRingA, foreRingB);
       foreEnd = sl + foreLen;
     } else foreEnd = Math.max(seatLen, r1 + 0.028);
     // a winding check where the foregrip meets the blank: a turned collar, glossy epoxy wrap & double gold trim rings
     {
       const rc = radiusAt(foreEnd / length);
-      const chk = T_([[rc * 1.9, foreEnd - 0.004], [rc * 1.75, foreEnd + 0.001], [rc * 1.3, foreEnd + 0.005], [rc * 1.06, foreEnd + 0.009]], ROD_MAT.seat(), 20);
+      const chk = T_([[rc * 1.9, foreEnd - 0.004], [rc * 1.75, foreEnd + 0.001], [rc * 1.3, foreEnd + 0.005], [rc * 1.06, foreEnd + 0.009]], ROD_MAT.seat(seatBodyColor), 20);
       hw.add(chk);
       const tw = T_([[rc * 1.02, foreEnd + 0.009], [rc * 1.08, foreEnd + 0.011], [rc * 1.08, foreEnd + 0.026], [rc * 1.02, foreEnd + 0.028]], wrapMat, 20);
       const gt1 = T_([[rc * 1.085, foreEnd + 0.0105], [rc * 1.095, foreEnd + 0.0115], [rc * 1.095, foreEnd + 0.0138], [rc * 1.085, foreEnd + 0.0145]], goldTrimMat, 20);
@@ -577,7 +738,7 @@ export function createRod(spec) {
     // the band repeats its print four times round the blank, each on its own panel, so the
     // maker's name and the model line read from any side the angler turns the rod to
     const x = decalC.getContext('2d', { willReadFrequently: true });
-    x.fillStyle = spec.decalBg || '#1b2126'; x.fillRect(0, 0, 512, 64);
+    x.fillStyle = spec.decalBg || visual.decalBg || '#1b2126'; x.fillRect(0, 0, 512, 64);
     const fit = (txt, max, px, weight) => {
       let f = px;
       x.font = `${weight} ${f}px Georgia, serif`;
@@ -587,12 +748,18 @@ export function createRod(spec) {
     for (let k = 0; k < 4; k++) {
       const x0 = k * 128 + 5, w = 118;
       x.fillStyle = '#2b3339'; x.fillRect(x0, 4, w, 56);
-      x.fillStyle = '#b89a5a'; x.fillRect(x0 + 4, 8, w - 8, 2.5); x.fillRect(x0 + 4, 54, w - 8, 2.5);
+      x.fillStyle = cssHex(trimColor); x.fillRect(x0 + 4, 8, w - 8, 2.5); x.fillRect(x0 + 4, 54, w - 8, 2.5);
       x.textBaseline = 'middle';
       fit(spec.decal || '', w - 14, 30, 600);
-      x.fillStyle = '#e2c684';
+      x.fillStyle = cssHex(trimColor, '#e2c684');
       x.fillText(spec.decal || '', x0 + 7, 27);
-      if (spec.decalSub) { fit(spec.decalSub, w - 14, 18, 400); x.fillStyle = 'rgba(226,198,132,.92)'; x.fillText(spec.decalSub, x0 + 7, 44); }
+      if (spec.decalSub) {
+        fit(spec.decalSub, w - 14, 18, 400);
+        x.fillStyle = cssHex(trimColor, '#e2c684');
+        x.globalAlpha = 0.92;
+        x.fillText(spec.decalSub, x0 + 7, 44);
+        x.globalAlpha = 1;
+      }
     }
   }
   const decalT = new THREE.CanvasTexture(decalC); decalT.colorSpace = THREE.SRGBColorSpace; decalT.anisotropy = 8;
@@ -617,18 +784,18 @@ export function createRod(spec) {
       // ring and height fall off smoothly from stripper guide down to match tipStand at the tip
       let ring, height, leanFwd = 0;
       if (kind === 'spin') {
-        ring = lerp(0.0124, Math.max(0.0025, tipRingR * 1.12), Math.pow(u, 0.58));
-        height = lerp(0.036, hTipEnd, Math.pow(u, 0.56));
+        ring = lerp(0.0124, Math.max(0.0025, tipRingR * 1.12), Math.pow(u, 0.58)) * (visual.guideScale || 1);
+        height = lerp(0.036, hTipEnd, Math.pow(u, 0.56)) * lerp(1.05, 1, u) * (visual.guideScale || 1);
         leanFwd = lerp(0.20, 0.08, u);          // Fuji KL-H -> KT forward anti-tangle lean
       } else if (kind === 'fly') {
-        ring = i === 0 ? 0.0058 : lerp(0.0032, Math.max(0.0021, tipRingR * 1.05), u);
-        height = i === 0 ? 0.0165 : lerp(0.0062, hTipEnd, u);
+        ring = (i === 0 ? 0.0058 : lerp(0.0032, Math.max(0.0021, tipRingR * 1.05), u)) * (visual.guideScale || 1);
+        height = (i === 0 ? 0.0165 : lerp(0.0062, hTipEnd, u)) * (visual.guideScale || 1);
       } else if (kind === 'inline') {
-        ring = lerp(0.0046, Math.max(0.0023, tipRingR * 1.08), u);
-        height = lerp(0.012, hTipEnd, u);
+        ring = lerp(0.0046, Math.max(0.0023, tipRingR * 1.08), u) * (visual.guideScale || 1);
+        height = lerp(0.012, hTipEnd, u) * (visual.guideScale || 1);
       } else {
-        ring = lerp(0.0062, Math.max(0.0025, tipRingR * 1.12), u);
-        height = lerp(0.014, hTipEnd, u);
+        ring = lerp(0.0062, Math.max(0.0025, tipRingR * 1.12), u) * (visual.guideScale || 1);
+        height = lerp(0.014, hTipEnd, u) * (visual.guideScale || 1);
         leanFwd = lerp(0.14, 0.07, u);
       }
       const br = radiusAt(s);
@@ -636,7 +803,7 @@ export function createRod(spec) {
         ring, height, blankR: br,
         rAt: (dz) => radiusAt(clamp(s + dz / length, 0, 1)) * 1.002,
         wrapMat, goldTrimMat, frameMat, insertMat,
-        single: u > 0.45,
+        single: visual.forceDoubleFoot ? false : u > 0.45,
         snake: kind === 'fly' && i > 0,
         leanFwd
       });

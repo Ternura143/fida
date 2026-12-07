@@ -11,7 +11,7 @@ import { createRodLine, solidTopSampler, collidersFrom, endEaser } from './line_
 import { buildFish } from './fish_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, makeFish as makeCatch, selfHook, liveBaitFor } from './profile_slimshi.js';
 import { SPECIES, LURES, tackleFor, TEXT } from './content_slimshi.js';
-import { reelFor } from './reels_slimshi.js';
+import { reelFor, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
 import { createStructures, nearestCover } from './structure_slimshi.js';
@@ -76,6 +76,52 @@ const UP = new THREE.Vector3(0, 1, 0);
 export const yawDir = (yaw, pitch = 0, out = new THREE.Vector3()) =>
   out.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 export const yawRight = (yaw, out = new THREE.Vector3()) => out.set(Math.cos(yaw), 0, -Math.sin(yaw));
+const SAFE_HOOK_POS = new THREE.Vector3();
+const SAFE_HOOK_DIR = new THREE.Vector3();
+
+function sanitizeFightDist(f, fallback = 5) {
+  const dist = Math.max(0.75, Number.isFinite(f && f.dist) ? f.dist : fallback);
+  if (f) f.dist = dist;
+  return dist;
+}
+
+function isFiniteVec3(v) {
+  return !!v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+function safeUnderwaterHookPoint(out, { source = null, cam = null, yaw = 0, water = null, spot = null, time = 0, minDist = 1.6, subDepth = 0.3 } = {}) {
+  if (isFiniteVec3(source)) out.copy(source);
+  else if (cam && isFiniteVec3(cam.position)) {
+    yawDir(Number.isFinite(yaw) ? yaw : 0, 0, SAFE_HOOK_DIR);
+    out.copy(cam.position).addScaledVector(SAFE_HOOK_DIR, Math.max(minDist, 1.6));
+  } else {
+    out.set(0, -Math.max(0.2, subDepth), -Math.max(minDist, 1.6));
+  }
+  if (cam && isFiniteVec3(cam.position)) {
+    let dx = out.x - cam.position.x;
+    let dz = out.z - cam.position.z;
+    let horiz = Math.hypot(dx, dz);
+    if (!(horiz >= minDist)) {
+      if (horiz < 1e-4) {
+        yawDir(Number.isFinite(yaw) ? yaw : 0, 0, SAFE_HOOK_DIR);
+        dx = SAFE_HOOK_DIR.x; dz = SAFE_HOOK_DIR.z; horiz = 1;
+      }
+      const k = minDist / Math.max(horiz, 1e-4);
+      out.x = cam.position.x + dx * k;
+      out.z = cam.position.z + dz * k;
+    }
+  }
+  if (spot && typeof spot.clampInWater === 'function') spot.clampInWater(out, 0.18);
+  const wy = water && typeof water.heightAt === 'function' ? water.heightAt(out.x, out.z, time) : NaN;
+  const rawDepth = spot && typeof spot.depthAt === 'function' ? spot.depthAt(out.x, out.z) : 1.2;
+  const depth = clamp(Number.isFinite(rawDepth) ? rawDepth : 1.2, 0.28, 4.5);
+  const sink = clamp(subDepth, 0.18, Math.max(0.18, depth - 0.04));
+  if (Number.isFinite(wy)) out.y = wy - sink;
+  else if (cam && isFiniteVec3(cam.position)) out.y = cam.position.y - sink;
+  else if (!Number.isFinite(out.y)) out.y = -sink;
+  if (!isFiniteVec3(out)) out.set(0, -sink, -Math.max(minDist, 1.6));
+  return out;
+}
 
 /* ---------- the fight ---------- */
 
@@ -104,6 +150,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
     step(dt, inp) {
       f.t += dt;
       if (f.result) return;
+      sanitizeFightDist(f, 5);
       if (Number.isFinite(inp.fishDepth)) f.fishDepth = Math.max(0, inp.fishDepth);
       const canJumpMode = gMode !== 'ice';
       const deepNoJump = f.fishDepth != null && f.fishDepth > 1.15;
@@ -434,6 +481,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
     },
     danger() { return clamp((f.tension / lineKg - 0.7) / 0.3, 0, 1); }
   };
+  sanitizeFightDist(f, 6);
   return f;
 }
 
@@ -442,6 +490,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
    sings and trembles under tension, the rod tip quivers, a run swooshes, a tired fish
    thrashes, and spray lifts off where the line cuts in. */
 export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
+  sanitizeFightDist(f, 5);
   const prevD = R._pd == null ? f.dist : R._pd, prevL = R._pl == null ? f.lateral : R._pl;
   const speed = Math.abs(f.dist - prevD) / Math.max(dt, 1e-3) * 0.35 + Math.abs(f.lateral - prevL) / Math.max(dt, 1e-3) * 1.2;
   R._pd = f.dist; R._pl = f.lateral;
@@ -457,10 +506,6 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     R.rod.tremble = Math.max(R.rod.tremble || 0, 0.58 + 0.52 * p);
     R.rod.bendVel = (R.rod.bendVel || 0) + p * 6.5 * dt * 30 * clamp(0.45 + f.c.weightKg * 0.1, 0.5, 1.6);
     R.line.vib = Math.max(R.line.vib || 0, 0.012 * p);
-    if (p > 0.82 && (game.time - (R._lastThump || 0)) > 0.14) {
-      R._lastThump = game.time;
-      if (sfx.thud) sfx.thud();
-    }
   }
   // 3D Floating Snag Danger Ring right on the water surface so the player visually sees the hazard & escape progress!
   if (game && game.scene) {
@@ -777,6 +822,7 @@ export function keepWet(spot, water, t, p, R, { air = false } = {}) {
    which is where the line must end. toRod: from the fish toward where the line comes from. */
 const hpTmp = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {}) {
+  if (f) sanitizeFightDist(f, 5);
   const g = model.group;
   // the landing net leads the fish: over the hoop it keeps its own heading; in the bag the
   // net sets the whole pose
@@ -786,6 +832,7 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
     return hpTmp[2].copy(model.mouthLocal || hpTmp[2].set(0, 0, 0.47)).applyMatrix4(g.matrixWorld);
   }
   if (np) fp = np.pos;
+  if (!isFiniteVec3(fp)) fp = isFiniteVec3(R.fishPos) ? R.fishPos : g.position;
   g.position.copy(fp);
   const pull = hpTmp[0].copy(toRod); pull.y = 0;
   if (pull.lengthSq() < 1e-8) pull.set(0, 0, 1);
@@ -844,23 +891,46 @@ export function baseRig(game) {
   };
 }
 
-/* The fish model that is on the line: built when hooked, removed on landing. */
-export function hookedModel(game, c) {
+function hookedLookId(c) {
+  if (!c || c.kind === 'junk') return null;
+  if (c.kind === 'shiba') return 'bluefin';
+  if (c.kind === 'lurker') return 'giant';
+  return SPECIES[c.id].look;
+}
+
+function hookedScale(c) {
+  if (!c) return 1;
+  if (c.kind === 'shiba') return 1.6;
+  if (c.kind === 'lurker') return 3.2;
+  return (c.lengthCm || 100) / 100;
+}
+
+function applyHookedScale(model, c) {
+  if (model && model.group) model.group.scale.setScalar(hookedScale(c));
+  return model;
+}
+
+export function borrowHookedFish(game, c) {
   if (c.kind === 'junk') return { group: buildJunk(c.junk), animate() {}, junk: true };
-  if (c.kind === 'shiba') {
-    // during the fight it looks like a big tuna; the landing shows the truth
-    const f = buildFish('bluefin');
-    f.group.scale.setScalar(1.6);
-    return f;
-  }
-  if (c.kind === 'lurker') {
-    const f = buildFish('giant');
-    f.group.scale.setScalar(3.2);
-    return f;
-  }
-  const f = buildFish(SPECIES[c.id].look);
-  f.group.scale.setScalar(c.lengthCm / 100);
-  return f;
+  const lookId = hookedLookId(c);
+  const pooled = lookId && game && game.warmup && game.warmup.acquireFish
+    ? game.warmup.acquireFish(lookId)
+    : null;
+  return applyHookedScale(pooled || buildFish(lookId), c);
+}
+
+export function releaseHookedFish(game, model) {
+  if (!model || !model.group) return;
+  if (model.group.parent) model.group.parent.remove(model.group);
+  if (game && game.warmup && game.warmup.releaseFish && game.warmup.releaseFish(model)) return;
+  disposeTree(model.group);
+}
+
+/* The fish model that is on the line: built when hooked, removed on landing. */
+export function hookedModel(game, c, { preferPool = false } = {}) {
+  if (c.kind === 'junk') return { group: buildJunk(c.junk), animate() {}, junk: true };
+  if (preferPool) return borrowHookedFish(game, c);
+  return applyHookedScale(buildFish(hookedLookId(c)), c);
 }
 
 /* 炮台: a stainless pole rest clamped to the platform edge, a telescopic stem and a rubber
@@ -1189,7 +1259,7 @@ export function createTai(game) {
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('tai'); R.paid0 = 0; R.fight = createFight(c, { mode: 'tai', lineKg: lk, dragKg: null, maxDist: lineLen * 0.75, landDist: 2.4, rodLen: poleLen, initialDepth: R.setDepth * 0.65 });
     R.fight.dist = 3.0;
     if (R.approach && R.approach.c === c && !R.approach.leaving) { R.fish = R.approach.model; R.approach = null; R.fishPos = R.fish.group.position.clone(); }
-    else { clearApproacher(false); R.fish = hookedModel(game, c); scene.add(R.fish.group); }
+    else { clearApproacher(false); R.fish = hookedModel(game, c, { preferPool: true }); scene.add(R.fish.group); }
     R.signal = null; R.pending = null; R.schedule = [];
     R.strikeOff = off; R.strikeQ = quality;
     bus.emit('hooked', { c, quality, sig: sigType, off });
@@ -1614,7 +1684,7 @@ export function createTai(game) {
       R.tension = R.signal && R.signal.type === 'hei' ? 0.25 : 0.02;
     } else if (R.state === 'fight' || R.state === 'landing') {
       const f = R.fight;
-      const curFishDepth = R.fishPos ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y) : (R.setDepth || 1.2);
+      const curFishDepth = isFiniteVec3(R.fishPos) ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y) : (R.setDepth || 1.2);
       const inpF = {
         lift: inp.down, side: clamp(inp.nx * 1.4, -1, 1), gear: inp.gearMul || 1,
         rodAngle: Math.asin(clamp(rod.axis.y, -1, 1)), pitch: R.pitch, rodLen: poleLen,
@@ -1629,16 +1699,18 @@ export function createTai(game) {
         f.tension = damp(f.tension, 0.06, 6, dt);
       }
       // fish position: out from the tip toward its heading, deep or near the surface
+      const fightDist = sanitizeFightDist(f, 5);
       const out = yawDir(R.yaw + f.lateral * 0.6, 0, V[10]);
       // the pole lifted high leads a beaten fish in under its tip and toward the bank: its
       // horizontal distance past the tip shrinks to nothing as the fight ends
-      const fishPos = V[11].copy(tip).addScaledVector(out, f.dist * (1 - 0.85 * (f.close || 0)) - 0.6 * (f.close || 0));
+      const fishPos = V[11].copy(tip).addScaledVector(out, fightDist * (1 - 0.85 * (f.close || 0)) - 0.6 * (f.close || 0));
       // and the angler steps the beaten fish in to a couple of metres off the platform
       { const ck = f.close || 0, c0 = cam.position; const home = V[12].set(c0.x + out.x * 2.2, 0, c0.z + out.z * 2.2); fishPos.x = lerp(fishPos.x, home.x, ck * 0.75); fishPos.z = lerp(fishPos.z, home.z, ck * 0.75); }
       fishPos.y = 0;
       const d = clamp(spot.depthAt(fishPos.x, fishPos.z), 0.6, 4);
       const wy = water.heightAt(fishPos.x, fishPos.z, game.time);
       fishPos.y = wy - 0.12 - (d - 0.3) * f.depthFrac;
+      if (!isFiniteVec3(fishPos)) safeUnderwaterHookPoint(fishPos, { source: R.fishPos, cam, yaw: R.yaw || game.camYaw || 0, water, spot, time: game.time, minDist: 1.6, subDepth: Math.max(0.2, curFishDepth) });
       keepWet(spot, water, game.time, fishPos, R);
       if (R.state === 'landing') fishPos.copy(game.netPose ? game.netPose.pos : R.landPos);
       R.fishPos = (R.fishPos || new THREE.Vector3().copy(fishPos)).lerp(fishPos, 1 - Math.exp(-4 * dt));
@@ -1802,7 +1874,7 @@ export function createTai(game) {
   };
   R.finishLanding = () => {
     const c = R.catch;
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null;
     setContinuous({});
     R.state = 'reveal';
@@ -1811,7 +1883,7 @@ export function createTai(game) {
   R.lose = (why) => {
     if (why === 'snap' || why === 'lurker' || why === 'abrasion') sfx.snap();
     if (why === 'lurker') profile.stats.lurker = (profile.stats.lurker || 0) + 1;
-    if (R.fish) { const p = R.fish.group.position; fx.splash(p.x, p.z, 0.8); scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { const p = R.fish.group.position; fx.splash(p.x, p.z, 0.8); releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; R.catch = null;
     setContinuous({});
     bus.emit('result', why);
@@ -1865,7 +1937,7 @@ export function createTai(game) {
   };
 
   R.setGlow = (v) => float.setGlow(v);
-  R.dispose = () => { R.parts.forEach((p) => scene.remove(p)); if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; } clearApproacher(false); };
+  R.dispose = () => { R.parts.forEach((p) => scene.remove(p)); if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; } clearApproacher(false); };
   R.reset();
   return R;
 }
@@ -1876,9 +1948,14 @@ export function createLureMode(game) {
   const R = baseRig(game);
   const { scene, spot, fx, water } = game;
   const TK = tackleFor(spot.id, 'lure', (profile.reelPref || {})[spot.id] || null);
-  const reel = reelFor(TK.reel);
+  const lureActionId = ((profile.gear && profile.gear.lure && profile.gear.lure.power) || 'M');
+  const lureLine = lineFor('lure');
+  const rodLineColor = lureLine
+    ? (lureLine.breakKg >= 120 ? 0x86e8ff : lureLine.breakKg >= 80 ? 0xffd86d : lureLine.breakKg >= 40 ? 0x58d39f : lureLine.breakKg >= 20 ? 0x6ab7ff : 0xf4a7b8)
+    : 0xd8e6dc;
+  const reel = reelFor(buildReelSpecForTheme(TK.reel, lureActionId, { lineColor: rodLineColor }));
   const RS = rodFor('lure', TK.rod);
-  const rod = createRod({ ...RS, reel, handle: TK.reel.kind === 'bait' ? 0.2 : 0.26 + (RS.length - 2.1) * 0.12, lineColor: 0xd8e6dc });
+  const rod = createRod({ ...RS, actionId: lureActionId, reel, handle: TK.reel.kind === 'bait' ? 0.2 : 0.26 + (RS.length - 2.1) * 0.12, lineColor: rodLineColor });
   // a longer blank throws further, a stiffer one a little further with heavy lures
   const castMax = (TK.cast || 99) * (RS.length / TK.rod.length) * (0.92 + 0.08 * Math.min(1.5, rodPowerFor('lure')));
   R.tackle = TK;
@@ -2013,9 +2090,9 @@ export function createLureMode(game) {
     R._fwRef = null; R._breachId = 0; R._lureBreachId = 0; R._lureReentryId = 0;
     R.state = 'ready'; R.charge = 0; R.lineOut = 0.62; R.obsLift = 0; R.hydroDragMul = 1; R.wobEff = 0;
     R.bailK = 0; R.bailT = 0; R.bailHand = false; R.thumbK = 0;
-    R.followers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); });
+    R.followers.forEach((f) => { releaseHookedFish(game, f.model); });
     R.followers = [];
-    if (R.pendingModel) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); R.pendingModel = null; }
+    if (R.pendingModel) { releaseHookedFish(game, R.pendingModel); R.pendingModel = null; }
     reel.setBail(false);
     R.pendingBite = null; R.lureNod = 0; R.linePullKg = 0; R.tension = 0;
     R.backlash = 0; R.overrun = 0; R.nestT = 0; R.nestSplash = false;
@@ -2404,7 +2481,7 @@ export function createLureMode(game) {
           R.hook(c, m);
         } else if (R.biteT > 0.75) {
           bus.emit('result', 'late');
-          if (R.pendingModel) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); R.pendingModel = null; }
+          if (R.pendingModel) { releaseHookedFish(game, R.pendingModel); R.pendingModel = null; }
           R.state = 'retrieve'; R.pendingBite = null;
           bus.emit('hint', 'lureRetrieve');
         }
@@ -2417,7 +2494,9 @@ export function createLureMode(game) {
       R.yaw = damp(R.yaw, game.camYaw - 0.55 * (f.close || 0) + clamp(inp.nx * 0.4, -0.4, 0.4) * (1 - (f.close || 0)), 2.5, dt);
       const coverSrc = (spot && spot.structures && spot.structures.length) ? spot : ST;
       const isJumping = f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1;
-      const curDepth = R.fishPos && !isJumping ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y) : f.fishDepth;
+      const curDepth = (R.fishPos && isFiniteVec3(R.fishPos) && !isJumping)
+        ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y)
+        : f.fishDepth;
       const inpF = {
         reel: inp.down, pumpLift, pitch: R.pitch, topPitch: 0.92, rodLen: rod.length,
         side: clamp(inp.nx * 1.4, -1, 1), pump: false, gear: inp.gearMul || 1,
@@ -2440,12 +2519,14 @@ export function createLureMode(game) {
           : lerp(inp.down ? 0.62 : 0.42, 0.95, f.close || 0);
       const tip = rod.tipPos;
       const out = yawDir(R.yaw + f.lateral * 0.5, 0, V[7]);
-      const fp = V[8].copy(cam.position).addScaledVector(out, f.dist + 1.5);
+      const fightDist = sanitizeFightDist(f, 5);
+      const fp = V[8].copy(cam.position).addScaledVector(out, fightDist + 1.5);
       const wy = water.heightAt(fp.x, fp.z, game.time);
       const bottom = clamp(spot.depthAt(fp.x, fp.z), 0.5, 5);
       const subY = wy - 0.15 - (bottom - 0.3) * f.depthFrac;
       f.fishDepth = Math.max(0, wy - subY);
       fp.y = subY;
+      if (!isFiniteVec3(fp)) safeUnderwaterHookPoint(fp, { source: R.fishPos || R.lurePos, cam, yaw: R.yaw || game.camYaw || 0, water, spot, time: game.time, minDist: 1.6, subDepth: Math.max(0.2, curDepth || R.depth || 0.6) });
       if (f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1) {
         const u = f.jumpT / 1.1;
         const apexH = 0.6 + R.catch.weightKg * 0.08;
@@ -2746,7 +2827,7 @@ export function createLureMode(game) {
         c = makeCatch(c.id, SPECIES[c.id], Math.min(100, Math.round((c.q || 50) + qBoost)));
       }
       if (c.kind === 'fish' || c.kind === 'junk') {
-        const model = hookedModel(game, c);
+        const model = hookedModel(game, c, { preferPool: true });
         const foHalf = (c.lengthCm || 28) / 200;
         const a = rand(-0.8, 0.8);
         const start = R.lurePos.clone().add(V[0].set(Math.sin(a) * 2.6, -0.45, Math.cos(a) * -2.6));
@@ -2812,7 +2893,7 @@ export function createLureMode(game) {
       }
       if (fo.interest > 0.82 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35)) {
         // strike: keep the follower's own model ready so setting the hook does not rebuild it
-        if (R.pendingModel) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); }
+        if (R.pendingModel) releaseHookedFish(game, R.pendingModel);
         R.state = 'bite'; R.biteT = 0; R.pendingBite = fo.c; R.pendingModel = fo.model;
         R.lureNod = 0.34;
         const entB = lineEntry(line, water, game.time);
@@ -2825,23 +2906,25 @@ export function createLureMode(game) {
         bus.emit('signal', 'bite');
         continue;
       }
-      if (fo.interest <= 0.01 || fo.t > 14) { scene.remove(fo.model.group); disposeTree(fo.model.group); R.followers.splice(i, 1); }
+      if (fo.interest <= 0.01 || fo.t > 14) { releaseHookedFish(game, fo.model); R.followers.splice(i, 1); }
     }
   }
 
   R.hook = (c, model = null) => {
     R.state = 'fight'; R.catch = c;
-    if (R.pendingModel && R.pendingModel !== model) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); }
+    if (R.pendingModel && R.pendingModel !== model) releaseHookedFish(game, R.pendingModel);
     R.pendingModel = null;
-    R.followers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); }); R.followers = [];
+    R.followers.forEach((f) => { releaseHookedFish(game, f.model); }); R.followers = [];
     const lk = lineFor('lure').breakKg;
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('lure'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', lineKg: lk, dragKg: R.drag, maxDist: TK.spool || 110, landDist: 2.4, rodLen: rod.length, initialDepth: Math.max(0.2, R.depth || 0.6) });
-    R.fight.dist = cam.position.distanceTo(R.lurePos) - 1.5;
-    R.fish = model || hookedModel(game, c);
+    safeUnderwaterHookPoint(SAFE_HOOK_POS, { source: R.lurePos, cam, yaw: R.yaw || game.camYaw || 0, water, spot, time: game.time, minDist: 1.6, subDepth: Math.max(0.2, R.depth || 0.6) });
+    R.lurePos.copy(SAFE_HOOK_POS);
+    R.fight.dist = Math.max(1.4, cam.position.distanceTo(SAFE_HOOK_POS) - 1.1);
+    R.fish = model || hookedModel(game, c, { preferPool: true });
     R.fish.group.visible = true;
     if (!R.fish.group.parent) scene.add(R.fish.group);
     // the fish starts where the lure is (not where the last one was landed)
-    R.fishPos = R.lurePos.clone(); R.hookAt = R.lurePos.clone();
+    R.fishPos = SAFE_HOOK_POS.clone(); R.hookAt = SAFE_HOOK_POS.clone();
     const hKg = !c ? 1 : c.kind === 'lurker' ? 28 : c.kind === 'shiba' ? (c.fakeKg || 12) : (c.weightKg || 1);
     const isBigFish = hKg >= 2.5;
     const whipPower = clamp(0.70 + Math.min(0.48, hKg / 8), 0.5, 1.35);
@@ -2861,7 +2944,7 @@ export function createLureMode(game) {
     else game.netScoop(R.landPos, () => R.finishLanding());
   };
   R.finishLanding = () => {
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; setContinuous({});
     R.state = 'reveal';
     bus.emit('landed', R.catch);
@@ -2869,7 +2952,7 @@ export function createLureMode(game) {
   R.lose = (why) => {
     if (why === 'snap' || why === 'lurker' || why === 'abrasion') sfx.snap();
     if (why === 'lurker') profile.stats.lurker = (profile.stats.lurker || 0) + 1;
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     R.fight = null; R.catch = null; setContinuous({});
     bus.emit('result', why);
     R.reset();
@@ -2896,10 +2979,10 @@ export function createLureMode(game) {
   R.dispose = () => {
     R.parts.forEach((p) => scene.remove(p));
     lureFlash.geometry.dispose(); lureFlashMat.dispose(); lureFlashTex.dispose();
-    R.followers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); });
+    R.followers.forEach((f) => { releaseHookedFish(game, f.model); });
     R.followers = [];
-    if (R.pendingModel) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); R.pendingModel = null; }
-    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.pendingModel) { releaseHookedFish(game, R.pendingModel); R.pendingModel = null; }
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     ST.dispose();
   };
   R.reset();
@@ -3256,9 +3339,26 @@ export function createRaid(game) {
       .addScaledVector(camUp, -0.34 + swayY)
       .addScaledVector(camFwd, -0.14 - Math.sin(R.poleBump * Math.PI) * 0.06);
     heldNet.position.copy(buttPos);
-    // Aim pole smoothly halfway between forward gaze and water reticle so hoop stays framed in lower-right view
+    // Aim pole smoothly halfway between forward gaze and water reticle so hoop stays framed in lower-right view,
+    // and lift the hoop cleanly above the bluestone pond rim & shore ground so the held bamboo net never clips!
     const poleLook = V[7].copy(cam.position).addScaledVector(camFwd, 3.6).lerp(smoothAim, 0.62);
     poleLook.y = lerp(buttPos.y - 0.38, smoothAim.y + 0.35, 0.55);
+    const lookDir = V[8].subVectors(poleLook, buttPos);
+    if (lookDir.lengthSq() > 1e-5) {
+      lookDir.normalize();
+      for (const dSample of [0.95, 1.45, 1.92]) {
+        const sx = buttPos.x + lookDir.x * dSample;
+        const sz = buttPos.z + lookDir.z * dSample;
+        const gY = spot.heightFn ? spot.heightFn(sx, sz) : -99;
+        const wY = water.heightAt(sx, sz, game.time);
+        const minSafeY = Math.max(wY + 0.14, gY + 0.28);
+        const curY = buttPos.y + lookDir.y * dSample;
+        if (curY < minSafeY) {
+          poleLook.y += (minSafeY - curY) * (2.2 / dSample);
+          lookDir.subVectors(poleLook, buttPos).normalize();
+        }
+      }
+    }
     heldNet.lookAt(poleLook);
 
     // Handle left-click interaction across all 4 states — never unresponsive!

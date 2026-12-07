@@ -23,9 +23,11 @@ import { clamp, smooth } from './core_slimshi.js';
 import { customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-const T = Array.from({ length: 34 }, () => new THREE.Vector3());
+const T = Array.from({ length: 64 }, () => new THREE.Vector3());
 const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
 const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
+const CRADLE_ARC_STATIONS = [-0.06, 0.10, 0.26, 0.42, 0.58, 0.76, 0.96, 1.16];
+const LEGACY_ARC_STATIONS = [-0.03, 0.26, 0.50, 0.78, 1.10];
 
 // Base UV tiling at s = 1.0 (hoop ~0.60 x 0.62 m, circumference ~1.88 m, arc depth ~0.68 m).
 // `net_rubber_mesh_closeup_slimshi.jpg` spans ~5.8 hexagonal silicone cells per tile, so (13.5, 5.0)
@@ -204,9 +206,9 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       color: 0xe8dfd0,
       transparent: true,
       opacity: 0.86,
-      alphaTest: 0.12,
+      alphaTest: 0.20,
       alphaToCoverage: false,
-      depthWrite: false,
+      depthWrite: true,
       side: THREE.DoubleSide,
       roughness: 0.62,
       metalness: 0
@@ -406,14 +408,13 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const bend = bendMag * side;
       const kap = 1.8 * bend;
 
-      // Full anatomical spine stations in fish unit space (from jaw tip s=-0.03 to caudal lobe tip s=1.10)
-      const pJawTip = fishArcUnit(-0.03, kap, T[20]);
-      const pSnout = fishArcUnit(0.04, kap, T[12]);
-      const pQ1 = fishArcUnit(0.26, kap, T[21]);
-      const pMid = fishArcUnit(0.50, kap, T[13]);
-      const pQ3 = fishArcUnit(0.78, kap, T[22]);
-      const pTail = fishArcUnit(0.96, kap, T[14]);
-      const pTailTip = fishArcUnit(1.10, kap, T[23]);
+      // Full anatomical spine stations in fish unit space (from snout guard s=-0.06 to tail fork tip s=1.16)
+      const arcLocal = CRADLE_ARC_STATIONS.map((s0, i) => fishArcUnit(s0, kap, T[20 + i]));
+      const pJawTip = arcLocal[0];
+      const pSnout = fishArcUnit(0.04, kap, T[40]);
+      const pMid = fishArcUnit(0.50, kap, T[41]);
+      const pTail = fishArcUnit(0.96, kap, T[42]);
+      const pTailTip = arcLocal[arcLocal.length - 1];
 
       const pChordMid = T[15].addVectors(pJawTip, pTailTip).multiplyScalar(0.5);
       const pCenter = T[16].addVectors(pChordMid, pMid).multiplyScalar(0.5);
@@ -440,7 +441,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
       // Generous protective radius covering high-backed seabream / bream dorsal fins & caudal lobes
       const depthHint = outObj.bodyDepth ? Number(outObj.bodyDepth) : L * 0.32;
-      const girthR = Math.max(L * 0.165, depthHint * 0.52, 0.042);
+      const girthR = Math.max(L * 0.235, depthHint * 0.65, 0.056);
 
       // Analytical hang direction & unloaded bag pocket (matches net.update exactly, immune to sag feedback)
       head.updateMatrixWorld(true);
@@ -483,7 +484,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         localPos.y -= (highestY - topLim);
       }
 
-      // World-space pose & 5-station curved spine capsule for net.update({ load })
+      // World-space pose & high-resolution curved spine capsule chain for net.update({ load })
       head.updateMatrixWorld(true);
       head.getWorldQuaternion(Q2);
       const worldPos = outObj.pos || (outObj.pos = new THREE.Vector3());
@@ -492,17 +493,17 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       worldQuat.multiplyQuaternions(Q2, localQuat);
 
       const load = outObj.load || (outObj.load = {
-        head: new THREE.Vector3(), mid: new THREE.Vector3(), tail: new THREE.Vector3(), r: girthR
+        head: new THREE.Vector3(), mid: new THREE.Vector3(), tail: new THREE.Vector3(), r: girthR, arc: [], arcS: []
       });
       if (!load.mid) load.mid = new THREE.Vector3();
-      if (!load.arc || load.arc.length !== 5) {
-        load.arc = Array.from({ length: 5 }, () => new THREE.Vector3());
+      if (!load.arc || load.arc.length !== CRADLE_ARC_STATIONS.length) {
+        load.arc = Array.from({ length: CRADLE_ARC_STATIONS.length }, () => new THREE.Vector3());
       }
+      load.arcS = CRADLE_ARC_STATIONS.slice();
       load.head.copy(pSnout).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
       load.mid.copy(pMid).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
       load.tail.copy(pTail).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
-      const arcLocal = [pJawTip, pQ1, pMid, pQ3, pTailTip];
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < load.arc.length; k++) {
         load.arc[k].copy(arcLocal[k]).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
         head.localToWorld(load.arc[k]);
       }
@@ -542,7 +543,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       setLength((Number.isFinite(span) ? span : 1.5) + 0.18);
     },
 
-    /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], r } in world space or null */
+    /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], [arcS], r } in world space or null */
     update(dt, t, { wet = 0, load = null, sway = 1 } = {}) {
       const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
       const swaySafe = Number.isFinite(sway) ? sway : 0;
@@ -555,26 +556,25 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       if (!isFiniteVec3(dir) || dir.lengthSq() < 1e-6) dir.set(0, -1, 0);
       else dir.normalize();
 
-      let la = null, lm = null, lb = null, lArc = null, lr = 0, sag = 1, lmid = null;
+      let la = null, lm = null, lb = null, lArc = null, lArcS = null, lr = 0, sag = 1, lmid = null;
       if (load && isFiniteVec3(load.head) && isFiniteVec3(load.tail)) {
         la = head.worldToLocal(T[9].copy(load.head));
         lb = head.worldToLocal(T[10].copy(load.tail));
         lr = Number.isFinite(load.r) && load.r > 0 ? load.r : 0.05;
         if (isFiniteVec3(la) && isFiniteVec3(lb)) {
-          const validArc = Array.isArray(load.arc) && load.arc.length === 5 && load.arc.every(isFiniteVec3);
+          const validArc = Array.isArray(load.arc) && load.arc.length >= 2 && load.arc.every(isFiniteVec3);
           if (validArc) {
-            lArc = [
-              head.worldToLocal(T[27].copy(load.arc[0])),
-              head.worldToLocal(T[28].copy(load.arc[1])),
-              head.worldToLocal(T[29].copy(load.arc[2])),
-              head.worldToLocal(T[30].copy(load.arc[3])),
-              head.worldToLocal(T[31].copy(load.arc[4]))
-            ];
+            lArc = load.arc.map((pt, idx) => head.worldToLocal(T[27 + idx].copy(pt)));
+            lArcS = Array.isArray(load.arcS) && load.arcS.length === load.arc.length
+              ? load.arcS.slice()
+              : load.arc.length === LEGACY_ARC_STATIONS.length
+                ? LEGACY_ARC_STATIONS.slice()
+                : load.arc.map((_, idx) => -0.06 + (1.22 * idx) / Math.max(1, load.arc.length - 1));
             if (lArc.every(isFiniteVec3)) {
-              lm = lArc[2];
-              lmid = T[32].copy(lArc[0]).add(lArc[4]).multiplyScalar(0.25).addScaledVector(lm, 0.5);
+              lm = lArc[(lArc.length / 2) | 0];
+              lmid = T[32].copy(lArc[0]).add(lArc[lArc.length - 1]).multiplyScalar(0.25).addScaledVector(lm, 0.5);
             } else {
-              lArc = null;
+              lArc = null; lArcS = null;
               lmid = T[32].copy(la).lerp(lb, 0.5);
             }
           } else if (isFiniteVec3(load.mid)) {
@@ -593,9 +593,8 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
       const dep = curDepth * (1 - wetSafe * 0.3) * sag;
       const pocketSigma2 = Math.max(1e-4, 0.030 * curScale * curScale);
-      const skinMargin = 0.018 * Math.min(1.5, Math.max(0.9, curScale));
+      const skinMargin = 0.032 * curScale;
       const pushed = T[33];
-      const arcSegS = [-0.03, 0.26, 0.50, 0.78, 1.10];
 
       for (let i = 0; i <= R; i++) {
         const v = i / R;
@@ -627,9 +626,9 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
           if (la && i > 0) {
             if (lArc) {
-              for (let segIdx = 0; segIdx < 4; segIdx++) {
+              for (let segIdx = 0; segIdx < lArc.length - 1; segIdx++) {
                 const A = lArc[segIdx], B = lArc[segIdx + 1];
-                if (pushOutSegment(x, y, z, A.x, A.y, A.z, B.x, B.y, B.z, lr, arcSegS[segIdx], arcSegS[segIdx + 1], skinMargin, pushed)) {
+                if (pushOutSegment(x, y, z, A.x, A.y, A.z, B.x, B.y, B.z, lr, lArcS[segIdx], lArcS[segIdx + 1], skinMargin, pushed)) {
                   x = pushed.x; y = pushed.y; z = pushed.z;
                 }
               }
@@ -656,6 +655,65 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
         }
       }
+      if (la) {
+        const smoothPos = net._smoothPos || (net._smoothPos = new Float32Array(pos.length));
+        const repushed = T[44];
+        smoothPos.set(pos);
+        const repush = (sx, sy, sz, out) => {
+          let x = sx, y = sy, z = sz;
+          if (lArc) {
+            for (let segIdx = 0; segIdx < lArc.length - 1; segIdx++) {
+              const A = lArc[segIdx], B = lArc[segIdx + 1];
+              if (pushOutSegment(x, y, z, A.x, A.y, A.z, B.x, B.y, B.z, lr, lArcS[segIdx], lArcS[segIdx + 1], skinMargin, pushed)) {
+                x = pushed.x; y = pushed.y; z = pushed.z;
+              }
+            }
+          } else if (lm) {
+            if (pushOutSegment(x, y, z, la.x, la.y, la.z, lm.x, lm.y, lm.z, lr, 0.02, 0.50, skinMargin, pushed)) {
+              x = pushed.x; y = pushed.y; z = pushed.z;
+            }
+            if (pushOutSegment(x, y, z, lm.x, lm.y, lm.z, lb.x, lb.y, lb.z, lr, 0.50, 1.04, skinMargin, pushed)) {
+              x = pushed.x; y = pushed.y; z = pushed.z;
+            }
+          } else if (pushOutSegment(x, y, z, la.x, la.y, la.z, lb.x, lb.y, lb.z, lr, 0.02, 1.02, skinMargin, pushed)) {
+            x = pushed.x; y = pushed.y; z = pushed.z;
+          }
+          return out.set(x, y, z);
+        };
+        for (let i = 1; i <= R; i++) {
+          const v = i / R;
+          const blend = 0.18 + 0.30 * v;
+          for (let j = 0; j < S; j++) {
+            const o = (i * (S + 1) + j) * 3;
+            const jl = j === 0 ? S - 1 : j - 1;
+            const jr = j === S - 1 ? 0 : j + 1;
+            const ol = (i * (S + 1) + jl) * 3;
+            const or = (i * (S + 1) + jr) * 3;
+            const ou = ((i - 1) * (S + 1) + j) * 3;
+            const od = (((i < R ? i + 1 : i) * (S + 1)) + j) * 3;
+            const avgX = (pos[ol] + pos[or] + pos[ou] + pos[od]) * 0.25;
+            const avgY = (pos[ol + 1] + pos[or + 1] + pos[ou + 1] + pos[od + 1]) * 0.25;
+            const avgZ = (pos[ol + 2] + pos[or + 2] + pos[ou + 2] + pos[od + 2]) * 0.25;
+            let x = pos[o] * (1 - blend) + avgX * blend;
+            let y = pos[o + 1] * (1 - blend) + avgY * blend;
+            let z = pos[o + 2] * (1 - blend) + avgZ * blend;
+            repush(x, y, z, repushed);
+            x = repushed.x; y = repushed.y; z = repushed.z;
+            if (dir.y < -0.3) {
+              const rp = rim[j % S];
+              const yCap = rp.y - 0.006 * v;
+              if (y > yCap) y = yCap;
+            }
+            smoothPos[o] = x; smoothPos[o + 1] = y; smoothPos[o + 2] = z;
+          }
+          const seam = (i * (S + 1) + S) * 3;
+          const base = (i * (S + 1)) * 3;
+          smoothPos[seam] = smoothPos[base];
+          smoothPos[seam + 1] = smoothPos[base + 1];
+          smoothPos[seam + 2] = smoothPos[base + 2];
+        }
+        pos.set(smoothPos);
+      }
       bagGeo.attributes.position.needsUpdate = true;
       bagGeo.computeVertexNormals();
     },
@@ -669,6 +727,19 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     inside(v, out = new THREE.Vector3()) {
       return head.localToWorld(insideLocal(v, out));
     },
+    /* estimated world-vertical drop from hoop centre to the lowest loaded mesh belly (including heavy-fish sag) */
+    bagDropDepth(wet = 0) {
+      const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
+      return curDepth * (1 - wetSafe * 0.22) * 1.28 + 0.06 * curScale;
+    },
+    /* the dipped front lip where a fish should enter from the water-side */
+    frontLip(out = new THREE.Vector3(), rise = 0.04) {
+      return head.localToWorld(out.set(0, rise, NOSE_Z - curHoopL * 0.90));
+    },
+    /* central opening just aft of the front lip, used as the second guide point into the pocket */
+    mouthCenter(out = new THREE.Vector3(), rise = 0.015) {
+      return head.localToWorld(out.set(0, rise, NOSE_Z - curHoopL * 0.62));
+    },
     /* the hoop's long axis (yoke → front) in world space */
     axis(out = new THREE.Vector3()) { return out.set(0, 0, -1).transformDirection(head.matrixWorld); }
   };
@@ -676,4 +747,231 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   setLength(2);
   net.update(0, 0);
   return net;
+}
+
+export function landingNetGeometrySelfCheck({ frames = 100 } = {}) {
+  const net = createLandingNet();
+  const eye = new THREE.Vector3(0, 1.62, 0.18);
+  const dirF = new THREE.Vector3(0, 0, -1);
+  const right = new THREE.Vector3(1, 0, 0);
+  const bagWorld = new THREE.Vector3();
+  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
+  const tmpN = new THREE.Vector3(), tmpBi = new THREE.Vector3(), tmpT = new THREE.Vector3();
+  const sample = new THREE.Vector3(), ctrl = new THREE.Vector3();
+  const specs = [
+    { label: 'crucian-0.25m', length: 0.25, bodyDepth: 0.085 },
+    { label: 'carp-0.65m', length: 0.65, bodyDepth: 0.22 },
+    { label: 'grasscarp-1.05m', length: 1.05, bodyDepth: 0.31 }
+  ];
+  const scenarios = [
+    {
+      label: 'shore-rail',
+      side: 1,
+      waterY: 0,
+      sinkD: 0.18,
+      solidTop(x, z) {
+        if (z > -0.78 && z < -0.34 && Math.abs(x) < 0.16) return 0.31;
+        if (z > -0.34 && z < 0.08 && Math.abs(x) < 0.20) return 0.36;
+        return -0.85;
+      }
+    },
+    {
+      label: 'boat-deck',
+      side: -1,
+      waterY: 0.06,
+      sinkD: 0.22,
+      solidTop(x, z) {
+        if (z > -0.74 && z < 0.20 && Math.abs(x) < 0.16) return 0.48;
+        if (z > -0.98 && z < -0.74 && Math.abs(x) < 0.18) return 0.53;
+        return -0.90;
+      }
+    }
+  ];
+  const curvatureEnv = (sBody) => {
+    const uMid = clamp(sBody, 0, 1);
+    const bodyEnv = 1.08 - Math.pow(Math.abs(uMid * 2 - 0.90), 2.3) * 0.48;
+    const tailFlare = sBody > 0.80 ? clamp((sBody - 0.80) / 0.30, 0, 1) * 0.42 : 0;
+    const snoutGuard = sBody < 0.08 ? 0.56 : 0;
+    return Math.max(0.52, snoutGuard, bodyEnv + tailFlare);
+  };
+  const capsuleClearance = (point, load, margin = 0.032 * (net.scale || 1)) => {
+    if (!load || !Array.isArray(load.arc) || load.arc.length < 2) return Infinity;
+    const arcS = Array.isArray(load.arcS) && load.arcS.length === load.arc.length
+      ? load.arcS
+      : load.arc.map((_, idx) => -0.06 + (1.22 * idx) / Math.max(1, load.arc.length - 1));
+    let minClear = Infinity;
+    for (let i = 0; i < load.arc.length - 1; i++) {
+      const A = load.arc[i], B = load.arc[i + 1];
+      const abx = B.x - A.x, aby = B.y - A.y, abz = B.z - A.z;
+      const L2 = abx * abx + aby * aby + abz * abz || 1e-6;
+      const t = clamp(((point.x - A.x) * abx + (point.y - A.y) * aby + (point.z - A.z) * abz) / L2, 0, 1);
+      const cx = A.x + abx * t, cy = A.y + aby * t, cz = A.z + abz * t;
+      const dx = point.x - cx, dy = point.y - cy, dz = point.z - cz;
+      const dist = Math.hypot(dx, dy, dz);
+      const sBody = arcS[i] + (arcS[i + 1] - arcS[i]) * t;
+      const rr = load.r * curvatureEnv(sBody) + margin;
+      minClear = Math.min(minClear, dist - rr);
+    }
+    return minClear;
+  };
+  const nearestBagDistance = (point, bagArray) => {
+    let best = Infinity;
+    for (let i = 0; i < bagArray.length; i += 3) {
+      net.head.localToWorld(bagWorld.set(bagArray[i], bagArray[i + 1], bagArray[i + 2]));
+      const d = bagWorld.distanceTo(point);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+  const safeHover = (side, bagDrop, base, scenario, forwardMin, sideBias) => {
+    const offsets = [
+      [0.00, sideBias],
+      [0.20 * (net.scale || 1), sideBias * 0.68],
+      [-0.14 * (net.scale || 1), sideBias * 0.95],
+      [0.24 * (net.scale || 1), sideBias * 0.24],
+      [-0.22 * (net.scale || 1), sideBias * 1.18]
+    ];
+    let best = null;
+    for (const [fw, lat] of offsets) {
+      const p = tmpA.copy(base).addScaledVector(dirF, fw).addScaledVector(right, side * lat);
+      const solidTop = scenario.solidTop(p.x, p.z);
+      const wetClear = scenario.waterY - solidTop;
+      const forward = (p.x - eye.x) * dirF.x + (p.z - eye.z) * dirF.z;
+      const y = Math.max(scenario.waterY + bagDrop + 0.16, solidTop + bagDrop + 0.12);
+      const camDist = Math.hypot(p.x - eye.x, y - eye.y, p.z - eye.z);
+      const score = wetClear * 8 - Math.max(0, forwardMin - forward) * 6 - Math.abs(lat - sideBias) * 1.2 - Math.abs(fw) * 1.4 - Math.max(0, 0.52 - camDist) * 12;
+      if (!best || score > best.score) best = { score, x: p.x, y, z: p.z };
+    }
+    return base.set(best.x, best.y, best.z);
+  };
+  const poseAt = (scenario, spec, u) => {
+    const s = net.scale || 1;
+    const sExtra = Math.max(0, s - 1) * 0.52;
+    const side = scenario.side;
+    const bagDrop = net.bagDropDepth();
+    const at = tmpA.set(side * 0.10, scenario.waterY, -1.86 - spec.length * 0.18);
+    const rest = tmpB.set(eye.x + side * 0.32, eye.y - 0.62, eye.z - 0.14);
+    const reach = tmpC.set(eye.x + side * 0.20, eye.y - 0.40, eye.z - 0.44);
+    const home = new THREE.Vector3(eye.x + side * 0.24, eye.y - 0.48, eye.z - 0.34);
+    const hoopStart = new THREE.Vector3(eye.x + side * (0.50 + sExtra * 0.22), eye.y - 1.10, eye.z - (0.85 + sExtra * 0.40));
+    const above = new THREE.Vector3(at.x, scenario.waterY + 0.35, at.z);
+    const sunk = new THREE.Vector3(at.x, scenario.waterY - scenario.sinkD, at.z);
+    const lifted = safeHover(side, bagDrop, new THREE.Vector3(at.x + side * (0.08 + 0.04 * s), 0, at.z + 0.14 + sExtra * 0.08), scenario, 1.26 + sExtra * 0.45, 0.12 + 0.05 * s);
+    const inFront = safeHover(side, bagDrop, new THREE.Vector3(eye.x + side * (0.18 + 0.06 * s), 0, eye.z - (1.26 + sExtra)), scenario, 1.08 + sExtra * 0.55, 0.18 + 0.06 * s);
+    inFront.y = Math.min(eye.y - 0.50, Math.max(eye.y - 0.92, inFront.y));
+
+    const grip = new THREE.Vector3();
+    const hoop = new THREE.Vector3();
+    let phase = 'reach';
+    if (u < 0.16) {
+      const k = smooth(0, 1, u / 0.16);
+      grip.lerpVectors(rest, reach, k);
+      hoop.lerpVectors(hoopStart, above, k);
+      hoop.y += Math.sin(k * Math.PI) * 0.22;
+      phase = 'reach';
+    } else if (u < 0.28) {
+      const k = smooth(0, 1, (u - 0.16) / 0.12);
+      grip.copy(reach);
+      hoop.lerpVectors(above, sunk, k);
+      phase = 'sink';
+    } else if (u < 0.52) {
+      grip.copy(reach);
+      hoop.copy(sunk);
+      phase = 'lead';
+    } else if (u < 0.7) {
+      const k = smooth(0, 1, (u - 0.52) / 0.18);
+      grip.copy(reach).y -= 0.06 * k;
+      hoop.lerpVectors(sunk, lifted, k);
+      phase = 'lift';
+    } else {
+      const k = smooth(0, 1, (u - 0.7) / 0.3);
+      grip.lerpVectors(reach, home, k);
+      hoop.lerpVectors(lifted, inFront, k);
+      hoop.y += Math.sin(k * Math.PI) * 0.10;
+      phase = 'home';
+    }
+    if (phase === 'lift' || phase === 'home') {
+      let maxSolidTop = -1e9;
+      for (const [fw, lat] of [[0, 0], [0.22 * s, 0], [-0.22 * s, 0], [0, 0.18 * s], [0, -0.18 * s]]) {
+        maxSolidTop = Math.max(maxSolidTop, scenario.solidTop(hoop.x + fw, hoop.z + lat));
+      }
+      hoop.y = Math.max(hoop.y, maxSolidTop + bagDrop + 0.12, scenario.waterY + bagDrop + 0.16);
+    }
+    return { grip, hoop, phase, bagDrop };
+  };
+
+  const results = [];
+  for (const scenario of scenarios) {
+    for (const spec of specs) {
+      net.fitTo(spec.length, { bodyDepth: spec.bodyDepth });
+      let fishSurfaceViolations = 0;
+      let bagVertexPenetrations = 0;
+      let groundViolations = 0;
+      let minGroundClear = Infinity;
+      let minFishClear = Infinity;
+      for (let frame = 0; frame < frames; frame++) {
+        const u = frames <= 1 ? 1 : frame / (frames - 1);
+        const pose = poseAt(scenario, spec, u);
+        net.pose(pose.grip, pose.hoop);
+        let load = null;
+        if (u >= 0.42) {
+          const wet = pose.phase === 'lead' ? 1 : 0.35;
+          load = net.cradlePose(spec.length, { side: scenario.side, bodyDepth: spec.bodyDepth, wet }).load;
+        }
+        const bottomPre = net.bottom(tmpA);
+        const wet = clamp((scenario.waterY - bottomPre.y) / 0.25 + (pose.hoop.y < scenario.waterY ? 1 : 0), 0, 1);
+        net.update(1 / 60, u * 4, { wet, load, sway: pose.phase === 'home' ? 0.68 : pose.phase === 'lead' ? 0.56 : 0.82 });
+        const bottom = net.bottom(tmpB);
+        const groundClear = bottom.y - scenario.solidTop(bottom.x, bottom.z);
+        minGroundClear = Math.min(minGroundClear, groundClear);
+        if (groundClear <= 0) groundViolations++;
+        if (!load) continue;
+
+        const bagArray = net.bag.geometry.attributes.position.array;
+        for (let i = 0; i < bagArray.length; i += 3) {
+          net.head.localToWorld(bagWorld.set(bagArray[i], bagArray[i + 1], bagArray[i + 2]));
+          if (capsuleClearance(bagWorld, load) < -1e-4) bagVertexPenetrations++;
+        }
+
+        const arcS = load.arcS || CRADLE_ARC_STATIONS;
+        for (let seg = 0; seg < load.arc.length - 1; seg++) {
+          const A = load.arc[seg], B = load.arc[seg + 1];
+          tmpT.subVectors(B, A);
+          if (tmpT.lengthSq() < 1e-8) continue;
+          tmpT.normalize();
+          tmpN.crossVectors(tmpT, UP);
+          if (tmpN.lengthSq() < 1e-8) tmpN.set(1, 0, 0);
+          tmpN.normalize();
+          tmpBi.crossVectors(tmpT, tmpN).normalize();
+          for (const lt of [0, 0.5, 1]) {
+            sample.lerpVectors(A, B, lt);
+            const sBody = arcS[seg] + (arcS[seg + 1] - arcS[seg]) * lt;
+            const rr = load.r * curvatureEnv(sBody);
+            for (const ang of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+              ctrl.copy(sample)
+                .addScaledVector(tmpN, Math.cos(ang) * rr)
+                .addScaledVector(tmpBi, Math.sin(ang) * rr);
+              const d = nearestBagDistance(ctrl, bagArray);
+              minFishClear = Math.min(minFishClear, d);
+              if (d < 0.022) fishSurfaceViolations++;
+            }
+          }
+        }
+      }
+      results.push({
+        scenario: scenario.label,
+        specimen: spec.label,
+        frames,
+        fishSurfaceViolations,
+        bagVertexPenetrations,
+        groundViolations,
+        minGroundClear,
+        minFishClear: Number.isFinite(minFishClear) ? minFishClear : null
+      });
+    }
+  }
+  return {
+    ok: results.every((r) => r.fishSurfaceViolations === 0 && r.bagVertexPenetrations === 0 && r.groundViolations === 0 && r.minGroundClear > 0),
+    results
+  };
 }

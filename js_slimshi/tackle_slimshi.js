@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, damp, V } from './core_slimshi.js';
-import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
@@ -32,10 +32,32 @@ const MAT = {
     return m;
   },
   bloodRed: () => new THREE.MeshPhysicalMaterial({ color: 0xc8141a, roughness: 0.18, metalness: 0.82, clearcoat: 0.92, clearcoatRoughness: 0.06, emissive: 0x380406, emissiveIntensity: 0.18 }),
+  blackNickelHook: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0xc6cfd8,
+      metalness: 0.96,
+      roughness: 0.18,
+      clearcoat: 0.52,
+      clearcoatRoughness: 0.08
+    });
+    applyOptionalCustomStem(m, 'hook_black_nickel_forged_wire', { repeat: [2, 4], srgb: true });
+    return m;
+  },
   gunmetal: () => new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.35, metalness: 0.85 }),
   eva: () => new THREE.MeshStandardMaterial({ color: 0x1b1d1e, roughness: 0.95 }),
   cork: () => new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.9 })
 };
+function oxidizedLeadMat() {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0x929aa4,
+    metalness: 0.82,
+    roughness: 0.34,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.28
+  });
+  applyOptionalCustomStem(m, 'sinker_lead_oxidized_dimpled', { repeat: [1.2, 1.2], srgb: true });
+  return m;
+}
 
 const decalTexCache = new Map();
 function rodDecalTex(bg, title, sub) {
@@ -278,7 +300,7 @@ export function createLeader(color = 0xdfe8e2, opacity = 0.55) {
 
 /* ---------- 台钓 float ---------- */
 
-export const FLOAT = { tail: 0.16, segs: 10, body: 0.075, foot: 0.07 };
+export const FLOAT = { tail: 0.175, segs: 7, body: 0.082, foot: 0.078 };
 
 const SEP_MAT = new THREE.MeshStandardMaterial({ color: 0x0c0c0c, roughness: 0.42 });
 
@@ -409,6 +431,15 @@ export function createFloat(skinId = 'ry') {
   for (let i = 0; i < FLOAT.segs; i++) {
     const c = colours[i % colours.length];
     const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.28, clearcoat: 0.65, clearcoatRoughness: 0.12, emissive: c, emissiveIntensity: 0.08 });
+    applyCustomMap(m, 'map', 'float_tail_fluorescent_segments_slimshi.jpg', {
+      repeat: [1, 1.6],
+      srgb: true
+    });
+    applyCustomMap(m, 'bumpMap', 'float_tail_fluorescent_segments_slimshi.jpg', {
+      repeat: [1, 1.6],
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00045; }
+    });
     tailMats.push(m);
     const r0 = 0.0024 - 0.00055 * (i / FLOAT.segs), r1 = 0.0024 - 0.00055 * ((i + 1) / FLOAT.segs);
     const seg = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, segH * 0.86, 12), m);
@@ -484,19 +515,20 @@ export function hookMesh(size = 1, mat = null) {
   const tube = cachedGeo('hook_tube', () => {
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.012, 0), new THREE.Vector3(0, 0.0, 0), new THREE.Vector3(0, -0.008, 0.0012),
-      new THREE.Vector3(0.0004, -0.0118, 0.005), new THREE.Vector3(0.0006, -0.0108, 0.0092), new THREE.Vector3(0.0005, -0.0055, 0.0108),
-      new THREE.Vector3(0.0003, -0.0016, 0.0103)
+      new THREE.Vector3(0.0005, -0.0120, 0.0054), new THREE.Vector3(0.0008, -0.0109, 0.0098), new THREE.Vector3(0.00095, -0.0066, 0.0114),
+      new THREE.Vector3(0.00055, -0.0022, 0.0100), new THREE.Vector3(-0.00010, -0.0006, 0.0088)
     ]);
-    const tb = new THREE.TubeGeometry(curve, 32, 0.00070, 7);
+    const tb = new THREE.TubeGeometry(curve, 36, 0.00070, 8);
     const pp = tb.attributes.position, segs = 33, rad = 8;
     for (let i = 0; i < segs; i++) {
       const u = i / (segs - 1);
       // Forged flattened bend (stronger against opening out) + needle spear taper over last fifth
-      const k = u > 0.78 ? 1 - (u - 0.78) / 0.22 * 0.88 : (u > 0.28 && u < 0.72 ? 1.08 : 1);
+      const k = u > 0.76 ? 1 - (u - 0.76) / 0.24 * 0.92 : (u > 0.24 && u < 0.70 ? 1.10 : 1);
       const c = curve.getPointAt(Math.min(1, u));
       for (let j = 0; j < rad; j++) {
         const idx = i * rad + j; if (idx >= pp.count) continue;
-        pp.setXYZ(idx, c.x + (pp.getX(idx) - c.x) * k * 0.92, c.y + (pp.getY(idx) - c.y) * k, c.z + (pp.getZ(idx) - c.z) * k);
+        const claw = u > 0.78 ? 1 - (u - 0.78) / 0.22 * 0.32 : 1;
+        pp.setXYZ(idx, c.x + (pp.getX(idx) - c.x) * k * 0.84, c.y + (pp.getY(idx) - c.y) * k, c.z + (pp.getZ(idx) - c.z) * k * claw);
       }
     }
     tb.computeVertexNormals();
@@ -504,12 +536,12 @@ export function hookMesh(size = 1, mat = null) {
   });
   const barbGeo = cachedGeo('hook_barb', () => new THREE.ConeGeometry(0.00042, 0.0025, 5));
   const eyeGeo = cachedGeo('hook_eye', () => new THREE.TorusGeometry(0.0016, 0.00048, 7, 16));
-  const steel = mat || MAT.chrome();
+  const steel = mat || MAT.blackNickelHook();
   const unit = new THREE.Group();
   const m = new THREE.Mesh(tube, steel);
   // Crisp backward micro-barb (带微倒刺钩尖)
   const barb = new THREE.Mesh(barbGeo, steel);
-  barb.position.set(0.00042, -0.0038, 0.0099); barb.rotation.x = Math.PI + 0.52;
+  barb.position.set(0.00028, -0.0024, 0.0086); barb.rotation.x = Math.PI + 0.82; barb.rotation.z = 0.10;
   const eye = new THREE.Mesh(eyeGeo, steel);
   eye.position.y = 0.0136; eye.rotation.y = Math.PI / 2;
   unit.add(m, barb, eye);
@@ -520,10 +552,11 @@ export function hookMesh(size = 1, mat = null) {
 
 export function trebleHook(size = 1, mat = null) {
   const g = new THREE.Group();
-  const steel = mat || MAT.chrome();
+  const steel = mat || MAT.blackNickelHook();
   for (let i = 0; i < 3; i++) {
     const h = hookMesh(size, steel);
     h.rotation.y = (i / 3) * Math.PI * 2;
+    h.rotation.z = (i - 1) * 0.035;
     g.add(h);
   }
   // Brazed central treble weld collar around the three shanks
@@ -531,13 +564,19 @@ export function trebleHook(size = 1, mat = null) {
   const collar = new THREE.Mesh(collarGeo, steel);
   collar.scale.setScalar(size);
   collar.position.y = 0.0055 * size;
-  g.add(collar);
+  const weld = new THREE.Mesh(cachedGeo('treble_weld_shank', () => new THREE.CylinderGeometry(0.00088, 0.00102, 0.0120, 10)), steel);
+  weld.scale.setScalar(size);
+  weld.position.y = 0.0090 * size;
+  const cap = new THREE.Mesh(cachedGeo('treble_weld_cap', () => new THREE.SphereGeometry(0.0012, 10, 8)), steel);
+  cap.scale.setScalar(size);
+  cap.position.y = 0.0135 * size;
+  g.add(collar, weld, cap);
   return g;
 }
 
 export function splitShot() {
   const geo = cachedGeo('split_shot', () => new THREE.CylinderGeometry(0.0022, 0.0022, 0.02, 12));
-  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8c9294, metalness: 0.7, roughness: 0.45 }));
+  return new THREE.Mesh(geo, oxidizedLeadMat());
 }
 
 /* ---------- lures ---------- */
@@ -547,6 +586,36 @@ function holo(color) {
     color, roughness: 0.18, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.05,
     iridescence: 0.9, iridescenceIOR: 1.6, iridescenceThicknessRange: [200, 600]
   });
+}
+
+let gillPlateMatCache = null;
+function gillPlateMat() {
+  if (gillPlateMatCache) return gillPlateMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xf7ece0,
+    roughness: 0.18,
+    metalness: 0.18,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05
+  });
+  applyCustomMap(m, 'map', 'lure_scale_gill_plate_emboss_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xffefd8); }
+  });
+  applyCustomMap(m, 'bumpMap', 'lure_scale_gill_plate_emboss_slimshi.jpg', {
+    repeat: [1, 1], srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.00115; }
+  });
+  gillPlateMatCache = m;
+  return m;
+}
+function embossedGillPlate(rx = 0.0058, ry = 0.0074) {
+  const plate = new THREE.Mesh(
+    cachedGeo('lure_gill_plate', () => new THREE.SphereGeometry(1, 22, 14, 0, Math.PI * 0.84, 0.22, Math.PI * 0.62)),
+    gillPlateMat()
+  );
+  plate.scale.set(rx, ry, rx * 0.40);
+  return plate;
 }
 
 /* Holographic laser scale lure finish: composites `lure_holo_scale_slimshi.jpg` under the
@@ -620,16 +689,53 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
     iridescenceIOR: 1.68,
     iridescenceThicknessRange: [220, 580]
   });
-  // Bind `lure_holo_scale_slimshi.jpg` under the clearcoat for scale relief, iridescence & foil composite
-  applyCustomMap(m, 'bumpMap', 'lure_holo_scale_slimshi.jpg', {
-    repeat: [2, 1], srgb: false,
-    onApply: (mat, holoTex) => {
-      mat.bumpScale = 0.00065;
-      paintLayers(holoTex.image);
-      t.needsUpdate = true;
-    }
-  });
-  applyCustomMap(m, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 1], srgb: false });
+  if (key === 'jig') {
+    applyCustomMap(m, 'map', 'lure_jig_zebra_luminous_foil_slimshi.jpg', {
+      repeat: [2, 1],
+      srgb: true,
+      onApply: (mat, zebraTex) => {
+        mat.emissive.setRGB(0.22, 0.30, 0.14);
+        mat.emissiveIntensity = 0.46;
+        if (zebraTex && zebraTex.image) {
+          paintLayers(zebraTex.image);
+          t.needsUpdate = true;
+        }
+      }
+    });
+    applyCustomMap(m, 'bumpMap', 'lure_jig_zebra_luminous_foil_slimshi.jpg', {
+      repeat: [2, 1],
+      srgb: false,
+      onApply: (mat, zebraTex) => {
+        mat.bumpScale = 0.00082;
+        if (zebraTex && zebraTex.image) {
+          paintLayers(zebraTex.image);
+          t.needsUpdate = true;
+        }
+      }
+    });
+    applyCustomMap(m, 'emissiveMap', 'lure_jig_zebra_luminous_foil_slimshi.jpg', { repeat: [2, 1], srgb: true });
+  } else {
+    applyOptionalCustomStem(m, 'lure_minnow_laser_hologram_foil', {
+      repeat: [2, 1],
+      srgb: true,
+      onApply: (_mat, holoTex) => {
+        if (holoTex && holoTex.image) {
+          paintLayers(holoTex.image);
+          t.needsUpdate = true;
+        }
+      }
+    });
+    // Bind `lure_holo_scale_slimshi.jpg` under the clearcoat for scale relief, iridescence & foil composite
+    applyCustomMap(m, 'bumpMap', 'lure_holo_scale_slimshi.jpg', {
+      repeat: [2, 1], srgb: false,
+      onApply: (mat, holoTex) => {
+        mat.bumpScale = 0.00065;
+        paintLayers(holoTex.image);
+        t.needsUpdate = true;
+      }
+    });
+    applyCustomMap(m, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 1], srgb: false });
+  }
   lureSkins.set(key, m);
   return m;
 }
@@ -649,26 +755,54 @@ function lureBody(profile, w, h, mat) {
   const m = new THREE.Mesh(geo, mat); m.castShadow = true;
   return m;
 }
+function sculptLure(mesh, shapeFn) {
+  const p = mesh.geometry.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i), p.getY(i), p.getZ(i));
+    shapeFn(v);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  p.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+  return mesh;
+}
 /* 3D amber predator lure eye: dark socket bezel + metallic amber-gold iris + jet-black teardrop pupil + clear domed cornea */
 export function lureEye(r, color = 0xf2a622) {
   const g = new THREE.Group();
   const bezelGeo = cachedGeo('eye_bezel', () => new THREE.TorusGeometry(1, 0.13, 6, 18));
-  const irisGeo = cachedGeo('eye_iris', () => new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.4));
+  const ringGeo = cachedGeo('eye_gold_ring', () => new THREE.TorusGeometry(0.84, 0.10, 6, 18));
+  const irisGeo = cachedGeo('eye_iris', () => new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.15));
   const pupilGeo = cachedGeo('eye_pupil', () => new THREE.SphereGeometry(0.54, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2.3));
-  const lensGeo = cachedGeo('eye_lens', () => new THREE.SphereGeometry(1.04, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.2));
+  const lensGeo = cachedGeo('eye_lens', () => new THREE.SphereGeometry(1.10, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.05));
 
   const bezel = new THREE.Mesh(bezelGeo, new THREE.MeshStandardMaterial({ color: 0x121416, roughness: 0.35, metalness: 0.7 }));
   bezel.rotation.x = Math.PI / 2;
   bezel.scale.setScalar(r * 0.96);
-  const iris = new THREE.Mesh(irisGeo, new THREE.MeshPhysicalMaterial({ color, roughness: 0.12, metalness: 0.86, clearcoat: 1 }));
+  const goldRing = new THREE.Mesh(ringGeo, new THREE.MeshPhysicalMaterial({ color: 0xf0b44a, roughness: 0.10, metalness: 1.0, clearcoat: 1.0, clearcoatRoughness: 0.04 }));
+  goldRing.rotation.x = Math.PI / 2;
+  goldRing.scale.setScalar(r * 0.98);
+  goldRing.position.y = r * 0.02;
+  const iris = new THREE.Mesh(irisGeo, new THREE.MeshPhysicalMaterial({ color, roughness: 0.10, metalness: 0.90, clearcoat: 1, clearcoatRoughness: 0.03 }));
   iris.scale.setScalar(r);
+  iris.position.y = r * 0.06;
   const pupil = new THREE.Mesh(pupilGeo, new THREE.MeshPhysicalMaterial({ color: 0x050507, roughness: 0.04, clearcoat: 1 }));
   pupil.scale.set(r * 0.92, r, r * 1.12);
-  pupil.position.set(0, r * 0.43, r * 0.06);
-  const lens = new THREE.Mesh(lensGeo, new THREE.MeshPhysicalMaterial({ color: 0xfffaf0, transparent: true, opacity: 0.34, roughness: 0.02, clearcoat: 1, clearcoatRoughness: 0.01 }));
+  pupil.position.set(0, r * 0.47, r * 0.10);
+  const lens = new THREE.Mesh(lensGeo, new THREE.MeshPhysicalMaterial({
+    color: 0xfffaf0,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.01,
+    clearcoat: 1,
+    clearcoatRoughness: 0.01,
+    transmission: 0.48,
+    thickness: r * 0.34,
+    ior: 1.56
+  }));
   lens.scale.setScalar(r);
-  lens.position.y = r * 0.08;
-  g.add(bezel, iris, pupil, lens);
+  lens.position.y = r * 0.12;
+  g.add(bezel, goldRing, iris, pupil, lens);
   return g;
 }
 /* Stainless double-turn flattened split ring (不锈钢双圈路亚环) */
@@ -679,15 +813,48 @@ export function splitRing(r = 0.0028) {
     for (let i = 0; i <= N; i++) {
       const u = i / N, a = u * Math.PI * 2 * turns;
       const xOff = (u - 0.5) * 0.24;
-      pts.push(new THREE.Vector3(xOff, Math.cos(a), Math.sin(a)));
+      const flat = 0.78 + 0.12 * Math.cos(a * 2);
+      pts.push(new THREE.Vector3(xOff, Math.cos(a) * flat, Math.sin(a)));
     }
     const tb = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.135, 6, false);
-    tb.scale(0.85, 1, 1);
+    tb.scale(0.82, 1, 0.90);
     return tb;
   });
   const m = new THREE.Mesh(geo, MAT.chrome());
   m.scale.setScalar(r);
   return m;
+}
+/* Machined stainless 8-shape barrel swivel (8字转环 / barrel swivel) */
+export function barrelSwivel(len = 0.0060) {
+  const g = new THREE.Group();
+  const steel = MAT.chrome();
+  const barrel = new THREE.Mesh(
+    cachedGeo('lure_barrel_swivel_body', () => {
+      const prof = [
+        new THREE.Vector2(0.00044, -0.0026),
+        new THREE.Vector2(0.00122, -0.0021),
+        new THREE.Vector2(0.00145, -0.0010),
+        new THREE.Vector2(0.00145, 0.0010),
+        new THREE.Vector2(0.00122, 0.0021),
+        new THREE.Vector2(0.00044, 0.0026)
+      ];
+      return new THREE.LatheGeometry(prof, 18);
+    }),
+    new THREE.MeshPhysicalMaterial({ color: 0xc8d0d8, metalness: 0.96, roughness: 0.14, clearcoat: 0.45 })
+  );
+  const stemGeo = cachedGeo('lure_barrel_swivel_stem', () => new THREE.CylinderGeometry(0.00030, 0.00030, 0.0058, 8));
+  for (const sd of [-1, 1]) {
+    const stem = new THREE.Mesh(stemGeo, steel);
+    stem.position.y = sd * 0.0042;
+    g.add(stem);
+    const eye = new THREE.Mesh(cachedGeo('lure_barrel_swivel_eye', () => new THREE.TorusGeometry(0.00125, 0.00030, 6, 14)), steel);
+    eye.position.y = sd * 0.0073;
+    eye.rotation.x = Math.PI / 2;
+    g.add(eye);
+  }
+  g.add(barrel);
+  g.scale.setScalar(len / 0.0060);
+  return g;
 }
 /* Stainless spring-wire Cross-Lock Snap (不锈钢路亚加强交叉锁扣别针):
    origin (0, 0, 0) = wider rear lure-clip bend; (0, 0, len) = narrow front line-tie apex (tieLocal). */
@@ -728,6 +895,25 @@ function hangingTreble(size, hookMat = null) {
   g.add(eyeLoop, ring, t);
   return g;
 }
+function siliconeSkirt(radius = 0.0026, len = 0.028, strands = 22) {
+  const g = new THREE.Group();
+  const mats = [
+    new THREE.MeshPhysicalMaterial({ color: 0xc62a20, roughness: 0.74, clearcoat: 0.38, side: THREE.DoubleSide }),
+    new THREE.MeshPhysicalMaterial({ color: 0xf2ece2, roughness: 0.76, clearcoat: 0.35, side: THREE.DoubleSide }),
+    new THREE.MeshPhysicalMaterial({ color: 0xe2b84a, roughness: 0.72, clearcoat: 0.42, side: THREE.DoubleSide })
+  ];
+  for (let layer = 0; layer < 2; layer++) {
+    for (let i = 0; i < strands; i++) {
+      const a = (i / strands) * Math.PI * 2 + layer * 0.11;
+      const l = len * (0.82 + (i % 5) * 0.06 + layer * 0.08);
+      const strand = new THREE.Mesh(new THREE.PlaneGeometry(0.0012 + (i % 3) * 0.00018, l, 1, 5), mats[(i + layer) % mats.length]);
+      strand.position.set(Math.cos(a) * radius, Math.sin(a) * radius, -l * (0.26 + layer * 0.04));
+      strand.rotation.set(Math.PI / 2 + Math.sin(a) * 0.16, Math.cos(a) * 0.18, a);
+      g.add(strand);
+    }
+  }
+  return g;
+}
 
 export function createLure(kind) {
   const g = new THREE.Group();
@@ -737,19 +923,71 @@ export function createLure(kind) {
     // 3D amber eyes, nose Cross-Lock Snap, crimson blood-red strike-trigger belly treble & mirror-chrome tail treble
     const skin = lureSkin('minnow', { back: '#163548', flank: '#b8d2de', belly: '#f6f4ec', stripe: 'rgba(238,208,118,0.45)', foil: true });
     const body = lureBody([[-0.04, 0.001], [-0.036, 0.0045], [-0.024, 0.0075], [-0.004, 0.0098], [0.014, 0.0102], [0.03, 0.0088], [0.038, 0.0065], [0.043, 0.0032], [0.045, 0.0005]], 0.78, 1.18, skin);
+    sculptLure(body, (v) => {
+      const u = clamp((v.z + 0.040) / 0.085, 0, 1);
+      const bodyFull = Math.sin(Math.PI * clamp((u - 0.06) / 0.88, 0, 1));
+      const shoulder = Math.exp(-Math.pow((u - 0.70) / 0.16, 2));
+      const tail = Math.exp(-Math.pow((u - 0.18) / 0.13, 2));
+      const cheek = Math.exp(-Math.pow((u - 0.78) / 0.08, 2));
+      v.x *= 0.66 + 0.22 * bodyFull + 0.10 * shoulder;
+      if (v.y > 0) v.y *= 1.02 + 0.26 * bodyFull + 0.08 * shoulder;
+      else v.y *= 1.08 + 0.34 * bodyFull;
+      v.y -= (0.0010 + 0.0018 * bodyFull) * (1 - Math.min(1, Math.abs(v.x) / 0.007));
+      v.x *= 1 + cheek * Math.max(0, -v.y) * 9;
+      v.x *= 1 - tail * 0.26;
+      if (v.z > 0.032) v.y += 0.0012 * (v.z - 0.032) / 0.013;
+    });
     const lipShape = new THREE.Shape();
     lipShape.moveTo(-0.0065, 0); lipShape.lineTo(0.0065, 0); lipShape.quadraticCurveTo(0.0085, 0.012, 0.0045, 0.017); lipShape.quadraticCurveTo(0, 0.019, -0.0045, 0.017); lipShape.quadraticCurveTo(-0.0085, 0.012, -0.0065, 0);
-    const lip = new THREE.Mesh(new THREE.ExtrudeGeometry(lipShape, { depth: 0.0009, bevelEnabled: false }), new THREE.MeshPhysicalMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.52, roughness: 0.03, clearcoat: 1, transmission: 0.35 }));
+    const lipMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf4f8fa,
+      transparent: true,
+      opacity: 0.56,
+      roughness: 0.02,
+      clearcoat: 1,
+      clearcoatRoughness: 0.01,
+      transmission: 0.82,
+      thickness: 0.006,
+      ior: 1.57,
+      attenuationColor: new THREE.Color(0xdaf1fa),
+      attenuationDistance: 0.18,
+      iridescence: 0.18,
+      iridescenceIOR: 1.42
+    });
+    const lip = new THREE.Mesh(new THREE.ExtrudeGeometry(lipShape, { depth: 0.0010, bevelEnabled: true, bevelThickness: 0.0003, bevelSize: 0.0003, bevelSegments: 2 }), lipMat);
     lip.rotation.x = Math.PI / 2 + 0.5; lip.position.set(0, -0.006, 0.039);
+    const lipRib = new THREE.Mesh(new THREE.BoxGeometry(0.0010, 0.0145, 0.0010), lipMat);
+    lipRib.position.set(0, 0.0084, 0.0006);
+    lip.add(lipRib);
+    for (const sd of [-1, 1]) {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.0007, 0.0112, 0.0007), lipMat);
+      brace.position.set(sd * 0.0038, 0.0078, 0.0005);
+      brace.rotation.z = sd * 0.20;
+      lip.add(brace);
+    }
     const noseEye = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
     noseEye.position.set(0, -0.0042, 0.0475); noseEye.rotation.y = Math.PI / 2;
     const tie = splitRing(0.0020); tie.position.set(0, -0.0044, 0.0496); tie.rotation.y = Math.PI / 2;
-    const snap = crossLockSnap(0.0066); snap.position.set(0, -0.0044, 0.0508);
-    tieVec = [0, -0.0044, 0.0574];
+    const swivel = barrelSwivel(0.0062); swivel.position.set(0, -0.0044, 0.0556);
+    const snap = crossLockSnap(0.0066); snap.position.set(0, -0.0044, 0.0626);
+    tieVec = [0, -0.0044, 0.0692];
     for (const sd of [-1, 1]) { const e = lureEye(0.0033, 0xf2a622); e.position.set(sd * 0.0072, 0.002, 0.031); e.rotation.z = -sd * Math.PI / 2; g.add(e); }
+    for (const sd of [-1, 1]) {
+      const gill = embossedGillPlate(0.0059, 0.0078);
+      gill.rotation.set(0, sd > 0 ? Math.PI / 2 : -Math.PI / 2, sd * 0.12);
+      gill.position.set(sd * 0.0062, -0.0004, 0.022);
+      g.add(gill);
+    }
     const t1 = hangingTreble(0.75, MAT.bloodRed()); t1.position.set(0, -0.0108, 0.01);
     const t2 = hangingTreble(0.75); t2.position.set(0, -0.0032, -0.038);
-    g.add(body, lip, noseEye, tie, snap, t1, t2);
+    const dorsal = new THREE.Mesh(new THREE.CylinderGeometry(0.00042, 0.00030, 0.022, 5), MAT.chrome());
+    dorsal.rotation.z = Math.PI / 2;
+    dorsal.position.set(0, 0.0092, -0.002);
+    dorsal.rotation.x = 0.08;
+    const bellyKeel = new THREE.Mesh(new THREE.CylinderGeometry(0.00038, 0.00030, 0.026, 5), MAT.chrome());
+    bellyKeel.rotation.z = Math.PI / 2;
+    bellyKeel.position.set(0, -0.0096, 0.001);
+    g.add(body, lip, noseEye, tie, swivel, snap, t1, t2, dorsal, bellyKeel);
     let flow = 0;
     update = (dt, t, wob) => {
       const w = clamp(Number(wob) || 0, 0, 1.4);
@@ -766,13 +1004,35 @@ export function createLure(kind) {
     // Topwater holographic shad/frog popper: crimson concave spitting cup, Cross-Lock Snap, feathered + tinsel tail treble
     const skin = lureSkin('popper', { back: '#204628', flank: '#dcc878', belly: '#f6eed2', foil: true, spots: 'rgba(32,38,18,0.68)' });
     const body = lureBody([[-0.03, 0.0015], [-0.026, 0.0055], [-0.012, 0.0085], [0.008, 0.0105], [0.022, 0.0112], [0.026, 0.0112]], 1, 1, skin);
-    const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0104, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2.8), new THREE.MeshPhysicalMaterial({ color: 0xc8261c, side: THREE.DoubleSide, roughness: 0.22, clearcoat: 1 }));
-    cup.rotation.x = -Math.PI / 2; cup.position.z = 0.0315; cup.scale.set(1, 1, 0.6);
+    sculptLure(body, (v) => {
+      const u = clamp((v.z + 0.03) / 0.056, 0, 1);
+      const full = Math.sin(Math.PI * u);
+      v.x *= 0.72 + 0.22 * full;
+      v.y *= (v.y > 0 ? 0.95 + 0.26 * full : 1.05 + 0.18 * full);
+      v.y -= 0.0012 * (1 - Math.min(1, Math.abs(v.x) / 0.01));
+      if (u < 0.22) v.x *= 0.84;
+      if (u > 0.72) v.y += 0.0011 * (u - 0.72) / 0.28;
+    });
+    const cupMat = new THREE.MeshPhysicalMaterial({ color: 0xc8261c, side: THREE.DoubleSide, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.03 });
+    applyCustomMap(cupMat, 'map', 'lure_popper_cup_crimson_gill_slimshi.jpg', {
+      repeat: [1, 1], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xffddd0); }
+    });
+    applyCustomMap(cupMat, 'bumpMap', 'lure_popper_cup_crimson_gill_slimshi.jpg', {
+      repeat: [1, 1], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.0012; }
+    });
+    const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0104, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2.8), cupMat);
+    cup.rotation.x = -Math.PI / 2; cup.position.z = 0.0318; cup.scale.set(1.06, 1, 0.72);
+    const cupRim = new THREE.Mesh(new THREE.TorusGeometry(0.0104, 0.0010, 8, 28), MAT.chrome());
+    cupRim.rotation.x = Math.PI / 2;
+    cupRim.position.z = 0.0312;
     const noseEye = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
     noseEye.position.set(0, -0.002, 0.0308); noseEye.rotation.y = Math.PI / 2;
     const tie = splitRing(0.0020); tie.position.set(0, -0.002, 0.0326); tie.rotation.y = Math.PI / 2;
-    const snap = crossLockSnap(0.0064); snap.position.set(0, -0.002, 0.0338);
-    tieVec = [0, -0.002, 0.0402];
+    const swivel = barrelSwivel(0.0058); swivel.position.set(0, -0.002, 0.0382);
+    const snap = crossLockSnap(0.0064); snap.position.set(0, -0.002, 0.0442);
+    tieVec = [0, -0.002, 0.0506];
     for (const sd of [-1, 1]) { const e = lureEye(0.0035, 0xf4a824); e.position.set(sd * 0.0094, 0.003, 0.018); e.rotation.z = -sd * Math.PI / 2; g.add(e); }
     const t1 = hangingTreble(0.75); t1.position.set(0, -0.0105, 0.005);
     const tail = new THREE.Group(); tail.position.z = -0.032;
@@ -792,7 +1052,7 @@ export function createLure(kind) {
         tail.add(fl);
       }
     }
-    g.add(body, cup, noseEye, tie, snap, t1, tail);
+    g.add(body, cup, cupRim, noseEye, tie, swivel, snap, t1, tail);
     let flow = 0;
     update = (dt, t, wob) => {
       const w = clamp(Number(wob) || 0, 0, 1.4);
@@ -808,8 +1068,9 @@ export function createLure(kind) {
     wire.rotation.x = Math.PI / 2; wire.position.z = 0.004;
     const eyeLoop = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
     eyeLoop.position.z = 0.0348; eyeLoop.rotation.y = Math.PI / 2;
-    const snap = crossLockSnap(0.0064); snap.position.set(0, 0, 0.0358);
-    tieVec = [0, 0, 0.0422];
+    const swivel = barrelSwivel(0.0058); swivel.position.z = 0.0420;
+    const snap = crossLockSnap(0.0064); snap.position.set(0, 0, 0.0486);
+    tieVec = [0, 0, 0.0550];
     const beads = [0.015, 0.011, 0.007].map((z, i) => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.0022 - i * 0.0002, 10, 8), i ? brass : new THREE.MeshStandardMaterial({ color: 0xc02a20, roughness: 0.3 })); b.position.z = z; return b; });
     const bodyB = lureBody([[-0.012, 0.0008], [-0.009, 0.0038], [0.0, 0.0048], [0.004, 0.0038], [0.006, 0.0012]], 1, 1, brass);
     const bladeGeo = new THREE.SphereGeometry(0.014, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.32);
@@ -817,6 +1078,10 @@ export function createLure(kind) {
     const blade = new THREE.Mesh(bladeGeo, MAT.hammeredBlade());
     blade.rotation.x = Math.PI / 2; blade.position.set(0, 0.006, 0.0);
     const bladeArm = new THREE.Group(); bladeArm.position.z = 0.02; const piv = new THREE.Group(); piv.position.z = -0.008; piv.add(blade); bladeArm.add(piv);
+    const clevis = new THREE.Mesh(new THREE.TorusGeometry(0.0024, 0.00032, 6, 14, Math.PI), MAT.chrome());
+    clevis.rotation.set(0, Math.PI / 2, Math.PI / 2);
+    clevis.position.set(0, 0.0025, -0.006);
+    bladeArm.add(clevis);
     // Articulated tail treble & crimson hackle skirt on a rear wire loop + split ring
     const rearEye = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
     rearEye.scale.setScalar(0.85); rearEye.position.z = -0.0265; rearEye.rotation.y = Math.PI / 2;
@@ -825,7 +1090,10 @@ export function createLure(kind) {
     const tr = trebleHook(0.8); tr.rotation.x = Math.PI / 2; tr.position.z = -0.0022; tailRig.add(tr);
     const dress = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.02, 10, 3, true), new THREE.MeshStandardMaterial({ color: 0xc8402a, side: THREE.DoubleSide, roughness: 1 }));
     dress.rotation.x = -Math.PI / 2; dress.position.z = -0.003; tailRig.add(dress);
-    g.add(wire, eyeLoop, snap, ...beads, bodyB, bladeArm, rearEye, tailRig);
+    const skirt = siliconeSkirt(0.0024, 0.024, 24);
+    skirt.position.z = -0.0054;
+    tailRig.add(skirt);
+    g.add(wire, eyeLoop, swivel, snap, ...beads, bodyB, bladeArm, rearEye, tailRig);
     actionPart = bladeArm;
     let flow = 0;
     update = (dt, t, wob) => {
@@ -839,6 +1107,7 @@ export function createLure(kind) {
     };
   } else if (kind === 'softbait') {
     const plastic = new THREE.MeshPhysicalMaterial({ color: 0x6aa85a, roughness: 0.45, sheen: 0.6, sheenColor: new THREE.Color(0xb0f090), transmission: 0.15, thickness: 0.01, clearcoat: 0.4 });
+    applyOptionalCustomStem(plastic, 'lure_softplastic_ribbed_grub', { repeat: [1.6, 4.4], srgb: true });
     const prof = [];
     for (let i = 0; i <= 24; i++) {
       const z = -0.03 + i * 0.0026;
@@ -846,7 +1115,13 @@ export function createLure(kind) {
       prof.push([z, Math.max(0.0012, env * (i < 6 ? 0.45 + i * 0.09 : 1) * (1 + (i % 2 ? 0.06 : 0)))]);
     }
     const body = lureBody(prof, 0.8, 1, plastic);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.0062, 16, 12), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, metalness: 0.75, roughness: 0.3 }));
+    for (let i = 0; i < 9; i++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0052 - i * 0.00028, 0.00046, 6, 18), plastic);
+      rib.rotation.x = Math.PI / 2;
+      rib.position.z = 0.026 - i * 0.0062;
+      g.add(rib);
+    }
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.0062, 16, 12), oxidizedLeadMat());
     head.position.z = 0.036;
     // Stainless 60° jighead line-tie eyelet + Cross-Lock Snap
     const jigEye = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
@@ -857,9 +1132,18 @@ export function createLure(kind) {
     tieVec = [0, 0.0064 + Math.sin(0.46) * 0.0064, 0.0388 + Math.cos(0.46) * 0.0064];
     for (const sd of [-1, 1]) { const e = lureEye(0.0025, 0xf2a622); e.position.set(sd * 0.0055, 0.001, 0.037); e.rotation.z = -sd * Math.PI / 2; g.add(e); }
     const tailPivot = new THREE.Group(); tailPivot.position.z = -0.031;
-    const paddle = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0072, 0.0026, 18), plastic);
-    paddle.scale.set(1, 1, 0.75); paddle.rotation.z = Math.PI / 2; paddle.position.z = -0.006;
-    tailPivot.add(paddle);
+    const grubCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.004, -0.002, -0.010),
+      new THREE.Vector3(0.012, 0.004, -0.020),
+      new THREE.Vector3(0.006, 0.012, -0.026),
+      new THREE.Vector3(-0.004, 0.008, -0.032)
+    ]);
+    const grubTail = new THREE.Mesh(new THREE.TubeGeometry(grubCurve, 30, 0.0017, 8, false), plastic);
+    tailPivot.add(grubTail);
+    const tailPaddle = new THREE.Mesh(new THREE.CylinderGeometry(0.0064, 0.0064, 0.0022, 18), plastic);
+    tailPaddle.scale.set(1, 1, 0.70); tailPaddle.rotation.z = Math.PI / 2; tailPaddle.position.set(-0.004, 0.008, -0.0325);
+    tailPivot.add(tailPaddle);
     const h = new THREE.Group(); const hk = hookMesh(1.5); hk.rotation.x = -Math.PI / 2; h.add(hk);
     h.rotation.y = Math.PI; h.position.set(0, -0.0005, 0.018);
     g.add(body, head, jigEye, snap, tailPivot, h);
@@ -924,16 +1208,24 @@ export function createLure(kind) {
     const skin = lureSkin('vib', { back: '#4e2212', flank: '#e89644', belly: '#faecd8', stripe: 'rgba(90,32,16,0.35)', foil: true });
     const body = lureBody([[-0.026, 0.001], [-0.02, 0.008], [-0.006, 0.0165], [0.008, 0.019], [0.018, 0.016], [0.024, 0.009], [0.026, 0.001]], 0.34, 1.06, skin);
     for (const sd of [-1, 1]) { const e = lureEye(0.0032, 0xf4a824); e.position.set(sd * 0.0060, 0.006, 0.017); e.rotation.z = -sd * Math.PI / 2; g.add(e); }
+    for (const sd of [-1, 1]) {
+      const gp = embossedGillPlate(0.0049, 0.0062);
+      gp.rotation.set(0, sd > 0 ? Math.PI / 2 : -Math.PI / 2, sd * 0.22);
+      gp.position.set(sd * 0.0055, 0.0018, 0.010);
+      g.add(gp);
+    }
     const backEye = new THREE.Mesh(cachedGeo('lure_eyelet', () => new THREE.TorusGeometry(0.0018, 0.00045, 6, 14)), MAT.chrome());
     backEye.position.set(0, 0.0185, 0.006); backEye.rotation.y = Math.PI / 2;
     const tie = splitRing(0.0021); tie.position.set(0, 0.0204, 0.006);
+    const swivel = barrelSwivel(0.0060);
+    swivel.position.set(0, 0.0272, 0.0068);
     const snap = crossLockSnap(0.0066);
-    snap.position.set(0, 0.0216, 0.0064);
+    snap.position.set(0, 0.0340, 0.0074);
     snap.rotation.x = -0.78;
-    tieVec = [0, 0.0216 + Math.sin(0.78) * 0.0066, 0.0064 + Math.cos(0.78) * 0.0066];
+    tieVec = [0, 0.0340 + Math.sin(0.78) * 0.0066, 0.0074 + Math.cos(0.78) * 0.0066];
     const t1 = hangingTreble(0.72, MAT.bloodRed()); t1.position.set(0, -0.019, 0.004);
     const t2 = hangingTreble(0.72); t2.position.set(0, -0.008, -0.022);
-    g.add(body, backEye, tie, snap, t1, t2);
+    g.add(body, backEye, tie, swivel, snap, t1, t2);
     let flow = 0;
     update = (dt, t, wob) => {
       const w = clamp(Number(wob) || 0, 0, 1.4);

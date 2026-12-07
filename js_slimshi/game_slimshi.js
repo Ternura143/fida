@@ -780,8 +780,8 @@ export function createGame(engine, input) {
     gaff.group.visible = tool === 'gaff';
     harpoon.group.visible = tool === 'harpoon';
     const sp = c && c.kind === 'fish' ? SPECIES[c.id] : null;
+    const bodyDepth = sp && sp.bodyDepth ? fishLen * sp.bodyDepth : 0;
     if (tool === 'net' && net.fitTo) {
-      const bodyDepth = sp && sp.bodyDepth ? fishLen * sp.bodyDepth : 0;
       net.fitTo(fishLen, bodyDepth > 0 ? { bodyDepth } : null);
     }
 
@@ -819,23 +819,106 @@ export function createGame(engine, input) {
       if (bedTop < wy - needDepth || dIn >= maxH) break;
       dIn = Math.min(dIn + 0.22, maxH);
     }
-    at.y = game.water.heightAt(at.x, at.z, game.time);
     const kind = m && m.rod ? m.rod.kind : null;
     const side = kind === 'bait' || kind === 'conv' ? 1 : -1;
-    game.netAnim = { tool, dur, at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, onBoat, t: 0, done, len: fishLen };
+    at.y = game.water.heightAt(at.x, at.z, game.time);
+    if (tool === 'net') {
+      const rLead = new THREE.Vector3(-dirF.z, 0, dirF.x);
+      const leadF = clamp(0.18 + fishLen * 0.18, 0.16, 0.36);
+      const leadLat = clamp(0.02 + fishLen * 0.05, 0.02, 0.10);
+      let bestProbe = null, bestWy = at.y, bestSink = sinkD, bestScore = -1e9;
+      for (const [fw, lat] of [[leadF, leadLat], [leadF * 0.78, leadLat * 0.55], [leadF * 1.10, 0], [leadF * 0.52, leadLat * 1.18]]) {
+        const probe = pos.clone().addScaledVector(dirF, fw).addScaledVector(rLead, side * lat);
+        const wy = game.water.heightAt(probe.x, probe.z, game.time);
+        const ground = game.spot && game.spot.heightFn ? game.spot.heightFn(probe.x, probe.z) : -99;
+        const topSolid = game.spot ? surfacesBelow(probe.x, probe.z, eye.y + 0.5, 6)[0] : undefined;
+        const bedTop = topSolid !== undefined ? Math.max(ground, topSolid) : ground;
+        const probeSink = clamp(wy - bedTop - 0.06, 0.06, 0.26);
+        const wetClear = wy - bedTop;
+        const score = wetClear * 7 - Math.abs(lat - leadLat) * 2 - Math.abs(fw - leadF) * 1.6;
+        if (wetClear >= needDepth * 0.9 && score > bestScore) {
+          bestScore = score;
+          bestProbe = probe;
+          bestWy = wy;
+          bestSink = probeSink;
+        }
+      }
+      if (bestProbe) {
+        at.copy(bestProbe);
+        at.y = bestWy;
+        sinkD = bestSink;
+      }
+    }
+    game.netAnim = { tool, dur, at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, onBoat, t: 0, done, len: fishLen, bodyDepth };
     game.netPose = null;
     sfx.whoosh(tool === 'harpoon' ? 0.55 : 0.38);
   };
 
   // the hand's grip and the hoop's centre along the sequence
   const netGrip = new THREE.Vector3(), netHoop = new THREE.Vector3();
+  const NET_MIN_CAMERA_CLEAR = 0.52;
+  const netTmp0 = new THREE.Vector3(), netTmp1 = new THREE.Vector3(), netTmp2 = new THREE.Vector3();
+  const netTmp3 = new THREE.Vector3();
   game.net = net; game.gaff = gaff; game.harpoon = harpoon;
   game.netHoop = netHoop; game.netGrip = netGrip;
+  function solidTopAt(x, z, fromY, far = 4.5) {
+    const ground = game.spot && game.spot.heightFn ? game.spot.heightFn(x, z) : -1e9;
+    const tops = game.spot ? surfacesBelow(x, z, fromY, far) : [];
+    return tops.length ? Math.max(ground, tops[0]) : ground;
+  }
+  function chooseSafeNetHover(a, base, bagDrop, { forwardMin = 1.12, sideBias = 0.16 } = {}) {
+    const eye = camera.position;
+    const f = a.dirF;
+    const r = netTmp0.set(-f.z, 0, f.x);
+    const s = net.scale || 1;
+    const offsets = [
+      [0.00, sideBias],
+      [0.18 * s, sideBias * 0.68],
+      [-0.14 * s, sideBias * 0.95],
+      [0.24 * s, sideBias * 0.24],
+      [-0.22 * s, sideBias * 1.18],
+      [0.10 * s, sideBias * 1.35]
+    ];
+    let best = null;
+    for (const [fw, lat] of offsets) {
+      const p = netTmp1.copy(base).addScaledVector(f, fw).addScaledVector(r, a.side * lat);
+      const wy = game.water.heightAt(p.x, p.z, game.time);
+      const solidTop = solidTopAt(p.x, p.z, eye.y + 1.0, bagDrop + 3.4);
+      const wetClear = wy - solidTop;
+      const forward = (p.x - eye.x) * f.x + (p.z - eye.z) * f.z;
+      const y = Math.max(wy + bagDrop + 0.16, solidTop + bagDrop + 0.12);
+      const camDist = Math.hypot(p.x - eye.x, y - eye.y, p.z - eye.z);
+      const score = wetClear * 8 - Math.max(0, forwardMin - forward) * 6 - Math.abs(lat - sideBias) * 1.2 - Math.abs(fw) * 1.4 - Math.max(0, NET_MIN_CAMERA_CLEAR - camDist) * 12;
+      if (!best || score > best.score) best = { score, x: p.x, y, z: p.z, wy, solidTop };
+    }
+    if (!best) return base;
+    return base.set(best.x, best.y, best.z);
+  }
+  function liftHandleOverObstacles(grip, hoop) {
+    for (let pass = 0; pass < 2; pass++) {
+      let neededLift = 0;
+      for (const t of [0.15, 0.28, 0.40, 0.52, 0.64, 0.76, 0.88]) {
+        netTmp2.lerpVectors(grip, hoop, t);
+        const solidTop = solidTopAt(netTmp2.x, netTmp2.z, netTmp2.y + 1.1, 3.8);
+        const gap = solidTop + 0.07 - netTmp2.y;
+        if (gap > 0) neededLift = Math.max(neededLift, gap / Math.max(0.12, 1 - t));
+      }
+      if (neededLift <= 1e-4) break;
+      grip.y += Math.min(neededLift, 0.72);
+    }
+  }
+  function quadBezier3(p0, p1, p2, t, out) {
+    const omt = 1 - t;
+    return out.copy(p0).multiplyScalar(omt * omt)
+      .addScaledVector(p1, 2 * omt * t)
+      .addScaledVector(p2, t * t);
+  }
   function netPoints(a) {
     const u = clamp(a.t / NET_T);
     const eye = camera.position, f = a.dirF;
     const s = net.scale || 1;
     const sExtra = Math.max(0, s - 1) * 0.52;
+    const bagDrop = net.bagDropDepth ? net.bagDropDepth() : 0.65 * s;
     const r = V[0].set(-f.z, 0, f.x);                                      // right of the reach
     const body = (lat, up, fw, out) => out.copy(eye).addScaledVector(r, a.side * lat).add(V[1].set(0, up, 0)).addScaledVector(f, fw);
     const rest = body(0.32, -0.62, 0.14, V[2]), reach = body(0.20, -0.40, 0.44, V[3]), home = body(0.24, -0.48, 0.34, V[4]);
@@ -843,13 +926,21 @@ export function createGame(engine, input) {
     hoopStart.y = eye.y - 1.10;
     const above = V[6].copy(a.at); above.y = a.wy + 0.35;
     const sunk = V[7].copy(a.at); sunk.y = a.wy - a.sinkD;
-    const lifted = V[8].copy(a.at).addScaledVector(f, -0.10);
-    const liftFwd = (lifted.x - eye.x) * f.x + (lifted.z - eye.z) * f.z;
-    const minLiftFwd = 1.35 + sExtra;
-    if (liftFwd < minLiftFwd) lifted.addScaledVector(f, minLiftFwd - liftFwd);
-    lifted.y = a.wy + 0.52;
-    const inFront = V[9].copy(eye).addScaledVector(f, 1.32 + sExtra).addScaledVector(r, a.side * 0.14);
-    inFront.y = Math.min(eye.y - 0.52, Math.max(eye.y - 0.92, a.wy + 0.42));
+    const lifted = chooseSafeNetHover(
+      a,
+      V[8].copy(a.at).addScaledVector(f, -0.14 - sExtra * 0.08).addScaledVector(r, a.side * (0.08 + 0.04 * s)),
+      bagDrop,
+      { forwardMin: 1.26 + sExtra * 0.45, sideBias: 0.12 + 0.05 * s }
+    );
+    const inFront = chooseSafeNetHover(
+      a,
+      V[9].copy(eye).addScaledVector(f, 1.26 + sExtra).addScaledVector(r, a.side * (0.18 + 0.06 * s)),
+      bagDrop,
+      { forwardMin: 1.08 + sExtra * 0.55, sideBias: 0.18 + 0.06 * s }
+    );
+    const minHoistY = a.wy + bagDrop + 0.16;
+    lifted.y = Math.max(lifted.y, minHoistY);
+    inFront.y = Math.max(inFront.y, Math.max(eye.y - 0.92, minHoistY));
     let phase;
     if (u < 0.16) { const k = smooth(0, 1, u / 0.16); netGrip.lerpVectors(rest, reach, k); netHoop.lerpVectors(hoopStart, above, k); netHoop.y += Math.sin(k * Math.PI) * 0.22; phase = 'reach'; }
     else if (u < 0.28) { const k = smooth(0, 1, (u - 0.16) / 0.12); netGrip.copy(reach); netHoop.lerpVectors(above, sunk, k); phase = 'sink'; }
@@ -858,22 +949,30 @@ export function createGame(engine, input) {
     else { const k = smooth(0, 1, (u - 0.7) / 0.3); netGrip.lerpVectors(reach, home, k); netHoop.lerpVectors(lifted, inFront, k); netHoop.y += Math.sin(k * Math.PI) * 0.10; phase = 'home'; }
     // a little life in the hand
     netHoop.y += Math.sin(a.t * 2.1) * 0.01;
-    // the hoop must clear banks, rock ledges and the platform: over dry ground it rides above it
+    let solidClearHoopY = -1e9;
     if (game.spot) {
-      const top = surfacesBelow(netHoop.x, netHoop.z, netHoop.y + 1.5, 3.5)[0];
-      const wy0 = game.water.heightAt(netHoop.x, netHoop.z, game.time);
-      if (top !== undefined && top > wy0 - 0.12) netHoop.y = Math.max(netHoop.y, top + 0.22);
+      let maxSolidTop = -1e9;
+      for (const [fw, lat] of [[0, 0], [0.22 * s, 0], [-0.22 * s, 0], [0, 0.18 * s], [0, -0.18 * s]]) {
+        netTmp3.copy(netHoop).addScaledVector(f, fw).addScaledVector(r, lat);
+        maxSolidTop = Math.max(maxSolidTop, solidTopAt(netTmp3.x, netTmp3.z, netHoop.y + bagDrop + 1.4, bagDrop + 3.4));
+      }
+      const hoopWy = game.water.heightAt(netHoop.x, netHoop.z, game.time);
+      if (maxSolidTop > hoopWy - 0.10 || phase === 'lift' || phase === 'home') {
+        solidClearHoopY = Math.max(maxSolidTop + bagDrop + 0.12, phase === 'lift' || phase === 'home' ? minHoistY : -1e9);
+        netHoop.y = Math.max(netHoop.y, solidClearHoopY);
+      }
     }
+    liftHandleOverObstacles(netGrip, netHoop);
     // the hand never lets go: the hoop stays within the handle's reach
     const span = netHoop.distanceTo(netGrip), maxSpan = net.maxReach - 0.45;
     if (span > maxSpan) netHoop.sub(netGrip).multiplyScalar(maxSpan / span).add(netGrip);
-    // Spherical camera clearance: guarantee both the grip (r >= 0.36m) and hoop/bag never clip the lens
-    enforceCameraSafeShell(netGrip, eye, 0.36, game.camYaw + game.lookYaw);
-    const minCamDist = Math.max(0.36, 0.95 + 0.36 * s);
+    // Spherical camera clearance: guarantee both the grip and hoop/bag never clip the lens
+    enforceCameraSafeShell(netGrip, eye, NET_MIN_CAMERA_CLEAR, game.camYaw + game.lookYaw);
+    const minCamDist = Math.max(NET_MIN_CAMERA_CLEAR + bagDrop * 0.08, 0.98 + 0.22 * s);
     const camToHoop = V[1].subVectors(netHoop, eye);
-    if (camToHoop.y > -0.32) {
-      netHoop.y = eye.y - 0.32;
-      camToHoop.y = -0.32;
+    if (camToHoop.y > -0.36) {
+      netHoop.y = Math.max(eye.y - 0.36, solidClearHoopY);
+      camToHoop.y = netHoop.y - eye.y;
     }
     const camDist = camToHoop.length();
     if (camDist < minCamDist) {
@@ -883,6 +982,13 @@ export function createGame(engine, input) {
         netHoop.copy(eye).addScaledVector(f, minCamDist);
         netHoop.y = eye.y - 0.72;
       }
+    }
+    const sideDot = V[2].subVectors(netHoop, eye).dot(r) * a.side;
+    const sideMin = 0.12 + 0.05 * s;
+    if (sideDot < sideMin) netHoop.addScaledVector(r, a.side * (sideMin - sideDot));
+    if (solidClearHoopY > -1e8) {
+      netHoop.y = Math.max(netHoop.y, solidClearHoopY);
+      liftHandleOverObstacles(netGrip, netHoop);
     }
     return { u, phase };
   }
@@ -1151,13 +1257,37 @@ export function createGame(engine, input) {
     a.phase = phase;
     net.pose(netGrip, netHoop);
     if (phase === 'lead') {
-      const k = smooth(0, 1, (u - 0.28) / 0.24);
-      const p = (a.leadPos || (a.leadPos = new THREE.Vector3())).lerpVectors(a.fishFrom, V[10].copy(netHoop).setY(a.wy - 0.05), k);
-      game.netPose = { pos: p, quat: null };
+      const leadU = smooth(0, 1, (u - 0.28) / 0.24);
+      const cradleBlend = smooth(0.42, 0.62, u);
+      const lip = net.frontLip ? net.frontLip(V[10], 0.04) : V[10].copy(netHoop).addScaledVector(net.axis(V[11]), 0.18).setY(a.wy + 0.04);
+      const mouth = net.mouthCenter ? net.mouthCenter(V[12], 0.02) : net.inside(0.16, V[12]);
+      const cradle = a.cradle || (a.cradle = {});
+      cradle.side = a.side;
+      cradle.bodyDepth = a.bodyDepth;
+      cradle.wet = 1;
+      const cp = net.cradlePose ? net.cradlePose(a.len, cradle) : null;
+      const pocket = cp ? V[13].copy(cp.pos) : net.inside(0.42, V[13]);
+      const approach = V[14].copy(a.fishFrom).lerp(lip, 0.45);
+      approach.y = Math.max(a.wy - 0.04, lip.y + 0.02);
+      const settle = V[15].copy(mouth).lerp(pocket, 0.52);
+      settle.y = Math.max(settle.y, a.wy - a.sinkD * 0.42);
+      const p = a.leadPos || (a.leadPos = new THREE.Vector3());
+      if (leadU < 0.58) {
+        const k = smooth(0, 1, leadU / 0.58);
+        quadBezier3(a.fishFrom, approach, lip, k, p);
+      } else {
+        const k = smooth(0, 1, (leadU - 0.58) / 0.42);
+        quadBezier3(lip, settle, pocket, k, p);
+      }
+      if (cp && cradleBlend > 0) p.lerp(cp.pos, cradleBlend * 0.45);
+      game.netPose = { pos: p, quat: cp && cradleBlend > 0.68 ? cp.quat : null };
     } else if (phase === 'lift' || phase === 'home') {
       if (net.cradlePose) {
-        const cp = net.cradlePose(a.len, a.cradle || (a.cradle = { side: a.side }));
-        cp.side = a.side;
+        const cradle = a.cradle || (a.cradle = {});
+        cradle.side = a.side;
+        cradle.bodyDepth = a.bodyDepth;
+        cradle.wet = 0.35;
+        const cp = net.cradlePose(a.len, cradle);
         if (!a.splashed) { a.splashed = true; fx.splash(a.at.x, a.at.z, 0.9 + a.len * 0.35); sfx.splash(0.7); }
         game.netPose = { pos: cp.pos, quat: cp.quat };
       } else {
@@ -1181,6 +1311,7 @@ export function createGame(engine, input) {
     const a = game.netAnim;
     if (!a) return;
     const dur = a.dur || NET_T;
+    const u = clamp(a.t / dur);
     const fm = game.mode && game.mode.fish;
 
     if (a.tool === 'gaff') {
@@ -1218,20 +1349,20 @@ export function createGame(engine, input) {
     const bottom = net.bottom(V[13]);
     const wet = clamp((wy - bottom.y) / 0.25 + (netHoop.y < wy ? 1 : 0), 0, 1);
     let load = null;
-    if (fm && fm.group && (a.phase === 'lift' || a.phase === 'home')) {
+    if (fm && fm.group && (a.phase === 'lead' ? u >= 0.42 : (a.phase === 'lift' || a.phase === 'home'))) {
       const cp = a.cradle;
       if (cp && cp.load) {
         load = cp.load;
-        if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: cp.bend, struggle: Math.sin(a.t * 2.7) > 0.75 ? 0.65 : 0.05 });
+        if (fm.animate) fm.animate(game.time, { speed: a.phase === 'lead' ? 0.22 : 0.3, bend: cp.bend, struggle: 0.08 });
       } else {
         const g = fm.group, len = g.scale.x || a.len;
         const fwd = V[14].set(0, 0, 1).applyQuaternion(g.quaternion);
         load = { head: V[15].copy(g.position).addScaledVector(fwd, len * 0.45), tail: new THREE.Vector3().copy(g.position).addScaledVector(fwd, -len * 0.5), r: len * 0.13 };
-        if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: 0.55 * a.side, struggle: Math.sin(a.t * 2.7) > 0.75 ? 0.7 : 0.05 });
+        if (fm.animate) fm.animate(game.time, { speed: 0.3, bend: 0.55 * a.side, struggle: 0.08 });
       }
       if (bottom.y > wy && Math.random() < dt * (a.phase === 'lift' ? 40 : 14)) fx.normal.spawn(bottom.x + (Math.random() - 0.5) * 0.25, bottom.y, bottom.z + (Math.random() - 0.5) * 0.25, { life: 0.7, vy: -0.3, grav: 9.8, size: 0.01, alpha: 0.8, color: [0.82, 0.9, 0.96] });
     }
-    net.update(dt, game.time, { wet, load });
+    net.update(dt, game.time, { wet, load, sway: a.phase === 'home' ? 0.68 : a.phase === 'lead' ? 0.56 : 0.82 });
     if (a.t >= dur) {
       game.netAnim = null; game.netPose = null;
       net.group.visible = false;
@@ -1245,6 +1376,7 @@ export function createGame(engine, input) {
   bus.on('hooked', ({ c, quality = 1 } = {}) => {
     if (game.time - (game._hookWhipAt || -9) <= 0.05) return;
     game._hookWhipAt = game.time;
+    game.skipReflOnce = 1;
     const kg = !c ? 1 : c.kind === 'lurker' ? 28 : c.kind === 'shiba' ? (c.fakeKg || 12) : (Number(c.weightKg) || 1);
     const isBigFish = kg >= 2.5;
     const power = clamp(0.65 + (Number.isFinite(quality) ? quality : 1) * 0.2 + Math.min(0.45, kg / 10), 0.45, 1.35);
@@ -1878,6 +2010,10 @@ export function createGame(engine, input) {
 
   engine.beforeRender.push((r, s, c) => {
     const reflStride = game.state === 'idle' ? 3 : 2;
+    if (game.skipReflOnce > 0) {
+      game.skipReflOnce -= 1;
+      return;
+    }
     if (game.water && (renderParity % reflStride === 1 || renderParity <= 2)) {
       const bagWasVis = net.bag && net.bag.visible;
       if (bagWasVis) net.bag.visible = false;

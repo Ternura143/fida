@@ -5,8 +5,8 @@
 
 import * as THREE from 'three';
 import { clamp, rand } from './core_slimshi.js';
-import { trebleHook, splitRing, lureEye, MAT } from './tackle_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { trebleHook, splitRing, barrelSwivel, lureEye, MAT } from './tackle_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
 
 /* ---------- skins ---------- */
 function canvasTex(w, h, paint, shared = false) {
@@ -52,6 +52,35 @@ function seaHoloMat(key, paintBase) {
   applyCustomMap(mat, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 2], srgb: false });
   seaSkinCache.set(key, mat);
   return mat;
+}
+let seaGillPlateMatCache = null;
+function seaGillPlateMat() {
+  if (seaGillPlateMatCache) return seaGillPlateMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xffedd6,
+    roughness: 0.18,
+    metalness: 0.18,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05
+  });
+  applyCustomMap(m, 'map', 'lure_scale_gill_plate_emboss_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xffefd8); }
+  });
+  applyCustomMap(m, 'bumpMap', 'lure_scale_gill_plate_emboss_slimshi.jpg', {
+    repeat: [1, 1], srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.00105; }
+  });
+  seaGillPlateMatCache = m;
+  return m;
+}
+function seaGillPlate(rx = 0.0070, ry = 0.0096) {
+  const plate = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 22, 14, 0, Math.PI * 0.82, 0.20, Math.PI * 0.62),
+    seaGillPlateMat()
+  );
+  plate.scale.set(rx, ry, rx * 0.42);
+  return plate;
 }
 
 /* lathe around z: profile [[z, r]...], u runs round the body, v along it (nose = v 1) */
@@ -111,12 +140,17 @@ export function pencilLure() {
     e.rotation.z = -sd * Math.PI / 2;
     e.position.set(sd * 0.0098, 0.0028, 0.074);
     g.add(e);
+    const gp = seaGillPlate(0.0072, 0.0092);
+    gp.rotation.set(0, sd > 0 ? Math.PI / 2 : -Math.PI / 2, sd * 0.10);
+    gp.position.set(sd * 0.0086, 0.0008, 0.060);
+    g.add(gp);
   }
   // Through-wire stainless eyelets + double-turn split rings + heavy micro-barb trebles
   const steel = MAT.chrome();
   const eyeLoop = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
   const nose = eyeLoop(0.0026, 0.0008); nose.position.set(0, 0, 0.0985); nose.rotation.y = Math.PI / 2; g.add(nose);
   const sr = splitRing(0.0042); sr.position.set(0, 0, 0.104); sr.rotation.y = Math.PI / 2; g.add(sr);
+  const swivel = barrelSwivel(0.0080); swivel.position.set(0, 0, 0.1125); swivel.rotation.z = Math.PI / 2; g.add(swivel);
   const belly = eyeLoop(0.0022); belly.position.set(0, -0.0145, 0.018); belly.rotation.y = Math.PI / 2; g.add(belly);
   const tailE = eyeLoop(0.0022); tailE.position.set(0, 0, -0.0975); tailE.rotation.y = Math.PI / 2; g.add(tailE);
   const t1 = new THREE.Group(); t1.position.set(0, -0.019, 0.018); const tr1 = trebleHook(1.9); tr1.position.y = -0.016; t1.add(splitRing(0.0038), tr1); g.add(t1);
@@ -124,7 +158,7 @@ export function pencilLure() {
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   let t = 0;
   return {
-    group: g, kind: 'pencil', tieLocal: new THREE.Vector3(0, 0, 0.106), length: L,
+    group: g, kind: 'pencil', tieLocal: new THREE.Vector3(0, 0, 0.120), length: L,
     update(dt, wob, hang = 0) {
       t += dt;
       t1.rotation.x = hang * 1.45 + Math.sin(t * 7.3) * 0.3 * (0.3 + wob); t2.rotation.x = hang * 1.2 + (1 - hang) * 0.4 + Math.sin(t * 6.1 + 1) * 0.35 * (0.3 + wob);
@@ -168,11 +202,35 @@ export function seaPopper() {
     c.fillStyle = 'rgba(210,36,36,.68)'; for (const u of [0.25, 0.75]) c.fillRect(u * w - 20, h * 0.14, 40, 5);
   });
   const body = new THREE.Mesh(latheZ(prof, 48, 0.94, 1.04), bodyMat);
+  {
+    const p = body.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const u = clamp((z + 0.082) / 0.160, 0, 1);
+      const full = Math.sin(Math.PI * u);
+      p.setXYZ(
+        i,
+        x * (0.78 + 0.18 * full),
+        y * (0.96 + 0.22 * full) - 0.0014 * (1 - Math.min(1, Math.abs(x) / 0.016)),
+        z
+      );
+    }
+    body.geometry.computeVertexNormals();
+  }
   g.add(body);
   // Slanted deep chugging cup painted bright crimson
   const face = new THREE.Group(); face.position.z = 0.078; face.rotation.x = -0.32;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.0158, 0.0022, 10, 40), new THREE.MeshPhysicalMaterial({ color: 0xf4f2ea, roughness: 0.22, clearcoat: 1 }));
-  const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0172, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshPhysicalMaterial({ color: 0xc2221c, roughness: 0.26, clearcoat: 0.9, side: THREE.DoubleSide }));
+  const cupMat = new THREE.MeshPhysicalMaterial({ color: 0xc2221c, roughness: 0.18, clearcoat: 0.95, clearcoatRoughness: 0.03, side: THREE.DoubleSide });
+  applyCustomMap(cupMat, 'map', 'lure_popper_cup_crimson_gill_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xffddd0); }
+  });
+  applyCustomMap(cupMat, 'bumpMap', 'lure_popper_cup_crimson_gill_slimshi.jpg', {
+    repeat: [1, 1], srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.0013; }
+  });
+  const cup = new THREE.Mesh(new THREE.SphereGeometry(0.0172, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), cupMat);
   cup.scale.set(1, 0.55, 1); cup.rotation.x = -Math.PI / 2; cup.position.z = 0.0172 * Math.cos(Math.PI * 0.42) * 0.55;
   const plate = new THREE.Mesh(new THREE.RingGeometry(0.0155, 0.0192, 40), new THREE.MeshPhysicalMaterial({ color: 0xf2f2ea, roughness: 0.22, clearcoat: 1, side: THREE.DoubleSide }));
   plate.position.z = -0.0012;
@@ -183,11 +241,16 @@ export function seaPopper() {
     e.rotation.z = -sd * Math.PI / 2;
     e.position.set(sd * 0.0162, 0.004, 0.058);
     g.add(e);
+    const gp = seaGillPlate(0.0092, 0.0120);
+    gp.rotation.set(0, sd > 0 ? Math.PI / 2 : -Math.PI / 2, sd * 0.12);
+    gp.position.set(sd * 0.0146, 0.0002, 0.045);
+    g.add(gp);
   }
   const steel = MAT.chrome();
   const eyeLoop = (r, w = 0.0007) => new THREE.Mesh(new THREE.TorusGeometry(r, w, 6, 18), steel);
   const tie = eyeLoop(0.0028, 0.0009); tie.position.set(0, -0.006, 0.086); tie.rotation.y = Math.PI / 2; g.add(tie);
   const sr = splitRing(0.0054); sr.position.set(0, -0.006, 0.0925); sr.rotation.y = Math.PI / 2; g.add(sr);
+  const swivel = barrelSwivel(0.0084); swivel.position.set(0, -0.006, 0.101); swivel.rotation.z = Math.PI / 2; g.add(swivel);
   const t1 = new THREE.Group(); t1.position.set(0, -0.021, 0.02); const tr1 = trebleHook(2.3); tr1.position.y = -0.019; t1.add(splitRing(0.005), tr1); g.add(t1);
   const t2 = new THREE.Group(); t2.position.set(0, -0.001, -0.086); const tr2 = trebleHook(2.3); tr2.position.y = -0.019; t2.add(splitRing(0.005), tr2);
   // Bucktail + gold Krystal-flash tinsel on the tail treble
@@ -210,7 +273,7 @@ export function seaPopper() {
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   let t = 0;
   return {
-    group: g, kind: 'seapopper', tieLocal: new THREE.Vector3(0, -0.006, 0.096), length: 0.16,
+    group: g, kind: 'seapopper', tieLocal: new THREE.Vector3(0, -0.006, 0.108), length: 0.16,
     update(dt, wob, hang = 0) {
       t += dt;
       t1.rotation.x = hang * 1.45 + Math.sin(t * 6.3) * 0.3 * (0.3 + wob); t2.rotation.x = hang * 1.2 + (1 - hang) * 0.5 + Math.sin(t * 5.1 + 1) * 0.3 * (0.3 + wob);
@@ -247,6 +310,7 @@ export function circleHook(size = 1) {
     clearcoatRoughness: 0.06,
     envMapIntensity: 1.5
   });
+  applyOptionalCustomStem(nickelMat, 'hook_black_nickel_forged_wire', { repeat: [2, 5], srgb: true });
   const crimsonSnellMat = new THREE.MeshPhysicalMaterial({
     color: 0xd81e18,
     metalness: 0.06,
@@ -418,6 +482,7 @@ export function liveRig() {
     clearcoat: 0.24,
     clearcoatRoughness: 0.32
   });
+  applyOptionalCustomStem(leadMat, 'sinker_lead_oxidized_dimpled', { repeat: [1.2, 1.2], srgb: true });
   const brassInsertMat = new THREE.MeshStandardMaterial({
     color: 0xd8b24c,
     metalness: 0.94,
@@ -440,10 +505,21 @@ export function liveRig() {
   const grommetGeo = seaCachedGeo('olive_grommet', () => new THREE.TorusGeometry(0.0023, 0.00062, 8, 18));
   const boreGeo = seaCachedGeo('olive_bore', () => new THREE.CylinderGeometry(0.00185, 0.00185, 0.0535, 12));
   const egg = new THREE.Mesh(oliveGeo, leadMat);
+  {
+    const p = egg.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const t = Math.abs(y) / 0.026;
+      const forge = 1 - 0.08 * Math.exp(-Math.pow(z / 0.0078, 2));
+      p.setXYZ(i, x * forge, y, z * (t < 0.55 ? 0.88 : 0.95));
+    }
+    egg.geometry.computeVertexNormals();
+  }
   const bore = new THREE.Mesh(boreGeo, new THREE.MeshBasicMaterial({ color: 0x121518 }));
+  const boreSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.00212, 0.00212, 0.0515, 12, 1, true), brassInsertMat);
   const gTop = new THREE.Mesh(grommetGeo, brassInsertMat); gTop.rotation.x = Math.PI / 2; gTop.position.y = 0.0261;
   const gBot = new THREE.Mesh(grommetGeo, brassInsertMat); gBot.rotation.x = Math.PI / 2; gBot.position.y = -0.0261;
-  sinker.add(egg, bore, gTop, gBot);
+  sinker.add(egg, boreSleeve, bore, gTop, gBot);
 
   // 2. Shock-absorbing luminous cushion bead (防撞夜光护结豆)
   const bead = new THREE.Group();
@@ -467,7 +543,10 @@ export function liveRig() {
     seaCachedGeo('rig_bead_bore', () => new THREE.CylinderGeometry(0.0009, 0.0009, 0.0094, 10)),
     new THREE.MeshBasicMaterial({ color: 0x102214 })
   );
-  bead.add(beadCore, beadBore);
+  const beadCollarA = new THREE.Mesh(new THREE.TorusGeometry(0.0026, 0.00028, 6, 14), brassInsertMat);
+  beadCollarA.rotation.x = Math.PI / 2; beadCollarA.position.y = 0.0033;
+  const beadCollarB = beadCollarA.clone(); beadCollarB.position.y = -0.0033;
+  bead.add(beadCore, beadBore, beadCollarA, beadCollarB);
 
   // 3. Heavy-duty offshore stainless rolling barrel swivel (高强不锈钢美式滚珠转环)
   const swivel = new THREE.Group();

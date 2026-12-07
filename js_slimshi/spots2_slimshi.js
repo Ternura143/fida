@@ -9,7 +9,7 @@ import {
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { groundMaterial, farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -69,8 +69,9 @@ function waterfall(width, height) {
 /* River stone: patchy moss on the upward faces (broken up by noise so it is never a flat
    cap), a dark glossy band from the waterline to a splash height, lichen flecks above,
    mounted with high-detail wet_moss_rock_slimshi.jpg. */
-export function riverRockMaterial(tint = 0xb4b0a6, waterY = 0, { moss = 0.8, wet = 0.35 } = {}) {
+export function riverRockMaterial(tint = 0xb4b0a6, waterY = 0, { moss = 0.8, wet = 0.35, stem = 'bed_stream_wet_cobblestones' } = {}) {
   const m = rockMaterial(tint);
+  applyOptionalCustomStem(m, stem, { repeat: [1.8, 1.8], srgb: true });
   applyCustomMap(m, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.8, 1.8] });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWaterY = { value: waterY };

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './core_slimshi.js';
+import { applyOptionalCustomStem, customTexRecord } from './customtex_slimshi.js';
 
 const junkTexCache = new Map();
 function canvasTex(key, w, h, draw) {
@@ -28,6 +29,10 @@ function sharedGeo(key, make) {
 }
 
 const wet = (o) => new THREE.MeshPhysicalMaterial({ roughness: 0.55, clearcoat: 0.6, clearcoatRoughness: 0.35, sheen: 0.5, sheenRoughness: 0.6, ...o });
+
+export function heronFeatherTex({ srgb = true, clampEdge = false } = {}) {
+  return customTexRecord('critter_heron_slate_feather_vane_slimshi.jpg', { srgb, clampEdge }).tex;
+}
 
 function crumple(geo, amt, seed = 1) {
   const r = seeded(seed);
@@ -171,6 +176,18 @@ export function buildShiba() {
   const collarMat = new THREE.MeshStandardMaterial({ color: 0xb3352a, roughness: 0.55 });
   const bellMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.25, metalness: 0.88 });
   const tongueMat = new THREE.MeshPhysicalMaterial({ color: 0xe06a6a, roughness: 0.35, clearcoat: 1 });
+
+  applyOptionalCustomStem(tan, 'map', 'critter_shiba_sesame_red_fur', { repeat: [2.1, 1.6], srgb: true });
+  applyOptionalCustomStem(tan, 'bumpMap', 'critter_shiba_sesame_red_fur', {
+    repeat: [2.1, 1.6],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.018; }
+  });
+  applyOptionalCustomStem(cream, 'bumpMap', 'critter_shiba_sesame_red_fur', {
+    repeat: [2.1, 1.6],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.010; }
+  });
 
   const sg = (k, fn) => sharedGeo('shiba-' + k, fn);
   const addTo = (parent, geo, mat, p, s = [1, 1, 1], r = [0, 0, 0]) => {

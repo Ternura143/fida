@@ -920,7 +920,7 @@ export const sfx = {
       line.sliceHold = Math.max(line.sliceHold || 0, 0.26);
     }
 
-    // Stage 3: Heavy fish jaw-lock hydrodynamic thud (58-95 Hz) + taut wind-line onset ("嗡——呜——")
+    // Stage 3: Softened jaw-lock water cushion + taut wind-line onset ("嗡——呜——")
     if (hVal > 0.05) {
       const tHit = t + (skipBlank ? 0.022 : 0.072);
       const hk = clamp(hVal, 0.15, 1.35);
@@ -929,24 +929,26 @@ export const sfx = {
       if (pHit) { pHit.pan.value = panH; pHit.connect(fightBus); }
       const destH = pHit || fightBus;
 
-      // 58-95 Hz sub-surface solid jaw-set water-column thud ("咚！")
-      const oThud = ctx.createOscillator(); oThud.type = 'sine';
-      oThud.frequency.setValueAtTime(finClamp(95 - hk * 8, 78, 95, 90), tHit);
-      oThud.frequency.exponentialRampToValueAtTime(58, tHit + 0.19 + hk * 0.06);
+      // Replace the plasticky bucket-thud with a gentler mid-bass water cushion.
+      const oThud = ctx.createOscillator(); oThud.type = 'triangle';
+      oThud.frequency.setValueAtTime(finClamp(122 - hk * 6, 106, 122, 118), tHit);
+      oThud.frequency.exponentialRampToValueAtTime(84, tHit + 0.16 + hk * 0.04);
+      const hpThud = ctx.createBiquadFilter(); hpThud.type = 'highpass'; hpThud.frequency.value = 72;
+      const lpThud = ctx.createBiquadFilter(); lpThud.type = 'lowpass'; lpThud.frequency.value = 175;
       const gThud = ctx.createGain();
-      env(gThud, tHit, 0.004, 0.24 + hk * 0.26, 0.22 + hk * 0.08);
-      oThud.connect(gThud); gThud.connect(destH);
-      oThud.start(tHit); oThud.stop(tHit + 0.34);
+      env(gThud, tHit, 0.008, 0.060 + hk * 0.065, 0.18 + hk * 0.05);
+      oThud.connect(hpThud); hpThud.connect(lpThud); lpThud.connect(gThud); gThud.connect(destH);
+      oThud.start(tHit); oThud.stop(tHit + 0.27);
 
       const sWater = noiseSrc();
       const bpWat = ctx.createBiquadFilter(); bpWat.type = 'bandpass'; bpWat.Q.value = 1.32;
-      bpWat.frequency.setValueAtTime(88, tHit);
-      bpWat.frequency.exponentialRampToValueAtTime(60, tHit + 0.22);
-      const lpWat = ctx.createBiquadFilter(); lpWat.type = 'lowpass'; lpWat.frequency.value = 165;
+      bpWat.frequency.setValueAtTime(112, tHit);
+      bpWat.frequency.exponentialRampToValueAtTime(74, tHit + 0.18);
+      const lpWat = ctx.createBiquadFilter(); lpWat.type = 'lowpass'; lpWat.frequency.value = 150;
       const gWat = ctx.createGain();
-      env(gWat, tHit, 0.005, 0.16 + hk * 0.18, 0.24);
+      env(gWat, tHit, 0.007, 0.040 + hk * 0.050, 0.18);
       sWater.connect(bpWat); bpWat.connect(lpWat); lpWat.connect(gWat); gWat.connect(destH);
-      sWater.start(tHit); sWater.stop(tHit + 0.30);
+      sWater.start(tHit); sWater.stop(tHit + 0.24);
 
       // Taut wind-line & hollow carbon blank onset resonance ("嗡——呜——！")
       const tSing = tHit + 0.024;
@@ -1025,6 +1027,7 @@ const rig = { reel: 'spin', size: 1, line: 'braid' };
 let liveModeId = 'tai', lastWhipAt = -10, lastStrikeBusAt = -10, lastSliceAccentAt = -10;
 let vBad = 0, paidPrev = 0, payRate = 0, vSmooth = 0, panSmooth = 0, panPrev = 0;
 let excite = 0, creakT = 0, duckCur = 1, heartPhase = 0, sliceMix = 0, aeolianMix = 0;
+let headshakePulse = 0, headshakeBurst = 0, reversalDip = 0, panRatePrev = 0, panDirPrev = 0;
 const nodes = {};
 
 export function setLineState(pan, speed, diamMm = 0.26, tension = 0.5, loadKg = 0, modeId = 'tai') {
@@ -1059,7 +1062,7 @@ export function setRig(reel, size = 1, lineKind = 'braid') {
 }
 
 export function setFightState(st) {
-  if (!st) { fight.on = false; return; }
+  if (!st) { fight.on = false; fight.behaviour = null; return; }
   fight.on = true;
   Object.assign(fight, st);
   fight.paid = Math.max(0, fin(fight.paid, 0));
@@ -1068,6 +1071,7 @@ export function setFightState(st) {
   fight.near = finClamp(fight.near, 0, 1, 0);
   fight.t = Math.max(0, fin(fight.t, 0));
   fight.kg = Math.max(0, fin(fight.kg, 0));
+  fight.behaviour = typeof fight.behaviour === 'string' ? fight.behaviour : null;
 }
 
 export function setContinuous(o = {}) {
@@ -1091,6 +1095,25 @@ function ensure(name, build) {
   return nodes[name];
 }
 
+function smooth01(v) {
+  const x = clamp(v, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+function meniscusPitchHz(speed) {
+  const v = Math.max(0, speed);
+  if (v <= 0.65) return 520 + smooth01((v - 0.18) / 0.47) * 630;
+  if (v <= 1.8) return 1200 + smooth01((v - 0.65) / 1.15) * 1650;
+  return 2900 + smooth01((v - 1.8) / 3.7) * 2900;
+}
+
+function aeolianPitchHz(speed) {
+  const v = Math.max(0, speed);
+  if (v <= 0.65) return 0;
+  if (v <= 1.8) return 260 + smooth01((v - 0.65) / 1.15) * 320;
+  return 600 + smooth01((v - 1.8) / 3.7) * 720;
+}
+
 export function fightMix() {
   return { pay: payRate, excite, duck: duckCur, slice: sliceMix, aeolian: aeolianMix };
 }
@@ -1108,7 +1131,7 @@ export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0, vel = 0.42) {
   const v = finClamp(vel, 0, 1.2, 0.42);
   const n = (Math.random() * 3) | 0;
   // Subtle mechanical micro-reverb when clicks are discrete and well-separated
-  const roomSend = (heavy ? 0.085 : 0.115) * clamp(1.15 - v * 0.65, 0.25, 1);
+  const roomSend = (heavy ? 0.055 : 0.082) * clamp(1.12 - v * 0.62, 0.22, 1);
   play(T((heavy ? 'pawlH' : 'pawl') + (n ? n : '')), {
     gain: gVal * 0.92,
     bus: fightBus,
@@ -1176,12 +1199,13 @@ export function updateAudio(dtRaw) {
     const r = ensure('reel', () => {
       const src = ctx.createBufferSource(); src.buffer = T('reel'); src.loop = true;
       const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 300; f.Q.value = 0.6;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.55;
       const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(f); f.connect(g); g.connect(fightBus); src.start();
-      return { src, f, g };
+      src.connect(f); f.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
+      return { src, f, lp, g };
     });
     safeTarget(r.src.playbackRate, clamp(0.55 + reelRate * 0.9, 0.5, 2.1), now, 0.06, 1);
-    safeTarget(r.g.gain, 0.035 * Math.min(1.2, reelRate), now, reelRate > 0.06 ? 0.07 : 0.14);
+    safeTarget(r.g.gain, 0.0025 * Math.min(1, reelRate), now, reelRate > 0.06 ? 0.07 : 0.14);
   } else if (nodes.reel) {
     safeTarget(nodes.reel.g.gain, 0, now, 0.1);
   }
@@ -1223,23 +1247,23 @@ export function updateAudio(dtRaw) {
         bell1.type = 'peaking';
         bell1.frequency.value = heavyMode ? 1310 : 2910;
         bell1.Q.value = heavyMode ? 1.5 : 1.85;
-        bell1.gain.value = 3.2;
+        bell1.gain.value = heavyMode ? 1.5 : 1.2;
 
         const bell2 = ctx.createBiquadFilter();
         bell2.type = 'peaking';
         bell2.frequency.value = heavyMode ? 2420 : 4540;
         bell2.Q.value = heavyMode ? 1.65 : 2.1;
-        bell2.gain.value = 2.6;
+        bell2.gain.value = heavyMode ? 1.1 : 0.9;
 
         const bell3 = ctx.createBiquadFilter();
         bell3.type = 'peaking';
         bell3.frequency.value = heavyMode ? 3640 : 6080;
         bell3.Q.value = 1.8;
-        bell3.gain.value = 1.6;
+        bell3.gain.value = heavyMode ? 0.55 : 0.40;
 
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = heavyMode ? 6400 : 7600;
+        lp.frequency.value = heavyMode ? 5200 : 6000;
         lp.Q.value = 0.52;
 
         const g = ctx.createGain(); g.gain.value = 0;
@@ -1256,8 +1280,8 @@ export function updateAudio(dtRaw) {
       safeTarget(L2.src.playbackRate, clamp(toothRate / baseRate, 0.44, 1.82), now, 0.06, 1);
       safeTarget(L2.bell1.frequency, (h ? 1310 : 2910) * bright, now, 0.09, h ? 1310 : 2910);
       safeTarget(L2.bell2.frequency, (h ? 2420 : 4540) * bright, now, 0.09, h ? 2420 : 4540);
-      safeTarget(L2.lp.frequency, (h ? 6500 : 7700) - 1300 * clamp(runT / 9, 0, 1), now, 0.9, h ? 6000 : 7200);
-      safeTarget(L2.g.gain, on ? geom.gain * 1.48 * loopK * (0.88 + 0.22 * clamp(dragVel, 0, 1)) : 0, now, loopK > dr.k ? 0.04 : 0.11);
+      safeTarget(L2.lp.frequency, (h ? 5400 : 6100) - 950 * clamp(runT / 9, 0, 1), now, 0.9, h ? 5100 : 5900);
+      safeTarget(L2.g.gain, on ? geom.gain * 0.30 * loopK * (0.82 + 0.12 * clamp(dragVel, 0, 1)) : 0, now, loopK > dr.k ? 0.04 : 0.11);
     }
     dr.k = loopK;
   }
@@ -1266,47 +1290,47 @@ export function updateAudio(dtRaw) {
      Active during both drag payout under load AND loaded retrieve through bent blank guides. */
   const guideLoad = fight.on ? clamp(fight.tension / Math.max(0.15, fight.lineKg), 0, 1) : clamp(Math.max(cont.sing, cont.creak, 0.25), 0, 1);
   const guideGlide = Math.max(slip, reelRate * (0.28 + 0.72 * guideLoad) * 0.85);
-  if (guideGlide > 0.04 || nodes.rasp) {
+  if (slip > 0.6 || nodes.rasp) {
     const rs = ensure('rasp', () => {
       const braidSrc = ctx.createBufferSource(); braidSrc.buffer = T('sicBraid') || T('fizz'); braidSrc.loop = true;
       const monoSrc = ctx.createBufferSource(); monoSrc.buffer = T('fizz'); monoSrc.loop = true;
       const gBraid = ctx.createGain(); gBraid.gain.value = 0;
       const gMono = ctx.createGain(); gMono.gain.value = 0;
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.35; bp.frequency.value = 2350;
-      const sicPeak = ctx.createBiquadFilter(); sicPeak.type = 'peaking'; sicPeak.frequency.value = 3950; sicPeak.Q.value = 2.4; sicPeak.gain.value = 3.2;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5400; lp.Q.value = 0.58;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4300; lp.Q.value = 0.58;
       const g = ctx.createGain(); g.gain.value = 0;
       braidSrc.connect(gBraid); monoSrc.connect(gMono);
       gBraid.connect(bp); gMono.connect(bp);
-      bp.connect(sicPeak); sicPeak.connect(lp); lp.connect(g); g.connect(fightBus);
+      bp.connect(lp); lp.connect(g); g.connect(fightBus);
       braidSrc.start(); monoSrc.start(0, 0.7);
-      return { braidSrc, monoSrc, gBraid, gMono, bp, sicPeak, lp, g };
+      return { braidSrc, monoSrc, gBraid, gMono, bp, lp, g };
     });
     const k = clamp(guideGlide / 2.8, 0, 1);
     const isBraid = rig.line === 'braid';
     safeTarget(rs.gBraid.gain, isBraid ? 1 : 0, now, 0.08);
     safeTarget(rs.gMono.gain, isBraid ? 0 : 1, now, 0.08);
     safeTarget(rs.braidSrc.playbackRate, clamp(0.84 + k * 0.56, 0.75, 1.55), now, 0.08, 1);
-    const rough = isBraid ? 0.082 : rig.line === 'fluoro' ? 0.036 : rig.line === 'fly' ? 0.020 : 0.026;
+    const rough = slip > 0.6
+      ? (isBraid ? 0.008 : rig.line === 'fluoro' ? 0.0056 : rig.line === 'fly' ? 0.0032 : 0.0045)
+      : 0;
     const baseF = isBraid ? 1880 : rig.line === 'fluoro' ? 1480 : 1160;
     safeTarget(rs.bp.frequency, baseF + k * 1850 + guideLoad * 320, now, 0.08, 2200);
-    safeTarget(rs.sicPeak.frequency, 3450 + k * 1250, now, 0.09, 3950);
-    safeTarget(rs.g.gain, guideGlide > 0.04 ? rough * clamp(guideGlide / 0.62, 0, 1.18) * (0.68 + 0.32 * guideLoad) : 0, now, guideGlide > 0.04 ? 0.055 : 0.18);
+    safeTarget(rs.g.gain, rough > 0 ? rough * clamp((slip - 0.6) / 1.8, 0.45, 1) * (0.86 + 0.14 * guideLoad) : 0, now, rough > 0 ? 0.055 : 0.18);
   }
 
   /* Carbon/felt drag washer stack smooth mechanical resistance under load */
-  if (slip > 0.02 || nodes.groan) {
+  if (slip > 0.18 || nodes.groan) {
     const gr = ensure('groan', () => {
       const src = ctx.createBufferSource(); src.buffer = T('groan'); src.loop = true;
-      const bp = ctx.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 900; bp.Q.value = 0.65;
+      const bp = ctx.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 760; bp.Q.value = 0.65;
       const g = ctx.createGain(); g.gain.value = 0;
       src.connect(bp); bp.connect(g); g.connect(fightBus); src.start();
       return { src, bp, g };
     });
     const k = clamp(slip / 1.6, 0, 1);
     safeTarget(gr.src.playbackRate, 0.72 + k * 0.85, now, 0.12, 1);
-    safeTarget(gr.bp.frequency, 580 + k * 2300, now, 0.14, 900);
-    safeTarget(gr.g.gain, slip > 0.02 ? geom.groan * (0.3 + 0.7 * k) : 0, now, slip > 0.02 ? 0.08 : 0.24);
+    safeTarget(gr.bp.frequency, 520 + k * 1480, now, 0.14, 760);
+    safeTarget(gr.g.gain, slip > 0.18 ? Math.min(0.0028, geom.groan * (0.45 + 0.55 * k)) : 0, now, slip > 0.18 ? 0.08 : 0.18);
   }
   runT = slip > 0.25 ? runT + dt : Math.max(0, runT - dt * 0.5);
 
@@ -1338,13 +1362,14 @@ export function updateAudio(dtRaw) {
 
   panPrev = panSmooth;
   panSmooth = panSmooth + (clamp(line.pan || 0, -0.92, 0.92) - panSmooth) * Math.min(1, dt * 8.5);
-  const dPanDt = clamp((panSmooth - panPrev) / Math.max(dt, 1e-3), -4.5, 4.5);
+  const dPanDt = clamp((panSmooth - panPrev) / Math.max(dt, 1e-3), -5.5, 5.5);
   const accLine = clamp((vSmooth - vPrev) / Math.max(dt, 1e-3), -12, 16);
 
   // Adaptive fusion of explicit setLineState parameters with live fight state
   const vFromCont = cont.cut > 0.015 ? 0.38 + cont.cut * 3.25 : 0;
-  const vFromSlice = line.sliceFloor > 0.02 ? 0.34 + line.sliceFloor * 1.85 : 0;
-  const effSpeed = Math.max(vSmooth, vFromCont, vFromSlice);
+  const motionSpeed = Math.max(vSmooth, vFromCont, fight.on ? payRate : 0);
+  const vFromSlice = motionSpeed > 0.14 && line.sliceFloor > 0.02 ? 0.18 + line.sliceFloor * 1.45 : 0;
+  const effSpeed = Math.max(motionSpeed, vFromSlice);
 
   const autoTens = fight.on
     ? fight.tension / Math.max(0.15, fight.lineKg)
@@ -1353,6 +1378,38 @@ export function updateAudio(dtRaw) {
   const effLoadKg = line.hasLoad ? line.loadKg : (fight.on ? fight.tension : effTension * 1.6);
   const effMode = line.hasMode ? line.modeId : (liveModeId || (rig.reel === 'none' ? 'tai' : 'lure'));
   const diamMm = clamp(line.d || 0.26, 0.08, 1.6);
+  const behaviour = typeof fight.behaviour === 'string' ? fight.behaviour.toLowerCase() : '';
+  const absPanRate = Math.abs(dPanDt);
+  const panDir = absPanRate > 0.24 ? (dPanDt > 0 ? 1 : -1) : 0;
+  const reversed = panDir && panDirPrev && panDir !== panDirPrev && absPanRate > 0.72 && Math.abs(panRatePrev) > 0.55;
+  if (panDir) panDirPrev = panDir;
+  if (reversed) {
+    headshakePulse = Math.max(headshakePulse, 0.72 + 0.18 * clamp(absPanRate / 3.0, 0, 1));
+    reversalDip = 1;
+  }
+  headshakePulse = Math.max(0, headshakePulse - dt * 4.8);
+  reversalDip = Math.max(0, reversalDip - dt * 11.5);
+  const stateHeadshake = /shake|head|wash|thrash|turn|kick|wag/.test(behaviour);
+  const stateSprint = behaviour === 'run' || /sprint|dash|surge|charge|burst/.test(behaviour);
+  const stateHold = motionSpeed < 0.14 && absPanRate < 0.16 && Math.abs(accLine) < 1.1;
+  const shakeRate = smooth01((absPanRate - 0.55) / 1.45) * smooth01((Math.abs(accLine) - 0.9) / 5.0);
+  const shakeTarget = Math.max(
+    stateHeadshake ? 0.56 + shakeRate * 0.44 : 0,
+    headshakePulse * 0.92,
+    reversed ? 0.82 : 0,
+    shakeRate * 0.72
+  );
+  headshakeBurst = headshakeBurst + (shakeTarget - headshakeBurst) * Math.min(1, dt * (shakeTarget > headshakeBurst ? 13 : 4.6));
+  panRatePrev = dPanDt;
+
+  const speedGate = smooth01((motionSpeed - 0.22) / 0.24);
+  const lateralGate = smooth01((absPanRate - 0.24) / 1.10);
+  const accelGate = smooth01((Math.abs(accLine) - 1.8) / 5.2);
+  const runGate = stateSprint ? smooth01((motionSpeed - 0.62) / 1.45) * lateralGate : 0;
+  const lateralOpen = lateralGate > 0.08 || headshakeBurst > 0.16 || (stateSprint && absPanRate > 0.24);
+  const cutTravel = Math.max(lateralGate, runGate, accelGate * 0.24, headshakeBurst * 0.28);
+  const effectiveCutSpeed = lateralOpen ? effSpeed * clamp(speedGate * (0.18 + cutTravel * 0.96), 0, 1.10) : 0;
+  const deadCut = effectiveCutSpeed < 0.26 || stateHold || !lateralOpen;
 
   // Subtle acoustic Doppler micro-shift as the slicing entry sweeps across stereo field or surges
   const dopplerK = clamp(1 + Math.abs(dPanDt) * 0.018 - dPanDt * panSmooth * 0.028 + clamp(accLine / 14, -0.03, 0.045), 0.93, 1.09);
@@ -1416,80 +1473,89 @@ export function updateAudio(dtRaw) {
     if (matKey === 'mono' && diamMm >= 0.22 && tensK > 0.42) matKey = 'fluoro';
     const LK = LINEKIND[matKey];
 
-    const s = clamp((effSpeed - 0.06) / 3.3, 0, 1);
+    const s = clamp((effectiveCutSpeed - 0.14) / 5.36, 0, 1);
     const diamFactor = clamp(0.26 / Math.max(0.10, diamMm), 0.76, 1.24);
-    const drive = clamp(Math.pow(s, 0.80) * 0.76 + tensK * 0.24, 0, 1);
+    const drive = clamp(Math.pow(s, 0.82) * 0.78 + tensK * 0.22, 0, 1);
+    const accelLift = accLine > 0 ? clamp(accLine * 58, 0, 240) : clamp(accLine * 26, -180, 0);
+    const headshakeLift = headshakeBurst * (180 + headshakePulse * 140);
+    const cutMainHz = clamp(meniscusPitchHz(effectiveCutSpeed) + accelLift + headshakeLift, 520, 5800);
+    const cutUpperHz = clamp(cutMainHz * (effectiveCutSpeed < 0.65 ? 1.34 : effectiveCutSpeed < 1.8 ? 1.58 : 1.30) + 180, 860, 6100);
+    const pulseDuck = 1 - reversalDip * 0.42;
+    const pulseAccent = 1 + headshakePulse * 0.34;
+    const slicePresence = deadCut ? 0 : clamp(pulseDuck * pulseAccent * (stateSprint ? 1.08 : 0.88), 0.22, 1.42);
 
-    // Wake foundation (240 -> 980 Hz)
-    const fWhoosh = clamp((LK.fMin + (LK.fMax - LK.fMin) * drive) * (0.90 + 0.10 * diamFactor) * dopplerK, 240, 980);
+    // Wake foundation follows real cut travel, not raw tension.
+    const fWhoosh = clamp((260 + cutMainHz * 0.12 + (LK.fMax - LK.fMin) * drive * 0.16) * (0.90 + 0.10 * diamFactor) * dopplerK, 260, 1150);
     const qWhoosh = clamp(LK.qMin + (LK.qMax - LK.qMin) * (0.45 * s + 0.55 * tensK), 0.65, 1.25);
-    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.065, 320);
-    safeTarget(cut.whooshBP.Q, qWhoosh, now, 0.065, 0.82);
+    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.055, 320);
+    safeTarget(cut.whooshBP.Q, qWhoosh, now, 0.055, 0.82);
 
     for (const k of Object.keys(cut.beds)) {
       safeTarget(cut.beds[k].g.gain, k === matKey ? 1 : 0, now, k === matKey ? 0.08 : 0.20);
     }
 
-    const whooshLevel = Math.pow(s, 1.15) * (0.68 + 0.32 * tensK) * (1 + 0.32 * clamp((effSpeed - 2.4) / 3.5, 0, 1));
-    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, 0.065);
-    safeTarget(cut.bodyLP.frequency, 310 + s * 480, now, 0.07, 420);
-    safeTarget(cut.bodyG.gain, LK.body * Math.pow(s, 1.12), now, 0.07);
+    const whooshLevel = deadCut ? 0 : Math.pow(s, 0.92) * (0.52 + 0.48 * tensK) * (0.88 + 0.22 * slicePresence);
+    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, deadCut ? 0.016 : 0.05);
+    safeTarget(cut.bodyLP.frequency, clamp(260 + cutMainHz * 0.10, 300, 920), now, 0.06, 420);
+    safeTarget(cut.bodyG.gain, deadCut ? 0 : LK.body * Math.pow(s, 0.98) * (0.84 + 0.16 * tensK), now, deadCut ? 0.016 : 0.05);
 
-    // Dual-formant silk-ripping meniscus sweep (1.4k -> 5.2k Hz)
-    const sliceDrive = clamp(Math.pow(s, 0.78) * 0.72 + tensK * 0.28, 0, 1);
-    const f1 = clamp((1400 + 2280 * sliceDrive) * (0.90 + 0.10 * diamFactor) * dopplerK, 1400, 3850);
-    const f2 = clamp((2320 + 2880 * sliceDrive) * (0.91 + 0.09 * diamFactor) * dopplerK, 2280, 5200);
-    const qFormant = clamp(2.15 + tensK * 1.55 + s * 0.45, 2.0, 4.1);
-    safeTarget(cut.sliceF1.frequency, f1, now, 0.055, 1650);
-    safeTarget(cut.sliceF2.frequency, f2, now, 0.055, 2850);
-    safeTarget(cut.sliceF1.Q, qFormant, now, 0.07, 2.6);
-    safeTarget(cut.sliceF2.Q, qFormant * 0.88, now, 0.07, 2.3);
-    safeTarget(cut.silkLP.frequency, clamp(LK.silkLP + tensK * 900, 3200, 6200), now, 0.08, 5200);
+    // Dual-formant meniscus pitch now tracks true cut speed, with headshake boosts on reversals.
+    const qFormant = clamp(1.85 + tensK * 1.25 + s * 0.75 + headshakeBurst * 0.45, 1.8, 4.2);
+    safeTarget(cut.sliceF1.frequency, cutMainHz * (0.92 + 0.08 * diamFactor) * dopplerK, now, 0.042, 860);
+    safeTarget(cut.sliceF2.frequency, cutUpperHz * (0.94 + 0.06 * diamFactor) * dopplerK, now, 0.042, 1480);
+    safeTarget(cut.sliceF1.Q, qFormant, now, 0.06, 2.6);
+    safeTarget(cut.sliceF2.Q, qFormant * 0.88, now, 0.06, 2.3);
+    safeTarget(cut.silkLP.frequency, clamp(Math.max(LK.silkLP, cutUpperHz + 650) + tensK * 320, 2300, 6200), now, 0.06, 5200);
 
-    const silkGate = Math.pow(clamp((effSpeed - 0.16) / 1.95, 0, 1), 1.25) * (0.26 + 0.74 * tensK);
-    safeTarget(cut.silkG.gain, (LK.silk * 1.48 + 0.042 * tensK) * silkGate, now, 0.06);
+    const silkGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.16) / 2.85, 0, 1), 0.95) * (0.24 + 0.76 * tensK) * slicePresence;
+    safeTarget(cut.silkG.gain, (LK.silk * 1.62 + 0.046 * tensK) * silkGate, now, deadCut ? 0.016 : 0.045);
 
-    // Meniscus micro-bubble zipper texture (650-1900 Hz)
-    const zipFreq = clamp((650 + 1250 * clamp(s * 0.78 + tensK * 0.22, 0, 1)) * dopplerK, 650, 1900);
-    const zipGate = Math.pow(clamp((effSpeed - 0.12) / 1.75, 0, 1), 1.15) * (0.32 + 0.68 * tensK);
-    safeTarget(cut.zipBP.frequency, zipFreq, now, 0.06, 1050);
-    safeTarget(cut.zipSrc.playbackRate, clamp((0.86 + s * 0.44) * dopplerK, 0.78, 1.48), now, 0.07, 1);
-    safeTarget(cut.zipG.gain, 0.088 * zipGate, now, 0.06);
+    // Micro-bubble zipper pulses harder during lateral reversals, but hard-mutes at rest.
+    const zipFreq = clamp((650 + Math.min(1250, cutMainHz * 0.27) + headshakeBurst * 180) * dopplerK, 650, 1900);
+    const zipGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.14) / 2.45, 0, 1), 1.05) * (0.30 + 0.70 * tensK) * (0.88 + headshakeBurst * 0.40) * pulseDuck;
+    safeTarget(cut.zipBP.frequency, zipFreq, now, 0.05, 1050);
+    safeTarget(cut.zipSrc.playbackRate, clamp((0.82 + s * 0.62 + headshakeBurst * 0.10) * dopplerK, 0.74, 1.82), now, 0.05, 1);
+    safeTarget(cut.zipG.gain, 0.098 * zipGate, now, deadCut ? 0.016 : 0.045);
 
-    if (cut.pan.pan) safeTarget(cut.pan.pan, panSmooth, now, 0.065);
-    const open = s > 0.008 || cont.cut > 0.015 || line.sliceFloor > 0.02;
-    safeTarget(cut.outG.gain, open ? 1.58 : 0, now, open ? 0.06 : 0.22);
-    sliceMix = open ? clamp(silkGate * 0.75 + whooshLevel * 0.45, 0, 1) : sliceMix * Math.max(0, 1 - dt * 5);
+    if (cut.pan.pan) safeTarget(cut.pan.pan, panSmooth, now, 0.055);
+    const open = !deadCut && (effectiveCutSpeed > 0.14 || cont.cut > 0.015 || line.sliceFloor > 0.02);
+    const cutGain = open ? clamp(1.02 + s * 0.42 + headshakeBurst * 0.20 + (stateSprint ? 0.10 : 0), 0, 1.74) : 0;
+    safeTarget(cut.outG.gain, cutGain, now, open ? (headshakeBurst > 0.16 ? 0.03 : 0.05) : 0.016);
+    sliceMix = open ? clamp(silkGate * 0.86 + whooshLevel * 0.58 + headshakeBurst * 0.22, 0, 1) : sliceMix * Math.max(0, 1 - dt * 6.5);
 
-    // Rod-sweep water-film acceleration rip ("嘶哗——！")
+    // Rod-sweep / lift acceleration rip.
     cutT = Math.max(0, cutT - dt);
-    if (accLine > 4.8 && cutT <= 0 && s > 0.28) {
+    if (!deadCut && cutT <= 0 && (accLine > 5.3 || (absPanRate > 1.5 && accLine > 3.2)) && effectiveCutSpeed > 0.42) {
       cutT = 0.58;
-      const k = clamp((accLine - 4.8) / 9.5, 0.18, 1);
+      const k = clamp(Math.max((accLine - 5.3) / 8.8, (absPanRate - 1.5) / 2.2), 0.18, 1);
       const src = noiseSrc();
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.65;
-      bp.frequency.setValueAtTime(1400, now);
-      bp.frequency.exponentialRampToValueAtTime(finClamp(2600 + k * 2350, 2200, 5150, 3600), now + 0.075);
-      bp.frequency.exponentialRampToValueAtTime(1550, now + 0.28);
+      bp.frequency.setValueAtTime(Math.max(1650, cutMainHz * 0.82), now);
+      bp.frequency.exponentialRampToValueAtTime(finClamp(2900 + k * 2550, 2400, 5600, 3900), now + 0.046);
+      bp.frequency.exponentialRampToValueAtTime(1750, now + 0.22);
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5800;
       const g = ctx.createGain();
-      env(g, now, 0.028, 0.036 + k * 0.058, 0.24 + k * 0.08);
+      env(g, now, 0.012, 0.042 + k * 0.070, 0.18 + k * 0.08);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       src.connect(bp); bp.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(panSmooth, -1, 1, 0); g.connect(p); p.connect(fightBus); }
       else g.connect(fightBus);
-      src.start(now); src.stop(now + 0.38 + k * 0.08);
+      src.start(now); src.stop(now + 0.34 + k * 0.08);
     }
   } else {
-    sliceMix = sliceMix * Math.max(0, 1 - dt * 5);
+    sliceMix = sliceMix * Math.max(0, 1 - dt * 6.5);
   }
   vPrev = vSmooth;
 
   /* ---- Layer 2: Tianyuan Deng Gang Signature Aeolian Wind-Line Singing & Kármán Vortex Whistle ----
-     ("呜——嗡——咻——！！" coupled Strouhal f_s ≈ 0.195 * v / d + taut string resonance, 310 ~ 1180 Hz) */
-  const tautEnough = effTension > 0.42 || effLoadKg > 1.2 || line.aeolianFloor > 0.04;
-  const fastEnough = effSpeed > 0.35 || line.aeolianFloor > 0.04;
-  const wantAeolian = tautEnough && fastEnough;
+     ("呜——嗡——咻——！！" coupled Strouhal f_s ≈ 0.195 * v / d + taut string resonance, 260 ~ 1320 Hz) */
+  const aeolianSpeed = !deadCut && motionSpeed > 0.14
+    ? Math.max(effectiveCutSpeed, line.aeolianFloor > 0.04 ? 0.38 + line.aeolianFloor * 2.2 : 0)
+    : 0;
+  const tautEnough = (effTension > 0.42 || effLoadKg > 1.2 || (line.aeolianFloor > 0.04 && !deadCut)) && !stateHold;
+  const baseAeolianPitch = aeolianPitchHz(aeolianSpeed);
+  const fastEnough = baseAeolianPitch > 0;
+  const wantAeolian = tautEnough && fastEnough && !deadCut;
   if (wantAeolian || nodes.aeolian) {
     const ae = ensure('aeolian', () => {
       const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
@@ -1546,12 +1612,16 @@ export function updateAudio(dtRaw) {
     // Strouhal relation f_s ≈ 0.195 * v_air / d coupled with taut string tension sqrt(T):
     // In big-game tug-of-war, the upper air-span whips at ~2.8-5.4x the water-entry speed.
     const tensOver = clamp((Math.max(effTension, effLoadKg > 1.2 ? 0.44 + clamp((effLoadKg - 1.2) / 14, 0, 0.54) : 0) - 0.36) / 0.64, 0, 1);
-    const speedOver = clamp((Math.max(effSpeed, line.aeolianFloor * 1.5) - 0.30) / 3.1, 0, 1);
-    const vAirEff = (0.48 + effSpeed * (1.28 + 0.92 * tensOver)); // effective cross-flow velocity (m/s)
+    const speedOver = clamp((Math.max(aeolianSpeed, line.aeolianFloor * 1.7) - 0.65) / 4.85, 0, 1);
+    const vAirEff = (0.40 + aeolianSpeed * (1.18 + 1.05 * tensOver)); // effective cross-flow velocity (m/s)
     const dEffMm = clamp(diamMm * 0.72 + 0.11, 0.17, 0.58);       // boundary-layer effective cylinder diameter
     const fStrouhal = 0.195 * (vAirEff * 1000) / dEffMm;          // Hz (0.195 * v / d)
-    const fString = (305 + 510 * Math.sqrt(clamp(effTension, 0.1, 1.15)) + 265 * speedOver) * clamp(0.28 / dEffMm, 0.78, 1.22);
-    const fTarget = clamp((fStrouhal * 0.46 + fString * 0.54) * dopplerK, 310, 1180);
+    const fString = (255 + 430 * Math.sqrt(clamp(effTension, 0.1, 1.15)) + 310 * speedOver) * clamp(0.28 / dEffMm, 0.78, 1.22);
+    const physicalPitch = clamp((fStrouhal * 0.34 + fString * 0.66) * dopplerK, 260, 1320);
+    const fTarget = clamp(
+      baseAeolianPitch * 0.72 + physicalPitch * 0.28 + headshakePulse * 110 + (accLine > 0 ? Math.min(95, accLine * 30) : Math.max(-85, accLine * 18)),
+      260, 1320
+    );
 
     const tcPitch = fTarget > ae.fCur ? 0.068 : 0.125;
     ae.fCur = fTarget;
@@ -1564,25 +1634,25 @@ export function updateAudio(dtRaw) {
     safeTarget(ae.osc3.frequency, Math.min(3400, fTarget * 3.01), now, tcPitch, 1320);
 
     // Vibrato depth scales organically with pitch (~0.75% natural stall-flutter)
-    safeTarget(ae.vibDepth1.gain, fTarget * (0.0062 + 0.0038 * tensOver), now, 0.1, 3.5);
-    safeTarget(ae.vibDepth2.gain, fTarget * 0.0034, now, 0.1, 2.0);
-    safeTarget(ae.vibDepth2x.gain, fTarget * 0.012, now, 0.1, 6.5);
-    safeTarget(ae.toneLP.frequency, clamp(1550 + fTarget * 1.45, 1750, 3200), now, 0.09, 2400);
+    safeTarget(ae.vibDepth1.gain, fTarget * (0.0058 + 0.0038 * tensOver + headshakeBurst * 0.0014), now, 0.1, 3.5);
+    safeTarget(ae.vibDepth2.gain, fTarget * (0.0030 + headshakeBurst * 0.0008), now, 0.1, 2.0);
+    safeTarget(ae.vibDepth2x.gain, fTarget * (0.0105 + headshakeBurst * 0.0028), now, 0.1, 6.5);
+    safeTarget(ae.toneLP.frequency, clamp(1650 + fTarget * 1.55 + headshakeBurst * 180, 1750, 3600), now, 0.09, 2400);
 
     const isTaiPole = effMode === 'tai' || rig.reel === 'none';
     safeTarget(ae.gSub.gain, isTaiPole ? 0.32 : 0.20, now, 0.12, 0.25);
 
     const rawLevel = wantAeolian
-      ? clamp(Math.pow(speedOver, 0.86) * (0.34 + 0.66 * tensOver) + line.aeolianFloor * 0.42, 0, 1.15)
+      ? clamp(Math.pow(speedOver, 0.88) * (0.30 + 0.70 * tensOver) * (0.92 + headshakeBurst * 0.18) + line.aeolianFloor * 0.28, 0, 1.15)
       : 0;
     const modeBoost = isTaiPole ? 1.28 : 1.04;
-    const targetGain = wantAeolian ? clamp(0.118 * rawLevel * modeBoost, 0, 0.175) : 0;
+    const targetGain = wantAeolian ? clamp(0.116 * rawLevel * modeBoost * (1 - reversalDip * 0.18), 0, 0.19) : 0;
 
     if (ae.pan.pan) safeTarget(ae.pan.pan, clamp(panSmooth * 0.85, -0.88, 0.88), now, 0.075);
-    safeTarget(ae.outG.gain, targetGain, now, wantAeolian ? 0.062 : 0.19);
-    aeolianMix = wantAeolian ? clamp(rawLevel, 0, 1) : aeolianMix * Math.max(0, 1 - dt * 4.5);
+    safeTarget(ae.outG.gain, targetGain, now, wantAeolian ? 0.055 : 0.016);
+    aeolianMix = wantAeolian ? clamp(rawLevel, 0, 1) : aeolianMix * Math.max(0, 1 - dt * 6.5);
   } else {
-    aeolianMix = aeolianMix * Math.max(0, 1 - dt * 4.5);
+    aeolianMix = aeolianMix * Math.max(0, 1 - dt * 6.5);
   }
 
   /* Sub-surface heavy fish turn boil */
@@ -1676,14 +1746,14 @@ export function updateAudio(dtRaw) {
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.5;
     lp.connect(tensionBus);
     const g = ctx.createGain(); g.gain.value = 1; g.connect(lp);
-    const voices = [[55, 0.5], [82.5, 0.26], [110, 0.14], [164.8, 0.06]].map(([f, a]) => {
+    const voices = [[55, 0.22], [82.5, 0.12], [110, 0.07], [164.8, 0.03]].map(([f, a]) => {
       const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
       const og = ctx.createGain(); og.gain.value = a;
       o.connect(og); og.connect(g); o.start();
       return { o, og, base: f };
     });
     const br = noiseSrc(); const brF = ctx.createBiquadFilter(); brF.type = 'bandpass'; brF.frequency.value = 420; brF.Q.value = 0.8;
-    const brG = ctx.createGain(); brG.gain.value = 0.4; br.connect(brF); brF.connect(brG); brG.connect(g); br.start();
+    const brG = ctx.createGain(); brG.gain.value = 0.18; br.connect(brF); brF.connect(brG); brG.connect(g); br.start();
     return { g, voices };
   });
   endHold = Math.max(0, endHold - dt);
@@ -1692,11 +1762,11 @@ export function updateAudio(dtRaw) {
     const target = clamp(0.2 + Math.min(0.12, (fight.t || 0) / 45 * 0.12) + fight.near * 0.45 + (b === 'run' ? 0.22 : b === 'jump' || b === 'rise' ? 0.28 : 0) + Math.min(0.2, payRate * 0.08), 0, 1);
     excite = excite + (target - excite) * Math.min(1, dt * 0.8);
     const breath = 0.75 + 0.25 * Math.sin(now * 0.9);
-    safeTarget(tensionBus.gain, 0.05 * excite * breath, now, 0.5);
+    safeTarget(tensionBus.gain, 0.018 * excite * breath, now, 0.5);
     safeTarget(bed.voices[3].o.frequency, bed.voices[3].base * (1 + excite * 0.05), now, 0.8, bed.voices[3].base);
   } else if (endHold <= 0) {
     excite = excite * Math.max(0, 1 - dt * 0.3);
-    if (nodes.bed) safeTarget(tensionBus.gain, 0.004 * excite, now, 1.4);
+    if (nodes.bed) safeTarget(tensionBus.gain, 0.0012 * excite, now, 1.4);
   }
 
   /* Duck background ambience while a fish is running hard or line is whistling */
@@ -1742,10 +1812,10 @@ const LINEKIND = {
 };
 
 const RIGS = {
-  spin: { perM: 81, teeth: 1, heavy: 0, gain: 0.054, groan: 0.046 },
-  bait: { perM: 76, teeth: 1, heavy: 1, gain: 0.070, groan: 0.030 },
-  conv: { perM: 62, teeth: 1, heavy: 1, gain: 0.066, groan: 0.105 },
-  fly:  { perM: 54, teeth: 1, heavy: 1, gain: 0.074, groan: 0.015 },
+  spin: { perM: 81, teeth: 1, heavy: 0, gain: 0.046, groan: 0.0024 },
+  bait: { perM: 76, teeth: 1, heavy: 1, gain: 0.038, groan: 0.0018 },
+  conv: { perM: 62, teeth: 1, heavy: 1, gain: 0.058, groan: 0.0028 },
+  fly:  { perM: 54, teeth: 1, heavy: 1, gain: 0.042, groan: 0.0014 },
   none: { perM: 0,  teeth: 0, heavy: 0, gain: 0,     groan: 0 }
 };
 

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, pbr, seeded, clamp } from './core_slimshi.js';
+import { applyOptionalCustomStem } from './customtex_slimshi.js';
 
 const cache = new Map();
 function once(key, make) { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); }
@@ -36,6 +37,68 @@ const plastic = (color, rough = 0.45) => new THREE.MeshPhysicalMaterial({ color,
 const metal = (color = 0xb8bcc0, rough = 0.32) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.9 });
 
 function shadowed(m) { m.castShadow = true; m.receiveShadow = true; return m; }
+
+export function aeratedBucket() {
+  const g = new THREE.Group();
+  const shellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe6f0ef,
+    roughness: 0.46,
+    transmission: 0.12,
+    thickness: 0.006,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.18
+  });
+  applyOptionalCustomStem(shellMat, 'prop_aerated_bucket_frosted_eva', { repeat: [1.2, 1.4], srgb: true });
+  const rimMat = metal(0xb7bec4, 0.26);
+  const shell = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.145, 0.30, 24, 1, true), shellMat));
+  shell.position.y = 0.15;
+  const base = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.145, 0.028, 22), shellMat));
+  base.position.y = 0.014;
+  const rim = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.171, 0.010, 8, 24), rimMat));
+  rim.position.y = 0.30;
+  const handle = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.0052, 6, 22, Math.PI), rimMat));
+  handle.position.y = 0.285;
+  handle.rotation.z = Math.PI;
+  const aerator = shadowed(new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.048, 0.095, 2, 0.012), plastic(0x2d3b44, 0.34)));
+  aerator.position.set(0, 0.332, 0);
+  const ventGeo = new THREE.CylinderGeometry(0.0035, 0.0035, 0.020, 8);
+  for (let ix = -1; ix <= 1; ix++) {
+    for (let iz = -1; iz <= 1; iz++) {
+      const vent = shadowed(new THREE.Mesh(ventGeo, rimMat));
+      vent.rotation.x = Math.PI / 2;
+      vent.position.set(ix * 0.026, 0.332, iz * 0.016);
+      g.add(vent);
+    }
+  }
+  g.add(shell, base, rim, handle, aerator);
+  return g;
+}
+
+export function bambooCreel() {
+  const g = new THREE.Group();
+  const weaveMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc2a56e,
+    roughness: 0.72,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.26
+  });
+  applyOptionalCustomStem(weaveMat, 'prop_bamboo_woven_creel', { repeat: [2.4, 1.8], srgb: true });
+  const strapMat = plastic(0x4c3726, 0.66);
+  const body = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, 0.38, 26, 1, true), weaveMat));
+  body.position.y = 0.19;
+  const capTop = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.020, 24), weaveMat));
+  capTop.position.y = 0.38;
+  const capBot = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.024, 24), weaveMat));
+  capBot.position.y = 0.012;
+  const lid = shadowed(new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.038, 0.18, 2, 0.018), weaveMat));
+  lid.position.set(0, 0.26, 0.17);
+  lid.rotation.x = -0.16;
+  const strap = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.008, 6, 26, Math.PI), strapMat));
+  strap.position.set(0, 0.34, -0.02);
+  strap.rotation.z = Math.PI;
+  g.add(body, capTop, capBot, lid, strap);
+  return g;
+}
 
 /* ---------- the swim ---------- */
 
@@ -73,7 +136,9 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
 
   // seat box (钓箱): white shell, grey trim, padded lid
   const box = new THREE.Group();
-  const shell = shadowed(new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.36, 0.34, 4, 0.03), plastic(0xe9ece9, 0.4)));
+  const shellMat = plastic(0xe9ece9, 0.4);
+  applyOptionalCustomStem(shellMat, 'prop_tacklebox_molded_abs_carbon', { repeat: [1.3, 1.3], srgb: true });
+  const shell = shadowed(new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.36, 0.34, 4, 0.03), shellMat));
   shell.position.y = 0.18;
   const trim = shadowed(new THREE.Mesh(new RoundedBoxGeometry(0.47, 0.04, 0.35, 2, 0.015), plastic(0x3b4448, 0.5)));
   trim.position.y = 0.34;

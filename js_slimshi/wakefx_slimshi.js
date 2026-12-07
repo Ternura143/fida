@@ -116,7 +116,17 @@ function createRibbonMesh() {
 
   let alphaTex = null;
   if (typeof globalThis !== 'undefined' && typeof globalThis.customCutoutAlphaTex === 'function') {
-    try { alphaTex = globalThis.customCutoutAlphaTex('vfx_wake_seafoam_lace_cutout') || null; } catch (_) {}
+    try {
+      alphaTex = globalThis.customCutoutAlphaTex('vfx_wake_seafoam_lace_cutout', {
+        size: 512,
+        low: 6,
+        high: 44,
+        chromaWeight: 0.52,
+        feather: 1,
+        clampEdge: false,
+        srgb: false
+      }) || null;
+    } catch (_) {}
   }
 
   const uniforms = {

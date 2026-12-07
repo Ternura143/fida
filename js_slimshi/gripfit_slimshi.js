@@ -362,11 +362,25 @@ export function createFitter(ctx) {
     hook: [0.62, 1.28, 0.87],
     pad: [0.62, 0.85, 0.58]
   };
+  const CASCADE = {
+    wrap: [0.00, 0.06, 0.14, 0.22],
+    hook: [-0.02, 0.06, 0.16, 0.24],
+    pad: [-0.04, 0.04, 0.12, 0.22],
+    point: [-0.05, 0.02, 0.10, 0.18],
+    curl: [0.00, 0.06, 0.14, 0.24]
+  };
+  const SPREAD_PRIOR = {
+    wrap: [0.22, 0.08, -0.10, -0.26],
+    hook: [0.26, 0.10, -0.12, -0.28],
+    pad: [0.30, 0.10, -0.12, -0.30],
+    point: [0.18, 0.04, -0.08, -0.24],
+    curl: [0.24, 0.06, -0.12, -0.30]
+  };
   const TV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const PAD_P = new THREE.Vector3();
 
   /* one finger's cost for angles ang; prev: the finger before it (its joint points), or null */
-  function fingerCost(i, ang, role, hold, clear, prev, fine, prior) {
+  function fingerCost(i, ang, role, hold, clear, prev, fine, prior, sp0 = 0) {
     const f = FINGERS[i], c = chains[i];
     fkFinger(c, ang, i);
     const want = WANT[role] || WANT.wrap;
@@ -392,11 +406,20 @@ export function createFitter(ctx) {
       }
     }
     // Physiological flexor-digitorum-profundus + Landsmeer retinacular coupling: θ_DIP ≈ 0.68 θ_PIP
-    const pr = prior || NAT[role] || NAT.wrap;
+    const pr0 = prior || NAT[role] || NAT.wrap;
+    const ca = (CASCADE[role] || CASCADE.wrap)[i] || 0;
+    const pr = [
+      pr0[0] + ca,
+      pr0[1] + ca * 0.78,
+      Math.max(pr0[2] + ca * 0.52, 0.68 * (pr0[1] + ca * 0.78))
+    ];
     const dipErr = ang[2] - 0.68 * ang[1];
     cost += 24 * dipErr * dipErr * (role === 'point' ? 0.35 : 1);
     // Prevent fingertip hyperextension when PIP is flexed (allowing natural passive pad flattening on contact)
     if (ang[1] > 0.45 && ang[2] < 0.30 * ang[1]) cost += 60 * (0.30 * ang[1] - ang[2]) ** 2;
+    const sprAbs = (SPREAD_PRIOR[role] || SPREAD_PRIOR.wrap)[i];
+    const sprGoal = sp0 * 0.58 + sprAbs * 0.42;
+    cost += (role === 'point' ? 8.5 : role === 'pad' ? 7.0 : 5.5) * (ang[3] - sprGoal) ** 2;
     cost += (role === 'curl' || role === 'point' ? 6.5 : 0.20) * ((ang[0] - pr[0]) ** 2 + (ang[1] - pr[1]) ** 2 + (ang[2] - pr[2]) ** 2);
     return cost;
   }
@@ -405,12 +428,12 @@ export function createFitter(ctx) {
   function clampAng(a, sp0) {
     a[0] = Math.min(LIM[0][1], Math.max(LIM[0][0], a[0]));
     a[1] = Math.min(LIM[1][1], Math.max(LIM[1][0], a[1]));
-    // Physiological tendon band around 0.68 * θ_PIP (±0.34 rad passive pad conformance on solid grips)
+    // Physiological tendon band around 0.68 * θ_PIP with extra room for fleshy fingertip pad compression
     const dipMid = 0.68 * a[1];
-    const dipLo = Math.max(LIM[2][0], dipMid - 0.34);
-    const dipHi = Math.min(LIM[2][1], dipMid + 0.32);
+    const dipLo = Math.max(LIM[2][0], dipMid - 0.38);
+    const dipHi = Math.min(LIM[2][1], dipMid + 0.36);
     a[2] = Math.min(dipHi, Math.max(dipLo, a[2]));
-    a[3] = Math.min(sp0 + 0.22, Math.max(sp0 - 0.22, a[3]));
+    a[3] = Math.min(sp0 + 0.32, Math.max(sp0 - 0.32, a[3]));
     return a;
   }
 
@@ -437,7 +460,7 @@ export function createFitter(ctx) {
   function fitFinger(i, role, hold, clear, prev, sp0, warm, fine, quick = false) {
     // Cascade relaxation for curled fingers (ring & pinky curl slightly tighter than middle/index)
     const curlPrior = role === 'curl' ? [0.72 + i * 0.08, 1.04 + i * 0.07, (1.04 + i * 0.07) * 0.68] : null;
-    const cf = (a) => fingerCost(i, a, role, hold, clear, prev, fine, curlPrior);
+    const cf = (a) => fingerCost(i, a, role, hold, clear, prev, fine, curlPrior, sp0);
     let x;
     if (!warm) {
       let best = 1e18;
@@ -570,7 +593,7 @@ export function createFitter(ctx) {
       let c = palmCost(o.hold, o.clear, o.palmWant, false);
       let prev = null, idx = null;
       for (let i = 0; i < 4; i++) {
-        c += fingerCost(i, best.f[i], o.roles[i] || 'wrap', o.hold, o.clear, prev, false) * (o.fw ? o.fw[i] : 1);
+        c += fingerCost(i, best.f[i], o.roles[i] || 'wrap', o.hold, o.clear, prev, false, null, o.sp[i]) * (o.fw ? o.fw[i] : 1);
         const cc = chains[i];
         prev = { p: [jp(cc[1], new THREE.Vector3()), jp(cc[2], new THREE.Vector3()), jp(cc[3], new THREE.Vector3()), jp(cc[4] || cc[3], new THREE.Vector3())], r: [medR[cc[1]] || 0.009, medR[cc[2]] || 0.0075, medR[cc[3]] || 0.007] };
         if (i === 0) idx = prev;

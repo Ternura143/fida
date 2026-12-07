@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { bus } from './core_slimshi.js';
 import { SPECIES, SPECIALS, JUNK, BAITFISH } from './content_slimshi.js';
 import { buildFish, warmFishLook } from './fish_slimshi.js';
+import * as customTex from './customtex_slimshi.js';
 import { getSeafoodTextures } from './seafood_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
@@ -168,6 +169,104 @@ export function createWarmup(game, engine) {
     warmedCount: 0,
     compiles: 0
   };
+  const fishPoolRoot = new THREE.Group();
+  fishPoolRoot.visible = false;
+  fishPoolRoot.userData.keepHidden = true;
+  game.scene.add(fishPoolRoot);
+  const readyPool = new Map();
+  const pooledFish = new Map();
+  let waitCustomT = 0;
+
+  function customTexReady() {
+    try {
+      if (!customTex.customTexStatus) return true;
+      const st = customTex.customTexStatus();
+      return !st || st.ready !== false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function activePoolLookIds() {
+    const ids = new Set(spotLooks);
+    ids.add('bluefin');
+    ids.add('giant');
+    return [...ids];
+  }
+
+  function poolTargetForLook(lookId) {
+    return lookId === 'bluefin' || lookId === 'giant' ? 2 : 1;
+  }
+
+  function pooledCountForLook(lookId) {
+    let n = 0;
+    for (const meta of pooledFish.values()) {
+      if (meta.lookId === lookId && !meta.stale) n++;
+    }
+    return n;
+  }
+
+  function resetPooledFish(fish) {
+    if (!fish || !fish.group) return;
+    const g = fish.group;
+    g.visible = false;
+    g.position.set(0, -9999, 0);
+    g.rotation.set(0, 0, 0);
+    g.scale.setScalar(1);
+    try {
+      if (fish.animate) fish.animate(0, { speed: 0, struggle: 0, bend: 0 });
+    } catch (_) {}
+    g.updateMatrixWorld(true);
+  }
+
+  function stashPooledFish(fish) {
+    if (!fish || !fish.group) return;
+    resetPooledFish(fish);
+    if (fish.group.parent !== fishPoolRoot) fishPoolRoot.add(fish.group);
+  }
+
+  function createPooledFish(lookId) {
+    const fish = buildFish(lookId);
+    disableFrustumCull(fish.group);
+    pooledFish.set(fish, { lookId, busy: false, stale: false });
+    stashPooledFish(fish);
+    let list = readyPool.get(lookId);
+    if (!list) {
+      list = [];
+      readyPool.set(lookId, list);
+    }
+    list.push(fish);
+    return fish;
+  }
+
+  function ensurePoolForLooks(lookIds) {
+    for (const lookId of lookIds) {
+      for (let n = pooledCountForLook(lookId); n < poolTargetForLook(lookId); n++) createPooledFish(lookId);
+    }
+  }
+
+  function pooledFishForLooks(lookIds) {
+    const wanted = new Set(lookIds);
+    const out = [];
+    for (const [fish, meta] of pooledFish.entries()) {
+      if (!meta.stale && wanted.has(meta.lookId)) out.push(fish);
+    }
+    return out;
+  }
+
+  function clearFishPool() {
+    readyPool.clear();
+    for (const meta of pooledFish.values()) meta.stale = true;
+  }
+
+  function purgeStaleFreeFish() {
+    for (const [fish, meta] of pooledFish.entries()) {
+      if (!meta.stale || meta.busy) continue;
+      if (fish.group.parent) fish.group.parent.remove(fish.group);
+      disposeTree(fish.group);
+      pooledFish.delete(fish);
+    }
+  }
 
   function releaseAnchor(anchor) {
     if (!anchor) return;
@@ -278,7 +377,7 @@ export function createWarmup(game, engine) {
     };
   }
 
-  function buildShadowWarmScene(sourceRoot) {
+  function buildShadowWarmScene(sourceRoot, lightSource = sourceRoot) {
     ensureHelpers();
     const shadowScene = new THREE.Scene();
     const mats = [];
@@ -294,7 +393,7 @@ export function createWarmup(game, engine) {
 
     // WebGLShadowMap renders with scene = null (_emptyScene -> fog: null, environment: null)
     // while currentRenderState retains game.scene's lights & shadows!
-    const cleanShadowRig = sourceRoot ? mirrorSceneEnvAndLights(shadowScene, sourceRoot, game.camera) : () => {};
+    const cleanShadowRig = lightSource ? mirrorSceneEnvAndLights(shadowScene, lightSource, game.camera) : () => {};
     shadowScene.fog = null;
     shadowScene.environment = null;
 
@@ -396,6 +495,7 @@ export function createWarmup(game, engine) {
       syncDynamicLooks();
       return;
     }
+    if (spotKey !== activeSpotKey) clearFishPool();
     gen++;
     closeDrawSession();
     activeSpotKey = spotKey;
@@ -426,6 +526,9 @@ export function createWarmup(game, engine) {
   function compileMainAsync(myGen) {
     ensureHelpers();
     if (engine.noTransmissionAll) engine.noTransmissionAll(game.scene);
+    const pooledLookIds = activePoolLookIds();
+    ensurePoolForLooks(pooledLookIds);
+    const pooledRoots = pooledFishForLooks(pooledLookIds);
 
     const warmScene = new THREE.Scene();
     const ownedRoots = [];
@@ -446,6 +549,17 @@ export function createWarmup(game, engine) {
     disableFrustumCull(shiba.group);
     warmScene.add(shiba.group);
     ownedRoots.push(shiba.group);
+    const poolWarmGroups = [];
+    for (const fish of pooledRoots) {
+      const g = new THREE.Group();
+      const proxies = addBorrowedProxies(g, fish.group, {
+        allowTransmission: !!(engine.quality && engine.quality.transmission)
+      });
+      if (proxies.length > 0) {
+        warmScene.add(g);
+        poolWarmGroups.push(g);
+      }
+    }
 
     // Cover every mesh, InstancedMesh, Points and Line in game.scene (both hidden and off-frustum!)
     const borrowedMain = addBorrowedProxies(warmScene, game.scene, {
@@ -460,11 +574,12 @@ export function createWarmup(game, engine) {
     warmScene.add(aoMesh);
     ownedMats.push(aoNorm);
 
-    // Shadow depth scene matching WebGLShadowMap (game.scene lights + fog: null)
-    const { shadowScene, mats: shadowMats, cleanShadowRig } = buildShadowWarmScene(game.scene);
+    // Shadow depth scene matching WebGLShadowMap, including pooled fish materials and game lights
+    const { shadowScene, mats: shadowMats, cleanShadowRig } = buildShadowWarmScene(warmScene, game.scene);
 
     const extraTex = [...getSeafoodTextures()];
     collectTexturesFromObject(warmScene, extraTex);
+    collectTexturesFromObject(fishPoolRoot, extraTex);
     collectTexturesFromObject(shadowScene, extraTex);
     for (const t of extraTex) {
       if (!uploadedTex.has(t)) { renderer.initTexture(t); uploadedTex.add(t); }
@@ -488,9 +603,10 @@ export function createWarmup(game, engine) {
       liveShadowAnchor = { roots: [], mats: shadowMats };
       releaseAnchor(prevMain);
       releaseAnchor(prevShadow);
+      purgeStaleFreeFish();
 
       // Build small chunked draw items for 1x1 VBO + MSAA PSO warmup
-      pendingMainDrawItems = [...ownedRoots];
+      pendingMainDrawItems = [...ownedRoots, ...poolWarmGroups];
       const CHUNK = 6;
       for (let i = 0; i < borrowedMain.length; i += CHUNK) {
         const g = new THREE.Group();
@@ -507,6 +623,7 @@ export function createWarmup(game, engine) {
       cleanShadowRig();
       releaseAnchor({ roots: ownedRoots, mats: ownedMats });
       releaseAnchor({ roots: [], mats: shadowMats });
+      purgeStaleFreeFish();
       if (myGen === gen) { stage = 'compile-reveal'; status.stage = stage; }
     });
   }
@@ -714,6 +831,41 @@ export function createWarmup(game, engine) {
 
   return {
     status,
+    acquireFish(lookId) {
+      if (!lookId) return null;
+      const list = readyPool.get(lookId);
+      const fish = list && list.length ? list.pop() : null;
+      if (!fish) return null;
+      const meta = pooledFish.get(fish);
+      if (!meta) return null;
+      meta.busy = true;
+      fish.group.visible = true;
+      fish.group.position.set(0, 0, 0);
+      fish.group.rotation.set(0, 0, 0);
+      fish.group.scale.setScalar(1);
+      if (fish.group.parent) fish.group.parent.remove(fish.group);
+      fish.group.updateMatrixWorld(true);
+      return fish;
+    },
+    releaseFish(fish) {
+      const meta = pooledFish.get(fish);
+      if (!meta || !fish || !fish.group) return false;
+      meta.busy = false;
+      if (meta.stale) {
+        if (fish.group.parent) fish.group.parent.remove(fish.group);
+        disposeTree(fish.group);
+        pooledFish.delete(fish);
+        return true;
+      }
+      stashPooledFish(fish);
+      let list = readyPool.get(meta.lookId);
+      if (!list) {
+        list = [];
+        readyPool.set(meta.lookId, list);
+      }
+      if (!list.includes(fish)) list.push(fish);
+      return true;
+    },
     warmLookNow(lookId) {
       if (!lookId || warmedLooks.has(lookId)) return;
       const info = warmFishLook(lookId, 1);
@@ -756,6 +908,20 @@ export function createWarmup(game, engine) {
           status.looksDone = spotLooks.length - lookQueue.length;
           return;
         }
+        if (!customTexReady()) {
+          waitCustomT = 0;
+          stage = 'wait-customtex';
+          status.stage = stage;
+          return;
+        }
+        stage = 'compile-main';
+        status.stage = stage;
+        return;
+      }
+
+      if (stage === 'wait-customtex') {
+        waitCustomT = (waitCustomT || 0) + (Number.isFinite(dt) ? dt : 0.016);
+        if (!customTexReady() && waitCustomT < 0.65) return;
         stage = 'compile-main';
         status.stage = stage;
         return;

@@ -406,7 +406,19 @@ function makeArm(side, mats) {
           H.group.position.addScaledVector(a, stemS - along + (stemOff.get(fitId) || 0));
         }
         H.group.updateMatrixWorld(true);
-        const fitOpts = { thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null, search: 'perp', axis: a, id: fitId };
+        const fitOpts = {
+          thumb: hold.thumbT || null,
+          roles: hold.roles || null,
+          clear: hold.clear || null,
+          search: hold.search || 'perp',
+          axis: a,
+          id: fitId,
+          palmWant: hold.palmWant,
+          mayCurl: hold.mayCurl,
+          range: hold.range,
+          spreads: hold.spreads || null,
+          fw: hold.fw || null
+        };
         let sh = H.fit(poseName, hold.shapes, fitOpts);
         H.group.position.add(S[6].copy(sh).applyQuaternion(H.group.quaternion));
         H.group.updateMatrixWorld(true);
@@ -477,6 +489,7 @@ function makeArm(side, mats) {
           const sh = H.fit(hold.pose || 'grip', hold.shapes, {
             thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null,
             palmWant: hold.palmWant, mayCurl: hold.mayCurl, search: hold.search || null, axis: hold.fitAxis || null, range: hold.range,
+            spreads: hold.spreads || null, fw: hold.fw || null,
             id: hold.id || (side > 0 ? 'R' : 'L') + ':free'
           });
           H.group.position.add(S[6].copy(sh).applyQuaternion(H.group.quaternion));
@@ -570,7 +583,7 @@ function makeArm(side, mats) {
           H.fit(clampPose, hold.shapes, {
             thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null,
             palmWant: hold.palmWant, mayCurl: hold.mayCurl,
-            search: null, force: true,
+            search: null, force: true, spreads: hold.spreads || null, fw: hold.fw || null,
             id: (hold.id || (side > 0 ? 'R' : 'L')) + ':clamp'
           });
         }
@@ -861,7 +874,7 @@ const STATION = new Map();
 /* Oblique power grip around a rod handle at station `sAt`:
    `theta` (~0.55–0.58 rad, i.e. ~24°–26° oblique to the transverse palm knuckle line) places
    the index finger closer to the rod tip and the pinky closer to the butt with natural wrist ulnar deviation. */
-function wrapHold(rod, shapes, sAt, back, { theta = 0.90, tiltIn = 0.28, top = null, stem = null, between = null, thumbPoint = null, pose = 'wrap', roles = null, hand = 0, id = null, fixed = false } = {}) {
+function wrapHold(rod, shapes, sAt, back, { theta = 0.90, tiltIn = 0.28, top = null, stem = null, between = null, thumbPoint = null, pose = 'wrap', roles = null, hand = 0, id = null, fixed = false, palmWant = null, mayCurl = false, range = null, search = null, spreads = null, fw = null } = {}) {
   const axis = rod.axis;
   if (id) {
     const prev = STATION.get(id);
@@ -887,6 +900,12 @@ function wrapHold(rod, shapes, sAt, back, { theta = 0.90, tiltIn = 0.28, top = n
     q.addScaledVector(u, (rod.surfaceR ? rod.surfaceR(sAt + s1) : R) + rT);
     h.thumbT = { line: [p, q], press: true };
   }
+  if (palmWant != null) h.palmWant = palmWant;
+  if (range != null) h.range = range;
+  if (search) h.search = search;
+  if (spreads && spreads.length === 4) h.spreads = spreads.slice();
+  if (fw && fw.length === 4) h.fw = fw.slice();
+  if (mayCurl) h.mayCurl = true;
   h.thumb = axis.clone(); h.palm = h.back.clone().negate();
   return h;
 }
@@ -976,13 +995,19 @@ function holdsFor0(rod, kind, body, opts = {}) {
     if (isPowerBarrel) {
       // Offshore sea barrel knob: compact pinch-wrap with index/middle/ring, pinky curled clear
       h.roles = ['pad', 'wrap', 'wrap', 'curl'];
-      h.palmWant = 0.35;
+      h.palmWant = 0.42;
+      h.range = 0.024;
+      h.spreads = [0.26, 0.08, -0.10, -0.28];
+      h.fw = [1.55, 1.18, 0.94, 0.62];
       const thumbTop = kC.clone().addScaledVector(xHand, -(kr + 0.0096)).addScaledVector(yHand, 0.003);
       h.thumbT = { oppose: thumbTop, press: true };
     } else {
       // Flat EVA paddle / T-knob / fly & inline knob: crisp thumb + index/middle lateral-pad pinch
       h.roles = ['pad', 'pad', 'curl', 'curl'];
-      h.palmWant = 0;
+      h.palmWant = 0.12;
+      h.range = 0.022;
+      h.spreads = [0.30, 0.10, -0.12, -0.30];
+      h.fw = [1.75, 1.30, 0.70, 0.56];
       const thumbFace = kC.clone().addScaledVector(xHand, -(kr + 0.0092)).addScaledVector(yHand, -0.001);
       h.thumbT = { oppose: thumbFace, press: true };
     }
@@ -1008,6 +1033,7 @@ function holdsFor0(rod, kind, body, opts = {}) {
       clear: shapes.filter((q) => q.n === 'body' || q.n === 'rod' || q.n === 'stem'),
       roles: ['pad', 'pad', 'curl', 'curl'], palmWant: 0, id: 'L:bail',
       thumbT: { point: bp.clone().addScaledVector(rup, 0.026).addScaledVector(br, -0.012), press: false },
+      spreads: [0.30, 0.10, -0.12, -0.30], fw: [1.70, 1.28, 0.70, 0.56],
       xAx: xHand, yAx: yHand
     };
     h.thumb = h.xAx.clone().negate();
@@ -1055,13 +1081,15 @@ function holdsFor0(rod, kind, body, opts = {}) {
        oblique spiral cascade (~25°–28° oblique to palm crease, ~18° ulnar deviation). */
     const sR = -0.13 - 0.025 * lift;
     out.right = wrapHold(rod, shapes, sR, side(0.92, 0.22), {
-      hand: 1, id: 'R:pole', theta: 0.92, pose: 'sabre', top: side(0.08, 0.995)
+      hand: 1, id: 'R:pole', theta: 0.92, pose: 'sabre', top: side(0.06, 0.998),
+      palmWant: 0.62, mayCurl: true, spreads: [0.20, 0.06, -0.10, -0.24], fw: [1.30, 1.12, 0.96, 0.88]
     });
     const kL = clamp((lift - 0.04) / 0.35, 0, 1);
     if (kL > 0.001 && !opts.cast) {
       const sL = sR + 0.16 + 0.03 * kL;
       const h = wrapHold(rod, shapes, sL, side(-0.92, 0.22), {
-        hand: -1, id: 'L:pole', theta: 0.90, pose: 'sabre', top: side(-0.08, 0.995)
+        hand: -1, id: 'L:pole', theta: 0.90, pose: 'sabre', top: side(-0.06, 0.998),
+        palmWant: 0.60, mayCurl: true, spreads: [0.20, 0.06, -0.10, -0.24], fw: [1.24, 1.08, 0.96, 0.88]
       });
       h.lift = kL;
       out.left = h;
@@ -1075,17 +1103,23 @@ function holdsFor0(rod, kind, body, opts = {}) {
     if (kind === 'inline') {
       /* Ice rod: oblique cork grip behind inline reel, index extended along blank to feel bites */
       out.right = wrapHold(rod, shapes, sh - 0.082, side(0.92, 0.22), {
-        hand: 1, id: 'R:ice', theta: 0.88, top: side(0.08, 0.995), roles: ['point', 'wrap', 'wrap', 'wrap']
+        hand: 1, id: 'R:ice', theta: 0.88, top: side(0.08, 0.995), roles: ['point', 'wrap', 'wrap', 'wrap'],
+        palmWant: 0.68, mayCurl: true, spreads: [0.22, 0.06, -0.10, -0.26], fw: [1.56, 1.16, 0.98, 0.88]
       });
     } else {
       /* Spinning rod: reel stem straddled naturally between middle and ring fingers (between: [1, 2]),
          four fingers wrapped obliquely around cork/EVA grip, thumb pressing along upper crown. */
-      out.right = wrapHold(rod, shapes, sh - 0.034, side(0.92, 0.22), {
-        hand: 1, id: 'R:spin', stem, between: [1, 2], theta: 0.90, top: side(0.08, 0.995)
+      out.right = wrapHold(rod, shapes, sh - 0.032, side(0.92, 0.22), {
+        hand: 1, id: 'R:spin', stem, between: [1, 2], theta: 0.92, top: side(0.06, 0.998),
+        roles: ['point', 'wrap', 'wrap', 'wrap'], palmWant: 0.74, mayCurl: true, range: 0.03,
+        spreads: [0.22, 0.06, -0.10, -0.28], fw: [1.60, 1.22, 1.00, 0.88]
       });
     }
     if (kind !== 'inline' && knobOff(boxNow, rod)) {
-      out.left = wrapHold(rod, shapes, sh - lerp(0.13, 0.19, boxNow), side(-0.92, 0.22), { hand: -1, id: 'L:butt', theta: 0.90 });
+      out.left = wrapHold(rod, shapes, sh - lerp(0.13, 0.19, boxNow), side(-0.92, 0.22), {
+        hand: -1, id: 'L:butt', theta: 0.90, palmWant: 0.70, mayCurl: true,
+        spreads: [0.18, 0.06, -0.10, -0.26], fw: [1.18, 1.06, 0.96, 0.88]
+      });
     } else {
       out.left = knob();
     }
@@ -1106,20 +1140,24 @@ function holdsFor0(rod, kind, body, opts = {}) {
       const sp = reel.spool.getWorldPosition(new THREE.Vector3());
       const rl = reel.lineOnSpool ? reel.lineOnSpool() : 0.0128;
       const press = (opts.thumbPress || 0) * 0.0055;
-      thumbP = sp.addScaledVector(rup, rl * 0.88 + 0.0055 - press)
-        .addScaledVector(rright, 0.005)
-        .addScaledVector(axis, -0.004);
+      thumbP = sp.addScaledVector(rup, rl * 0.86 + 0.0058 - press)
+        .addScaledVector(rright, 0.0045)
+        .addScaledVector(axis, -0.008);
     }
-    const h = wrapHold(rod, shapes, tS - 0.003, side(0.92, 0.30), {
-      theta: 0.90, hand: 1, id: 'R:palm',
+    const h = wrapHold(rod, shapes, tS - 0.006, side(0.94, 0.34), {
+      theta: 0.94, tiltIn: 0.30, hand: 1, id: 'R:palm',
       stem: GV[7].copy(rod.base).addScaledVector(axis, tS).clone(), between: [0, 1],
-      top: side(0.08, 0.995), thumbPoint: thumbP,
-      roles: ['hook', 'wrap', 'wrap', 'wrap']
+      top: side(0.05, 0.998), thumbPoint: thumbP,
+      roles: ['hook', 'wrap', 'wrap', 'wrap'], palmWant: 0.90, mayCurl: true,
+      spreads: [0.26, 0.08, -0.12, -0.30], fw: [1.72, 1.18, 0.96, 0.84]
     });
     h.castSide = true;
     out.right = h;
     out.left = knobOff(boxNow, rod)
-      ? wrapHold(rod, shapes, seatS - 0.17, side(-0.92, 0.22), { hand: -1, id: 'L:butt', theta: 0.90 })
+      ? wrapHold(rod, shapes, seatS - 0.17, side(-0.92, 0.22), {
+        hand: -1, id: 'L:butt', theta: 0.90, palmWant: 0.70, mayCurl: true,
+        spreads: [0.18, 0.06, -0.10, -0.26], fw: [1.18, 1.06, 0.96, 0.88]
+      })
       : knob();
     return out;
   }
@@ -1136,11 +1174,15 @@ function holdsFor0(rod, kind, body, opts = {}) {
       .addScaledVector(rup, 0.049 + rl * 0.36 - press)
       .addScaledVector(rright, 0.005);
     out.right = wrapHold(rod, shapes, -0.008, side(0.92, 0.28), {
-      hand: 1, id: 'R:fore', theta: 0.90, top: side(0.08, 0.995),
-      thumbPoint: thumbSpool, roles: ['wrap', 'wrap', 'wrap', 'wrap']
+      hand: 1, id: 'R:fore', theta: 0.92, top: side(0.06, 0.998),
+      thumbPoint: thumbSpool, roles: ['wrap', 'wrap', 'wrap', 'wrap'],
+      palmWant: 0.84, mayCurl: true, spreads: [0.24, 0.07, -0.11, -0.28], fw: [1.36, 1.16, 0.98, 0.90]
     });
     out.left = knobOff(boxNow, rod)
-      ? wrapHold(rod, shapes, seatS - 0.17, side(-0.92, 0.22), { hand: -1, id: 'L:butt', theta: 0.90 })
+      ? wrapHold(rod, shapes, seatS - 0.17, side(-0.92, 0.22), {
+        hand: -1, id: 'L:butt', theta: 0.90, palmWant: 0.70, mayCurl: true,
+        spreads: [0.18, 0.06, -0.10, -0.26], fw: [1.18, 1.06, 0.96, 0.88]
+      })
       : knob();
     return out;
   }
@@ -1149,7 +1191,8 @@ function holdsFor0(rod, kind, body, opts = {}) {
     /* Fly Rod (Thumb-up Sabre Grip on Full-Wells Cork):
        Thumb forward on top crown of cork grip providing cast stop fulcrum, four fingers in oblique spiral. */
     out.right = wrapHold(rod, shapes, seatS + 0.115, side(0.92, 0.22), {
-      hand: 1, id: 'R:fly', theta: 0.92, pose: 'sabre', top: side(0.08, 0.995)
+      hand: 1, id: 'R:fly', theta: 0.92, pose: 'sabre', top: side(0.06, 0.998),
+      palmWant: 0.60, mayCurl: true, spreads: [0.20, 0.05, -0.10, -0.24], fw: [1.28, 1.10, 0.96, 0.88]
     });
     if (opts.crankFly) { out.left = knob(); return out; }
     const br = body && body.right ? body.right : rright, bf = body && body.fwd ? body.fwd : axis;
