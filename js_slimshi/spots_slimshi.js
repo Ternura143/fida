@@ -1916,16 +1916,7 @@ export function buildNeighbor(ctx) {
         alive: true
       };
     });
-    // Ensure 1~2 prized guardian trophy fish carry a golden protective halo (s.guarded = true)
-    const guardedNow = list.filter((s) => s.guarded);
-    if (guardedNow.length === 0 && list.length > 0) {
-      const ranked = list.slice().sort((a, b) => (b.len * 100 + b.q) - (a.len * 100 + a.q));
-      const guardCount = Math.min(ranked.length, rng() < 0.35 ? 1 : 2);
-      for (let i = 0; i < guardCount; i++) {
-        ranked[i].guarded = true;
-        ranked[i].q = Math.max(ranked[i].q, 88);
-      }
-    }
+    // Protected fish live indoors in the owner's Ecological Giant Tank; outdoor pond holds only unguarded fish!
     for (const s of list) {
       if (s.guarded) {
         s.guardHalo = makeGuardHalo(s.len);
@@ -1935,7 +1926,7 @@ export function buildNeighbor(ctx) {
     return list;
   }
 
-  const socFish = soc && Array.isArray(soc.fish) ? soc.fish.filter((x) => x && SPECIES_REF[x.id]) : [];
+  const socFish = soc && Array.isArray(soc.fish) ? soc.fish.filter((x) => x && SPECIES_REF[x.id] && !x.guarded) : [];
   const socFresh = socFish.filter((x) => !isSaltwaterSpecies(x.id)).slice(0, 12);
   const socSalt = socFish.filter((x) => isSaltwaterSpecies(x.id)).slice(0, 12);
 
@@ -1943,13 +1934,13 @@ export function buildNeighbor(ctx) {
     const id = freshPoolIds[i % freshPoolIds.length];
     const q0 = i < 2 ? Math.round(85 + rng() * 14) : Math.round(45 + rng() * 46);
     const sp0 = SPECIES_REF[id];
-    return { id, q: q0, guarded: i < 2, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
+    return { id, q: q0, guarded: false, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
   });
   const defaultSaltEntries = Array.from({ length: 10 }, (_, i) => {
     const id = saltPoolIds[i % saltPoolIds.length];
     const q0 = i < 2 ? Math.round(85 + rng() * 14) : Math.round(46 + rng() * 46);
     const sp0 = SPECIES_REF[id];
-    return { id, q: q0, guarded: i < 2, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
+    return { id, q: q0, guarded: false, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
   });
 
   const zoneFishes = {

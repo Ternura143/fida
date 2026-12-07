@@ -701,6 +701,25 @@ export function createAquarium(engine) {
     return aq;
   };
 
+  aq.countsByZone = (items = aq.allItems) => {
+    let pondFresh = 0, pondSalt = 0, tankFresh = 0, tankSalt = 0;
+    for (const c of (items || [])) {
+      if (!c) continue;
+      const spId = c.kind === 'fish' ? c.id : (!c.kind && c.species ? c.species : null);
+      if (!spId || !SPECIES[spId]) continue;
+      const salt = isSaltwaterFish(spId);
+      if (c.guarded) {
+        if (salt) tankSalt++; else tankFresh++;
+      } else {
+        if (salt) pondSalt++; else pondFresh++;
+      }
+    }
+    return {
+      pondFresh, pondSalt, pondTotal: pondFresh + pondSalt,
+      tankFresh, tankSalt, tankTotal: tankFresh + tankSalt
+    };
+  };
+
   aq.setSceneMode = (mode) => {
     const next = mode === 'pond' ? 'pond' : 'tank';
     const changed = next !== aq.sceneMode;
@@ -708,17 +727,30 @@ export function createAquarium(engine) {
     aq.focused = null;
     if (next === 'pond') { aq.yaw = 0.22; aq.pitch = 0.52; aq.dist = 4.55; }
     else { aq.yaw = 0.12; aq.pitch = 0.12; aq.dist = 3.9; }
+    // Smart salinity auto-match: if the newly entered room (pond vs indoor tank) only has fish in the other salinity, show them!
+    const zc = aq.countsByZone();
+    const curHas = next === 'tank'
+      ? (aq.waterType === 'salt' ? zc.tankSalt : zc.tankFresh)
+      : (aq.waterType === 'salt' ? zc.pondSalt : zc.pondFresh);
+    const otherHas = next === 'tank'
+      ? (aq.waterType === 'salt' ? zc.tankFresh : zc.tankSalt)
+      : (aq.waterType === 'salt' ? zc.pondFresh : zc.pondSalt);
+    if (curHas === 0 && otherHas > 0) {
+      aq.waterType = aq.waterType === 'salt' ? 'fresh' : 'salt';
+    }
     applyEnvironment();
-    spread();
+    rebuildFishModels();
     if (changed && _active) aq.playWalkIn(1.0);
     return aq.sceneMode;
   };
   aq.getSceneMode = () => aq.sceneMode;
 
   aq.countsByWater = (items = aq.allItems) => {
+    const wantTank = aq.sceneMode === 'tank';
     let fresh = 0, salt = 0;
     for (const c of (items || [])) {
       if (!c) continue;
+      if (Boolean(c.guarded) !== wantTank) continue;
       const spId = c.kind === 'fish' ? c.id : (!c.kind && c.species ? c.species : null);
       if (!spId || !SPECIES[spId]) continue;
       if (isSaltwaterFish(spId)) salt++;
@@ -739,14 +771,17 @@ export function createAquarium(engine) {
     if (aq.shiba) { root.remove(aq.shiba.group); disposeTree(aq.shiba.group); aq.shiba = null; }
 
     const wantSalt = aq.waterType === 'salt';
-    const filteredFish = (aq.allItems || []).filter((c) => c && c.kind === 'fish' && SPECIES[c.id] && isSaltwaterFish(c.id) === wantSalt);
+    const wantGuarded = aq.sceneMode === 'tank';
+    const filteredFish = (aq.allItems || []).filter(
+      (c) => c && c.kind === 'fish' && SPECIES[c.id] && Boolean(c.guarded) === wantGuarded && isSaltwaterFish(c.id) === wantSalt
+    );
     const nFish = Math.min(MAX_SHOWN, filteredFish.length);
     const crowd = nFish > 5 ? Math.sqrt(5 / nFish) : 1;
 
     for (const c of (aq.allItems || [])) {
       if (!c) continue;
       if (c.kind === 'shiba') {
-        if (!aq.shiba) {
+        if (!wantGuarded && !aq.shiba) {
           aq.shiba = buildShiba();
           aq.shiba.group.scale.setScalar(0.9);
           root.add(aq.shiba.group);
@@ -755,7 +790,7 @@ export function createAquarium(engine) {
         continue;
       }
       if (c.kind !== 'fish' || !SPECIES[c.id]) continue;
-      if (isSaltwaterFish(c.id) !== wantSalt || aq.fish.length >= MAX_SHOWN) continue;
+      if (Boolean(c.guarded) !== wantGuarded || isSaltwaterFish(c.id) !== wantSalt || aq.fish.length >= MAX_SHOWN) continue;
       const model = buildFish(SPECIES[c.id].look, { detail: 0.6 });
       const L = clamp((c.lengthCm / 100) * 1.36, 0.18, 0.52) * crowd;
       model.group.scale.setScalar(L);
@@ -764,14 +799,8 @@ export function createAquarium(engine) {
       const box = new THREE.Box3().setFromObject(model.group);
       const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
       const len = Math.max(size.z, L);
-      let shell = null;
-      if (c.guarded) {
-        shell = new THREE.Mesh(shellGeo, shellMat);
-        shell.scale.set(size.x * 0.62 + 0.02, size.y * 0.62 + 0.02, size.z * 0.6 + 0.02);
-        shell.userData.mid = mid;
-        shell.renderOrder = 11;
-        fishGroup.add(shell);
-      }
+      // Protected fish live safely inside the indoor glass tank, so no artificial bubble shell is needed around their body
+      const shell = null;
       const k = aq.fish.length;
       const benthic = BOTTOM_DWELLERS.has(c.id);
       aq.fish.push({
