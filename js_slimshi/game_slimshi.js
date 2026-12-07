@@ -31,6 +31,7 @@ import { createSightFishing } from './sightfish_slimshi.js';
 import { flushCustomTexGPU } from './customtex_slimshi.js';
 import { enforceCameraSafeShell, obstacleRodLift, resolveFishRestHeight } from './contact_slimshi.js';
 import { createWalkShoreSystem } from './walkshore_slimshi.js';
+import { preloadScansForSpot } from './scan_slimshi.js';
 
 /* the day of the year a season stands for; the frozen lake is always winter */
 export function seasonDayOf(season, spotId) {
@@ -40,6 +41,23 @@ export function seasonDayOf(season, spotId) {
   // 'auto': today's date
   const now = new Date(), start = new Date(now.getFullYear(), 0, 0);
   return Math.floor((now - start) / 86400000);
+}
+
+function mobileFirstPersonComfort(aspectHint = 1) {
+  let coarse = false;
+  try { coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; } catch (_) { coarse = false; }
+  const w = typeof window !== 'undefined' ? window.innerWidth || 0 : 0;
+  const h = typeof window !== 'undefined' ? window.innerHeight || 0 : 0;
+  const shortEdge = Math.min(w || 0, h || 0);
+  const aspect = Number.isFinite(aspectHint) && aspectHint > 0 ? aspectHint : (w && h ? w / h : 1);
+  const handsetK = coarse ? 1 : clamp((760 - shortEdge) / 220, 0, 1);
+  const narrowK = clamp((0.92 - aspect) / 0.30, 0, 1);
+  const strength = Math.max(handsetK, narrowK);
+  return {
+    active: strength > 0.01,
+    retreat: lerp(0.06, 0.18, strength),
+    fovBoost: lerp(3.0, 7.0, strength)
+  };
 }
 
 export function createGame(engine, input) {
@@ -81,11 +99,31 @@ export function createGame(engine, input) {
     chum: { until: 0, strength: 0, at: new THREE.Vector3() }, scared: false, scaredUntil: 0,
     state: 'idle',        // idle (menus over a live scene) | play | reveal
     catch: null, pipOn: profile.settings.pipOn !== false, polarized: !!profile.settings.polarized, paused: false,
-    warmingCurtain: false, preBakeYaw: null, walkIn: null,
+    warmingCurtain: false, preBakeYaw: null, walkIn: null, liveBakeActive: false, perfGuardLevel: 0,
+    scanWarmStatus: { spotId: null, ready: true, pending: 0 },
     floaters: [],         // blasted fish floating belly up
     view: 'swim', aq: null
   };
   game.walkshore = createWalkShoreSystem(game);
+
+  function applyPerfGuardToWaters(level = 0) {
+    const waters = [game.water, ...((game.spot && game.spot.extraWater) || [])];
+    for (const w of waters) {
+      if (!w || !w.uniforms || !w.uniforms.uUseRefl) continue;
+      if (w._perfBaseRefl == null) w._perfBaseRefl = w.uniforms.uUseRefl.value;
+      w.uniforms.uUseRefl.value = level >= 1 ? 0 : w._perfBaseRefl;
+    }
+  }
+
+  game.applyRuntimePerfGuard = (avgDt = 0, avgWork = 0) => {
+    let level = 0;
+    if (avgDt > 0.031 || avgWork > 23) level = 1;
+    if (avgDt > 0.039 || avgWork > 29) level = 2;
+    if (level === game.perfGuardLevel) return level;
+    game.perfGuardLevel = level;
+    applyPerfGuardToWaters(level);
+    return level;
+  };
 
   game.lookSens = () => clamp(Number(profile.settings && profile.settings.lookSens) || 1.15, 0.4, 2.2);
   game.obstacleRodLift = (base, yaw, pitch, len, maxLift = 0.92) => obstacleRodLift(game, base, yaw, pitch, len, maxLift);
@@ -164,7 +202,29 @@ export function createGame(engine, input) {
 
   /* ---------- loading ---------- */
 
+  function primeSpotScans(spotId) {
+    const tag = `${spotId}|${Date.now()}|${Math.random().toString(36).slice(2, 8)}`;
+    game.scanWarmTag = tag;
+    game.scanWarmStatus.spotId = spotId;
+    game.scanWarmStatus.pending = 1;
+    game.scanWarmStatus.ready = false;
+    const p = preloadScansForSpot(spotId);
+    game.pendingScanWarmup = p;
+    p.catch(() => null).finally(() => {
+      Promise.resolve().then(() => {
+        if (game.scanWarmTag !== tag || game.scanWarmStatus.spotId !== spotId) return;
+        game.scanWarmStatus.pending = 0;
+        game.scanWarmStatus.ready = true;
+        bus.emit('scan-preload-ready', { spotId });
+      });
+    });
+    return p;
+  }
+
   game.load = (spotId, modeId) => {
+    game.warmingCurtain = true;
+    game.liveBakeActive = false;
+    game.perfGuardLevel = 0;
     // leaving mid-fight must not leave the reel whine, drag scream or line whoosh running
     setContinuous({});
     setLineState(0, 0, 0.25, 0, 0, modeId || game.modeId);
@@ -180,6 +240,7 @@ export function createGame(engine, input) {
     if (game.blastAnim) { scene.remove(game.blastAnim.stick || game.blastAnim); game.blastAnim = null; }
     game.murkUntil = 0; game.murkSave = null; game.ownerComing = 0;
     const def = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
+    primeSpotScans(def.id);
     const build = SPOT_BUILDERS[def.id] || SPOT_BUILDERS.reservoir;
     // a raid on a real player's pond (social_slimshi.js) passes their name and fish in
     const spot = build({ quality: engine.quality, fx, sky, social: def.id === 'neighbor' && game.social ? game.social.raidInfo() : null });
@@ -202,6 +263,7 @@ export function createGame(engine, input) {
     fx.setRain(sky.weather.rain);
     game.life = createLife(scene, spot, fx, { sea: def.id === 'harbor' });
     game.life2 = createLife2(game, spot);
+    applyPerfGuardToWaters(0);
     // things that can stand between the float camera and the float
     game.occluders = [];
     spot.root.traverse((o) => {
@@ -227,6 +289,9 @@ export function createGame(engine, input) {
 
   game.setMode = (modeId) => {
     if (!game.spotDef.modes.includes(modeId)) return;
+    game.warmingCurtain = true;
+    game.liveBakeActive = false;
+    game.perfGuardLevel = 0;
     setContinuous({});
     setLineState(0, 0, 0.25, 0, 0, modeId);
     bus.emit('spot-loaded', { spot: game.spotDef, mode: modeId });
@@ -235,6 +300,7 @@ export function createGame(engine, input) {
     for (const c of transient) { if (c.parent) c.parent.remove(c); disposeTree(c); }
     game.modeId = modeId;
     game.mode = MODE_BUILDERS[modeId](game);
+    applyPerfGuardToWaters(0);
     profile.lastMode = modeId; save();
     if (game.mode.setGlow) game.mode.setGlow(sky.current.night);
   };
@@ -1722,6 +1788,10 @@ export function createGame(engine, input) {
       const maxBoost = lerp(16.5, 11.8, clamp((fovT - 50) / 16, 0, 1));
       fovT = Math.min(75, fovT + pEase * maxBoost);
     }
+    const mobileComfort = mobileFirstPersonComfort(camAsp);
+    if (mobileComfort.active && game.view === 'swim' && game.state === 'play') {
+      fovT = Math.min(78, fovT + mobileComfort.fovBoost);
+    }
     const heavyTrack = netTool === 'harpoon' || netTool === 'gaff';
     game.frameYaw = damp(game.frameYaw || 0, fwY, 1.3, dt);
     game.framePitch = damp(game.framePitch || 0, fwP, 1.3, dt);
@@ -1769,10 +1839,11 @@ export function createGame(engine, input) {
       const jx = rand(-sh, sh) + fo.x;
       const jy = rand(-sh, sh) + fo.y;
       const jz = fo.z || 0;
+      const comfortRetreat = (mobileComfort.active && game.view === 'swim' && game.state === 'play') ? mobileComfort.retreat : 0;
       camera.position.set(
-        pos.x + rX * jx + fX * jz,
+        pos.x + rX * jx + fX * (jz - comfortRetreat),
         pos.y + jy,
-        pos.z + rZ * jx + fZ * jz
+        pos.z + rZ * jx + fZ * (jz - comfortRetreat)
       );
       let camRoll = roll + fo.roll + walkRoll;
       if (spot.boat) {
@@ -2008,9 +2079,10 @@ export function createGame(engine, input) {
     renderParity = (renderParity + 1) & 1023;
     const spotChanged = game.spot !== lastShadowSpot;
     if (spotChanged) lastShadowSpot = game.spot;
+    const liveBakeActive = !!game.liveBakeActive;
     // Stagger shadow map (even frames) and planar water reflection (odd frames) so both heavy secondary passes never stack
-    const idleStride = game.state === 'idle' ? 4 : 2;
-    renderer.shadowMap.needsUpdate = spotChanged || (renderParity % idleStride === 0);
+    const idleStride = liveBakeActive ? 1 : (game.perfGuardLevel >= 2 ? (game.state === 'idle' ? 4 : 6) : (game.state === 'idle' ? 4 : 2));
+    renderer.shadowMap.needsUpdate = liveBakeActive || spotChanged || (renderParity % idleStride === 0);
     if (game.view === 'aquarium') { game.lastPip = null; reveal.pass.enabled = false; cook.pass.enabled = false; engine.render(game.aq.scene, game.aq.camera, null); return; }
     const p = game.pip();
     game.lastPip = p;
@@ -2018,12 +2090,13 @@ export function createGame(engine, input) {
   };
 
   engine.beforeRender.push((r, s, c) => {
+    const liveBakeActive = !!game.liveBakeActive;
     const reflStride = game.state === 'idle' ? 3 : 2;
     if (game.skipReflOnce > 0) {
       game.skipReflOnce -= 1;
       return;
     }
-    if (game.water && (renderParity % reflStride === 1 || renderParity <= 2)) {
+    if (game.water && (liveBakeActive || (game.perfGuardLevel < 1 && (renderParity % reflStride === 1 || renderParity <= 2)))) {
       const bagWasVis = net.bag && net.bag.visible;
       if (bagWasVis) net.bag.visible = false;
       game.water.renderReflection(r, s, c, engine.quality, engine.width * r.getPixelRatio(), engine.height * r.getPixelRatio());
@@ -2036,8 +2109,13 @@ export function createGame(engine, input) {
   game.warmup = createWarmup(game, engine);
   game.isWarming = () => !!(game.warmup && !game.warmup.status.ready);
   game.sightFish = createSightFishing(game);
+  let sightFishPopulateKey = '';
   bus.on('spot-loaded', () => {
-    if (game.sightFish && game.spot) game.sightFish.populateForSpot(game.spot, game.spotDef);
+    if (!game.sightFish || !game.spot) return;
+    const nextKey = `${game.spot.id || ''}|${game.modeId || ''}`;
+    if (nextKey === sightFishPopulateKey && !game.warmingCurtain && game.state === 'play') return;
+    sightFishPopulateKey = nextKey;
+    game.sightFish.populateForSpot(game.spot, game.spotDef);
   });
   // what lives for the whole session (sky, fx pools, hands, legs, net, sightFish); everything else in the
   // scene belongs to a swim or a method and is freed when it goes

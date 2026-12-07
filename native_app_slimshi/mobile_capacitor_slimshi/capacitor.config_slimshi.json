@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json.schemastore.org/capacitor",
+  "appId": "com.slimshi.fida.mobile",
+  "appName": "Fida Mobile Slimshi",
+  "webDir": "web_slimshi",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#081214",
+  "server": {
+    "hostname": "fida.mobile.slimshi",
+    "androidScheme": "https",
+    "iosScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "ios": {
+    "contentInset": "always",
+    "scrollEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "showSpinner": false,
+      "backgroundColor": "#081214ff"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#081214",
+      "overlaysWebView": true
+    }
+  }
+}

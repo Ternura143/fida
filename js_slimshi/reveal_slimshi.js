@@ -369,6 +369,7 @@ export function createReveal(engine, mainScene) {
   const fishPool = new Map();
   const junkPool = new Map();
   const shibaPool = [];
+  let warmBakeItems = null;
 
   function tuneRevealFish(fish, isDead = false) {
     if (!fish || !fish.group) return fish;
@@ -483,6 +484,88 @@ export function createReveal(engine, mainScene) {
     for (const lookId of [...new Set((looks || []).filter(Boolean))]) ensureFishItem(lookId);
     if (includeShiba) ensureShibaItem();
     for (const junkId of [...new Set((junkKinds || []).filter(Boolean))]) ensureJunkItem(junkId);
+  };
+
+  R.acquireWarmFishItem = (lookId) => {
+    if (!lookId) return null;
+    const list = fishPool.get(lookId) || fishPool.set(lookId, []).get(lookId);
+    const item = list.length ? list.pop() : createFishItem(lookId) && fishPool.get(lookId).pop();
+    return item || null;
+  };
+
+  R.releaseWarmItem = (item) => releasePooledItem(item);
+
+  R.endWarmBake = () => {
+    grip.visible = false;
+    pass.enabled = false;
+    pass.amount = 0;
+    if (warmBakeItems) {
+      for (const item of warmBakeItems) {
+        if (!item || !item.holder) continue;
+        if (item.holder.parent) item.holder.parent.remove(item.holder);
+        resetPooledHolder(item.holder);
+      }
+    }
+    warmBakeItems = null;
+    for (let i = 0; i < DN; i++) {
+      D[i].active = false;
+      D[i].y = -99;
+      dpos[i * 3 + 1] = -99;
+      dmeta[i * 3 + 1] = 0;
+    }
+    dg.attributes.position.needsUpdate = true;
+    dg.attributes.aDrop.needsUpdate = true;
+  };
+
+  R.beginWarmBake = (items = [], step = 0, total = 1) => {
+    R.endWarmBake();
+    warmBakeItems = (items || []).filter(Boolean);
+    scene.environment = studioEnv;
+    pass.enabled = true;
+    pass.amount = 1;
+    const aspect = engine.width / engine.height;
+    camera.aspect = aspect;
+    camera.position.set(aspect > 1 ? 0.20 : 0.08, 0.04, aspect > 1 ? 1.34 : 1.52);
+    camera.lookAt(0, 0.03, 0);
+    camera.updateProjectionMatrix();
+    scale.setKg(2.4 + (step % 3) * 0.3);
+    scale.show('2.4', true);
+    const count = Math.max(1, warmBakeItems.length);
+    for (let i = 0; i < warmBakeItems.length; i++) {
+      const item = warmBakeItems[i];
+      const x = (i - (count - 1) * 0.5) * 0.26;
+      const yaw = -0.22 + (i - (count - 1) * 0.5) * 0.18 + (step - total * 0.5) * 0.025;
+      const swing = (i % 2 === 0 ? 1 : -1) * 0.05;
+      item.holder.visible = true;
+      item.holder.position.set(x, 0.02, 0);
+      item.holder.rotation.set(0.10, Math.PI / 2 + yaw, swing);
+      item.holder.scale.setScalar(item.fish ? 0.38 + i * 0.02 : 0.30);
+      item.holder.updateMatrixWorld(true);
+      scene.add(item.holder);
+      if (item.fish) {
+        item.fish.animate(1.05 + i * 0.09, {
+          speed: 0.26,
+          struggle: 0.10,
+          bend: 0.15,
+          gulp: 0.24,
+          sway: 0.16,
+          wetness: 1.18
+        });
+      } else if (item.shiba) {
+        item.shiba.animate(0.85 + i * 0.1);
+      }
+      if (i === 0) {
+        grip.visible = true;
+        grip.position.copy(item.holder.position);
+        grip.rotation.set(0.03, Math.PI / 2 + yaw, swing);
+        scale.group.position.set(item.holder.position.x, item.holder.position.y + 0.33, 0);
+        scale.group.scale.setScalar(1);
+        scale.group.rotation.set(0, yaw * 0.22, swing * 0.6);
+      }
+    }
+    spawnDropXYZ(0, -0.08, 0, 6 + count * 2, 0.06, 1, 0.012);
+    dg.attributes.position.needsUpdate = true;
+    dg.attributes.aDrop.needsUpdate = true;
   };
 
   function spawnDropXYZ(x, y, z, n = 1, spread = 0.02, burst = 0, baseSize = 0.011) {

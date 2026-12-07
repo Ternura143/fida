@@ -15,7 +15,7 @@ import { SPECIES } from './content_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, handSamples, POSES as HP, preloadChefHands } from './cookhands_slimshi.js';
 import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, attachScanInBox } from './cookset_slimshi.js';
-import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf } from './dishes_slimshi.js';
+import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf, dishName, dishAffinityOf, freshnessOf } from './dishes_slimshi.js';
 import { applyCustomMap } from './customtex_slimshi.js';
 import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
 import { RECIPES } from './recipes_slimshi.js';
@@ -60,6 +60,73 @@ function seg(t, a, b, kind = 'io') {
   return easeIO(u);
 }
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const starRow = (n) => '★★★★★'.slice(0, Math.max(0, Math.min(5, n))) + '☆'.repeat(Math.max(0, 5 - Math.max(0, Math.min(5, n))));
+const pct = (v) => `${Math.round((Number(v) || 0) * 100)}%`;
+function speciesLabel(c, lang = 'zh') {
+  const sp = (c && SPECIES[c.id]) || null;
+  if (lang === 'en') return (sp && (sp.en || sp.nameEn || sp.labelEn)) || (c && c.id) || 'fish';
+  return (sp && (sp.zh || sp.nameZh || sp.labelZh)) || (c && c.id) || '鲜鱼';
+}
+function cookFastPath(engine, q = null) {
+  const quality = q || (engine && engine.quality) || {};
+  const cores = Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0;
+  const mem = Number(typeof navigator !== 'undefined' && navigator.deviceMemory) || 0;
+  const dpr = Number(typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  const px = Math.max(1, (engine && engine.width) || (typeof window !== 'undefined' ? window.innerWidth : 1280)) *
+    Math.max(1, (engine && engine.height) || (typeof window !== 'undefined' ? window.innerHeight : 720)) *
+    Math.min(2, dpr);
+  return !!(quality.fastPath || quality.low || (quality.ao || 0) <= 0.34 || (quality.msaa || 0) <= 0 || (cores && cores <= 4) || (mem && mem <= 6) || (px > 2400000 && cores && cores <= 8));
+}
+function cookQuality(q, fastPath) {
+  const base = q ? { ...q } : { ao: 0.5, msaa: 0 };
+  if (!fastPath) return base;
+  return { ...base, ao: 0, msaa: 0, fastPath: true };
+}
+function buildCraftTimeline(st, dish) {
+  const d = Math.max(10, st && st.duration ? st.duration : 16);
+  const fireBand = dish && /蒸|白灼|刺身/.test(dish.id)
+    ? [0.54, 0.72]
+    : dish && /汤|yutang|soup/.test(dish.recipe || '')
+      ? [0.46, 0.60]
+      : dish && /hongshao|suancai|kaoyu|zha|tieban|baochao|xiangjian|youmen|jiaoyanxia/.test(dish.id)
+        ? [0.58, 0.74]
+        : [0.50, 0.68];
+  return [
+    {
+      key: 'knife',
+      titleZh: '第一式 · 运刀改花',
+      promptZh: (dish && dish.knifeWorkZh) || '看准翠玉甜区，轻点落刀，纹理会自己开花。',
+      start: Math.max(0.9, d * 0.10),
+      end: Math.min(d * 0.32, d - 6.2)
+    },
+    {
+      key: 'fire',
+      titleZh: '第二式 · 文武控火',
+      promptZh: (dish && dish.heatRuleZh) || '按住升温，松手稳火，把锅气卡进最甜的火候带。',
+      start: Math.max(2.6, d * 0.32),
+      end: Math.min(d * 0.78, d - 2.8),
+      zone: fireBand
+    },
+    {
+      key: 'finish',
+      titleZh: '第三式 · 热油激香',
+      promptZh: (dish && dish.finishCueZh) || '出锅瞬间轻按一下，让滚油沿着葱丝开香。',
+      start: Math.max(5.4, d * 0.78),
+      end: Math.max(d - 0.12, d * 0.94)
+    }
+  ];
+}
+function craftTierTitle(score) {
+  if (score >= 98) return '神厨·极品五星（天下一鲜）';
+  if (score >= 95) return '★★★★★ 极品神肴';
+  if (score >= 90) return '★★★★ 满堂鲜香';
+  return '★★★★ 主厨稳出';
+}
+function craftMetricNote(score, good, mid) {
+  if (score >= 95) return good;
+  if (score >= 86) return mid;
+  return '尚有余韵';
+}
 
 /* ------------------------------------------------------------------ painted maps */
 
@@ -4488,10 +4555,11 @@ export function createCook(engine) {
   };
 
   const pass = new CookPass(scene, camera);
-  pass.configure(engine.quality);
+  pass.configure(cookQuality(engine.quality, cookFastPath(engine)));
   // the engine rebuilds its composer on a quality change; follow its msaa and AO
-  bus.on('quality', (q) => { try { pass.configure(q); } catch (_) { /* keep the last setting */ } });
+  bus.on('quality', (q) => { try { pass.configure(cookQuality(q, cookFastPath(engine, q))); } catch (_) { /* keep the last setting */ } });
   const drips = new Drips(scene, 160, { color: 0xdcecff, size: 0.0045, opacity: 0.9 });
+  const finishSpark = new Drips(scene, 108, { color: 0xffdf98, size: 0.0055, opacity: 0.95, grav: 11.6 });
   const steam = new Steam(scene, 320);
   // the steam fades where it meets the world: it is left out of the depth prepass it reads
   pass.softObjects = [steam.mesh, drips.points];
@@ -4518,6 +4586,502 @@ export function createCook(engine) {
     lights: { key, fill, rim, hemi }, arms
   };
 
+  const craftHud = document.createElement('div');
+  craftHud.id = 'cook-craft-hud';
+  craftHud.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:41;display:none;pointer-events:none;color:#2f2418;font:500 14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
+  craftHud.innerHTML = `
+    <style>
+      #cook-craft-hud .cook-craft-shell{max-width:1220px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(290px,.78fr);gap:14px;align-items:end}
+      #cook-craft-hud .cook-craft-panel{pointer-events:auto;background:linear-gradient(180deg,rgba(251,247,240,.9),rgba(243,235,223,.78));border:1px solid rgba(126,93,61,.16);box-shadow:0 18px 55px rgba(49,31,16,.16),inset 0 1px 0 rgba(255,255,255,.52);backdrop-filter:blur(16px) saturate(1.05);border-radius:24px;padding:16px 18px}
+      #cook-craft-hud .cook-craft-stack{display:grid;gap:14px}
+      #cook-craft-hud .cook-craft-kicker{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:#9e7d57}
+      #cook-craft-hud .cook-craft-title{font-size:24px;line-height:1.15;font-weight:700;color:#2a2017}
+      #cook-craft-hud .cook-craft-sub{margin-top:4px;color:#6b5a48}
+      #cook-craft-hud .cook-craft-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.56);border:1px solid rgba(126,93,61,.12);font-size:12px;color:#7a624b}
+      #cook-craft-hud .cook-craft-fast{justify-self:end}
+      #cook-craft-hud .cook-craft-choice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}
+      #cook-craft-hud .cook-craft-card{padding:14px;border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(248,242,233,.88));border:1px solid rgba(126,93,61,.12);display:grid;gap:8px;min-height:188px}
+      #cook-craft-hud .cook-craft-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+      #cook-craft-hud .cook-craft-card-title{font-size:18px;font-weight:700;color:#2b2118}
+      #cook-craft-hud .cook-craft-card-kitchen{font-size:12px;color:#8b6d4f}
+      #cook-craft-hud .cook-craft-badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid rgba(126,93,61,.08);background:rgba(255,255,255,.58)}
+      #cook-craft-hud .cook-craft-tags{display:flex;flex-wrap:wrap;gap:6px}
+      #cook-craft-hud .cook-craft-tag{padding:4px 10px;border-radius:999px;background:rgba(141,176,168,.14);color:#51665e;font-size:12px}
+      #cook-craft-hud .cook-craft-mini{font-size:12px;color:#6c5a48}
+      #cook-craft-hud .cook-craft-button{appearance:none;border:0;border-radius:14px;padding:11px 14px;background:linear-gradient(180deg,#8f6c46,#7a5735);color:#fff7ef;font-weight:700;letter-spacing:.02em;cursor:pointer;box-shadow:0 10px 24px rgba(98,63,29,.22)}
+      #cook-craft-hud .cook-craft-button.alt{background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(240,232,221,.96));color:#6e5438;border:1px solid rgba(126,93,61,.14);box-shadow:none}
+      #cook-craft-hud .cook-craft-button[data-active="1"]{background:linear-gradient(180deg,#6e8f74,#5a7a60);color:#f7fff7}
+      #cook-craft-hud .cook-craft-run{display:grid;gap:12px}
+      #cook-craft-hud .cook-craft-run-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+      #cook-craft-hud .cook-craft-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+      #cook-craft-hud .cook-craft-stage{padding:14px 14px 12px;border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.48),rgba(246,239,229,.92));border:1px solid rgba(126,93,61,.10);display:grid;gap:10px}
+      #cook-craft-hud .cook-craft-stage-title{font-size:18px;font-weight:700;color:#2d2219}
+      #cook-craft-hud .cook-craft-stage-prompt{font-size:13px;color:#6a5847}
+      #cook-craft-hud .cook-craft-meters{display:grid;gap:8px}
+      #cook-craft-hud .cook-craft-meter{position:relative;height:18px;border-radius:999px;background:rgba(118,86,56,.10);overflow:hidden;border:1px solid rgba(118,86,56,.08)}
+      #cook-craft-hud .cook-craft-zone{position:absolute;top:2px;bottom:2px;border-radius:999px;background:linear-gradient(90deg,rgba(143,196,171,.32),rgba(116,188,157,.54));box-shadow:0 0 12px rgba(92,152,132,.18)}
+      #cook-craft-hud .cook-craft-cursor{position:absolute;top:-2px;bottom:-2px;width:10px;border-radius:999px;background:linear-gradient(180deg,#fffdfa,#e7c585);box-shadow:0 0 0 2px rgba(255,255,255,.65),0 0 16px rgba(245,182,89,.35)}
+      #cook-craft-hud .cook-craft-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,rgba(242,184,64,.55),rgba(217,96,44,.68))}
+      #cook-craft-hud .cook-craft-cta{appearance:none;border:0;border-radius:16px;padding:12px 16px;background:linear-gradient(180deg,#2f3c33,#3d5a48);color:#f8fff8;font-weight:700;letter-spacing:.04em;cursor:pointer;box-shadow:0 12px 28px rgba(44,68,53,.28)}
+      #cook-craft-hud .cook-craft-hint{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#776655}
+      #cook-craft-hud .cook-craft-feedback{min-height:20px;font-size:13px;font-weight:700;color:#7f633e}
+      #cook-craft-hud .cook-craft-score-grid{display:grid;gap:10px}
+      #cook-craft-hud .cook-craft-metric{padding:12px;border-radius:16px;background:rgba(255,255,255,.42);border:1px solid rgba(126,93,61,.10);display:grid;gap:6px}
+      #cook-craft-hud .cook-craft-metric-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
+      #cook-craft-hud .cook-craft-metric-label{font-size:13px;color:#7b654d}
+      #cook-craft-hud .cook-craft-metric-value{font-size:19px;font-weight:700;color:#2e2319}
+      #cook-craft-hud .cook-craft-metric-bar{height:8px;border-radius:999px;background:rgba(118,86,56,.10);overflow:hidden}
+      #cook-craft-hud .cook-craft-metric-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#8fc4ab,#f0b04c)}
+      #cook-craft-hud .cook-craft-metric-note{font-size:12px;color:#796754}
+      #cook-craft-hud .cook-craft-result{padding:14px;border-radius:18px;background:linear-gradient(180deg,rgba(250,246,240,.85),rgba(242,233,220,.94));border:1px solid rgba(126,93,61,.12);display:grid;gap:8px}
+      #cook-craft-hud .cook-craft-result-title{font-size:20px;font-weight:700;color:#2b2017}
+      #cook-craft-hud .cook-craft-result-sub{font-size:13px;color:#6b5a48}
+      #cook-craft-hud .cook-craft-result-row{display:flex;flex-wrap:wrap;gap:8px}
+      #cook-craft-hud .cook-craft-result-pill{padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.56);border:1px solid rgba(126,93,61,.10);font-size:12px;color:#6f5940}
+      @media (max-width: 980px){
+        #cook-craft-hud{left:10px !important;right:10px !important;bottom:calc(10px + env(safe-area-inset-bottom,0px)) !important}
+        #cook-craft-hud .cook-craft-shell{grid-template-columns:1fr}
+        #cook-craft-hud .cook-craft-run-head{flex-direction:column}
+        #cook-craft-hud .cook-craft-actions{justify-content:flex-start}
+      }
+    </style>
+    <div class="cook-craft-shell">
+      <div class="cook-craft-stack">
+        <section class="cook-craft-panel">
+          <div class="cook-craft-run-head">
+            <div>
+              <div class="cook-craft-kicker">宋韵备菜席单</div>
+              <div class="cook-craft-title" data-role="choice-title"></div>
+              <div class="cook-craft-sub" data-role="choice-sub"></div>
+            </div>
+            <div class="cook-craft-chip cook-craft-fast" data-role="fast-badge"></div>
+          </div>
+          <div class="cook-craft-choice-list" data-role="choice-list"></div>
+        </section>
+        <section class="cook-craft-panel cook-craft-run">
+          <div class="cook-craft-run-head">
+            <div>
+              <div class="cook-craft-kicker">主厨微交互</div>
+              <div class="cook-craft-title" data-role="dish-title"></div>
+              <div class="cook-craft-sub" data-role="dish-sub"></div>
+            </div>
+            <div class="cook-craft-actions">
+              <button class="cook-craft-button alt" data-cook-action="assist">顺手提鲜</button>
+              <button class="cook-craft-button alt" data-cook-action="auto">主厨代劳</button>
+            </div>
+          </div>
+          <div class="cook-craft-stage">
+            <div class="cook-craft-stage-title" data-role="stage-title"></div>
+            <div class="cook-craft-stage-prompt" data-role="stage-prompt"></div>
+            <div class="cook-craft-meters">
+              <div class="cook-craft-meter" data-role="timing-meter"><span class="cook-craft-zone" data-role="timing-zone"></span><span class="cook-craft-cursor" data-role="timing-cursor"></span></div>
+              <div class="cook-craft-meter" data-role="heat-meter"><span class="cook-craft-zone" data-role="heat-zone"></span><span class="cook-craft-fill" data-role="heat-fill"></span><span class="cook-craft-cursor" data-role="heat-cursor"></span></div>
+            </div>
+            <button class="cook-craft-cta" data-cook-action="stage-press"></button>
+            <div class="cook-craft-hint"><span data-role="stage-tip-left"></span><span data-role="stage-tip-right"></span></div>
+            <div class="cook-craft-feedback" data-role="feedback"></div>
+          </div>
+        </section>
+      </div>
+      <section class="cook-craft-panel">
+        <div class="cook-craft-kicker">主厨品鉴小笺</div>
+        <div class="cook-craft-score-grid">
+          <div class="cook-craft-metric" data-metric="knife"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">刀工</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
+          <div class="cook-craft-metric" data-metric="fire"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">火候</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
+          <div class="cook-craft-metric" data-metric="freshness"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">鲜度</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
+          <div class="cook-craft-metric" data-metric="aroma"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">色香</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
+        </div>
+        <div class="cook-craft-result" data-role="result-box">
+          <div class="cook-craft-result-title" data-role="result-title"></div>
+          <div class="cook-craft-result-sub" data-role="result-sub"></div>
+          <div class="cook-craft-result-row" data-role="result-pills"></div>
+        </div>
+      </section>
+    </div>`;
+  document.body.appendChild(craftHud);
+  const HUD = {
+    root: craftHud,
+    choiceTitle: craftHud.querySelector('[data-role="choice-title"]'),
+    choiceSub: craftHud.querySelector('[data-role="choice-sub"]'),
+    choiceList: craftHud.querySelector('[data-role="choice-list"]'),
+    fastBadge: craftHud.querySelector('[data-role="fast-badge"]'),
+    dishTitle: craftHud.querySelector('[data-role="dish-title"]'),
+    dishSub: craftHud.querySelector('[data-role="dish-sub"]'),
+    stageTitle: craftHud.querySelector('[data-role="stage-title"]'),
+    stagePrompt: craftHud.querySelector('[data-role="stage-prompt"]'),
+    timingMeter: craftHud.querySelector('[data-role="timing-meter"]'),
+    timingZone: craftHud.querySelector('[data-role="timing-zone"]'),
+    timingCursor: craftHud.querySelector('[data-role="timing-cursor"]'),
+    heatMeter: craftHud.querySelector('[data-role="heat-meter"]'),
+    heatZone: craftHud.querySelector('[data-role="heat-zone"]'),
+    heatFill: craftHud.querySelector('[data-role="heat-fill"]'),
+    heatCursor: craftHud.querySelector('[data-role="heat-cursor"]'),
+    cta: craftHud.querySelector('[data-cook-action="stage-press"]'),
+    assistBtn: craftHud.querySelector('[data-cook-action="assist"]'),
+    autoBtn: craftHud.querySelector('[data-cook-action="auto"]'),
+    tipLeft: craftHud.querySelector('[data-role="stage-tip-left"]'),
+    tipRight: craftHud.querySelector('[data-role="stage-tip-right"]'),
+    feedback: craftHud.querySelector('[data-role="feedback"]'),
+    metricCards: [...craftHud.querySelectorAll('[data-metric]')],
+    resultTitle: craftHud.querySelector('[data-role="result-title"]'),
+    resultSub: craftHud.querySelector('[data-role="result-sub"]'),
+    resultPills: craftHud.querySelector('[data-role="result-pills"]')
+  };
+  function setCraftPulse(text, color = '#7f633e') {
+    if (!R.craft) return;
+    R.craft.feedback = text;
+    R.craft.feedbackColor = color;
+    R.craft.feedbackT = 1.65;
+  }
+  function consumeCraftTap() {
+    if (!R.craft || !R.craft.input) return false;
+    const tap = !!R.craft.input.tap;
+    R.craft.input.tap = false;
+    return tap;
+  }
+  function craftScoreOf(C) {
+    if (!C) return 80;
+    return Math.round(C.metrics.knife * 0.29 + C.metrics.fire * 0.31 + C.metrics.freshness * 0.22 + C.metrics.aroma * 0.18 + (C.guide && C.guide.perfectMatch ? 4 : 0));
+  }
+  function craftFocus() {
+    if (R.station && R.station.focus) {
+      try {
+        const f = R.station.focus(Math.min(R.t, (R.station.duration || R.t) + 0.01));
+        if (f && typeof f.x === 'number') return f.clone();
+        if (Array.isArray(f)) return V3(f[0], f[1], f[2]);
+      } catch (_) { /* keep fallback */ }
+    }
+    return R.item && R.item.pivot ? R.item.pivot.position.clone() : V3();
+  }
+  function emitCraftAroma(strength = 1, tint = 0xffe6bc) {
+    const p = craftFocus();
+    const L = (R.item && R.item.len) || 0.32;
+    for (let i = 0; i < Math.max(1, Math.round(2 * strength)); i++) {
+      steam.emit(p.x + rand(-0.15, 0.15) * L, p.y + 0.02 + rand(0, 0.03), p.z + rand(-0.08, 0.08), { size: 0.04 + 0.02 * strength, life: 1.8 + 0.8 * strength, drift: 0.035, alpha: 0.24 + 0.08 * strength, rise: 0.9 + 0.4 * strength, tint });
+    }
+  }
+  function emitOilBurst(strength = 1) {
+    const p = craftFocus();
+    for (let i = 0; i < Math.max(2, Math.round(5 * strength)); i++) {
+      finishSpark.spawn(p.x + rand(-0.06, 0.06), p.y + 0.03 + rand(0, 0.03), p.z + rand(-0.04, 0.04), 0.003, { burst: 0.16 + 0.12 * strength, vy: 0.1, floor: p.y + 0.01 });
+    }
+    emitCraftAroma(0.9 + 0.5 * strength, 0xffefcf);
+  }
+  function buildCraftResult() {
+    const C = R.craft;
+    if (!C || C.result || !R.dish) return C ? C.result : null;
+    const overall = craftScoreOf(C);
+    const stars = overall >= 95 ? 5 : 4;
+    const potency = +(stars >= 5 ? 1.18 + Math.max(0, overall - 95) * 0.008 : 1.0 + Math.max(0, overall - 84) * 0.0035).toFixed(3);
+    const premiumMul = +(((C.guide && C.guide.flavorPremiumMul) || 1.08) * (stars >= 5 ? 1.08 : 1.0)).toFixed(3);
+    const coinBonus = +((((C.guide && C.guide.coinBonus) || 0.12) + (stars >= 5 ? 0.10 : 0.04))).toFixed(3);
+    const kinshipBonus = +((((C.guide && C.guide.kinshipBonus) || 0.10) + (stars >= 5 ? 0.08 : 0.03))).toFixed(3);
+    const buff = dishBuffOf(R.dish.id, R.c, { kitchen: R.rigKey, stars, potency });
+    C.result = {
+      dishId: R.dish.id,
+      kitchen: R.rigKey,
+      stars,
+      starText: starRow(stars),
+      titleZh: craftTierTitle(overall),
+      overall,
+      potency,
+      premiumMul,
+      coinBonus,
+      kinshipBonus,
+      metrics: { ...C.metrics },
+      buff,
+      perfectMatch: !!(C.guide && C.guide.perfectMatch),
+      freshnessLabel: C.guide && C.guide.freshness ? C.guide.freshness.labelZh : freshnessOf(R.c).labelZh
+    };
+    R.craftResult = C.result;
+    if (R.c && typeof R.c === 'object') {
+      R.c.cookResult = C.result;
+      R.c.cookStars = stars;
+      R.c.cookBuff = buff;
+      R.c.cookFlavorPremiumMul = premiumMul;
+      R.c.cookCoinBonus = coinBonus;
+      R.c.cookKinshipBonus = kinshipBonus;
+    }
+    try { bus.emit('cook-finished', C.result); } catch (_) { /* no listener */ }
+    return C.result;
+  }
+  function resetCraftSession() {
+    const keepMode = R.craft && R.craft.mode ? R.craft.mode : 'assist';
+    const guide = R.dish ? dishAffinityOf(R.dish, R.c, { kitchen: R.rigKey, look: lookOf(R.c) }) : null;
+    const fresh = guide && guide.freshness ? guide.freshness : freshnessOf(R.c);
+    R.fastPath = cookFastPath(engine, engine.quality);
+    R.craft = {
+      mode: keepMode,
+      sessionKey: `${R.rigKey || 'prep'}:${R.dish ? R.dish.id : 'none'}:${R.c && R.c.id ? R.c.id : 'catch'}:${R.c && R.c.q != null ? R.c.q : 'q'}`,
+      timeline: R.dish && R.station ? buildCraftTimeline(R.station, R.dish) : [],
+      stageKey: 'idle',
+      stage: null,
+      guide,
+      freshness: fresh,
+      input: { down: false, tap: false, spaceDown: false },
+      knife: { hits: 0, quality: 0, cursor: 0.5 },
+      fire: { heat: 0.52, sweet: 0, score: 0.8, zone: guide && guide.perfectMatch ? [0.50, 0.70] : [0.46, 0.66] },
+      finish: { done: false, quality: 0, cursor: 0.5 },
+      metrics: {
+        knife: 82,
+        fire: 80,
+        freshness: Math.min(100, Math.round(fresh.score + (guide && guide.perfectMatch ? 4 : 0))),
+        aroma: 80
+      },
+      feedback: '',
+      feedbackColor: '#7f633e',
+      feedbackT: 0
+    };
+  }
+  function choiceCards() {
+    if (!R.c) return [];
+    const fishZh = speciesLabel(R.c, 'zh');
+    const fishEn = speciesLabel(R.c, 'en');
+    const look = lookOf(R.c);
+    const out = [];
+    for (const cook of COOKS) {
+      for (const dish of dishesFor(R.c, cook.key, look)) {
+        const guide = dishAffinityOf(dish, R.c, { kitchen: cook.key, look });
+        const buff = dishBuffOf(dish, R.c, { kitchen: cook.key, stars: Math.ceil(guide.projectedStars), potency: guide.flavorPremiumMul });
+        out.push({ cook, dish, guide, buff, title: dishName(dish, R.c, 'zh', fishZh, fishEn, look) });
+      }
+    }
+    out.sort((a, b) => b.guide.score - a.guide.score || b.guide.projectedStars - a.guide.projectedStars);
+    return out.slice(0, 4);
+  }
+  function renderChoiceHud(force = false) {
+    if (!R.c) return;
+    const cards = choiceCards();
+    const fresh = freshnessOf(R.c);
+    const sig = cards.map((x) => `${x.cook.key}:${x.dish.id}:${x.guide.score}`).join('|');
+    if (!force && sig === R.choiceHudSig) return;
+    R.choiceHudSig = sig;
+    HUD.choiceTitle.textContent = `${speciesLabel(R.c)}今日可做`;
+    HUD.choiceSub.textContent = `${fresh.labelZh} · ${fresh.descZh}`;
+    HUD.fastBadge.textContent = R.fastPath ? 'fastPath · 轻量厨房' : '主厨满配';
+    HUD.choiceList.innerHTML = cards.map(({ cook, dish, guide, buff, title }) => `
+      <article class="cook-craft-card">
+        <div class="cook-craft-card-top">
+          <div>
+            <div class="cook-craft-card-title">${title}</div>
+            <div class="cook-craft-card-kitchen">${cook.zh} · 预估 ${starRow(Math.round(guide.projectedStars))}</div>
+          </div>
+          <span class="cook-craft-badge" style="color:${guide.fitTone};background:${guide.fitTone}18">${guide.fitLabelZh}</span>
+        </div>
+        <div class="cook-craft-tags">${guide.flavorTagsZh.slice(0, 4).map((tag) => `<span class="cook-craft-tag">${tag}</span>`).join('')}</div>
+        <div class="cook-craft-mini">${guide.fitSummaryZh}</div>
+        <div class="cook-craft-mini">刀工: ${dish.knifeWorkZh}</div>
+        <div class="cook-craft-mini">火候: ${dish.heatRuleZh}</div>
+        <div class="cook-craft-result-row">
+          <span class="cook-craft-result-pill">鲜味溢价 ${(guide.flavorPremiumMul).toFixed(2)}x</span>
+          <span class="cook-craft-result-pill">金币 +${pct(guide.coinBonus)}</span>
+          <span class="cook-craft-result-pill">亲密 +${pct(guide.kinshipBonus)}</span>
+        </div>
+        <div class="cook-craft-mini">${buff.descZh}</div>
+        <button class="cook-craft-button" data-cook-action="pick-dish" data-k="${cook.key}" data-dish="${dish.id}">交给${cook.zh}</button>
+      </article>`).join('');
+  }
+  function syncMetric(card, value, note, tint = '#8fc4ab') {
+    const n = Math.max(0, Math.min(100, Math.round(value)));
+    card.querySelector('.cook-craft-metric-value').textContent = `${n}`;
+    card.querySelector('.cook-craft-metric-fill').style.width = `${n}%`;
+    card.querySelector('.cook-craft-metric-fill').style.background = `linear-gradient(90deg, ${tint}, #f0b04c)`;
+    card.querySelector('.cook-craft-metric-note').textContent = note;
+  }
+  function updateCookHud() {
+    const C = R.craft;
+    if (!C || !R.dish) return;
+    const fishZh = speciesLabel(R.c, 'zh');
+    const fishEn = speciesLabel(R.c, 'en');
+    const look = lookOf(R.c);
+    const dishTitle = dishName(R.dish, R.c, 'zh', fishZh, fishEn, look);
+    const stage = C.stage;
+    HUD.fastBadge.textContent = R.fastPath ? 'fastPath · 已停重型 AO' : '宋韵满配';
+    HUD.dishTitle.textContent = dishTitle;
+    HUD.dishSub.textContent = C.guide ? `${C.guide.fitLabelZh} · ${C.guide.soulZh}` : (R.dish.soulZh || '');
+    HUD.assistBtn.dataset.active = C.mode === 'assist' ? '1' : '0';
+    HUD.autoBtn.dataset.active = C.mode === 'auto' ? '1' : '0';
+    HUD.stageTitle.textContent = stage ? stage.titleZh : '主厨正在收势';
+    HUD.stagePrompt.textContent = stage ? stage.promptZh : '不操作也会优雅收尾，品鉴席卡稍后展开。';
+    HUD.feedback.textContent = C.feedbackT > 0 ? C.feedback : (C.mode === 'auto' ? '主厨代劳中，保底四星稳出。' : '顺手点按/长按即可提鲜，不操作也不会卡流程。');
+    HUD.feedback.style.color = C.feedbackColor || '#7f633e';
+    HUD.tipLeft.textContent = stage && stage.key === 'fire' ? '按住升温 / 松手稳火' : '点按鼠标或空格';
+    HUD.tipRight.textContent = stage && stage.key === 'fire' ? '甜区越久，火候越稳' : '踩中甜区可冲五星';
+    HUD.cta.textContent = stage && stage.key === 'fire'
+      ? (C.mode === 'auto' ? '主厨稳火中' : (C.input.down ? '松手稳火' : '按住控火'))
+      : stage && stage.key === 'finish'
+        ? (C.finish.done ? '滚油已激香' : '看准时机一泼封香')
+        : stage && stage.key === 'knife'
+          ? '轻点落刀'
+          : '主厨收势中';
+    HUD.timingMeter.style.display = stage && stage.key !== 'fire' ? 'block' : 'none';
+    HUD.heatMeter.style.display = stage && stage.key === 'fire' ? 'block' : 'none';
+    if (stage && stage.key === 'fire') {
+      const z0 = (C.fire.zone[0] || 0.5) * 100;
+      const z1 = (C.fire.zone[1] || 0.7) * 100;
+      HUD.heatZone.style.left = `${z0}%`;
+      HUD.heatZone.style.width = `${Math.max(4, z1 - z0)}%`;
+      HUD.heatFill.style.width = `${Math.max(4, C.fire.heat * 100)}%`;
+      HUD.heatCursor.style.left = `${Math.max(0, Math.min(96, C.fire.heat * 100 - 2))}%`;
+    } else {
+      const cursor = stage && stage.key === 'finish' ? C.finish.cursor : C.knife.cursor;
+      HUD.timingZone.style.left = '46%';
+      HUD.timingZone.style.width = '14%';
+      HUD.timingCursor.style.left = `${Math.max(0, Math.min(96, cursor * 100 - 2))}%`;
+    }
+    const metricData = [
+      { key: 'knife', value: C.metrics.knife, note: craftMetricNote(C.metrics.knife, '薄如蝉翼', '刀路清秀'), tint: '#98c6aa' },
+      { key: 'fire', value: C.metrics.fire, note: craftMetricNote(C.metrics.fire, '文武得法', '锅气正稳'), tint: '#f0a84a' },
+      { key: 'freshness', value: C.metrics.freshness, note: C.freshness ? C.freshness.labelZh : '当令入席', tint: '#8eb8d8' },
+      { key: 'aroma', value: C.metrics.aroma, note: craftMetricNote(C.metrics.aroma, '满堂回甘', '香气已起'), tint: '#d8b274' }
+    ];
+    HUD.metricCards.forEach((card, i) => syncMetric(card, metricData[i].value, metricData[i].note, metricData[i].tint));
+    const liveScore = craftScoreOf(C);
+    const view = (R.state === 'done' ? (C.result || buildCraftResult()) : null);
+    if (view) {
+      HUD.resultTitle.textContent = `${view.titleZh} · ${view.starText}`;
+      HUD.resultSub.textContent = `综合 ${view.overall} 分 · ${view.freshnessLabel} · ${view.buff.descZh}`;
+      HUD.resultPills.innerHTML = `
+        <span class="cook-craft-result-pill">鲜味溢价 ${view.premiumMul.toFixed(2)}x</span>
+        <span class="cook-craft-result-pill">金币 +${pct(view.coinBonus)}</span>
+        <span class="cook-craft-result-pill">亲密 +${pct(view.kinshipBonus)}</span>
+        <span class="cook-craft-result-pill">刀工 ${view.metrics.knife} / 火候 ${view.metrics.fire}</span>`;
+    } else {
+      HUD.resultTitle.textContent = `${craftTierTitle(liveScore)} · ${starRow(liveScore >= 95 ? 5 : 4)}`;
+      HUD.resultSub.textContent = `当前预估 ${liveScore} 分 · 不操作也保底四星，顺手追甜区可冲极品。`;
+      HUD.resultPills.innerHTML = `
+        <span class="cook-craft-result-pill">预估鲜味 ${(C.guide ? C.guide.flavorPremiumMul : 1.08).toFixed(2)}x</span>
+        <span class="cook-craft-result-pill">金币 +${pct((C.guide && C.guide.coinBonus) || 0.12)}</span>
+        <span class="cook-craft-result-pill">亲密 +${pct((C.guide && C.guide.kinshipBonus) || 0.10)}</span>`;
+    }
+  }
+  function syncHud(force = false) {
+    if (!pass.enabled || (R.state === 'idle' && !R.fading)) { HUD.root.style.display = 'none'; return; }
+    if (R.state === 'prep') { HUD.root.style.display = 'none'; return; }
+    HUD.root.style.display = 'block';
+    if (R.state === 'choose') renderChoiceHud(force);
+    if (R.state === 'cook' || R.state === 'done') updateCookHud();
+  }
+  function updateCraft(dt) {
+    if ((R.state !== 'cook' && R.state !== 'done') || !R.station || !R.dish) { syncHud(false); return; }
+    if (!R.craft || R.craft.sessionKey !== `${R.rigKey}:${R.dish.id}:${R.c && R.c.id ? R.c.id : 'catch'}:${R.c && R.c.q != null ? R.c.q : 'q'}`) resetCraftSession();
+    if (R.state === 'done') {
+      buildCraftResult();
+      updateCookHud();
+      syncHud(false);
+      return;
+    }
+    const C = R.craft;
+    const stage = C.timeline.find((s) => R.t >= s.start && R.t < s.end) || null;
+    if (stage && stage.key !== C.stageKey) {
+      C.stage = stage;
+      C.stageKey = stage.key;
+      setCraftPulse(stage.titleZh, stage.key === 'fire' ? '#b9672f' : '#7f633e');
+    } else if (!stage) {
+      C.stage = null;
+      C.stageKey = 'idle';
+    }
+    const tap = consumeCraftTap();
+    let warmBoost = 0;
+    steam.material.uniforms.uOpacity.value = 1.0;
+    if (stage && stage.key === 'knife') {
+      C.knife.cursor = 0.5 + 0.34 * Math.sin((R.t - stage.start) * 5.2 + ((R.item && R.item.len) || 0.3) * 3.1);
+      if (tap) {
+        const q = clamp(1 - Math.abs(C.knife.cursor - 0.53) / 0.11);
+        C.knife.hits++;
+        C.knife.quality = Math.max(C.knife.quality, q);
+        if (q > 0.82) setCraftPulse('刀工如神 · 薄如蝉翼', '#96712a');
+        else if (q > 0.45) setCraftPulse('刀路稳准，纹理开花', '#6c835d');
+        else setCraftPulse('主厨轻轻收刀，保住了鱼身纹理', '#8e6d4d');
+      }
+      const autoFloor = C.mode === 'auto' ? 84 : 80;
+      C.metrics.knife = Math.max(autoFloor, Math.min(100, Math.round(autoFloor + C.knife.hits * 3 + C.knife.quality * 16)));
+      C.metrics.aroma = Math.max(C.metrics.aroma, 78 + Math.round(C.knife.quality * 6));
+    } else if (stage && stage.key === 'fire') {
+      const wave = Math.sin((R.t - stage.start) * 1.05) * 0.025;
+      C.fire.zone = [stage.zone[0] + wave, stage.zone[1] + wave];
+      C.fire.heat += (C.mode === 'auto' ? 0 : (C.input.down ? dt * 0.46 : -dt * 0.18));
+      C.fire.heat = damp(C.fire.heat, (C.fire.zone[0] + C.fire.zone[1]) * 0.5 - (C.mode === 'auto' ? 0.02 : 0.04), C.mode === 'auto' ? 3.2 : 1.2, dt);
+      C.fire.heat = clamp(C.fire.heat, 0.08, 0.96);
+      const mid = (C.fire.zone[0] + C.fire.zone[1]) * 0.5;
+      const width = Math.max(0.04, (C.fire.zone[1] - C.fire.zone[0]) * 0.7);
+      const fit = clamp(1 - Math.abs(C.fire.heat - mid) / width);
+      C.fire.sweet += fit * dt;
+      const span = Math.max(0.01, stage.end - stage.start);
+      const autoFloor = C.mode === 'auto' ? 84 : 80;
+      const penalty = Math.max(0, C.fire.heat - C.fire.zone[1]) + Math.max(0, C.fire.zone[0] - C.fire.heat);
+      C.metrics.fire = Math.max(autoFloor, Math.min(100, Math.round(autoFloor + Math.min(14, (C.fire.sweet / span) * 17) - penalty * 26)));
+      C.metrics.aroma = Math.max(80, Math.min(100, Math.round(80 + fit * 12 + (C.metrics.knife - 80) * 0.18)));
+      warmBoost = 0.02 + fit * 0.06 + (C.input.down ? 0.01 : 0);
+      steam.material.uniforms.uOpacity.value = 1.04 + fit * 0.35;
+      if (Math.random() < dt * (10 + fit * 18)) emitCraftAroma(0.55 + fit * 0.7, fit > 0.72 ? 0xfff0da : 0xe9ddd0);
+      if (fit > 0.84 && Math.random() < dt * 8) finishSpark.spawn(craftFocus().x + rand(-0.02, 0.02), craftFocus().y + 0.03, craftFocus().z + rand(-0.02, 0.02), 0.002, { burst: 0.08, floor: craftFocus().y + 0.01 });
+    } else if (stage && stage.key === 'finish') {
+      C.finish.cursor = 0.5 + 0.36 * Math.sin((R.t - stage.start) * 7.1 + 1.1);
+      if (tap && !C.finish.done) {
+        C.finish.done = true;
+        C.finish.quality = clamp(1 - Math.abs(C.finish.cursor - 0.53) / 0.10);
+        if (C.finish.quality > 0.84) setCraftPulse('滚油激香 · 满堂回甘', '#a96e24');
+        else if (C.finish.quality > 0.45) setCraftPulse('香气立起，主厨稳稳收尾', '#7b6a48');
+        else setCraftPulse('主厨代劳封香，稳稳装盘', '#8e6d4d');
+        emitOilBurst(0.75 + C.finish.quality * 0.9);
+      }
+      const autoFloor = C.mode === 'auto' ? 84 : 80;
+      C.metrics.aroma = Math.max(autoFloor, Math.min(100, Math.round(autoFloor + C.finish.quality * 18 + Math.max(0, C.metrics.fire - 82) * 0.22)));
+    }
+    if (!stage && C.timeline.length && R.t > C.timeline[C.timeline.length - 1].end) buildCraftResult();
+    if (C.feedbackT > 0) C.feedbackT = Math.max(0, C.feedbackT - dt);
+    pass.compMat.uniforms.uWarm.value = (R.lookWarm || 0) + warmBoost;
+    updateCookHud();
+    syncHud(false);
+  }
+  craftHud.addEventListener('pointerdown', (ev) => {
+    const btn = ev.target.closest('[data-cook-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-cook-action');
+    if (action === 'stage-press') {
+      ev.preventDefault();
+      if (R.craft && R.state === 'cook') { R.craft.input.tap = true; R.craft.input.down = true; }
+      return;
+    }
+  });
+  craftHud.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-cook-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-cook-action');
+    if (action === 'assist') {
+      if (R.craft) { R.craft.mode = 'assist'; setCraftPulse('主厨提点在侧，顺手即可提鲜。', '#5f7c63'); updateCookHud(); }
+    } else if (action === 'auto') {
+      if (R.craft) { R.craft.mode = 'auto'; R.craft.input.down = false; setCraftPulse('主厨代劳接手，保底四星稳出。', '#7f633e'); updateCookHud(); }
+    } else if (action === 'pick-dish') {
+      const k = btn.getAttribute('data-k');
+      const dishId = btn.getAttribute('data-dish');
+      if (k && dishId) R.choose(k, R.onDone, dishId);
+    }
+  });
+  const onCraftPointerUp = () => { if (R.craft) R.craft.input.down = false; };
+  const onCraftKeyDown = (ev) => {
+    if (ev.code !== 'Space') return;
+    if (ev.repeat) { ev.preventDefault(); return; }
+    if (R.state !== 'cook' || !pass.enabled) return;
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    ev.preventDefault();
+    if (R.craft) {
+      R.craft.input.tap = true;
+      R.craft.input.down = true;
+      R.craft.input.spaceDown = true;
+    }
+  };
+  const onCraftKeyUp = (ev) => {
+    if (ev.code !== 'Space') return;
+    if (R.craft) { R.craft.input.down = false; R.craft.input.spaceDown = false; }
+  };
+  window.addEventListener('pointerup', onCraftPointerUp, true);
+  window.addEventListener('pointercancel', onCraftPointerUp, true);
+  window.addEventListener('keydown', onCraftKeyDown, true);
+  window.addEventListener('keyup', onCraftKeyUp, true);
+
   function setLook(name) {
     const L = LOOK[name] || LOOK.prep;
     // L.key[1] is the light falling on the work (lux-like); the spot's intensity is that times d²
@@ -4531,8 +5095,9 @@ export function createCook(engine) {
     const probe = probeFor(name, engine.renderer, L.env);
     scene.environment = probe || env;
     R.exposure = L.exposure || 1;
+    R.lookWarm = L.warm || 0;
     steam.material.uniforms.uTint.value.setHex(L.steam);
-    pass.compMat.uniforms.uWarm.value = L.warm;
+    pass.compMat.uniforms.uWarm.value = R.lookWarm;
   }
 
   function clearStation() {
@@ -4540,7 +5105,7 @@ export function createCook(engine) {
     if (R.station) { scene.remove(R.station.group); disposeStation(R.station.group); R.station = null; R.rigKey = null; }
     if (R.item) { scene.remove(R.item.pivot); disposeStation(R.item.pivot); R.item = null; }
     if (R.parts) { for (const p of R.parts) { if (p.pivot.parent) p.pivot.parent.remove(p.pivot); disposeStation(p.pivot); } R.parts = null; }
-    steam.clear(); drips.clear();
+    steam.clear(); drips.clear(); finishSpark.clear();
   }
 
   /* A station: the room of the chosen kitchen, the catch, and the recipe of the chosen dish.
@@ -4573,8 +5138,10 @@ export function createCook(engine) {
     R.parts = st.parts || null;
     st.init(F);
     setLook(st.look);
+    resetCraftSession();
     R.t = 0; R.orbit = 0; R.orbitV = 0;
     applyCam(0, 0);
+    syncHud(true);
     return st;
   }
 
@@ -4741,6 +5308,7 @@ export function createCook(engine) {
     pass.enabled = true;
     pass.amount = Math.min(pass.amount, 0.0);
     bus.emit('cook-prepared', R.c);
+    syncHud(true);
   }
 
   /* k: the kitchen; dishId: which of its dishes (optional: its first for this catch). A kitchen
@@ -4759,6 +5327,7 @@ export function createCook(engine) {
       build(k, R.c, dishId);
       R.state = 'cook'; R.doneFired = false; R.stepI = -1;
       R.active = true; R.fading = false; pass.enabled = true;
+      syncHud(true);
     } catch (e) {
       console.warn('cook: choose failed', e);
     }
@@ -4766,12 +5335,21 @@ export function createCook(engine) {
   /* what the picker needs: the kitchens and dishes that suit this catch */
   R.dishesFor = (c, k) => dishesFor(c || R.c, k, lookOf(c || R.c));
   R.cooksFor = (c) => COOKS.filter((q) => dishesFor(c || R.c, q.key, lookOf(c || R.c)).length).map((q) => q.key);
-  R.dishBuffOf = (dishId = null, c = null, opts = {}) => dishBuffOf(dishId || (R.dish && R.dish.id), c || R.c, { kitchen: R.rigKey, ...opts });
+    R.dishBuffOf = (dishId = null, c = null, opts = {}) => {
+      const craft = R.craft && R.craft.result;
+      return dishBuffOf(dishId || (R.dish && R.dish.id), c || R.c, {
+        kitchen: R.rigKey,
+        stars: opts.stars != null ? opts.stars : (craft ? craft.stars : undefined),
+        potency: opts.potency != null ? opts.potency : (craft ? craft.potency : undefined),
+        ...opts
+      });
+    };
 
   R.hide = () => {
     prepping.style.display = 'none';
-    if (!pass.enabled) { R.state = 'idle'; return; }
+    if (!pass.enabled) { R.state = 'idle'; syncHud(true); return; }
     R.active = false; R.fading = true; R.state = 'idle';
+    syncHud(true);
   };
 
   R.update = (dt, inp) => {
@@ -4780,7 +5358,7 @@ export function createCook(engine) {
     dt = Math.min(0.05, Math.max(0.0005, dt || 0.016));
     /* the preparation screen: the pass stays closed until the kitchen exists, so the frame
        behind the card is the live world, not black */
-    if (R.state === 'prep' && !R.station) { R.prep = R.prep || { t: 0 }; R.prep.t += dt; return; }
+    if (R.state === 'prep' && !R.station) { R.prep = R.prep || { t: 0 }; R.prep.t += dt; syncHud(false); return; }
     pass.amount = damp(pass.amount, R.active ? 1 : 0, R.active ? 3.2 : 6, dt);
     /* the kitchen has its own film speed: the swim's exposure follows the sun (half at noon,
        more than double at night), which would make the same dish bright at noon and grey at
@@ -4832,7 +5410,8 @@ export function createCook(engine) {
     }
     if (R.state === 'cook' && R.t >= st.duration) {
       R.state = 'done';
-      if (!R.doneFired) { R.doneFired = true; try { sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id); } catch (_) { /* caller */ } } }
+      const result = buildCraftResult();
+      if (!R.doneFired) { R.doneFired = true; try { sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ } } }
     }
     applyCam(R.t, dt);
     if (R.debugCam) {
@@ -4844,8 +5423,10 @@ export function createCook(engine) {
     } else arms.update(camera, dt);
     steam.update(dt);
     drips.update(dt);
+    finishSpark.update(dt);
     if (st.extraFx) for (const fx of st.extraFx) fx.update(dt);
     if (st.tickers) for (const b of st.tickers) b.update(dt);
+    updateCraft(dt);
   };
 
   R.resize = () => { if (R.station) applyCam(R.t, 0); };
@@ -4919,9 +5500,15 @@ export function createCook(engine) {
 
   R.dispose = () => {
     prepping.remove();
+    craftHud.remove();
+    window.removeEventListener('pointerup', onCraftPointerUp, true);
+    window.removeEventListener('pointercancel', onCraftPointerUp, true);
+    window.removeEventListener('keydown', onCraftKeyDown, true);
+    window.removeEventListener('keyup', onCraftKeyUp, true);
     clearStation();
     arms.dispose();
     scene.remove(drips.points); drips.dispose();
+    scene.remove(finishSpark.points); finishSpark.dispose();
     scene.remove(steam.mesh); steam.dispose();
     pass.dispose();
     if (env) env.dispose();

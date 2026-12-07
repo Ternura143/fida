@@ -176,33 +176,8 @@ function createTracker(game) {
     raidCaught() {
       if (!canSend('raid-caught', 1500)) return;
       event('raid_caught', baseContext(game));
-    },
-
-    tourneyStart(tourney) {
-      const id = slug(tourney && tourney.id);
-      if (!id || !canSend(`tourney:${id}`, 1500)) return;
-      event('tourney_start', baseContext(game, {
-        tourney: id,
-        targetSpot: slug(tourney && tourney.spot),
-        targetMode: slug(tourney && tourney.modes && tourney.modes[0]),
-        rule: slug(tourney && tourney.rule),
-        minutes: round(tourney && tourney.minutes, 0),
-        fee: round(tourney && tourney.fee, 0)
-      }));
     }
   };
-}
-
-function patchTourTracker(game, tracker) {
-  const meta = game && game.ui && game.ui.meta;
-  if (!meta || typeof meta.startTour !== 'function' || meta.startTour.__vaSlimshiPatched) return;
-  const original = meta.startTour.bind(meta);
-  const wrapped = function (tourney, ...rest) {
-    tracker.tourneyStart(tourney);
-    return original(tourney, ...rest);
-  };
-  wrapped.__vaSlimshiPatched = true;
-  meta.startTour = wrapped;
 }
 
 export function initVercelAnalytics(game) {
@@ -220,8 +195,6 @@ export function initVercelAnalytics(game) {
     bus.on('landed', (c) => tracker.landed(c)),
     bus.on('raid-caught', () => tracker.raidCaught())
   ];
-
-  patchTourTracker(game, tracker);
 
   const cleanup = () => {
     for (const stop of off) {

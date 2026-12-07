@@ -215,12 +215,12 @@ export const BAITFISH = {
 /* 竿: the rod series per method, by action. k is the power factor the fight uses; price is what
    the shop asks for a new one (a rod lost to a fish or snapped has to be bought again). */
 export const ROD_POWERS = {
-  tai: [{ id: 'p19', zh: '19调 软', en: '19 action, soft', k: 0.62, price: 600 }, { id: 'p28', zh: '28调 中', en: '28 action, medium', k: 0.8, price: 800 }, { id: 'p37', zh: '37调 硬', en: '37 action, stiff', k: 1.0, price: 1200 }],
-  lure: [{ id: 'UL', zh: 'UL 超软', en: 'UL', k: 0.8, price: 500 }, { id: 'L', zh: 'L 软', en: 'L', k: 1.0, price: 600 }, { id: 'ML', zh: 'ML 中软', en: 'ML', k: 1.3, price: 800 },
-    { id: 'M', zh: 'M 中', en: 'M', k: 1.6, price: 1000 }, { id: 'MH', zh: 'MH 中硬', en: 'MH', k: 2.0, price: 1500 }, { id: 'H', zh: 'H 硬', en: 'H', k: 2.5, price: 2200 }],
-  sea: [{ id: 'M', zh: 'M 中', en: 'M', k: 2.0, price: 3000 }, { id: 'H', zh: 'H 硬', en: 'H', k: 2.6, price: 4500 }, { id: 'XH', zh: 'XH 超硬', en: 'XH', k: 3.4, price: 8000 }],
-  fly: [{ id: 'w3', zh: '3 号竿 轻', en: '#3 light', k: 0.7, price: 1500 }, { id: 'w5', zh: '5 号竿', en: '#5', k: 1.0, price: 1800 }, { id: 'w8', zh: '8 号竿 重', en: '#8 heavy', k: 1.5, price: 2600 }],
-  ice: [{ id: 'UL', zh: 'UL 超软', en: 'UL', k: 0.55, price: 300 }, { id: 'L', zh: 'L 软', en: 'L', k: 0.75, price: 400 }, { id: 'M', zh: 'M 中', en: 'M', k: 1.0, price: 500 }]
+  tai: [{ id: 'p19', zh: '19调 软', en: '19 action, soft', k: 0.58, price: 450 }, { id: 'p28', zh: '28调 中', en: '28 action, medium', k: 0.82, price: 850 }, { id: 'p37', zh: '37调 硬', en: '37 action, stiff', k: 1.08, price: 1450 }],
+  lure: [{ id: 'UL', zh: 'UL 超软', en: 'UL', k: 0.74, price: 400 }, { id: 'L', zh: 'L 软', en: 'L', k: 0.96, price: 550 }, { id: 'ML', zh: 'ML 中软', en: 'ML', k: 1.24, price: 800 },
+    { id: 'M', zh: 'M 中', en: 'M', k: 1.58, price: 1150 }, { id: 'MH', zh: 'MH 中硬', en: 'MH', k: 2.02, price: 1800 }, { id: 'H', zh: 'H 硬', en: 'H', k: 2.62, price: 3200 }],
+  sea: [{ id: 'M', zh: 'M 中', en: 'M', k: 1.95, price: 2800 }, { id: 'H', zh: 'H 硬', en: 'H', k: 2.75, price: 5200 }, { id: 'XH', zh: 'XH 超硬', en: 'XH', k: 3.7, price: 9800 }],
+  fly: [{ id: 'w3', zh: '3 号竿 轻', en: '#3 light', k: 0.68, price: 1200 }, { id: 'w5', zh: '5 号竿', en: '#5', k: 1.0, price: 1800 }, { id: 'w8', zh: '8 号竿 重', en: '#8 heavy', k: 1.58, price: 3200 }],
+  ice: [{ id: 'UL', zh: 'UL 超软', en: 'UL', k: 0.52, price: 250 }, { id: 'L', zh: 'L 软', en: 'L', k: 0.76, price: 380 }, { id: 'M', zh: 'M 中', en: 'M', k: 1.05, price: 650 }]
 };
 /* the action that matches a rod of this stiffness (the swim's standard rod is one of these) */
 export function rodPowerNear(mode, stiffness) {
@@ -263,8 +263,8 @@ export const SPOTS = [
     noteZh: '晨雾、芦苇、荷叶。台钓和路亚都行。', noteEn: 'Morning mist, reeds and lily pads. Float or lure.', time: 'dawn', weather: 'mist', map: [40, 46] },
   { id: 'villa', zh: '聚源山庄', en: 'Juyuan Villa', modes: ['tai'], lock: { type: 'pass' }, quality: [55, 100], junk: 0,
     noteZh: '黄金钓位，秘密代号 D0。锦鲤和金鳞 Data。', noteEn: 'The golden swim, code name D0. Koi and golden-scale data.', time: 'golden', weather: 'clear', map: [64, 28] },
-  { id: 'surge', zh: 'Surge 鱼塘', en: 'Surge pond', modes: ['tai', 'lure'], lock: { type: 'buy', price: 50000000 }, quality: [40, 100], junk: 0.02,
-    noteZh: '百斤巨物在这里。私人鱼塘，五千万买断。', noteEn: 'Home of the 50 kg monster. Private; 50 million to buy.', time: 'morning', weather: 'cloudy', map: [80, 56] },
+  { id: 'surge', zh: 'Surge 鱼塘', en: 'Surge pond', modes: ['tai', 'lure'], lock: { type: 'buy', price: 12000000 }, quality: [40, 100], junk: 0.02,
+    noteZh: '百斤巨物在这里。私人鱼塘，重金买断。', noteEn: 'Home of the 50 kg monster. Private; buy-in costs a fortune.', time: 'morning', weather: 'cloudy', map: [80, 56] },
   { id: 'harbor', zh: '远海', en: 'Open sea', modes: ['sea'], lock: { type: 'rank', rank: 1 }, quality: [30, 100], junk: 0.02,
     noteZh: '连接所有海外数据。坐船出港，铁板钓。', noteEn: 'Where the overseas data lives. Boat out, vertical jigging.', time: 'morning', weather: 'clear', map: [86, 18] },
   { id: 'stream', zh: '山溪', en: 'Mountain stream', modes: ['fly', 'lure'], lock: { type: 'rank', rank: 1 }, quality: [30, 95], junk: 0.01,
@@ -292,35 +292,35 @@ export const MODES = {
 
 export const FLIES = [
   { id: 'dry', zh: '干蝇', en: 'Dry fly', price: 0 },
-  { id: 'nymph', zh: '若虫', en: 'Nymph', price: 900 },
-  { id: 'streamer', zh: '飘带', en: 'Streamer', price: 1600 }
+  { id: 'nymph', zh: '若虫', en: 'Nymph', price: 700 },
+  { id: 'streamer', zh: '飘带', en: 'Streamer', price: 1400 }
 ];
 
 /* ---------- tackle ----------
    The line is the QC skill. Thicker line holds bigger fish; fish feel it and bite less. */
 export const LINES = [
-  { id: 'l06', zh: '0.6号 · 摸鱼版 skill', en: '0.6 · slacker skill', breakKg: 2.2, stealth: 1.25, price: 0 },
-  { id: 'l10', zh: '1.0号', en: '1.0', breakKg: 4.5, stealth: 1.08, price: 800 },
-  { id: 'l20', zh: '2.0号', en: '2.0', breakKg: 9, stealth: 0.90, price: 3000 },
-  { id: 'l40', zh: '4.0号', en: '4.0', breakKg: 20, stealth: 0.70, price: 12000 },
-  { id: 'l80', zh: '8.0号', en: '8.0', breakKg: 45, stealth: 0.48, price: 40000 },
-  { id: 'l200', zh: '20号 · Opus 标准', en: '20 · Opus standard', breakKg: 260, stealth: 0.32, price: 200000 }
+  { id: 'l06', zh: '0.6号 · 摸鱼版 skill', en: '0.6 · slacker skill', breakKg: 2.4, stealth: 1.28, price: 0 },
+  { id: 'l10', zh: '1.0号', en: '1.0', breakKg: 4.8, stealth: 1.10, price: 700 },
+  { id: 'l20', zh: '2.0号', en: '2.0', breakKg: 9.5, stealth: 0.94, price: 2200 },
+  { id: 'l40', zh: '4.0号', en: '4.0', breakKg: 21, stealth: 0.78, price: 9000 },
+  { id: 'l80', zh: '8.0号', en: '8.0', breakKg: 46, stealth: 0.58, price: 28000 },
+  { id: 'l200', zh: '20号 · Opus 标准', en: '20 · Opus standard', breakKg: 250, stealth: 0.40, price: 140000 }
 ];
 
 export const BAITS = [
   { id: 'dough', zh: '腥香商品饵', en: 'Groundbait dough', price: 0 },
   { id: 'worm', zh: '蚯蚓', en: 'Worm', price: 0 },
-  { id: 'corn', zh: '玉米', en: 'Sweetcorn', price: 200 },
-  { id: 'red', zh: '红虫', en: 'Bloodworm', price: 600 }
+  { id: 'corn', zh: '玉米', en: 'Sweetcorn', price: 160 },
+  { id: 'red', zh: '红虫', en: 'Bloodworm', price: 420 }
 ];
 
 export const LURES = [
   // g = the lure's real weight, which is what decides whether a baitcaster can cast it cleanly
   { id: 'minnow', zh: '米诺', en: 'Minnow', price: 0, action: 'twitch', depth: 1.2, sink: -0.05, g: 7 },
   { id: 'softbait', zh: '软虫', en: 'Soft plastic', price: 0, action: 'hop', depth: 3, sink: 0.35, g: 5 },
-  { id: 'popper', zh: '波爬', en: 'Popper', price: 1200, action: 'pop', depth: 0, sink: -1, g: 9 },
-  { id: 'spinner', zh: '亮片复合', en: 'Spinnerbait', price: 1800, action: 'steady', depth: 1.6, sink: 0.25, g: 12 },
-  { id: 'vib', zh: 'VIB', en: 'Lipless crank', price: 2500, action: 'steady', depth: 2.2, sink: 0.5, g: 14 },
+  { id: 'popper', zh: '波爬', en: 'Popper', price: 900, action: 'pop', depth: 0, sink: -1, g: 9 },
+  { id: 'spinner', zh: '亮片复合', en: 'Spinnerbait', price: 1300, action: 'steady', depth: 1.6, sink: 0.25, g: 12 },
+  { id: 'vib', zh: 'VIB', en: 'Lipless crank', price: 2100, action: 'steady', depth: 2.2, sink: 0.5, g: 14 },
   { id: 'jig', zh: '铁板', en: 'Metal jig', price: 0, action: 'jig', depth: 80, sink: 2.4, sea: true, g: 40 }
 ];
 

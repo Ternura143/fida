@@ -987,12 +987,12 @@ export function createDevTour(game, ui, engine) {
   const STATIONS = [
     {
       id: 1,
-      zh: '水墨青绿×古海图 3D 沙盘与迈步入场',
-      en: '3D Ink-Green & Nautical Relief Map + Walk-In',
-      descZh: '融合宋代青绿山水与古航海图的 3D 立体地形沙盘，点击任一钓点印章进入钓场时触发第一人称拟真迈步声效与镜头起伏入场。',
-      descEn: '3D relief table blending blue-green landscape art with antique nautical charts, paired with a first-person footstep walk-in.',
-      tipZh: '点击下方按钮先饱览 <b>3D 立体沙盘全貌</b>，或直接触发 <b>第一人称迈步入场</b> 动效。',
-      tipEn: 'Open the <b>3D Relief Map</b> or trigger the <b>first-person walk-in</b> entrance directly.',
+      zh: '水墨青绿×古海图全景沙盘与沿岸自由漫步',
+      en: 'Panoramic Relief Map & Free Coastal Walk',
+      descZh: '融合宋代青绿山水与古海图的全景 3D 地形沙盘，既可纵览全域钓场，也可一键切至第一人称沿岸自由漫步，感受临水迈步与镜头呼吸。',
+      descEn: 'A panoramic blue-green relief map of the whole fishing world, plus one-click first-person shoreline wandering with grounded footsteps.',
+      tipZh: '先俯瞰 <b>3D 全景沙盘</b>，再触发 <b>沿岸自由漫步（WASD）</b> 或 <b>第一人称迈步入场</b>。',
+      tipEn: 'Survey the <b>3D map</b>, then jump into a <b>WASD shoreline walk</b> or the cinematic <b>walk-in entrance</b>.',
       actions: [
         {
           zh: '🚀 打开 3D 沙盘地图', en: '🚀 Open 3D Map', tone: 'sky',
@@ -1003,6 +1003,15 @@ export function createDevTour(game, ui, engine) {
           run: () => goSwimAndRun('reservoir', 'tai', () => {
             if (game.startWalkIn) game.startWalkIn(1.38);
             ui.toast && ui.toast(tr('👣 已触发第一人称迈步入场镜头与脚步声！', '👣 First-person walk-in triggered!'));
+          })
+        },
+        {
+          zh: '🌾 沿岸自由漫步（WASD）', en: '🌾 Free Shore Walk (WASD)', tone: 'amber',
+          run: () => goSwimAndRun('coast', 'lure', () => {
+            game.setTime('golden', 'clear');
+            ensureRigDeployedInWater(12, { depthOffset: 0.22 });
+            if (game.startWalkIn) game.startWalkIn(1.12);
+            ui.toast && ui.toast(tr('🚶 已切到海岸自由漫步态；现在可直接用 WASD 沿岸缓步、观海、试抛。', '🚶 Shore walk ready. Use WASD to roam the coast and cast at will.'));
           })
         }
       ]
@@ -1061,6 +1070,40 @@ export function createDevTour(game, ui, engine) {
             ensureRigDeployedInWater(14, { depthOffset: 0.35 });
             hookLiveFish(m, 'seabass', 18, { deployDist: 14, dist: 14, stamina: 0.92, runNow: true, lateral: 1.02 });
             ui.toast && ui.toast(tr('🌊 18kg 海鲈已在前方 14m 水中央横冲切水，直接右键/W 扬竿顶鱼即可！', '🌊 18kg Sea Bass is already ripping sideways at 14m!'));
+          })
+        },
+        {
+          zh: '🌬️ 动态气压轮换（晴压 / 阴压 / 雷暴低压）', en: '🌬️ Cycle Pressure Weather', tone: 'soft',
+          run: () => goSwimAndRun('reservoir', 'tai', () => {
+            const order = ['clear', 'overcast', 'storm'];
+            const cur = order.includes(game.weatherName) ? game.weatherName : 'clear';
+            const next = order[(order.indexOf(cur) + 1) % order.length];
+            game.setTime(game.timeName || 'morning', next);
+            const names = {
+              clear: tr('高压晴和', 'High Pressure Clear'),
+              overcast: tr('平压阴翳', 'Steady Overcast'),
+              storm: tr('低压雷暴', 'Low-Pressure Storm')
+            };
+            ui.toast && ui.toast(tr(`🌬️ 已切到：${names[next]}，可直接感受动态天压与水色变化。`, `🌬️ Weather cycled to ${names[next]}.`));
+          })
+        },
+        {
+          zh: '🎯 正口暴冲：9kg 大青鱼黑漂满弓', en: '🎯 Solid Center-Hook Burst', tone: 'mint',
+          run: () => goSwimAndRun('surge', 'tai', (m) => {
+            game.setTime('morning', 'overcast');
+            ensureRigDeployedInWater(13, { keepSettling: false });
+            hookLiveFish(m, 'blackcarp', 9, { deployDist: 13, dist: 8.6, stamina: 0.9, runNow: true, lateral: 0.82, signalType: 'hei' });
+            ui.toast && ui.toast(tr('🎯 已刷出正口满弓暴冲，黑漂后立刻提竿就能体验饱满受力与持续拔河。', '🎯 Solid center-hook run spawned for a full-loaded fight right away.'));
+          })
+        },
+        {
+          zh: '🪶 浅唇轻挂：3.6kg 翘嘴侧冲点头', en: '🪶 Light Lip-Hook Side Run', tone: 'soft',
+          run: () => goSwimAndRun('reservoir', 'lure', (m) => {
+            game.setTime('golden', 'clear');
+            if (game.setPolarized) game.setPolarized(true);
+            ensureRigDeployedInWater(12, { depthOffset: 0.26 });
+            hookLiveFish(m, 'bass', 3.6, { deployDist: 12, dist: 6.2, stamina: 0.58, runNow: true, lateral: 0.5 });
+            ui.toast && ui.toast(tr('🪶 已刷出浅唇轻挂侧冲，能明显感到点头、甩头与更易脱钩的细腻搏鱼节奏。', '🪶 Light lip-hook side run spawned with shakier head tosses and a finer fight cadence.'));
           })
         }
       ]
@@ -1214,6 +1257,18 @@ export function createDevTour(game, ui, engine) {
             if (m.setRig) m.setRig('live');
             ensureRigDeployedInWater(13, { seaRig: 'live', seaDepthM: 32 });
             ui.toast && ui.toast(tr('🐟 已将鲜活鲭鱼圆钩放流直接下放到当前海沟约 -32m 合法海水层，可立即看声呐金框与活饵姿态！', '🐟 Live mackerel is already soaking in legal trench water around -32m!'));
+          })
+        },
+        {
+          zh: '🐦 船首海鸟饵球追鲣鲔', en: '🐦 Bow Bait-Ball Chase', tone: 'amber',
+          run: () => goSwimAndRun('harbor', 'sea', (m) => {
+            game.setTime('morning', 'clear');
+            if (game.spot && game.spot.setStation) game.spot.setStation('bow');
+            if (game.spot && game.spot.setSeaZone) game.spot.setSeaZone('kuroshio');
+            if (m.setRig) m.setRig('topwater');
+            ensureRigDeployedInWater(13, { seaRig: 'topwater' });
+            hookLiveFish(m, 'bluefin', 22, { deployDist: 13, dist: 12.8, stamina: 0.88, runNow: true, lateral: 1.06 });
+            ui.toast && ui.toast(tr('🐦 船首海鸟饵球已就位，金枪会直接在表层黑潮下追击，立刻体验远海炸水与高速首冲。', '🐦 Bow bait-ball showcase is live: tuna are already charging under the surface birds.'));
           })
         },
         {
@@ -1412,47 +1467,39 @@ export function createDevTour(game, ui, engine) {
     },
     {
       id: 14,
-      zh: '室内生态巨缸（焦散光斑+珍鱼）↔ 露天淡/海鱼塘（柴犬互动）',
-      en: 'Indoor Caustic Eco-Tank ↔ Outdoor Fresh/Salt Pond & Shiba',
-      descZh: '双场景私家水族馆：室内恒温生态巨缸拥有动态水波焦散光斑与防盗受保护珍鱼位；步出庭院即可切换露天淡水锦鲤塘/海水潮池并与旺柴投喂摇尾互动！',
-      descEn: 'Dual-scene sanctuary: indoor glass eco-tank with live caustics & theft-guarded rare fish, plus outdoor courtyard fresh/salt ponds with Shiba feeding.',
-      tipZh: '若开发档暂无藏鱼，按钮会自动注入镇馆金鳞、石斑与旺柴，方便立即检视室内外双景与撒食互动！',
-      tipEn: 'Automatically seeds showcase rare fish & Shiba if needed so both indoor tank and courtyard pond shine!',
+      zh: '📜 宣纸水墨鱼拓长卷工坊 × 庭院深夜渔庄鉴赏',
+      en: '📜 Gyotaku Scroll Studio × Night Courtyard Bistro',
+      descZh: '将一尾得意之鱼化作高分辨率宣纸鱼拓长卷，可切换浓墨、朱砂、青绿三种拓法；拓毕再步入庭院深夜渔庄与静夜鱼缸，完成一场雅致夜赏。',
+      descEn: 'Turn trophy fish into high-resolution gyotaku scrolls in black ink, vermilion or celadon wash, then drift into the quiet courtyard bistro and night tank.',
+      tipZh: '下面按钮会直接唤起 <b>鱼拓长卷工坊</b>、室内夜赏巨缸或 <b>庭院深夜渔庄</b>，全部无需跨文件改 UI。',
+      tipEn: 'Buttons below open the <b>gyotaku studio</b>, the indoor night tank, or the <b>courtyard bistro</b> without touching other UI modules.',
       actions: [
         {
-          zh: '🛡️ 直达室内生态巨缸（动态焦散+珍鱼）', en: '🛡️ Open Indoor Eco-Tank', tone: 'sky',
+          zh: '📜 为极品鳜鱼拓印长卷', en: '📜 Scroll a Trophy Mandarin', tone: 'sky',
+          run: () => {
+            const sample = makeFish('mandarin', SPECIES.mandarin, 95);
+            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
+            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
+          }
+        },
+        {
+          zh: '🟥 为喜庆红鲤做朱砂吉拓', en: '🟥 Vermilion Koi Celebration', tone: 'mint',
+          run: () => {
+            const koiId = SPECIES.koi ? 'koi' : 'goldenkoi';
+            const koiSpec = SPECIES[koiId];
+            if (!koiSpec) return;
+            const sample = makeFish(koiId, koiSpec, 93);
+            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
+            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
+          }
+        },
+        {
+          zh: '🛡️ 夜赏室内生态巨缸与珍鱼', en: '🛡️ Night Eco-Tank Viewing', tone: 'soft',
           run: () => {
             seedAquariumShowcase();
             cleanOverlays();
             profile.settings.aqMode = 'tank';
             profile.settings.aqWater = 'fresh';
-            save();
-            ui.aquarium();
-          }
-        },
-        {
-          zh: '🏡 直达露天鱼塘 + 撒食逗旺柴摇尾', en: '🏡 Outdoor Pond + Feed Shiba', tone: 'mint',
-          run: () => {
-            seedAquariumShowcase();
-            cleanOverlays();
-            profile.settings.aqMode = 'pond';
-            profile.settings.aqWater = 'fresh';
-            save();
-            ui.aquarium();
-            setTimeout(() => {
-              if (game.aq && game.aq.feed) {
-                game.aq.feed();
-                ui.toast && ui.toast(tr('🐕 已撒出金黄鱼食，快看鱼群抢食与岸边旺柴开心摇尾！', '🐕 Sprinkled pellets—watch the fish school & Shiba wag its tail!'));
-              }
-            }, 180);
-          }
-        },
-        {
-          zh: '🌊 切换海水珊瑚造景缸 / 潮池', en: '🌊 Switch to Saltwater Coral', tone: 'soft',
-          run: () => {
-            seedAquariumShowcase();
-            cleanOverlays();
-            profile.settings.aqWater = 'salt';
             save();
             ui.aquarium();
           }
@@ -1499,23 +1546,24 @@ export function createDevTour(game, ui, engine) {
     },
     {
       id: 16,
-      zh: '博物志多维攻略图鉴、动态竞赛排行榜、无人机拍照 (P) 与巨物钓赛',
-      en: 'Encyclopedia Dex, Live Tourney Bars, Drone Photo (P) & Pelagic Slam',
-      descZh: '集齐水层/食性/钓法多维攻略的《博物志》全图鉴、全服鱼王榜、支持哈苏白边与金石题跋的 3A 无人机自由摄影 (P)，以及实时条形图追逐的远海黑潮巨物杯！',
-      descEn: 'Multi-dimensional strategy Fish Log, Global Leaderboards, 3A Drone Photo Mode (P), and live bar-chart Offshore Pelagic Slam.',
-      tipZh: '四个核心系统一键直达：可先 <b>点亮全图鉴</b> 查阅博物志，或直接开赛体验 <b>实时动态条形图超车</b>！',
-      tipEn: 'Jump straight into the full Encyclopedia Dex, Global Boards, 3A Drone Camera, or Flagship Pelagic Tournament!',
+      zh: '博物志图鉴、无人机拍照 (P) 与书斋鱼拓集',
+      en: 'Dex, Drone Photo (P) & Gyotaku Archive',
+      descZh: '收束整个导览的雅致尾声：可一键点亮《博物志》图鉴、开启 3A 无人机自由摄影，或翻开本地书斋鱼拓集重赏你收藏过的每一幅长卷。',
+      descEn: 'A calm finishing stop: unlock the full Dex, open the 3A drone camera, or revisit your local gyotaku archive of saved scrolls.',
+      tipZh: '这里收束为三件雅事：<b>查图鉴</b>、<b>拍照</b>、<b>翻鱼拓集</b>，让主界面始终清雅纯净。',
+      tipEn: 'A serene final trio only: <b>Dex</b>, <b>drone camera</b>, and the <b>gyotaku archive</b>.',
       actions: [
         {
           zh: '📖 解锁并打开博物志图鉴', en: '📖 Full Encyclopedia Dex', tone: 'sky',
           run: () => { cleanOverlays(); unlockDex(); save(); ui.renderAll && ui.renderAll(); ui.dex(); }
         },
         {
-          zh: '📊 全服鱼王排行榜', en: '📊 Global Leaderboards', tone: 'soft',
+          zh: '📜 打开书斋鱼拓集', en: '📜 Open Gyotaku Archive', tone: 'soft',
           run: () => {
             cleanOverlays();
-            if (game.social && game.social.open) game.social.open('boards');
-            else if (ui.meta && ui.meta.tourList) ui.meta.tourList();
+            const sample = makeFish('mandarin', SPECIES.mandarin, 94);
+            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
+            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
           }
         },
         {
@@ -1525,11 +1573,11 @@ export function createDevTour(game, ui, engine) {
           })
         },
         {
-          zh: '🏆 报名远海黑潮巨物钓赛（动态排行条）', en: '🏆 Offshore Pelagic Slam', tone: 'amber',
+          zh: '🏮 打开庭院深夜渔庄夜游', en: '🏮 Open Night Bistro Stroll', tone: 'amber',
           run: () => {
-            ensureDevUnlocks();
+            seedAquariumShowcase();
             cleanOverlays();
-            if (ui.meta && ui.meta.tourList) ui.meta.tourList();
+            if (ui.izakaya && ui.izakaya.openTrial) ui.izakaya.openTrial();
           }
         }
       ]

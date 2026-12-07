@@ -242,17 +242,36 @@ function ensureArmoryStyles() {
       padding: 0 4px;
     }
     .arm-method-pills {
-      display: inline-flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(var(--caps-count, 5), minmax(0, 1fr));
       gap: 4px;
       padding: 3px;
       border-radius: var(--r-pill, 999px);
       background: var(--sl-wash, #e6f0fa);
       border: 1px solid var(--sl-line, #d4e2ef);
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+    }
+    .arm-method-slider,
+    .arm-mode-slider {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+      width: calc((100% - 6px - (var(--caps-count, 2) - 1) * 4px) / var(--caps-count, 2));
+      border-radius: var(--r-pill, 999px);
+      background: var(--sl-paper, #ffffff);
+      box-shadow: 0 3px 12px -4px rgba(29, 58, 80, .16), 0 0 0 1px rgba(183, 217, 244, .72);
+      transform: translateX(calc(var(--caps-index, 0) * (100% + 4px)));
+      transition: transform .26s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), opacity .18s ease;
+      pointer-events: none;
+      z-index: 0;
     }
     .arm-mpill {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 5px;
       padding: 5px 12px;
       border: 0;
@@ -263,16 +282,18 @@ function ensureArmoryStyles() {
       font-weight: var(--sl-fw-meta, 550);
       cursor: pointer;
       transition: background-color .18s ease, color .18s ease, transform .24s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .18s ease;
+      position: relative;
+      z-index: 1;
     }
     .arm-mpill:hover {
       background: rgba(255, 255, 255, .65);
       color: var(--sl-ink, #1d3a50);
     }
     .arm-mpill.on {
-      background: var(--sl-paper, #ffffff);
+      background: transparent;
       color: var(--sl-accent, #2f6fae);
       font-weight: 700;
-      box-shadow: 0 2px 8px -2px rgba(29, 58, 80, .14), 0 0 0 1.5px var(--sl-accent-pastel, #b7d9f4);
+      box-shadow: none;
     }
     .arm-mpill-live {
       font-size: 10.5px;
@@ -290,10 +311,14 @@ function ensureArmoryStyles() {
       border-radius: var(--r-pill, 999px);
       background: var(--sl-wash, #e6f0fa);
       border: 1px solid var(--sl-line, #d4e2ef);
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
     }
     .arm-maintab {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       padding: 6px 15px;
       border: 0;
@@ -304,18 +329,20 @@ function ensureArmoryStyles() {
       font-weight: 650;
       cursor: pointer;
       transition: all .22s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
+      position: relative;
+      z-index: 1;
     }
     .arm-maintab:hover {
       background: rgba(255, 255, 255, .65);
     }
     .arm-maintab.on {
-      background: var(--sl-paper, #ffffff);
+      background: transparent;
       color: var(--sl-accent, #2f6fae);
-      box-shadow: 0 3px 10px -3px rgba(29, 58, 80, .16), 0 0 0 1.5px var(--sl-accent-fill, #8cbde8);
+      box-shadow: none;
     }
     .arm-maintab.on.shop-on {
       color: var(--mint-deep, #24806a);
-      box-shadow: 0 3px 10px -3px rgba(36, 128, 106, .18), 0 0 0 1.5px var(--mint, #a9dccb);
+      box-shadow: none;
     }
 
     /* Interactive Visual Rig Flow Strip ("一线到底 · 可视化钓组装配链路条") */
@@ -438,8 +465,8 @@ function ensureArmoryStyles() {
     }
     .arm-preview-stage {
       display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(260px, .85fr);
-      gap: 14px;
+      grid-template-columns: minmax(260px, 1.05fr) minmax(0, .95fr);
+      gap: 16px;
       align-items: stretch;
       margin: 2px 0 14px;
       padding: 14px;
@@ -449,15 +476,27 @@ function ensureArmoryStyles() {
       box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.12));
     }
     .arm-preview-canvas-wrap {
-      min-height: 214px;
+      min-height: 228px;
       border-radius: 18px;
       overflow: hidden;
       position: relative;
+      isolation: isolate;
       background:
-        radial-gradient(circle at 50% 18%, rgba(255,255,255,.96), rgba(255,255,255,.58) 35%, transparent 62%),
-        linear-gradient(180deg, rgba(221, 238, 252, .78) 0%, rgba(238, 247, 255, .94) 100%);
-      border: 1px solid color-mix(in srgb, var(--sl-accent-fill, #8cbde8) 38%, #ffffff);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.86), 0 12px 26px -18px rgba(47, 111, 159, .34);
+        radial-gradient(circle at 50% 14%, rgba(255,255,255,.18), rgba(255,255,255,0) 28%),
+        radial-gradient(circle at 15% 16%, rgba(255, 215, 164, .14), rgba(255, 215, 164, 0) 22%),
+        linear-gradient(180deg, rgba(12, 21, 31, .98) 0%, rgba(18, 30, 42, .94) 52%, rgba(10, 18, 28, .98) 100%);
+      border: 1px solid color-mix(in srgb, var(--sl-accent-fill, #8cbde8) 28%, rgba(255,255,255,.38));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.1), inset 0 0 0 1px rgba(255,255,255,.03), 0 18px 34px -18px rgba(9, 20, 32, .58);
+    }
+    .arm-preview-canvas-wrap::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 12%, rgba(255,255,255,.22), rgba(255,255,255,0) 26%),
+        radial-gradient(circle at 50% 72%, rgba(0,0,0,0), rgba(0,0,0,.34) 86%);
+      pointer-events: none;
+      z-index: 1;
     }
     .arm-preview-canvas-wrap::after {
       content: '';
@@ -465,14 +504,119 @@ function ensureArmoryStyles() {
       inset: auto 18px 14px;
       height: 28px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(95, 144, 190, .18), rgba(95, 144, 190, 0) 72%);
+      background: radial-gradient(circle, rgba(219, 180, 103, .3), rgba(95, 144, 190, 0) 72%);
       pointer-events: none;
       filter: blur(5px);
+      z-index: 1;
+    }
+    .arm-stage-viewport {
+      position: absolute;
+      inset: 0;
+    }
+    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas,
+    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas:active {
+      opacity: 0;
+      pointer-events: none;
+      cursor: default;
+    }
+    .arm-preview-canvas-wrap[data-preview-view="3d"] .arm-preview-still {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .arm-preview-still,
+    .arm-preview-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transition: opacity .22s ease;
+      z-index: 0;
+    }
+    .arm-preview-still {
+      display: block;
+    }
+    .arm-preview-still-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transform: scale(1.02);
+      filter: saturate(1.04) contrast(1.02) brightness(.98);
+    }
+    .arm-preview-still-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px;
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(6, 12, 18, .16) 0%, rgba(6, 12, 18, 0) 34%),
+        linear-gradient(180deg, rgba(6, 12, 18, 0) 52%, rgba(6, 12, 18, .72) 100%);
+      z-index: 2;
+    }
+    .arm-preview-stage-badges {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .arm-preview-stage-badge,
+    .arm-preview-stage-curve {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: rgba(8, 16, 24, .72);
+      color: #eef6ff;
+      border: 1px solid rgba(255,255,255,.16);
+      box-shadow: 0 10px 24px -16px rgba(0,0,0,.6);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: .04em;
+    }
+    .arm-preview-stage-badge.eyebrow {
+      color: #d7ecff;
+    }
+    .arm-preview-stage-badge.primary {
+      color: #ffe2a8;
+    }
+    .arm-preview-stage-curve {
+      padding: 4px 8px;
+    }
+    .arm-preview-stage-curve svg {
+      width: 58px;
+      height: 24px;
+      display: block;
+    }
+    .arm-preview-stage-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: min(78%, 360px);
+      color: #f4f8fc;
+      text-shadow: 0 2px 12px rgba(0,0,0,.45);
+    }
+    .arm-preview-stage-copy b {
+      font-size: 17px;
+      line-height: 1.2;
+      font-weight: 700;
+    }
+    .arm-preview-stage-copy span {
+      font-size: 12px;
+      line-height: 1.4;
+      color: rgba(233, 241, 250, .88);
     }
     .arm-preview-info {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
       min-width: 0;
     }
     .arm-preview-head {
@@ -481,6 +625,44 @@ function ensureArmoryStyles() {
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
+    }
+    .arm-preview-head-main {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 240px;
+    }
+    .arm-preview-mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(229, 238, 248, .9);
+      border: 1px solid rgba(179, 197, 216, .5);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
+    }
+    .arm-preview-mode {
+      border: 0;
+      border-radius: 999px;
+      min-height: 34px;
+      padding: 0 12px;
+      background: transparent;
+      color: var(--sl-ink-2, #3d6487);
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .2s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
+    }
+    .arm-preview-mode:hover {
+      transform: translateY(-1px);
+      color: var(--sl-ink, #1d3a50);
+    }
+    .arm-preview-mode.on {
+      background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(246, 250, 254, .96));
+      color: var(--sl-ink, #1d3a50);
+      box-shadow: 0 8px 18px -14px rgba(29,58,80,.44), inset 0 0 0 1px rgba(163, 183, 205, .4);
     }
     .arm-preview-kicker {
       display: inline-flex;
@@ -500,6 +682,7 @@ function ensureArmoryStyles() {
       font-weight: var(--sl-fw-section, 650);
       line-height: 1.35;
       color: var(--sl-ink, #1d3a50);
+      overflow-wrap: anywhere;
     }
     .arm-preview-sub {
       font-size: var(--sl-fs-body, 13px);
@@ -511,6 +694,9 @@ function ensureArmoryStyles() {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
+    }
+    .arm-preview-callouts:empty {
+      display: none;
     }
     .arm-preview-callout {
       display: flex;
@@ -534,13 +720,15 @@ function ensureArmoryStyles() {
       color: var(--sl-ink-2, #3d6487);
     }
     .arm-preview-tip {
-      margin-top: auto;
       padding: 10px 12px;
       border-radius: 14px;
       background: rgba(227, 240, 251, .78);
       color: var(--sl-ink-2, #3d6487);
       font-size: var(--sl-fs-body, 13px);
       line-height: 1.5;
+    }
+    .arm-preview-tip:empty {
+      display: none;
     }
     .arm-preview-canvas {
       cursor: grab;
@@ -694,19 +882,30 @@ function ensureArmoryStyles() {
       flex-direction: column;
       align-items: stretch;
       gap: 10px;
-      min-height: 282px;
+      min-height: 314px;
       padding: 12px;
       overflow: hidden;
+      transition: transform .26s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .18s ease, border-color .18s ease, background-color .18s ease;
+      will-change: transform, opacity;
+      box-shadow: 0 10px 24px -16px rgba(29, 58, 80, .22);
+    }
+    .arm-gear-card:hover {
+      transform: translateY(-4px) scale(1.012);
+      box-shadow: 0 18px 36px -18px rgba(29, 58, 80, .34);
+    }
+    .arm-gear-card.on {
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sl-accent-fill, #8cbde8) 52%, transparent), 0 18px 36px -18px rgba(29, 58, 80, .32);
     }
     .arm-gear-visual {
       position: relative;
-      height: 76px;
+      min-height: 126px;
+      aspect-ratio: 16 / 10;
       border-radius: 16px;
       overflow: hidden;
       background:
-        radial-gradient(circle at 50% 18%, rgba(255,255,255,.96), rgba(255,255,255,.56) 36%, transparent 64%),
-        linear-gradient(180deg, color-mix(in srgb, var(--arm-preview-accent, #8cbde8) 12%, #ffffff) 0%, rgba(243, 248, 255, .96) 100%);
-      border: 1px solid color-mix(in srgb, var(--arm-preview-accent, #8cbde8) 28%, #ffffff);
+        radial-gradient(circle at 50% 18%, rgba(255,255,255,.14), rgba(255,255,255,0) 30%),
+        linear-gradient(180deg, rgba(10, 18, 28, .98) 0%, rgba(20, 33, 46, .96) 100%);
+      border: 1px solid color-mix(in srgb, var(--arm-preview-accent, #8cbde8) 18%, rgba(255,255,255,.18));
     }
     .arm-gear-visual::after {
       content: '';
@@ -716,7 +915,7 @@ function ensureArmoryStyles() {
       bottom: 8px;
       height: 18px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(80, 130, 174, .16), rgba(80, 130, 174, 0) 72%);
+      background: radial-gradient(circle, rgba(216, 173, 90, .28), rgba(80, 130, 174, 0) 72%);
       filter: blur(4px);
       pointer-events: none;
     }
@@ -725,8 +924,76 @@ function ensureArmoryStyles() {
       inset: 0;
       width: 100%;
       height: 100%;
-      object-fit: contain;
-      padding: 6px 10px 10px;
+      object-fit: cover;
+      display: block;
+      transform: scale(1.03);
+      filter: saturate(1.04) contrast(1.03) brightness(.97);
+    }
+    .arm-gear-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px;
+      background:
+        linear-gradient(180deg, rgba(6,12,18,.18), rgba(6,12,18,0) 36%),
+        linear-gradient(180deg, rgba(6,12,18,0) 52%, rgba(6,12,18,.72) 100%);
+      pointer-events: none;
+    }
+    .arm-gear-badges {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .arm-gear-badge,
+    .arm-gear-curve-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 22px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(8, 16, 24, .7);
+      border: 1px solid rgba(255,255,255,.12);
+      color: #f1f7fd;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      box-shadow: 0 8px 18px -14px rgba(0,0,0,.62);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .arm-gear-badge.primary {
+      color: #ffe2a8;
+    }
+    .arm-gear-curve-badge {
+      padding: 4px 7px;
+    }
+    .arm-gear-curve-badge svg {
+      width: 46px;
+      height: 18px;
+      display: block;
+    }
+    .arm-gear-foot {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-width: 86%;
+      color: #f4f8fc;
+      text-shadow: 0 2px 10px rgba(0,0,0,.42);
+    }
+    .arm-gear-foot b {
+      font-size: 13px;
+      line-height: 1.2;
+      font-weight: 700;
+    }
+    .arm-gear-foot span {
+      font-size: 10.5px;
+      line-height: 1.35;
+      color: rgba(233, 241, 250, .84);
     }
     .arm-gear-card .t {
       display: flex;
@@ -903,7 +1170,9 @@ function ensureArmoryStyles() {
       max-width: 1360px;
       height: min(812px, calc(100vh - 34px));
       max-height: min(812px, calc(100vh - 34px));
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       padding: 18px 18px 16px;
     }
     .arm-root {
@@ -924,6 +1193,8 @@ function ensureArmoryStyles() {
       display: flex;
       flex-direction: column;
       gap: 12px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       padding: 14px 14px 12px;
       border-radius: 22px;
       background: linear-gradient(180deg, color-mix(in srgb, var(--sl-paper-2, #f6f9fd) 92%, #ffffff) 0%, #f4f8fc 100%);
@@ -1073,17 +1344,17 @@ function ensureArmoryStyles() {
       font-size: 12px;
     }
     .arm-preview-stage {
-      grid-template-columns: 160px minmax(0, 1fr);
-      align-items: center;
-      gap: 12px;
-      min-height: 104px;
-      height: 104px;
+      grid-template-columns: minmax(220px, .95fr) minmax(0, 1fr);
+      align-items: stretch;
+      gap: 14px;
+      min-height: 186px;
+      height: auto;
       margin: 0;
-      padding: 10px 12px;
+      padding: 14px;
     }
     .arm-preview-canvas-wrap {
-      min-height: 84px;
-      height: 84px;
+      min-height: 182px;
+      height: auto;
       border-radius: 16px;
     }
     .arm-preview-canvas-wrap::after {
@@ -1091,16 +1362,15 @@ function ensureArmoryStyles() {
       height: 16px;
     }
     .arm-preview-info {
-      gap: 4px;
+      gap: 10px;
       min-width: 0;
     }
+    .arm-preview-head h3,
     .arm-preview-info h3 {
-      margin: 0;
       font-size: 15px;
-      line-height: 1.25;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      line-height: 1.3;
+      white-space: normal;
+      overflow: visible;
     }
     .arm-preview-kicker {
       align-self: flex-start;
@@ -1109,24 +1379,20 @@ function ensureArmoryStyles() {
     }
     .arm-preview-sub {
       font-size: 12px;
-      line-height: 1.25;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      line-height: 1.45;
+      white-space: normal;
     }
     .arm-preview-lines {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 5px;
       min-width: 0;
     }
     .arm-preview-line {
       font-size: 12.5px;
-      line-height: 1.28;
+      line-height: 1.4;
       color: var(--sl-ink, #1d3a50);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      white-space: normal;
     }
     .arm-preview-line.muted {
       color: var(--sl-ink-2, #3d6487);
@@ -1134,7 +1400,8 @@ function ensureArmoryStyles() {
     .arm-content {
       flex: 1;
       min-height: 0;
-      overflow: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1157,7 +1424,7 @@ function ensureArmoryStyles() {
     }
     .arm-gear-card {
       display: grid;
-      grid-template-columns: 84px minmax(0, 1fr);
+      grid-template-columns: 112px minmax(0, 1fr);
       grid-template-rows: auto auto auto;
       grid-template-areas:
         "visual title"
@@ -1171,13 +1438,11 @@ function ensureArmoryStyles() {
     }
     .arm-gear-visual {
       grid-area: visual;
-      width: 84px;
-      min-width: 84px;
-      height: 72px;
+      width: 112px;
+      min-width: 112px;
+      min-height: 70px;
+      height: 70px;
       border-radius: 14px;
-    }
-    .arm-gear-art {
-      padding: 6px 8px 8px;
     }
     .arm-gear-card .t {
       grid-area: title;
@@ -1298,11 +1563,12 @@ function ensureArmoryStyles() {
         height: auto;
       }
       .arm-preview-stage {
+        grid-template-columns: minmax(220px, 1fr) minmax(0, 1fr);
         height: auto;
-        min-height: 104px;
+        min-height: 176px;
       }
       .arm-content {
-        overflow: auto;
+        overflow-y: auto;
       }
     }
     @media (max-width: 760px) {
@@ -1310,11 +1576,12 @@ function ensureArmoryStyles() {
         width: 100vw;
         max-width: 100vw;
         height: auto;
-        max-height: 90dvh;
+        max-height: 94dvh;
         align-self: end;
         padding: 12px 12px calc(88px + env(safe-area-inset-bottom, 0px));
         border-radius: 22px 22px 0 0;
-        overflow: hidden;
+        overflow-x: hidden;
+        overflow-y: auto;
       }
       .arm-paper::after {
         inset: 5px 5px calc(5px + env(safe-area-inset-bottom, 0px));
@@ -1336,6 +1603,7 @@ function ensureArmoryStyles() {
         top: 0;
         z-index: 3;
         gap: 8px;
+        max-height: min(40dvh, 320px);
         padding: 10px 10px 8px;
         border-radius: 18px;
       }
@@ -1408,16 +1676,16 @@ function ensureArmoryStyles() {
         gap: 8px;
       }
       .arm-preview-stage {
-        grid-template-columns: 80px minmax(0, 1fr);
+        grid-template-columns: 1fr;
         gap: 10px;
-        min-height: 92px;
-        height: 92px;
+        min-height: 0;
+        height: auto;
         padding: 8px 10px;
         border-radius: 18px;
       }
       .arm-preview-canvas-wrap {
-        min-height: 80px;
-        height: 80px;
+        min-height: 160px;
+        height: auto;
         border-radius: 16px;
       }
       .arm-preview-canvas-wrap::after {
@@ -1425,8 +1693,16 @@ function ensureArmoryStyles() {
         height: 12px;
       }
       .arm-preview-info {
-        gap: 4px;
-        justify-content: center;
+        gap: 8px;
+        justify-content: flex-start;
+      }
+      .arm-preview-head {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .arm-preview-head-main,
+      .arm-preview-mode-toggle {
+        width: 100%;
       }
       .arm-preview-kicker {
         font-size: 10.5px;
@@ -1440,13 +1716,15 @@ function ensureArmoryStyles() {
         font-size: 11.5px;
         line-height: 1.3;
       }
-      .arm-preview-callouts,
+      .arm-preview-callouts {
+        grid-template-columns: 1fr;
+      }
       .arm-preview-tip {
-        display: none;
+        font-size: 11.5px;
       }
       .arm-content {
-        overflow: auto;
-        padding-bottom: 8px;
+        overflow-y: auto;
+        padding-bottom: 12px;
       }
       .arm-sec {
         margin-top: 4px;
@@ -1531,17 +1809,13 @@ function ensureArmoryStyles() {
         display: none;
       }
       .arm-preview-stage {
-        grid-template-columns: 132px minmax(0, 1fr);
-        min-height: 88px;
-        height: 88px;
+        grid-template-columns: 160px minmax(0, 1fr);
+        min-height: 148px;
+        height: auto;
       }
       .arm-preview-canvas-wrap {
-        min-height: 76px;
-        height: 76px;
-      }
-      .arm-preview-callouts,
-      .arm-preview-tip {
-        display: none;
+        min-height: 140px;
+        height: auto;
       }
       .arm-card-grid,
       .arm-grid,
@@ -1556,6 +1830,31 @@ function ensureArmoryStyles() {
       .arm-gear-card .row .btn {
         min-height: 30px;
       }
+    }
+    .arm-paper,
+    .arm-sidebar,
+    .arm-content {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(123, 153, 182, .42) rgba(227, 237, 247, .6);
+    }
+    .arm-paper::-webkit-scrollbar,
+    .arm-sidebar::-webkit-scrollbar,
+    .arm-content::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    .arm-paper::-webkit-scrollbar-track,
+    .arm-sidebar::-webkit-scrollbar-track,
+    .arm-content::-webkit-scrollbar-track {
+      background: rgba(227, 237, 247, .52);
+      border-radius: 999px;
+    }
+    .arm-paper::-webkit-scrollbar-thumb,
+    .arm-sidebar::-webkit-scrollbar-thumb,
+    .arm-content::-webkit-scrollbar-thumb {
+      background: linear-gradient(180deg, rgba(142, 175, 206, .68), rgba(113, 147, 181, .54));
+      border-radius: 999px;
+      border: 2px solid rgba(255,255,255,.5);
     }
   `;
   document.head.appendChild(st);
@@ -1610,6 +1909,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   let previewChrome = null;
   let featuredPreview = null;
   let previewContextSig = '';
+  let previewViewMode = '3d';
 
   const deriveLineColor = (line) => {
     const kg = line && line.breakKg ? line.breakKg : 10;
@@ -1665,12 +1965,37 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     featuredPreview = desc;
     if (!desc) return;
     if (previewStage) previewStage.setDescriptor(desc);
+    if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
     if (previewChrome) {
       const [feel, scene] = previewNarrative(desc);
       previewChrome.title.textContent = desc.title || '';
       previewChrome.subtitle.textContent = desc.subtitle || '';
       previewChrome.line1.textContent = feel || '';
       previewChrome.line2.textContent = scene || desc.tip || '';
+      if (previewChrome.callouts) {
+        previewChrome.callouts.innerHTML = '';
+        (desc.callouts || []).slice(0, 4).forEach((item) => {
+          previewChrome.callouts.append(
+            h('div', { class: 'arm-preview-callout' },
+              h('b', {}, item && item.label ? item.label : Z('细节', 'Detail')),
+              h('span', {}, item && item.text ? item.text : ''))
+          );
+        });
+      }
+      if (previewChrome.tip) previewChrome.tip.textContent = desc.tip || '';
+      if (previewChrome.viewBtns) {
+        previewChrome.viewBtns.still.classList.toggle('on', previewViewMode === 'still');
+        previewChrome.viewBtns.spin.classList.toggle('on', previewViewMode === '3d');
+      }
+    }
+  };
+
+  const setPreviewViewMode = (mode) => {
+    previewViewMode = mode === 'still' ? 'still' : '3d';
+    if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
+    if (previewChrome && previewChrome.viewBtns) {
+      previewChrome.viewBtns.still.classList.toggle('on', previewViewMode === 'still');
+      previewChrome.viewBtns.spin.classList.toggle('on', previewViewMode === '3d');
     }
   };
 
@@ -1706,6 +2031,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       Z('拖拽可 360° 看清握把、轮座、导环排布与竿身涂装。', 'Drag to inspect the grip, reel seat, guide train, and blank finish.'),
       '#8cbde8',
       {
+        mode: mk,
         rodSpec: { ...deriveRodSpec(base, len, powerObj), actionId: mk === 'tai' ? null : powerObj.id },
         actionId: mk === 'tai' ? null : powerObj.id,
         reelKind: activeReelKind(mk),
@@ -1949,17 +2275,44 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     const subtitleEl = h('div', { class: 'arm-preview-sub' }, desc.subtitle || '');
     const line1El = h('div', { class: 'arm-preview-line' }, feel || '');
     const line2El = h('div', { class: 'arm-preview-line muted' }, scene || desc.tip || '');
+    const calloutsEl = h('div', { class: 'arm-preview-callouts' });
+    const tipEl = h('div', { class: 'arm-preview-tip' }, desc.tip || '');
+    const stillBtn = h('button', {
+      type: 'button',
+      class: `arm-preview-mode ${previewViewMode === 'still' ? 'on' : ''}`,
+      onclick: () => { sfx.click(); setPreviewViewMode('still'); }
+    }, Z('🖼️ 高清精拍', '🖼️ Still Shot'));
+    const spinBtn = h('button', {
+      type: 'button',
+      class: `arm-preview-mode ${previewViewMode === '3d' ? 'on' : ''}`,
+      onclick: () => { sfx.click(); setPreviewViewMode('3d'); }
+    }, Z('🔄 3D 细节把玩', '🔄 3D Inspect'));
     const info = h('div', { class: 'arm-preview-info' },
-      h('div', { class: 'arm-preview-kicker' }, '🔍 ', Z('35° 微距旋看', '35° Macro Spin')),
-      titleEl,
-      subtitleEl,
-      h('div', { class: 'arm-preview-lines' }, line1El, line2El));
+      h('div', { class: 'arm-preview-head' },
+        h('div', { class: 'arm-preview-head-main' },
+          h('div', { class: 'arm-preview-kicker' }, '🔍 ', Z('微距名匠视角 / 滚轮可缩放', 'Macro craftsman framing / wheel to zoom')),
+          titleEl,
+          subtitleEl),
+        h('div', { class: 'arm-preview-mode-toggle', role: 'tablist' }, stillBtn, spinBtn)),
+      h('div', { class: 'arm-preview-lines' }, line1El, line2El),
+      calloutsEl,
+      tipEl);
 
     const shell = h('div', { class: 'arm-preview-stage' }, canvasWrap, info);
-    previewChrome = { title: titleEl, subtitle: subtitleEl, line1: line1El, line2: line2El };
+    previewChrome = {
+      title: titleEl,
+      subtitle: subtitleEl,
+      line1: line1El,
+      line2: line2El,
+      callouts: calloutsEl,
+      tip: tipEl,
+      viewBtns: { still: stillBtn, spin: spinBtn }
+    };
+    applyFeaturedPreview(desc);
     requestAnimationFrame(() => {
       if (!canvasWrap.isConnected) return;
       previewStage = previewStudio.mountStage(canvasWrap, desc);
+      if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
     });
     return shell;
   };
@@ -2272,7 +2625,8 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
               `当前钓位：${spotLabel}${modeLabel ? ` · 手持 ${modeLabel}` : ''}`,
               `Spot: ${spotLabel}${modeLabel ? ` · ${modeLabel}` : ''}`
             ))),
-          h('div', { class: 'arm-mode-capsule', role: 'tablist' },
+          h('div', { class: 'arm-mode-capsule', role: 'tablist', style: { '--caps-count': 2, '--caps-index': tab === 'shop' ? 1 : 0 } },
+            h('span', { class: 'arm-mode-slider', 'aria-hidden': 'true' }),
             h('button', {
               type: 'button',
               class: `arm-maintab ${tab === 'mine' ? 'on' : ''}`,
@@ -2314,7 +2668,13 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       return h('div', { class: 'arm-top-capsules arm-method-rail' },
         h('div', { class: 'arm-methods-group' },
           h('span', { class: 'arm-methods-lbl' }, Z('钓法：', 'Method:')),
-          h('div', { class: 'arm-method-pills', role: 'tablist' }, METHOD_KEYS.map((mk) => {
+          h('div', {
+            class: 'arm-method-pills',
+            role: 'tablist',
+            style: { '--caps-count': METHOD_KEYS.length, '--caps-index': Math.max(0, METHOD_KEYS.indexOf(targetMode)) }
+          },
+          h('span', { class: 'arm-method-slider', 'aria-hidden': 'true' }),
+          METHOD_KEYS.map((mk) => {
             const isCur = mk === targetMode;
             const isLive = mk === game.modeId;
             return h('button', {

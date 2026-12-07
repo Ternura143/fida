@@ -96,6 +96,468 @@ html, body {
   right: calc(12px + var(--sar));
 }
 
+/* Phone-first progressive disclosure: keep the water readable and only unfold detail on demand */
+#hud.mobile-compact {
+  --mob-top-gap: 10px;
+  --mob-side-gap: 10px;
+  --mob-disclosure-w: min(84vw, 328px);
+}
+#hud.mobile-compact #tl {
+  top: calc(var(--mob-top-gap) + var(--sat)) !important;
+  left: calc(var(--mob-side-gap) + var(--sal)) !important;
+  gap: 4px;
+  max-width: min(58vw, 252px) !important;
+}
+#hud.mobile-compact #where .name {
+  font-size: clamp(20px, 5.9vw, 24px);
+  line-height: 1.02;
+}
+#hud.mobile-compact #where .chips,
+#hud.mobile-compact #chumchip,
+#hud.mobile-compact #tourney,
+#hud.mobile-compact #so-chip,
+#hud.mobile-compact #cond {
+  display: none !important;
+}
+#hud.mobile-compact #tl.mob-open {
+  max-width: var(--mob-disclosure-w) !important;
+}
+#hud.mobile-compact #tl.mob-open #where .chips {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#hud.mobile-compact #tl.mob-open #chumchip {
+  display: flex !important;
+}
+#hud.mobile-compact #tl.mob-open #tourney,
+#hud.mobile-compact #tl.mob-open #so-chip {
+  display: block !important;
+}
+#hud.mobile-compact #cond.mob-open {
+  display: flex !important;
+  width: min(100%, var(--mob-disclosure-w));
+  margin-left: 0;
+  padding: 10px 12px;
+  gap: 6px 10px;
+  border-radius: 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), var(--hud-shadow);
+  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+}
+#hud.mobile-compact #cond.mob-open .row {
+  grid-template-columns: 4.8em 1fr;
+  gap: 7px;
+}
+#hud.mobile-compact #cond.mob-open .more {
+  margin-top: 6px;
+  padding-top: 7px;
+}
+#hud.mobile-compact #ledger {
+  display: none !important;
+}
+#hud.mobile-compact #ledger.mob-open {
+  position: absolute;
+  top: calc(var(--sat) + 52px);
+  right: calc(var(--mob-side-gap) + var(--sar));
+  left: auto;
+  display: flex !important;
+  width: min(82vw, 292px);
+  max-width: calc(100vw - var(--sal) - var(--sar) - 20px);
+  padding: 10px 12px;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  white-space: normal;
+  border-radius: 18px;
+  background: rgba(249, 251, 253, 0.92);
+  box-shadow: 0 18px 44px rgba(9, 16, 28, 0.22);
+  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+}
+#hud.mobile-compact #ledger.mob-open .it {
+  min-width: 0;
+}
+#hud.mobile-compact #ledger.mob-open .coins {
+  flex: 1 1 100%;
+}
+#hud.mobile-compact #ledger.mob-open .heat {
+  flex: 1 1 132px;
+}
+#hud.mobile-compact #ledger.mob-open .heat .hb {
+  width: min(100px, 28vw);
+}
+#hud.mobile-compact #ledger.mob-open .rank {
+  margin-left: auto;
+}
+#mob-cond-toggle,
+#mob-ledger-toggle {
+  position: absolute;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(238, 244, 247, 0.34);
+  border-radius: 999px;
+  background: rgba(9, 18, 30, 0.48);
+  color: rgba(248, 250, 252, 0.97);
+  box-shadow: 0 12px 30px rgba(4, 10, 18, 0.2);
+  backdrop-filter: blur(14px) saturate(138%);
+  -webkit-backdrop-filter: blur(14px) saturate(138%);
+  font-family: var(--serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  z-index: 4;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), opacity .18s ease, background .18s ease, box-shadow .18s ease;
+}
+#hud.mobile-compact #mob-cond-toggle,
+#hud.mobile-compact #mob-ledger-toggle {
+  display: inline-flex;
+}
+#mob-cond-toggle.hidden,
+#mob-ledger-toggle.hidden {
+  display: none !important;
+}
+#mob-cond-toggle:active,
+#mob-ledger-toggle:active {
+  transform: scale(.96);
+}
+#hud.mobile-compact #railToggle {
+  display: none !important;
+}
+#hud.mobile-compact #rail {
+  right: calc(var(--mob-side-gap) + var(--sar));
+  top: auto !important;
+  bottom: calc(var(--sab) + 98px);
+  z-index: 4;
+  transform-origin: right bottom;
+  transition: transform .22s cubic-bezier(.22, 1.2, .36, 1), opacity .18s ease, filter .18s ease;
+}
+#hud.mobile-compact #rail.mob-managed {
+  max-height: none !important;
+}
+#hud.mobile-compact #rail.mob-collapsed {
+  display: block !important;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  border-radius: 999px;
+  overflow: visible;
+  background: rgba(9, 18, 30, 0.46);
+  border: 1px solid rgba(238, 244, 247, 0.26);
+  box-shadow: 0 12px 28px rgba(6, 14, 24, 0.22);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+}
+#hud.mobile-compact #rail.mob-collapsed .grp {
+  display: none !important;
+}
+#hud.mobile-compact #rail.mob-collapsed::before {
+  content: attr(data-fab-label);
+  display: block;
+  padding: 12px 16px 13px;
+  font-family: var(--serif);
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.97);
+  line-height: 1;
+  letter-spacing: .01em;
+  text-shadow: 0 1px 3px rgba(4, 10, 18, 0.44);
+}
+#hud.mobile-compact #rail.mob-collapsed.has-gold::after,
+#hud.mobile-compact #rail.mob-collapsed.has-alert::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+#hud.mobile-compact #rail.mob-collapsed.has-gold::after {
+  width: 8px;
+  height: 8px;
+  background: #f5ca64;
+  box-shadow: 0 0 0 2px rgba(9, 18, 30, 0.64), 0 0 10px rgba(245, 202, 100, 0.82);
+}
+#hud.mobile-compact #rail.mob-collapsed.has-alert::after {
+  width: 8px;
+  height: 8px;
+  background: #e0503a;
+  box-shadow: 0 0 0 2px rgba(9, 18, 30, 0.64), 0 0 12px rgba(224, 80, 58, 0.92);
+}
+#hud.mobile-compact #rail.mob-collapsed.has-gold.has-alert::after {
+  width: 18px;
+  height: 8px;
+  background:
+    radial-gradient(circle at 3px 4px, #f5ca64 0 3px, transparent 3.2px),
+    radial-gradient(circle at 15px 4px, #e0503a 0 3px, transparent 3.2px);
+  box-shadow: 0 0 0 2px rgba(9, 18, 30, 0.64);
+}
+#hud.mobile-compact #rail.mob-drawer-open {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(272px, calc(100vw - var(--sal) - var(--sar) - 20px));
+  padding: 10px;
+  border-radius: 20px;
+  background: rgba(247, 250, 253, 0.94);
+  border: 1px solid rgba(219, 228, 236, 0.84);
+  box-shadow: 0 20px 46px rgba(9, 16, 28, 0.22);
+  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+}
+#hud.mobile-compact #rail.mob-drawer-open .grp {
+  min-width: 0;
+  padding: 4px;
+  border-radius: 15px;
+}
+#hud.mobile-compact #rail.mob-drawer-open .act {
+  min-height: 44px;
+  padding: 6px 8px;
+  gap: 7px;
+  font-size: 12.5px;
+  white-space: normal;
+}
+#hud.mobile-compact #rail.mob-drawer-open .act .lbl {
+  min-width: 0;
+  white-space: normal;
+}
+#hud.mobile-compact #rail.fight-shy {
+  opacity: 0;
+  transform: translateY(8px) scale(.96);
+  pointer-events: none !important;
+  filter: saturate(.82);
+}
+#hud.mobile-compact #metabar {
+  display: none !important;
+}
+#hud.mobile-compact #metabar.mob-rail-panel {
+  position: absolute;
+  top: auto !important;
+  right: calc(var(--mob-side-gap) + var(--sar));
+  bottom: calc(var(--sab) + 176px);
+  display: none !important;
+  max-width: min(272px, calc(100vw - var(--sal) - var(--sar) - 20px));
+  justify-content: flex-end;
+  gap: 6px;
+}
+#hud.mobile-compact #metabar.mob-rail-panel.mob-open {
+  display: flex !important;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+}
+#hud.mobile-compact #metabar.mob-rail-panel .grp {
+  padding: 4px;
+  border-radius: 15px;
+}
+#hud.mobile-compact #metabar.mob-rail-panel .act {
+  min-width: 56px;
+  min-height: 52px;
+  padding: 5px 6px;
+  font-size: 11px;
+}
+#hud.mobile-compact #metabar.mob-rail-panel .act .ic {
+  width: 24px;
+  height: 24px;
+}
+#hud.mobile-compact #metabar.mob-rail-panel .act .ic svg {
+  width: 22px;
+  height: 22px;
+}
+#hud.mobile-compact #mob-left {
+  width: clamp(88px, 24vw, 98px);
+  height: clamp(88px, 24vw, 98px);
+  left: calc(10px + var(--sal));
+  bottom: calc(10px + var(--sab));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+#hud.mobile-compact #mob-left.fight-mode {
+  width: clamp(92px, 25vw, 102px);
+  height: 68px;
+}
+#hud.mobile-compact #mob-left .ml-cue {
+  top: -18px;
+  font-size: 10.5px;
+  padding: 2px 8px;
+}
+#hud.mobile-compact #mob-left .ml-arrows {
+  padding: 0 9px;
+  font-size: 11px;
+}
+#hud.mobile-compact #mob-left .ml-puck {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+#hud.mobile-compact #mob-right {
+  right: calc(10px + var(--sar));
+  bottom: calc(10px + var(--sab));
+  gap: 7px;
+}
+#hud.mobile-compact #mob-pills {
+  max-width: min(54vw, 224px);
+  gap: 5px;
+}
+#hud.mobile-compact .mpill {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+#hud.mobile-compact .mdrag-btn {
+  min-width: 30px;
+  min-height: 32px;
+}
+#hud.mobile-compact .mdrag-val {
+  font-size: 10.5px;
+}
+#hud.mobile-compact #mob-btns {
+  gap: 8px;
+}
+#hud.mobile-compact .mbtn.main {
+  width: 62px;
+  height: 62px;
+}
+#hud.mobile-compact .mbtn.sec {
+  width: 46px;
+  height: 46px;
+}
+#hud.mobile-compact .mbtn.land-gold {
+  width: 64px;
+  height: 64px;
+}
+#hud.mobile-compact .mbtn .mi {
+  font-size: 16px;
+}
+#hud.mobile-compact .mbtn.sec .mi {
+  font-size: 13px;
+}
+#hud.mobile-compact .mbtn .mw {
+  font-size: 14px;
+}
+#hud.mobile-compact .mbtn.sec .mw {
+  font-size: 11px;
+}
+#hud.mobile-compact .mbtn .ms {
+  font-size: 8px;
+}
+#hud.mobile-compact #fight {
+  padding: 6px 10px 6px 8px;
+  border-radius: 14px;
+}
+#hud.mobile-compact #fight .dialbox,
+#hud.mobile-compact #fight .dial {
+  width: 108px;
+}
+#hud.mobile-compact #fight .dial {
+  height: 58px;
+}
+#hud.mobile-compact #fight .num {
+  font-size: 17px;
+}
+#hud.mobile-compact #fight .cap,
+#hud.mobile-compact #fight .row .k,
+#hud.mobile-compact #fight .row .drag {
+  font-size: 11px;
+}
+#hud.mobile-compact #fight .rows {
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+#hud.mobile-compact #fight .row b {
+  font-size: 13px;
+}
+#hud.mobile-compact #fishbar {
+  width: min(88vw, 320px);
+}
+#hud.mobile-compact #fishbar .nm {
+  font-size: 17px;
+  gap: 8px;
+}
+#hud.mobile-compact #fishbar .bar {
+  height: 8px;
+}
+#hud.mobile-compact #fishbar .tag {
+  margin-top: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+#hud.mobile-compact #bc {
+  gap: 6px;
+}
+#hud.mobile-compact #hint {
+  padding: 6px 12px 7px;
+  border-radius: 12px;
+}
+#hud.mobile-compact #hint .steps {
+  gap: 5px 10px;
+}
+#hud.mobile-compact #hint .step {
+  font-size: 13px;
+}
+#hud.mobile-compact #hint .long {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+#hud.mobile-compact #pipLabel {
+  font-size: 11px;
+  padding: 2px 7px;
+}
+#hud.mobile-compact #pipLabel b {
+  font-size: 15px;
+}
+#hud.mobile-compact #sonar {
+  width: 142px;
+  height: 208px;
+}
+#hud.mobile-compact #flasher {
+  width: 124px;
+  height: 124px;
+}
+#hud.mobile-compact.short-landscape #mob-left {
+  width: 84px;
+  height: 84px;
+}
+#hud.mobile-compact.short-landscape #mob-left.fight-mode {
+  width: 92px;
+  height: 62px;
+}
+#hud.mobile-compact.short-landscape #mob-left .ml-cue {
+  display: none;
+}
+#hud.mobile-compact.short-landscape #mob-pills {
+  max-width: min(46vw, 180px);
+}
+#hud.mobile-compact.short-landscape #fight .dialbox,
+#hud.mobile-compact.short-landscape #fight .dial {
+  width: 94px;
+}
+#hud.mobile-compact.short-landscape #fight .dial {
+  height: 52px;
+}
+#hud.mobile-compact.short-landscape #fight .rows {
+  gap: 3px;
+}
+#hud.mobile-compact.short-landscape #fishbar {
+  width: min(58vw, 250px);
+}
+#hud.mobile-compact.short-landscape #sonar {
+  width: 122px;
+  height: 180px;
+}
+#hud.mobile-compact.short-landscape #flasher {
+  width: 112px;
+  height: 112px;
+}
+@keyframes mobDisclosureIn {
+  0% { opacity: 0; transform: translateY(10px) scale(.94); }
+  100% { opacity: 1; transform: none; }
+}
+
 /* Responsive single-column drawer & sheet layouts on narrow phones (< 680px) */
 @media (max-width: 680px) {
   #title {
@@ -116,12 +578,15 @@ html, body {
   }
   #map {
     height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
     grid-template-columns: minmax(0, 1fr) !important;
     grid-template-rows: minmax(0, 1fr) auto;
   }
   #map > .paper, #map .map-side {
+    min-height: 0;
     padding-bottom: calc(14px + var(--sab));
-    max-height: 46dvh;
+    max-height: 48dvh;
     overflow-y: auto;
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
@@ -971,6 +1436,12 @@ export function createMobileRig(game, ui, engine) {
 
   mobBtns.append(secBtn, mainBtn);
   mobRight.append(mobPills, mobBtns);
+  const mobCondToggle = el('button', 'mob-disclosure-toggle');
+  mobCondToggle.id = 'mob-cond-toggle';
+  mobCondToggle.type = 'button';
+  const mobLedgerToggle = el('button', 'mob-disclosure-toggle');
+  mobLedgerToggle.id = 'mob-ledger-toggle';
+  mobLedgerToggle.type = 'button';
 
   /* ---------- 5. Interactive Pointer State for Both Thumbs ---------- */
   let leftPtr = null;
@@ -1001,6 +1472,137 @@ export function createMobileRig(game, ui, engine) {
   let dragState = null;
   let dragHandlesBound = false;
   const dragTargets = new Map();
+  let compactMode = false;
+  let disclosure = { cond: false, ledger: false, rail: false };
+  let lastFighting = false;
+
+  const getHudRefs = () => {
+    const hudEl = mobRight.parentElement;
+    return {
+      hudEl,
+      tl: hudEl ? hudEl.querySelector('#tl') : null,
+      where: hudEl ? hudEl.querySelector('#where') : null,
+      cond: hudEl ? hudEl.querySelector('#cond') : null,
+      ledger: hudEl ? hudEl.querySelector('#ledger') : null,
+      rail: hudEl ? hudEl.querySelector('#rail') : null,
+      metabar: hudEl ? hudEl.querySelector('#metabar') : null
+    };
+  };
+
+  function pruneCondBody(cond) {
+    if (!cond) return;
+    cond.classList.remove('open');
+    const more = cond.querySelector('.more');
+    if (more) more.remove();
+  }
+
+  function hasDisclosureOpen() {
+    return !!(disclosure.cond || disclosure.ledger || disclosure.rail);
+  }
+
+  function closeDisclosures({ leavingCompact = false } = {}) {
+    if (!hasDisclosureOpen() && !leavingCompact) return;
+    disclosure = { cond: false, ledger: false, rail: false };
+    const { tl, cond, ledger, rail, metabar, hudEl } = getHudRefs();
+    if (tl) tl.classList.remove('mob-open');
+    if (cond) {
+      cond.classList.remove('mob-open');
+      if (leavingCompact) pruneCondBody(cond);
+    }
+    if (ledger) ledger.classList.remove('mob-open');
+    if (rail) rail.classList.remove('mob-managed', 'mob-collapsed', 'mob-drawer-open', 'has-alert', 'has-gold', 'fight-shy');
+    if (metabar) metabar.classList.remove('mob-rail-panel', 'mob-open');
+    mobCondToggle.classList.add('hidden');
+    mobLedgerToggle.classList.add('hidden');
+    if (hudEl) hudEl.classList.remove('mobile-compact');
+  }
+
+  function setDisclosure(kind, open) {
+    if (!compactMode && open) return;
+    if (kind !== 'cond') {
+      vibrate(6, 40);
+      sfx.click();
+    }
+    disclosure = {
+      cond: kind === 'cond' ? !!open : false,
+      ledger: kind === 'ledger' ? !!open : false,
+      rail: kind === 'rail' ? !!open : false
+    };
+  }
+
+  function toggleDisclosure(kind) {
+    if (!compactMode) return;
+    if (kind === 'rail' && lastFighting) return;
+    setDisclosure(kind, !disclosure[kind]);
+  }
+
+  function trimRankLabel(text, zh) {
+    const raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return zh ? '段位' : 'Rank';
+    return raw.length > 8 ? `${raw.slice(0, 8)}…` : raw;
+  }
+
+  function updateCompactHud(W, H, zh, fighting) {
+    const { hudEl, tl, where, cond, ledger, rail, metabar } = getHudRefs();
+    if (!hudEl || !tl || !where || !cond || !ledger || !rail || !metabar) return;
+    if (fighting) disclosure = { cond: false, ledger: false, rail: false };
+
+    hudEl.classList.add('mobile-compact');
+    tl.classList.toggle('mob-open', disclosure.cond);
+    cond.classList.toggle('mob-open', disclosure.cond && !cond.classList.contains('hidden'));
+    if (disclosure.cond && !cond.classList.contains('hidden') && !cond.classList.contains('open') && typeof cond.onclick === 'function') cond.onclick();
+    if (!disclosure.cond) pruneCondBody(cond);
+    ledger.classList.toggle('mob-open', disclosure.ledger);
+
+    const railHasAlert = !!rail.querySelector('.gdot.alert');
+    const railHasGold = !!rail.querySelector('.gdot:not(.alert)');
+    rail.classList.add('mob-managed');
+    rail.classList.toggle('mob-collapsed', !disclosure.rail);
+    rail.classList.toggle('mob-drawer-open', disclosure.rail && !fighting);
+    rail.classList.toggle('fight-shy', fighting);
+    rail.classList.toggle('has-alert', railHasAlert);
+    rail.classList.toggle('has-gold', railHasGold);
+    rail.dataset.fabLabel = zh
+      ? `${disclosure.rail ? '✕' : '☷'} 功能坞 ${disclosure.rail ? '▴' : '▾'}`
+      : `${disclosure.rail ? '✕' : '☷'} Tools ${disclosure.rail ? '▴' : '▾'}`;
+    rail.setAttribute('aria-label', rail.dataset.fabLabel);
+
+    metabar.classList.add('mob-rail-panel');
+    metabar.classList.toggle('mob-open', disclosure.rail && !fighting);
+
+    const ins = insets();
+    const safeTop = ins.top + 10;
+    const safeLeft = ins.left + 10;
+    const safeRight = ins.right + 10;
+    const safeW = W - ins.left - ins.right;
+
+    const condLabel = zh ? `🌤️ 钓况 ${disclosure.cond ? '▴' : '▾'}` : `🌤️ Conditions ${disclosure.cond ? '▴' : '▾'}`;
+    if (mobCondToggle._t !== condLabel) { mobCondToggle.textContent = condLabel; mobCondToggle._t = condLabel; }
+    const coinTxt = ledger.querySelector('.coins span:last-child')?.textContent?.trim() || '0';
+    const rankTxt = trimRankLabel(ledger.querySelector('.rank')?.textContent, zh);
+    const ledgerLabel = `🪙 ${coinTxt} · ${rankTxt} ${disclosure.ledger ? '▴' : '▾'}`;
+    if (mobLedgerToggle._t !== ledgerLabel) { mobLedgerToggle.textContent = ledgerLabel; mobLedgerToggle._t = ledgerLabel; }
+
+    mobCondToggle.classList.toggle('hidden', cond.classList.contains('hidden'));
+    mobLedgerToggle.classList.remove('hidden');
+    mobLedgerToggle.style.top = `${safeTop}px`;
+    mobLedgerToggle.style.right = `${safeRight}px`;
+    mobLedgerToggle.style.left = 'auto';
+
+    const wr = where.getBoundingClientRect();
+    const condW = Math.max(90, mobCondToggle.offsetWidth || 90);
+    const ledgerW = Math.max(110, mobLedgerToggle.offsetWidth || 110);
+    const condMaxX = W - safeRight - ledgerW - 8;
+    let condLeft = Math.round(wr.right + 8);
+    let condTop = Math.round(Math.max(safeTop, wr.top + 2));
+    if (condLeft + condW > condMaxX || condLeft < safeLeft) {
+      condLeft = Math.round(Math.max(safeLeft, Math.min(wr.left, safeLeft + Math.max(0, safeW - condW))));
+      condTop = Math.round(wr.bottom + 6);
+    }
+    mobCondToggle.style.left = `${condLeft}px`;
+    mobCondToggle.style.top = `${condTop}px`;
+    mobCondToggle.style.right = 'auto';
+  }
 
   function loadJson(key, fallback) {
     try {
@@ -1258,6 +1860,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     if (leftPtr !== null) return;
     leftPtr = e.pointerId;
     try { mobLeft.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1340,6 +1943,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     vibrate(6, 40);
     sfx.click();
     if (game.setPolarized) game.setPolarized(!game.polarized);
@@ -1350,6 +1954,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     vibrate(10, 60);
     sfx.click();
     if (game.doChum) game.doChum();
@@ -1360,6 +1965,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     vibrate(6, 40);
     const next = (game.reelGear % 5) + 1;
     game.reelGear = next;
@@ -1370,6 +1976,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     autoDual = !autoDual;
     vibrate(autoDual ? [10, 20, 14] : 8, 40);
     sfx.click();
@@ -1379,6 +1986,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     vibrate([10, 28, 12], 70);
     sfx.click();
     resetLayoutPositions();
@@ -1388,6 +1996,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     letOutPtr = e.pointerId;
     try { pillLetOut.setPointerCapture(e.pointerId); } catch (_) {}
     pillLetOut.classList.add('held');
@@ -1430,6 +2039,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     secPtr = e.pointerId;
     try { secBtn.setPointerCapture(e.pointerId); } catch (_) {}
     secHeld = true;
@@ -1458,6 +2068,7 @@ export function createMobileRig(game, ui, engine) {
     e.stopPropagation();
     e.preventDefault();
     unlockMobileAudio();
+    disclosure = { cond: false, ledger: false, rail: false };
     mainPtr = e.pointerId;
     try { mainBtn.setPointerCapture(e.pointerId); } catch (_) {}
     mainHeld = true;
@@ -1552,9 +2163,60 @@ export function createMobileRig(game, ui, engine) {
   }
 
   function mount(hudEl) {
-    hudEl.append(reticle, mobLeft, mobRight);
+    hudEl.append(mobCondToggle, mobLedgerToggle, reticle, mobLeft, mobRight);
     ensureHudDragTargets();
     applyThumbAnchors();
+    mobCondToggle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      unlockMobileAudio();
+      toggleDisclosure('cond');
+    });
+    mobLedgerToggle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      unlockMobileAudio();
+      toggleDisclosure('ledger');
+    });
+    const rail = document.getElementById('rail');
+    if (rail && !rail._mobDisclosureBound) {
+      rail._mobDisclosureBound = true;
+      rail.addEventListener('pointerdown', (e) => {
+        if (!compactMode) return;
+        if (rail.classList.contains('mob-collapsed')) {
+          e.preventDefault();
+          e.stopPropagation();
+          unlockMobileAudio();
+          toggleDisclosure('rail');
+        }
+      });
+      rail.addEventListener('click', (e) => {
+        if (!compactMode) return;
+        if (e.target && e.target.closest && e.target.closest('.act')) {
+          setTimeout(() => { disclosure.rail = false; }, 0);
+        }
+      });
+    }
+    const metabar = document.getElementById('metabar');
+    if (metabar && !metabar._mobDisclosureBound) {
+      metabar._mobDisclosureBound = true;
+      metabar.addEventListener('click', (e) => {
+        if (!compactMode) return;
+        if (e.target && e.target.closest && e.target.closest('.act')) {
+          setTimeout(() => { disclosure.rail = false; }, 0);
+        }
+      });
+    }
+    if (!window._fidaMobDisclosureBound) {
+      window._fidaMobDisclosureBound = true;
+      window.addEventListener('pointerdown', (e) => {
+        if (!compactMode || !hasDisclosureOpen()) return;
+        const t = e.target;
+        if (!(t instanceof Element)) return;
+        if (t.closest('#mob-cond-toggle, #mob-ledger-toggle, #cond, #ledger, #rail, #metabar, #mob-left, #mob-right, .modal, .paper, .slip')) return;
+        if (t.closest('#gl')) disclosure = { cond: false, ledger: false, rail: false };
+      }, { capture: true });
+    }
   }
 
   function setBtnCopy(iconEl, wordEl, subEl, icon, word, sub) {
@@ -1596,9 +2258,12 @@ export function createMobileRig(game, ui, engine) {
     if (!show) {
       if (activeNow) {
         activeNow = false;
+        compactMode = false;
+        lastFighting = false;
         mobLeft.classList.remove('on');
         mobRight.classList.remove('on');
         reticle.classList.remove('on', 'vis', 'charging');
+        closeDisclosures({ leavingCompact: true });
         releaseAllVirtual();
       }
       return;
@@ -1614,6 +2279,15 @@ export function createMobileRig(game, ui, engine) {
     const fighting = st === 'fight' || st === 'hand';
     const f = fighting ? m.fight : null;
     const canLand = !!(f && f.canLand);
+    const W = info.W || window.innerWidth || 390;
+    const H = info.H || window.innerHeight || 844;
+    compactMode = !!(game.input.touch && (W <= 760 || H <= 500));
+    if (!compactMode) closeDisclosures({ leavingCompact: true });
+    else {
+      if (fighting && !lastFighting) disclosure = { cond: false, ledger: false, rail: false };
+      updateCompactHud(W, H, zh, fighting);
+    }
+    lastFighting = fighting;
 
     // Reset fight auto-lock as soon as a fight ends
     if (!fighting && autoDual) autoDual = false;
@@ -1896,6 +2570,16 @@ export function createMobileRig(game, ui, engine) {
     if (!activeNow) return [];
     const out = [];
     for (const [id, node] of [['mobleft', mobLeft], ['br', mobRight]]) {
+      const b = node.getBoundingClientRect();
+      if (b.width > 2 && b.height > 2) {
+        const r = rectFn(b.left, b.top, b.width, b.height);
+        r.id = id;
+        out.push(r);
+      }
+    }
+    for (const [id, node] of [['mob-cond-toggle', mobCondToggle], ['mob-ledger-toggle', mobLedgerToggle]]) {
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.08) continue;
       const b = node.getBoundingClientRect();
       if (b.width > 2 && b.height > 2) {
         const r = rectFn(b.left, b.top, b.width, b.height);

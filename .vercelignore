@@ -5,6 +5,7 @@ __pycache__
 *.pyc
 server_slimshi/data_slimshi
 release_slimshi
+native_app_slimshi
 tools_slimshi
 docs_slimshi
 labs_slimshi

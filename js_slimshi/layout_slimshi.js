@@ -67,6 +67,13 @@ export function createLayout() {
     // the order pieces claim their places in: the lower the rank, the earlier it chooses
     const order = pieces.every((p) => !p.rank) ? pieces : [...pieces].sort((a, b) => (a.rank ? a.rank() : 0) - (b.rank ? b.rank() : 0));
     const inside = (r) => r.x >= ctx.pad - 0.5 && r.y >= ctx.pad - 0.5 && r.r <= ctx.W - ctx.pad + 0.5 && r.b <= ctx.H - ctx.pad + 0.5;
+    const mobileCrowded = ctx.W <= 760 || ctx.H <= 500 || taken.some((r) => r.id === 'mobleft' || r.id === 'br');
+    const bottomCritical = new Set(['fight', 'fishbar', 'bc', 'br']);
+    const gapFor = (id, kind) => {
+      if (!mobileCrowded) return kind === 'crit' ? 6 : kind === 'soft' ? 0 : 5;
+      if (bottomCritical.has(id)) return kind === 'soft' ? 1 : 8;
+      return kind === 'crit' ? 7 : kind === 'soft' ? 0 : 6;
+    };
     for (const p of order) {
       const el = p.el;
       if ((p.when && !p.when()) || el.classList.contains('hidden') || !el.isConnected || getComputedStyle(el).display === 'none') { p.cur = -1; p.rect = null; continue; }
@@ -77,11 +84,19 @@ export function createLayout() {
       const manualRect = manualPos ? (() => {
         const x = Math.min(Math.max(manualPos.x, ctx.pad), Math.max(ctx.pad, ctx.W - ctx.pad - w));
         const y = Math.min(Math.max(manualPos.y, ctx.pad), Math.max(ctx.pad, ctx.H - ctx.pad - h));
-        return rect(x, y, w, h);
+        const r = rect(x, y, w, h);
+        r.id = el.id;
+        return r;
       })() : null;
-      const cand = p.places.map((f) => { const q = f(ctx, w, h, taken); return q ? rect(q.x, q.y, w, h) : null; });
-      const hard = (r) => r && inside(r) && !hitsAny(r, taken, 5) && !hitsAny(r, ctx.crit, 6);
-      const clean = (r) => hard(r) && !hitsAny(r, ctx.soft, 0);
+      const cand = p.places.map((f) => {
+        const q = f(ctx, w, h, taken);
+        if (!q) return null;
+        const r = rect(q.x, q.y, w, h);
+        r.id = el.id;
+        return r;
+      });
+      const hard = (r) => r && inside(r) && !hitsAny(r, taken, gapFor(r.id, 'taken')) && !hitsAny(r, ctx.crit, gapFor(r.id, 'crit'));
+      const clean = (r) => hard(r) && !hitsAny(r, ctx.soft, gapFor(r.id, 'soft'));
       if (manualRect && hard(manualRect)) {
         p.cur = -1;
         p.badT = p.betterT = 0;
@@ -101,7 +116,10 @@ export function createLayout() {
         if (!r) return Infinity;
         const out = Math.max(0, ctx.pad - r.x) + Math.max(0, ctx.pad - r.y) + Math.max(0, r.r - (ctx.W - ctx.pad)) + Math.max(0, r.b - (ctx.H - ctx.pad));
         const area = (b, k) => { const o = Math.max(0, Math.min(r.r, b.r) - Math.max(r.x, b.x)) * Math.max(0, Math.min(r.b, b.b) - Math.max(r.y, b.y)); return o * k; };
-        return out * 5000 + ctx.crit.reduce((a, b) => a + area(b, 8), 0) + taken.reduce((a, b) => a + area(b, 4), 0) + ctx.soft.reduce((a, b) => a + area(b, 1), 0);
+        const kCrit = mobileCrowded && bottomCritical.has(r.id) ? 10 : 8;
+        const kTaken = mobileCrowded && bottomCritical.has(r.id) ? 6 : 4;
+        const kSoft = mobileCrowded && bottomCritical.has(r.id) ? 2 : 1;
+        return out * 5000 + ctx.crit.reduce((a, b) => a + area(b, kCrit), 0) + taken.reduce((a, b) => a + area(b, kTaken), 0) + ctx.soft.reduce((a, b) => a + area(b, kSoft), 0);
       };
       let best = cand.findIndex(clean);
       if (best < 0) best = cand.findIndex(hard);

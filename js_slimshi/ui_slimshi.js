@@ -80,6 +80,162 @@ const modeLong = (m) => (profile.settings.lang === 'en' ? MODE_LONG_EN[m] || m :
 // the data a fish stands for, said as a bench on the river rather than a database field
 const DOMAIN_NAME = { math: ['数学', 'Maths'], code: ['代码', 'Code'], agentic: ['智能体', 'Agents'], writing: ['写作', 'Writing'], chat: ['闲聊', 'Chat'], vision: ['视觉', 'Vision'] };
 
+const ARRIVAL_META = {
+  reservoir: {
+    sealZh: '苍山碧波 · 深水巨物',
+    sealEn: 'Mist Peaks · Deepwater Giants',
+    kickerZh: '晨岚拂水，断崖深槽下常有重口潜行。',
+    kickerEn: 'Mist hangs over reeds and drop-offs where deep fish cruise below.',
+    depthZh: '断崖深水',
+    depthEn: 'Deep ledges',
+    flowZh: '晨雾缓浪',
+    flowEn: 'Soft dawn chop',
+    sceneZh: '芦岸荷影',
+    sceneEn: 'Reeds and lilies',
+    accent: '#5f8c7c',
+    accentSoft: '#b8d7c8',
+    wash: 'rgba(95, 140, 124, 0.18)',
+    sealBg: 'rgba(95, 140, 124, 0.12)',
+    species: ['blackcarp', 'carp', 'culter']
+  },
+  ditch: {
+    sealZh: '野苇浅渠 · 鲫鲤连竿',
+    sealEn: 'Wild Reeds · Busy Carp Water',
+    kickerZh: '苇影低垂，浅渠杂口不断，快鱼与老鲫轮番贴边。',
+    kickerEn: 'Under the reeds, shallow drifts bring a steady run of quick bites.',
+    depthZh: '浅渠贴边',
+    depthEn: 'Shallow margins',
+    flowZh: '缓流回水',
+    flowEn: 'Gentle backflow',
+    sceneZh: '野苇泥底',
+    sceneEn: 'Reeds and mud',
+    accent: '#6f8f6c',
+    accentSoft: '#c9dcc0',
+    wash: 'rgba(111, 143, 108, 0.18)',
+    sealBg: 'rgba(111, 143, 108, 0.12)',
+    species: ['crucian', 'carp', 'tilapia']
+  },
+  villa: {
+    sealZh: '曲院荷风 · 锦鲤雅集',
+    sealEn: 'Lotus Court · Koi Gathering',
+    kickerZh: '荷风拂廊，静水草洞旁，总有锦鳞慢慢翻身。',
+    kickerEn: 'Lotus breeze and polished stillwater where koi turn near the pads.',
+    depthZh: '静水草洞',
+    depthEn: 'Still lotus pockets',
+    flowZh: '微澜软底',
+    flowEn: 'Soft, sheltered water',
+    sceneZh: '曲桥荷影',
+    sceneEn: 'Pavilions and lotus',
+    accent: '#b77f68',
+    accentSoft: '#ead1bf',
+    wash: 'rgba(183, 127, 104, 0.18)',
+    sealBg: 'rgba(183, 127, 104, 0.13)',
+    species: ['koi', 'goldenkoi', 'carp']
+  },
+  surge: {
+    sealZh: '浊浪深槽 · 掠食重器',
+    sealEn: 'Heavy Surge · Predator Arsenal',
+    kickerZh: '深槽翻涌，黑鱼与巨物贴着暗线缓缓巡塘。',
+    kickerEn: 'Dark troughs and hard turns hold heavy predators on the patrol.',
+    depthZh: '深槽回水',
+    depthEn: 'Deep troughs',
+    flowZh: '浑潮翻卷',
+    flowEn: 'Rolling chop',
+    sceneZh: '私塘巨影',
+    sceneEn: 'Private trophy pond',
+    accent: '#6f728c',
+    accentSoft: '#c6cbdf',
+    wash: 'rgba(111, 114, 140, 0.18)',
+    sealBg: 'rgba(111, 114, 140, 0.12)',
+    species: ['giant', 'blackcarp', 'bass']
+  },
+  stream: {
+    sealZh: '枫林飞瀑 · 清溪飞蝇',
+    sealEn: 'Maple Falls · Clearwater Fly',
+    kickerZh: '白沫穿石，鳟鱼躲在回流后，只等一只漂来的虫。',
+    kickerEn: 'Whitewater slips past stone while trout wait on the seams for insects.',
+    depthZh: '清溪砾槽',
+    depthEn: 'Gravel runs',
+    flowZh: '急瀬回流',
+    flowEn: 'Fast broken seams',
+    sceneZh: '枫谷飞瀑',
+    sceneEn: 'Maples and falls',
+    accent: '#5e8098',
+    accentSoft: '#bed8e6',
+    wash: 'rgba(94, 128, 152, 0.18)',
+    sealBg: 'rgba(94, 128, 152, 0.12)',
+    species: ['rainbow', 'browntrout', 'char']
+  },
+  ice: {
+    sealZh: '千里冰封 · 冰洞探鱼',
+    sealEn: 'Frozen Expanse · Ice-Hole Search',
+    kickerZh: '冰面静极，洞口下的冷水层里，旗鱼与红点鲑轮流试口。',
+    kickerEn: 'Still ice, deep cold water, and cautious marks rising below the hole.',
+    depthZh: '冰洞深潭',
+    depthEn: 'Deep ice basin',
+    flowZh: '低温弱流',
+    flowEn: 'Slow cold drift',
+    sceneZh: '雪岭寒辉',
+    sceneEn: 'Snow ridge glare',
+    accent: '#7c93b4',
+    accentSoft: '#d8e2f2',
+    wash: 'rgba(124, 147, 180, 0.18)',
+    sealBg: 'rgba(124, 147, 180, 0.12)',
+    species: ['perch', 'walleye', 'pike']
+  },
+  coast: {
+    sealZh: '惊涛拍岸 · 矶钓海鲈',
+    sealEn: 'Breaking Surf · Rock Bass',
+    kickerZh: '白浪拍礁，海鲈伏在泡沫下，黄条鰤会从浪脊后掠过。',
+    kickerEn: 'Bass hold in the whitewater while yellowtail slashes beyond the wash.',
+    depthZh: '礁缝白浪',
+    depthEn: 'Rock ledges',
+    flowZh: '涌潮回卷',
+    flowEn: 'Surge and wash',
+    sceneZh: '海雾礁壁',
+    sceneEn: 'Sea mist cliffs',
+    accent: '#4f7f97',
+    accentSoft: '#bfdceb',
+    wash: 'rgba(79, 127, 151, 0.18)',
+    sealBg: 'rgba(79, 127, 151, 0.12)',
+    species: ['seabass', 'mackerel', 'yellowtail']
+  },
+  harbor: {
+    sealZh: '深蓝大洋 · 蓝鳍巨枪',
+    sealEn: 'Blue Current · Tuna and Spear',
+    kickerZh: '黑潮起伏，蓝鳍与旗鱼在外海深层巡弋，铁板一落便见真章。',
+    kickerEn: 'Offshore bluewater, tuna and marlin on the dark current edges.',
+    depthZh: '外海深层',
+    depthEn: 'Bluewater depths',
+    flowZh: '黑潮起伏',
+    flowEn: 'Open-ocean current',
+    sceneZh: '远海枪影',
+    sceneEn: 'Offshore spread',
+    accent: '#365f88',
+    accentSoft: '#a9c7e4',
+    wash: 'rgba(54, 95, 136, 0.18)',
+    sealBg: 'rgba(54, 95, 136, 0.13)',
+    species: ['bluefin', 'marlin', 'yellowtail']
+  },
+  neighbor: {
+    sealZh: '竹影鱼塘 · 串门江湖',
+    sealEn: 'Bamboo Pond · Midnight Visit',
+    kickerZh: '竹影摇晃，近岸鱼口密集，抄网与脚步都要比水声更轻。',
+    kickerEn: 'Bamboo shade, tight water, and a pond where every footstep matters.',
+    depthZh: '浅塘近岸',
+    depthEn: 'Shallow pond edge',
+    flowZh: '静水夜色',
+    flowEn: 'Still night water',
+    sceneZh: '竹影小院',
+    sceneEn: 'Courtyard bamboo',
+    accent: '#6b8f7a',
+    accentSoft: '#d4e5d7',
+    wash: 'rgba(107, 143, 122, 0.18)',
+    sealBg: 'rgba(107, 143, 122, 0.12)',
+    species: ['koi', 'carp', 'crucian']
+  }
+};
+
 const put = (el, ...kids) => { for (const k of kids.flat()) if (k != null && k !== false && k !== 0 && k !== '') el.append(k); return el; };
 
 export function createUI(game, engine) {
@@ -261,7 +417,126 @@ export function createUI(game, engine) {
 
   /* Opening title stage: left column showcases the calligraphic brand & live 3D water;
      right column houses the Xuan-paper angler portal (mode switch, account login/pass, & entry). */
-  ui.enterFromTitle = () => { initAudio(); sfx.click(); profile.identity ? ui.map() : ui.identity(); };
+  function arrivalMetaFor(spotId) {
+    return ARRIVAL_META[spotId] || ARRIVAL_META.reservoir;
+  }
+
+  function arrivalChip(label, value) {
+    return h('div', { class: 'curtain-chip' },
+      h('small', { class: 'curtain-chip-label' }, label),
+      h('strong', { class: 'curtain-chip-value' }, value));
+  }
+
+  function arrivalSpeciesThumb(speciesId) {
+    const sp = SPECIES[speciesId];
+    const name = sp ? L(sp) : speciesId;
+    const src = dexCardUrl(speciesId) || fallbackThumbUrl(sp && sp.look ? sp.look : speciesId, speciesId);
+    return h('figure', { class: 'curtain-species', title: name },
+      h('div', { class: 'curtain-species-ring' },
+        h('img', { src, alt: name, loading: 'eager', decoding: 'async' })),
+      h('figcaption', { class: 'curtain-species-name' }, name));
+  }
+
+  function curtainWarmCopy(zh, ct, st, tw) {
+    if (!ct.ready) {
+      return zh
+        ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})...`
+        : `Decoding high-res scene textures (${ct.done}/${Math.max(1, ct.total)})...`;
+    }
+    if (tw && !tw.ready) {
+      return zh
+        ? `正在预载鱼类圆章头像 (${tw.done}/${Math.max(1, tw.total)})...`
+        : `Preloading fish portrait seals (${tw.done}/${Math.max(1, tw.total)})...`;
+    }
+    if (st && !st.ready) {
+      const done = st.looksDone || 0;
+      const total = Math.max(1, st.looksTotal || 1);
+      switch (st.stage) {
+        case 'looks':
+          return zh
+            ? `正在归拢本水域招牌鱼群 (${done}/${total})...`
+            : `Gathering spot species set (${done}/${total})...`;
+        case 'wait-customtex':
+          return zh
+            ? '正在等待场景画卷材质全部入列...'
+            : 'Waiting for bespoke scene textures to settle...';
+        case 'compile-main':
+        case 'waiting-main':
+          return zh
+            ? `正在预编译水体光影与鱼模骨架 (${done}/${total})...`
+            : `Compiling water, light, and fish rigs (${done}/${total})...`;
+        case 'compile-reveal':
+        case 'waiting-reveal':
+          return zh
+            ? '正在烘焙入境卷轴与展台光影...'
+            : 'Baking arrival-card and reveal lighting...';
+        case 'live-bake':
+          return zh
+            ? '正在执行环视稳帧采样...'
+            : 'Sampling sweep frames for smooth arrival...';
+        default:
+          return zh
+            ? `正在预编译本水域鱼群 (${done}/${total})...`
+            : `Pre-compiling spot species (${done}/${total})...`;
+      }
+    }
+    return zh ? '正在执行环视帧缓冲稳帧预热...' : 'Warming 360-degree viewport framebuffers...';
+  }
+
+  function buildArrivalCurtain(spotId, mode) {
+    const sp = SPOTS.find((it) => it.id === spotId) || SPOTS[1];
+    const meta = arrivalMetaFor(spotId);
+    const zh = profile.settings.lang !== 'en';
+    const barFill = h('i', { style: { width: '10%' } });
+    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与解码高清贴图...' : 'Preparing water & decoding high-res maps...');
+    const title = zh ? sp.zh : sp.en;
+    const kicker = zh ? meta.kickerZh : meta.kickerEn;
+    const seal = zh ? meta.sealZh : meta.sealEn;
+    curtain.innerHTML = '';
+    curtain.style.setProperty('--curtain-accent', meta.accent);
+    curtain.style.setProperty('--curtain-accent-soft', meta.accentSoft);
+    curtain.style.setProperty('--curtain-wash', meta.wash);
+    curtain.style.setProperty('--curtain-seal-bg', meta.sealBg);
+    curtain.append(h('div', { class: 'cn curtain-card' },
+      h('div', { class: 'curtain-art-frame' },
+        h('img', { class: 'curtain-art', src: spotCardUrl(spotId), alt: title, loading: 'eager', decoding: 'async' }),
+        h('div', { class: 'curtain-wash', 'aria-hidden': 'true' }),
+        h('div', { class: 'curtain-overline' }, zh ? '一景一画 · 场景专属入境页' : 'Spot-Specific Arrival Card'),
+        h('div', { class: 'curtain-stamp' }, seal)),
+      h('div', { class: 'curtain-body' },
+        h('div', { class: 'curtain-heading' },
+          h('div', { class: 'curtain-titleblock' },
+            h('h2', { class: 'curtain-title' }, title),
+            h('p', { class: 'curtain-kicker' }, kicker)),
+          h('div', { class: 'curtain-method' }, MODES[mode] ? modeLong(mode) : '')),
+        h('div', { class: 'curtain-chiprow' }, [
+          arrivalChip(zh ? '钓法' : 'Method', MODES[mode] ? modeLong(mode) : ''),
+          arrivalChip(zh ? '水深' : 'Depth', zh ? meta.depthZh : meta.depthEn),
+          arrivalChip(zh ? '流态' : 'Flow', zh ? meta.flowZh : meta.flowEn),
+          arrivalChip(zh ? '风物' : 'Mood', zh ? meta.sceneZh : meta.sceneEn)
+        ]),
+        h('div', { class: 'curtain-species-row' },
+          h('div', { class: 'curtain-species-head' },
+            h('strong', { class: 'curtain-section-title' }, zh ? '招牌目标鱼' : 'Signature targets'),
+            h('span', { class: 'curtain-section-sub' }, zh ? '先行预热的本水域常驻明星鱼' : 'Priority species warmed for this water')),
+          h('div', { class: 'curtain-species-list' }, meta.species.map((speciesId) => arrivalSpeciesThumb(speciesId)))),
+        h('div', { class: 'curtain-progress' },
+          h('div', { class: 'curtain-bar' }, barFill),
+          subTxt))));
+    curtain.classList.add('on');
+    return { barFill, subTxt, zh };
+  }
+
+  function enterDefaultSpotFromTitle() {
+    const spotId = profile.lastSpot || 'reservoir';
+    const spotDef = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
+    if (!spotOpen(spotDef)) { ui.map(); return; }
+    const mode = spotDef.modes.includes(profile.lastMode) ? profile.lastMode : spotDef.modes[0];
+    const alreadyLoaded = !!(game.spotDef && game.spotDef.id === spotDef.id && game.modeId === mode && game.state === 'idle');
+    ui.go(spotDef.id, mode, { reuseLoaded: alreadyLoaded });
+  }
+
+  ui.enterFromTitle = () => { initAudio(); sfx.click(); profile.identity ? enterDefaultSpotFromTitle() : ui.identity(); };
   ui.title = () => {
     game.state = 'idle';
     const t = T();
@@ -348,8 +623,8 @@ export function createUI(game, engine) {
     const zh = profile.settings.lang !== 'en';
     let sel = SPOTS.find((s) => s.id === profile.lastSpot) || SPOTS[1];
     let mode = profile.lastMode;
-    const side = h('div', { class: 'paper side' });
-    const sheet = h('div', { class: 'paper sheet map-sheet-wrap' });
+    const side = h('div', { class: 'paper side map-side' });
+    const sheet = h('div', { class: 'paper sheet map-sheet-wrap map-sheet' });
     let leaving = false;
     let art = null;
 
@@ -421,34 +696,23 @@ export function createUI(game, engine) {
   const curtain = h('div', { id: 'curtain' });
   root.append(curtain);
   const manual = new URLSearchParams(location.search).has('manual');
-  const arrive = (spotId, mode) => {
+  const arrive = (spotId, mode, { reuseLoaded = false } = {}) => {
     disposeMapArt();
     if (card.classList.contains('on') || game.state === 'reveal') { card.classList.remove('on'); game.closeReveal(); }
     setScreen(null);
-    game.load(spotId, mode);
+    if (!reuseLoaded) game.load(spotId, mode);
     game.state = 'play';
     renderWhere();
     coach.start(game.modeId);
   };
-  ui.go = (spotId, mode) => {
+  ui.go = (spotId, mode, { reuseLoaded = false } = {}) => {
     if (ui.primeSpotThumbs) ui.primeSpotThumbs(spotId);
-    if (manual) return arrive(spotId, mode);
-    const sp = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
-    const zh = profile.settings.lang !== 'en';
-    const barFill = h('i', { style: { width: '10%' } });
-    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与解码高清贴图…' : 'Preparing water & decoding high-res maps…');
-    curtain.innerHTML = '';
-    curtain.append(h('div', { class: 'cn' },
-      h('b', {}, zh ? sp.zh : sp.en),
-      h('span', {}, zh ? sp.noteZh : sp.noteEn),
-      h('i', {}, MODES[mode] ? modeLong(mode) : ''),
-      h('div', { class: 'curtain-bar' }, barFill),
-      subTxt));
-    curtain.classList.add('on');
+    if (manual) return arrive(spotId, mode, { reuseLoaded });
+    const { barFill, subTxt, zh } = buildArrivalCurtain(spotId, mode);
     sfx.whoosh(0.3);
     setTimeout(() => {
       game.warmingCurtain = true;
-      arrive(spotId, mode);
+      arrive(spotId, mode, { reuseLoaded });
       const tStart = performance.now();
       let lastFrameAt = tStart;
       let sweepIdx = 0, smoothStreak = 0;
@@ -483,15 +747,7 @@ export function createUI(game, engine) {
           8 + ctFrac * 24 + lkFrac * 27 + thFrac * 12 + (shaderReady ? 10 : 0) + (sweepIdx / YAW_SWEEP.length) * 10 + Math.min(1, smoothStreak / 4) * 8
         ));
         barFill.style.width = `${pct}%`;
-        if (!ct.ready) {
-          subTxt.textContent = zh ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})…` : `Decoding PBR textures (${ct.done}/${Math.max(1, ct.total)})…`;
-        } else if (!thumbReady) {
-          subTxt.textContent = zh ? `正在预载鱼类缩略图 (${tw.done}/${Math.max(1, tw.total)})…` : `Preloading fish thumbnails (${tw.done}/${Math.max(1, tw.total)})…`;
-        } else if (!shaderReady) {
-          subTxt.textContent = zh ? `正在预编译水体光影与本水域鱼群 (${st ? st.looksDone : 0}/${st ? Math.max(1, st.looksTotal) : 1})…` : 'Pre-compiling water shaders & spot species…';
-        } else {
-          subTxt.textContent = zh ? '正在执行环视帧缓冲稳帧预热…' : 'Warming 360° viewport framebuffers…';
-        }
+        subTxt.textContent = curtainWarmCopy(zh, ct, st, tw);
 
         if (allCompiled && smoothStreak >= 4) {
           barFill.style.width = '100%';
@@ -1051,6 +1307,15 @@ export function createUI(game, engine) {
     renderLedger();
   }
 
+  function openGyotakuFromCard(c, after) {
+    if (!c || c.kind !== 'fish') return;
+    if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(c);
+    else bus.emit('open-gyotaku', c);
+    if (after) after.textContent = zhNow()
+      ? '已展开水墨鱼拓，可继续题签留念。'
+      : 'Ink gyotaku opened for signing and keepsake.';
+  }
+
   /* what to do with it: one row for the three plain ends (sell, keep, let go), one for the
      three that make something of it (review its data, chum, a dish) */
   function cardActions(c, after) {
@@ -1072,21 +1337,31 @@ export function createUI(game, engine) {
     };
     const out = [];
     if (c.kind === 'fish') {
-      out.push(h('button', { class: 'btn seal', onclick: () => done('sell') }, `${cc.sell} +${fmt(sellValue(c))}`));
-      out.push(h('button', { class: 'btn', onclick: () => done('keep') }, cc.keep));
-      out.push(h('button', { class: 'btn', onclick: () => done('release') }, cc.release));
-      out.push(h('button', { class: 'btn jade', onclick: () => ui.review(c.task.review, () => { c.reviewed = true; showCard(c); }), disabled: c.reviewed }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
-      out.push(h('button', { class: 'btn', onclick: () => done('chum') }, `${cc.chum} +${chumValue(c)}`));
+      out.push(h('button', { class: 'btn jade major major-keep', onclick: () => done('keep') }, zh ? '放进鱼塘' : 'Keep in Pond'));
+      out.push(h('button', {
+        class: 'btn cook major major-cook',
+        onclick: () => {
+          if (gone) return;
+          gone = true;
+          sfx.click();
+          card.classList.remove('on');
+          hud.classList.add('cooking');
+          game.startCook(c);
+        }
+      }, zh ? '现做鲜鱼料理' : 'Cook Fresh Dish'));
+      out.push(h('button', { class: 'btn seal major major-sell', onclick: () => done('sell') }, `${zh ? '直接售卖' : 'Sell Now'} +${fmt(sellValue(c))}`));
+      out.push(h('button', { class: 'btn card-gyotaku wide', onclick: () => openGyotakuFromCard(c, after) }, zh ? '📜 水墨鱼拓' : '📜 Ink Gyotaku'));
+      out.push(h('button', { class: 'btn jade utility', onclick: () => ui.review(c.task.review, () => { c.reviewed = true; showCard(c); }), disabled: c.reviewed }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
+      out.push(h('button', { class: 'btn utility', onclick: () => done('chum') }, `${cc.chum} +${chumValue(c)}`));
+      out.push(h('button', { class: 'btn utility', onclick: () => done('release') }, cc.release));
       // a small fish of a known bait species can go in the bait bucket
       if (baitBucket.asBait(c)) {
-        out.push(h('button', { class: 'btn', onclick: () => { if (gone) return; gone = true; const n = baitBucket.add(c.id, 1); after.textContent = zh ? `放进饵桶了，${n} 条` : `In the bait bucket, ${n}`; renderLedger(); renderRail(); setTimeout(closeCard, 900); } }, zh ? '放进饵桶' : 'To the bait bucket'));
+        out.push(h('button', { class: 'btn utility', onclick: () => { if (gone) return; gone = true; const n = baitBucket.add(c.id, 1); after.textContent = zh ? `放进饵桶了，${n} 条` : `In the bait bucket, ${n}`; renderLedger(); renderRail(); setTimeout(closeCard, 900); } }, zh ? '放进饵桶' : 'To the bait bucket'));
       }
-      // take it to a kitchen: the slip goes, the cook scene comes in
-      out.push(h('button', { class: 'btn cook', onclick: () => { if (gone) return; gone = true; sfx.click(); card.classList.remove('on'); hud.classList.add('cooking'); game.startCook(c); } }, zh ? '做成菜' : 'Cook it'));
       // at sea a small fish can go in the live well and become bait for something bigger
       if (game.modeId === 'sea' && game.mode && game.mode.canLiveBait && game.mode.canLiveBait(c)) {
         game.liveWellButton = true;
-        out.push(h('button', { class: 'btn jade wide', onclick: () => { if (gone) return; gone = true; game.mode.addLiveBait(c); after.textContent = zh ? '放进活舱了：按 B 换活饵钓组' : 'In the live well: press B for the live-bait rig'; sfx.splash(0.3); renderLedger(); setTimeout(closeCard, 900); } }, zh ? '放活舱做饵' : 'Live well (bait)'));
+        out.push(h('button', { class: 'btn jade wide utility', onclick: () => { if (gone) return; gone = true; game.mode.addLiveBait(c); after.textContent = zh ? '放进活舱了：按 B 换活饵钓组' : 'In the live well: press B for the live-bait rig'; sfx.splash(0.3); renderLedger(); setTimeout(closeCard, 900); } }, zh ? '放活舱做饵' : 'Live well (bait)'));
       }
     } else if (c.kind === 'dead') {
       if (c.carcass && game.social) {

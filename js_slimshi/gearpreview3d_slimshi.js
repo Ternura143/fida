@@ -16,6 +16,7 @@ const COLOR = new THREE.Color();
 const LOOK = new THREE.Vector3();
 const DIR = new THREE.Vector3();
 const FRAME = new THREE.Vector3();
+const CUSTOM_ASSET_ROOT = new URL('../assets_slimshi/custom_slimshi/', import.meta.url);
 
 function noOpStudio() {
   return {
@@ -25,9 +26,9 @@ function noOpStudio() {
       host.append(document.createTextNode((desc && desc.emoji) || '🎣'));
     },
     mountStage(host, desc) {
-      if (!host) return { setDescriptor() {}, destroy() {} };
+      if (!host) return { setDescriptor() {}, setView() {}, getView() { return '3d'; }, destroy() {} };
       host.textContent = (desc && desc.title) || '3D Preview';
-      return { setDescriptor() {}, destroy() {} };
+      return { setDescriptor() {}, setView() {}, getView() { return '3d'; }, destroy() {} };
     }
   };
 }
@@ -78,6 +79,250 @@ function rodCurvePreset(type = 'progressive') {
     case 'cannon': return { s: [0.11, 0.81], c1: [0.46, 0.72], c2: [0.84, 0.42], e: [0.93, 0.78] };
     default: return { s: [0.10, 0.81], c1: [0.34, 0.48], c2: [0.70, 0.20], e: [0.92, 0.79] };
   }
+}
+
+function customAssetUrl(file) {
+  if (!file) return '';
+  try {
+    return new URL(file, CUSTOM_ASSET_ROOT).href;
+  } catch (_) {
+    return `./assets_slimshi/custom_slimshi/${file}`;
+  }
+}
+
+function formatMeters(length) {
+  const n = Number(length || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return `${n.toFixed(n < 1 ? 2 : 1)}m`;
+}
+
+function descriptorBadges(desc = {}) {
+  const meta = desc.meta || {};
+  const out = { eyebrow: '', primary: '', secondary: '', curveTheme: null };
+  if (desc.family === 'rod') {
+    const theme = resolveRodVisualProfile({ ...(meta.rodSpec || {}), actionId: meta.actionId });
+    const mode = meta.mode || 'tai';
+    out.eyebrow = mode === 'sea' ? 'OFFSHORE ROD' : mode === 'lure' ? 'LURE ROD' : mode === 'fly' ? 'FLY ROD' : mode === 'ice' ? 'ICE ROD' : 'TAI ROD';
+    out.primary = [formatMeters(meta.rodSpec && meta.rodSpec.length), theme && (theme.id || theme.badgeLabel || meta.actionId)].filter(Boolean).join(' · ');
+    out.secondary = [meta.reelKind === 'conv' ? 'CONVENTIONAL' : meta.reelKind === 'bait' ? 'BAITCAST' : meta.reelKind === 'fly' ? 'LARGE ARBOR' : 'SPINNING', meta.lineStrength ? `${meta.lineStrength}kg` : ''].filter(Boolean).join(' · ');
+    out.curveTheme = theme || null;
+    return out;
+  }
+  if (desc.family === 'reel') {
+    if (meta.stage === 'line') {
+      out.eyebrow = 'LINE SPOOL';
+      out.primary = meta.lineId && /fluoro|fc|leader/i.test(meta.lineId)
+        ? 'FLUORO LEADER'
+        : (meta.lineStrength || 0) >= 20
+          ? 'PE 8X BRAID'
+          : 'NYLON MONO';
+      out.secondary = meta.lineStrength ? `${meta.lineStrength}kg TEST` : '';
+      return out;
+    }
+    out.eyebrow = meta.kind === 'conv' ? 'OFFSHORE REEL' : meta.kind === 'bait' ? 'BAITCAST REEL' : meta.kind === 'fly' ? 'FLY REEL' : 'SPINNING REEL';
+    out.primary = meta.kind === 'conv' ? 'DRUM FRAME' : meta.kind === 'bait' ? 'LOW PROFILE' : meta.kind === 'fly' ? 'LARGE ARBOR' : 'LONG STROKE';
+    out.secondary = meta.lineStrength ? `${meta.lineStrength}kg SPOOL` : '';
+    return out;
+  }
+  if (desc.family === 'float-rig') {
+    out.eyebrow = 'FLOAT RIG';
+    out.primary = meta.hookName || 'HERABUNA SET';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'sea-rig') {
+    out.eyebrow = 'OFFSHORE RIG';
+    out.primary = meta.hookName || 'CIRCLE RIG';
+    out.secondary = meta.sabiki ? 'SABIKI READY' : 'LIVE BAIT LEADER';
+    return out;
+  }
+  if (desc.family === 'ice-rig') {
+    out.eyebrow = 'ICE RIG';
+    out.primary = meta.hookName || 'MORMYSHKA';
+    out.secondary = 'SPRING BOBBER';
+    return out;
+  }
+  if (desc.family === 'hook') {
+    out.eyebrow = meta.mode === 'sea' ? 'HOOK RIG' : meta.mode === 'ice' ? 'ICE JIG' : 'HOOK DETAIL';
+    out.primary = meta.hookName || desc.title || 'HOOK';
+    out.secondary = meta.sabiki ? 'SABIKI' : desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'lure') {
+    out.eyebrow = meta.lureId === 'jig' ? 'METAL JIG' : meta.lureId === 'popper' || meta.lureId === 'pencil' || meta.lureId === 'sea-popper' ? 'TOPWATER' : 'LURE';
+    out.primary = desc.title || 'LURE';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'fly') {
+    out.eyebrow = 'STREAM FLY';
+    out.primary = desc.title || 'FLY';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'live-bait') {
+    out.eyebrow = meta.bucket ? 'LIVE BAIT BUCKET' : 'LIVE BAIT';
+    out.primary = desc.title || 'LIVE BAIT';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'bait') {
+    out.eyebrow = meta.baitId === 'bucket' ? 'AERATED BUCKET' : 'NATURAL BAIT';
+    out.primary = desc.title || 'BAIT';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'landing') {
+    out.eyebrow = 'LANDING TOOL';
+    out.primary = desc.title || 'LANDING';
+    out.secondary = meta.kind === 'net' ? 'SILICONE CRADLE' : meta.kind === 'gaff' ? '316 GAFF' : meta.kind === 'harpoon' ? 'BRONZE HARPOON' : 'NET / GAFF / HARPOON';
+    return out;
+  }
+  out.primary = desc.title || '';
+  out.secondary = desc.subtitle || '';
+  return out;
+}
+
+function stillFileForDesc(desc = {}) {
+  const meta = desc.meta || {};
+  if (desc.family === 'rod') {
+    if (meta.mode === 'sea') return 'gear_card_rod_sea_heavy_slimshi.jpg';
+    if (meta.mode === 'lure') return 'gear_card_rod_lure_custom_slimshi.jpg';
+    if (meta.mode === 'fly' || meta.mode === 'ice') return 'gear_card_rod_fly_ice_slimshi.jpg';
+    return 'gear_card_rod_tai_master_slimshi.jpg';
+  }
+  if (desc.family === 'reel') {
+    if (meta.stage === 'line') {
+      if (meta.lineId && /fluoro|fc|leader/i.test(meta.lineId)) return 'gear_card_line_fluorocarbon_leader_slimshi.jpg';
+      if ((meta.lineStrength || 0) >= 20) return 'gear_card_line_pe_8braid_spool_slimshi.jpg';
+      return 'gear_card_line_nylon_monofilament_slimshi.jpg';
+    }
+    if (meta.kind === 'conv') return 'gear_card_reel_sea_saltiga_drum_slimshi.jpg';
+    if (meta.kind === 'bait') return 'gear_card_reel_baitcast_antares_slimshi.jpg';
+    if (meta.kind === 'fly') return 'gear_card_reel_fly_large_arbor_slimshi.jpg';
+    return 'gear_card_reel_spinning_stella_slimshi.jpg';
+  }
+  if (desc.family === 'float-rig') return 'gear_card_float_herabuna_set_slimshi.jpg';
+  if (desc.family === 'sea-rig') return 'gear_card_sea_circle_rig_slimshi.jpg';
+  if (desc.family === 'ice-rig') return 'gear_card_ice_jig_mormyshka_slimshi.jpg';
+  if (desc.family === 'hook') {
+    if (meta.mode === 'sea') return 'gear_card_sea_circle_rig_slimshi.jpg';
+    if (meta.mode === 'ice') return 'gear_card_ice_jig_mormyshka_slimshi.jpg';
+    return 'gear_card_float_herabuna_set_slimshi.jpg';
+  }
+  if (desc.family === 'lure') {
+    if (meta.lureId === 'spinner' || meta.lureId === 'spoon') return 'gear_card_lure_spinner_spoon_slimshi.jpg';
+    if (meta.lureId === 'vib' || meta.lureId === 'softbait') return 'gear_card_lure_vib_softbait_slimshi.jpg';
+    if (meta.lureId === 'popper' || meta.lureId === 'pencil' || meta.lureId === 'sea-popper') return 'gear_card_lure_popper_topwater_slimshi.jpg';
+    if (meta.lureId === 'jig') return 'gear_card_sea_knife_jig_slimshi.jpg';
+    return 'gear_card_lure_minnow_jerkbait_slimshi.jpg';
+  }
+  if (desc.family === 'fly') return 'gear_card_fly_dry_nymph_slimshi.jpg';
+  if (desc.family === 'bait') {
+    if (meta.baitId === 'prawn') return 'dex_prawn_slimshi.jpg';
+    if (meta.baitId === 'crab') return 'dex_crab_slimshi.jpg';
+    if (meta.baitId === 'squid') return 'dex_squid_slimshi.jpg';
+    if (meta.baitId === 'scallop') return 'dex_scallop_slimshi.jpg';
+    if (meta.baitId === 'bucket') return 'gear_card_bait_live_bucket_slimshi.jpg';
+    return 'gear_card_bait_live_bucket_slimshi.jpg';
+  }
+  if (desc.family === 'live-bait') {
+    if (meta.liveId) return `dex_${meta.liveId}_slimshi.jpg`;
+    return 'gear_card_bait_live_bucket_slimshi.jpg';
+  }
+  if (desc.family === 'landing') {
+    if (meta.kind === 'net' || meta.kind === 'auto') return 'gear_card_tool_silicone_net_slimshi.jpg';
+    return 'gear_card_tool_gaff_316_slimshi.jpg';
+  }
+  return '';
+}
+
+function buildCurveBadge(theme) {
+  if (!theme) return null;
+  const curve = rodCurvePreset(theme.badgeCurve);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 64 28');
+  svg.setAttribute('aria-hidden', 'true');
+  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  bg.setAttribute('x', '0');
+  bg.setAttribute('y', '0');
+  bg.setAttribute('width', '64');
+  bg.setAttribute('height', '28');
+  bg.setAttribute('rx', '14');
+  bg.setAttribute('fill', 'rgba(10,18,28,0.42)');
+  svg.append(bg);
+  const glow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const d = `M ${curve.s[0] * 64} ${curve.s[1] * 28} C ${curve.c1[0] * 64} ${curve.c1[1] * 28}, ${curve.c2[0] * 64} ${curve.c2[1] * 28}, ${curve.e[0] * 64} ${curve.e[1] * 28}`;
+  glow.setAttribute('d', d);
+  glow.setAttribute('fill', 'none');
+  glow.setAttribute('stroke', theme.badgeGlow || 'rgba(255,255,255,.92)');
+  glow.setAttribute('stroke-width', '6');
+  glow.setAttribute('stroke-linecap', 'round');
+  glow.setAttribute('opacity', '0.2');
+  line.setAttribute('d', d);
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', theme.badgeColor || '#dff4ff');
+  line.setAttribute('stroke-width', '2.4');
+  line.setAttribute('stroke-linecap', 'round');
+  svg.append(glow, line);
+  return svg;
+}
+
+function paintStillFigure(host, desc, variant = 'thumb') {
+  if (!host) return false;
+  const file = stillFileForDesc(desc);
+  if (!file) return false;
+  const badges = descriptorBadges(desc);
+  host.innerHTML = '';
+  const img = document.createElement('img');
+  img.alt = desc.title || 'gear showcase';
+  img.decoding = 'async';
+  img.loading = 'eager';
+  img.className = variant === 'stage' ? 'arm-preview-still-img' : 'arm-gear-art';
+  img.src = customAssetUrl(file);
+  host.style.setProperty('--arm-preview-accent', hex(desc.accent));
+  host.append(img);
+
+  const overlay = document.createElement('div');
+  overlay.className = variant === 'stage' ? 'arm-preview-still-overlay' : 'arm-gear-overlay';
+  const top = document.createElement('div');
+  top.className = variant === 'stage' ? 'arm-preview-stage-badges' : 'arm-gear-badges';
+  const foot = document.createElement('div');
+  foot.className = variant === 'stage' ? 'arm-preview-stage-copy' : 'arm-gear-foot';
+
+  if (badges.eyebrow) {
+    const pill = document.createElement('span');
+    pill.className = variant === 'stage' ? 'arm-preview-stage-badge eyebrow' : 'arm-gear-badge eyebrow';
+    pill.textContent = badges.eyebrow;
+    top.append(pill);
+  }
+  if (badges.primary) {
+    const pill = document.createElement('span');
+    pill.className = variant === 'stage' ? 'arm-preview-stage-badge primary' : 'arm-gear-badge primary';
+    pill.textContent = badges.primary;
+    top.append(pill);
+  }
+  if (badges.curveTheme) {
+    const curve = document.createElement('span');
+    curve.className = variant === 'stage' ? 'arm-preview-stage-curve' : 'arm-gear-curve-badge';
+    const icon = buildCurveBadge(badges.curveTheme);
+    if (icon) curve.append(icon);
+    top.append(curve);
+  }
+
+  const title = document.createElement('b');
+  title.textContent = desc.title || '';
+  foot.append(title);
+  if (badges.secondary || desc.subtitle) {
+    const sub = document.createElement('span');
+    sub.textContent = badges.secondary || desc.subtitle || '';
+    foot.append(sub);
+  }
+
+  overlay.append(top, foot);
+  host.append(overlay);
+  return true;
 }
 
 function drawRodActionBadge(ctx, desc, width, height) {
@@ -1051,14 +1296,14 @@ function buildDescriptorObject(desc = {}) {
     return {
       object: rod.group,
       baseRotation: [0.26, -0.78, 0.14],
-      targetSpan: 1.92,
+      targetSpan: 1.42,
       yLift: -0.02,
       focusAxis: 'x',
-      focusSpan: 0.34,
-      focusBias: [0.2, 0.04, 0],
-      stageFill: 0.79,
+      focusSpan: 0.28,
+      focusBias: [0.23, 0.03, 0.02],
+      stageFill: 0.9,
       thumbFill: 0.83,
-      camera: { position: [1.42, 0.7, 2.02], lookAt: [0.12, 0.05, 0], fov: 24.5 }
+      camera: { position: [1.38, 0.54, 1.72], lookAt: [0.24, 0.04, 0.02], fov: 21.8, minDistance: 0.82 }
     };
   }
 
@@ -1265,7 +1510,7 @@ function createStudio(renderer) {
     disposePreviewObject(normalized.wrap);
   }
 
-  function renderInto(width, height, desc, rotation = null, mode = 'stage') {
+  function renderInto(width, height, desc, rotation = null, mode = 'stage', opts = {}) {
     const target = ensureTarget(width, height);
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -1280,7 +1525,11 @@ function createStudio(renderer) {
       if (rotation) {
         pivot.rotation.set(baseRot[0] + rotation.x, baseRot[1] + rotation.y, baseRot[2] + rotation.z);
       }
-      const cam = built.camera || {};
+      const cam = mode === 'stage' && built.stageCamera
+        ? built.stageCamera
+        : mode === 'thumb' && built.thumbCamera
+          ? built.thumbCamera
+          : (built.camera || {});
       camera.fov = cam.fov || 28;
       const aim = cam.lookAt || [0, 0, 0];
       LOOK.set(aim[0], aim[1], aim[2]);
@@ -1292,13 +1541,16 @@ function createStudio(renderer) {
       const radius = Math.max(0.08, frame.length() * 0.5);
       const halfV = THREE.MathUtils.degToRad(camera.fov) * 0.5;
       const halfH = Math.atan(Math.tan(halfV) * aspect);
-      const fill = THREE.MathUtils.clamp(
+      const fillBase = THREE.MathUtils.clamp(
         mode === 'thumb' ? (built.thumbFill || built.frameFill || 0.84) : (built.stageFill || built.frameFill || 0.8),
         0.78,
         0.86
       );
+      const zoom = THREE.MathUtils.clamp(opts.zoom || 0, -1.2, 1.6);
+      const fill = THREE.MathUtils.clamp(fillBase + zoom * 0.045, 0.72, 0.94);
       const fitAngle = Math.max(0.16, Math.min(halfV, halfH) * fill);
-      const distance = Math.max((cam.minDistance || 0), radius / Math.sin(fitAngle));
+      const baseDistance = radius / Math.sin(fitAngle);
+      const distance = Math.max((cam.minDistance || 0), THREE.MathUtils.clamp(baseDistance * (1 - zoom * 0.18), baseDistance * 0.52, baseDistance * 1.9));
       camera.position.copy(LOOK).addScaledVector(DIR, distance);
       camera.near = Math.max(0.01, distance - radius * 2.6);
       camera.far = Math.max(12, distance + radius * 5.2);
@@ -1375,12 +1627,13 @@ function createStudio(renderer) {
   function attachThumbnail(host, desc) {
     if (!host || !desc) return;
     host.innerHTML = '';
+    host.style.setProperty('--arm-preview-accent', hex(desc.accent));
+    if (paintStillFigure(host, desc, 'thumb')) return;
     const img = document.createElement('img');
     img.alt = desc.title || 'gear preview';
     img.decoding = 'async';
     img.loading = 'lazy';
     img.className = 'arm-gear-art';
-    host.style.setProperty('--arm-preview-accent', hex(desc.accent));
     host.append(img);
     const key = thumbKeyFor(desc, 300, 168);
     const applyUrl = (url) => {
@@ -1399,17 +1652,25 @@ function createStudio(renderer) {
   }
 
   function mountStage(host, initialDesc) {
+    const viewport = document.createElement('div');
+    viewport.className = 'arm-stage-viewport';
+    const still = document.createElement('div');
+    still.className = 'arm-preview-still';
     const canvas = document.createElement('canvas');
     canvas.className = 'arm-preview-canvas';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     host.innerHTML = '';
-    host.append(canvas);
+    viewport.append(still, canvas);
+    host.append(viewport);
     const state = {
       canvas,
+      still,
       desc: initialDesc,
+      view: '3d',
       yaw: 0,
       pitch: 0,
+      zoom: 0,
       pointerId: null,
       dragX: 0,
       dragY: 0,
@@ -1436,7 +1697,8 @@ function createStudio(renderer) {
           state.canvas.height,
           state.desc,
           new THREE.Euler(state.pitch, state.yaw, 0),
-          'stage'
+          'stage',
+          { zoom: state.zoom }
         );
         pixelDataToCanvas(target.width, target.height, state.canvas);
       }).catch(() => {});
@@ -1444,7 +1706,7 @@ function createStudio(renderer) {
 
     function tick(ts) {
       if (!canvas.isConnected) return;
-      if (state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
+      if (state.view === '3d' && state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
         state.yaw += 0.028;
         state.spinStamp = ts;
         paint();
@@ -1466,6 +1728,7 @@ function createStudio(renderer) {
     }
 
     canvas.addEventListener('pointerdown', (e) => {
+      if (state.view !== '3d') return;
       state.pointerId = e.pointerId;
       state.dragX = e.clientX;
       state.dragY = e.clientY;
@@ -1491,10 +1754,22 @@ function createStudio(renderer) {
     canvas.addEventListener('dblclick', () => {
       state.yaw = 0;
       state.pitch = 0;
+      state.zoom = 0;
       paint();
     });
 
+    canvas.addEventListener('wheel', (e) => {
+      if (state.view !== '3d') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = Math.max(-1, Math.min(1, e.deltaY / 120));
+      state.zoom = THREE.MathUtils.clamp(state.zoom - delta * 0.14, -1.2, 1.6);
+      paint();
+    }, { passive: false });
+
     fitCanvas();
+    paintStillFigure(still, initialDesc, 'stage');
+    host.dataset.previewView = state.view;
     if (typeof ResizeObserver !== 'undefined') {
       state.resizeObserver = new ResizeObserver(() => {
         fitCanvas();
@@ -1510,7 +1785,18 @@ function createStudio(renderer) {
         state.desc = desc;
         state.yaw = 0;
         state.pitch = 0;
+        state.zoom = 0;
+        paintStillFigure(still, desc, 'stage');
         paint();
+      },
+      setView(view) {
+        state.view = view === 'still' ? 'still' : '3d';
+        if (state.view !== '3d') stopDragging();
+        host.dataset.previewView = state.view;
+        if (state.view === '3d') paint();
+      },
+      getView() {
+        return state.view;
       },
       destroy() {
         stopDragging();

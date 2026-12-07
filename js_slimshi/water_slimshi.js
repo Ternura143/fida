@@ -183,7 +183,7 @@ void main(){
 }`;
 
 const POND_FRAG = /* glsl */`
-uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed;
+uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed, uRain, uRainFx;
 uniform vec2 uFlow;
 uniform sampler2D uNormal, uRefl, uBed, uFoam;
 uniform vec4 uBedRect;     // minX, minZ, sizeX, sizeZ
@@ -242,6 +242,32 @@ vec3 featherSkyReflection(vec3 R, float NdV, float viewDist, vec3 skyRefl) {
   return mix(feather, skyRefl, smoothstep(24.0, 160.0, viewDist) * 0.18);
 }
 
+float rainHash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 rainRingGrid(vec2 p, float t, float cell, float speed, float jitter) {
+  vec2 g = p / cell;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+  vec2 c = vec2(rainHash12(id + 1.7), rainHash12(id + 9.2)) - 0.5;
+  float phase = fract(rainHash12(id + 5.3) + t * speed);
+  vec2 d = f - c * jitter;
+  float dist = length(d) + 1e-4;
+  float ringR = 0.05 + phase * 0.38;
+  float ring = exp(-abs(dist - ringR) * (22.0 + phase * 14.0));
+  float body = exp(-phase * 2.6) * (1.0 - smoothstep(0.42, 0.66, dist));
+  return (d / dist) * (ring * body);
+}
+
+vec2 rainSlope(vec2 p, float t, float rainK) {
+  vec2 r1 = rainRingGrid(p + vec2(t * 0.7, -t * 0.45), t, 0.72, 1.75, 0.82);
+  vec2 r2 = rainRingGrid(p * 1.35 - vec2(t * 0.35, t * 0.22), t, 1.08, 1.18, 0.78);
+  return (r1 * 0.010 + r2 * 0.008) * rainK;
+}
+
 void main(){
   vec3 V = normalize(cameraPosition - vWorld);
   float t = uTime;
@@ -253,6 +279,10 @@ void main(){
   vec3 n3 = texture2D(uNormal, uv * 0.37 + vec2(-t * 0.02, t * 0.015) - fl * 0.37 * 1.2).xzy * 2.0 - 1.0;
   vec3 N = normalize(vec3(0.0, 1.0, 0.0) + (n1 * vec3(1,0,1)) * 0.22 * uWave + (n2 * vec3(1,0,1)) * 0.16 * uWave + (n3 * vec3(1,0,1)) * (0.08 + uRiver * 0.25) * uWave);
   N = normalize(N + rippleSlope(uv));
+  if (uRainFx > 0.001 && uRain > 0.001) {
+    vec2 rainN = rainSlope(uv, t, clamp(uRain, 0.0, 1.6) * uRainFx);
+    N = normalize(N + vec3(rainN.x, 0.0, rainN.y));
+  }
 
   bool below = cameraPosition.y < uLevel;
   if (below) {
@@ -435,7 +465,7 @@ export function createPond(opts = {}) {
   const uniforms = {
     uTime: { value: 0 }, uWave: { value: wave }, uLevel: { value: level },
     uUseRefl: { value: 1 }, uClarity: { value: clarity }, uMurk: { value: murk }, uEnvI: { value: 1 }, uNight: { value: 0 },
-    uPolarized: { value: 0 }, uHasBed: { value: bed ? 1 : 0 },
+    uPolarized: { value: 0 }, uHasBed: { value: bed ? 1 : 0 }, uRain: { value: 0 }, uRainFx: { value: 0 },
     uRiver: { value: opts.river || 0 }, uFlow: { value: new THREE.Vector2(...(opts.flow || [0, 0])) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
@@ -481,6 +511,17 @@ export function createPond(opts = {}) {
         ? (ctx.polarized ? 1 : 0)
         : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
       uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
+      if (ctx && ctx.sky) {
+        const weather = ctx.sky.weather || {};
+        const q = ctx.quality || null;
+        const fastSkip = !!(q && (q.fastPath || q.low || q.water <= 0.45 || q.reflect <= 0.01));
+        const rainTarget = clamp(weather.rain || 0, 0, 1.6);
+        uniforms.uRain.value += (rainTarget - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
+        uniforms.uRainFx.value += (((rainTarget > 0.02 && !fastSkip) ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+      } else {
+        uniforms.uRain.value += (0 - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
+        uniforms.uRainFx.value += (0 - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+      }
       if (ctx && ctx.sky) {
         uniforms.uSunDir.value.copy(ctx.sky.sunDir);
         uniforms.uSunColor.value.copy(ctx.sky.sun.color).multiplyScalar(ctx.sky.sun.intensity * 0.6);
@@ -561,7 +602,7 @@ void main(){
 }`;
 
 const OCEAN_FRAG = /* glsl */`
-uniform float uTime, uEnvI, uNight, uPolarized;
+uniform float uTime, uEnvI, uNight, uPolarized, uRain, uRainFx;
 uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore; uniform vec2 uShoreDir;
 uniform sampler2D uNormal, uFoam;
 uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uUnderFog;
@@ -572,6 +613,33 @@ uniform mat4 uHullInv; uniform float uHullOn; uniform sampler2D uHullTab; unifor
 varying vec3 vWorld; varying vec3 vNormal; varying float vCrest;
 ${FOG_GLSL}
 #include <cube_uv_reflection_fragment>
+
+float rainHash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 rainRingGrid(vec2 p, float t, float cell, float speed, float jitter) {
+  vec2 g = p / cell;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+  vec2 c = vec2(rainHash12(id + 2.4), rainHash12(id + 8.7)) - 0.5;
+  float phase = fract(rainHash12(id + 6.1) + t * speed);
+  vec2 d = f - c * jitter;
+  float dist = length(d) + 1e-4;
+  float ringR = 0.05 + phase * 0.34;
+  float ring = exp(-abs(dist - ringR) * (18.0 + phase * 10.0));
+  float body = exp(-phase * 2.1) * (1.0 - smoothstep(0.44, 0.70, dist));
+  return (d / dist) * (ring * body);
+}
+
+vec2 rainSlope(vec2 p, float t, float rainK) {
+  vec2 r1 = rainRingGrid(p + vec2(t * 0.9, -t * 0.55), t, 0.86, 1.65, 0.82);
+  vec2 r2 = rainRingGrid(p * 1.22 - vec2(t * 0.28, t * 0.18), t, 1.34, 1.10, 0.76);
+  return (r1 * 0.013 + r2 * 0.010) * rainK;
+}
+
 void main(){
   // a hull displaces the sea: no surface inside its skin (no water in the cockpit, none
   // showing through the deck), whatever the swell does round it
@@ -595,6 +663,10 @@ void main(){
   float detail = 1.0 - smoothstep(60.0, 500.0, dist);
   float near = 1.0 - smoothstep(4.0, 40.0, dist);
   vec3 N = normalize(vNormal + (n1 * vec3(1,0,1) * 0.42 + n2 * vec3(1,0,1) * 0.3) * detail + (n3 * vec3(1,0,1) * 0.22 + n4 * vec3(1,0,1) * 0.16) * near);
+  if (uRainFx > 0.001 && uRain > 0.001) {
+    vec2 rainN = rainSlope(uv, t, clamp(uRain, 0.0, 1.6) * uRainFx);
+    N = normalize(N + vec3(rainN.x, 0.0, rainN.y));
+  }
   vec2 ripS = vec2(0.0);
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     vec4 r = uRip[i];
@@ -788,7 +860,7 @@ export function createOcean(opts = {}) {
   const { deep = 0x07243a, shallow = 0x2a8a8a, amp = 1.0, bed = null, shoreDir = [0, 1], shoalJS = false } = opts;
   const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
   const uniforms = {
-    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 }, uPolarized: { value: 0 },
+    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 }, uPolarized: { value: 0 }, uRain: { value: 0 }, uRainFx: { value: 0 },
     uW: { value: WAVES.map((w) => new THREE.Vector4(...w)) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
@@ -893,6 +965,17 @@ export function createOcean(opts = {}) {
         ? (ctx.polarized ? 1 : 0)
         : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
       uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
+      if (ctx && ctx.sky) {
+        const weather = ctx.sky.weather || {};
+        const q = ctx.quality || null;
+        const fastSkip = !!(q && (q.fastPath || q.low || q.water <= 0.45 || q.reflect <= 0.01));
+        const rainTarget = clamp(weather.rain || 0, 0, 1.6);
+        uniforms.uRain.value += (rainTarget - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
+        uniforms.uRainFx.value += (((rainTarget > 0.02 && !fastSkip) ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+      } else {
+        uniforms.uRain.value += (0 - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
+        uniforms.uRainFx.value += (0 - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+      }
       if (ctx && ctx.camera) mesh.position.set(Math.round(ctx.camera.position.x / 4) * 4, 0, Math.round(ctx.camera.position.z / 4) * 4);
       if (ctx && ctx.sky) {
         uniforms.uSunDir.value.copy(ctx.sky.sunDir);

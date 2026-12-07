@@ -322,8 +322,8 @@ export const TIMES = {
   morning: {
     elev: 16, azim: 128, turbidity: 2.6, rayleigh: 1.7, mie: 0.0028, mieG: 0.8, exposure: 0.5,
     sun: 0xfff0dc, sunI: 3.0, hemiSky: 0xb8d2ea, hemiGround: 0x48503a, hemiI: 0.6, envI: 0.9,
-    fog: 0xc4d4dd, fogD: 0.0016, fogF: 0.06, cloud: 0.38, cloudLit: [1.5, 1.45, 1.38], cloudDark: [0.55, 0.6, 0.68],
-    tint: [1.0, 1.0, 1.0], lift: [0.0, 0.0, 0.01], sat: 1.05, stars: 0.0, night: 0
+    fog: 0xd2dede, fogD: 0.0022, fogF: 0.072, cloud: 0.38, cloudLit: [1.42, 1.40, 1.34], cloudDark: [0.54, 0.60, 0.68],
+    tint: [1.01, 1.0, 0.99], lift: [0.008, 0.012, 0.022], sat: 1.03, stars: 0.0, night: 0
   },
   noon: {
     elev: 58, azim: 170, turbidity: 2.2, rayleigh: 1.25, mie: 0.0022, mieG: 0.78, exposure: 0.42,
@@ -678,6 +678,11 @@ export function createSky(scene, renderer) {
     nc2.setRGB(l * (1 - cool), l, l * (1 + cool));
     return nc.lerp(nc2, k).getHex();
   }
+  function tintToward(hex, targetHex, k) {
+    colA.set(hex);
+    colB.set(targetHex);
+    return colA.lerp(colB, k).getHex();
+  }
   function weatherLook(c, w) {
     const g = clamp(w.grey * 1.25, 0, 1);
     if (g > 0) {
@@ -689,6 +694,15 @@ export function createSky(scene, renderer) {
       c.hemiGround = neutral(c.hemiGround, g * 0.6);
       const nl = (a) => { const l = a[0] * 0.3 + a[1] * 0.59 + a[2] * 0.11; return a.map((v, i) => lerp(v, l * [0.97, 1, 1.04][i], g * 0.85)); };
       c.cloudLit = nl(c.cloudLit); c.cloudDark = nl(c.cloudDark);
+    }
+    const morningMist = smoothstepJS(-1, 7, c.elev) * (1 - smoothstepJS(16, 28, c.elev)) * (1 - g * 0.7) * (w.storm ? 0.25 : 1);
+    if (morningMist > 0.001) {
+      c.fogD = c.fogD * (1 + morningMist * 0.55);
+      c.fogF = c.fogF * (1 + morningMist * 0.20);
+      c.exposure = c.exposure * (1 - morningMist * 0.05);
+      c.fog = tintToward(c.fog, 0xdfe7e3, morningMist * 0.36);
+      c.hemiSky = tintToward(c.hemiSky, 0xd5e1e4, morningMist * 0.22);
+      c.cloudLit = c.cloudLit.map((v, i) => lerp(v, [1.26, 1.28, 1.23][i], morningMist * 0.34));
     }
     // twilight fill: strongest with the sun just below the horizon, none in full day or night
     const tw = smoothstepJS(10, 1, c.elev) * smoothstepJS(-10, -2, c.elev) + 0.35 * smoothstepJS(1, -2, c.elev) * smoothstepJS(-10, -4, c.elev);

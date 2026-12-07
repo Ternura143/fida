@@ -1368,8 +1368,7 @@ export function createTai(game) {
     const ap = R.approach;
     if (!ap) return;
     if (swimAway) { ap.leaving = true; ap.t = 0; return; }
-    scene.remove(ap.model.group);
-    disposeTree(ap.model.group);
+    releaseHookedFish(game, ap.model);
     R.approach = null;
   }
   function updateApproacher(dt) {
@@ -1398,7 +1397,7 @@ export function createTai(game) {
       const moveL = V[5].subVectors(g.position, prevL);
       if (moveL.lengthSq() > 1e-6) g.lookAt(g.position.x + moveL.x, g.position.y, g.position.z + moveL.z);
       ap.model.animate(game.time, { speed: 2.2 });
-      if (ap.t > 2.2) { scene.remove(g); disposeTree(g); R.approach = null; }
+      if (ap.t > 2.2) { releaseHookedFish(game, ap.model); R.approach = null; }
       return;
     }
     const prev = V[4].copy(g.position);
@@ -2134,6 +2133,54 @@ export function createLureMode(game) {
   }
   // trebles hang up on everything; a weedless soft plastic slides through; a popper rides over
   const SNAGGY = { minnow: 1, vib: 1.1, spinner: 0.7, softbait: 0.3, popper: 0.4, jig: 0.9 }[lureDef.id] ?? 0.8;
+  function lureStructureKind(item) {
+    if (!item) return 'silt';
+    const ty = typeof item.type === 'string' ? item.type : '';
+    if (ty === 'weeds' || item.weeds) return 'weeds';
+    if (ty === 'reef' || item.reef || item.rock) return 'reef';
+    if (ty === 'snag' || item.wood || item.log || item.stump || item.snag > 0.9) return 'snag';
+    return 'silt';
+  }
+  function lureAmbushWindowMul(item = null) {
+    const kind = lureStructureKind(item);
+    let mul = 1.0;
+    if ((R.rockHopKillT || 0) > 0 && ((R.bottomGap || 9) < 0.2 || kind === 'reef' || kind === 'snag')) mul = 1.65;
+    if ((R.weedRipT || 0) > 0 && kind === 'weeds') mul = Math.max(mul, 1.65);
+    return mul;
+  }
+  function noteLureStructureTap(kind, intensity = 0.5) {
+    const k = clamp(intensity, 0.08, 1.3, 0.5);
+    const tapKind = kind === 'reef' ? 'rock' : kind === 'snag' ? 'wood' : kind === 'weeds' ? 'weed' : 'silt';
+    R.bottomKind = kind;
+    if (kind === 'reef' || kind === 'snag') R.rockHopWindow = Math.max(R.rockHopWindow || 0, 1.4);
+    if (kind === 'weeds') R.weedBrushT = Math.max(R.weedBrushT || 0, 0.55);
+    R.lureNod = Math.max(R.lureNod || 0, (kind === 'silt' ? 0.05 : 0.08) + k * 0.08);
+    rod.tremble = Math.max(rod.tremble || 0, (kind === 'silt' ? 0.22 : 0.42) + k * (kind === 'reef' ? 0.34 : kind === 'snag' ? 0.26 : 0.18));
+    if (R.line) R.line.vib = Math.max(R.line.vib || 0, 0.006 + k * (kind === 'reef' ? 0.008 : 0.005));
+    if (sfx.lureBottomTap) sfx.lureBottomTap(tapKind, k);
+    if (kind === 'silt' && fx.bubbles) fx.bubbles(R.lurePos.x, R.lurePos.y, R.lurePos.z, 3 + ((k * 4) | 0));
+  }
+  function triggerRockHop(power = 0.55) {
+    const k = clamp(power, 0.18, 1.25, 0.55);
+    R.rockHopWindow = 0;
+    R.rockHopKillT = Math.max(R.rockHopKillT || 0, 1.4);
+    if (sfx.lureBottomTap) sfx.lureBottomTap('rock', 0.34 + k * 0.28);
+    R.lureNod = Math.max(R.lureNod || 0, 0.12 + k * 0.08);
+    rod.tremble = Math.max(rod.tremble || 0, 0.72 + k * 0.26);
+    if (R.line) R.line.vib = Math.max(R.line.vib || 0, 0.012 + k * 0.008);
+  }
+  function triggerWeedRip(power = 0.6) {
+    const k = clamp(power, 0.18, 1.2, 0.6);
+    R.weedBrushT = 0;
+    R.weedRipT = Math.max(R.weedRipT || 0, 1.05 + k * 0.35);
+    R.weedGuardT = Math.max(R.weedGuardT || 0, 0.75 + k * 0.25);
+    if (sfx.lureBottomTap) sfx.lureBottomTap('weed', 0.78 + k * 0.32);
+    R.lureNod = Math.max(R.lureNod || 0, 0.18 + k * 0.10);
+    rod.tremble = Math.max(rod.tremble || 0, 0.58 + k * 0.22);
+    if (R.line) R.line.vib = Math.max(R.line.vib || 0, 0.014 + k * 0.006);
+    if ((R.depth || 0) < 0.75) water.addRipple(R.lurePos.x, R.lurePos.z, 0.18 + k * 0.12);
+    R.nextFollow = Math.min(R.nextFollow || 9, rand(0.18, 0.55));
+  }
   /* 水滴轮炸线. A baitcaster's spool keeps turning after the lure has stopped pulling line,
      so a cast that is too hard for the lure's weight turns into a bird's nest. The spool
      overruns mid-flight, the lure drops short on a slack line, and nothing will reel again
@@ -2183,6 +2230,9 @@ export function createLureMode(game) {
     reel.setBail(false);
     R.pendingBite = null; R.lureNod = 0; R.linePullKg = 0; R.tension = 0;
     R.backlash = 0; R.overrun = 0; R.nestT = 0; R.nestSplash = false;
+    R.bottomGap = 9; R.bottomTapCd = 0; R.bottomKind = 'silt';
+    R.rockHopWindow = 0; R.rockHopKillT = 0;
+    R.weedBrushT = 0; R.weedRipT = 0; R.weedGuardT = 0;
     if (reel.setNest) reel.setNest(0);
     hookPhys.reset(rod.tipPos.lengthSq() > 0.01 ? rod.tipPos : null);
     bus.emit('hint', 'lureReady');
@@ -2228,6 +2278,12 @@ export function createLureMode(game) {
     if (R.state !== 'ready') { R.bailHand = false; R.bailT = 0; }
     if (R.rod) R.rod.tremble = 0;
     if (R.line) R.line.vib = 0;
+    R.bottomTapCd = Math.max(0, (R.bottomTapCd || 0) - dt);
+    R.rockHopWindow = Math.max(0, (R.rockHopWindow || 0) - dt);
+    R.rockHopKillT = Math.max(0, (R.rockHopKillT || 0) - dt);
+    R.weedBrushT = Math.max(0, (R.weedBrushT || 0) - dt);
+    R.weedRipT = Math.max(0, (R.weedRipT || 0) - dt);
+    R.weedGuardT = Math.max(0, (R.weedGuardT || 0) - dt);
     spotHydrology(spot.id, 0, game.time, lureHydro);
     let curFx = lureHydro.currentX, curFz = lureHydro.currentZ;
     if (spot.flowAt && (R.state === 'retrieve' || R.state === 'bite')) {
@@ -2384,7 +2440,11 @@ export function createLureMode(game) {
       R.tension = 0.35 + R.snagLoad * 2.4;
       if (R.line) R.line.vib = Math.max(R.line.vib || 0, R.snagLoad * 0.5);
       setContinuous({ creak: R.snagLoad * 0.6, sing: R.snagLoad * 0.5 });
-      if (inp.rightPressed) { sfx.whoosh(0.3); if (Math.random() < 0.28 + (R.snagItem && R.snagItem.weeds ? 0.25 : 0)) return R.unsnag(true); }
+      if (inp.rightPressed) {
+        if (R.snagItem && R.snagItem.weeds) triggerWeedRip(0.8);
+        else sfx.whoosh(0.3);
+        if (Math.random() < 0.28 + (R.snagItem && R.snagItem.weeds ? 0.42 : 0)) return R.unsnag(true);
+      }
       if (inp.letOut && R.snagT > 0.4 && Math.random() < dt * 0.6) return R.unsnag(true);
       if (inp.down && R.snagLoad > 0.6 && Math.random() < dt * 0.35) return R.unsnag(true);
       if (R.snagLoad > 1.25) return R.unsnag(false);
@@ -2473,6 +2533,13 @@ export function createLureMode(game) {
       R.lureVel.x = damp(R.lureVel.x, toTip.x * speed * pullK, 4, dt);
       R.lureVel.z = damp(R.lureVel.z, toTip.z * speed * pullK, 4, dt);
       if (inp.rightPressed) {
+        const bottomGapNow = Number.isFinite(R.bottomGap) ? R.bottomGap : 9;
+        if ((R.rockHopWindow || 0) > 0 && bottomGapNow < 0.26 && (R.bottomKind === 'reef' || R.bottomKind === 'snag' || (R.depth || 0) > 0.55)) {
+          triggerRockHop(0.48 + clamp((0.26 - bottomGapNow) * 2.8, 0, 0.45));
+        }
+        if ((R.weedBrushT || 0) > 0 || (R.bottomKind === 'weeds' && bottomGapNow < 0.24)) {
+          triggerWeedRip(0.50 + clamp((0.24 - bottomGapNow) * 2.4, 0, 0.35));
+        }
         // twitch: a dart forward and to one side, cutting the film and flashing its flank
         R.twitchSide = R.twitchSide ? -R.twitchSide : (Math.random() < 0.5 ? -1 : 1);
         const side = yawRight(Math.atan2(-toTip.x, -toTip.z), V[6]).multiplyScalar(R.twitchSide);
@@ -2526,6 +2593,7 @@ export function createLureMode(game) {
       else if (lureDef.id === 'minnow') targetDepth = Math.min(lureDef.depth, bottom - 0.1) * clamp(vRel / 0.78, 0, 1);
       else targetDepth = clamp(R.depth + (lureDef.sink - vRel * 0.75) * dt * 2, 0, bottom - 0.04);
       R.depth = Math.min(bottom - 0.025, damp(R.depth, targetDepth, lureDef.id === 'minnow' ? 1.8 : 6, dt));
+      R.bottomGap = Math.max(0, bottom - R.depth);
       const wy = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
       R.lurePos.y = Math.max(wy - bottom + 0.025, wy - R.depth - (lureDef.id === 'popper' ? -0.005 : 0.02));
       if (lureDef.id === 'popper' && vmag > 0.2 && Math.random() < dt * 6) water.addRipple(R.lurePos.x, R.lurePos.z, 0.2);
@@ -2544,8 +2612,17 @@ export function createLureMode(game) {
         const ns = ST.near(R.lurePos);
         if (ns && ns.edge < 0) {
           const inside = clamp(-ns.edge / 1.2, 0, 1);
+          const kind = lureStructureKind(ns.item);
           const top = lureDef.id === 'popper' && !ns.item.weeds ? 0.1 : 1;
-          if (Math.random() < dt * ns.item.snag * SNAGGY * top * (0.4 + inside * 1.6) * (reeling ? 1 : 0.5)) return R.snag(ns.item);
+          if (kind === 'weeds' && ns.edge > -0.22) {
+            if ((R.bottomTapCd || 0) <= 0 && (vmag > 0.08 || inp.rightPressed)) {
+              R.bottomTapCd = 0.08;
+              noteLureStructureTap('weeds', 0.22 + inside * 0.28);
+            }
+            if (inp.rightPressed) triggerWeedRip(0.42 + inside * 0.32);
+          }
+          const weedGuard = kind === 'weeds' ? (((R.weedGuardT || 0) > 0 || inp.rightPressed) ? 0.10 : 0.58) : 1;
+          if (Math.random() < dt * ns.item.snag * SNAGGY * top * (0.4 + inside * 1.6) * (reeling ? 1 : 0.5) * weedGuard) return R.snag(ns.item);
         }
       }
       followers(dt);
@@ -2803,6 +2880,12 @@ export function createLureMode(game) {
         R.lureNod = Math.max(R.lureNod || 0, hp.bottomTap * 0.13);
         rod.tremble = Math.max(rod.tremble || 0, 0.44 + hp.bottomTap * 0.36);
         line.vib = Math.max(line.vib || 0, 0.008 * hp.bottomTap);
+        if ((R.bottomTapCd || 0) <= 0 && (R.bottomGap || 9) < 0.16) {
+          const ns = ST.near(R.lurePos);
+          const kind = ns && ns.edge < 0.42 ? lureStructureKind(ns.item) : 'silt';
+          R.bottomTapCd = kind === 'weeds' ? 0.08 : 0.11;
+          noteLureStructureTap(kind, hp.bottomTap * (kind === 'silt' ? 0.78 : 1.0));
+        }
       }
       enforceCameraSafeShell(R.lurePos, cam.position, 0.36, gazeY);
       lure.group.scale.setScalar(TK.lureScale || 1);
@@ -2897,12 +2980,14 @@ export function createLureMode(game) {
     R.nextFollow -= dt;
     const fit = rigFit(spot.id, 'lure');
     const lhb = lureHydroBonus(R.lurePos);
+    const nearSAll = ST.near(R.lurePos);
+    const edgeItem = nearSAll && nearSAll.edge < 2.8 ? nearSAll.item : null;
+    const ambushMul = lureAmbushWindowMul(edgeItem);
     if (R.state === 'retrieve' && R.nextFollow <= 0 && R.followers.length < 2 && !game.scared) {
       const ch = game.chumAt(R.lurePos);
-      const nearS = ST.near(R.lurePos);
-      const onEdge = nearS && nearS.edge < 2.8 ? nearS.item : null;
+      const onEdge = edgeItem;
       const pressure = currentPressure(game, spot.id, lurePressure);
-      const rate = biteRate({ spotId: spot.id, mode: 'lure', chumActive: ch, time: game.timeName, depth: R.depth || 0 }) * fit * (onEdge ? onEdge.bonus : 0.8) * lhb.rateMul * lurePressureRateMul(pressure, lureDef.id, R.depth || 0);
+      const rate = biteRate({ spotId: spot.id, mode: 'lure', chumActive: ch, time: game.timeName, depth: R.depth || 0 }) * fit * (onEdge ? onEdge.bonus : 0.8) * lhb.rateMul * lurePressureRateMul(pressure, lureDef.id, R.depth || 0) * ambushMul;
       R.nextFollow = clamp(-Math.log(1 - Math.random()) * 50 / Math.max(0.05, rate), 1.2, 25);
       let c = pressureBoostCatch(rollBite({ spotId: spot.id, mode: 'lure', lure: lureDef.id, chum: ch }), pressure);
       // Coastal whitewater foam strongly favors lurking Seabass!
@@ -2944,7 +3029,7 @@ export function createLureMode(game) {
       // a lure fluttering down on a slack line is the classic take: soft plastics and jigs most
       if (R.falling) like = Math.max(like, style === 'hop' || style === 'jig' ? 0.9 : style === 'steady' ? 0.5 : 0.3);
       const affinity = sp ? (sp.lure[lureDef.id] || 0.2) : 0.3;
-      const hydroInterest = lhb.rateMul > 1.2 ? 1.28 : 1.0;
+      const hydroInterest = (lhb.rateMul > 1.2 ? 1.28 : 1.0) * Math.max(1.0, ambushMul * 0.88);
       fo.interest = clamp(fo.interest + (like * affinity * hydroInterest * (0.78 + 0.22 * fit) - 0.18) * dt * 0.9, 0, 1);
       const foHalf = fo.half || 0.16;
       const velDir = V[6].copy(R.lureVel);
@@ -2979,7 +3064,7 @@ export function createLureMode(game) {
           if (!fo._pecked && fo.interest > 0.68) { fo._pecked = true; sfx.tick(); }
         }
       }
-      if (fo.interest > 0.82 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35)) {
+      if (fo.interest > 0.82 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35) * ambushMul) {
         // strike: keep the follower's own model ready so setting the hook does not rebuild it
         if (R.pendingModel) releaseHookedFish(game, R.pendingModel);
         R.state = 'bite'; R.biteT = 0; R.pendingBite = fo.c; R.pendingModel = fo.model;

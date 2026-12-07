@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
 import { SEAFOOD_LOOKS, buildSeafood } from './seafood_slimshi.js';
-import { applyOptionalCustomStem, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem, shouldSkipOptionalHDMaps } from './customtex_slimshi.js';
 
 const FIN_RAYS_STEM = 'fish_fin_membrane_rays';
 const FIN_NORMAL_STEM = 'fish_fin_rays_normal_map';
@@ -86,6 +86,160 @@ function bodyScaleNormalStemFor(lookId, L) {
   if (LARGE_CARP_SCALE_LOOKS.has(lookId)) return resolveOptionalStem(LARGE_CARP_SCALE_NORMAL_STEM) || resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
   if (FINE_SCALE_LOOKS.has(lookId)) return resolveOptionalStem(FINE_SCALE_NORMAL_STEM) || resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
   return resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
+}
+
+const deferredFishAssetTasks = [];
+const deferredFishAssetTaskKeys = new Set();
+const DEFAULT_PRELOAD_LOOKS = ['bluefin', 'giant', 'crucian', 'carp'];
+let deferFishAssetMutations = false;
+const fishPerfHints = {
+  mobile: detectMobileFishPath(),
+  fastPath: false
+};
+
+function nowMs() {
+  return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+    ? performance.now()
+    : Date.now();
+}
+
+function detectMobileFishPath() {
+  try {
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return true;
+  } catch (_) { /* ignore */ }
+  const w = typeof window !== 'undefined' ? window.innerWidth || 0 : 0;
+  const h = typeof window !== 'undefined' ? window.innerHeight || 0 : 0;
+  const shortEdge = Math.min(w || 0, h || 0);
+  return shortEdge > 0 && shortEdge < 760;
+}
+
+function fishFastPath() {
+  return !!(fishPerfHints.mobile || fishPerfHints.fastPath);
+}
+
+function fishSkinResolution() {
+  return fishFastPath() ? { width: 512, height: 256 } : { width: 1024, height: 512 };
+}
+
+function fishFinResolution() {
+  return fishFastPath() ? 256 : 512;
+}
+
+export function setFishPerfHints({ mobile = null, fastPath = null } = {}) {
+  if (mobile != null) fishPerfHints.mobile = !!mobile;
+  if (fastPath != null) fishPerfHints.fastPath = !!fastPath;
+  return { ...fishPerfHints };
+}
+
+export function setFishAssetMutationDefer(defer) {
+  deferFishAssetMutations = !!defer;
+}
+
+export function flushDeferredFishAssetWork(limit = Infinity) {
+  const opts = (limit && typeof limit === 'object')
+    ? limit
+    : { maxTasks: limit, budgetMs: Number.POSITIVE_INFINITY };
+  const max = Number.isFinite(opts.maxTasks) ? Math.max(0, Math.floor(opts.maxTasks)) : Number.POSITIVE_INFINITY;
+  const budgetMs = Number.isFinite(opts.budgetMs) ? Math.max(0, opts.budgetMs) : Number.POSITIVE_INFINITY;
+  const deadline = nowMs() + budgetMs;
+  let n = 0;
+  while (deferredFishAssetTasks.length > 0 && n < max && nowMs() < deadline) {
+    const task = deferredFishAssetTasks.shift();
+    if (!task) continue;
+    let done = true;
+    try {
+      if (typeof task.step === 'function') done = task.step(deadline) !== false;
+      else if (typeof task.fn === 'function') task.fn();
+    } catch (_) {
+      done = true;
+    }
+    if (done) {
+      if (task.key) deferredFishAssetTaskKeys.delete(task.key);
+    } else {
+      deferredFishAssetTasks.push(task);
+    }
+    n++;
+  }
+  return n;
+}
+
+export function fishAssetWarmStatus() {
+  return {
+    deferred: deferredFishAssetTasks.length,
+    ready: deferredFishAssetTasks.length === 0
+  };
+}
+
+function runOrDeferFishAssetTask(key, fn) {
+  if (!deferFishAssetMutations) {
+    fn();
+    return true;
+  }
+  if (key && deferredFishAssetTaskKeys.has(key)) return false;
+  if (key) deferredFishAssetTaskKeys.add(key);
+  deferredFishAssetTasks.push({
+    key,
+    step() {
+      fn();
+      return true;
+    }
+  });
+  return false;
+}
+
+function queueLookTextureRequests(lookId) {
+  const k = LOOKS[lookId] ? lookId : 'crucian';
+  const L = LOOKS[k];
+  if (!L) return;
+  const skipOptional = shouldSkipOptionalHDMaps();
+  warmFishLook(k, 1);
+  const customStem = resolveSkinStem(k);
+  if (customStem) {
+    customTexRecord(`${customStem}_slimshi.jpg`, { srgb: true });
+    if (!skipOptional) customTexRecord(`${customStem}_slimshi.jpg`, { srgb: false });
+  }
+  const scaleNormalStem = bodyScaleNormalStemFor(k, L);
+  if (scaleNormalStem) {
+    customNormalTex(scaleNormalStem, {
+      repeat: [1, 2],
+      clampEdge: false,
+      wrapS: THREE.RepeatWrapping,
+      wrapT: THREE.MirroredRepeatWrapping
+    });
+  }
+  const finNormalStem = resolveOptionalStem(FIN_NORMAL_STEM);
+  if (finNormalStem) {
+    customNormalTex(finNormalStem, {
+      repeat: [1, 1],
+      clampEdge: true,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping
+    });
+  }
+  const finStem = resolveOptionalStem(FIN_RAYS_STEM);
+  if (finStem) {
+    customTexRecord(`${finStem}_slimshi.jpg`, { srgb: true });
+    if (!skipOptional) customTexRecord(`${finStem}_slimshi.jpg`, { srgb: false });
+  }
+  const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
+  if (gillStem) {
+    customTexRecord(`${gillStem}_slimshi.jpg`, { srgb: true });
+    if (!skipOptional) customTexRecord(`${gillStem}_slimshi.jpg`, { srgb: false });
+  }
+  const palateStem = resolveOptionalStem(MOUTH_PALATE_STEM);
+  if (palateStem) {
+    customTexRecord(`${palateStem}_slimshi.jpg`, { srgb: true });
+    if (!skipOptional) customTexRecord(`${palateStem}_slimshi.jpg`, { srgb: false });
+  }
+  const irisStem = resolveOptionalStem(EYE_IRIS_STEM);
+  if (irisStem) customTexRecord(`${irisStem}_slimshi.jpg`, { srgb: true, clampEdge: true });
+}
+
+export function preloadSpotFishAssets(lookIds = []) {
+  const wanted = new Set(DEFAULT_PRELOAD_LOOKS);
+  for (const lookId of lookIds || []) if (lookId) wanted.add(lookId);
+  for (const lookId of wanted) queueLookTextureRequests(lookId);
+  return wanted.size;
 }
 
 /* ---------- species visuals ---------- */
@@ -289,10 +443,103 @@ function outline(L) {
 
 const skinCache = new Map();
 
+function fillFlatNormalCanvas(ctx, w, h) {
+  ctx.fillStyle = 'rgb(128,128,255)';
+  ctx.fillRect(0, 0, w, h);
+}
+
+function createQueuedNormalRebuildTask({
+  key,
+  bg,
+  ng,
+  normalTex,
+  width,
+  height,
+  onBeforeFinish = null,
+  onDone = null
+} = {}) {
+  const state = {
+    initialized: false,
+    y: 0,
+    src: null,
+    img: null,
+    data: null
+  };
+  return {
+    key,
+    step(deadline) {
+      if (!state.initialized) {
+        state.initialized = true;
+        state.src = bg.getImageData(0, 0, width, height).data;
+        state.img = ng.createImageData(width, height);
+        state.data = state.img.data;
+      }
+      const k = 2.2;
+      while (state.y < height && nowMs() < deadline - 0.2) {
+        const rowStop = Math.min(height, state.y + Math.max(2, Math.floor(height / 30)));
+        for (; state.y < rowStop; state.y++) {
+          const src = state.src;
+          const d = state.data;
+          const y0 = state.y * width * 4;
+          const ym = ((state.y + height - 1) % height) * width * 4;
+          const yp = ((state.y + 1) % height) * width * 4;
+          for (let x = 0; x < width; x++) {
+            const x0 = x * 4;
+            const xm = ((x + width - 1) % width) * 4;
+            const xp = ((x + 1) % width) * 4;
+            const dx = ((src[y0 + xp] - src[y0 + xm]) / 255) * k;
+            const dy = ((src[yp + x0] - src[ym + x0]) / 255) * k;
+            const il = 1 / Math.hypot(dx, dy, 1);
+            const o = (state.y * width + x) * 4;
+            d[o] = (-dx * il * 0.5 + 0.5) * 255;
+            d[o + 1] = (dy * il * 0.5 + 0.5) * 255;
+            d[o + 2] = (il * 0.5 + 0.5) * 255;
+            d[o + 3] = 255;
+          }
+        }
+        if (state.y < height) return false;
+      }
+      if (state.y < height) return false;
+      if (onBeforeFinish) onBeforeFinish();
+      ng.putImageData(state.img, 0, 0);
+      normalTex.needsUpdate = true;
+      if (onDone) onDone();
+      return true;
+    }
+  };
+}
+
+function createQueuedRowTask({ key, init, stepRow, finish, rowsPerSlice = 6 } = {}) {
+  const state = {
+    initialized: false,
+    row: 0,
+    totalRows: 0,
+    rowsPerSlice
+  };
+  return {
+    key,
+    step(deadline) {
+      if (!state.initialized) {
+        state.initialized = true;
+        const info = init ? (init() || {}) : {};
+        Object.assign(state, info);
+      }
+      while (state.row < state.totalRows && nowMs() < deadline - 0.2) {
+        const stop = Math.min(state.totalRows, state.row + state.rowsPerSlice);
+        for (; state.row < stop; state.row++) stepRow(state, state.row);
+        if (state.row < state.totalRows) return false;
+      }
+      if (state.row < state.totalRows) return false;
+      if (finish) finish(state);
+      return true;
+    }
+  };
+}
+
 function paintSkin(id, L, variant = 0) {
   const key = `${id}-${variant}`;
   if (skinCache.has(key)) return skinCache.get(key);
-  const W = 1024, H = 512;
+  const { width: W, height: H } = fishSkinResolution();
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true });
   const b = document.createElement('canvas'); b.width = W; b.height = H;
@@ -842,99 +1089,161 @@ function paintSkin(id, L, variant = 0) {
   }
 
   const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = fishFastPath() ? 4 : 8;
   const bump = new THREE.CanvasTexture(b);
-  bump.anisotropy = 8;
+  bump.anisotropy = fishFastPath() ? 2 : 8;
   /* A normal map from the relief, so the wet clearcoat layer sees the scales too: the
      highlight breaks on every scale edge instead of running down the back as one lacquered
      streak, which is what made the fish read as plastic. */
   const nc = document.createElement('canvas'); nc.width = W; nc.height = H;
   const ng = nc.getContext('2d', { willReadFrequently: true });
-  const rebuildNormals = () => {
-    const src = bg.getImageData(0, 0, W, H).data;
-    const img = ng.createImageData(W, H), d = img.data;
-    const hAt = (x, y) => src[(((y + H) % H) * W + ((x + W) % W)) * 4] / 255;
-    const k = 2.2;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const dx = (hAt(x + 1, y) - hAt(x - 1, y)) * k, dy = (hAt(x, y + 1) - hAt(x, y - 1)) * k;
-      const il = 1 / Math.hypot(dx, dy, 1);
-      const o = (y * W + x) * 4;
-      d[o] = (-dx * il * 0.5 + 0.5) * 255; d[o + 1] = (dy * il * 0.5 + 0.5) * 255; d[o + 2] = (il * 0.5 + 0.5) * 255; d[o + 3] = 255;
-    }
-    ng.putImageData(img, 0, 0);
-  };
-  rebuildNormals();
+  fillFlatNormalCanvas(ng, W, H);
   const normal = new THREE.CanvasTexture(nc);
-  normal.anisotropy = 8;
+  normal.anisotropy = fishFastPath() ? 2 : 8;
   map.userData.shared = true; bump.userData.shared = true; normal.userData.shared = true;
-  const out = { map, bump, normal, customFused: false, gillFused: false };
+  const out = {
+    map,
+    bump,
+    normal,
+    customFused: false,
+    gillFused: false,
+    pendingEnhancements: 0,
+    normalReady: false,
+    normalQueued: false
+  };
+  const queueNormalRebuild = () => {
+    if (out.normalReady || out.normalQueued || out.pendingEnhancements > 0) return;
+    const taskKey = `skin:${key}:normal`;
+    const task = createQueuedNormalRebuildTask({
+      key: taskKey,
+      bg,
+      ng,
+      normalTex: normal,
+      width: W,
+      height: H,
+      onBeforeFinish() {
+        out.normalQueued = false;
+        out.normalReady = true;
+      }
+    });
+    if (deferFishAssetMutations) {
+      if (deferredFishAssetTaskKeys.has(taskKey)) return;
+      out.normalQueued = true;
+      deferredFishAssetTaskKeys.add(taskKey);
+      deferredFishAssetTasks.push(task);
+      return;
+    }
+    task.step(Number.POSITIVE_INFINITY);
+  };
   const customStem = resolveSkinStem(id);
   if (customStem) {
+    out.pendingEnhancements++;
     const rec = customTexRecord(`${customStem}_slimshi.jpg`, { srgb: true });
     const fuse = (baseTex) => {
       if (out.customFused || !baseTex || !baseTex.image) return;
-      out.customFused = true;
-      const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
-      const sg = sc.getContext('2d', { willReadFrequently: true });
-      // Mirror vertically across y = H/2 (dorsal spine) so v: 0 belly -> 0.5 back -> 1 belly aligns seamlessly
-      sg.save(); sg.translate(0, H * 0.5); sg.scale(1, -1); sg.drawImage(baseTex.image, 0, 0, W, H * 0.5); sg.restore();
-      sg.drawImage(baseTex.image, 0, H * 0.5, W, H * 0.5);
-      const sData = sg.getImageData(0, 0, W, H).data;
-      const cImg = g.getImageData(0, 0, W, H), cd = cImg.data;
-      const bImg = bg.getImageData(0, 0, W, H), bd = bImg.data;
-      const xLim = Math.floor(W * 0.78);
-      const rowMean = new Float32Array(H);
-      let globalSum = 0;
-      for (let y = 0; y < H; y++) {
-        let rs = 0;
-        const yOff = y * W * 4;
-        for (let x = 0; x < xLim; x++) {
-          const o = yOff + x * 4;
-          rs += 0.299 * sData[o] + 0.587 * sData[o + 1] + 0.114 * sData[o + 2];
+      const taskKey = `skin:${key}:body`;
+      const runFuseTask = createQueuedRowTask({
+        key: taskKey,
+        rowsPerSlice: Math.max(2, Math.floor(H / 28)),
+        init() {
+          if (out.customFused || !baseTex || !baseTex.image) return { totalRows: 0 };
+          out.customFused = true;
+          const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+          const sg = sc.getContext('2d', { willReadFrequently: true });
+          sg.save(); sg.translate(0, H * 0.5); sg.scale(1, -1); sg.drawImage(baseTex.image, 0, 0, W, H * 0.5); sg.restore();
+          sg.drawImage(baseTex.image, 0, H * 0.5, W, H * 0.5);
+          const sData = sg.getImageData(0, 0, W, H).data;
+          const cImg = g.getImageData(0, 0, W, H);
+          const bImg = bg.getImageData(0, 0, W, H);
+          const xLim = Math.floor(W * 0.78);
+          const rowMean = new Float32Array(H);
+          let globalSum = 0;
+          for (let y = 0; y < H; y++) {
+            let rs = 0;
+            const yOff = y * W * 4;
+            for (let x = 0; x < xLim; x++) {
+              const o = yOff + x * 4;
+              rs += 0.299 * sData[o] + 0.587 * sData[o + 1] + 0.114 * sData[o + 2];
+            }
+            rowMean[y] = rs / xLim;
+            globalSum += rowMean[y];
+          }
+          return {
+            totalRows: H,
+            sData,
+            cImg,
+            cd: cImg.data,
+            bImg,
+            bd: bImg.data,
+            xLim,
+            rowMean,
+            globalMean: globalSum / H,
+            chromaK: id === 'koi' ? 0.05 : 0.16
+          };
+        },
+        stepRow(state, y) {
+          const v = y / H;
+          const bellyD = Math.min(v, 1 - v);
+          const maskBelly = 0.35 + 0.65 * smooth01(0.02, 0.11, bellyD);
+          const ref = 0.68 * state.rowMean[y] + 0.32 * state.globalMean;
+          const yOff = y * W * 4;
+          for (let x = 0; x < state.xLim; x++) {
+            const u = x / W;
+            const maskHead = u <= 0.67 ? 1 : 1 - smooth01(0.67, 0.78, u);
+            const maskTail = u >= 0.04 ? 1 : smooth01(0.0, 0.04, u);
+            const w = maskHead * maskTail * maskBelly;
+            if (w <= 0.002) continue;
+            const o = yOff + x * 4;
+            const sr = state.sData[o], sg2 = state.sData[o + 1], sb = state.sData[o + 2];
+            const sLum = 0.299 * sr + 0.587 * sg2 + 0.114 * sb;
+            const raw = sLum - ref;
+            const dLum = clamp((raw >= 0 ? raw * 0.30 : raw * 0.20) * w, -16, 26);
+            const cScale = state.chromaK * w;
+            state.cd[o] = clamp(state.cd[o] + dLum + (sr - sLum) * cScale, 0, 255);
+            state.cd[o + 1] = clamp(state.cd[o + 1] + dLum + (sg2 - sLum) * cScale, 0, 255);
+            state.cd[o + 2] = clamp(state.cd[o + 2] + dLum + (sb - sLum) * cScale, 0, 255);
+            const xm = x > 0 ? o - 4 : o;
+            const xp = x + 1 < W ? o + 4 : o;
+            const ym = y > 0 ? o - W * 4 : o;
+            const yp = y + 1 < H ? o + W * 4 : o;
+            const nbr = 0.25 * (
+              0.299 * (state.sData[xm] + state.sData[xp] + state.sData[ym] + state.sData[yp]) +
+              0.587 * (state.sData[xm + 1] + state.sData[xp + 1] + state.sData[ym + 1] + state.sData[yp + 1]) +
+              0.114 * (state.sData[xm + 2] + state.sData[xp + 2] + state.sData[ym + 2] + state.sData[yp + 2])
+            );
+            const dRel = clamp(((sLum - nbr) * 0.85 + (sLum - state.rowMean[y]) * 0.22) * w, -28, 28);
+            const bv = clamp(state.bd[o] + dRel, 0, 255);
+            state.bd[o] = bv;
+            state.bd[o + 1] = bv;
+            state.bd[o + 2] = bv;
+          }
+        },
+        finish(state) {
+          g.putImageData(state.cImg, 0, 0);
+          bg.putImageData(state.bImg, 0, 0);
+          out.pendingEnhancements = Math.max(0, out.pendingEnhancements - 1);
+          queueNormalRebuild();
+          out.map.needsUpdate = true;
+          out.bump.needsUpdate = true;
+          if (out.normalReady) out.normal.needsUpdate = true;
         }
-        rowMean[y] = rs / xLim;
-        globalSum += rowMean[y];
+      });
+      if (deferFishAssetMutations) {
+        if (out._customFuseQueued) return;
+        out._customFuseQueued = true;
+        if (deferredFishAssetTaskKeys.has(taskKey)) return;
+        deferredFishAssetTaskKeys.add(taskKey);
+        deferredFishAssetTasks.push({
+          key: taskKey,
+          step(deadline) {
+            const done = runFuseTask.step(deadline);
+            if (done !== false) out._customFuseQueued = false;
+            return done;
+          }
+        });
+        return;
       }
-      const globalMean = globalSum / H;
-      const chromaK = id === 'koi' ? 0.05 : 0.16;
-      for (let y = 0; y < H; y++) {
-        const v = y / H, bellyD = Math.min(v, 1 - v);
-        const maskBelly = 0.35 + 0.65 * smooth01(0.02, 0.11, bellyD);
-        const ref = 0.68 * rowMean[y] + 0.32 * globalMean;
-        const yOff = y * W * 4;
-        for (let x = 0; x < xLim; x++) {
-          const u = x / W;
-          const maskHead = u <= 0.67 ? 1 : 1 - smooth01(0.67, 0.78, u);
-          const maskTail = u >= 0.04 ? 1 : smooth01(0.0, 0.04, u);
-          const w = maskHead * maskTail * maskBelly;
-          if (w <= 0.002) continue;
-          const o = yOff + x * 4;
-          const sr = sData[o], sg2 = sData[o + 1], sb = sData[o + 2];
-          const sLum = 0.299 * sr + 0.587 * sg2 + 0.114 * sb;
-          const raw = sLum - ref;
-          const dLum = clamp((raw >= 0 ? raw * 0.30 : raw * 0.20) * w, -16, 26);
-          const cScale = chromaK * w;
-          cd[o] = clamp(cd[o] + dLum + (sr - sLum) * cScale, 0, 255);
-          cd[o + 1] = clamp(cd[o + 1] + dLum + (sg2 - sLum) * cScale, 0, 255);
-          cd[o + 2] = clamp(cd[o + 2] + dLum + (sb - sLum) * cScale, 0, 255);
-          const xm = x > 0 ? o - 4 : o, xp = x + 1 < W ? o + 4 : o;
-          const ym = y > 0 ? o - W * 4 : o, yp = y + 1 < H ? o + W * 4 : o;
-          const nbr = 0.25 * (
-            0.299 * (sData[xm] + sData[xp] + sData[ym] + sData[yp]) +
-            0.587 * (sData[xm + 1] + sData[xp + 1] + sData[ym + 1] + sData[yp + 1]) +
-            0.114 * (sData[xm + 2] + sData[xp + 2] + sData[ym + 2] + sData[yp + 2])
-          );
-          const dRel = clamp(((sLum - nbr) * 0.85 + (sLum - rowMean[y]) * 0.22) * w, -28, 28);
-          const bv = clamp(bd[o] + dRel, 0, 255);
-          bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
-        }
-      }
-      g.putImageData(cImg, 0, 0);
-      bg.putImageData(bImg, 0, 0);
-      rebuildNormals();
-      out.map.needsUpdate = true;
-      out.bump.needsUpdate = true;
-      out.normal.needsUpdate = true;
+      runFuseTask.step(Number.POSITIVE_INFINITY);
     };
     if (rec.loaded) fuse(rec.tex);
     else if (!rec.failed) rec.clones.push(fuse);
@@ -942,53 +1251,94 @@ function paintSkin(id, L, variant = 0) {
   // Auto-detect optional high-res operculum plate detail map (fish_operculum_gill_plate_slimshi)
   const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
   if (gillStem) {
+    out.pendingEnhancements++;
     const gRec = customTexRecord(`${gillStem}_slimshi.jpg`, { srgb: true });
     const fuseGill = (gTex) => {
       if (out.gillFused || !gTex || !gTex.image) return;
-      out.gillFused = true;
-      const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
-      const gg = gc.getContext('2d', { willReadFrequently: true });
-      gg.drawImage(gTex.image, 0, 0, 256, 256);
-      const gd = gg.getImageData(0, 0, 256, 256).data;
-      let gMean = 0;
-      for (let i = 0; i < gd.length; i += 4) gMean += 0.299 * gd[i] + 0.587 * gd[i + 1] + 0.114 * gd[i + 2];
-      gMean /= (256 * 256);
-      const cImg = g.getImageData(0, 0, W, H), cd = cImg.data;
-      const bImg = bg.getImageData(0, 0, W, H), bd = bImg.data;
-      const x0 = Math.floor(W * 0.72), x1 = Math.floor(W * 0.90);
-      for (let y = 0; y < H; y++) {
-        const v = y / H, vr = v > 0.5 ? 1 - v : v;
-        if (vr < PLs.vLo - 0.015 || vr > PLs.vHi + 0.015) continue;
-        const { m, p: pp } = PLs.at(clamp(vr, PLs.vLo, PLs.vHi));
-        const mv = smooth01(PLs.vLo - 0.012, PLs.vLo + 0.025, vr) * (1 - smooth01(PLs.vHi - 0.025, PLs.vHi + 0.012, vr));
-        const ty = clamp(Math.floor(((vr - PLs.vLo) / Math.max(1e-4, PLs.vHi - PLs.vLo)) * 255), 0, 255);
-        for (let x = x0; x <= x1; x++) {
-          const u = x / W;
-          if (u < m - 0.01 || u > pp + 0.01) continue;
-          const mu = smooth01(m - 0.008, m + 0.012, u) * (1 - smooth01(pp - 0.012, pp + 0.008, u));
-          const w = mv * mu;
-          if (w <= 0.01) continue;
-          const tx = clamp(Math.floor(((u - m) / Math.max(1e-4, pp - m)) * 255), 0, 255);
-          const so = (ty * 256 + tx) * 4, o = (y * W + x) * 4;
-          const lum = 0.299 * gd[so] + 0.587 * gd[so + 1] + 0.114 * gd[so + 2];
-          const dl = clamp((lum - gMean) * 0.34 * w, -18, 22);
-          cd[o] = clamp(cd[o] + dl, 0, 255);
-          cd[o + 1] = clamp(cd[o + 1] + dl, 0, 255);
-          cd[o + 2] = clamp(cd[o + 2] + dl, 0, 255);
-          const bv = clamp(bd[o] + (lum - gMean) * 0.55 * w, 0, 255);
-          bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
+      const taskKey = `skin:${key}:gill`;
+      const runFuseGillTask = createQueuedRowTask({
+        key: taskKey,
+        rowsPerSlice: Math.max(2, Math.floor(H / 30)),
+        init() {
+          if (out.gillFused || !gTex || !gTex.image) return { totalRows: 0 };
+          out.gillFused = true;
+          const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
+          const gg = gc.getContext('2d', { willReadFrequently: true });
+          gg.drawImage(gTex.image, 0, 0, 256, 256);
+          const gd = gg.getImageData(0, 0, 256, 256).data;
+          let gMean = 0;
+          for (let i = 0; i < gd.length; i += 4) gMean += 0.299 * gd[i] + 0.587 * gd[i + 1] + 0.114 * gd[i + 2];
+          gMean /= (256 * 256);
+          return {
+            totalRows: H,
+            gd,
+            gMean,
+            cImg: g.getImageData(0, 0, W, H),
+            bImg: bg.getImageData(0, 0, W, H),
+            x0: Math.floor(W * 0.72),
+            x1: Math.floor(W * 0.90)
+          };
+        },
+        stepRow(state, y) {
+          const cd = state.cImg.data;
+          const bd = state.bImg.data;
+          const v = y / H;
+          const vr = v > 0.5 ? 1 - v : v;
+          if (vr < PLs.vLo - 0.015 || vr > PLs.vHi + 0.015) return;
+          const { m, p: pp } = PLs.at(clamp(vr, PLs.vLo, PLs.vHi));
+          const mv = smooth01(PLs.vLo - 0.012, PLs.vLo + 0.025, vr) * (1 - smooth01(PLs.vHi - 0.025, PLs.vHi + 0.012, vr));
+          const ty = clamp(Math.floor(((vr - PLs.vLo) / Math.max(1e-4, PLs.vHi - PLs.vLo)) * 255), 0, 255);
+          for (let x = state.x0; x <= state.x1; x++) {
+            const u = x / W;
+            if (u < m - 0.01 || u > pp + 0.01) continue;
+            const mu = smooth01(m - 0.008, m + 0.012, u) * (1 - smooth01(pp - 0.012, pp + 0.008, u));
+            const w = mv * mu;
+            if (w <= 0.01) continue;
+            const tx = clamp(Math.floor(((u - m) / Math.max(1e-4, pp - m)) * 255), 0, 255);
+            const so = (ty * 256 + tx) * 4;
+            const o = (y * W + x) * 4;
+            const lum = 0.299 * state.gd[so] + 0.587 * state.gd[so + 1] + 0.114 * state.gd[so + 2];
+            const dl = clamp((lum - state.gMean) * 0.34 * w, -18, 22);
+            cd[o] = clamp(cd[o] + dl, 0, 255);
+            cd[o + 1] = clamp(cd[o + 1] + dl, 0, 255);
+            cd[o + 2] = clamp(cd[o + 2] + dl, 0, 255);
+            const bv = clamp(bd[o] + (lum - state.gMean) * 0.55 * w, 0, 255);
+            bd[o] = bv;
+            bd[o + 1] = bv;
+            bd[o + 2] = bv;
+          }
+        },
+        finish(state) {
+          g.putImageData(state.cImg, 0, 0);
+          bg.putImageData(state.bImg, 0, 0);
+          out.pendingEnhancements = Math.max(0, out.pendingEnhancements - 1);
+          queueNormalRebuild();
+          out.map.needsUpdate = true;
+          out.bump.needsUpdate = true;
+          if (out.normalReady) out.normal.needsUpdate = true;
         }
+      });
+      if (deferFishAssetMutations) {
+        if (out._gillFuseQueued) return;
+        out._gillFuseQueued = true;
+        if (deferredFishAssetTaskKeys.has(taskKey)) return;
+        deferredFishAssetTaskKeys.add(taskKey);
+        deferredFishAssetTasks.push({
+          key: taskKey,
+          step(deadline) {
+            const done = runFuseGillTask.step(deadline);
+            if (done !== false) out._gillFuseQueued = false;
+            return done;
+          }
+        });
+        return;
       }
-      g.putImageData(cImg, 0, 0);
-      bg.putImageData(bImg, 0, 0);
-      rebuildNormals();
-      out.map.needsUpdate = true;
-      out.bump.needsUpdate = true;
-      out.normal.needsUpdate = true;
+      runFuseGillTask.step(Number.POSITIVE_INFINITY);
     };
     if (gRec.loaded) fuseGill(gRec.tex);
     else if (!gRec.failed) gRec.clones.push(fuseGill);
   }
+  if (out.pendingEnhancements <= 0) queueNormalRebuild();
   skinCache.set(key, out);
   return out;
 }
@@ -999,7 +1349,7 @@ function paintSkin(id, L, variant = 0) {
 function finTexture(color, alpha, spiny = false, edge = false) {
   const key = `fin-${color}-${alpha}-${spiny}-${edge}`;
   if (skinCache.has(key)) return skinCache.get(key);
-  const S = 512;
+  const S = fishFinResolution();
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d', { willReadFrequently: true });
   const bc = document.createElement('canvas'); bc.width = bc.height = S;
@@ -1124,10 +1474,10 @@ function finTexture(color, alpha, spiny = false, edge = false) {
   g.globalCompositeOperation = 'source-over';
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = fishFastPath() ? 2 : 4;
   t.userData.shared = true;
   const finBump = new THREE.CanvasTexture(bc);
-  finBump.anisotropy = 4; finBump.userData.shared = true;
+  finBump.anisotropy = fishFastPath() ? 2 : 4; finBump.userData.shared = true;
   t.userData.finBump = finBump;
   // Auto-detect optional high-res fin membrane & ray detail texture (fish_fin_membrane_rays_slimshi)
   const finStem = resolveOptionalStem(FIN_RAYS_STEM);
@@ -1135,30 +1485,69 @@ function finTexture(color, alpha, spiny = false, edge = false) {
     const fRec = customTexRecord(`${finStem}_slimshi.jpg`, { srgb: true });
     const fuseFin = (fTex) => {
       if (t.userData.finCustomFused || !fTex || !fTex.image) return;
-      t.userData.finCustomFused = true;
-      const fc = document.createElement('canvas'); fc.width = fc.height = S;
-      const fg = fc.getContext('2d', { willReadFrequently: true });
-      fg.drawImage(fTex.image, 0, 0, S, S);
-      const fd = fg.getImageData(0, 0, S, S).data;
-      let fMean = 0;
-      for (let i = 0; i < fd.length; i += 4) fMean += 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
-      fMean /= (S * S);
-      const cur = g.getImageData(0, 0, S, S), cd = cur.data;
-      const bCur = bg.getImageData(0, 0, S, S), bd = bCur.data;
-      for (let i = 0; i < cd.length; i += 4) {
-        if (cd[i + 3] < 4) continue;
-        const lum = 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
-        const dl = clamp((lum - fMean) * 0.32, -20, 26);
-        cd[i] = clamp(cd[i] + dl, 0, 255);
-        cd[i + 1] = clamp(cd[i + 1] + dl, 0, 255);
-        cd[i + 2] = clamp(cd[i + 2] + dl, 0, 255);
-        const bv = clamp(bd[i] + (lum - fMean) * 0.65, 0, 255);
-        bd[i] = bv; bd[i + 1] = bv; bd[i + 2] = bv;
+      const taskKey = `fin:${key}:body`;
+      const runFuseFinTask = createQueuedRowTask({
+        key: taskKey,
+        rowsPerSlice: Math.max(2, Math.floor(S / 32)),
+        init() {
+          if (t.userData.finCustomFused || !fTex || !fTex.image) return { totalRows: 0 };
+          t.userData.finCustomFused = true;
+          const fc = document.createElement('canvas'); fc.width = fc.height = S;
+          const fg = fc.getContext('2d', { willReadFrequently: true });
+          fg.drawImage(fTex.image, 0, 0, S, S);
+          const fd = fg.getImageData(0, 0, S, S).data;
+          let fMean = 0;
+          for (let i = 0; i < fd.length; i += 4) fMean += 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
+          fMean /= (S * S);
+          return {
+            totalRows: S,
+            fd,
+            fMean,
+            cur: g.getImageData(0, 0, S, S),
+            bCur: bg.getImageData(0, 0, S, S)
+          };
+        },
+        stepRow(state, y) {
+          const cd = state.cur.data;
+          const bd = state.bCur.data;
+          const rowOff = y * S * 4;
+          for (let x = 0; x < S; x++) {
+            const i = rowOff + x * 4;
+            if (cd[i + 3] < 4) continue;
+            const lum = 0.299 * state.fd[i] + 0.587 * state.fd[i + 1] + 0.114 * state.fd[i + 2];
+            const dl = clamp((lum - state.fMean) * 0.32, -20, 26);
+            cd[i] = clamp(cd[i] + dl, 0, 255);
+            cd[i + 1] = clamp(cd[i + 1] + dl, 0, 255);
+            cd[i + 2] = clamp(cd[i + 2] + dl, 0, 255);
+            const bv = clamp(bd[i] + (lum - state.fMean) * 0.65, 0, 255);
+            bd[i] = bv;
+            bd[i + 1] = bv;
+            bd[i + 2] = bv;
+          }
+        },
+        finish(state) {
+          g.putImageData(state.cur, 0, 0);
+          bg.putImageData(state.bCur, 0, 0);
+          t.needsUpdate = true;
+          finBump.needsUpdate = true;
+        }
+      });
+      if (deferFishAssetMutations) {
+        if (t.userData.finFuseQueued) return;
+        t.userData.finFuseQueued = true;
+        if (deferredFishAssetTaskKeys.has(taskKey)) return;
+        deferredFishAssetTaskKeys.add(taskKey);
+        deferredFishAssetTasks.push({
+          key: taskKey,
+          step(deadline) {
+            const done = runFuseFinTask.step(deadline);
+            if (done !== false) t.userData.finFuseQueued = false;
+            return done;
+          }
+        });
+        return;
       }
-      g.putImageData(cur, 0, 0);
-      bg.putImageData(bCur, 0, 0);
-      t.needsUpdate = true;
-      finBump.needsUpdate = true;
+      runFuseFinTask.step(Number.POSITIVE_INFINITY);
     };
     if (fRec.loaded) fuseFin(fRec.tex);
     else if (!fRec.failed) fRec.clones.push(fuseFin);
@@ -1244,12 +1633,26 @@ function eyeTexture(gold = '#c9a040') {
     const applyIris = (irisTex) => {
       const img = irisTex && irisTex.image;
       if (t.userData.customIrisFused || !img) return;
-      t.userData.customIrisFused = true;
-      g.clearRect(0, 0, S, S);
-      g.fillStyle = '#000000';
-      g.fillRect(0, 0, S, S);
-      g.drawImage(img, 0, 0, S, S);
-      t.needsUpdate = true;
+      const taskKey = `eye:${key}:iris`;
+      const runApplyIris = () => {
+        if (t.userData.customIrisFused || !img) return;
+        t.userData.customIrisFused = true;
+        g.clearRect(0, 0, S, S);
+        g.fillStyle = '#000000';
+        g.fillRect(0, 0, S, S);
+        g.drawImage(img, 0, 0, S, S);
+        t.needsUpdate = true;
+      };
+      if (deferFishAssetMutations) {
+        if (t.userData.irisFuseQueued) return;
+        t.userData.irisFuseQueued = true;
+        runOrDeferFishAssetTask(taskKey, () => {
+          t.userData.irisFuseQueued = false;
+          runApplyIris();
+        });
+        return;
+      }
+      runApplyIris();
     };
     if (irisRec.loaded) applyIris(irisRec.tex);
     else if (!irisRec.failed) irisRec.clones.push(applyIris);

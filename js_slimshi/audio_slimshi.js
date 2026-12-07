@@ -549,7 +549,20 @@ export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
       scheduler('birds', () => rand(2.8, 8.2), chirp);
     }
   }
-  if (rainK > 0) loopNoise('rain', { type: 'bandpass', freq: 1750, q: 0.42, gain: 0.058 * rainK, lfo: 0.24, lfoDepth: 0.22, lp: 4600 });
+  if (rainK > 0) {
+    const stormK = clamp((rainK - 0.95) / 0.45, 0, 1);
+    const softRain = clamp(rainK * (1 - stormK * 0.28), 0, 1.2);
+    loopNoise('rain', { type: 'bandpass', freq: 1750, q: 0.42, gain: 0.038 * softRain, lfo: 0.24, lfoDepth: 0.22, lp: 4600, panDrift: 0.18 });
+    loopNoise('rainWater', { type: 'bandpass', freq: 1180, q: 0.52, gain: 0.028 * rainK, lfo: 0.31, lfoDepth: 0.28, lp: 3200, panDrift: 0.22 });
+    scheduler('rainReeds', () => rand(stormK > 0.2 ? 2.2 : 3.8, stormK > 0.2 ? 5.2 : 8.4), reedRustle);
+    if (stormK > 0.02) {
+      loopNoise('stormWash', { type: 'lowpass', freq: 340, q: 0.55, gain: 0.026 * stormK, lfo: 0.08, lfoDepth: 0.58, panDrift: 0.34 });
+      loopNoise('stormHiss', { type: 'bandpass', freq: 2460, q: 0.38, gain: 0.018 * stormK, lfo: 0.16, lfoDepth: 0.22, lp: 5200, panDrift: 0.26 });
+      scheduler('distantThunder', () => rand(10.5, 22.0 - stormK * 5.0), () => sfx.thunder(rand(0.08, 0.24)));
+    } else {
+      loopNoise('rainLeaf', { type: 'bandpass', freq: 920, q: 0.74, gain: 0.010 + softRain * 0.010, lfo: 0.18, lfoDepth: 0.34, lp: 2400, panDrift: 0.24 });
+    }
+  }
 }
 
 /* ---------- one-shot sounds ---------- */
@@ -775,6 +788,87 @@ export const sfx = {
   bucketSplash(k = 0.5, pan = 0.35) {
     const kv = finClamp(k, 0, 1, 0.5);
     play(T('bucket'), { gain: 0.1 + kv * 0.26, rate: rand(0.95, 1.1), pan: finClamp(pan, -1, 1, 0.35) });
+  },
+  lureBottomTap(kind = 'rock', intensity = 0.5) {
+    if (!ctx) return;
+    const k = finClamp(intensity, 0.08, 1.4, 0.5);
+    const t = ctx.currentTime;
+    const type = kind === 'wood' || kind === 'weed' || kind === 'silt' ? kind : 'rock';
+    const pan = rand(-0.18, 0.18);
+    const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (p) { p.pan.value = pan; p.connect(sfxBus); }
+    const dest = p || sfxBus;
+
+    if (type === 'rock') {
+      for (let i = 0; i < 2; i++) {
+        const tt = t + i * (0.028 + 0.012 * Math.min(1, k));
+        const s = noiseSrc();
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.25;
+        bp.frequency.setValueAtTime(1750 + k * 820, tt);
+        bp.frequency.exponentialRampToValueAtTime(980 + k * 220, tt + 0.05);
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+        const g = ctx.createGain();
+        env(g, tt, 0.0015, (0.022 + k * 0.040) * (i ? 0.78 : 1.0), 0.035);
+        const o = ctx.createOscillator(); o.type = 'triangle';
+        o.frequency.setValueAtTime(1320 + k * 620, tt);
+        o.frequency.exponentialRampToValueAtTime(760, tt + 0.032);
+        const og = ctx.createGain();
+        env(og, tt, 0.0012, 0.010 + k * 0.018, 0.026);
+        s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(dest);
+        o.connect(og); og.connect(dest);
+        s.start(tt); s.stop(tt + 0.07);
+        o.start(tt); o.stop(tt + 0.05);
+      }
+    } else if (type === 'wood') {
+      const s = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.32;
+      bp.frequency.setValueAtTime(620 + k * 240, t);
+      bp.frequency.exponentialRampToValueAtTime(340, t + 0.08);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+      const g = ctx.createGain();
+      env(g, t, 0.0025, 0.030 + k * 0.055, 0.075);
+      const o = ctx.createOscillator(); o.type = 'triangle';
+      o.frequency.setValueAtTime(430 + k * 140, t);
+      o.frequency.exponentialRampToValueAtTime(210, t + 0.07);
+      const og = ctx.createGain();
+      env(og, t, 0.002, 0.018 + k * 0.026, 0.065);
+      s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(dest);
+      o.connect(og); og.connect(dest);
+      s.start(t); s.stop(t + 0.11);
+      o.start(t); o.stop(t + 0.09);
+    } else if (type === 'weed') {
+      const s = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.95;
+      bp.frequency.setValueAtTime(980 + k * 240, t);
+      bp.frequency.exponentialRampToValueAtTime(520, t + 0.045);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+      const g = ctx.createGain();
+      env(g, t, 0.0018, 0.016 + k * 0.022, 0.040);
+      s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(dest);
+      s.start(t); s.stop(t + 0.07);
+      if (k > 0.72) {
+        const tt = t + 0.018;
+        const pop = noiseSrc();
+        const fp = ctx.createBiquadFilter(); fp.type = 'bandpass'; fp.Q.value = 1.4;
+        fp.frequency.setValueAtTime(1320, tt);
+        fp.frequency.exponentialRampToValueAtTime(620, tt + 0.038);
+        const gp = ctx.createGain();
+        env(gp, tt, 0.0016, 0.022 + k * 0.030, 0.048);
+        pop.connect(fp); fp.connect(gp); gp.connect(dest);
+        pop.start(tt); pop.stop(tt + 0.075);
+      }
+    } else {
+      const s = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.82;
+      bp.frequency.setValueAtTime(220 + k * 90, t);
+      bp.frequency.exponentialRampToValueAtTime(120, t + 0.10);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 840;
+      const g = ctx.createGain();
+      env(g, t, 0.0035, 0.028 + k * 0.042, 0.10);
+      s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(dest);
+      s.start(t); s.stop(t + 0.13);
+      play(plopBuf(0.2), { gain: 0.05 + k * 0.04, rate: 1.24, pan, bus: sfxBus, at: 0.012 });
+    }
   },
   rodDragged() { play(T('rodDragged'), { gain: 0.45, pan: 0.2, send: 0.15 }); },
   rodSnap() { play(T('rodCrack'), { gain: 0.55, pan: 0.05, send: 0.35 }); },

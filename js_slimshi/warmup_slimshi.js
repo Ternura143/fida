@@ -10,7 +10,12 @@
 import * as THREE from 'three';
 import { bus } from './core_slimshi.js';
 import { SPECIES, SPECIALS, JUNK, BAITFISH } from './content_slimshi.js';
-import { buildFish, warmFishLook } from './fish_slimshi.js';
+import {
+  buildFish,
+  warmFishLook,
+  preloadSpotFishAssets,
+  fishAssetWarmStatus
+} from './fish_slimshi.js';
 import * as customTex from './customtex_slimshi.js';
 import { getSeafoodTextures } from './seafood_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
@@ -122,6 +127,11 @@ export function createWarmup(game, engine) {
   microCam.updateProjectionMatrix();
   microCam.updateMatrixWorld();
   const savedViewport = new THREE.Vector4();
+  const bakeForward = new THREE.Vector3();
+  const bakeRight = new THREE.Vector3();
+  const bakeUp = new THREE.Vector3();
+  const bakeBase = new THREE.Vector3();
+  const BAKE_WORLD_UP = new THREE.Vector3(0, 1, 0);
 
   function buildRenderTargets() {
     if (rtMsaa && rtMsaa !== rtFlat) rtMsaa.dispose();
@@ -154,6 +164,7 @@ export function createWarmup(game, engine) {
   let liveShadowAnchor = null;
   let liveRevealAnchor = null;
   let activeDrawSession = null;
+  let liveBakeTask = null;
 
   let gen = 0;
   let waitFrames = 0;
@@ -197,12 +208,19 @@ export function createWarmup(game, engine) {
 
   function customTexReady() {
     try {
-      if (!customTex.customTexStatus) return true;
-      const st = customTex.customTexStatus();
-      return !st || st.ready !== false;
+      const st = customTex.customTexStatus ? customTex.customTexStatus() : null;
+      const fishSt = fishAssetWarmStatus ? fishAssetWarmStatus() : null;
+      const customReady = !st || st.ready !== false;
+      const fishReady = !fishSt || fishSt.ready !== false;
+      return customReady && fishReady;
     } catch (_) {
       return true;
     }
+  }
+
+  function spotScansReady() {
+    const st = game && game.scanWarmStatus;
+    return !st || st.ready !== false;
   }
 
   function activePoolLookIds() {
@@ -297,9 +315,15 @@ export function createWarmup(game, engine) {
 
   function closeDrawSession() {
     if (pendingShadowCleanup) { pendingShadowCleanup(); pendingShadowCleanup = null; pendingShadowScene = null; }
+    if (liveBakeTask && liveBakeTask.cleanup) {
+      try { liveBakeTask.cleanup(); } catch (_) { /* ignore */ }
+      liveBakeTask = null;
+    }
     if (!activeDrawSession) return;
     for (const clean of activeDrawSession.cleanups) clean();
     activeDrawSession = null;
+    if (game) game.liveBakeActive = false;
+    if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
   }
 
   function compileAsyncWithRT(sceneToCompile, camera, targetScene, rt, myGen) {
@@ -524,6 +548,8 @@ export function createWarmup(game, engine) {
     spotLooks = looksForSpot(spotId);
     lookQueue = spotLooks.filter((l) => !warmedLooks.has(l));
     texQueue = [];
+    waitCustomT = 0;
+    preloadSpotFishAssets(activePoolLookIds());
 
     if (engine.noTransmissionAll) engine.noTransmissionAll(game.scene);
 
@@ -573,7 +599,6 @@ export function createWarmup(game, engine) {
     disableFrustumCull(shiba.group);
     warmScene.add(shiba.group);
     ownedRoots.push(shiba.group);
-    const poolWarmGroups = [];
     for (const fish of pooledRoots) {
       const g = new THREE.Group();
       const proxies = addBorrowedProxies(g, fish.group, {
@@ -581,10 +606,8 @@ export function createWarmup(game, engine) {
       });
       if (proxies.length > 0) {
         warmScene.add(g);
-        poolWarmGroups.push(g);
       }
     }
-    const landingGearGroups = [];
     for (const root of [game.net && game.net.group, game.gaff && game.gaff.group, game.harpoon && game.harpoon.group]) {
       if (!root) continue;
       const g = new THREE.Group();
@@ -593,12 +616,11 @@ export function createWarmup(game, engine) {
       });
       if (proxies.length > 0) {
         warmScene.add(g);
-        landingGearGroups.push(g);
       }
     }
 
     // Cover every mesh, InstancedMesh, Points and Line in game.scene (both hidden and off-frustum!)
-    const borrowedMain = addBorrowedProxies(warmScene, game.scene, {
+    addBorrowedProxies(warmScene, game.scene, {
       allowTransmission: !!(engine.quality && engine.quality.transmission)
     });
 
@@ -641,16 +663,10 @@ export function createWarmup(game, engine) {
       releaseAnchor(prevShadow);
       purgeStaleFreeFish();
 
-      // Build small chunked draw items for 1x1 VBO + MSAA PSO warmup
-      pendingMainDrawItems = [...ownedRoots, ...poolWarmGroups, ...landingGearGroups];
-      const CHUNK = warmProfile.mainChunk;
-      for (let i = 0; i < borrowedMain.length; i += CHUNK) {
-        const g = new THREE.Group();
-        for (const p of borrowedMain.slice(i, i + CHUNK)) g.add(p);
-        pendingMainDrawItems.push(g);
-      }
-      pendingShadowScene = shadowScene;
-      pendingShadowCleanup = cleanShadowRig;
+      // Real PSO/VBO residency now comes from live game.render() bake under the curtain.
+      pendingMainDrawItems = [];
+      pendingShadowScene = null;
+      pendingShadowCleanup = null;
 
       status.compiles++;
       stage = 'compile-reveal';
@@ -775,61 +791,180 @@ export function createWarmup(game, engine) {
     });
   }
 
+  function captureObjectState(root) {
+    return {
+      parent: root.parent || null,
+      visible: root.visible,
+      keepHidden: !!(root.userData && root.userData.keepHidden),
+      position: root.position.clone(),
+      quaternion: root.quaternion.clone(),
+      scale: root.scale.clone()
+    };
+  }
+
+  function restoreObjectState(root, saved) {
+    if (!root || !saved) return;
+    if (root.parent && root.parent !== saved.parent) root.parent.remove(root);
+    if (saved.parent && root.parent !== saved.parent) saved.parent.add(root);
+    else if (!saved.parent && root.parent) root.parent.remove(root);
+    root.visible = saved.visible;
+    if (root.userData) root.userData.keepHidden = saved.keepHidden;
+    root.position.copy(saved.position);
+    root.quaternion.copy(saved.quaternion);
+    root.scale.copy(saved.scale);
+    root.updateMatrixWorld(true);
+  }
+
+  function poseMainBakeRoot(root, idx, total, scale = 0.16, lift = 0, frameIdx = 0, frameTotal = 1) {
+    if (!root || !game.camera) return;
+    game.camera.getWorldDirection(bakeForward).normalize();
+    bakeRight.crossVectors(bakeForward, BAKE_WORLD_UP).normalize();
+    if (bakeRight.lengthSq() < 1e-6) bakeRight.set(1, 0, 0);
+    bakeUp.crossVectors(bakeRight, bakeForward).normalize();
+    const x = total > 1 ? ((idx / Math.max(1, total - 1)) - 0.5) * 0.62 : 0;
+    const y = (idx % 2 === 0 ? 0.02 : -0.015) + lift;
+    bakeBase.copy(game.camera.position)
+      .addScaledVector(bakeForward, 2.2)
+      .addScaledVector(bakeRight, x)
+      .addScaledVector(bakeUp, -0.10 + y);
+    root.visible = true;
+    if (root.userData) root.userData.keepHidden = false;
+    root.position.copy(bakeBase);
+    root.quaternion.copy(game.camera.quaternion);
+    root.rotateY(Math.PI * 0.5 + x * 0.22 + (frameIdx - frameTotal * 0.5) * 0.04);
+    root.rotateZ((idx % 2 === 0 ? 1 : -1) * 0.08);
+    root.scale.setScalar(scale);
+    root.traverse((o) => {
+      o.frustumCulled = false;
+      if (o.isMesh) o.castShadow = true;
+    });
+    root.updateMatrixWorld(true);
+  }
+
+  function makePooledFishBakeTask(lookIds, frameIdx, frameTotal) {
+    const held = [];
+    return {
+      prepare() {
+        let idx = 0;
+        for (const lookId of lookIds) {
+          const fish = acquireFish(lookId);
+          if (!fish || !fish.group) continue;
+          held.push(fish);
+          game.scene.add(fish.group);
+          poseMainBakeRoot(fish.group, idx++, Math.max(1, lookIds.length), BIG_FIRST.has(lookId) ? 0.13 : 0.16, 0, frameIdx, frameTotal);
+          if (fish.animate) fish.animate(game.time, { speed: 0.32, bend: (idx - 1.5) * 0.12, struggle: 0.06 });
+        }
+        if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
+      },
+      cleanup() {
+        while (held.length) releaseFish(held.pop());
+      }
+    };
+  }
+
+  function makeStaticBakeTask(entries, frameIdx, frameTotal) {
+    const restores = [];
+    return {
+      prepare() {
+        let idx = 0;
+        for (const entry of entries) {
+          if (!entry || !entry.root) continue;
+          restores.push({ root: entry.root, saved: captureObjectState(entry.root) });
+          if (entry.root.parent !== game.scene) game.scene.add(entry.root);
+          poseMainBakeRoot(entry.root, idx++, Math.max(1, entries.length), entry.scale || 0.16, entry.lift || 0, frameIdx, frameTotal);
+          if (entry.animate) entry.animate();
+        }
+        if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
+      },
+      cleanup() {
+        while (restores.length) {
+          const { root, saved } = restores.pop();
+          restoreObjectState(root, saved);
+        }
+      }
+    };
+  }
+
+  function makeRevealBakeTask(lookIds, frameIdx, frameTotal) {
+    const held = [];
+    return {
+      prepare() {
+        if (!game.reveal || !game.reveal.acquireWarmFishItem || !game.reveal.beginWarmBake) return;
+        for (const lookId of lookIds) {
+          const item = game.reveal.acquireWarmFishItem(lookId);
+          if (item) held.push(item);
+        }
+        game.reveal.beginWarmBake(held, frameIdx, frameTotal);
+      },
+      cleanup() {
+        if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
+        while (held.length) {
+          const item = held.pop();
+          if (game.reveal && game.reveal.releaseWarmItem) game.reveal.releaseWarmItem(item);
+        }
+      }
+    };
+  }
+
+  function makeCleanBakeTask() {
+    return {
+      prepare() {
+        if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
+      },
+      cleanup() {
+        if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
+      }
+    };
+  }
+
   function startDrawWarmup(revealItems, postBlurScene, postMixScene) {
-    const sc = pendingShadowScene;
-    const scClean = pendingShadowCleanup;
-    pendingShadowScene = null;
-    pendingShadowCleanup = null;
+    void revealItems;
+    void postBlurScene;
+    void postMixScene;
+    if (pendingShadowCleanup) { pendingShadowCleanup(); pendingShadowCleanup = null; pendingShadowScene = null; }
     closeDrawSession();
-
-    const stageMain = new THREE.Scene();
-    const stageRev = new THREE.Scene();
-    const cleanups = [
-      mirrorSceneEnvAndLights(stageMain, game.scene, game.camera)
-    ];
-    if (scClean) cleanups.push(scClean);
-    if (game.reveal && game.reveal.scene) {
-      game.reveal.scene.environment = game.reveal.studioEnv || game.reveal.scene.environment || game.scene.environment || null;
-      cleanups.push(mirrorSceneEnvAndLights(stageRev, game.reveal.scene, game.reveal.camera));
-    }
-
-    const mainTargets = rtMsaa !== rtFlat ? [rtMsaa, rtPip, rtFlat] : [rtFlat];
-    const revealTargets = rtMsaa !== rtFlat ? [rtMsaa, rtFlat] : [rtFlat];
-    const tasks = [];
-
-    if (sc) {
-      tasks.push(() => {
-        microRender(sc, [rtShadow]);
-        if (scClean) scClean();
-      });
-    }
-    if (postBlurScene) {
-      tasks.push(() => {
-        microRender(postBlurScene, [rtFlat]);
-        if (postMixScene) microRender(postMixScene, revealTargets);
-      });
-    }
-    for (const item of pendingMainDrawItems) {
-      tasks.push(() => {
-        stageMain.add(item);
-        microRender(stageMain, mainTargets);
-        stageMain.remove(item);
-      });
-    }
     pendingMainDrawItems = [];
 
-    const REV_BATCH = warmupProfile().revealBatch;
-    for (let i = 0; i < revealItems.length; i += REV_BATCH) {
-      const slice = revealItems.slice(i, i + REV_BATCH);
-      tasks.push(() => {
-        for (const it of slice) stageRev.add(it);
-        microRender(stageRev, revealTargets);
-        for (const it of slice) stageRev.remove(it);
-      });
+    const tasks = [];
+    const cleanups = [];
+    const pooledLookIds = activePoolLookIds();
+    const MAIN_BATCH = 4;
+    const REVEAL_BATCH = Math.max(3, warmupProfile().revealBatch * 2);
+
+    for (let i = 0; i < pooledLookIds.length; i += MAIN_BATCH) {
+      const slice = pooledLookIds.slice(i, i + MAIN_BATCH);
+      tasks.push(makePooledFishBakeTask(slice, tasks.length, Math.max(1, Math.ceil(pooledLookIds.length / MAIN_BATCH))));
     }
 
+    const staticEntries = [];
+    if (game.net && game.net.group) staticEntries.push({ root: game.net.group, scale: 0.90, lift: -0.05 });
+    if (game.gaff && game.gaff.group) staticEntries.push({ root: game.gaff.group, scale: 0.90, lift: -0.03 });
+    if (game.harpoon && game.harpoon.group) staticEntries.push({ root: game.harpoon.group, scale: 0.86, lift: 0.02 });
+    const shiba = buildShiba();
+    disableFrustumCull(shiba.group);
+    staticEntries.push({ root: shiba.group, scale: 0.24, lift: -0.04, animate: () => shiba.animate(game.time) });
+    cleanups.push(() => disposeTree(shiba.group));
+    const junkRoots = [];
+    for (const jk of ALL_JUNK_KINDS) {
+      const junk = disableFrustumCull(buildJunk(jk));
+      junkRoots.push(junk);
+      staticEntries.push({ root: junk, scale: 0.20, lift: -0.10 });
+    }
+    cleanups.push(() => junkRoots.forEach((root) => disposeTree(root)));
+    for (let i = 0; i < staticEntries.length; i += MAIN_BATCH) {
+      tasks.push(makeStaticBakeTask(staticEntries.slice(i, i + MAIN_BATCH), tasks.length, Math.max(1, Math.ceil(staticEntries.length / MAIN_BATCH))));
+    }
+
+    const revealLookIds = [...new Set(spotLooks.filter(Boolean))];
+    for (let i = 0; i < revealLookIds.length; i += REVEAL_BATCH) {
+      const slice = revealLookIds.slice(i, i + REVEAL_BATCH);
+      tasks.push(makeRevealBakeTask(slice, i / REVEAL_BATCH, Math.max(1, Math.ceil(revealLookIds.length / REVEAL_BATCH))));
+    }
+
+    for (let i = 0; i < 3; i++) tasks.push(makeCleanBakeTask());
+
     activeDrawSession = { tasks, cleanups };
-    stage = 'draw-warm';
+    stage = 'live-bake';
     status.stage = stage;
   }
 
@@ -928,9 +1063,8 @@ export function createWarmup(game, engine) {
         syncDynamicLooks();
       }
 
-      if (stage === 'idle' || stage === 'done' || stage === 'waiting-main' || stage === 'waiting-reveal') return;
+      if (stage === 'idle' || stage === 'done' || stage === 'waiting-main' || stage === 'waiting-reveal' || stage === 'live-bake') return;
       if (waitFrames > 0) { waitFrames--; return; }
-      if (dt > 0.036) return;
 
       if (stage === 'looks') {
         if (texQueue.length > 0) {
@@ -954,6 +1088,11 @@ export function createWarmup(game, engine) {
           status.looksDone = spotLooks.length - lookQueue.length;
           return;
         }
+        if (!spotScansReady()) {
+          stage = 'wait-scans';
+          status.stage = stage;
+          return;
+        }
         if (!customTexReady()) {
           waitCustomT = 0;
           stage = 'wait-customtex';
@@ -965,9 +1104,16 @@ export function createWarmup(game, engine) {
         return;
       }
 
+      if (stage === 'wait-scans') {
+        if (!spotScansReady()) return;
+        stage = 'looks';
+        status.stage = stage;
+        return;
+      }
+
       if (stage === 'wait-customtex') {
         waitCustomT = (waitCustomT || 0) + (Number.isFinite(dt) ? dt : 0.016);
-        if (!customTexReady() && waitCustomT < 0.65) return;
+        if (!customTexReady()) return;
         stage = 'compile-main';
         status.stage = stage;
         return;
@@ -983,23 +1129,41 @@ export function createWarmup(game, engine) {
         return;
       }
 
-      if (stage === 'draw-warm') {
-        if (!activeDrawSession || activeDrawSession.tasks.length === 0) {
-          closeDrawSession();
-          stage = 'done';
-          status.stage = stage;
-          status.ready = true;
-          return;
-        }
-        const fn = activeDrawSession.tasks.shift();
-        fn();
-        if (activeDrawSession.tasks.length === 0) {
-          closeDrawSession();
-          stage = 'done';
-          status.stage = stage;
-          status.ready = true;
-        }
+    },
+    beginLiveBakeFrame() {
+      if (stage !== 'live-bake') return false;
+      if (!activeDrawSession || !activeDrawSession.tasks || activeDrawSession.tasks.length === 0) {
+        closeDrawSession();
+        stage = 'done';
+        status.stage = stage;
+        status.ready = true;
+        return false;
       }
+      if (liveBakeTask) return false;
+      liveBakeTask = activeDrawSession.tasks.shift();
+      if (!liveBakeTask || !liveBakeTask.prepare) {
+        liveBakeTask = null;
+        return false;
+      }
+      game.liveBakeActive = true;
+      liveBakeTask.prepare();
+      return true;
+    },
+    endLiveBakeFrame() {
+      if (!liveBakeTask) return false;
+      try {
+        if (liveBakeTask.cleanup) liveBakeTask.cleanup();
+      } finally {
+        liveBakeTask = null;
+        game.liveBakeActive = false;
+      }
+      if (!activeDrawSession || activeDrawSession.tasks.length === 0) {
+        closeDrawSession();
+        stage = 'done';
+        status.stage = stage;
+        status.ready = true;
+      }
+      return true;
     }
   };
 }

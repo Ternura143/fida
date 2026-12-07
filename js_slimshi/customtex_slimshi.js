@@ -4,24 +4,231 @@
    keeps them resident in VRAM. */
 
 import * as THREE from 'three';
+import { profile } from './profile_slimshi.js';
 
 const DIR = './assets_slimshi/custom_slimshi/';
 const mgr = new THREE.LoadingManager();
 const loader = new THREE.TextureLoader(mgr);
 const CACHE = new Map();
 const VARIANT_CACHE = new Map();
+const FALLBACK_NORMAL_CACHE = new Map();
+const CUTOUT_WORK_QUEUE = [];
+const CUTOUT_WORK_KEYS = new Set();
 const gpuUploadQueue = [];
 const gpuQueued = new WeakSet();
 const gpuUploaded = new WeakSet();
+const deferredMatMutations = [];
+const deferredMatMutationKeys = new Set();
 let totalCustomReq = 0, doneCustomReq = 0;
+let deferMatMutations = false;
+
+const customTexPerfHints = {
+  mobile: detectCoarseMobile(),
+  fastPath: false,
+  cutoutCap: 512,
+  baseAnisotropy: 8
+};
+refreshCustomTexPerfHints();
+
+function nowMs() {
+  return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+    ? performance.now()
+    : Date.now();
+}
+
+function detectCoarseMobile() {
+  try {
+    if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return true;
+  } catch (_) { /* ignore */ }
+  const w = typeof window !== 'undefined' ? window.innerWidth || 0 : 0;
+  const h = typeof window !== 'undefined' ? window.innerHeight || 0 : 0;
+  const shortEdge = Math.min(w || 0, h || 0);
+  return shortEdge > 0 && shortEdge < 760;
+}
+
+function refreshCustomTexPerfHints() {
+  const weak = !!(customTexPerfHints.mobile || customTexPerfHints.fastPath);
+  customTexPerfHints.cutoutCap = weak ? 384 : 512;
+  customTexPerfHints.baseAnisotropy = weak ? 4 : 8;
+}
+
+function lockedQualityPref() {
+  const q = profile && profile.settings ? profile.settings.quality : null;
+  return q === 'low' || q === 'medium' || q === 'high' || q === 'auto' ? q : 'auto';
+}
+
+export function shouldSkipOptionalHDMaps() {
+  const g = typeof globalThis !== 'undefined' ? globalThis : null;
+  const advisor = g && g.__fida && g.__fida.qualityAdvisor ? g.__fida.qualityAdvisor : null;
+  if (advisor) {
+    try {
+      if (typeof advisor.skipOptionalHDMaps === 'boolean') return advisor.skipOptionalHDMaps;
+      if (typeof advisor.getCurrentQuality === 'function') return advisor.getCurrentQuality() === 'low';
+    } catch (_) { /* ignore */ }
+  }
+  const liveQuality = g && g.__fida && g.__fida.engine && g.__fida.engine.quality && g.__fida.engine.quality.name;
+  if (liveQuality === 'low') return true;
+  return lockedQualityPref() === 'low';
+}
+
+function configureSharedTexture(tex, {
+  srgb = true,
+  clampEdge = false,
+  wrapS = null,
+  wrapT = null
+} = {}) {
+  tex.wrapS = wrapS !== null ? wrapS : (clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  tex.wrapT = wrapT !== null ? wrapT : (clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = customTexPerfHints.baseAnisotropy;
+  tex.userData = tex.userData || {};
+  tex.userData.shared = true;
+  return tex;
+}
+
+function fallbackNormalCacheKey({
+  repeat = [1, 1],
+  clampEdge = false,
+  wrapS = null,
+  wrapT = null
+} = {}) {
+  const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
+  const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
+  return `${clampEdge ? 1 : 0}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}`;
+}
+
+function fallbackNormalTex({
+  repeat = [1, 1],
+  clampEdge = false,
+  wrapS = null,
+  wrapT = null
+} = {}) {
+  const key = fallbackNormalCacheKey({ repeat, clampEdge, wrapS, wrapT });
+  if (FALLBACK_NORMAL_CACHE.has(key)) return FALLBACK_NORMAL_CACHE.get(key);
+  const data = new Uint8Array([128, 128, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  configureSharedTexture(tex, { srgb: false, clampEdge, wrapS, wrapT });
+  tex.repeat.set(
+    Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1,
+    Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1
+  );
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
+  tex.userData.fallbackNormal = true;
+  FALLBACK_NORMAL_CACHE.set(key, tex);
+  return tex;
+}
+
+export function setCustomTexPerfHints({ mobile = null, fastPath = null } = {}) {
+  if (mobile != null) customTexPerfHints.mobile = !!mobile;
+  if (fastPath != null) customTexPerfHints.fastPath = !!fastPath;
+  refreshCustomTexPerfHints();
+  return { ...customTexPerfHints };
+}
+
+function resolveCutoutSize(size = 512) {
+  const want = Number.isFinite(size) ? Math.round(size) : 512;
+  return Math.max(64, Math.min(customTexPerfHints.cutoutCap, want));
+}
+
+function applyTexturePerfBudget(tex, image, { isCutout = false } = {}) {
+  if (!tex) return tex;
+  const maxDim = Math.max(
+    image && Number.isFinite(image.width) ? image.width : 0,
+    image && Number.isFinite(image.height) ? image.height : 0,
+    image && Number.isFinite(image.naturalWidth) ? image.naturalWidth : 0,
+    image && Number.isFinite(image.naturalHeight) ? image.naturalHeight : 0
+  );
+  const weak = !!(customTexPerfHints.mobile || customTexPerfHints.fastPath);
+  const anisoCap = weak
+    ? (maxDim > 1024 ? 2 : customTexPerfHints.baseAnisotropy)
+    : customTexPerfHints.baseAnisotropy;
+  tex.anisotropy = Math.min(Math.max(1, tex.anisotropy || 1), anisoCap);
+  if (!isCutout && weak && maxDim > 1024) {
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+  }
+  return tex;
+}
+
+function enqueueCutoutWork(key, step) {
+  if (key && CUTOUT_WORK_KEYS.has(key)) return false;
+  if (key) CUTOUT_WORK_KEYS.add(key);
+  CUTOUT_WORK_QUEUE.push({ key, step });
+  return true;
+}
+
+export function flushCustomTexDecodeWork({ budgetMs = 7, maxTasks = Infinity } = {}) {
+  const limit = Number.isFinite(maxTasks) ? Math.max(0, Math.floor(maxTasks)) : Number.POSITIVE_INFINITY;
+  const budget = Number.isFinite(budgetMs) ? Math.max(0, budgetMs) : Number.POSITIVE_INFINITY;
+  if (!CUTOUT_WORK_QUEUE.length || limit <= 0 || budget <= 0) return 0;
+  const deadline = nowMs() + budget;
+  let n = 0;
+  while (CUTOUT_WORK_QUEUE.length > 0 && n < limit && nowMs() < deadline) {
+    const task = CUTOUT_WORK_QUEUE.shift();
+    if (!task || typeof task.step !== 'function') continue;
+    let done = true;
+    try {
+      done = task.step(deadline) !== false;
+    } catch (_) {
+      done = true;
+    }
+    if (done) {
+      if (task.key) CUTOUT_WORK_KEYS.delete(task.key);
+    } else {
+      CUTOUT_WORK_QUEUE.push(task);
+    }
+    n++;
+  }
+  return n;
+}
 
 export function customTexStatus() {
+  const pending = Math.max(0, totalCustomReq - doneCustomReq);
+  const gpuPending = gpuUploadQueue.length;
+  const deferred = deferredMatMutations.length;
+  const decodePending = CUTOUT_WORK_QUEUE.length;
   return {
     total: totalCustomReq,
     done: doneCustomReq,
-    pending: Math.max(0, totalCustomReq - doneCustomReq),
-    ready: doneCustomReq >= totalCustomReq
+    pending,
+    gpuPending,
+    deferred,
+    decodePending,
+    ready: pending <= 0 && gpuPending <= 0 && deferred <= 0 && decodePending <= 0
   };
+}
+
+export function setCustomTexMutationDefer(defer) {
+  deferMatMutations = !!defer;
+}
+
+export function flushDeferredCustomTexMutations(limit = Infinity) {
+  const max = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : Number.POSITIVE_INFINITY;
+  let n = 0;
+  while (deferredMatMutations.length > 0 && n < max) {
+    const task = deferredMatMutations.shift();
+    if (!task) continue;
+    if (task.key) deferredMatMutationKeys.delete(task.key);
+    try { task.fn(); } catch (_) { /* ignore */ }
+    n++;
+  }
+  return n;
+}
+
+function runOrDeferMatMutation(key, fn) {
+  if (!deferMatMutations) {
+    fn();
+    return true;
+  }
+  if (key && deferredMatMutationKeys.has(key)) return false;
+  if (key) deferredMatMutationKeys.add(key);
+  deferredMatMutations.push({ key, fn });
+  return false;
 }
 
 function queueGPUUpload(tex) {
@@ -53,25 +260,68 @@ export function customTexRecord(filename, { srgb = true, clampEdge = false } = {
   if (CACHE.has(key)) return CACHE.get(key);
   totalCustomReq++;
   const rec = { tex: null, clones: [], loaded: false, failed: false };
-  const tex = loader.load(
-    DIR + filename,
-    () => {
-      rec.loaded = true;
-      doneCustomReq++;
-      tex.needsUpdate = true;
-      queueGPUUpload(tex);
-      for (const fn of rec.clones) fn(tex);
-      rec.clones.length = 0;
-    },
-    undefined,
-    () => { rec.failed = true; doneCustomReq++; rec.clones.length = 0; }
-  );
-  tex.wrapS = tex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 8;
-  tex.userData.shared = true;
+  const tex = new THREE.Texture();
+  configureSharedTexture(tex, { srgb, clampEdge });
+  const finish = (image, { flipY = true } = {}) => {
+    if (rec.loaded || rec.failed) return;
+    rec.loaded = true;
+    doneCustomReq++;
+    tex.image = image;
+    if (tex.source && typeof tex.source === 'object') tex.source.data = image;
+    tex.flipY = !!flipY;
+    applyTexturePerfBudget(tex, image);
+    tex.needsUpdate = true;
+    queueGPUUpload(tex);
+    for (const fn of rec.clones) fn(tex);
+    rec.clones.length = 0;
+  };
+  const fail = () => {
+    if (rec.loaded || rec.failed) return;
+    rec.failed = true;
+    doneCustomReq++;
+    rec.clones.length = 0;
+  };
+  const startLoaderFallback = () => {
+    const fallbackTex = loader.load(
+      DIR + filename,
+      () => {
+        tex.premultiplyAlpha = fallbackTex.premultiplyAlpha;
+        tex.unpackAlignment = fallbackTex.unpackAlignment;
+        finish(fallbackTex.image, { flipY: fallbackTex.flipY });
+      },
+      undefined,
+      fail
+    );
+    fallbackTex.wrapS = tex.wrapS;
+    fallbackTex.wrapT = tex.wrapT;
+    fallbackTex.colorSpace = tex.colorSpace;
+    fallbackTex.anisotropy = tex.anisotropy;
+  };
+  const startBitmapLoad = () => {
+    if (typeof fetch !== 'function' || typeof createImageBitmap !== 'function') {
+      startLoaderFallback();
+      return;
+    }
+    (async () => {
+      try {
+        const resp = await fetch(DIR + filename);
+        if (!resp || !resp.ok) throw new Error(`fetch ${resp && resp.status}`);
+        const blob = await resp.blob();
+        const bitmap = await createImageBitmap(blob, {
+          imageOrientation: 'flipY',
+          premultiplyAlpha: 'none',
+          colorSpaceConversion: 'none'
+        });
+        tex.premultiplyAlpha = false;
+        finish(bitmap, { flipY: false });
+      } catch (_) {
+        startLoaderFallback();
+      }
+    })();
+  };
   rec.tex = tex;
   CACHE.set(key, rec);
+  startBitmapLoad();
   return rec;
 }
 
@@ -132,9 +382,10 @@ function getSharedVariantTexture(rec, filename, {
   else if (rot !== 0) t.center.set(0.5, 0.5);
   t.rotation = rot;
   t.colorSpace = wantColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = customTexPerfHints.baseAnisotropy;
   t.userData.shared = true;
   const markReady = () => {
+    applyTexturePerfBudget(t, rec.tex && rec.tex.image);
     t.needsUpdate = true;
     queueGPUUpload(t);
   };
@@ -153,9 +404,12 @@ export function applyCustomMap(mat, prop, filename, {
   const rec = customTexRecord(filename, { srgb, clampEdge: wrapEdgeAll });
   const bind = () => {
     const t = getSharedVariantTexture(rec, filename, { repeat, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
-    mat[prop] = t;
-    mat.needsUpdate = true;
-    if (onApply) onApply(mat, t);
+    const key = mat && mat.uuid ? `${mat.uuid}|${prop}|${filename}|${srgb ? 1 : 0}` : null;
+    runOrDeferMatMutation(key, () => {
+      mat[prop] = t;
+      mat.needsUpdate = true;
+      if (onApply) onApply(mat, t);
+    });
   };
   if (rec.loaded) bind();
   else if (!rec.failed) rec.clones.push(bind);
@@ -223,6 +477,233 @@ function drawCutoutFallback(ctx, sz, kind) {
   }
 }
 
+function createCutoutDecodeTask(entry, srcTex, {
+  key,
+  ctx,
+  size,
+  low,
+  high,
+  chromaWeight,
+  bgRGB,
+  feather,
+  translucency
+} = {}) {
+  const state = {
+    stage: 'init',
+    y: 0,
+    pass: 0,
+    imData: null,
+    data: null,
+    alphaBuf: null,
+    tmpA: null,
+    solidMask: null,
+    fgCount: 0,
+    sumR: 0,
+    sumG: 0,
+    sumB: 0,
+    bgR: 0,
+    bgG: 0,
+    bgB: 0,
+    bgChroma: 0,
+    invSpan: 1 / Math.max(1, high - low),
+    rowStride: size * 4
+  };
+  const rowBudget = () => Math.max(2, Math.floor(size / 28));
+  const finish = () => {
+    ctx.putImageData(state.imData, 0, 0);
+    entry.ready = true;
+    entry.decodeQueued = false;
+    entry.baseTex.needsUpdate = true;
+    applyTexturePerfBudget(entry.baseTex, entry.canvas, { isCutout: true });
+    queueGPUUpload(entry.baseTex);
+    for (const fn of entry.listeners) fn(entry.baseTex);
+    entry.listeners.length = 0;
+  };
+  return (deadline) => {
+    const img = srcTex && srcTex.image;
+    if (!img || !(img.width || img.naturalWidth)) {
+      entry.decodeQueued = false;
+      return true;
+    }
+    while (nowMs() < deadline - 0.2) {
+      if (state.stage === 'init') {
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(img, 0, 0, size, size);
+        state.imData = ctx.getImageData(0, 0, size, size);
+        state.data = state.imData.data;
+        state.alphaBuf = new Float32Array(size * size);
+        const d = state.data;
+        if (Array.isArray(bgRGB) && bgRGB.length >= 3) {
+          state.bgR = bgRGB[0]; state.bgG = bgRGB[1]; state.bgB = bgRGB[2];
+        } else {
+          const samples = [];
+          const step = Math.max(1, Math.floor(size / 48));
+          for (let y = 0; y < size; y += step) {
+            for (let x = 0; x < size; x += step) {
+              const idx = (y * size + x) * 4;
+              const r = d[idx], g = d[idx + 1], b = d[idx + 2];
+              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              samples.push([lum, r, g, b]);
+            }
+          }
+          samples.sort((a, b) => a[0] - b[0]);
+          const pick = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.05))];
+          if (pick && pick[0] <= 58) {
+            state.bgR = pick[1];
+            state.bgG = pick[2];
+            state.bgB = pick[3];
+          }
+        }
+        state.bgChroma = Math.max(state.bgR, state.bgG, state.bgB) - Math.min(state.bgR, state.bgG, state.bgB);
+        state.stage = 'alpha';
+        state.y = 0;
+      } else if (state.stage === 'alpha') {
+        const d = state.data;
+        const rowStop = Math.min(size, state.y + rowBudget());
+        for (; state.y < rowStop; state.y++) {
+          const yOff = state.y * state.rowStride;
+          for (let x = 0; x < size; x++) {
+            const p = state.y * size + x;
+            const i = yOff + x * 4;
+            const r = d[i], g = d[i + 1], b = d[i + 2];
+            const dr = Math.max(0, r - state.bgR);
+            const dg = Math.max(0, g - state.bgG);
+            const db = Math.max(0, b - state.bgB);
+            const lumDiff = 0.299 * dr + 0.587 * dg + 0.114 * db;
+            const maxDiff = Math.max(dr, dg, db);
+            const chrDiff = Math.max(0, (Math.max(r, g, b) - Math.min(r, g, b)) - state.bgChroma);
+            const sig = Math.max(lumDiff, maxDiff * 0.85) + chrDiff * chromaWeight;
+            const t = Math.max(0, Math.min(1, (sig - low) * state.invSpan));
+            let a = t * t * (3 - 2 * t);
+            if (translucency > 0 && a > 0.05) {
+              const rayDensity = Math.max(0, Math.min(1, (lumDiff - 75) / 85));
+              a *= (1 - translucency * (1 - rayDensity));
+            }
+            state.alphaBuf[p] = a;
+            if (a > 0.02 && a < 0.98) {
+              const denom = Math.max(a, 0.38);
+              d[i] = Math.min(255, Math.max(0, Math.round((r - (1 - a) * state.bgR) / denom)));
+              d[i + 1] = Math.min(255, Math.max(0, Math.round((g - (1 - a) * state.bgG) / denom)));
+              d[i + 2] = Math.min(255, Math.max(0, Math.round((b - (1 - a) * state.bgB) / denom)));
+            }
+            if (a > 0.55) {
+              state.sumR += d[i];
+              state.sumG += d[i + 1];
+              state.sumB += d[i + 2];
+              state.fgCount++;
+            }
+          }
+        }
+        if (state.y >= size) {
+          if (feather > 0) {
+            state.tmpA = new Float32Array(state.alphaBuf);
+            state.stage = 'feather';
+            state.y = 1;
+          } else {
+            state.stage = 'alpha-finalize';
+            state.y = 0;
+          }
+        } else {
+          return false;
+        }
+      } else if (state.stage === 'feather') {
+        const rowStop = Math.min(size - 1, state.y + rowBudget());
+        for (; state.y < rowStop; state.y++) {
+          for (let x = 1; x < size - 1; x++) {
+            const p = state.y * size + x;
+            state.alphaBuf[p] = (
+              state.tmpA[p] * 4 +
+              state.tmpA[p - 1] + state.tmpA[p + 1] +
+              state.tmpA[p - size] + state.tmpA[p + size]
+            ) / 8;
+          }
+        }
+        if (state.y >= size - 1) {
+          state.tmpA = null;
+          state.stage = 'alpha-finalize';
+          state.y = 0;
+        } else {
+          return false;
+        }
+      } else if (state.stage === 'alpha-finalize') {
+        const d = state.data;
+        const meanR = state.fgCount ? Math.round(state.sumR / state.fgCount) : 76;
+        const meanG = state.fgCount ? Math.round(state.sumG / state.fgCount) : 108;
+        const meanB = state.fgCount ? Math.round(state.sumB / state.fgCount) : 52;
+        state.solidMask = new Uint8Array(size * size);
+        const rowStop = Math.min(size, state.y + rowBudget());
+        for (; state.y < rowStop; state.y++) {
+          const yOff = state.y * state.rowStride;
+          for (let x = 0; x < size; x++) {
+            const p = state.y * size + x;
+            const i = yOff + x * 4;
+            const a = state.alphaBuf[p];
+            d[i + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+            if (a >= 0.32) {
+              state.solidMask[p] = 1;
+            } else if (a <= 0.03) {
+              d[i] = meanR;
+              d[i + 1] = meanG;
+              d[i + 2] = meanB;
+            }
+          }
+        }
+        if (state.y >= size) {
+          state.stage = 'dilate';
+          state.pass = 0;
+          state.y = 1;
+        } else {
+          return false;
+        }
+      } else if (state.stage === 'dilate') {
+        const d = state.data;
+        const rowStop = Math.min(size - 1, state.y + Math.max(1, Math.floor(rowBudget() * 0.75)));
+        for (; state.y < rowStop; state.y++) {
+          for (let x = 1; x < size - 1; x++) {
+            const p = state.y * size + x;
+            if (state.solidMask[p]) continue;
+            let nr = 0, ng = 0, nb = 0, nc = 0;
+            const nbs = [p - 1, p + 1, p - size, p + size];
+            for (let k = 0; k < 4; k++) {
+              const q = nbs[k];
+              if (!state.solidMask[q]) continue;
+              const qi = q * 4;
+              nr += d[qi];
+              ng += d[qi + 1];
+              nb += d[qi + 2];
+              nc++;
+            }
+            if (nc > 0) {
+              const i = p * 4;
+              d[i] = Math.round(nr / nc);
+              d[i + 1] = Math.round(ng / nc);
+              d[i + 2] = Math.round(nb / nc);
+              state.solidMask[p] = 2;
+            }
+          }
+        }
+        if (state.y >= size - 1) {
+          for (let p = 0; p < state.solidMask.length; p++) {
+            if (state.solidMask[p] === 2) state.solidMask[p] = 1;
+          }
+          state.pass++;
+          if (state.pass >= 2) {
+            finish();
+            return true;
+          }
+          state.y = 1;
+        } else {
+          return false;
+        }
+      } else {
+        finish();
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
 /* Convert a black-backed (or dark-recessed) RGB .jpg into an anti-aliased RGBA CanvasTexture
    with full Color Decontamination (unpremultiplies dark edge fringes + dilates foreground RGB
    into transparent texels so WebGL mipmaps never produce dark outlines under alphaTest: 0.32~0.35). */
@@ -242,13 +723,14 @@ export function customCutoutAlphaTex(stem, {
   onReady = null
 } = {}) {
   const filename = normalizeCustomFilename(stem);
+  const workSize = resolveCutoutSize(size);
   const bgKey = bgRGB ? bgRGB.join(',') : 'auto';
-  const baseKey = `${filename}|${size}|${low}|${high}|${chromaWeight}|${bgKey}|${feather}|${translucency}`;
+  const baseKey = `${filename}|${workSize}|${low}|${high}|${chromaWeight}|${bgKey}|${feather}|${translucency}`;
 
   let entry = CUTOUT_CACHE.get(baseKey);
   if (!entry) {
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
+    canvas.width = canvas.height = workSize;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const autoKind = fallbackKind || (
       filename.includes('lotus') ? 'lotus' :
@@ -258,7 +740,7 @@ export function customCutoutAlphaTex(stem, {
       filename.includes('net_') ? 'net' :
       filename.includes('fin_') ? 'fin' : null
     );
-    if (autoKind) drawCutoutFallback(ctx, size, autoKind);
+    if (autoKind) drawCutoutFallback(ctx, workSize, autoKind);
 
     const baseTex = new THREE.CanvasTexture(canvas);
     baseTex.wrapS = baseTex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -266,140 +748,28 @@ export function customCutoutAlphaTex(stem, {
     baseTex.minFilter = THREE.LinearMipmapLinearFilter;
     baseTex.magFilter = THREE.LinearFilter;
     baseTex.generateMipmaps = true;
-    baseTex.anisotropy = 8;
+    baseTex.anisotropy = customTexPerfHints.baseAnisotropy;
     baseTex.userData.shared = true;
+    applyTexturePerfBudget(baseTex, canvas, { isCutout: true });
 
-    entry = { canvas, baseTex, ready: false, listeners: [] };
+    entry = { canvas, baseTex, ready: false, listeners: [], decodeQueued: false };
     CUTOUT_CACHE.set(baseKey, entry);
 
     const rec = customTexRecord(filename, { srgb: true, clampEdge });
     const decodeIntoRGBA = (srcTex) => {
-      const img = srcTex && srcTex.image;
-      if (!img || !(img.width || img.naturalWidth)) return;
-      ctx.clearRect(0, 0, size, size);
-      ctx.drawImage(img, 0, 0, size, size);
-      const imData = ctx.getImageData(0, 0, size, size);
-      const d = imData.data;
-      const nPx = size * size;
-
-      // 1) Auto-estimate background RGB from 5th-percentile darkest sample if not explicitly given
-      let bgR = 0, bgG = 0, bgB = 0;
-      if (Array.isArray(bgRGB) && bgRGB.length >= 3) {
-        bgR = bgRGB[0]; bgG = bgRGB[1]; bgB = bgRGB[2];
-      } else {
-        const samples = [];
-        const step = Math.max(1, Math.floor(size / 48));
-        for (let y = 0; y < size; y += step) {
-          for (let x = 0; x < size; x += step) {
-            const idx = (y * size + x) * 4;
-            const r = d[idx], g = d[idx + 1], b = d[idx + 2];
-            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            samples.push([lum, r, g, b]);
-          }
-        }
-        samples.sort((a, b) => a[0] - b[0]);
-        const pick = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.05))];
-        if (pick && pick[0] <= 58) {
-          bgR = pick[1]; bgG = pick[2]; bgB = pick[3];
-        }
-      }
-      const bgChroma = Math.max(bgR, bgG, bgB) - Math.min(bgR, bgG, bgB);
-      const invSpan = 1 / Math.max(1, high - low);
-
-      // 2) Compute smoothstep anti-aliased alpha & unpremultiply background color (Color Decontamination)
-      const alphaBuf = new Float32Array(nPx);
-      let sumR = 0, sumG = 0, sumB = 0, fgCount = 0;
-      for (let p = 0; p < nPx; p++) {
-        const i = p * 4;
-        const r = d[i], g = d[i + 1], b = d[i + 2];
-        const dr = Math.max(0, r - bgR);
-        const dg = Math.max(0, g - bgG);
-        const db = Math.max(0, b - bgB);
-        const lumDiff = 0.299 * dr + 0.587 * dg + 0.114 * db;
-        const maxDiff = Math.max(dr, dg, db);
-        const chrDiff = Math.max(0, (Math.max(r, g, b) - Math.min(r, g, b)) - bgChroma);
-        const sig = Math.max(lumDiff, maxDiff * 0.85) + chrDiff * chromaWeight;
-        const t = Math.max(0, Math.min(1, (sig - low) * invSpan));
-        let a = t * t * (3 - 2 * t);
-        if (translucency > 0 && a > 0.05) {
-          const rayDensity = Math.max(0, Math.min(1, (lumDiff - 75) / 85));
-          a *= (1 - translucency * (1 - rayDensity));
-        }
-        alphaBuf[p] = a;
-
-        if (a > 0.02 && a < 0.98) {
-          const denom = Math.max(a, 0.38);
-          d[i] = Math.min(255, Math.max(0, Math.round((r - (1 - a) * bgR) / denom)));
-          d[i + 1] = Math.min(255, Math.max(0, Math.round((g - (1 - a) * bgG) / denom)));
-          d[i + 2] = Math.min(255, Math.max(0, Math.round((b - (1 - a) * bgB) / denom)));
-        }
-        if (a > 0.55) {
-          sumR += d[i]; sumG += d[i + 1]; sumB += d[i + 2]; fgCount++;
-        }
-      }
-
-      // Optional 3x3 soft alpha feather pass (eliminates Nyquist moiré on fine elastomer meshes)
-      if (feather > 0) {
-        const tmpA = new Float32Array(alphaBuf);
-        for (let y = 1; y < size - 1; y++) {
-          for (let x = 1; x < size - 1; x++) {
-            const p = y * size + x;
-            alphaBuf[p] = (
-              tmpA[p] * 4 +
-              tmpA[p - 1] + tmpA[p + 1] + tmpA[p - size] + tmpA[p + size]
-            ) / 8;
-          }
-        }
-      }
-
-      // 3) Fill transparent background RGB with mean foreground tone + 2-pass neighbor dilation
-      //    so hardware mipmap downsampling never bleeds dark fringes around cutouts
-      const meanR = fgCount ? Math.round(sumR / fgCount) : 76;
-      const meanG = fgCount ? Math.round(sumG / fgCount) : 108;
-      const meanB = fgCount ? Math.round(sumB / fgCount) : 52;
-      const solidMask = new Uint8Array(nPx);
-      for (let p = 0; p < nPx; p++) {
-        const a = alphaBuf[p];
-        const i = p * 4;
-        d[i + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
-        if (a >= 0.32) {
-          solidMask[p] = 1;
-        } else if (a <= 0.03) {
-          d[i] = meanR; d[i + 1] = meanG; d[i + 2] = meanB;
-        }
-      }
-      for (let pass = 0; pass < 2; pass++) {
-        for (let y = 1; y < size - 1; y++) {
-          for (let x = 1; x < size - 1; x++) {
-            const p = y * size + x;
-            if (solidMask[p]) continue;
-            let nr = 0, ng = 0, nb = 0, nc = 0;
-            const nbs = [p - 1, p + 1, p - size, p + size];
-            for (let k = 0; k < 4; k++) {
-              const q = nbs[k];
-              if (solidMask[q]) {
-                const qi = q * 4;
-                nr += d[qi]; ng += d[qi + 1]; nb += d[qi + 2]; nc++;
-              }
-            }
-            if (nc > 0) {
-              const i = p * 4;
-              d[i] = Math.round(nr / nc);
-              d[i + 1] = Math.round(ng / nc);
-              d[i + 2] = Math.round(nb / nc);
-              solidMask[p] = 2;
-            }
-          }
-        }
-        for (let p = 0; p < nPx; p++) if (solidMask[p] === 2) solidMask[p] = 1;
-      }
-
-      ctx.putImageData(imData, 0, 0);
-      entry.ready = true;
-      baseTex.needsUpdate = true;
-      queueGPUUpload(baseTex);
-      for (const fn of entry.listeners) fn(baseTex);
-      entry.listeners.length = 0;
+      if (entry.ready || entry.decodeQueued || !srcTex) return;
+      entry.decodeQueued = true;
+      enqueueCutoutWork(`cutout:${baseKey}`, createCutoutDecodeTask(entry, srcTex, {
+        key: baseKey,
+        ctx,
+        size: workSize,
+        low,
+        high,
+        chromaWeight,
+        bgRGB,
+        feather,
+        translucency
+      }));
     };
 
     if (rec.loaded) decodeIntoRGBA(rec.tex);
@@ -425,10 +795,11 @@ export function customCutoutAlphaTex(stem, {
   outTex.minFilter = THREE.LinearMipmapLinearFilter;
   outTex.magFilter = THREE.LinearFilter;
   outTex.generateMipmaps = true;
-  outTex.anisotropy = 8;
+  outTex.anisotropy = customTexPerfHints.baseAnisotropy;
   outTex.userData.shared = true;
   outTex.needsUpdate = true;
   const syncClone = () => {
+    applyTexturePerfBudget(outTex, entry.canvas, { isCutout: true });
     outTex.needsUpdate = true;
     queueGPUUpload(outTex);
     if (onReady) onReady(outTex);
@@ -681,10 +1052,35 @@ function stemUrl(stem) {
   return hasOptionalCustomStem(clean) ? `${DIR}${clean}_slimshi.jpg` : null;
 }
 
+function usesNormalLikeProp(prop) {
+  return prop === 'normalMap' || prop === 'clearcoatNormalMap';
+}
+
+function normalizeOptionalBinding(prop, stem, opts) {
+  if (arguments.length < 3 || (stem && typeof stem === 'object' && !Array.isArray(stem))) {
+    return {
+      prop: 'map',
+      stem: prop,
+      opts: stem && typeof stem === 'object' ? stem : (opts || {})
+    };
+  }
+  return { prop, stem, opts: opts || {} };
+}
+
 export function applyOptionalCustomStem(mat, prop, stem, opts = {}) {
-  const clean = normalizeOptionalStem(stem);
+  const binding = normalizeOptionalBinding(prop, stem, opts);
+  const clean = normalizeOptionalStem(binding.stem);
   if (!hasOptionalCustomStem(clean)) return mat;
-  return applyCustomMap(mat, prop, `${clean}_slimshi.jpg`, opts);
+  if (shouldSkipOptionalHDMaps() && (binding.prop === 'bumpMap' || binding.prop === 'displacementMap' || usesNormalLikeProp(binding.prop))) {
+    const key = mat && mat.uuid ? `${mat.uuid}|${binding.prop}|${clean}|skip` : null;
+    runOrDeferMatMutation(key, () => {
+      if (usesNormalLikeProp(binding.prop)) mat[binding.prop] = fallbackNormalTex(binding.opts);
+      else mat[binding.prop] = null;
+      mat.needsUpdate = true;
+    });
+    return mat;
+  }
+  return applyCustomMap(mat, binding.prop, `${clean}_slimshi.jpg`, binding.opts);
 }
 
 export function dishCardUrl(dishId) {
@@ -879,6 +1275,10 @@ export function applyFishMouthPalateMaterial(mat, { repeat = [1, 1], bumpScale =
 }
 
 export function customNormalTex(stem, { repeat = [1, 1], clampEdge = false, wrapS = null, wrapT = null } = {}) {
+  const clean = normalizeOptionalStem(stem);
+  if (clean && hasOptionalCustomStem(clean) && shouldSkipOptionalHDMaps()) {
+    return fallbackNormalTex({ repeat, clampEdge, wrapS, wrapT });
+  }
   const filename = normalizeCustomFilename(stem);
   const rec = customTexRecord(filename, { srgb: false, clampEdge });
   return getSharedVariantTexture(rec, filename, { srgb: false, clampEdge, wrapS, wrapT, repeat });

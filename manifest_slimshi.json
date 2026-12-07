@@ -1,0 +1,12 @@
+{
+  "name": "Fida 钓场",
+  "short_name": "Fida",
+  "description": "丝滑秒开的全屏 WebGL 钓场。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#081214",
+  "theme_color": "#081214",
+  "orientation": "portrait-primary",
+  "lang": "zh-CN"
+}

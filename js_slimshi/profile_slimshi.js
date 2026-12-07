@@ -17,6 +17,24 @@ if (qs.has('dev')) localStorage.setItem(MODE_KEY, qs.get('dev') === '0' ? 'playe
 export let isDev = localStorage.getItem(MODE_KEY) === 'dev';
 let KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
 const HEAT_HALF_LIFE = 240;    // seconds: review heat halves every four minutes
+const STARTER_COINS = 700;
+const STARTER_CHUM = 3;
+const STARTER_LINES = { l06: true, l10: true };
+const STARTER_LINE_BY_MODE = { tai: 'l10', lure: 'l10', sea: 'l10', fly: 'l10', ice: 'l10' };
+const STARTER_RODS = { 'tai:p28': true, 'lure:L': true, 'sea:M': true, 'fly:w5': true, 'ice:L': true };
+const ECON_PIVOT_KG = 2.2;
+const ECON_HEAVY_EXP = 0.86;
+const ECON_QUAL_BASE = 0.46;
+const ECON_QUAL_DIV = 95;
+const ECON_QUAL_FLAT = 2.4;
+
+function starterRods() { return { ...STARTER_RODS }; }
+function starterLines() { return { ...STARTER_LINES }; }
+function starterLineByMode() { return { ...STARTER_LINE_BY_MODE }; }
+function economyMassKg(kg) {
+  const mass = Math.max(0.15, Number(kg) || 0.15);
+  return mass <= ECON_PIVOT_KG ? mass : ECON_PIVOT_KG + Math.pow(mass - ECON_PIVOT_KG, ECON_HEAVY_EXP);
+}
 
 /* Developer-only overrides read by the catch roll. */
 export const dev = { nextSpecies: null, nextQ: null, nextKind: null, nextLen: null, biteMul: 1 };
@@ -58,9 +76,9 @@ function rodsInUse(p) {
 
 function fresh() {
   return {
-    v: 1, identity: null, coins: 2000, chum: 3, dynamite: 0, reviews: 0, reviewRight: 0, streak: 0,
+    v: 1, identity: null, coins: STARTER_COINS, chum: STARTER_CHUM, dynamite: 0, reviews: 0, reviewRight: 0, streak: 0,
     heat: 0.25, heatAt: Date.now(), xp: 0, rank: 0, pass: false,
-    lines: { l06: true, l10: true, l20: true }, line: { tai: 'l10', lure: 'l10', sea: 'l20', fly: 'l10', ice: 'l10' },
+    lines: starterLines(), line: starterLineByMode(),
     fly: 'dry', flies: { dry: true },
     baits: { dough: true, worm: true }, bait: 'dough',
     lures: { minnow: true, softbait: true, jig: true }, lure: 'minnow',
@@ -73,7 +91,7 @@ function fresh() {
     drag: { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45 },
     reviewSeen: [],
     // rods owned per method ('tai:p28'), the bait bucket, what the player has learned eats what
-    rods: null, baitBucket: {}, seaBait: null, learned: {},
+    rods: starterRods(), baitBucket: {}, seaBait: null, learned: {},
     // active culinary angling buff: { kind, dishId, titleZh, titleEn, descZh, descEn, mul, until, stars, ... }
     mealBuff: null
   };
@@ -96,6 +114,22 @@ function devFresh() {
 
 export const profile = load();
 
+function grantRankGear(p) {
+  if (!p) return p;
+  const rank = Math.max(p.rank || 0, rankOf(p.xp || 0));
+  if (rank >= 1) {
+    p.lines = { ...(p.lines || {}), l20: true };
+    p.line = { sea: 'l20', ...(p.line || {}) };
+    if (!p.line.sea || p.line.sea === 'l10') p.line.sea = 'l20';
+    p.spots = { ...(p.spots || {}), harbor: true };
+  }
+  if (rank >= 5) {
+    p.pass = true;
+    p.spots = { ...(p.spots || {}), villa: true };
+  }
+  return p;
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -112,12 +146,11 @@ function load() {
       // drag became a setting that can be dialled any time (it used to exist only in a fight)
       p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
       if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
+      grantRankGear(p);
       return isDev ? devPowers(p) : p;
     }
   } catch (_) { /* private mode or broken save: start fresh */ }
-  const p = isDev ? devFresh() : fresh();
-  p.rods = rodsInUse(p);
-  return p;
+  return isDev ? devFresh() : fresh();
 }
 
 let saveTimer = null, saveIdle = 0, saveDirty = false;
@@ -199,6 +232,7 @@ export function applyCloudSave(rawObj, uid) {
   p.learned = p.learned || {};
   p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
   if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
+  grantRankGear(p);
   p.cloudUid = uid;
   for (const k of Object.keys(profile)) delete profile[k];
   Object.assign(profile, p);
@@ -312,8 +346,12 @@ export function addXp(n, { saveDelayMs = 240 } = {}) {
     profile.rank = r;
     profile.stats.rank = r;
     bus.emit('rank-up', r);
+    if (r >= 1) {
+      profile.spots.harbor = true;
+      if (!profile.lines.l20) profile.lines.l20 = true;
+      if (!profile.line.sea || profile.line.sea === 'l10') profile.line.sea = 'l20';
+    }
     if (r >= 5 && !profile.pass) { profile.pass = true; profile.spots.villa = true; bus.emit('pass'); }
-    if (r >= 1) profile.spots.harbor = true;
   }
   checkAchievements();
   save({ delayMs: saveDelayMs });
@@ -650,7 +688,7 @@ export function rawFishValue(c) {
   const rar = [8, 14, 30, 70, 160, 400][rarity] || 10;
   const kg = Number(c.weightKg) || 0.2;
   const q = Number(c.q) || 0;
-  return Math.round(kg * rar * (0.4 + q / 100) * 10 + q * 2);
+  return Math.round(economyMassKg(kg) * rar * (ECON_QUAL_BASE + q / ECON_QUAL_DIV) * 10 + q * ECON_QUAL_FLAT);
 }
 
 export function sellValue(c) {

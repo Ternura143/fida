@@ -12,11 +12,65 @@ const ROOT = './assets_slimshi/scan/';
 const FILES = ['rock_moss_set_01', 'rock_moss_set_02', 'rock_07', 'rock_09', 'stone_01', 'coast_rocks_01', 'coast_rocks_02',
   'coastal_cliff_02', 'dead_tree_trunk', 'tree_stump_01', 'fern_02', 'wooden_bucket_01', 'folding_wooden_stool',
   'modular_wooden_pier', 'rubber_boots', 'fishermans_hat', 'wooden_crate_01'];
+export const SPOT_SCANS = {
+  ditch: ['rock_moss_set_01', 'rock_moss_set_02', 'tree_stump_01', 'wooden_bucket_01', 'dead_tree_trunk'],
+  reservoir: ['rock_moss_set_01', 'rock_moss_set_02', 'dead_tree_trunk', 'tree_stump_01', 'wooden_bucket_01', 'folding_wooden_stool'],
+  villa: ['rock_moss_set_01', 'rock_moss_set_02', 'tree_stump_01', 'folding_wooden_stool', 'wooden_crate_01'],
+  surge: ['coast_rocks_01', 'coast_rocks_02', 'coastal_cliff_02', 'dead_tree_trunk'],
+  harbor: ['coast_rocks_01', 'coast_rocks_02', 'coastal_cliff_02', 'modular_wooden_pier', 'wooden_crate_01', 'rubber_boots', 'fishermans_hat'],
+  stream: ['rock_07', 'rock_09', 'stone_01', 'fern_02', 'dead_tree_trunk'],
+  coast: ['coast_rocks_01', 'coast_rocks_02', 'coastal_cliff_02', 'modular_wooden_pier', 'dead_tree_trunk'],
+  ice: ['rock_07', 'rock_09', 'stone_01', 'wooden_bucket_01', 'rubber_boots'],
+  neighbor: ['rock_moss_set_01', 'rock_moss_set_02', 'tree_stump_01', 'wooden_crate_01', 'folding_wooden_stool']
+};
+const SPOT_NEIGHBORS = {
+  ditch: ['reservoir', 'stream'],
+  reservoir: ['ditch', 'villa', 'neighbor'],
+  villa: ['reservoir', 'neighbor'],
+  surge: ['coast', 'harbor'],
+  harbor: ['coast', 'surge'],
+  stream: ['ditch', 'ice'],
+  coast: ['harbor', 'surge'],
+  ice: ['stream', 'reservoir'],
+  neighbor: ['villa', 'reservoir']
+};
 const loader = new GLTFLoader();
 const cache = new Map();          // name -> Promise<gltf scene>
 const ready = new Map();          // name -> scene once loaded
 
 export function preloadScans() { return Promise.all(FILES.map((f) => load(f).catch(() => null))); }
+function scansForSpot(spotId) {
+  const wanted = SPOT_SCANS[spotId] || SPOT_SCANS.reservoir;
+  return [...new Set(wanted.filter((name) => FILES.includes(name)))];
+}
+function idleScanOrderForSpot(spotId) {
+  const around = SPOT_NEIGHBORS[spotId] || [];
+  const order = [];
+  const pushSpot = (id) => {
+    for (const name of scansForSpot(id)) if (!order.includes(name)) order.push(name);
+  };
+  pushSpot(spotId);
+  around.forEach(pushSpot);
+  for (const name of FILES) if (!order.includes(name)) order.push(name);
+  return order;
+}
+export function preloadScansForSpot(spotId) {
+  return Promise.all(scansForSpot(spotId).map((f) => load(f).catch(() => null)));
+}
+export function queueIdleScanWarmup(spotId) {
+  const order = idleScanOrderForSpot(spotId).filter((name) => !ready.has(name));
+  if (!order.length) return false;
+  const idle = (typeof requestIdleCallback === 'function')
+    ? requestIdleCallback.bind(globalThis)
+    : (cb) => setTimeout(() => cb({ timeRemaining: () => 12, didTimeout: false }), 240);
+  const pump = () => {
+    const name = order.shift();
+    if (name) load(name).catch(() => null);
+    if (order.length > 0) idle(pump);
+  };
+  idle(pump);
+  return true;
+}
 function load(name) {
   if (!cache.has(name)) {
     cache.set(name, new Promise((res, rej) => loader.load(ROOT + name + '_slimshi.glb', (g) => {
@@ -203,4 +257,7 @@ export function scanScatter(name, points, { shadow = false } = {}) {
   });
   return group;
 }
-export function scanReady() { return FILES.every((f) => ready.has(f)); }
+export function scanReady(spotId = null) {
+  const wanted = spotId ? scansForSpot(spotId) : FILES;
+  return wanted.every((f) => ready.has(f));
+}

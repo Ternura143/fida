@@ -535,8 +535,9 @@ function injectStyles() {
   st.textContent = `
 #ui .modal > .paper.izk-paper {
   width: min(1100px, 96vw) !important;
-  max-height: min(92vh, 920px);
-  overflow: hidden;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 18px 18px;
   border-radius: 30px;
   background:
@@ -559,13 +560,16 @@ function injectStyles() {
 .izk-shell {
   display: flex;
   flex-direction: column;
-  min-height: min(88vh, 880px);
+  min-height: 0;
+  max-height: calc(100dvh - 64px);
   color: #27445c;
   font: 13px/1.58 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 .izk-scroll {
   flex: 1 1 auto;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: 4px;
 }
 .izk-scroll::-webkit-scrollbar {
@@ -905,13 +909,13 @@ function injectStyles() {
 }
 .izk-footer {
   position: sticky;
-  bottom: -18px;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin-top: 14px;
-  padding: 12px 0 2px;
+  padding: 12px 0 calc(2px + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(180deg, rgba(242,247,252,0), rgba(242,247,252,.82) 22%, rgba(242,247,252,.96));
 }
 .izk-btnrow {
@@ -980,13 +984,14 @@ function injectStyles() {
     bottom: 0;
     top: auto;
     width: 100vw !important;
-    max-height: min(88vh, 820px);
+    max-height: min(92dvh, 820px);
     border-radius: 28px 28px 0 0;
     padding: 14px 14px calc(10px + env(safe-area-inset-bottom, 0px));
     margin: 0;
   }
   .izk-shell {
-    min-height: min(82vh, 780px);
+    min-height: 0;
+    max-height: calc(92dvh - 32px);
   }
   .izk-scroll {
     padding-bottom: 122px;

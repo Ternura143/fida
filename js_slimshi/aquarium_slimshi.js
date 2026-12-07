@@ -58,6 +58,100 @@ function planarDiscGeo(radius, segs = 40) {
   return g;
 }
 
+function assignTriplanarBoxUV(geo, scale = 1) {
+  const pos = geo && geo.attributes ? geo.attributes.position : null;
+  if (!pos) return geo;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  if (!geo.boundingBox) return geo;
+  const scaleVec = Array.isArray(scale)
+    ? { x: scale[0] ?? 1, y: scale[1] ?? scale[0] ?? 1, z: scale[2] ?? scale[0] ?? 1 }
+    : (scale && typeof scale === 'object')
+      ? { x: scale.x ?? 1, y: scale.y ?? 1, z: scale.z ?? 1 }
+      : { x: scale || 1, y: scale || 1, z: scale || 1 };
+  const bb = geo.boundingBox;
+  const nor = geo.attributes.normal;
+  const size = new THREE.Vector3(
+    Math.max(1e-4, (bb.max.x - bb.min.x) * scaleVec.x),
+    Math.max(1e-4, (bb.max.y - bb.min.y) * scaleVec.y),
+    Math.max(1e-4, (bb.max.z - bb.min.z) * scaleVec.z)
+  );
+  const uv = new Float32Array(pos.count * 2);
+  const repeat = 1.65;
+  for (let i = 0; i < pos.count; i++) {
+    const x = (pos.getX(i) - bb.min.x) * scaleVec.x;
+    const y = (pos.getY(i) - bb.min.y) * scaleVec.y;
+    const z = (pos.getZ(i) - bb.min.z) * scaleVec.z;
+    const nx = Math.abs(nor.getX(i));
+    const ny = Math.abs(nor.getY(i));
+    const nz = Math.abs(nor.getZ(i));
+    let u = 0;
+    let v = 0;
+    if (ny >= nx && ny >= nz) {
+      u = x / size.x;
+      v = z / size.z;
+    } else if (nx >= nz) {
+      u = z / size.z;
+      v = y / size.y;
+    } else {
+      u = x / size.x;
+      v = y / size.y;
+    }
+    uv[i * 2] = u * repeat;
+    uv[i * 2 + 1] = v * repeat;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.attributes.uv.needsUpdate = true;
+  return geo;
+}
+
+function buildRockMesh(seed, detail, material, scale) {
+  const geo = rockGeometry(seed, detail);
+  assignTriplanarBoxUV(geo, scale);
+  geo.userData.shared = true;
+  const m = new THREE.Mesh(geo, material);
+  const sx = Array.isArray(scale) ? (scale[0] ?? 1) : (scale && scale.x) || scale || 1;
+  const sy = Array.isArray(scale) ? (scale[1] ?? sx) : (scale && scale.y) || sx;
+  const sz = Array.isArray(scale) ? (scale[2] ?? sx) : (scale && scale.z) || sx;
+  m.scale.set(sx, sy, sz);
+  return m;
+}
+
+function buildKelpRibbonCluster(seed, count, mat, swayAmp = 1) {
+  const g = new THREE.Group();
+  for (let i = 0; i < count; i++) {
+    const h = 0.28 + ((seed + i * 7) % 5) * 0.07;
+    const w = 0.07 + ((seed + i * 11) % 4) * 0.02;
+    const geo = new THREE.PlaneGeometry(w, h, 1, 7);
+    geo.translate(0, h * 0.5, 0);
+    const pos = geo.attributes.position;
+    for (let j = 0; j < pos.count; j++) {
+      const y = pos.getY(j) / Math.max(1e-4, h);
+      const bend = Math.sin(y * 2.9 + seed * 0.41 + i * 0.8) * 0.028 * swayAmp;
+      const curl = Math.sin(y * 4.1 + seed * 0.27 + i * 1.1) * 0.038;
+      pos.setXYZ(j, pos.getX(j) + bend * (0.25 + y), pos.getY(j), curl * y);
+    }
+    geo.computeVertexNormals();
+    geo.userData.shared = true;
+    const ribbon = new THREE.Mesh(geo, mat);
+    const ang = (i / Math.max(1, count)) * Math.PI * 1.4 + seed * 0.17;
+    const rad = 0.018 + i * 0.01;
+    ribbon.position.set(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+    ribbon.rotation.y = ang + Math.PI * 0.5 + Math.sin(seed + i) * 0.2;
+    ribbon.rotation.z = Math.sin(seed * 0.13 + i) * 0.12;
+    ribbon.castShadow = true;
+    ribbon.receiveShadow = true;
+    g.add(ribbon);
+  }
+  return g;
+}
+
+function markNoAO(obj) {
+  if (!obj) return;
+  obj.userData.noAO = true;
+  if (obj.children) obj.children.forEach((ch) => markNoAO(ch));
+}
+
 function buildDriftwoodGroup(bindCaustic = null) {
   const g = new THREE.Group();
   const barkMat = new THREE.MeshStandardMaterial({
@@ -202,13 +296,66 @@ export function createAquarium(engine) {
   const uCausticTopY = { value: TANK.y + TANK.h - 0.065 };
   const uCausticCol = { value: new THREE.Color(0.58, 0.96, 0.84) };
   const uPixScale = { value: 720 };
+  const pmrem = engine.renderer ? new THREE.PMREMGenerator(engine.renderer) : null;
+  const aqStudioEnvScene = new THREE.Scene();
+  aqStudioEnvScene.background = new THREE.Color(0x060708);
+  const aqEnvRoom = new THREE.Mesh(
+    new THREE.BoxGeometry(8.5, 4.8, 8.5),
+    new THREE.MeshStandardMaterial({ color: 0x2d2722, roughness: 0.98, metalness: 0.02, side: THREE.BackSide })
+  );
+  aqEnvRoom.position.y = 1.9;
+  aqStudioEnvScene.add(aqEnvRoom);
+  const aqEnvFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.2, 8.2),
+    new THREE.MeshStandardMaterial({ color: 0x6a5849, roughness: 0.88, metalness: 0.04 })
+  );
+  aqEnvFloor.rotation.x = -Math.PI / 2;
+  aqStudioEnvScene.add(aqEnvFloor);
+  const aqEnvWarmWall = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 2.6),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.78, 0.69, 0.58) })
+  );
+  aqEnvWarmWall.position.set(0, 1.85, -2.7);
+  aqStudioEnvScene.add(aqEnvWarmWall);
+  const aqEnvWindow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 1.3),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.78, 0.84, 0.88) })
+  );
+  aqEnvWindow.position.set(-2.2, 2.15, -1.6);
+  aqEnvWindow.rotation.y = Math.PI / 4;
+  aqStudioEnvScene.add(aqEnvWindow);
+  const aqEnvCoolBar = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 0.12, 0.36),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.72, 0.86, 1.0) })
+  );
+  aqEnvCoolBar.position.set(0, 3.34, 0.2);
+  aqStudioEnvScene.add(aqEnvCoolBar);
+  const aqEnvWarmBar = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.10, 0.28),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.88, 0.72) })
+  );
+  aqEnvWarmBar.position.set(0.18, 3.16, -0.48);
+  aqStudioEnvScene.add(aqEnvWarmBar);
+  const aqEnvKey = new THREE.PointLight(0xdff1ff, 13, 9.5, 1.45);
+  aqEnvKey.position.set(0, 3.15, 0.1);
+  aqStudioEnvScene.add(aqEnvKey);
+  const aqEnvWarmFill = new THREE.PointLight(0xffddb4, 6.5, 7.5, 1.65);
+  aqEnvWarmFill.position.set(1.45, 2.35, 1.1);
+  aqStudioEnvScene.add(aqEnvWarmFill);
+  const aqStudioEnvRT = pmrem ? pmrem.fromScene(aqStudioEnvScene, 0.10) : null;
+  if (pmrem) pmrem.dispose();
+  const aqStudioEnv = aqStudioEnvRT ? aqStudioEnvRT.texture : null;
+  let externalSceneEnv = null;
   const causticRec = customTexRecord('water_caustics_tile_slimshi.jpg', { srgb: false, clampEdge: false });
   if (causticRec.loaded) uCausticMap.value = causticRec.tex;
   else if (!causticRec.failed) causticRec.clones.push((t) => { uCausticMap.value = t; });
 
   // Substrates & submerged hardscape with normal-aware underwater refractive caustics
   const attachCaustics = (mat, rgbVec, key, strength = 0.44) => {
-    mat.onBeforeCompile = (sh) => {
+    const prevOnBeforeCompile = mat.onBeforeCompile;
+    const prevCacheKey = mat.customProgramCacheKey;
+    mat.onBeforeCompile = (sh, renderer) => {
+      if (prevOnBeforeCompile) prevOnBeforeCompile(sh, renderer);
       sh.uniforms.uTime = uAqTime;
       sh.uniforms.uCaustic = uCausticMap;
       sh.uniforms.uCausticTopY = uCausticTopY;
@@ -217,7 +364,7 @@ export function createAquarium(engine) {
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * objectNormal);');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;\nuniform float uTime;\nuniform float uCausticTopY;\nuniform sampler2D uCaustic;')
-        .replace('#include <map_fragment>', `#include <map_fragment>
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           {
             float subMask = smoothstep(uCausticTopY + 0.008, uCausticTopY - 0.045, vWp.y);
             float upFace = smoothstep(-0.18, 0.82, normalize(vWn).y);
@@ -226,10 +373,10 @@ export function createAquarium(engine) {
             float c1 = texture2D(uCaustic, cUvA).r;
             float c2 = texture2D(uCaustic, cUvB).r;
             float web = smoothstep(0.10, 0.86, min(c1, c2)) + 0.36 * pow(max(0.0, c1 * c2), 1.6);
-            diffuseColor.rgb += vec3(${rgbVec}) * web * (${strength.toFixed(2)}) * subMask * (0.28 + 0.72 * upFace);
+            outgoingLight += vec3(${rgbVec}) * web * (${strength.toFixed(2)}) * subMask * (0.28 + 0.72 * upFace);
           }`);
     };
-    mat.customProgramCacheKey = () => key;
+    mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey.call(mat) : ''}|${key}`;
   };
 
   const sandMat = new THREE.MeshStandardMaterial({ map: tex('sand_albedo_slimshi.jpg', { repeat: 0.6 }), roughness: 0.92 });
@@ -269,6 +416,16 @@ export function createAquarium(engine) {
   attachCaustics(basaltRockMat, '0.42, 0.86, 1.00', 'aq-caustic-basalt-r1', 0.36);
 
   const corallineRockMat = rockMaterial(0x564868);
+  applyCustomMap(corallineRockMat, 'map', 'seabed_coral_reef_rock_slimshi.jpg', {
+    repeat: [1.6, 1.6],
+    srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xf3eef8); }
+  });
+  applyCustomMap(corallineRockMat, 'bumpMap', 'seabed_coral_reef_rock_slimshi.jpg', {
+    repeat: [1.6, 1.6],
+    srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.010; }
+  });
   attachCaustics(corallineRockMat, '0.44, 0.88, 1.00', 'aq-caustic-coralline-r1', 0.42);
 
   /* ======================================================================
@@ -286,9 +443,50 @@ export function createAquarium(engine) {
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xd4ccc0, roughness: 0.94, map: tex('concrete_albedo_slimshi.jpg', { repeat: 2 }) });
   const backWall = new THREE.Mesh(new THREE.PlaneGeometry(13, 4.4), wallMat); backWall.position.set(0, 2.2, -1.65); backWall.receiveShadow = true;
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(11, 4.4), wallMat); leftWall.position.set(-4.6, 2.2, 2); leftWall.rotation.y = Math.PI / 2;
-  const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.45), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.1, 2.0, 1.82) }));
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.45), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.16, 1.12, 1.04) }));
   win.position.set(-4.57, 2.05, 0.8); win.rotation.y = Math.PI / 2;
   tankGroup.add(backWall, leftWall, win);
+
+  const lightRigMat = new THREE.MeshStandardMaterial({ color: 0xc3cbd3, roughness: 0.28, metalness: 0.88 });
+  const lightGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.97, 0.92) });
+  const lightCoolGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.80, 0.91, 1.0) });
+  const lightRig = new THREE.Group();
+  const railGeo = new THREE.BoxGeometry(1.08, 0.035, 0.055);
+  railGeo.userData.shared = true;
+  const crossGeo = new THREE.BoxGeometry(0.055, 0.035, 0.34);
+  crossGeo.userData.shared = true;
+  const cableGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.40, 6);
+  cableGeo.userData.shared = true;
+  const bodyGeo = new THREE.BoxGeometry(1.04, 0.10, 0.34);
+  bodyGeo.userData.shared = true;
+  const diffuserGeo = new THREE.BoxGeometry(0.94, 0.018, 0.24);
+  diffuserGeo.userData.shared = true;
+  const rail = new THREE.Mesh(railGeo, lightRigMat);
+  rail.position.y = TANK.y + TANK.h + 0.54;
+  const crossA = new THREE.Mesh(crossGeo, lightRigMat);
+  crossA.position.set(-0.34, TANK.y + TANK.h + 0.54, 0);
+  const crossB = new THREE.Mesh(crossGeo, lightRigMat);
+  crossB.position.set(0.34, TANK.y + TANK.h + 0.54, 0);
+  lightRig.add(rail, crossA, crossB);
+  for (const x of [-0.34, 0.34]) {
+    const cable = new THREE.Mesh(cableGeo, lightRigMat);
+    cable.position.set(x, TANK.y + TANK.h + 0.34, 0);
+    lightRig.add(cable);
+  }
+  const fixture = new THREE.Mesh(bodyGeo, lightRigMat);
+  fixture.position.set(0, TANK.y + TANK.h + 0.13, 0);
+  const diffuserWarm = new THREE.Mesh(diffuserGeo, lightGlowMat);
+  diffuserWarm.position.set(0, TANK.y + TANK.h + 0.078, -0.045);
+  const diffuserCool = new THREE.Mesh(diffuserGeo, lightCoolGlowMat);
+  diffuserCool.position.set(0, TANK.y + TANK.h + 0.074, 0.055);
+  lightRig.add(fixture, diffuserWarm, diffuserCool);
+  tankGroup.add(lightRig);
+  const tankCoolFill = new THREE.PointLight(0xd4edff, 4.8, 4.4, 1.5);
+  tankCoolFill.position.set(-0.18, TANK.y + TANK.h + 0.11, 0.08);
+  scene.add(tankCoolFill);
+  const tankWarmFill = new THREE.PointLight(0xffd5a8, 2.8, 4.8, 1.65);
+  tankWarmFill.position.set(0.28, TANK.y + TANK.h + 0.16, -0.12);
+  scene.add(tankWarmFill);
 
   // Cabinet stand with burl wood finish
   const standMat = woodMat(0.6, 0x5c3c26);
@@ -304,24 +502,41 @@ export function createAquarium(engine) {
     repeat: [1, 1], srgb: true, clampEdge: true,
     onApply: (m) => { muralLoaded = true; m.color.setHex(aq.waterType === 'salt' ? 0x7cb8ee : 0xd8ece8); }
   });
+  bgMuralMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vMuralUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMuralUv = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vMuralUv;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float sideV = smoothstep(0.02, 0.20, vMuralUv.x) * smoothstep(0.98, 0.80, vMuralUv.x);
+        float topV = smoothstep(0.00, 0.12, vMuralUv.y) * smoothstep(1.00, 0.86, vMuralUv.y);
+        float depthFade = 0.82 + 0.20 * smoothstep(0.10, 0.88, vMuralUv.y);
+        float vignette = mix(0.68, 1.0, sideV * topV);
+        diffuseColor.rgb *= depthFade * vignette;
+        diffuseColor.rgb += vec3(0.03, 0.04, 0.05) * pow(1.0 - vMuralUv.y, 2.2) * 0.18;`);
+  };
+  bgMuralMat.customProgramCacheKey = () => 'aq-bg-mural-r2';
   const bgMural = new THREE.Mesh(new THREE.PlaneGeometry(TANK.w - 0.02, TANK.h - 0.04), bgMuralMat);
   bgMural.position.set(0, TANK.y + TANK.h * 0.5, -TANK.d / 2 + 0.008);
+  markNoAO(bgMural);
   tankGroup.add(bgMural);
 
   // Beveled low-iron ultra-clear glass + silicone corner seams
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe4f0ee, roughness: 0.035, metalness: 0, transparent: true, opacity: 0.08,
-    clearcoat: 1, side: THREE.DoubleSide, depthWrite: false
+    color: 0xf5fffd, roughness: 0.016, metalness: 0, transparent: true, opacity: 0.038,
+    clearcoat: 1, clearcoatRoughness: 0.02, side: THREE.DoubleSide, depthWrite: false
   });
   const panes = new THREE.Group();
   const cy = TANK.y + TANK.h / 2;
   const addPane = (w, h, x, y, z, ry = 0) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
-    m.position.set(x, y, z); m.rotation.y = ry; m.renderOrder = 10; panes.add(m);
+    m.position.set(x, y, z); m.rotation.y = ry; m.renderOrder = 10; m.userData.noAO = true; panes.add(m);
   };
   addPane(TANK.w, TANK.h, 0, cy, TANK.d / 2);
   addPane(TANK.d, TANK.h, -TANK.w / 2, cy, 0, Math.PI / 2);
   addPane(TANK.d, TANK.h, TANK.w / 2, cy, 0, Math.PI / 2);
+  markNoAO(panes);
   tankGroup.add(panes);
 
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x15191c, roughness: 0.36, metalness: 0.4 });
@@ -338,18 +553,20 @@ export function createAquarium(engine) {
 
   const waterBox = new THREE.Mesh(
     new THREE.BoxGeometry(TANK.w - 0.012, TANK.h - 0.07, TANK.d - 0.012),
-    new THREE.MeshPhysicalMaterial({ color: 0x6ec4bc, roughness: 0.08, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.BackSide })
+    new THREE.MeshPhysicalMaterial({ color: 0x6ec4bc, roughness: 0.05, transparent: true, opacity: 0.075, depthWrite: false, side: THREE.BackSide })
   );
   waterBox.position.y = TANK.y + (TANK.h - 0.07) / 2;
   waterBox.renderOrder = 9;
+  markNoAO(waterBox);
   tankGroup.add(waterBox);
 
   const tankSurface = new THREE.Mesh(
     new THREE.PlaneGeometry(TANK.w - 0.012, TANK.d - 0.012, 32, 14),
-    new THREE.MeshPhysicalMaterial({ color: 0xc2ece8, roughness: 0.05, transparent: true, opacity: 0.26, normalMap: tex('water_normal_slimshi.jpg', { srgb: false }), side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshPhysicalMaterial({ color: 0xc2ece8, roughness: 0.035, transparent: true, opacity: 0.16, normalMap: tex('water_normal_slimshi.jpg', { srgb: false }), side: THREE.DoubleSide, depthWrite: false })
   );
   tankSurface.rotation.x = -Math.PI / 2;
   tankSurface.position.y = TANK.y + TANK.h - 0.07;
+  markNoAO(tankSurface);
   tankGroup.add(tankSurface);
 
   const sandGeo = new THREE.PlaneGeometry(TANK.w - 0.02, TANK.d - 0.02, 44, 18);
@@ -366,8 +583,7 @@ export function createAquarium(engine) {
   const freshTankDecor = new THREE.Group();
   tankGroup.add(freshTankDecor);
   for (let i = 0; i < 8; i++) {
-    const rk = new THREE.Mesh(rockGeometry(80 + i, 2), dragonStoneMat);
-    rk.scale.set(0.08 + (i % 3) * 0.04, 0.06 + (i % 2) * 0.04, 0.07 + (i % 3) * 0.03);
+    const rk = buildRockMesh(80 + i, 2, dragonStoneMat, [0.08 + (i % 3) * 0.04, 0.06 + (i % 2) * 0.04, 0.07 + (i % 3) * 0.03]);
     rk.position.set(-0.95 + i * 0.27, TANK.y + 0.07, -0.34 + (i % 2) * 0.14);
     rk.rotation.y = i * 1.1;
     rk.castShadow = rk.receiveShadow = true;
@@ -391,8 +607,7 @@ export function createAquarium(engine) {
   saltTankDecor.visible = false;
   tankGroup.add(saltTankDecor);
   for (let i = 0; i < 7; i++) {
-    const rk = new THREE.Mesh(rockGeometry(160 + i, 2), i % 2 === 0 ? corallineRockMat : basaltRockMat);
-    rk.scale.set(0.11 + (i % 3) * 0.04, 0.08 + (i % 2) * 0.05, 0.09 + (i % 3) * 0.03);
+    const rk = buildRockMesh(160 + i, 2, i % 2 === 0 ? corallineRockMat : basaltRockMat, [0.11 + (i % 3) * 0.04, 0.08 + (i % 2) * 0.05, 0.09 + (i % 3) * 0.03]);
     rk.position.set(-0.92 + i * 0.30, TANK.y + 0.08, -0.30 + (i % 2) * 0.12);
     rk.rotation.y = i * 1.4;
     rk.castShadow = rk.receiveShadow = true;
@@ -417,17 +632,21 @@ export function createAquarium(engine) {
     chromaWeight: 0.58,
     clampEdge: true
   });
-  kelpMat.mat.map = kelpFrondTex;
-  kelpMat.mat.alphaMap = kelpFrondTex;
-  kelpMat.mat.color.setHex(0xf2fff0);
-  kelpMat.mat.transparent = true;
-  kelpMat.mat.alphaTest = 0.14;
-  kelpMat.mat.depthWrite = false;
-  if (kelpMat.depth) {
-    kelpMat.depth.map = kelpFrondTex;
-    kelpMat.depth.alphaMap = kelpFrondTex;
-    kelpMat.depth.alphaTest = 0.14;
-  }
+  kelpMat.mat.color.setHex(0xa9d6a5);
+  kelpMat.mat.transparent = false;
+  kelpMat.mat.alphaTest = 0;
+  kelpMat.mat.depthWrite = true;
+  if (kelpMat.depth) kelpMat.depth.alphaTest = 0;
+  const kelpRibbonMat = new THREE.MeshStandardMaterial({
+    color: 0xf0fce8,
+    map: kelpFrondTex,
+    side: THREE.DoubleSide,
+    alphaTest: 0.25,
+    transparent: false,
+    depthWrite: true,
+    roughness: 0.54,
+    metalness: 0.0
+  });
   const kelpClump = bladeClump({ seed: 29, blades: 16, radius: 0.10, hMin: 0.28, hMax: 0.62, wBase: 0.022, lean: 0.32, segs: 6, green: [0.13, 0.38, 0.26], tip: [0.46, 0.58, 0.18], dryShare: 0 });
   saltTankDecor.add(scatterInstances(kelpClump, kelpMat.mat, kelpMat.depth, [
     { x: -1.04, y: TANK.y + 0.05, z: -0.34, s: 1.15 },
@@ -435,6 +654,16 @@ export function createAquarium(engine) {
     { x: 0.62, y: TANK.y + 0.05, z: -0.35, s: 1.05 },
     { x: 1.04, y: TANK.y + 0.05, z: -0.30, s: 1.20 }
   ]));
+  [
+    { x: -1.00, y: TANK.y + 0.05, z: -0.33, s: 0.88, seed: 31 },
+    { x: -0.46, y: TANK.y + 0.05, z: -0.34, s: 0.76, seed: 37 },
+    { x: 0.66, y: TANK.y + 0.05, z: -0.33, s: 0.84, seed: 43 }
+  ].forEach((cfg) => {
+    const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 1.0);
+    ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
+    ribbonPatch.scale.setScalar(cfg.s);
+    saltTankDecor.add(ribbonPatch);
+  });
 
   // Animated Refractive Caustics Light Projection Overlay + Oceanarium Volumetric Light Curtain
   const causticOverlayGeo = new THREE.PlaneGeometry(TANK.w - 0.036, TANK.d - 0.036, 44, 18);
@@ -450,8 +679,8 @@ export function createAquarium(engine) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     uniforms: {
       uTime: uAqTime,
       uCaustic: uCausticMap,
@@ -495,17 +724,18 @@ export function createAquarium(engine) {
         // Soft tank glass perimeter vignette + overhead spot spotlight falloff
         vec2 edge = smoothstep(uHalf, uHalf - vec2(0.16, 0.12), abs(vLocalXZ));
         float spot = 1.0 - smoothstep(0.15, 1.35, length(vLocalXZ * vec2(0.75, 1.15)));
-        float alpha = net * edge.x * edge.y * (0.38 + 0.62 * spot) * 0.34;
+        float alpha = net * edge.x * edge.y * (0.34 + 0.66 * spot) * 0.24;
         // Subtle chromatic dispersion warmth along bright caustic crests
-        vec3 rgb = uCol * (0.88 + 0.28 * net) + vec3(0.14, 0.09, 0.02) * pow(clamp(net, 0.0, 1.0), 2.4);
+        vec3 rgb = uCol * (0.86 + 0.20 * net) + vec3(0.08, 0.05, 0.01) * pow(clamp(net, 0.0, 1.0), 2.5);
         gl_FragColor = vec4(rgb * alpha, alpha);
       }
     `
   });
   const tankCausticOverlay = new THREE.Mesh(causticOverlayGeo, tankCausticMat);
   tankCausticOverlay.rotation.x = -Math.PI / 2;
-  tankCausticOverlay.position.y = TANK.y + 0.044;
+  tankCausticOverlay.position.y = TANK.y + 0.052;
   tankCausticOverlay.renderOrder = 4;
+  markNoAO(tankCausticOverlay);
   tankGroup.add(tankCausticOverlay);
 
   // Soft oceanarium overhead refractive light shafts through the indoor giant tank water column
@@ -546,17 +776,17 @@ export function createAquarium(engine) {
         float rays = smoothstep(0.22, 0.86, s1 * 0.6 + s2 * 0.55);
         float vFade = pow(vUv.y, 1.35) * smoothstep(1.0, 0.86, vUv.y);
         float hFade = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-        float a = rays * vFade * hFade * face * 0.085;
+        float a = rays * vFade * hFade * face * 0.032;
         gl_FragColor = vec4(uCol * a, a);
       }
     `
   });
-  const shaftGeo = new THREE.PlaneGeometry(TANK.w - 0.18, TANK.h - 0.14);
+  const shaftGeo = new THREE.PlaneGeometry(TANK.w - 0.56, TANK.h - 0.16);
   shaftGeo.userData.shared = true;
-  for (const [zOff, tiltX] of [[-0.16, 0.09], [0.06, -0.07]]) {
+  for (const [xOff, zOff, tiltX, tiltY] of [[-0.42, -TANK.d * 0.44, 0.14, 0.10], [0.48, -TANK.d * 0.41, 0.05, -0.10]]) {
     const shMesh = new THREE.Mesh(shaftGeo, shaftMat);
-    shMesh.position.set(0, TANK.y + TANK.h * 0.50, zOff);
-    shMesh.rotation.x = tiltX;
+    shMesh.position.set(xOff, TANK.y + TANK.h * 0.51, zOff);
+    shMesh.rotation.set(tiltX, tiltY, 0);
     shMesh.renderOrder = 5;
     tankGroup.add(shMesh);
   }
@@ -613,8 +843,8 @@ export function createAquarium(engine) {
         float rim = smoothstep(0.22, 0.96, r);
         vec2 glintD = uv - vec2(-0.32, -0.34);
         float spec = exp(-dot(glintD, glintD) * 14.0);
-        float bodyA = (0.18 + 0.62 * rim + 0.78 * spec) * (1.0 - smoothstep(0.86, 1.0, r)) * vAlpha;
-        vec3 col = mix(uTint, vec3(1.0), 0.35 * rim + 0.85 * spec);
+        float bodyA = (0.12 + 0.46 * rim + 0.55 * spec) * (1.0 - smoothstep(0.84, 1.0, r)) * vAlpha;
+        vec3 col = mix(uTint, vec3(1.0), 0.24 * rim + 0.64 * spec);
         gl_FragColor = vec4(col, bodyA);
       }
     `
@@ -784,9 +1014,8 @@ export function createAquarium(engine) {
   for (let i = 0; i < 20; i++) {
     const a = (i / 20) * Math.PI * 2;
     if (a > 0.25 && a < 1.15) continue;
-    const rk = new THREE.Mesh(rockGeometry(120 + i, 2), mossRockMat);
     const s = 0.15 + (i % 3) * 0.06;
-    rk.scale.set(s * 1.2, s * 0.82, s);
+    const rk = buildRockMesh(120 + i, 2, mossRockMat, [s * 1.2, s * 0.82, s]);
     // Placed outside POND.rx + 0.15 so boulders never intrude into the swimming basin
     rk.position.set(Math.cos(a) * (POND.rx + 0.15), POND.yTop + 0.05, Math.sin(a) * (POND.rz + 0.15));
     rk.rotation.y = a + i;
@@ -836,9 +1065,8 @@ export function createAquarium(engine) {
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2;
     if (a > 0.24 && a < 1.16) continue;
-    const rk = new THREE.Mesh(rockGeometry(210 + i, 2), basaltRockMat);
     const s = 0.17 + (i % 4) * 0.065;
-    rk.scale.set(s * 1.18, s * (0.95 + (i % 3) * 0.28), s * 1.12);
+    const rk = buildRockMesh(210 + i, 2, basaltRockMat, [s * 1.18, s * (0.95 + (i % 3) * 0.28), s * 1.12]);
     rk.position.set(Math.cos(a) * (POND.rx + 0.17), POND.yTop + 0.07, Math.sin(a) * (POND.rz + 0.17));
     rk.rotation.set((i % 3) * 0.08, a + i * 0.9, 0);
     rk.castShadow = rk.receiveShadow = true;
@@ -856,8 +1084,7 @@ export function createAquarium(engine) {
     [0.32, 0.52, 0x52a8b8, 0xa8f0ff, 0.95]
   ];
   reefPockets.forEach(([rx, rz, c1, c2, sc], idx) => {
-    const baseRock = new THREE.Mesh(rockGeometry(260 + idx, 2), idx % 2 === 0 ? corallineRockMat : basaltRockMat);
-    baseRock.scale.set(0.16 * sc, 0.07 * sc, 0.14 * sc);
+    const baseRock = buildRockMesh(260 + idx, 2, idx % 2 === 0 ? corallineRockMat : basaltRockMat, [0.16 * sc, 0.07 * sc, 0.14 * sc]);
     baseRock.position.set(rx, bedY + 0.035, rz);
     baseRock.rotation.y = idx * 1.3;
     baseRock.receiveShadow = true;
@@ -877,6 +1104,16 @@ export function createAquarium(engine) {
     { x: 0.88, y: bedY + 0.02, z: -0.52, s: 0.92 },
     { x: -1.12, y: bedY + 0.02, z: 0.38, s: 0.88 }
   ]));
+  [
+    { x: -1.30, y: bedY + 0.02, z: -0.36, s: 0.82, seed: 53 },
+    { x: 0.08, y: bedY + 0.02, z: -0.74, s: 0.90, seed: 59 },
+    { x: -1.12, y: bedY + 0.02, z: 0.36, s: 0.74, seed: 61 }
+  ].forEach((cfg) => {
+    const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 0.9);
+    ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
+    ribbonPatch.scale.setScalar(cfg.s);
+    saltPondDecor.add(ribbonPatch);
+  });
 
   // Coastal basalt beacon lantern & weathered harbor timber bollards along back edge
   const beaconGroup = new THREE.Group();
@@ -1023,12 +1260,25 @@ export function createAquarium(engine) {
     }
   });
 
+  function lockTankEnvironment() {
+    if (scene.environment && scene.environment !== aqStudioEnv) externalSceneEnv = scene.environment;
+    if (aqStudioEnv) scene.environment = aqStudioEnv;
+  }
+
+  function releaseTankEnvironment() {
+    if (scene.environment === aqStudioEnv) scene.environment = externalSceneEnv || null;
+  }
+
   function applyEnvironment() {
     const isPond = aq.sceneMode === 'pond';
     const isSalt = aq.waterType === 'salt';
     tankGroup.visible = !isPond;
     pondGroup.visible = isPond;
     tankLight.visible = !isPond;
+    tankCoolFill.visible = !isPond;
+    tankWarmFill.visible = !isPond;
+    if (isPond) releaseTankEnvironment();
+    else lockTankEnvironment();
 
     // Update submerged waterline cutoff & refractive caustic palette
     uCausticTopY.value = isPond ? (POND.yTop - 0.015) : (TANK.y + TANK.h - 0.065);
@@ -1061,9 +1311,15 @@ export function createAquarium(engine) {
       layer.material.opacity = pondDepthOps[idx];
     });
     waterBox.material.color.setHex(isSalt ? 0x2886d2 : 0x6ec4bc);
+    waterBox.material.opacity = isSalt ? 0.085 : 0.072;
     tankSurface.material.color.setHex(isSalt ? 0x9ed8ff : 0xc2ece8);
+    tankSurface.material.opacity = isSalt ? 0.18 : 0.15;
     bgMuralMat.color.setHex(muralLoaded ? (isSalt ? 0x7cb8ee : 0xd8ece8) : (isSalt ? 0x16385c : 0x264844));
     tankLight.color.setHex(isSalt ? 0x86d0ff : 0xbceaff);
+    tankLight.intensity = isSalt ? 7.1 : 6.2;
+    tankCoolFill.color.setHex(isSalt ? 0x9ad8ff : 0xd4edff);
+    tankCoolFill.intensity = isSalt ? 5.4 : 4.8;
+    tankWarmFill.intensity = isSalt ? 2.1 : 2.8;
 
     if (isPond) {
       scene.background.setHex(isSalt ? 0x0b1928 : 0x101c20);
@@ -1078,11 +1334,11 @@ export function createAquarium(engine) {
       scene.background.setHex(isSalt ? 0x101620 : 0x161412);
       lamp.position.set(2.4, 1.95, 1.25);
       lamp.color.setHex(0xffb46e);
-      lamp.intensity = 5.2;
+      lamp.intensity = 4.8;
       sun.color.setHex(0xffe8cc);
-      sun.intensity = 2.1;
+      sun.intensity = 1.7;
       hemi.color.setHex(0xcfdce6);
-      hemi.intensity = 0.6;
+      hemi.intensity = 0.72;
     }
     syncShibaHomePose(isPond);
   }
@@ -1097,6 +1353,7 @@ export function createAquarium(engine) {
   aq.open = (mode = aq.sceneMode, waterType = null) => {
     if (mode) aq.setSceneMode(mode);
     if (waterType === 'fresh' || waterType === 'salt') aq.setWaterType(waterType, { walkIn: false });
+    if (aq.sceneMode === 'tank') lockTankEnvironment();
     aq.active = true;
     aq.playWalkIn(1.0);
     return aq;
@@ -1507,6 +1764,7 @@ export function createAquarium(engine) {
   aq.update = (dt, inp) => {
     aq.t += dt;
     uAqTime.value = aq.t;
+    if (aq.sceneMode === 'tank') lockTankEnvironment();
     const pr = engine.renderer && engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1;
     uPixScale.value = Math.max(320, engine.height * pr);
     const isPond = aq.sceneMode === 'pond';

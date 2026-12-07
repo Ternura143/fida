@@ -3,7 +3,7 @@
    Fluid from a 360 px phone to a 2560 px desk: the rows are a grid that folds to one column, the
    grid of cells picks its own column count, and the modal scrolls rather than clipping. */
 
-.bait-panel, .rod-shop { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bait-panel, .rod-shop { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
 
 .bait-panel .bait-tabs { margin: 2px 0 10px; gap: 4px; }
 .bait-panel .bait-tabs button { padding: 6px 14px; }
@@ -89,4 +89,11 @@
 }
 @media (min-width: 2400px) and (min-height: 1300px) {
   .modal > .paper:has(> .bait-panel), .modal > .paper:has(> .rod-shop) { zoom: 1.6; max-height: calc(88vh / 1.6); }
+}
+
+.modal > .paper:has(> .bait-panel),
+.modal > .paper:has(> .rod-shop) {
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

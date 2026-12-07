@@ -70,6 +70,10 @@ for ref in re.findall(r'''(?:href|src)=["']\./([^"'#?]+)["']''', html):
     top = ref.split('/')[0]
     if top not in KEEP and (GAME / top).exists():
         KEEP.append(top)
+for ref in re.findall(r'''serviceWorker\.register\(\s*["']\./([^"'#?]+)["']''', html):
+    top = ref.split('/')[0]
+    if top not in KEEP and (GAME / top).exists():
+        KEEP.append(top)
 # every stylesheet at the top level or under css_slimshi/
 for css in sorted(GAME.glob('*_slimshi.css')):
     if css.name not in KEEP:

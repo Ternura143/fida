@@ -187,6 +187,347 @@ export const DISHES = [
 ];
 export const DISH = Object.fromEntries(DISHES.map((d) => [d.id, d]));
 
+const DISH_ENRICH = {
+  qingzheng: {
+    flavorTagsZh: ['清鲜', '豉香', '葱姜', '本味'],
+    flavorTagsEn: ['clean', 'soy aroma', 'ginger-scallion', 'natural sweetness'],
+    signatureSpecies: ['bass', 'seabass', 'grouper'],
+    signatureFamilies: ['bass', 'reef'],
+    soulZh: '鲜甜靠蒸汽顶起，豉油与滚油只做点睛。',
+    knifeWorkZh: '刀口宜匀不宜深，让蒸汽顺着背刀轻轻翻花。',
+    heatRuleZh: '旺气急蒸，锅气足而不停留，出笼立刻激香。',
+    finishCueZh: '葱姜三丝一亮，滚油过线即成席上头牌。',
+    market: { coin: 0.16, kinship: 0.24, flavor: 0.15 }
+  },
+  duojiao: {
+    flavorTagsZh: ['剁椒', '蒜香', '鲜辣', '胶质'],
+    flavorTagsEn: ['chopped chilli', 'garlic', 'bright heat', 'gelatin-rich'],
+    signatureSpecies: ['bighead'],
+    signatureFamilies: ['bighead'],
+    soulZh: '鱼头最吃胶香与剁椒蒸汽，咸鲜里带回甜。',
+    knifeWorkZh: '劈头要准，断口整齐，椒浆才能吃住骨缝。',
+    heatRuleZh: '先旺后稳，让椒香压住腥气又不蒸老鱼脑。',
+    finishCueZh: '葱花起翠时，一勺热油把剁椒顶到最香。',
+    market: { coin: 0.18, kinship: 0.18, flavor: 0.17 }
+  },
+  zha: {
+    flavorTagsZh: ['椒盐', '酥脆', '街头烟火', '焦香'],
+    flavorTagsEn: ['salt pepper', 'crisp', 'street stall', 'toasty'],
+    signatureSpecies: ['hairtail', 'sharpbelly', 'crucian', 'loach'],
+    signatureFamilies: ['hairtail', 'tiny', 'loach', 'smallcarp'],
+    soulZh: '现炸现吃，外壳先响，后面才追上鱼肉的甜。',
+    knifeWorkZh: '改刀为入味与受热，不求深，求均匀开口。',
+    heatRuleZh: '七成油温脆皮定型，二次回炸才有纸包香。',
+    finishCueZh: '起锅后三十秒内最金黄，椒盐要趁热挂住。',
+    market: { coin: 0.24, kinship: 0.12, flavor: 0.18 }
+  },
+  kaoyu: {
+    flavorTagsZh: ['炭火', '红油', '麻辣', '厚香'],
+    flavorTagsEn: ['charcoal', 'chilli oil', 'numbing-spicy', 'deep savour'],
+    signatureSpecies: ['grasscarp', 'catfish', 'snakehead'],
+    signatureFamilies: ['grasscarp', 'catfish', 'snakehead'],
+    soulZh: '烤香先上身，再靠红油与底汤把鱼肉养得发亮。',
+    knifeWorkZh: '开背要平，鱼身展开后受火才均，后续也更吃汁。',
+    heatRuleZh: '先猛火烤出焦边，再落盘小火咕嘟吃味。',
+    finishCueZh: '干椒辣椒面遇热油复醒，桌边一闻就能勾人。',
+    market: { coin: 0.22, kinship: 0.16, flavor: 0.19 }
+  },
+  hongshao: {
+    flavorTagsZh: ['酱香', '浓油赤酱', '老卤', '挂汁'],
+    flavorTagsEn: ['soy braise', 'rich glaze', 'master stock', 'lacquered'],
+    signatureSpecies: ['mandarin', 'catfish', 'koi', 'goldenkoi'],
+    signatureFamilies: ['mandarin', 'catfish', 'carp'],
+    soulZh: '红烧吃的是挂汁的厚度，也是骨边回甘的尾味。',
+    knifeWorkZh: '鱼体不断骨，表面留浅口，方便老卤层层咬住。',
+    heatRuleZh: '先滚后收，小火慢挂，大火只用在最后亮汁。',
+    finishCueZh: '锅铲一翻能看到琥珀色亮面，才算收得住。',
+    market: { coin: 0.20, kinship: 0.18, flavor: 0.18 }
+  },
+  suancai: {
+    flavorTagsZh: ['酸香', '椒麻', '滑嫩', '热油'],
+    flavorTagsEn: ['pickled tang', 'peppercorn', 'silky', 'hot oil'],
+    signatureSpecies: ['grasscarp', 'snakehead', 'catfish'],
+    signatureFamilies: ['grasscarp', 'snakehead', 'catfish'],
+    soulZh: '要的是鱼片滑、汤底亮、酸香先到鼻尖。',
+    knifeWorkZh: '片鱼必须斜刀拉长，片片成弧，入口才会滑。',
+    heatRuleZh: '汤底先武火煮开，滑片时立刻转柔，见白即起。',
+    finishCueZh: '干辣椒花椒一响，整碗的香气才算真正站住。',
+    market: { coin: 0.18, kinship: 0.22, flavor: 0.17 }
+  },
+  yutang: {
+    flavorTagsZh: ['奶白', '豆腐', '姜香', '温润'],
+    flavorTagsEn: ['milky broth', 'tofu', 'ginger', 'gentle'],
+    signatureSpecies: ['crucian', 'bream', 'snakehead'],
+    signatureFamilies: ['smallcarp', 'perch', 'snakehead'],
+    soulZh: '奶白汤色不是奶，是胶质、脂香与滚汤一起乳化。',
+    knifeWorkZh: '煎前只开浅口，保住鱼身完整，让汤色慢慢熬白。',
+    heatRuleZh: '先武火冲白，再文火养厚，豆腐下锅后不宜再躁。',
+    finishCueZh: '汤面见细白油花，撒一把葱花才最抚人胃口。',
+    market: { coin: 0.14, kinship: 0.28, flavor: 0.13 }
+  },
+  songshu: {
+    flavorTagsZh: ['糖醋', '花刀', '松仁', '酥壳'],
+    flavorTagsEn: ['sweet sour', 'crosshatch', 'pine nuts', 'crisp shell'],
+    signatureSpecies: ['mandarin', 'carp', 'koi', 'goldenkoi'],
+    signatureFamilies: ['mandarin', 'carp', 'perch'],
+    soulZh: '松鼠鱼最动人的是花刀炸开那一瞬，汁再亮也得先靠刀。',
+    knifeWorkZh: '十字花刀要深浅一致，既开花也绝不能断尾塌身。',
+    heatRuleZh: '大火迅炸定花，复炸补脆，糖醋汁最后薄挂一层就够。',
+    finishCueZh: '酱汁顺着花刀落下，壳还要听得到轻脆回响。',
+    market: { coin: 0.28, kinship: 0.16, flavor: 0.20 }
+  },
+  xiangjian: {
+    flavorTagsZh: ['金黄脆皮', '黄油', '香草', '细嫩'],
+    flavorTagsEn: ['golden skin', 'butter', 'herbs', 'tender'],
+    signatureSpecies: ['tuna', 'salmon', 'trout', 'bass'],
+    signatureFamilies: ['tuna', 'salmon', 'trout', 'bass'],
+    soulZh: '鱼皮一定要先响，再让黄油和香草把香气包起来。',
+    knifeWorkZh: '去骨取排要干净利落，鱼皮面完整才煎得出整片镜面。',
+    heatRuleZh: '前段稳压逼脆，后段翻面只借余热，黄油多次浇淋。',
+    finishCueZh: '皮面金如琥珀、边缘轻卷，石板出盘才有高级感。',
+    market: { coin: 0.22, kinship: 0.16, flavor: 0.18 }
+  },
+  cishen: {
+    flavorTagsZh: ['脂香', '冰鲜', '薄切', '回甘'],
+    flavorTagsEn: ['fatty', 'iced freshness', 'thin slice', 'sweet finish'],
+    signatureSpecies: ['bluefin', 'salmon', 'yellowtail', 'seabream', 'mackerel', 'giant'],
+    signatureFamilies: ['tuna', 'salmon', 'reef', 'mackerel'],
+    soulZh: '刺身靠的是脂香、刀路和温差，所有多余动作都在减分。',
+    knifeWorkZh: '柳刃一刀到底，断面要亮，纹理不能被来回锯碎。',
+    heatRuleZh: '不经火，只讲究冰台与出刀节奏，鲜度本身就是火候。',
+    finishCueZh: '碎冰、紫苏、柠檬衬底，鱼面仍要像新切开的晨光。',
+    market: { coin: 0.20, kinship: 0.30, flavor: 0.22 }
+  },
+  baizhuo: {
+    flavorTagsZh: ['清甜', '弹嫩', '姜葱', '原鲜'],
+    flavorTagsEn: ['sweet clean', 'bouncy', 'ginger-scallion', 'natural brine'],
+    signatureSpecies: ['prawn'],
+    signatureFamilies: ['prawn'],
+    soulZh: '白灼要快，差几秒就从鲜甜弹口变成老紧。',
+    knifeWorkZh: '剪须挑线只为入口利落，越少破坏越能留住清甜。',
+    heatRuleZh: '滚水旺气，虾身一弯一红立刻起锅，绝不恋锅。',
+    finishCueZh: '盘里排成弧扇，豉油小碟一放，粤味就齐了。',
+    market: { coin: 0.15, kinship: 0.22, flavor: 0.13 }
+  },
+  jiaoyanxia: {
+    flavorTagsZh: ['椒盐', '蒜酥', '焦脆', '夜宵'],
+    flavorTagsEn: ['pepper salt', 'garlic crisp', 'crunchy', 'night market'],
+    signatureSpecies: ['prawn'],
+    signatureFamilies: ['prawn'],
+    soulZh: '壳酥肉弹、蒜香挂住，这才是摊头一口封神。',
+    knifeWorkZh: '开背去线干净，壳面拍干，才能炸得轻脆不回软。',
+    heatRuleZh: '油温先高后稳，翻炒阶段火力要猛，锅边香最要命。',
+    finishCueZh: '纸船一端起，椒盐蒜酥的热香就该先扑出来。',
+    market: { coin: 0.24, kinship: 0.10, flavor: 0.17 }
+  },
+  youmen: {
+    flavorTagsZh: ['酱红', '虾脑香', '焖汁', '甜咸'],
+    flavorTagsEn: ['red glaze', 'prawn head butter', 'braised sauce', 'sweet savoury'],
+    signatureSpecies: ['prawn'],
+    signatureFamilies: ['prawn'],
+    soulZh: '好吃的油焖大虾，真正的灵魂在虾脑红油压出来的那一下。',
+    knifeWorkZh: '虾背开线要直，既为了入味，也为了焖后仍旧挺身。',
+    heatRuleZh: '先煎出红油，再焖入酱香，末段大火收亮。',
+    finishCueZh: '锅里红亮见底，酱汁勾在虾壳上才算到位。',
+    market: { coin: 0.22, kinship: 0.12, flavor: 0.18 }
+  },
+  xiangjianxia: {
+    flavorTagsZh: ['黄油', '弹嫩', '海盐', '精致'],
+    flavorTagsEn: ['butter', 'springy', 'sea salt', 'refined'],
+    signatureSpecies: ['prawn'],
+    signatureFamilies: ['prawn'],
+    soulZh: '黄油香煎虾仁要吃到壳香、虾甜和黄油泡沫的圆润。',
+    knifeWorkZh: '剥壳留头尾，线去得干净，虾身才会弯得漂亮。',
+    heatRuleZh: '高温短煎定边，再借黄油泡沫慢慢浇熟中心。',
+    finishCueZh: '石板上排得像月牙，微微见汁才显得矜贵。',
+    market: { coin: 0.20, kinship: 0.15, flavor: 0.17 }
+  },
+  qingzhengxie: {
+    flavorTagsZh: ['蟹鲜', '姜醋', '蒸汽', '回甜'],
+    flavorTagsEn: ['crab sweetness', 'ginger vinegar', 'steam', 'sweet finish'],
+    signatureSpecies: ['crab'],
+    signatureFamilies: ['crab'],
+    soulZh: '蒸蟹最怕火过，肉水一收，蟹膏的香就只剩半截。',
+    knifeWorkZh: '绑绳与摆位比刀工更关键，肚皮朝上才能稳住膏汁。',
+    heatRuleZh: '旺蒸熟透但不拖时，起盖立刻走桌，鲜味不回坠。',
+    finishCueZh: '壳转朱红、姜醋刚调好时，就是开席的秒点。',
+    market: { coin: 0.16, kinship: 0.26, flavor: 0.16 }
+  },
+  tieban: {
+    flavorTagsZh: ['孜然', '酱香', '卷花', '铁板炙香'],
+    flavorTagsEn: ['cumin', 'sauce glaze', 'curled flower', 'griddle char'],
+    signatureSpecies: ['squid'],
+    signatureFamilies: ['squid'],
+    soulZh: '铁板鱿鱼拼的是火边香和卷花口感，慢一秒都不对。',
+    knifeWorkZh: '花刀要密但不断，受热后才会卷得像开花。',
+    heatRuleZh: '铁板必须够猛，一烫即卷，刷酱后再追一层焦边。',
+    finishCueZh: '孜然辣面撒下去的一瞬，夜市灵魂就回来了。',
+    market: { coin: 0.23, kinship: 0.10, flavor: 0.18 }
+  },
+  baochao: {
+    flavorTagsZh: ['镬气', '脆嫩', '椒香', '爆炒'],
+    flavorTagsEn: ['wok hei', 'crisp tender', 'pepper aroma', 'flash fry'],
+    signatureSpecies: ['squid'],
+    signatureFamilies: ['squid'],
+    soulZh: '爆炒鱿鱼花吃的就是脆口和镬气，过火就老。',
+    knifeWorkZh: '十字花刀和切块尺寸决定了卷花是否齐整。',
+    heatRuleZh: '先焯后爆，大火快进快出，锅气必须干净利落。',
+    finishCueZh: '青红椒映着油亮鱿鱼花，一抖锅就该出盘。',
+    market: { coin: 0.19, kinship: 0.14, flavor: 0.17 }
+  },
+  shanbei: {
+    flavorTagsZh: ['蒜蓉', '粉丝', '贝鲜', '热油'],
+    flavorTagsEn: ['garlic', 'glass noodles', 'shellfish sweet', 'hot oil'],
+    signatureSpecies: ['scallop'],
+    signatureFamilies: ['scallop'],
+    soulZh: '蒜蓉扇贝最迷人的是贝柱甜、粉丝吸汁和一泼热油的香。',
+    knifeWorkZh: '开壳取肉讲究完整与洁净，裙边内脏去得越净越显甜。',
+    heatRuleZh: '蒸制很短，只求刚熟，过火贝柱立刻发韧。',
+    finishCueZh: '蒜蓉金、葱花绿、热油响，整壳端上就足够体面。',
+    market: { coin: 0.18, kinship: 0.26, flavor: 0.17 }
+  },
+  xiangjiandaizi: {
+    flavorTagsZh: ['奶油', '金边', '贝柱甜', '回壳摆盘'],
+    flavorTagsEn: ['butter', 'golden edge', 'scallop sweetness', 'shell plating'],
+    signatureSpecies: ['scallop'],
+    signatureFamilies: ['scallop'],
+    soulZh: '带子一面金黄、一面柔嫩，才会显出高级餐厅的分寸感。',
+    knifeWorkZh: '取贝柱时保持圆整，吸干表面水分，边缘才能起壳。',
+    heatRuleZh: '只煎一面定色，再靠黄油余温补熟中心。',
+    finishCueZh: '回壳那一刻留一点黄油亮线，观感才最贵气。',
+    market: { coin: 0.20, kinship: 0.22, flavor: 0.19 }
+  }
+};
+
+for (const d of DISHES) {
+  const extra = DISH_ENRICH[d.id] || {};
+  d.flavorTagsZh = extra.flavorTagsZh || [d.zh];
+  d.flavorTagsEn = extra.flavorTagsEn || [d.en];
+  d.signatureSpecies = extra.signatureSpecies || [];
+  d.signatureFamilies = extra.signatureFamilies || [];
+  d.soulZh = extra.soulZh || `${d.zh}讲究火候与本味相衬。`;
+  d.knifeWorkZh = extra.knifeWorkZh || '刀工宜整洁利落，让受热与入味都更均匀。';
+  d.heatRuleZh = extra.heatRuleZh || '火力先稳后准，别让香气与水分跑掉。';
+  d.finishCueZh = extra.finishCueZh || '临出锅补上最后一抹香气与亮泽。';
+  d.market = { coin: 0.12, kinship: 0.12, flavor: 0.10, ...(extra.market || {}) };
+}
+
+const FRESHNESS_BANDS = [
+  { min: 96, key: 'imperial', labelZh: '御鲜正当时', labelEn: 'Imperial peak', tone: '#f0a84a', premium: 0.20, descZh: '肌理挺、回甜长，适合走最清贵的刀路。', descEn: 'Tight texture and long sweetness: worthy of the finest cuts.' },
+  { min: 88, key: 'jade', labelZh: '玉润上鲜', labelEn: 'Jade fresh', tone: '#7fc8a0', premium: 0.15, descZh: '鲜味饱满，适合直接打主味。', descEn: 'Full fresh character, ideal for showcasing the fish itself.' },
+  { min: 76, key: 'silk', labelZh: '丝润当令', labelEn: 'Silken season', tone: '#79b5d8', premium: 0.10, descZh: '可做细腻席菜，也能撑住红油浓味。', descEn: 'Balanced enough for delicate or robust preparations.' },
+  { min: 62, key: 'hearth', labelZh: '烟火稳鲜', labelEn: 'Hearth fresh', tone: '#a9987a', premium: 0.06, descZh: '适合煎炸焖烧，把家常香气做扎实。', descEn: 'Best when fried, seared or braised into comfort-food depth.' },
+  { min: 0, key: 'rustic', labelZh: '灶边家常', labelEn: 'Rustic', tone: '#8f7e72', premium: 0.03, descZh: '更依赖酱香与火力收住风味。', descEn: 'Needs sauce and heat to gather the flavour together.' }
+];
+
+export function freshnessOf(catchObj = null) {
+  const raw = Number(catchObj && catchObj.q != null ? catchObj.q : 50) || 0;
+  const score = Math.max(28, Math.min(100, Math.round(raw)));
+  const band = FRESHNESS_BANDS.find((b) => score >= b.min) || FRESHNESS_BANDS[FRESHNESS_BANDS.length - 1];
+  return {
+    score,
+    key: band.key,
+    labelZh: band.labelZh,
+    labelEn: band.labelEn,
+    tone: band.tone,
+    premium: band.premium,
+    descZh: band.descZh,
+    descEn: band.descEn
+  };
+}
+
+function affinityRewardBias(buff) {
+  switch (buff) {
+    case 'calm': return { coin: 0.03, kinship: 0.08 };
+    case 'power': return { coin: 0.06, kinship: 0.04 };
+    case 'luck': return { coin: 0.04, kinship: 0.10 };
+    case 'bounty': return { coin: 0.10, kinship: 0.02 };
+    default: return { coin: 0.04, kinship: 0.04 };
+  }
+}
+
+function kitchenBaseStars(kitchen) {
+  return kitchen === 'taomilao' ? 4.35 : 4.0;
+}
+
+export function dishAffinityOf(dishId, catchObj = null, opts = {}) {
+  const d = (dishId && typeof dishId === 'object') ? dishId : DISH[dishId] || null;
+  if (!d) {
+    const fresh = freshnessOf(catchObj);
+    return {
+      score: fresh.score,
+      perfectMatch: false,
+      exactNamedMatch: false,
+      fitLabelZh: '家常出品',
+      fitSummaryZh: '稳妥起锅，重在火候与调味。',
+      fitTone: fresh.tone,
+      projectedStars: 4,
+      projectedStarsText: '★★★★',
+      freshness: fresh,
+      flavorPremiumMul: 1 + fresh.premium,
+      coinBonus: 0.12,
+      kinshipBonus: 0.10
+    };
+  }
+  const id = catchObj && catchObj.id;
+  const look = opts.look || (catchObj && catchObj.look) || null;
+  const fam = familyOf(id, look);
+  const fresh = freshnessOf(catchObj);
+  const rarity = Math.max(0, Math.min(5, Number(catchObj && catchObj.rarity) || 0));
+  const dead = isDeadCatch(catchObj);
+  const exactNamedMatch = !!(d.name && id && d.name[id]);
+  const exactIdMatch = !!(d.ids && id && d.ids.includes(id));
+  const perfectMatch = !!((id && d.signatureSpecies.includes(id)) || d.signatureFamilies.includes(fam));
+  const familyMatch = !!(d.fam && d.fam.includes(fam));
+  const bias = affinityRewardBias(d.buff);
+  const kitchen = opts.kitchen || (d.cooks && d.cooks[0]) || 'siji';
+  const baseStars = kitchenBaseStars(kitchen);
+  const starLift = perfectMatch ? 1.0 : (exactNamedMatch || exactIdMatch) ? 0.55 : familyMatch ? 0.28 : 0.0;
+  const freshnessLift = (fresh.score - 72) / 62;
+  const rarityLift = rarity * 0.08;
+  const deadPenalty = dead ? 0.35 : 0;
+  const projectedStars = Math.max(3, Math.min(5, Math.round((baseStars + starLift + freshnessLift + rarityLift - deadPenalty) * 2) / 2));
+  const flavorPremiumMul = +(1 + fresh.premium + d.market.flavor + (perfectMatch ? 0.25 : (exactNamedMatch || exactIdMatch) ? 0.12 : familyMatch ? 0.08 : 0.04)).toFixed(3);
+  const coinBonus = +(d.market.coin + bias.coin + Math.max(0, fresh.score - 70) * 0.0018 + (perfectMatch ? 0.07 : familyMatch ? 0.025 : 0)).toFixed(3);
+  const kinshipBonus = +(d.market.kinship + bias.kinship + Math.max(0, fresh.score - 70) * 0.0014 + (perfectMatch ? 0.05 : exactNamedMatch ? 0.02 : 0)).toFixed(3);
+  const fitLabelZh = perfectMatch ? '★ 本命绝配' : (exactNamedMatch || exactIdMatch) ? '招牌对味' : familyMatch ? '应季相宜' : '稳妥出品';
+  const fitSummaryZh = perfectMatch
+    ? '额外 +1 星潜力与 +25% 鲜味溢价，最适合冲击席间名菜。'
+    : (exactNamedMatch || exactIdMatch)
+      ? '物种与做法贴脸契合，刀工与火候更容易拔高。'
+      : familyMatch
+        ? '路子顺、容错高，能稳定做出讨喜口碑。'
+        : '适合走保守火候，靠调味与摆盘收住表现。';
+  const score = Math.round(
+    46 +
+    fresh.score * 0.26 +
+    rarity * 3 +
+    (perfectMatch ? 18 : (exactNamedMatch || exactIdMatch) ? 11 : familyMatch ? 6 : 0) -
+    (dead ? 8 : 0)
+  );
+  return {
+    dishId: d.id,
+    score: Math.max(40, Math.min(100, score)),
+    perfectMatch,
+    exactNamedMatch,
+    familyMatch,
+    fitLabelZh,
+    fitSummaryZh,
+    fitTone: perfectMatch ? '#f0b04c' : (exactNamedMatch || exactIdMatch) ? '#86c38b' : familyMatch ? '#8eb7d8' : '#b4a08c',
+    projectedStars,
+    projectedStarsText: '★★★★★'.slice(0, Math.round(projectedStars)) || '★★★★',
+    freshness: fresh,
+    flavorPremiumMul,
+    coinBonus,
+    kinshipBonus,
+    flavorTagsZh: d.flavorTagsZh || [d.zh],
+    soulZh: d.soulZh,
+    knifeWorkZh: d.knifeWorkZh,
+    heatRuleZh: d.heatRuleZh,
+    finishCueZh: d.finishCueZh
+  };
+}
+
 const DISH_TO_BUFF = Object.fromEntries(
   Object.values(DISH_BUFFS).flatMap((b) => b.dishes.map((id) => [id, b.kind]))
 );
@@ -278,7 +619,7 @@ export function familyOf(id, look = null) {
 export function dishesFor(c, cookKey = null, look = null) {
   const id = c && c.id, len = (c && c.lengthCm) || 0, fam = familyOf(id, look || (c && c.look));
   const dead = isDeadCatch(c);
-  return DISHES.filter((d) => {
+  const list = DISHES.filter((d) => {
     if (cookKey && !d.cooks.includes(cookKey)) return false;
     if (dead) {
       if (FORBIDDEN_DEAD_DISHES.has(d.id) || !DEAD_SAFE_DISHES.has(d.id)) return false;
@@ -291,6 +632,10 @@ export function dishesFor(c, cookKey = null, look = null) {
     if (d.max && len && len > d.max) return false;
     return true;
   });
+  return list
+    .map((d, i) => ({ d, i, score: dishAffinityOf(d, c, { kitchen: cookKey, look }).score }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((x) => x.d);
 }
 
 /* the kitchens that can do anything with it, in COOKS order */

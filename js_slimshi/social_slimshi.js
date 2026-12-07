@@ -18,6 +18,7 @@ import * as P from './profile_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
 import { sign } from './props_slimshi.js';
 import { sfx } from './audio_slimshi.js';
+import { dexCardUrl, dishCardUrl } from './customtex_slimshi.js';
 import { renderLeaderboardViz, renderPondsEcoHeader, renderPondRichnessMeter, invalidateLeaderboardVizCache } from './leaderboard_viz_slimshi.js';
 
 const { profile, save, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
@@ -28,6 +29,40 @@ const spName = (id) => (SPECIES[id] ? (zh() ? SPECIES[id].zh : SPECIES[id].en) :
 const kitchen = (k) => COOKS.find((x) => x.key === k);
 const fmtKg = (kg) => (kg >= 10 ? kg.toFixed(1) : kg.toFixed(2));
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
+const SPECIES_ART_ALIASES = Object.freeze({
+  shrimp: 'prawn'
+});
+const FALLBACK_THUMB_URL = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="#f6f1e7"/>
+      <stop offset="100%" stop-color="#e7ddd0"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="20" fill="url(#bg)"/>
+  <g fill="none" stroke="#4f463c" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 48c12-13 34-18 50-8-7 3-10 7-11 12 1 5 4 9 11 12-16 10-38 5-50-8 7-3 10-5 14-8-4-3-7-5-14-8z" fill="#655c52" fill-opacity=".92" stroke-width="2.4"/>
+    <circle cx="56" cy="44" r="2.4" fill="#f7f2eb" stroke="none"/>
+    <path d="M68 34c5-5 10-7 14-7-1 5-4 9-9 12" stroke-width="2.4"/>
+    <path d="M68 62c5 5 10 7 14 7-1-5-4-9-9-12" stroke-width="2.4"/>
+    <path d="M20 26c7 2 12 5 16 10M16 70c9-1 15-4 20-10" opacity=".45" stroke-width="2"/>
+  </g>
+</svg>`).trim()}`;
+const THUMB_STYLE = Object.freeze({
+  display: 'block',
+  width: '100%',
+  height: '100%',
+  objectFit: 'cover',
+  borderRadius: '12px',
+  background: 'rgba(246, 241, 231, 0.96)'
+});
+
+function normalizeSpeciesArtId(speciesId) {
+  const raw = String(speciesId || '').trim().toLowerCase();
+  return SPECIES_ART_ALIASES[raw] || raw;
+}
+
 const ago = (t) => {
   const s = Math.max(0, Date.now() / 1000 - t);
   if (s < 90) return tr('刚刚', 'just now');
@@ -490,10 +525,49 @@ export function createSocial(game, ui, engine) {
 
   /* Fish cards are pre-rendered assets so opening slips and tank panels never blocks on readPixels. */
   const art = new Map();
+  const dishArt = new Map();
+  function thumbFallback() {
+    return FALLBACK_THUMB_URL;
+  }
+  function makeThumbImg(src, alt = '') {
+    return h('img', {
+      class: 'so-thumb',
+      alt,
+      src: src || thumbFallback(),
+      style: { ...THUMB_STYLE },
+      onerror: (e) => {
+        const img = e && e.currentTarget;
+        if (!img || img.dataset.thumbFallback === '1') return;
+        img.dataset.thumbFallback = '1';
+        img.onerror = null;
+        img.src = thumbFallback();
+      }
+    });
+  }
   function fishArt(speciesId) {
-    if (art.has(speciesId)) return art.get(speciesId);
-    const url = `./assets_slimshi/custom_slimshi/fish_card_${speciesId}_slimshi.png`;
-    art.set(speciesId, url);
+    const artId = normalizeSpeciesArtId(speciesId);
+    if (!artId) return thumbFallback();
+    if (art.has(artId)) return art.get(artId);
+    let url = thumbFallback();
+    try {
+      const next = dexCardUrl(artId);
+      if (next) url = next;
+    } catch (_) {}
+    art.set(artId, url);
+    return url;
+  }
+  function mealArt(dishId, speciesId) {
+    const artId = normalizeSpeciesArtId(speciesId);
+    const key = `${dishId || ''}|${artId}`;
+    if (dishArt.has(key)) return dishArt.get(key);
+    let url = fishArt(artId);
+    if (dishId) {
+      try {
+        const next = dishCardUrl(dishId);
+        if (next) url = next;
+      } catch (_) {}
+    }
+    dishArt.set(key, url);
     return url;
   }
 
@@ -2288,8 +2362,10 @@ export function createSocial(game, ui, engine) {
     paintTank(panel, d);
   };
 
-  const thumb = (id) => (SPECIES[id] ? h('img', { class: 'so-thumb', alt: '', src: fishArt(id) })
-    : h('span', { class: 'so-thumb dot', style: { background: RARITY[0].color } }));
+  const thumb = (id) => {
+    const artId = normalizeSpeciesArtId(id);
+    return makeThumbImg(fishArt(artId), SPECIES[artId] ? spName(artId) : '');
+  };
 
   function paintTank(panel, d) {
     panel.innerHTML = '';
@@ -2511,8 +2587,9 @@ export function createSocial(game, ui, engine) {
     const warm = age < 6 * 3600;
     const customTitle = zh() ? x.titleZh : (x.titleEn || x.titleZh);
     const kLabel = k ? (zh() ? k.zh : k.en) : x.kitchen;
+    const dishLabel = customTitle || kLabel || spName(x.species);
     return h('div', { class: `so-dish ${warm ? 'warm' : ''}` },
-      h('div', { class: 'so-plate' }, thumb(x.species), warm && h('span', { class: 'steam' }, h('i'), h('i'), h('i'))),
+      h('div', { class: 'so-plate' }, makeThumbImg(mealArt(x.dishId, x.species), dishLabel), warm && h('span', { class: 'steam' }, h('i'), h('i'), h('i'))),
       h('div', { class: 'so-fm' },
         h('div', { class: 't' }, customTitle || kLabel, h('span', { class: 'st' }, '★'.repeat(x.stars || 4))),
         h('div', { class: 's' }, `${customTitle && kLabel ? kLabel + ' · ' : ''}${spName(x.species)} · ${fmtKg(x.kg)} kg · ${ago(x.at)}`)),
