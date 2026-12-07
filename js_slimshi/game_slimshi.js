@@ -1009,7 +1009,7 @@ export function createGame(engine, input) {
   });
 
   game.cook = cook;
-  game.startCook = (c) => { reveal.hide(); game.state = 'cook'; cook.show(c, () => bus.emit('cook-ready', c)); };
+  game.startCook = (c) => { game.catch = c; reveal.hide(); game.state = 'cook'; cook.show(c, () => bus.emit('cook-ready', c)); };
   game.chooseCook = (key, dish = null) => cook.choose(key, (k) => bus.emit('cook-done', k, game.catch, cook.dish && cook.dish.id), dish);
   game.closeCook = () => { cook.hide(); game.catch = null; game.state = 'play'; if (game.mode) game.mode.afterReveal(); };
 

@@ -499,12 +499,12 @@ kbd.cap.touch { border-radius: 12px; border-bottom-width: 1px; font-family: var(
 /* the sounder sits in a moulded bezel, like the one bolted to a console. The sea module puts
    its inset just left of it at right 90 / width 210 (70 / 150 on a narrow window); a short
    window scales it down toward its right edge, so the two never overlap. */
-#sonar { position: absolute; right: 90px; top: 50%; transform: translateY(-50%) scale(var(--s, 1)); transform-origin: right center; width: 210px; height: 300px; border-radius: 10px; overflow: hidden; background: #06121a;
+#sonar { position: absolute; right: 152px; top: 50%; transform: translateY(-50%) scale(var(--s, 1)); transform-origin: right center; width: 210px; height: 300px; border-radius: 10px; overflow: hidden; background: #06121a;
   border: 5px solid #23262a; box-shadow: 0 16px 40px rgba(0,0,0,.5), inset 0 0 0 1px rgba(143,216,200,.22), 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
 #sonar::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(118deg, rgba(255,255,255,.1) 0 22%, rgba(255,255,255,0) 46%); }
 #sonar canvas { width: 100%; height: 100%; display: block; }
 #sonar .cap { position: absolute; right: 8px; top: 6px; font-size: 10px; letter-spacing: .08em; color: #8fd8c8; font-family: var(--serif); text-shadow: 0 1px 3px #000; }
-@media (max-width: 860px) { #sonar { width: 150px; height: 220px; right: 70px; } }
+@media (max-width: 860px) { #sonar { width: 150px; height: 220px; right: 86px; } }
 #hud.portrait #sonar { top: 52%; transform: scale(var(--s, 1)); transform-origin: right top; }
 #flasher { width: clamp(124px, min(30vh, 34vw), 220px); height: clamp(124px, min(30vh, 34vw), 220px); border-radius: 50%; box-shadow: 0 16px 40px rgba(0,0,0,.5); pointer-events: none; }
 #flasher canvas { width: 100%; height: 100%; display: block; }
@@ -924,8 +924,66 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
   .tk-node { min-height: 40px; }
 }
 
-/* ---------- custom spot postcard preview in map drawer ---------- */
+  /* ---------- custom spot postcard, 3D map switcher, pre-warm curtain, semantic blocks & meal buff ---------- */
 .spot-postcard { margin: -4px 0 12px; border-radius: 5px; overflow: hidden; border: 1px solid rgba(31,32,27,.22);
   box-shadow: 0 4px 14px rgba(0,0,0,.14); aspect-ratio: 16 / 9; background: rgba(31,32,27,.08); }
 .spot-postcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.map-sheet-wrap { position: relative; overflow: hidden; }
+.map-style-seg { position: absolute; left: 16px; top: 16px; z-index: 6; background: rgba(247,241,227,.92);
+  border: 1px solid rgba(90,70,30,.28); border-radius: 20px; padding: 3px; box-shadow: 0 6px 20px rgba(0,0,0,.28); }
+.map-style-seg button { font-size: 13px; padding: 4px 12px; border-radius: 16px; }
+
+#curtain .curtain-bar { width: min(260px, 68vw); height: 3px; border-radius: 3px; background: rgba(239,230,210,.16); margin: 18px auto 6px; overflow: hidden; }
+#curtain .curtain-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--seal), var(--gold), #f5dfaa); transition: width .22s ease; }
+#curtain .curtain-sub { display: block; font-size: 12px; color: rgba(239,230,210,.6); letter-spacing: .04em; }
+
+/* Semantic HUD blocks: compact top-right utility row + softened calm-wait peripheral dock */
+#metabar .act { flex-direction: row; gap: 6px; min-width: 0; min-height: 34px; padding: 5px 11px; font-size: 13px; border-radius: 14px; }
+#metabar .act .ic { width: 18px; height: 18px; }
+#metabar .act .ic svg { width: 17px; height: 17px; }
+#rail { top: 114px; overflow-y: auto; scrollbar-width: none; transition: opacity .35s ease; }
+#rail .act { min-height: 34px; padding: 4px 10px 4px 7px; font-size: 13.5px; }
+#rail .act .ic { width: 20px; height: 20px; }
+#rail .act .ic svg { width: 19px; height: 19px; }
+#rail::-webkit-scrollbar { display: none; }
+#hud.calm-wait #rail:not(:hover) { opacity: .66; }
+#hud.fighting #rail { opacity: 0; pointer-events: none; }
+.act.muted { opacity: .48; }
+.act .lbl .n.n-zero { opacity: .55; background: rgba(245,242,234,.08); }
+.act .gdot { width: 7px; height: 7px; border-radius: 50%; background: #f5ca64; box-shadow: 0 0 8px #f5ca64; margin-left: 2px; flex: none; }
+
+/* Active culinary buff pill in top-right ledger */
+#ledger .meal-buff { gap: 5px; padding: 2px 9px; border-radius: 12px; background: rgba(20,30,28,.75);
+  border: 1px solid var(--mb, #d8a848); color: #fbf4e4; box-shadow: 0 0 12px rgba(216,168,72,.22); }
+#ledger .meal-buff i { font-style: normal; font-size: 13px; }
+#ledger .meal-buff b { font-family: var(--serif); font-size: 12.5px; font-weight: 600; }
+#ledger .meal-buff small { font-size: 11.5px; opacity: .85; margin-left: 2px; }
+
+/* Rich kitchen dish cards & dual-choice completion card */
+.dish.dish-rich { display: flex; align-items: center; gap: 10px; text-align: left; }
+.dish-pic { width: 64px; height: 40px; border-radius: 4px; object-fit: cover; flex: none; border: 1px solid rgba(31,32,27,.16); }
+.dish-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dish-buff { font-size: 11.5px; font-weight: 600; line-height: 1.3; }
+#cookui.cook-done-panel { display: flex; justify-content: center; padding-bottom: 24px; }
+.cook-reward-card { padding: 16px 22px; max-width: min(620px, 92vw); pointer-events: auto; }
+.cr-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.cr-ico { font-size: 28px; }
+.cr-head b { font-family: var(--serif); font-size: 18px; color: var(--ink); }
+.cr-desc { font-size: 13px; color: var(--jade); margin-top: 2px; }
+.cr-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Dual aquarium / private pond controls & enhanced dex */
+.aq-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.aq-row { cursor: pointer; transition: background .15s ease; }
+.aq-row.focused { background: rgba(45,107,92,.12); box-shadow: inset 3px 0 0 var(--jade); }
+.aq-tag { display: inline-block; margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: var(--jade); color: #fff; }
+.aq-dead-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.aq-dead-acts { display: inline-flex; gap: 6px; }
+.aq-dead-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px !important; }
+.dex-art-wrap { position: relative; width: 100%; height: 68px; border-radius: 4px; overflow: hidden; }
+.dex-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.dex-card-bg + .dex-3d-thumb { opacity: 0; }
+.dex-tip { font-size: 11.5px; line-height: 1.4; color: var(--ink-3); margin-top: 3px; }
+
 

@@ -18,7 +18,8 @@
 
    createSonar(canvas) → { draw(mode, dt), fishId, reset() }. The method feeds it through
    mode.sonarFeed() (see sea_slimshi.js); older modes that only have layers/bottomM/depthM
-   still draw. */
+   still draw. Adapts typography cleanly when scaled into compact mobile slots so it never
+   collides with the PiP camera or right-hand action dock. */
 
 import { clamp, noise1 } from './core_slimshi.js';
 import { profile } from './profile_slimshi.js';
@@ -54,7 +55,6 @@ export function echoOf(L, pxPerM, kg = null) {
     thick: clamp(1.4 + B * 0.065 + pxPerM * B * 0.002, 1.6, 17),
     len: Math.round(clamp(8 + L * 0.16, 8, 52)),
     amp: clamp(1.5 + L * 0.035, 1.5, 9),
-    // the core's colour: green-yellow for a small fish, orange at 60 cm, red from a metre up
     peak: clamp(0.62 + clamp(B / 100) * 0.38, 0.62, 1.0)
   };
 }
@@ -67,11 +67,11 @@ export function createSonar(canvas) {
   tc.fillStyle = 'rgb(6,14,34)'; tc.fillRect(0, 0, TW, H);
   const colImg = tc.createImageData(1, H);
   const v = new Float32Array(H);
-  const over = new Float32Array(H * 3);         // the rig's own colour, drawn over the echo
+  const over = new Float32Array(H * 3);
   const overA = new Float32Array(H);
   let acc = 0, ping = 0, maxD = 0, lastFeedKey = '';
-  const arches = [];                             // { age, len, yc, L, est, layer }
-  const icons = [];                              // { age, y, L, est }
+  const arches = [];
+  const icons = [];
   const S = { fishId: true, draw, reset };
 
   function reset() {
@@ -95,17 +95,15 @@ export function createSonar(canvas) {
     const pxM = H / maxD;
     v.fill(0); overA.fill(0);
     const bottom = F.bottom;
-    // the water body: grain, a surface clutter band, a faint thermocline haze
     for (let y = 0; y < H; y++) {
       const d = y / pxM;
       let e = 0.03 + Math.random() * 0.05 * Math.max(0.2, 1 - d / maxD);
       if (d < 2.4) e = Math.max(e, (Math.random() < 0.55 ? 0.3 + Math.random() * 0.35 : 0.12) * (1 - d / 2.4));
       const tcl = Math.exp(-Math.pow((d - (F.thermo || 24)) / 1.6, 2));
       if (tcl > 0.2 && Math.random() < tcl * 0.18) e = Math.max(e, 0.2 + Math.random() * 0.12);
-      if (Math.random() < 0.0035) e = Math.max(e, 0.32 + Math.random() * 0.2);     // plankton, a stray return
+      if (Math.random() < 0.0035) e = Math.max(e, 0.32 + Math.random() * 0.2);
       v[y] = e;
     }
-    // bait: each layer's cloud comes and goes as the boat drifts over balls of it
     for (const l of F.layers) {
       if (!l.bait) continue;
       const seed = l.seed || 0;
@@ -118,11 +116,9 @@ export function createSonar(canvas) {
       for (let y = y0; y <= y1; y++) {
         const u = (y / pxM - cen) / Math.max(0.3, half);
         const k = Math.max(0, 1 - u * u) * on;
-        // speckle: only some pings come back hard, more in the middle of a dense ball
         if (Math.random() < k * (0.22 + l.bait * 0.35)) v[y] = Math.max(v[y], 0.3 + k * (0.28 + l.bait * 0.22) * Math.random() + (Math.random() < k * l.bait * 0.2 ? 0.18 : 0));
       }
     }
-    // single fish swim into the cone: each fish in a layer, now and then
     for (const l of F.layers) {
       if (!l.fish || !l.fish.length) continue;
       for (const f of l.fish) {
@@ -143,7 +139,6 @@ export function createSonar(canvas) {
       a.age++;
       if (a.age > a.len) arches.splice(i, 1);
     }
-    // the bottom: a hard band, softer sediment under it, then the second echo
     {
       const hard = F.hard != null ? F.hard : 0.7;
       const yb = bottom * pxM;
@@ -157,26 +152,22 @@ export function createSonar(canvas) {
       const y2 = bottom * 2 * pxM;
       if (y2 < H - 2) for (let y = y2 | 0; y < Math.min(H, (y2 + 3 + hard * 2) | 0); y++) v[y] = Math.max(v[y], 0.36 + hard * 0.12);
     }
-    // continuous targets: a live bait, a predator closing on it, the hooked fish
     for (const t of F.targets || []) {
       const y = t.d * pxM;
       if (t.kind === 'bait') echo(y + Math.sin(ping * 0.5) * 1.2, echoOf(t.L, pxM, t.kg).thick * 0.8, 0.66);
       else if (t.kind === 'fish') { const e = echoOf(t.L, pxM, t.kg); echo(y, e.thick, e.peak * (t.s || 1)); }
       else if (t.kind === 'school') echo(y + (Math.random() - 0.5) * 3, 2.2, 0.55 + Math.random() * 0.15);
     }
-    // the rig in its own colour
     const lure = F.lure;
     if (lure && lure.d > 0.25) {
       const y = lure.d * pxM;
       if (lure.kind === 'jig') {
-        // a falling jig smears: the line it draws is longer the faster it goes
         const smear = clamp((lure.v || 0) * pxM / PING_RATE, 0, 20);
         for (let k = -1; k <= 1 + smear; k++) paint(null, y - k, 255, 214, 92, k <= 1 ? 1 : 0.55);
       } else if (lure.kind === 'sinker') {
         paint(null, y, 255, 214, 92, 1); paint(null, y + 1, 255, 214, 92, 0.8);
-      } else if (lure.kind === 'pop') { /* on the surface, out of the cone */ }
+      }
     }
-    // write the column
     const data = colImg.data;
     for (let y = 0; y < H; y++) {
       const i = (clamp(v[y]) * 255) | 0;
@@ -193,7 +184,6 @@ export function createSonar(canvas) {
     ping++;
   }
 
-  /* one echo in the column: a core with a soft rim, hotter for a bigger target */
   function echo(yc, thick, peak) {
     const h = thick * 0.5;
     const y0 = Math.max(0, Math.floor(yc - h - 1)), y1 = Math.min(H - 1, Math.ceil(yc + h + 1));
@@ -206,11 +196,9 @@ export function createSonar(canvas) {
 
   function addIcon(y, L, est, kg) {
     for (const ic of icons) if (ic.age < 26 && Math.abs(ic.y - y) < 14) return;
-    // the glyph's size class follows bulk (what the unit really measures), the label is length
     icons.push({ age: 0, y, L, est, B: kg != null ? 100 * Math.cbrt(kg / 10) : L });
   }
 
-  /* a fish glyph: body, tail; three sizes */
   function glyph(x, y, L) {
     const s = L < 40 ? 0.7 : L < 90 ? 1 : 1.4;
     const col = L < 40 ? '#bff0a8' : L < 90 ? '#ffe070' : '#ff7a52';
@@ -226,43 +214,46 @@ export function createSonar(canvas) {
     const F = feedOf(m);
     const bottom = Math.max(8, F.bottom || 100);
     const want = Math.ceil(bottom * 1.12 / 10) * 10;
-    // a new ground: the scale changes and the old trace no longer lines up with it
-    if (want !== maxD) { if (maxD) reset(); maxD = want; }
     const key = F.groundId || '';
-    if (key !== lastFeedKey) { lastFeedKey = key; }
+    if (want !== maxD || (key && lastFeedKey && key !== lastFeedKey)) {
+      if (maxD) reset();
+      maxD = want;
+    }
+    if (key !== lastFeedKey) lastFeedKey = key;
     acc += dt * PING_RATE;
     let n = 0;
     while (acc >= 1 && n++ < 8) { acc -= 1; column(F); }
     if (acc > 8) acc = 0;
     const zh = profile.settings.lang !== 'en';
-    // the trace
+    const compact = (canvas.clientWidth || W) < 155;
+
     ctx.drawImage(trace, AX, 0);
     // depth grid and ruler
     ctx.fillStyle = '#071119'; ctx.fillRect(0, 0, AX, H);
-    ctx.font = '500 9px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
+    ctx.font = compact ? '700 10.5px ui-monospace, Menlo, monospace' : '500 9px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'right';
     const step = maxD > 60 ? 20 : maxD > 24 ? 10 : 5;
     for (let d = step; d < maxD; d += step) {
       const y = Math.round((d / maxD) * H);
-      ctx.fillStyle = 'rgba(143,216,200,.13)'; ctx.fillRect(AX, y, TW, 1);
-      ctx.fillStyle = 'rgba(143,216,200,.75)'; ctx.fillText(String(d), AX - 5, y + 3);
+      ctx.fillStyle = 'rgba(143,216,200,.14)'; ctx.fillRect(AX, y, TW, 1);
+      ctx.fillStyle = 'rgba(143,216,200,.82)'; ctx.fillText(String(d), AX - 4, y + 3);
     }
     ctx.fillStyle = 'rgba(143,216,200,.35)'; ctx.fillRect(AX - 1, 0, 1, H);
-    // the gain bar: what each colour means, weak at the top to strong at the bottom
     for (let y = 0; y < 60; y++) { ctx.fillStyle = shade(y / 59); ctx.fillRect(W - 4, 26 + y, 3, 1); }
-    // Fish ID: icons ride the trace
+
     if (S.fishId) {
-      ctx.textAlign = 'center'; ctx.font = '600 9px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.font = compact ? '700 10px ui-monospace, Menlo, monospace' : '600 9px ui-monospace, Menlo, monospace';
       for (const ic of icons) {
         const x = AX + TW - 1 - ic.age;
         if (x < AX + 6) continue;
         glyph(x, ic.y - 4, ic.B);
         const est = Math.max(5, Math.round(ic.est / 5) * 5);
         const label = est >= 100 ? `${(est / 100).toFixed(1)}m` : `${est}`;
-        ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText(label, x + 1, ic.y - 10 + 1);
+        ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillText(label, x + 1, ic.y - 10 + 1);
         ctx.fillStyle = ic.B >= 90 ? '#ffb08a' : '#e8f4ee'; ctx.fillText(label, x, ic.y - 10);
       }
     }
-    // a predator closing on the bait: a pulsing bracket at its depth
     if (F.alert) {
       const y = (F.alert.d / maxD) * H, k = 0.5 + 0.5 * Math.sin(performance.now() / 120);
       ctx.strokeStyle = `rgba(255,90,60,${0.5 + 0.5 * k})`; ctx.lineWidth = 1.5;
@@ -270,28 +261,28 @@ export function createSonar(canvas) {
       ctx.fillStyle = `rgba(255,120,90,${0.6 + 0.4 * k})`; ctx.font = '700 10px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
       ctx.fillText('!', W - 47, y + 4);
     }
-    // status line: frequency, fish ID, the rig
-    ctx.textAlign = 'left'; ctx.font = '600 9px ui-monospace, Menlo, monospace';
-    ctx.fillStyle = 'rgba(5,14,20,.75)'; ctx.fillRect(AX + 2, 3, 96, 13);
-    ctx.fillStyle = 'rgba(143,216,200,.9)'; ctx.fillText(`200kHz${S.fishId ? ' · FISH ID' : ''}`, AX + 6, 13);
-    // a flag from the method: touching bottom, the lever engaged, a take
+    if (!compact) {
+      ctx.textAlign = 'left'; ctx.font = '600 9px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = 'rgba(5,14,20,.75)'; ctx.fillRect(AX + 2, 3, 96, 13);
+      ctx.fillStyle = 'rgba(143,216,200,.9)'; ctx.fillText(`200kHz${S.fishId ? ' · FISH ID' : ''}`, AX + 6, 13);
+    }
     if (F.flag && F.flag.text) {
       const y = F.flag.d != null ? clamp((F.flag.d / maxD) * H - 16, 20, H - 60) : 40;
       const a = clamp(F.flag.k == null ? 1 : F.flag.k);
       ctx.font = '700 11px ui-monospace, Menlo, monospace';
       const w = ctx.measureText(F.flag.text).width + 12;
-      ctx.fillStyle = `rgba(5,14,20,${0.8 * a})`; ctx.fillRect(W - w - 8, y, w, 16);
+      ctx.fillStyle = `rgba(5,14,20,${0.82 * a})`; ctx.fillRect(W - w - 8, y, w, 16);
       ctx.fillStyle = F.flag.color || `rgba(255,214,92,${a})`; ctx.textAlign = 'right'; ctx.fillText(F.flag.text, W - 14, y + 12);
     }
     // readouts: the rig's depth, the bottom, and the rig itself
-    ctx.fillStyle = 'rgba(5,14,20,.82)'; ctx.fillRect(W - 92, H - 44, 88, 40);
+    ctx.fillStyle = 'rgba(5,14,20,.86)'; ctx.fillRect(W - 96, H - 46, 92, 42);
     ctx.textAlign = 'right';
     const ld = F.lure ? F.lure.d : 0;
-    ctx.fillStyle = '#ffd24a'; ctx.font = '600 15px ui-monospace, Menlo, monospace';
-    ctx.fillText(F.lure && F.lure.kind === 'pop' ? (zh ? '水面' : 'TOP') : `${ld.toFixed(1)} m`, W - 9, H - 25);
-    ctx.fillStyle = 'rgba(180,215,210,.85)'; ctx.font = '500 10px ui-monospace, Menlo, monospace';
-    ctx.fillText(`${zh ? '水深' : 'depth'} ${bottom.toFixed(0)} m`, W - 9, H - 10);
-    if (F.rigLabel) {
+    ctx.fillStyle = '#ffd24a'; ctx.font = compact ? '700 16px ui-monospace, Menlo, monospace' : '600 15px ui-monospace, Menlo, monospace';
+    ctx.fillText(F.lure && F.lure.kind === 'pop' ? (zh ? '水面' : 'TOP') : `${ld.toFixed(1)} m`, W - 8, H - 25);
+    ctx.fillStyle = 'rgba(190,225,218,.9)'; ctx.font = compact ? '600 11px ui-monospace, Menlo, monospace' : '500 10px ui-monospace, Menlo, monospace';
+    ctx.fillText(`${zh ? '水深' : 'depth'} ${bottom.toFixed(0)} m`, W - 8, H - 9);
+    if (F.rigLabel && !compact) {
       ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(5,14,20,.82)';
       ctx.font = '600 10px ui-monospace, Menlo, monospace';
       const w = ctx.measureText(F.rigLabel).width + 10;

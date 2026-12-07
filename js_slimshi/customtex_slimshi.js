@@ -106,27 +106,42 @@ export const DISH_CARD_MAP = {
   cishen: 'dish_card_sashimi_boat_slimshi.jpg',
   shanbei: 'dish_card_garlic_scallops_slimshi.jpg',
   suancai: 'dish_card_spicy_boiled_fish_slimshi.jpg',
-  kaoyu: 'dish_card_kaoyu_slimshi.jpg',
+  kaoyu: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
   grilled: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
   youmen: 'dish_card_braised_prawns_slimshi.jpg',
   songshu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
-  tieban: 'dish_card_takoyaki_squid_slimshi.jpg',
-  duojiao: 'dish_card_duojiao_slimshi.jpg',
-  zha: 'dish_card_zha_slimshi.jpg',
-  xiangjian: 'dish_card_xiangjian_slimshi.jpg',
-  baizhuo: 'dish_card_baizhuo_slimshi.jpg',
-  jiaoyanxia: 'dish_card_jiaoyanxia_slimshi.jpg',
-  xiangjianxia: 'dish_card_xiangjianxia_slimshi.jpg',
-  qingzhengxie: 'dish_card_qingzhengxie_slimshi.jpg',
-  baochao: 'dish_card_baochao_slimshi.jpg',
-  xiangjiandaizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
+  tieban: 'dish_card_takoyaki_squid_slimshi.jpg'
 };
+
+/* Stems of optional Batch-6+ textures currently ingested on disk (add stems here as new batches land
+   so neither DevTools Network nor pack_slimshi.py ever sees unbacked 404 requests). */
+export const OPTIONAL_CUSTOM_STEMS = new Set([
+  'dish_card_steamed_fish',
+  'dish_card_milky_soup',
+  'dish_card_braised_fish',
+  'dish_card_sashimi_boat',
+  'dish_card_garlic_scallops',
+  'dish_card_spicy_boiled_fish',
+  'dish_card_grilled_charcoal_fish',
+  'dish_card_braised_prawns',
+  'dish_card_sweet_sour_squirrel',
+  'dish_card_takoyaki_squid'
+]);
+
+export function applyOptionalCustomStem(mat, prop, stem, opts = {}) {
+  if (!OPTIONAL_CUSTOM_STEMS.has(stem)) return mat;
+  return applyCustomMap(mat, prop, `${stem}_slimshi.jpg`, opts);
+}
+
 export function dishCardUrl(dishId) {
-  const f = DISH_CARD_MAP[dishId] || `dish_card_${dishId}_slimshi.jpg`;
-  return `${DIR}${f}`;
+  const mapped = DISH_CARD_MAP[dishId];
+  if (mapped) return `${DIR}${mapped}`;
+  const stem = `dish_card_${dishId}`;
+  return OPTIONAL_CUSTOM_STEMS.has(stem) ? `${DIR}${stem}_slimshi.jpg` : null;
 }
 export function dexCardUrl(speciesId) {
-  return `${DIR}dex_${speciesId}_slimshi.jpg`;
+  const stem = `dex_${speciesId}`;
+  return OPTIONAL_CUSTOM_STEMS.has(stem) ? `${DIR}${stem}_slimshi.jpg` : null;
 }
 
 export const FISH_SKIN_MAP = {

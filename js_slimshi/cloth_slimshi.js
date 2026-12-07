@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp } from './core_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyOptionalCustomStem } from './customtex_slimshi.js';
 
 /* Cloth right against the lens dissolves with an ordered dither instead of filling the screen. */
 export function nearFade(m, extra = null, near = 0.1, far = 0.17, key = '') {
@@ -32,7 +32,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
 
 /* ---------- procedural micro-ripstop technical shell texture ----------
    Neutral high-value albedo (~0.88) with crisp 2.4 mm ripstop reinforcing grid threads and fine
-   nylon plain-weave yarns; tinted by material.color until outdoor_sleeve_fabric_slimshi.jpg streams in. */
+   nylon plain-weave yarns; tinted by material.color until an optional custom shell fabric streams in. */
 const ripstopCache = {};
 export function ripstopFabricTexture(kind = 'jacket') {
   if (ripstopCache[kind]) return ripstopCache[kind];
@@ -122,8 +122,8 @@ export function foldNormalTexture(kind = 'jacket') {
 }
 
 /* ---------- cloth materials ----------
-   Technical outdoor DWR ripstop shell for jacket/sleeves (supporting customtex_slimshi.js
-   `outdoor_sleeve_fabric_slimshi.jpg` with procedural micro-ripstop fallback) and heavy canvas
+   Technical outdoor DWR ripstop shell for jacket/sleeves (supporting optional customtex_slimshi.js
+   shell map with procedural micro-ripstop fallback) and heavy canvas
    for waders/trousers, with double-stitched felled seams and articulated elbow/knee panels. */
 const GLSL_NOISE = `
   float clh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -149,7 +149,7 @@ export function clothMaterial({ color = 0x3b4844, sheenColor = 0x8ea09a, roughne
   });
   m.normalScale.set(normalScale, normalScale);
   if (isTech) {
-    applyCustomMap(m, 'map', 'outdoor_sleeve_fabric_slimshi.jpg', {
+    applyOptionalCustomStem(m, 'map', 'outdoor_sleeve_fabric', {
       repeat: [1, 1],
       srgb: true,
       onApply: (mat) => { mat.color.copy(customTint); }

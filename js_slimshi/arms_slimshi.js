@@ -9,7 +9,7 @@ import { clamp, lerp, V } from './core_slimshi.js';
 import { ribbedCuff, knitMaterial, clothMaterial, clothTube, makeVelcroCuff } from './cloth_slimshi.js';
 import { sdMin, moveShapes } from './contact_slimshi.js';
 import { createFitter, metaArch } from './gripfit_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyOptionalCustomStem } from './customtex_slimshi.js';
 
 const handFiles = { 1: './assets_slimshi/hands/hand_right_slimshi.glb', '-1': './assets_slimshi/hands/hand_left_slimshi.glb' };
 const handLoads = {};
@@ -23,7 +23,7 @@ const PHAL = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
 
 /* ---------- Procedural Subsurface Skin Micro-Relief Fallback Texture ----------
    Seamless 256x256 macro skin albedo in warm healthy outdoor complexion with isotropic
-   triangular Langer's micro-furrows and fine pores; streams in `hand_skin_subsurface_slimshi.jpg`
+   triangular Langer's micro-furrows and fine pores; streams in optional custom skin map
    via customtex_slimshi.js when available. */
 let procSkinTex = null;
 function skinMicroTexture() {
@@ -94,7 +94,7 @@ function humanSkinMaterial(spec) {
     clearcoatRoughness: 0.55,
     envMapIntensity: 1.35
   });
-  applyCustomMap(m, 'map', 'hand_skin_subsurface_slimshi.jpg', { repeat: [3.2, 3.2], srgb: true });
+  applyOptionalCustomStem(m, 'map', 'hand_skin_subsurface', { repeat: [3.2, 3.2], srgb: true });
 
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uPalmP = { value: spec.palmP };

@@ -1841,7 +1841,7 @@ export function createSea(game) {
   // the sounder sits where the inset usually goes; at sea the inset sits just left of it
   R.pipCenter = () => {
     const E = game.engine, aspect = E.width / E.height, r = (aspect > 1 ? 0.15 : 0.12) * E.height;
-    const sonarW = E.width <= 860 ? 150 : 210, sonarR = E.width <= 860 ? 70 : 90;
+    const sonarW = E.width <= 860 ? 150 : 210, sonarR = E.width <= 860 ? 86 : 152;
     // on a narrow screen the sounder takes that whole side: keep the inset's own radius clear
     // of the left edge rather than letting it slide off (it was centred at -51 px on a 390 px
     // phone), and sit it a little higher

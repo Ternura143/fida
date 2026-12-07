@@ -10,11 +10,16 @@ import { conditions } from './conditions_slimshi.js';
 import { GEAR, setGear, hookFor, lineDiameter, liftKgFor, ownsRod } from './gear_slimshi.js';
 import { FLOAT_SKINS } from './tackle_slimshi.js';
 import { createMapArt, createTitleArt, warmMapArt } from './map_slimshi.js';
+import { createMap3D, warmMap3D } from './map3d_slimshi.js';
 import { COOKS } from './cook_slimshi.js';
 import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
-import { addXp } from './profile_slimshi.js';
-import { isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow, lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile, rarityOf, checkAchievements } from './profile_slimshi.js';
+import {
+  addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
+  lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
+  rarityOf, checkAchievements, dishBuffOf, activeMealBuff, grantMealBuff,
+  hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch
+} from './profile_slimshi.js';
 import { sfx, setSound, initAudio } from './audio_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { baitBucket, openBucket, openBaitShop, openRodShop, dexBaits } from './bait_slimshi.js';
@@ -23,7 +28,7 @@ import { createFightHud } from './fighthud_slimshi.js';
 import { createCoach, COACH } from './coach_slimshi.js';
 import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred } from './layout_slimshi.js';
-import { spotCardUrl, TITLE_HERO_URL } from './customtex_slimshi.js';
+import { spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl } from './customtex_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -219,6 +224,7 @@ export function createUI(game, engine) {
     if (ui.social && ui.social.renderTitleAuth) ui.social.renderTitleAuth();
     // prepare the chart in idle time so the first visit to the map does not stall
     warmMapArt();
+    warmMap3D();
   };
 
   ui.identity = () => {
@@ -243,19 +249,48 @@ export function createUI(game, engine) {
     setScreen(el);
   };
 
-  /* the map: an ink sketch of the swims */
+  /* World map: 3D Mountain-to-Ocean Diorama (default) with 1-click toggle to classic 2D ink chart */
+  let activeMapArt = null;
+  function disposeMapArt() {
+    if (activeMapArt && activeMapArt.dispose) {
+      try { activeMapArt.dispose(); } catch (_) { /* ignore */ }
+    }
+    activeMapArt = null;
+  }
   ui.map = () => {
+    disposeMapArt();
     game.state = 'idle';
     const t = T();
+    const zh = profile.settings.lang !== 'en';
     let sel = SPOTS.find((s) => s.id === profile.lastSpot) || SPOTS[1];
     let mode = profile.lastMode;
     const side = h('div', { class: 'paper side' });
+    const sheet = h('div', { class: 'paper sheet map-sheet-wrap' });
     let leaving = false;
-    const art = createMapArt({ SPOTS, spotOpen, lang: profile.settings.lang,
-      onPick: (id) => { sel = SPOTS.find((s) => s.id === id); renderSide(); markSel(); sfx.click(); } });
-    const svg = art.svg;
-    const sheet = h('div', { class: 'paper sheet' }, svg);
-    function markSel() { art.select(sel.id); }
+    let art = null;
+
+    function buildArt() {
+      disposeMapArt();
+      sheet.innerHTML = '';
+      const use3d = (profile.settings.mapStyle || '3d') !== '2d';
+      const toggle = h('div', { class: 'map-style-seg seg' },
+        h('button', { class: use3d ? 'on' : '', onclick: () => { if (!use3d) { sfx.click(); profile.settings.mapStyle = '3d'; save(); buildArt(); } } }, zh ? '3D 山海沙盘' : '3D Diorama'),
+        h('button', { class: !use3d ? 'on' : '', onclick: () => { if (use3d) { sfx.click(); profile.settings.mapStyle = '2d'; save(); buildArt(); } } }, zh ? '2D 水墨舆图' : '2D Ink Chart'));
+      try {
+        art = use3d
+          ? createMap3D({ SPOTS, spotOpen, lang: profile.settings.lang, initialId: sel.id, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } })
+          : createMapArt({ SPOTS, spotOpen, lang: profile.settings.lang, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } });
+      } catch (_) {
+        art = createMapArt({ SPOTS, spotOpen, lang: profile.settings.lang, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } });
+      }
+      activeMapArt = art;
+      sheet.append(art.el || art.svg, toggle);
+      markSel();
+      renderPins();
+    }
+
+    function markSel() { if (art && art.select) art.select(sel.id); }
+    function renderPins() { if (art && art.refresh) art.refresh(); }
     function renderSide() {
       side.innerHTML = '';
       const open = spotOpen(sel);
@@ -277,29 +312,33 @@ export function createUI(game, engine) {
           lockLine && h('div', { class: 'lock' }, lockLine),
           h('div', { class: 'kind' }, t.mode),
           h('div', { class: 'modes' }, sel.modes.map((m) => h('button', { class: m === mode ? 'on' : '', onclick: () => { mode = m; renderSide(); sfx.click(); } }, modeLong(m))))),
-        // the way out stays in view however short the window: the list scrolls, this does not
         h('div', { class: 'acts' },
           open
-            ? h('button', { class: 'btn seal go', onclick: () => { if (leaving) return; leaving = true; sfx.thud(); art.depart(sel.id).then(() => ui.go(sel.id, mode)); } }, t.go)
+            ? h('button', { class: 'btn seal go', onclick: () => {
+              if (leaving) return;
+              leaving = true;
+              sfx.thud();
+              Promise.resolve(art && art.depart ? art.depart(sel.id) : null).then(() => { disposeMapArt(); ui.go(sel.id, mode); });
+            } }, t.go)
             : sel.lock.type === 'buy'
               ? h('button', { class: 'btn seal go', onclick: () => { if (buySpot(sel)) { sfx.coin(); ui.toast(t.toasts.bought); renderSide(); renderPins(); } else { sfx.wrong(); ui.toast(t.toasts.poor); } } }, `${t.buy} · ${fmt(sel.lock.price)}`)
               : h('button', { class: 'btn go', disabled: true }, t.locked),
-          h('button', { class: 'btn', onclick: () => ui.title() }, t.back),
+          h('button', { class: 'btn', onclick: () => { disposeMapArt(); ui.title(); } }, t.back),
           sel.lock && sel.lock.type === 'buy' && !open && h('button', { class: 'btn', onclick: () => ui.shop('topup') }, t.shop.topup)
         )
       );
     }
-    function renderPins() { art.refresh(); }
-    renderSide(); markSel(); renderPins();
+    renderSide();
+    buildArt();
     setScreen(h('div', { class: 'screen', id: 'map' }, sheet, side));
   };
 
-  /* travelling to a swim: an ink-wash curtain with the place name covers the build */
+  /* travelling to a swim: hold the Xuan-paper mist curtain until 100% of spot fishes & shaders are warmed! */
   const curtain = h('div', { id: 'curtain' });
   root.append(curtain);
   const manual = new URLSearchParams(location.search).has('manual');
   const arrive = (spotId, mode) => {
-    // a catch slip still open from the last place goes with it
+    disposeMapArt();
     if (card.classList.contains('on') || game.state === 'reveal') { card.classList.remove('on'); game.closeReveal(); }
     setScreen(null);
     game.load(spotId, mode);
@@ -308,20 +347,44 @@ export function createUI(game, engine) {
     coach.start(game.modeId);
   };
   ui.go = (spotId, mode) => {
-    if (manual || !game.spotDef) return arrive(spotId, mode);
-    const sp = SPOTS.find((s) => s.id === spotId);
-    const zh = profile.settings.lang === 'zh';
+    if (manual) return arrive(spotId, mode);
+    const sp = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
+    const zh = profile.settings.lang !== 'en';
+    const barFill = h('i', { style: { width: '18%' } });
+    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与预加载本水域鱼群…' : 'Preparing water & warming spot species…');
     curtain.innerHTML = '';
-    curtain.append(h('div', { class: 'cn' }, h('b', {}, zh ? sp.zh : sp.en), h('span', {}, zh ? sp.noteZh : sp.noteEn), h('i', {}, MODES[mode] ? modeLong(mode) : '')));
+    curtain.append(h('div', { class: 'cn' },
+      h('b', {}, zh ? sp.zh : sp.en),
+      h('span', {}, zh ? sp.noteZh : sp.noteEn),
+      h('i', {}, MODES[mode] ? modeLong(mode) : ''),
+      h('div', { class: 'curtain-bar' }, barFill),
+      subTxt));
     curtain.classList.add('on');
     sfx.whoosh(0.3);
     setTimeout(() => {
+      game.warmingCurtain = true;
       arrive(spotId, mode);
-      // lift once the new swim has drawn a few real frames (shaders compile on the first ones)
+      const tStart = performance.now();
       let frames = 0;
-      const wait = () => { if (++frames >= 4) setTimeout(() => curtain.classList.remove('on'), 250); else requestAnimationFrame(wait); };
+      const wait = () => {
+        frames++;
+        const st = game.warmup && game.warmup.status;
+        const pct = st && st.looksTotal > 0
+          ? Math.min(98, Math.round(25 + (st.looksDone / st.looksTotal) * 55 + (st.ready ? 20 : (st.stage === 'waiting-main' || st.stage === 'compile-reveal' || st.stage === 'waiting-reveal' ? 14 : 0))))
+          : Math.min(95, 25 + frames * 12);
+        barFill.style.width = `${st && st.ready ? 100 : pct}%`;
+        const elapsed = performance.now() - tStart;
+        if ((frames >= 4 && (!st || st.ready)) || elapsed > 1850) {
+          barFill.style.width = '100%';
+          subTxt.textContent = zh ? '钓位就绪' : 'Swim ready';
+          game.warmingCurtain = false;
+          setTimeout(() => curtain.classList.remove('on'), 180);
+        } else {
+          requestAnimationFrame(wait);
+        }
+      };
       requestAnimationFrame(wait);
-    }, 450);
+    }, 280);
   };
 
   /* ---------- HUD ----------
@@ -451,53 +514,97 @@ export function createUI(game, engine) {
     const tackleChip = fishing && (rodName || lineName)
       ? h('button', { class: 'chip tk', title: zh ? '打开钓具箱' : 'Open the tackle box', onclick: () => { sfx.click(); ui.tackle(); } }, [rodName, lineName].filter(Boolean).join(' · '))
       : null;
+
+    // Offshore boat deck station & sea-zone selector pills (harbor)
+    let seaStationChip = null, seaZoneChip = null;
+    if (game.spot && game.spot.deckStations && game.spot.setStation) {
+      const curSt = game.spot.stationId || 'port';
+      const ST_LABELS = { port: ['左舷', 'Port'], stern: ['船尾', 'Stern'], bow: ['船头', 'Bow'] };
+      const stIds = Array.isArray(game.spot.deckStations) ? game.spot.deckStations.map((s) => s.id) : Object.keys(game.spot.deckStations);
+      seaStationChip = h('span', { class: 'chip seg2', role: 'group', title: zh ? '切换游艇甲板钓位' : 'Switch boat deck station' },
+        ...stIds.map((sid) => h('button', {
+          class: sid === curSt ? 'on' : '',
+          onclick: () => { if (sid !== curSt) { sfx.click(); game.spot.setStation(sid); renderWhere(); } }
+        }, (ST_LABELS[sid] || [sid, sid])[zh ? 0 : 1])));
+    }
+    if (game.spot && game.spot.seaZones && game.spot.setSeaZone) {
+      const curZn = game.spot.seaZoneId || 'kuroshio';
+      const ZN_LABELS = { reef: ['近海暗礁', 'Reef 38m'], kuroshio: ['黑潮锋面', 'Kuroshio 70m'], trench: ['深海海沟', 'Trench 130m'] };
+      const znIds = Array.isArray(game.spot.seaZones) ? game.spot.seaZones.map((z) => z.id) : Object.keys(game.spot.seaZones);
+      seaZoneChip = h('span', { class: 'chip seg2', role: 'group', title: zh ? '航行切换不同水深海域' : 'Cruise to offshore depth zone' },
+        ...znIds.map((zid) => h('button', {
+          class: zid === curZn ? 'on' : '',
+          onclick: () => {
+            const m2 = game.mode;
+            if (m2 && ['fight', 'landing'].includes(m2.state)) { ui.toast(zh ? '先把这条大鱼起水再换海域！' : 'Land this fish before changing zones!'); return; }
+            sfx.click(); game.spot.setSeaZone(zid); if (m2 && m2.reset) m2.reset(); renderWhere(); paintCond(true);
+          }
+        }, (ZN_LABELS[zid] || [zid, zid])[zh ? 0 : 1])));
+    }
+
+    const pipChip = fishing
+      ? h('button', {
+        class: `chip pip-toggle ${game.pipOn ? 'on' : ''}`,
+        title: zh ? '开关水下/漂相特写窗（快捷键 P，关闭可体验纯拟真盲钓）' : 'Toggle close-up inset camera (Key P)',
+        onclick: () => { sfx.click(); game.pipOn = !game.pipOn; renderWhere(); }
+      }, zh ? (game.pipOn ? '特写窗:开' : '盲钓:无窗') : (game.pipOn ? 'Inset:On' : 'Inset:Off'))
+      : null;
+
     put(where,
       h('div', { class: 'name' }, L(def)),
       h('div', { class: 'chips' },
         h('span', { class: 'chip clockchip', title: zh ? '钓场时刻（设置里可调一天时长）' : 'Time at the swim (day length in Settings)' }, clockText()),
-        methods, rig, tackleChip));
+        methods, rig, seaStationChip, seaZoneChip, tackleChip, pipChip));
   }
 
-  /* ---------- top right: the purse ---------- */
+  /* ---------- top right: the purse & active meal buff ---------- */
   function renderLedger() {
     const t = T();
     const idt = IDENTITIES.find((i) => i.id === profile.identity);
     const heat = heatNow();
     const zh = profile.settings.lang !== 'en';
+    const mb = activeMealBuff();
+    let buffHtml = '';
+    if (mb) {
+      const remSec = Math.max(0, Math.ceil((mb.until - Date.now()) / 1000));
+      const mm = Math.floor(remSec / 60), ss = String(remSec % 60).padStart(2, '0');
+      const desc = (zh ? mb.descZh : mb.descEn) || '';
+      buffHtml = `<span class="it meal-buff" style="--mb:${mb.color || '#d8a848'}" title="${desc.replace(/"/g, '&quot;')}"><i>${mb.icon || '🍵'}</i><b>${zh ? mb.titleZh : mb.titleEn}</b><small>${mm}:${ss}</small></span>`;
+    }
+    const coinTxt = isDev && profile.coins >= 99999999 ? '∞' : fmt(profile.coins);
     const html = [
+      buffHtml,
       idt ? `<span class="badge-id" style="background:${idt.color}">${idt.id === 'guest' ? (zh ? '访客' : 'Guest') : idt.id}</span>` : '',
-      `<span class="it coins" title="${t.coins}">${ICON.coin}<span>${fmt(profile.coins)}</span></span>`,
-      `<span class="it" title="${t.chum}">${ICON.chum}<span>${profile.chum}</span></span>`,
-      `<span class="it" title="${t.dynamite}">${ICON.boom}<span>${profile.dynamite}</span></span>`,
-      `<span class="it rv" title="${t.reviews}">${ICON.review}<span>${profile.reviews}</span></span>`,
+      `<span class="it coins" title="${t.coins}">${ICON.coin}<span>${coinTxt}</span></span>`,
       `<span class="it heat" title="${t.heat} ${Math.round(heat * 100)}%" aria-label="${t.heat} ${Math.round(heat * 100)}%">${ICON.heat}<span class="hb"><i style="width:${Math.round(heat * 100)}%"></i></span></span>`,
       `<span class="rank">${L(RANKS[profile.rank])}</span>`
     ].join('');
     if (ledger._h !== html) { ledger.innerHTML = html; ledger._h = html; }
   }
 
-  /* ---------- the dock ----------
-     Every button is one spec. Other modules add theirs the same way and then call
-     ui.renderRail():  ui.rail.add({ id, zone: 'water' | 'desk', group, order, icon,
-     label: () => text, run: () => {}, count?: () => n, hot?: () => bool, when?: () => bool, key? })
-     zone 'water' is the column at the right, zone 'desk' the row under the purse; group only
-     sorts and names them inside their dock. Counts are for things waiting on the player. */
+  /* ---------- semantic action blocks (zero "More" menus, icon + concise label paired) ----------
+     metabar (top-right utility pill): [换钓点] · [拍照] · [设置]
+     rail    (right-edge 2 blocks):
+       1. g-fish (作钓操作组): [钓具箱] · [调漂] · [饵桶] · [打窝(N)] · [雷管(N)]
+       2. g-grow (收获养成组): [鱼塘/缸] · [图鉴] · [渔具店] · [任务/赛] · [质检] */
   const zhNow = () => profile.settings.lang !== 'en';
   const meta = (fn, ...a) => (ui.meta && typeof ui.meta[fn] === 'function' ? ui.meta[fn](...a) : null);
   const fishingNow = () => ['tai', 'lure', 'sea', 'fly', 'ice'].includes(game.modeId);
-  rail.add({ id: 'chum', group: 'fish', order: 10, icon: ICON.chum, label: () => T().actions.chum, run: () => { game.doChum(); renderLedger(); }, when: fishingNow });
-  rail.add({ id: 'tune', group: 'fish', order: 20, icon: ICON.float, label: () => (zhNow() ? '调漂' : 'Set the float'), run: () => ui.tune(), when: () => game.modeId === 'tai' });
-  rail.add({ id: 'bait', group: 'fish', order: 25, icon: ICON.bait, label: () => (zhNow() ? '饵桶' : 'Bait bucket'), count: () => baitBucket.total(), run: () => openBucket(ui), when: () => ['tai', 'sea'].includes(game.modeId) });
-  rail.add({ id: 'tackle', group: 'fish', order: 30, icon: ICON.tackle, label: () => (zhNow() ? '钓具箱' : 'Tackle box'), run: () => ui.tackle(), when: fishingNow });
-  rail.add({ id: 'blast', group: 'fish', order: 40, icon: ICON.boom, label: () => T().actions.dynamite, count: () => profile.dynamite, run: () => { if (game.blast()) renderRail(); }, when: () => profile.dynamite > 0 });
-  metabar.add({ id: 'review', group: 'desk', order: 10, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
-  metabar.add({ id: 'tasks', group: 'desk', order: 20, icon: ICON.tasks, label: () => (zhNow() ? '今日任务' : 'Daily tasks'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), run: () => meta('open') });
-  metabar.add({ id: 'tours', group: 'desk', order: 30, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tournaments'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); } });
-  metabar.add({ id: 'shop', group: 'bag', order: 10, icon: ICON.shop, label: () => T().actions.shop, run: () => ui.shop() });
-  metabar.add({ id: 'aquarium', group: 'bag', order: 20, icon: ICON.tank, label: () => T().actions.aquarium, run: () => ui.aquarium() });
-  metabar.add({ id: 'dex', group: 'bag', order: 30, icon: ICON.book, label: () => T().actions.dex, run: () => ui.dex() });
+  rail.add({ id: 'tackle', group: 'fish', order: 10, icon: ICON.tackle, label: () => (zhNow() ? '钓具箱' : 'Tackle'), run: () => ui.tackle(), when: fishingNow });
+  rail.add({ id: 'tune', group: 'fish', order: 15, icon: ICON.float, label: () => (zhNow() ? '调漂' : 'Float'), run: () => ui.tune(), when: () => game.modeId === 'tai' });
+  rail.add({ id: 'bait', group: 'fish', order: 20, icon: ICON.bait, label: () => (zhNow() ? '饵桶' : 'Baits'), count: () => baitBucket.total(), run: () => openBucket(ui), when: () => ['tai', 'sea'].includes(game.modeId) });
+  rail.add({ id: 'chum', group: 'fish', order: 25, icon: ICON.chum, label: () => T().actions.chum, count: () => profile.chum || 0, showZero: true, run: () => { game.doChum(); renderLedger(); renderRail(); }, when: fishingNow });
+  rail.add({ id: 'blast', group: 'fish', order: 30, icon: ICON.boom, label: () => T().actions.dynamite, count: () => profile.dynamite || 0, showZero: true, muted: () => !(profile.dynamite > 0), run: () => { if (game.blast()) { renderRail(); renderLedger(); } } });
+
+  rail.add({ id: 'aquarium', group: 'grow', order: 10, icon: ICON.tank, label: () => (zhNow() ? '鱼塘/缸' : 'Pond/Tank'), count: () => (profile.dead && profile.dead.length) || 0, run: () => ui.aquarium() });
+  rail.add({ id: 'dex', group: 'grow', order: 20, icon: ICON.book, label: () => T().actions.dex, run: () => ui.dex() });
+  rail.add({ id: 'shop', group: 'grow', order: 30, icon: ICON.shop, label: () => T().actions.shop, run: () => ui.shop() });
+  rail.add({ id: 'tasks', group: 'grow', order: 40, icon: ICON.tasks, label: () => (zhNow() ? '任务/赛' : 'Quests'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), goldDot: true, run: () => meta('open') });
+  rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
+  rail.add({ id: 'review', group: 'grow', order: 50, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
+
   metabar.add({ id: 'map', group: 'sys', order: 10, icon: ICON.map, label: () => T().actions.map, run: () => ui.map() });
-  metabar.add({ id: 'photo', group: 'sys', order: 20, icon: ICON.camera, label: () => (zhNow() ? '拍照' : 'Photo'), key: 'P', run: () => ui.photo && ui.photo.toggle(true) });
+  metabar.add({ id: 'photo', group: 'sys', order: 20, icon: ICON.camera, label: () => (zhNow() ? '拍照' : 'Photo'), run: () => ui.photo && ui.photo.toggle(true) });
   metabar.add({ id: 'settings', group: 'sys', order: 30, icon: ICON.gear, label: () => T().actions.settings, run: () => ui.settings() });
   function renderRail() { rail.render(); metabar.render(); }
   // one door for other modules: the zone decides which dock the button lands in
@@ -715,62 +822,109 @@ export function createUI(game, engine) {
         game.liveWellButton = true;
         out.push(h('button', { class: 'btn jade wide', onclick: () => { if (gone) return; gone = true; game.mode.addLiveBait(c); after.textContent = zh ? '放进活舱了：按 B 换活饵钓组' : 'In the live well: press B for the live-bait rig'; sfx.splash(0.3); renderLedger(); setTimeout(closeCard, 900); } }, zh ? '放活舱做饵' : 'Live well (bait)'));
       }
+    } else if (c.kind === 'dead') {
+      if (c.carcass && game.social) {
+        out.push(h('button', { class: 'btn seal', onclick: async (e) => { e.currentTarget.disabled = true; const got = await game.social.sellCarcass(c); if (got) { c.carcass = null; after.textContent = cc.soldFor(got); } renderLedger(); setTimeout(closeCard, 900); } }, `${cc.sell} +${fmt(c.price || 0)}`));
+      } else {
+        out.push(h('button', { class: 'btn seal', onclick: () => done('sell') }, `${zh ? '折价变卖' : 'Sell discounted'} +${fmt(sellValue(c))}`));
+      }
+      out.push(h('button', { class: 'btn jade', onclick: () => done('chum') }, `${zh ? '剁制重窝' : 'Heavy chum'} +${chumValue(c)}`));
+      if (SPECIES[c.id]) {
+        out.push(h('button', { class: 'btn cook', onclick: () => { if (gone) return; gone = true; sfx.click(); card.classList.remove('on'); hud.classList.add('cooking'); game.startCook(c); } }, zh ? '重火做熟食' : 'Braise / Fry'));
+      }
+      out.push(h('button', { class: 'btn', disabled: true, title: zh ? '已翻肚的死鱼不能放进活水鱼塘或放流' : 'Dead fish cannot be kept alive or released' }, zh ? '已翻肚(禁入塘)' : 'Dead (no tank)'));
+      out.push(h('button', { class: 'btn', onclick: () => done('discard') }, zh ? '清理丢弃' : 'Discard'));
     } else if (c.kind === 'shiba') {
       out.push(h('button', { class: 'btn seal', onclick: () => done('adopt') }, cc.adopt));
       out.push(h('button', { class: 'btn', onclick: () => done('release') }, cc.release));
     } else {
-      // a fish blasted in someone's online pond: the fishmonger takes it at under half price
       if (c.carcass && game.social) out.push(h('button', { class: 'btn seal', onclick: async (e) => { e.currentTarget.disabled = true; const got = await game.social.sellCarcass(c); if (got) { c.carcass = null; after.textContent = cc.soldFor(got); } renderLedger(); setTimeout(closeCard, 900); } }, `${cc.sell} +${fmt(c.price || 0)}`));
       out.push(h('button', { class: 'btn', onclick: () => done('discard') }, zh ? '扔掉' : 'Throw away'));
     }
     return out;
   }
-  /* the kitchen picker and the serve button over the cook scene */
+  /* the kitchen picker and the serve/banquet dual-reward panel over the cook scene */
   const cookUi = h('div', { id: 'cookui', class: 'hidden' });
   root.append(cookUi);
-  // the kitchen is a scene of its own: the swim's HUD gets out of the way while it is up
   bus.on('cook-ready', (c) => {
-    const zh = profile.settings.lang === 'zh';
+    const zh = profile.settings.lang !== 'en';
     const sp = SPECIES[c.id];
     const fishZh = sp ? sp.zh : '', fishEn = sp ? sp.en : '';
     hud.classList.add('cooking');
     cookUi.className = 'pick';
     cookUi.innerHTML = '';
-    // a dish is chosen, not a kitchen: each kitchen lists only what it makes of this catch
     const start = (k, d) => {
       sfx.thud(); cookUi.className = 'cooking'; cookUi.innerHTML = '';
       put(cookUi, h('div', { class: 'now' }, dishName(d, c, zh ? 'zh' : 'en', fishZh, fishEn), h('span', { class: 'by' }, zh ? k.zh : k.en), h('span', { class: 'st' }, '★'.repeat(k.stars))), h('div', { class: 'step' }, ''));
       game.chooseCook(k.key, d.id);
     };
     put(cookUi,
-      h('div', { class: 'ttl' }, zh ? '送去哪家，做成什么？' : 'Which kitchen, which dish?'),
+      h('div', { class: 'ttl' }, c.kind === 'dead'
+        ? (zh ? '趁鲜重火烹制（已自动过滤生食与清蒸）' : 'Cook heavy savory dish (raw/steamed excluded for dead fish)')
+        : (zh ? '送去哪家主厨？每道名菜皆附带 20 分钟垂钓食补增益' : 'Choose a kitchen & dish — every dish grants a 20-min angling buff')),
       h('div', { class: 'cards' }, COOKS.map((k, i) => {
         const list = game.cook.dishesFor(c, k.key);
         return h('div', { class: `ck ${k.stars >= 5 ? 'five' : ''} ${list.length ? '' : 'none'}`, style: { animationDelay: `${i * 70}ms` } },
           h('b', {}, zh ? k.zh : k.en),
-          h('span', { class: 'st' }, '★'.repeat(k.stars) + (k.stars >= 5 ? (zh ? ' 好评' : ' review') : '')),
+          h('span', { class: 'st' }, '★'.repeat(k.stars) + (k.stars >= 5 ? (zh ? ' 名厨' : ' Michelin') : '')),
           h('p', {}, zh ? k.noteZh : k.noteEn),
           list.length
-            ? h('div', { class: 'dishes' }, list.map((d) => h('button', { class: 'dish', title: (zh ? d.stepsZh : d.stepsEn).join(' → '), onclick: () => start(k, d) },
-                h('span', { class: 'dn' }, dishName(d, c, zh ? 'zh' : 'en', fishZh, fishEn)),
-                h('small', {}, (zh ? d.stepsZh : d.stepsEn).slice(0, 3).join(' · ')))))
-            : h('p', { class: 'nodish' }, zh ? '这家不做这个' : 'Not on their menu'));
+            ? h('div', { class: 'dishes' }, list.map((d) => {
+              const bf = dishBuffOf(d.id, c, { kitchen: k.key, stars: k.stars });
+              const cardSrc = dishCardUrl(d.id);
+              return h('button', { class: 'dish dish-rich', title: (zh ? d.stepsZh : d.stepsEn).join(' → '), onclick: () => start(k, d) },
+                cardSrc && h('img', { class: 'dish-pic', src: cardSrc, alt: '', loading: 'lazy', onerror: (e) => { e.currentTarget.style.display = 'none'; } }),
+                h('div', { class: 'dish-meta' },
+                  h('span', { class: 'dn' }, dishName(d, c, zh ? 'zh' : 'en', fishZh, fishEn)),
+                  bf && h('span', { class: 'dish-buff', style: { color: bf.color } }, `${bf.icon} ${zh ? bf.titleZh : bf.titleEn} · ${zh ? bf.descZh : bf.descEn}`),
+                  h('small', {}, (zh ? d.stepsZh : d.stepsEn).slice(0, 3).join(' · '))));
+            }))
+            : h('p', { class: 'nodish' }, zh ? '这家不做此鱼（或需鲜活鱼）' : 'Not available for this catch'));
       })),
       h('button', { class: 'btn ghost back', onclick: () => { cookUi.className = 'hidden'; hud.classList.remove('cooking'); game.closeCook(); } }, zh ? '算了，放回鱼护' : 'Never mind'));
   });
-  // the step the cook is on, under the dish's name
   bus.on('cook-step', (s) => {
     const el = cookUi.querySelector('.step');
     if (!el) return;
-    const zh = profile.settings.lang === 'zh';
+    const zh = profile.settings.lang !== 'en';
     el.textContent = `${s.i + 1}/${s.n}  ${zh ? s.zh : s.en}`;
     el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
   });
-  bus.on('cook-done', () => {
+  bus.on('cook-done', (kitchenKey, c, dishId) => {
     const zh = zhNow();
-    cookUi.className = 'done';
+    const kKey = kitchenKey || 'siji';
+    const dId = dishId || (game.cook && game.cook.dish && game.cook.dish.id) || 'qingzheng';
+    const bf = dishBuffOf(dId, c, { kitchen: kKey });
+    cookUi.className = 'done cook-done-panel';
     cookUi.innerHTML = '';
-    put(cookUi, h('button', { class: 'btn seal', onclick: () => { sfx.coin(); cookUi.className = 'hidden'; hud.classList.remove('cooking'); addXp(15); game.closeCook(); ui.toast(zh ? '上桌了，XP +15' : 'Served. XP +15'); } }, zh ? '上桌' : 'Serve'));
+    const finishCook = () => {
+      cookUi.className = 'hidden';
+      hud.classList.remove('cooking');
+      game.closeCook();
+      renderLedger();
+      renderRail();
+    };
+    put(cookUi,
+      h('div', { class: 'paper cook-reward-card' },
+        bf && h('div', { class: 'cr-head' },
+          h('span', { class: 'cr-ico' }, bf.icon),
+          h('div', {},
+            h('b', {}, zh ? `佳肴出锅 · 【${bf.titleZh}】` : `Dish Ready · ${bf.titleEn}`),
+            h('div', { class: 'cr-desc' }, zh ? bf.descZh : bf.descEn))),
+        h('div', { class: 'cr-acts' },
+          h('button', { class: 'btn seal', onclick: () => {
+            sfx.coin();
+            const res = grantMealBuff(dId, c, { kitchen: kKey });
+            finishCook();
+            const extra = res.coins > 0 ? (zh ? `，食神赏金 +${fmt(res.coins)}` : `, Bounty +${fmt(res.coins)}`) : res.chum > 0 ? (zh ? `，获赠秘制窝料 +${res.chum}` : `, Chum +${res.chum}`) : '';
+            ui.toast(zh ? `已享用佳肴！激活 ${res.durationMin} 分钟【${bf.titleZh}】增益${extra}` : `Enjoyed! ${res.durationMin}m ${bf.titleEn} active${extra}`);
+          } }, zh ? `自己享用（激活 20 分钟${bf ? bf.titleZh : '食补'}）` : 'Eat Now (20m Angling Buff)'),
+          h('button', { class: 'btn jade', onclick: () => {
+            sfx.coin();
+            const res = hostBanquetReward(dId, c, { kitchen: kKey });
+            finishCook();
+            ui.toast(zh ? `已摆上自家鱼塘宴席！好客礼金 +${fmt(res.coins)}，并获 ${res.durationMin} 分钟余香增益` : `Set on courtyard banquet table! +${fmt(res.coins)} coins & ${res.durationMin}m buff`);
+          } }, zh ? '摆上自家鱼塘设宴款待好友（领礼金 + 涨亲密度）' : 'Host on Pond Banquet Table (+Coins & Kinship)'))));
   });
 
   function closeCard() {
@@ -1077,12 +1231,12 @@ export function createUI(game, engine) {
     }, { wide: true });
   };
 
-  /* the aquarium: the room fills the screen, the list sits on a slip at the right (at the
-     bottom on a tall screen). An empty tank says how to fill it. */
+  /* Private Pond & Home Aquarium: dual-scene toggle ('pond' <-> 'tank'), interactive pellet feeding,
+     close-up fish follow camera, and dead-fish cleanup / heavy-chum / braise station. */
   ui.aquarium = () => {
     const t = T(), at = t.aquarium;
     const zh = zhNow();
-    game.openAquarium();
+    game.openAquarium(profile.settings.aqMode || 'pond');
     game.paused = true;
     const panel = h('div', { class: 'paper aq-panel', role: 'dialog', 'aria-label': at.title });
     const el = h('div', { class: 'screen', id: 'aquarium', style: { pointerEvents: 'none' } }, panel);
@@ -1097,32 +1251,77 @@ export function createUI(game, engine) {
     function paint() {
       panel.innerHTML = '';
       const n = profile.aquarium.length;
+      const curMode = (game.aq && game.aq.getSceneMode && game.aq.getSceneMode()) || 'pond';
+      const topCtl = h('div', { class: 'aq-topbar' },
+        h('div', { class: 'seg' },
+          h('button', { class: curMode === 'pond' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'pond'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('pond'); paint(); } }, zh ? '后院私家鱼塘' : 'Courtyard Pond'),
+          h('button', { class: curMode === 'tank' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'tank'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('tank'); paint(); } }, zh ? '室内生态巨缸' : 'Indoor Tank')),
+        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Sprinkle Food'));
+
       const list = h('div', { class: 'aq-list' });
       for (const [i, c] of profile.aquarium.entries()) {
         const isFish = c.kind === 'fish';
-        const nm = isFish ? L(SPECIES[c.id]) : L(SPECIALS.shiba);
-        list.append(h('div', { class: 'aq-row' },
-          isFish ? h('img', { src: thumb(SPECIES[c.id].look), alt: '' }) : h('div', { class: 'shiba' }, '柴'),
-          h('div', {}, h('div', { class: 't' }, nm), h('div', { class: 's' }, isFish ? `${c.weightKg} kg · Fida ${c.q}` : `${c.weightKg} kg`)),
+        const sp = SPECIES[c.id] || SPECIES.crucian;
+        const nm = isFish ? L(sp) : L(SPECIALS.shiba);
+        const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
+        list.append(h('div', { class: `aq-row ${focusedNow ? 'focused' : ''}`, onclick: () => {
+          if (!isFish || !game.aq || !game.aq.focusFish) return;
+          sfx.click();
+          game.aq.focusFish(focusedNow ? null : c);
+          paint();
+        } },
+          isFish ? h('img', { src: thumb(sp.look), alt: '' }) : h('div', { class: 'shiba' }, '柴'),
+          h('div', {},
+            h('div', { class: 't' }, nm, focusedNow && h('span', { class: 'aq-tag' }, zh ? '特写中' : 'Tracking')),
+            h('div', { class: 's' }, isFish ? `${c.weightKg} kg · Fida ${c.q}` : `${c.weightKg} kg`)),
           h('div', { class: 'b' },
-            isFish && h('button', { class: 'btn', onclick: () => {
+            isFish && h('button', { class: 'btn', onclick: (e) => {
+              e.stopPropagation();
               if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
               profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
             } }, at.feed),
-            h('button', { class: 'btn', onclick: () => { profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release))));
+            h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release))));
       }
-      if (profile.dead.length) {
-        list.append(h('div', { class: 'sec' }, at.dead), h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3, 1fr)' } }, profile.dead.slice(-12).map((c) =>
-          h('div', { class: 'cell dead', style: { padding: '6px' } },
-            h('img', { src: thumb(SPECIES[c.id].look), alt: '', style: { width: '100%', height: '30px', objectFit: 'contain', transform: 'scaleY(-1)' } }),
-            h('div', { class: 'lockline' }, t.catchCard.deadNote)))));
+      if (profile.dead && profile.dead.length) {
+        list.append(
+          h('div', { class: 'sec aq-dead-head' },
+            h('span', {}, `${at.dead} (${profile.dead.length})`),
+            h('div', { class: 'aq-dead-acts' },
+              h('button', { class: 'btn sm seal', onclick: () => {
+                const r = sellDeadAll();
+                sfx.coin();
+                ui.toast(zh ? `已折价变卖 ${r.count} 尾冰鲜死鱼，获得 +${fmt(r.coins)} 金币` : `Sold ${r.count} dead fish for +${fmt(r.coins)} coins`);
+                paint(); renderLedger(); renderRail();
+              } }, zh ? '一键变卖' : 'Sell All'),
+              h('button', { class: 'btn sm jade', onclick: () => {
+                const r = chumDeadAll();
+                sfx.click();
+                ui.toast(zh ? `已将 ${r.count} 尾死鱼剁制为重腥窝料 +${r.chum}（+40% 加成）` : `Ground ${r.count} dead fish into +${r.chum} heavy chum`);
+                paint(); renderLedger(); renderRail();
+              } }, zh ? '全剁重窝(+40%)' : 'Grind Chum'))),
+          h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }, profile.dead.slice(-12).map((c) =>
+            h('div', { class: 'cell dead aq-dead-cell' },
+              h('img', { src: thumb(SPECIES[c.id] ? SPECIES[c.id].look : 'crucian'), alt: '', style: { width: '100%', height: '32px', objectFit: 'contain', transform: 'scaleY(-1)' } }),
+              h('div', { class: 's' }, `${SPECIES[c.id] ? L(SPECIES[c.id]) : ''} · ${c.weightKg}kg`),
+              h('button', { class: 'btn sm', onclick: () => {
+                sfx.click();
+                removeDeadCatch(c);
+                close();
+                hud.classList.add('cooking');
+                game.startCook({ ...c, kind: 'dead' });
+              } }, zh ? '去红烧/干炸' : 'Cook Heavy')))));
       }
       put(panel,
-        h('h2', {}, at.title),
-        h('p', { class: 'note' }, n ? `${n} ${zh ? '条' : 'kept'}` + (zh ? '，拖动画面转一圈看看。' : '. Drag to look around the tank.') : (zh ? '还没有鱼。' : 'No fish yet.')),
-        n || profile.dead.length ? list : h('div', { class: 'aq-empty' }, h('div', {}, h('b', {}, zh ? '水族馆还空着' : 'The tank is empty'),
-          zh ? '钓到喜欢的鱼，在过秤单上点「放进水族馆」，它就会游在这里。喂窝料能让它长胖、指数变高。' : 'Land a fish you like and choose "Keep in aquarium" on its weigh slip: it will swim here. Feeding it chum makes it heavier and raises its index.')),
-        h('div', { class: 'aq-foot' }, h('button', { class: 'btn seal', onclick: close }, t.reviewDesk.close)));
+        h('h2', {}, curMode === 'pond' ? (zh ? '私家鱼塘与待客席' : 'Private Courtyard Pond') : at.title),
+        topCtl,
+        h('p', { class: 'note' }, n
+          ? `${n} ${zh ? '尾游弋中 · 点鱼行可拉近特写，拖动画面自由环视' : 'swimming · Click a row to track up close, drag to orbit'}`
+          : (zh ? '鱼塘还空着。' : 'No live fish yet.')),
+        n || (profile.dead && profile.dead.length) ? list : h('div', { class: 'aq-empty' }, h('div', {}, h('b', {}, zh ? '鱼塘与巨缸还空着' : 'Pond & tank are empty'),
+          zh ? '钓到中意的大鱼，在过秤单点「放进水族馆」就会养在这里；好友来你家串门看到的也是这片鱼塘！' : 'Keep prized catches on the weigh slip: they live here, and friends who visit see this exact courtyard pond!')),
+        h('div', { class: 'aq-foot' },
+          game.social && h('button', { class: 'btn', onclick: () => { close(); game.social.open('ponds'); } }, zh ? '去好友鱼塘串门' : 'Visit Friends'),
+          h('button', { class: 'btn seal', onclick: close }, t.reviewDesk.close)));
     }
     paint();
   };
@@ -1132,21 +1331,24 @@ export function createUI(game, engine) {
     modal((p) => {
       p.append(h('h2', {}, dt.title));
       const got = Object.keys(SPECIES).filter((id) => profile.dex[id]).length;
-      p.append(h('p', { class: 'note' }, `${got} / ${Object.keys(SPECIES).length}`));
-      p.append(h('div', { class: 'grid' }, Object.entries(SPECIES).map(([id, sp]) => {
+      p.append(h('p', { class: 'note' }, `${got} / ${Object.keys(SPECIES).length}` + (isDev ? (zh ? ' · 开发者模式：点击任意鱼即可指定为下一竿必咬目标' : ' · Dev: click any species to set as next bite') : '')));
+      p.append(h('div', { class: 'grid dex-grid' }, Object.entries(SPECIES).map(([id, sp]) => {
         const d = profile.dex[id];
-        // developer mode only: click a fish to make it the next one on the hook (the F2 panel's
-        // devTarget, reachable where the player looks for fish)
         const devPick = isDev ? {
           role: 'button', tabindex: '0', title: zh ? `下一口：${L(sp)}` : `Next bite: ${L(sp)}`,
           onclick: () => { profile.devTarget = { id, len: Math.round((sp.len[0] + sp.len[1]) / 2) }; save(); ui.toast(zh ? `下一口：${L(sp)}` : `Next bite: ${L(sp)}`); },
           onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } }
         } : {};
+        const tipLine = d && (zh ? sp.tipZh : sp.tipEn);
+        const cardArt = d ? dexCardUrl(id) : null;
         return h('div', { class: `cell ${d ? '' : 'unknown'} dexfish${isDev ? ' devpick' : ''}`, ...devPick },
-          h('img', { src: thumb(sp.look), alt: '', style: { width: '100%', height: '64px', objectFit: 'contain', filter: d ? 'none' : 'brightness(0) opacity(.35)' } }),
+          h('div', { class: 'dex-art-wrap' },
+            cardArt && h('img', { class: 'dex-card-bg', src: cardArt, alt: '', loading: 'lazy', onerror: (e) => { e.currentTarget.remove(); } }),
+            h('img', { class: 'dex-3d-thumb', src: thumb(sp.look), alt: '', style: { width: '100%', height: '68px', objectFit: 'contain', filter: d ? 'none' : 'brightness(0) opacity(.35)' } })),
           h('div', { class: 't' }, d ? L(sp) : '？'),
-          h('div', { class: 's' }, d ? `${dt.best} ${d.best} kg  Fida ${d.bestQ}` : dt.unknown),
-          h('span', { class: 's', style: { color: RARITY[sp.rarity].color === '#dfe6e1' ? 'var(--ink-3)' : 'var(--ink-2)' } }, L(RARITY[sp.rarity])),
+          h('div', { class: 's' }, d ? `${dt.best} ${d.best} kg · Fida ${d.bestQ}` : dt.unknown),
+          h('span', { class: 's', style: { color: RARITY[sp.rarity].color === '#dfe6e1' ? 'var(--ink-3)' : 'var(--ink-2)' } }, `${L(RARITY[sp.rarity])} · ${sp.len[0]}–${sp.len[1]}cm`),
+          tipLine && h('div', { class: 'dex-tip' }, tipLine),
           dexBaits(id, h)
         );
       })));
@@ -1160,8 +1362,7 @@ export function createUI(game, engine) {
     }, { wide: true });
   };
 
-  /* settings: four short sections. Everything is re-read when the language changes, so the
-     panel itself switches with it. Clearing the save asks again on the spot, not in a browser box. */
+  /* settings: display/sound, control/feel customization, swim clock/weather, tutorials, & save */
   ui.settings = () => {
     modal((p) => {
       const body = h('div');
@@ -1180,12 +1381,21 @@ export function createUI(game, engine) {
         const clockOut = h('b', { class: 'clockread' }, fmtH(game.hour || 0));
         const mode = game.modeId;
         put(body,
-          h('div', { class: 'set-sec' }, Z('画面与声音', 'Display and sound')),
+          h('div', { class: 'set-sec' }, Z('画面与声音', 'Display & Audio')),
           row(s.lang, seg([['zh', '中文'], ['en', 'English']], profile.settings.lang, (v) => { profile.settings.lang = v; save(); renderAll(); })),
-          row(s.quality, seg([['auto', Z('自动', 'Auto')], ['low', s.low], ['medium', s.medium], ['high', s.high]], profile.settings.quality, (v) => { profile.settings.quality = v; save(); if (v !== 'auto') engine.setQuality(v); })),
+          row(s.quality, seg([['auto', Z('自适应丝滑', 'Auto Smooth')], ['low', s.low], ['medium', s.medium], ['high', s.high]], profile.settings.quality, (v) => { profile.settings.quality = v; save(); if (v !== 'auto') engine.setQuality(v); })),
+          row(Z('选图界面', 'World Map'), seg([['3d', Z('3D 山海沙盘', '3D Diorama')], ['2d', Z('2D 水墨舆图', '2D Ink Chart')]], profile.settings.mapStyle || '3d', (v) => { profile.settings.mapStyle = v; save(); })),
           row(s.sound, seg([[true, s.on], [false, s.off]], profile.settings.sound, (v) => { profile.settings.sound = v; save(); setSound(v, profile.settings.volume); })),
           row(Z('配乐', 'Music'), seg([[true, s.on], [false, s.off]], profile.settings.music !== false, (v) => { profile.settings.music = v; save(); if (ui.music) ui.music.setOn(v); })),
-          swim && h('div', { class: 'set-sec' }, Z('钓场', 'At the swim')),
+
+          h('div', { class: 'set-sec' }, Z('手感、防晕与拟真视角', 'Controls, Comfort & Realism')),
+          row(Z('搏鱼操控', 'Fight Control'), seg([['pump', Z('拟真扬竿+压竿收线', 'Pump & Wind (Pro)')], ['classic', Z('简易单键辅助', '1-Button Assist')]], profile.settings.fightControl || 'pump', (v) => { profile.settings.fightControl = v; save(); })),
+          row(Z('海钓防晕', 'Boat Stability'), seg([['comfort', Z('双膝缓冲稳定', 'Knee Damped')], ['steady', Z('超稳防晕', 'Ultra Steady')], ['realistic', Z('写实涌浪', 'Raw Swell')]], profile.settings.seaMotion || 'comfort', (v) => { profile.settings.seaMotion = v; save(); })),
+          row(Z('镜头反馈', 'Camera Feel'), seg([['natural', Z('自然重量', 'Natural')], ['calm', Z('静谧护眼', 'Calm')], ['intense', Z('强烈反馈', 'Intense')]], profile.settings.camShake || 'natural', (v) => { profile.settings.camShake = v; save(); })),
+          row(Z('特写画中画', 'Close-up Inset'), seg([[true, Z('开启 (P)', 'On (P)')], [false, Z('关闭(纯盲钓)', 'Off (Purist)')]], !!game.pipOn, (v) => { game.pipOn = v; renderWhere(); })),
+          row(Z('第一人称手部', '1st-Person Hands'), seg([[false, Z('关闭(清爽默认)', 'Off (Clean)')], [true, Z('开启(实验手部)', 'On (Biomech)')]], !!profile.settings.showHands, (v) => { if (game.setHandsVisible) game.setHandsVisible(v); else { profile.settings.showHands = v; save(); } })),
+
+          swim && h('div', { class: 'set-sec' }, Z('钓场环境', 'Swim Environment')),
           swim && row(Z('时间', 'Time'), seg([['dawn', Z('黎明', 'Dawn')], ['morning', Z('上午', 'Morning')], ['noon', Z('正午', 'Noon')], ['golden', Z('傍晚', 'Golden')], ['dusk', Z('黄昏', 'Dusk')], ['night', Z('夜里', 'Night')]], game.timeName, (v) => { game.setTime(v); renderWhere(); })),
           swim && row(Z('天气', 'Weather'), seg([['clear', Z('晴', 'Clear')], ['cloudy', Z('多云', 'Cloudy')], ['mist', Z('起雾', 'Mist')], ['rain', Z('下雨', 'Rain')], ['snow', Z('下雪', 'Snow')], ['storm', Z('雷雨', 'Storm')]], game.weatherName, (v) => { game.setTime(game.timeName, v); })),
           swim && row(Z('钓场时刻', 'Clock'), h('div', { class: 'clockrow' },
@@ -1193,14 +1403,14 @@ export function createUI(game, engine) {
           row(Z('一天时长', 'Day length'), seg([[0, Z('停住', 'Stopped')], [5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '60 min']], game.timeFlow ? game.dayMinutes : 0, (v) => {
             profile.settings.timeFlow = v > 0; profile.settings.dayMinutes = v || game.dayMinutes; game.timeFlow = v > 0; if (v) game.dayMinutes = v; save();
           })),
-          row(Z('季节', 'Season'), seg([['auto', Z('跟随日期', 'Today')], ['spring', Z('春', 'Spring')], ['summer', Z('夏', 'Summer')], ['autumn', Z('秋', 'Autumn')], ['winter', Z('冬', 'Winter')]], profile.settings.season || 'auto', (v) => { game.setSeason(v); renderWhere(); })),
-          h('div', { class: 'set-sec' }, Z('教程', 'Tutorials')),
-          row(Z('教程', 'Tutorials'), h('div', { class: 'acts' },
-            swim && COACH[mode] && h('button', { class: 'btn', onclick: () => { ui.closeModals(); coach.start(mode, true); } }, Z(`重看${modeShort(mode)}教程`, `Replay the ${modeShort(mode).toLowerCase()} tutorial`)),
-            h('button', { class: 'btn', onclick: () => { profile.tutorial = {}; save(); ui.toast(Z('教程已重置：每种钓法第一次会再教一遍。', 'Tutorials reset: each method teaches again the first time.')); paint(); } }, Z('全部重新教', 'Reset all')))),
-          row(Z('提示', 'Hints'), h('div', { class: 'acts' },
-            h('button', { class: 'btn', onclick: () => { profile.hintSeen = {}; save(); ui.toast(Z('提示会重新带上完整说明。', 'Hints will carry the full sentence again.')); } }, Z('重新显示完整说明', 'Show full explanations again')))),
-          h('div', { class: 'set-sec' }, Z('存档', 'Save')),
+          row(Z('季节', 'Season'), seg([['auto', Z('跟随日期', 'Today')], ['spring', Z('春', 'Spring')], ['summer', Z('夏', 'Spring') === 'Spring' ? 'Summer' : '夏'], ['autumn', Z('秋', 'Autumn')], ['winter', Z('冬', 'Winter')]], profile.settings.season || 'auto', (v) => { game.setSeason(v); renderWhere(); })),
+          h('div', { class: 'set-sec' }, Z('钓鱼入门手账与教程', 'Angling Guide & Tutorials')),
+          row(Z('钓法教练', 'Method Coach'), h('div', { class: 'acts' },
+            swim && COACH[mode] && h('button', { class: 'btn', onclick: () => { ui.closeModals(); coach.start(mode, true); } }, Z(`重看${modeShort(mode)}要领`, `Replay ${modeShort(mode)} guide`)),
+            h('button', { class: 'btn', onclick: () => { profile.tutorial = {}; save(); ui.toast(Z('教程已重置：每种钓法第一次会再教一遍。', 'Tutorials reset.')); paint(); } }, Z('重置全部引导', 'Reset all')))),
+          row(Z('按键提示', 'Key Hints'), h('div', { class: 'acts' },
+            h('button', { class: 'btn', onclick: () => { profile.hintSeen = {}; save(); ui.toast(Z('提示条已恢复显示完整钓鱼原理。', 'Full principle hints restored.')); } }, Z('恢复显示原理说明', 'Show full tips')))),
+          h('div', { class: 'set-sec' }, Z('存档管理', 'Save Data')),
           row(s.identity, h('span', {}, profile.identity || '-')),
           row(s.reset, h('div', { class: 'acts' },
             confirmReset
@@ -1229,6 +1439,11 @@ export function createUI(game, engine) {
   bus.on('blast', (dead) => { ui.toast(T().toasts.blast(dead.length)); renderRail(); renderLedger(); });
   bus.on('spot-loaded', () => { renderWhere(); renderLedger(); renderRail(); });
   bus.on('sea-rig', () => renderWhere());
+  bus.on('sea-station', () => renderWhere());
+  bus.on('sea-zone', () => { renderWhere(); paintCond(true); });
+  bus.on('pip-toggled', (on) => { renderWhere(); ui.toast(zhNow() ? (on ? '已开启水下/漂相特写窗' : '已关闭特写窗：进入纯享拟真盲钓视角') : (on ? 'Inset camera On' : 'Inset camera Off (Purist mode)')); });
+  bus.on('meal-buff-changed', () => renderLedger());
+  bus.on('profile-restored', () => { renderWhere(); renderLedger(); renderRail(); });
   bus.on('season', () => { renderWhere(); paintCond(true); });
   bus.on('tasks-changed', () => renderRail());
   bus.on('bucket-changed', () => renderRail());
@@ -1417,6 +1632,8 @@ export function createUI(game, engine) {
     const zh = zhNow();
     const playing = game.state === 'play' && !ui.screen;
     const narrow = W < 640, portrait = W < H;
+    const calmWait = !!(playing && m && ['waiting', 'settling', 'drift', 'retrieve', 'jig', 'drop'].includes(m.state));
+    hud.classList.toggle('calm-wait', calmWait);
     hud.classList.toggle('fighting', !!(playing && m && m.state === 'fight'));
     hud.classList.toggle('revealing', game.state === 'reveal');
     hud.classList.toggle('narrow', narrow);
@@ -1639,9 +1856,10 @@ export function createUI(game, engine) {
     }
     // the water dock: between the desk bar and the action corner, folding to fit
     const bandTop = Math.round(mbr.b + 12);
-    // the sounder is bolted to the right-hand side too: the dock lives above it
+    // the sounder sits to the left of the dock: only stop above it if their horizontal columns actually overlap
     const sr = vis(sonar) ? rectOf(sonar) : null;
-    const bandBot = Math.round(Math.min(H - pad - (game.input.touch ? 96 : 100) - 14, sr && sr.r > W - pad - railW - 10 ? sr.y - 12 : 1e4));
+    const railLeft = W - 12 - rail.el.offsetWidth;
+    const bandBot = Math.round(Math.min(H - pad - (game.input.touch ? 96 : 100) - 14, sr && sr.r > railLeft + 2 ? sr.y - 12 : 1e4));
     rail.fit(Math.max(60, bandBot - bandTop));
     const rh = rail.el.offsetHeight;
     const rtop = Math.round(bandTop + Math.max(0, (bandBot - bandTop - rh) / 2));
