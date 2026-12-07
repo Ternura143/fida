@@ -15,6 +15,7 @@ import { COOKS } from './cook_slimshi.js';
 import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
+import { openArmory } from './armory_slimshi.js';
 import {
   addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
   lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
@@ -462,8 +463,8 @@ export function createUI(game, engine) {
      fills to the strike window, and the needle tells you where the lift landed. */
   const strikeBtn = h('button', { id: 'strike', class: 'hidden', onpointerdown: (e) => {
     e.stopPropagation(); e.preventDefault();
-    // on the float it is the lift (a click); for a lure, jig or fly it is the hook-set (Space)
-    if (strikeBtn.classList.contains('bite')) { game.injectSpace = true; game.input.pressed = true; }
+    if (strikeBtn.classList.contains('land-ready')) { game.injectSpace = true; game.input.keyPressed.add('Space'); }
+    else if (strikeBtn.classList.contains('bite')) { game.injectSpace = true; game.input.pressed = true; }
     else game.input.pressed = true;     // a click only: holding must not raise the pole into a new cast
     sfx.click();
   } }, h('span', { class: 'w' }), h('kbd', { class: 'cap k' }));
@@ -638,23 +639,20 @@ export function createUI(game, engine) {
     if (ledger._h !== html) { ledger.innerHTML = html; ledger._h = html; }
   }
 
-  /* ---------- semantic action blocks (zero "More" menus, icon + concise label paired) ----------
+  /* ---------- semantic action blocks (zero "More" menus, unified 1-door "渔具" hub) ----------
      metabar (top-right utility pill): [换钓点] · [拍照] · [设置]
      rail    (right-edge 2 blocks):
-       1. g-fish (作钓操作组): [钓具箱] · [调漂] · [饵桶] · [打窝(N)] · [雷管(N)]
-       2. g-grow (收获养成组): [鱼塘/缸] · [图鉴] · [渔具店] · [任务/赛] · [质检] */
+       1. g-fish (作钓与渔具组): [渔具 (我的/商店全品类)] · [打窝(N)] · [雷管(N)]
+       2. g-grow (收获与养成组): [鱼塘/缸] · [图鉴] · [任务/赛] · [钓赛] · [质检] */
   const zhNow = () => profile.settings.lang !== 'en';
   const meta = (fn, ...a) => (ui.meta && typeof ui.meta[fn] === 'function' ? ui.meta[fn](...a) : null);
   const fishingNow = () => ['tai', 'lure', 'sea', 'fly', 'ice'].includes(game.modeId);
-  rail.add({ id: 'tackle', group: 'fish', order: 10, icon: ICON.tackle, label: () => (zhNow() ? '钓具箱' : 'Tackle'), run: () => ui.tackle(), when: fishingNow });
-  rail.add({ id: 'tune', group: 'fish', order: 15, icon: ICON.float, label: () => (zhNow() ? '调漂' : 'Float'), run: () => ui.tune(), when: () => game.modeId === 'tai' });
-  rail.add({ id: 'bait', group: 'fish', order: 20, icon: ICON.bait, label: () => (zhNow() ? '饵桶' : 'Baits'), count: () => baitBucket.total(), run: () => openBucket(ui), when: () => ['tai', 'sea'].includes(game.modeId) });
+  rail.add({ id: 'armory', group: 'fish', order: 10, icon: ICON.tackle, label: () => (zhNow() ? '渔具' : 'Gear & Shop'), count: () => baitBucket.total() || null, run: () => ui.armory('mine', 'all') });
   rail.add({ id: 'chum', group: 'fish', order: 25, icon: ICON.chum, label: () => T().actions.chum, count: () => profile.chum || 0, showZero: true, run: () => { game.doChum(); renderLedger(); renderRail(); }, when: fishingNow });
   rail.add({ id: 'blast', group: 'fish', order: 30, icon: ICON.boom, label: () => T().actions.dynamite, count: () => profile.dynamite || 0, showZero: true, muted: () => !(profile.dynamite > 0), run: () => { if (game.blast()) { renderRail(); renderLedger(); } } });
 
   rail.add({ id: 'aquarium', group: 'grow', order: 10, icon: ICON.tank, label: () => (zhNow() ? '鱼塘/缸' : 'Pond/Tank'), count: () => (profile.dead && profile.dead.length) || 0, run: () => ui.aquarium() });
   rail.add({ id: 'dex', group: 'grow', order: 20, icon: ICON.book, label: () => T().actions.dex, run: () => ui.dex() });
-  rail.add({ id: 'shop', group: 'grow', order: 30, icon: ICON.shop, label: () => T().actions.shop, run: () => ui.shop() });
   rail.add({ id: 'tasks', group: 'grow', order: 40, icon: ICON.tasks, label: () => (zhNow() ? '任务/赛' : 'Quests'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), goldDot: true, run: () => meta('open') });
   rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
   rail.add({ id: 'review', group: 'grow', order: 50, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
@@ -1004,67 +1002,17 @@ export function createUI(game, engine) {
   }
 
   ui.modal = modal; ui.h = h;
-  // the bait module's panels, reached from the game (no rod) and from the shop
-  ui.openRods = () => openRodShop(ui);
-  ui.openBait = () => openBaitShop(ui);
-  ui.openBucket = () => openBucket(ui);
-  ui.closeModals = () => { for (const m of [...root.querySelectorAll('.modal')]) { const x = m.querySelector(':scope > .paper > .x'); if (x) x.click(); else m.remove(); } };
-
-  /* 调漂: set how many segments show with a bare hook (调) and with bait on (钓) */
-  ui.tune = () => {
-    const zh = profile.settings.lang === 'zh';
-    const t0 = profile.floatTune || { tiao: 4, diao: 2 };
-    const tn = { ...t0 };
-    const COLS = ['#f03a2a', '#f03a2a', '#141414', '#e8f040', '#e8f040', '#141414', '#f03a2a', '#f03a2a', '#141414', '#e8f040'];
-    modal((p, close) => {
-      const art = h('div', { class: 'tune-art' });
-      const txt = h('div', { class: 'tune-txt' });
-      const num = (key, lo, hi) => {
-        const v = h('b', {}, tn[key]);
-        return h('div', { class: 'tune-step' },
-          h('span', {}, key === 'tiao' ? (zh ? '调（空钩）' : 'Set (bare hook)') : (zh ? '钓（挂饵）' : 'Fish (baited)')),
-          h('button', { class: 'btn', onclick: () => { tn[key] = Math.max(lo, tn[key] - 1); paint(); } }, '−'), v,
-          h('button', { class: 'btn', onclick: () => { tn[key] = Math.min(hi, tn[key] + 1); paint(); } }, '+'));
-      };
-      const steps = h('div', { class: 'tune-steps' });
-      const paint = () => {
-        steps.innerHTML = ''; steps.append(num('tiao', 1, 8), num('diao', 0, 6));
-        // two floats side by side: bare hook, and baited, each with its water line
-        const seg = 16, W = 300, top = 20;
-        const draw = (x, show, label) => {
-          let g = `<g transform="translate(${x},0)">`;
-          for (let i = 0; i < 10; i++) g += `<rect x="-6" y="${top + i * seg}" width="12" height="${seg}" fill="${COLS[i]}" stroke="#2a2a2a" stroke-width=".5"/>`;
-          g += `<path d="M-6 ${top + 10 * seg} C -16 ${top + 10 * seg + 30}, -10 ${top + 10 * seg + 80}, 0 ${top + 10 * seg + 92} C 10 ${top + 10 * seg + 80}, 16 ${top + 10 * seg + 30}, 6 ${top + 10 * seg}" fill="#d8b878" stroke="#5a4a2a"/>`;
-          const wl = top + show * seg;
-          g += `<rect x="-60" y="${wl}" width="120" height="${300 - wl}" fill="rgba(58,124,108,.35)"/><line x1="-60" x2="60" y1="${wl}" y2="${wl}" stroke="#2d6b5c" stroke-width="2"/>`;
-          g += `<text x="0" y="296" text-anchor="middle" font-size="14" fill="#3a3a32">${label}</text></g>`;
-          return g;
-        };
-        art.innerHTML = `<svg viewBox="0 0 ${W} 310" width="${W}" height="310">${draw(80, tn.tiao, zh ? `调 ${tn.tiao} 目` : `Set ${tn.tiao}`)}${draw(220, tn.diao, zh ? `钓 ${tn.diao} 目` : `Fish ${tn.diao}`)}</svg>`;
-        const d = tn.tiao - tn.diao;
-        const lines = [];
-        if (d >= 4) lines.push(zh ? '钓钝：饵稳稳躺底，底层鱼更爱咬，但小口几乎看不出来。' : 'Dull: the bait lies flat on the bottom. Bottom feeders like it, but small bites barely show.');
-        else if (d >= 2) lines.push(zh ? '灵钝适中：饵轻轻触底，最常用的调法（调四钓二）。' : 'Balanced: the bait just touches the bottom. The classic set-four-fish-two.');
-        else if (d >= 0) lines.push(zh ? '偏灵：饵悬在底上一点，中层鱼更多，信号放大。' : 'Lively: the bait hangs just off the bottom. More mid-water fish, signals look bigger.');
-        else lines.push(zh ? '钓离底：饵悬在水里，上层鱼来得多，底层鱼不理。' : 'Off the bottom: the bait hangs in mid-water. Upper fish come, bottom feeders ignore it.');
-        if (tn.tiao >= 6) lines.push(zh ? '调得高：漂很灵，风一大会有假信号（假点）。' : 'Set high: very sensitive; in wind you will see false nibbles.');
-        if (tn.tiao <= 2) lines.push(zh ? '调得低：漂钝，送漂几乎看不出来。' : 'Set low: dull; lift bites hardly show.');
-        if (tn.diao >= 5) lines.push(zh ? '钓目太高：顿口显得小。' : 'Too much float showing: knocks look small.');
-        txt.innerHTML = '';
-        lines.forEach((l) => txt.append(h('p', {}, l)));
-        const sens = Math.max(0.7, Math.min(1.6, 1 + d * 0.12));
-        txt.append(h('div', { class: 'tune-meter' }, h('span', {}, zh ? '信号放大' : 'Signal size'), h('i', {}, h('b', { style: { width: `${(sens - 0.6) / 1.0 * 100}%` } })), h('em', {}, `×${sens.toFixed(2)}`)));
-      };
-      p.append(h('h2', {}, zh ? '调漂' : 'Set the float'), h('p', { class: 'note' }, zh ? '“调”是空钩时漂露出几目，“钓”是挂上饵后露几目。两者的差决定饵在不在底、信号有多大。' : '"Set" is how many segments show with a bare hook; "fish" is how many show with bait on. The gap decides whether the bait sits on the bottom and how big bites look.'),
-        h('div', { class: 'tune-body' }, art, h('div', {}, steps, txt)),
-        h('div', { class: 'tune-acts' }, h('button', { class: 'btn seal', onclick: () => {
-          profile.floatTune = { ...tn }; save();
-          if (game.mode && game.modeId === 'tai') { game.mode.restSegs = tn.diao; }
-          sfx.click(); close();
-        } }, zh ? '就这样' : 'Use this'), h('button', { class: 'btn', onclick: () => { tn.tiao = 4; tn.diao = 2; paint(); } }, zh ? '调四钓二' : 'Set 4 · fish 2')));
-      paint();
-    }, { wide: true });
+  /* Unified 2-Tab Gear & Tackle Hub ("渔具中心": [🎒 我的渔具 | 🏪 渔具商店] × 7 categories).
+     Every gear entry point across HUD, rod break-offs, top-ups & tutorials routes here! */
+  ui.armory = (tabOrOpts = 'mine', cat = 'all') => {
+    const opts = typeof tabOrOpts === 'object' && tabOrOpts !== null ? tabOrOpts : { tab: tabOrOpts, cat };
+    return openArmory(ui, game, opts);
   };
+  ui.openRods = () => ui.armory('shop', 'rods');
+  ui.openBait = () => ui.armory('shop', 'baits');
+  ui.openBucket = () => ui.armory('mine', 'baits');
+  ui.tune = () => ui.armory('mine', 'hooks');
+  ui.closeModals = () => { for (const m of [...root.querySelectorAll('.modal')]) { const x = m.querySelector(':scope > .paper > .x'); if (x) x.click(); else m.remove(); } };
 
   /* review desk: pass or send back, one card at a time */
   ui.review = (prefer = null, after = null, opts = {}) => {
@@ -1146,146 +1094,9 @@ export function createUI(game, engine) {
     });
   };
 
-  /* 钓具箱: rod length and action, line, hook — for the method in hand */
-  ui.tackle = () => {
-    const mode = game.modeId, g = GEAR[mode];
-    if (!g) return;
-    const zh = profile.settings.lang === 'zh';
-    const sig = () => JSON.stringify(profile.gear && profile.gear[mode] || {}) + (profile.line[mode] || '') + (mode === 'tai' ? profile.settings.floatSkin || 'ry' : '');
-    const startRod = sig();
-    modal((p, close) => {
-      const body = h('div', { class: 'tk' });
-      p.append(h('h2', {}, zh ? `钓具 · ${L(MODES[mode])}` : `Tackle · ${L(MODES[mode])}`), body);
-      const seg = (opts, cur, fn) => h('div', { class: 'seg tkseg' }, opts.map(([v, label, sub]) => h('button', { class: v === cur ? 'on' : '', onclick: () => { fn(v); sfx.click(); paint(); } }, h('b', {}, label), sub ? h('small', {}, sub) : null)));
-      function paint() {
-        body.innerHTML = '';
-        const base = (tackleFor(game.spotDef.id, mode) || {}).rod || { length: g.lens[1], stiffness: 1 };
-        const pk = (profile.gear && profile.gear[mode]) || {};
-        const curLen = pk.len || base.length;
-        const curPow = pk.power || (g.powers.reduce((best, x) => Math.abs(x.k - (base.stiffness || 1)) < Math.abs(best.k - (base.stiffness || 1)) ? x : best, g.powers[0])).id;
-        const hk = hookFor(mode);
-        const ln = lineFor(mode);
-        const owned = LINES.filter((l) => profile.lines[l.id]);
-        body.append(
-          h('section', {},
-            h('h4', {}, zh ? '竿长' : 'Rod length'),
-            seg(g.lens.map((x) => [x, `${x.toFixed(x < 1 ? 2 : 1)} m`]), curLen, (v) => setGear(mode, { len: v })),
-            h('p', { class: 'note' }, zh ? (mode === 'tai' ? '越长够得越远，钓位外的深水也能到；也越吃腰力。' : '越长抛得越远，也更能缓冲大鱼的冲刺。') : (mode === 'tai' ? 'A longer pole reaches further out; it is also heavier to hold.' : 'A longer rod casts further and cushions a lunge better.'))),
-          h('section', {},
-            h('h4', {}, zh ? '竿调 / 硬度' : 'Action / power'),
-            seg(g.powers.map((x) => [x.id, zh ? x.zh : x.en, ownsRod(mode, x.id) ? null : (zh ? '没有这根' : 'not owned')]), curPow, (v) => (ownsRod(mode, v) ? setGear(mode, { power: v }) : openRodShop(ui))),
-            h('p', { class: 'note' }, zh ? '软竿卸力好，细线也不容易断，但拉大鱼慢；硬竿收线快、刺鱼狠，配细线容易崩。' : 'A soft rod absorbs shocks so a thin line survives, but moves a big fish slowly; a stiff rod gains fast and sets hard, and snaps light line.'),
-            h('p', { class: 'note' }, zh ? '竿是要买的物件：一根只有一种调性，被鱼拖走或者崩断就没了。' : 'Rods are bought: one action each, and a rod taken or snapped is gone.'),
-            h('button', { class: 'btn', onclick: () => openRodShop(ui) }, zh ? '买竿 / 换竿' : 'Buy or change rods')),
-          h('section', {},
-            h('h4', {}, zh ? '鱼线' : 'Line'),
-            seg(owned.map((l) => [l.id, L(l, 'zh', 'en').split(' · ')[0], `${l.breakKg} kg · ${lineDiameter(l.id).toFixed(3)} mm`]), ln.id, (v) => { profile.line[mode] = v; save(); }),
-            h('p', { class: 'note' }, zh ? '线越粗拉力越大，但鱼看得见，口会变少。买更多线去渔具店。' : 'Thicker line holds more but the fish see it, so fewer bites. More lines at the tackle shop.')),
-          h('section', {},
-            h('h4', {}, zh ? '钩子' : 'Hook'),
-            seg(g.hooks.map((x) => [x.id, zh ? x.zh : x.en, `${x.min < 0.05 ? '' : x.min + '–'}${x.max} kg`]), hk.id, (v) => setGear(mode, { hook: v })),
-            h('p', { class: 'note' }, zh ? '大钩只有大鱼吞得进去，小鱼咬不上；小钩什么都能中，但大鱼会把钩子拉直。' : 'Only a big fish can take a big hook; a small hook catches anything, but a big fish can straighten it.')),
-          h('section', { class: 'liftcap' },
-            h('h4', {}, zh ? '飞鱼上限' : 'Lift limit'),
-            h('p', {}, h('b', {}, `≈ ${liftKgFor(mode, ln.breakKg).toFixed(1)} kg`), ' ',
-              zh ? '比这轻的鱼遛乏后直接提出水面甩上岸；更重的必须抄网。上限取线和竿里较弱的一个：线按额定拉力的三分之一算（甩起来的冲击），竿越硬越能提。'
-                 : 'Lighter fish are lifted straight out and swung ashore once tired; heavier ones need the net. The weaker of line and rod decides: a third of the line rating (the jerk of the lift), more for a stiffer rod.')),
-          mode === 'tai' ? h('section', {},
-            h('h4', {}, zh ? '漂尾配色' : 'Float tail'),
-            h('div', { class: 'seg tkseg' }, FLOAT_SKINS.map((s) => {
-              const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-              const sw = h('span', { class: 'fskin' }, ...Array.from({ length: 6 }, (_, i) => h('i', { style: { background: hex(i % 2 ? s.b : s.a) } })));
-              return h('button', { class: (profile.settings.floatSkin || 'ry') === s.id ? 'on' : '', onclick: () => { profile.settings.floatSkin = s.id; save(); sfx.click(); paint(); } }, sw, h('b', {}, zh ? s.zh : s.en));
-            })),
-            h('p', { class: 'note' }, zh ? '顶目永远是红色。逆光、反光水面看红黄，暗绿水色看红绿，阴天看红白。' : 'The top eye is always red. Red/yellow against glare, red/green on dark green water, red/white under grey sky.')) : null,
-          h('div', { class: 'row', style: { marginTop: '14px' } },
-            h('button', { class: 'btn seal', onclick: () => close() }, zh ? '装好了' : 'Done'))
-        );
-      }
-      paint();
-    }, { onClose: () => {
-      const now = sig();
-      if (now !== startRod && game.mode && ['ready', 'retrieve'].includes(game.mode.state)) { game.setMode(mode); renderWhere(); }
-      else if (now !== startRod) ui.toast(zh ? '这一竿结束后换上。' : 'Swapped in after this one.');
-    } });
-  };
-
-  ui.shop = (focus = null) => {
-    const t = T(), st = t.shop;
-    modal((p) => {
-      const body = h('div');
-      p.append(h('h2', {}, st.title), body);
-      function paint() {
-        body.innerHTML = '';
-        const mode = game.modeId || 'tai';
-        body.append(h('div', { class: 'sec' }, st.lines), h('p', { class: 'subnote' }, st.lineNote));
-        const maxBreak = LINES[LINES.length - 1].breakKg;
-        body.append(h('div', { class: 'grid' }, LINES.map((l) => {
-          const owned = !!profile.lines[l.id];
-          const using = profile.line[mode] === l.id;
-          return h('div', { class: `cell ${using ? 'on' : ''}` },
-            h('div', { class: 't' }, L(l)),
-            h('div', { class: 'bars' },
-              h('span', {}, st.strength), h('span', {}, h('i', { style: { width: `${Math.max(6, Math.sqrt(l.breakKg / maxBreak) * 100)}%` } })),
-              h('span', {}, st.stealth), h('span', {}, h('i', { class: 'st', style: { width: `${l.stealth / 1.25 * 100}%` } }))
-            ),
-            h('div', { class: 's' }, `${l.breakKg} kg`),
-            h('div', { class: 'row' },
-              h('span', { class: 'price' }, owned ? st.owned : fmt(l.price)),
-              owned
-                ? h('button', { class: 'btn', disabled: using, onclick: () => { profile.line[mode] = l.id; save(); paint(); sfx.click(); } }, using ? st.equipped : st.equip)
-                : h('button', { class: 'btn seal', onclick: () => buy(l.price, () => { profile.lines[l.id] = true; profile.line[mode] = l.id; }) }, t.buy)
-            )
-          );
-        })));
-        body.append(h('div', { class: 'sec' }, st.baits), h('div', { class: 'grid' }, BAITS.map((b) => {
-          const owned = !!profile.baits[b.id];
-          const using = profile.bait === b.id;
-          return h('div', { class: `cell ${using ? 'on' : ''}` }, h('div', { class: 't' }, L(b)),
-            h('div', { class: 'row' }, h('span', { class: 'price' }, owned ? st.owned : fmt(b.price)),
-              owned ? h('button', { class: 'btn', disabled: using, onclick: () => { profile.bait = b.id; save(); paint(); } }, using ? st.equipped : st.equip)
-                : h('button', { class: 'btn seal', onclick: () => buy(b.price, () => { profile.baits[b.id] = true; profile.bait = b.id; }) }, t.buy)));
-        })));
-        body.append(h('div', { class: 'sec' }, st.lures), h('div', { class: 'grid' }, LURES.filter((l) => !l.sea).map((b) => {
-          const owned = !!profile.lures[b.id];
-          const using = profile.lure === b.id;
-          return h('div', { class: `cell ${using ? 'on' : ''}` }, h('div', { class: 't' }, L(b)),
-            h('div', { class: 'row' }, h('span', { class: 'price' }, owned ? st.owned : fmt(b.price)),
-              owned ? h('button', { class: 'btn', disabled: using, onclick: () => { profile.lure = b.id; save(); paint(); if (game.modeId === 'lure' && game.state === 'play') game.setMode('lure'); } }, using ? st.equipped : st.equip)
-                : h('button', { class: 'btn seal', onclick: () => buy(b.price, () => { profile.lures[b.id] = true; profile.lure = b.id; }) }, t.buy)));
-        })));
-        body.append(h('div', { class: 'sec' }, profile.settings.lang === 'zh' ? '飞蝇' : 'Flies'), h('div', { class: 'grid' }, FLIES.map((b) => {
-          const owned = !!(profile.flies || {})[b.id];
-          const using = (profile.fly || 'dry') === b.id;
-          const note = { dry: ['浮在水面，鳟鱼起水吃', 'Floats; trout rise to it'], nymph: ['沉在水下，红点鲑和褐鳟爱吃', 'Sinks; char and browns like it'], streamer: ['像小鱼，大褐鳟和鲑鱼会追', 'A baitfish; big browns and salmon chase it'] }[b.id];
-          return h('div', { class: `cell ${using ? 'on' : ''}` }, h('div', { class: 't' }, L(b)), note && h('div', { class: 's' }, profile.settings.lang === 'zh' ? note[0] : note[1]),
-            h('div', { class: 'row' }, h('span', { class: 'price' }, owned ? st.owned : fmt(b.price)),
-              owned ? h('button', { class: 'btn', disabled: using, onclick: () => { profile.fly = b.id; save(); paint(); if (game.modeId === 'fly' && game.state === 'play') game.setMode('fly'); } }, using ? st.equipped : st.equip)
-                : h('button', { class: 'btn seal', onclick: () => buy(b.price, () => { profile.flies = { ...(profile.flies || {}), [b.id]: true }; profile.fly = b.id; }) }, t.buy)));
-        })));
-        body.append(h('div', { class: 'sec' }, `${t.chum}`), h('div', { class: 'grid' },
-          h('div', { class: 'cell' }, h('div', { class: 't' }, st.chumPack), h('div', { class: 'row' }, h('span', { class: 'price' }, fmt(1500)), h('button', { class: 'btn seal', onclick: () => buy(1500, () => { profile.chum += 10; }) }, t.buy)))
-        ));
-        // live bait, the fish market and rods have their own panels
-        body.append(h('div', { class: 'sec' }, profile.settings.lang === 'zh' ? '活饵 · 海鲜摊 · 竿' : 'Live bait · market · rods'),
-          h('div', { class: 'shoprow' },
-            h('button', { class: 'btn', onclick: () => openBaitShop(ui) }, profile.settings.lang === 'zh' ? '活饵和饵桶' : 'Live bait and bucket'),
-            h('button', { class: 'btn', onclick: () => openRodShop(ui) }, profile.settings.lang === 'zh' ? '买竿' : 'Rods')));
-        const top = h('div', { class: 'sec', id: 'topup' }, st.topup);
-        body.append(top, h('p', { class: 'subnote' }, st.topupNote), h('div', { class: 'grid' }, TOPUPS.map((tp) =>
-          h('div', { class: 'cell' }, h('div', { class: 't' }, `¥${tp.yuan}`), h('div', { class: 's' }, `${fmt(tp.coins)} ${t.coins}`),
-            h('div', { class: 'row' }, h('span'), h('button', { class: 'btn seal', onclick: () => { profile.coins += tp.coins; save(); sfx.coin(); paint(); renderLedger(); } }, st.topup)))
-        )));
-        if (focus === 'topup') setTimeout(() => top.scrollIntoView({ behavior: 'smooth' }), 50);
-        focus = null;
-      }
-      function buy(price, fn) {
-        if (profile.coins < price) { sfx.wrong(); ui.toast(t.toasts.poor); return; }
-        profile.coins -= price; fn(); save(); sfx.coin(); paint(); renderLedger(); renderWhere();
-      }
-      paint();
-    }, { wide: true });
-  };
+  /* Legacy ui.tackle & ui.shop forward seamlessly to the unified 2-Tab "渔具中心" (ui.armory) */
+  ui.tackle = () => ui.armory('mine', 'all');
+  ui.shop = (focus = null) => ui.armory('shop', focus === 'topup' ? 'baits' : 'all');
 
   /* Private Pond & Home Aquarium: dual-scene toggle ('pond' <-> 'tank'), interactive pellet feeding,
      close-up fish follow camera, and dead-fish cleanup / heavy-chum / braise station. */
@@ -1778,17 +1589,28 @@ export function createUI(game, engine) {
     {
       const st = m && m.state;
       const tai = game.modeId === 'tai';
-      // every method gets the button: 提杆 on the float, 刺鱼 when a lure, jig or fly is hit
+      const landReady = !!(playing && m && m.state === 'fight' && m.fight && m.fight.canLand);
+      const landTool = landReady && game.landingToolFor ? game.landingToolFor(m.fight.c) : 'net';
+      // every method gets the button: 提杆 on the float, 刺鱼 on lure/jig/fly bite, AND 投鱼叉/下搭钩/下抄网 when ready to land!
       biteNow = !tai && (st === 'bite' || (game.modeId === 'fly' && m && m.rise && m.rise.phase === 'sip'));
-      armed = playing && ((tai && (st === 'waiting' || st === 'settling' || st === 'striking')) || biteNow);
+      armed = playing && (landReady || (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) || biteNow);
       strikeBtn.classList.toggle('hidden', !armed);
-      strikeBtn.classList.toggle('bite', !!biteNow);
+      strikeBtn.classList.toggle('bite', !!biteNow || landReady);
+      strikeBtn.classList.toggle('land-ready', landReady);
       if (armed) {
-        const word = biteNow ? (zh ? '刺鱼' : 'Set!') : st === 'striking' ? (zh ? '扬竿' : 'Lift') : (zh ? '提杆' : 'Strike');
-        const key = game.input.touch ? '' : biteNow && game.modeId !== 'fly' ? (zh ? '空格' : 'Space') : (zh ? '左键' : 'Click');
+        let word;
+        if (landReady) {
+          word = landTool === 'harpoon' ? (zh ? '🔱 投鱼叉' : '🔱 Harpoon!')
+            : landTool === 'gaff' ? (zh ? '🪝 下搭钩' : '🪝 Gaff!')
+              : landTool === 'swing' ? (zh ? '飞鱼上岸' : 'Swing!')
+                : (zh ? '下抄网' : 'Net!');
+        } else {
+          word = biteNow ? (zh ? '刺鱼' : 'Set!') : st === 'striking' ? (zh ? '扬竿' : 'Lift') : (zh ? '提杆' : 'Strike');
+        }
+        const key = game.input.touch ? '' : (landReady || (biteNow && game.modeId !== 'fly')) ? (zh ? '空格' : 'Space') : (zh ? '左键' : 'Click');
         if (strikeBtn._w !== word + key) { strikeBtn.querySelector('.w').textContent = word; strikeBtn.querySelector('.k').textContent = key; strikeBtn.querySelector('.k').classList.toggle('hidden', !key); strikeBtn._w = word + key; strikeBtn.setAttribute('aria-label', word); }
-        strikeBtn.classList.toggle('hot', st === 'striking');
-        strikeBtn.classList.toggle('nib', !!(m.signal && m.signal.type === 'dian'));
+        strikeBtn.classList.toggle('hot', st === 'striking' || landReady);
+        strikeBtn.classList.toggle('nib', !landReady && !!(m.signal && m.signal.type === 'dian'));
       }
       const sg = m && m.signal;
       const showMeter = armed && !!(m.pending || m.strikeEl) && (sg || m.strikeEl);

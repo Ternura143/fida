@@ -33,6 +33,110 @@ function findShore(h, x, z0 = -40, z1 = 40) {
   return 0;
 }
 
+const CLAMP_DIRS8 = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.70710678, 0.70710678], [-0.70710678, 0.70710678],
+  [0.70710678, -0.70710678], [-0.70710678, -0.70710678]
+];
+
+/* Universal 8-direction heightfield water boundary clamp:
+   Whenever heightFn(p.x, p.z) > waterLevel - 0.08 (or within `margin` of dry shore),
+   samples 8 directions across multi-scale radii along the deepest-water gradient to push `p`
+   smoothly back into water of depth >= 0.18 m. */
+export function clampInHeightfieldWater(spot, p, margin = 0.25, opts = {}) {
+  const h = spot && spot.heightFn;
+  if (!h || !p) return p;
+  const m = clamp(Number.isFinite(margin) ? margin : 0.25, 0.06, 2.2);
+  const wyAt = (x, z) => (opts.waterY != null ? opts.waterY : (spot.water && spot.water.heightAt ? spot.water.heightAt(x, z, 0) : 0));
+  const minDepth = opts.minDepth != null ? opts.minDepth : Math.max(0.18, 0.12 + m * 0.24);
+  const rimCheck = m * 0.85;
+
+  const isDryOrBank = (x, z) => {
+    const wy = wyAt(x, z);
+    if (h(x, z) > wy - minDepth) return true;
+    // Trigger immediately when heightFn > waterLevel - 0.08 anywhere on the margin ring
+    for (let i = 0; i < CLAMP_DIRS8.length; i++) {
+      const d = CLAMP_DIRS8[i];
+      if (h(x + d[0] * rimCheck, z + d[1] * rimCheck) > wy - 0.08) return true;
+    }
+    return false;
+  };
+
+  if (!isDryOrBank(p.x, p.z)) return p;
+
+  const radii = [Math.max(0.42, m), 1.35, 3.4, 7.5, 16.0];
+  for (let iter = 0; iter < 16 && isDryOrBank(p.x, p.z); iter++) {
+    const wy0 = wyAt(p.x, p.z);
+    const curY = h(p.x, p.z);
+    let bestDx = 0, bestDz = 0, bestScore = Infinity;
+    for (let rIdx = 0; rIdx < radii.length; rIdx++) {
+      const rad = radii[rIdx];
+      let foundDeep = false;
+      for (let i = 0; i < CLAMP_DIRS8.length; i++) {
+        const dx = CLAMP_DIRS8[i][0], dz = CLAMP_DIRS8[i][1];
+        const sx = p.x + dx * rad, sz = p.z + dz * rad;
+        const sy = h(sx, sz) - wyAt(sx, sz);
+        if (sy < bestScore) {
+          bestScore = sy;
+          bestDx = dx;
+          bestDz = dz;
+        }
+        if (sy <= -minDepth - 0.06) foundDeep = true;
+      }
+      if (foundDeep && bestScore < curY - wy0 - 0.03) break;
+    }
+    if (bestDx === 0 && bestDz === 0) break;
+    const over = curY - (wy0 - minDepth);
+    const step = over > 1.2 ? 1.35 : over > 0.35 ? 0.62 : (0.24 + m * 0.32);
+    p.x += bestDx * step;
+    p.z += bestDz * step;
+  }
+
+  // Fallback pull toward guaranteed deep-water anchor if cast landed far up on dry land
+  if (isDryOrBank(p.x, p.z) && opts.waterAnchor) {
+    const ax = opts.waterAnchor[0], az = opts.waterAnchor[1];
+    const startX = p.x, startZ = p.z;
+    for (let k = 1; k <= 24; k++) {
+      const u = k / 24;
+      const tx = lerp(startX, ax, u), tz = lerp(startZ, az, u);
+      if (!isDryOrBank(tx, tz)) {
+        p.x = tx;
+        p.z = tz;
+        break;
+      }
+    }
+  }
+  return p;
+}
+
+function pushOutBoxXZ(p, cx, cz, halfX, halfZ, pushSignZ = -1) {
+  const dx = p.x - cx, dz = p.z - cz;
+  if (Math.abs(dx) >= halfX || Math.abs(dz) >= halfZ) return false;
+  const penX = halfX - Math.abs(dx);
+  const penZ = halfZ - Math.abs(dz);
+  if (penZ <= penX * 1.25) {
+    p.z = cz + (pushSignZ !== 0 ? Math.sign(pushSignZ) : (dz >= 0 ? 1 : -1)) * halfZ;
+  } else {
+    p.x = cx + (dx >= 0 ? 1 : -1) * halfX;
+  }
+  return true;
+}
+
+function pushOutCircleXZ(p, cx, cz, rad, fallbackDirX = 0, fallbackDirZ = -1) {
+  const dx = p.x - cx, dz = p.z - cz;
+  const d = Math.hypot(dx, dz);
+  if (d >= rad) return false;
+  if (d > 1e-4) {
+    p.x = cx + (dx / d) * rad;
+    p.z = cz + (dz / d) * rad;
+  } else {
+    const fl = Math.hypot(fallbackDirX, fallbackDirZ) || 1;
+    p.x = cx + (fallbackDirX / fl) * rad;
+    p.z = cz + (fallbackDirZ / fl) * rad;
+  }
+  return true;
+}
+
 function quality(ctx) { return ctx.quality || { grass: 0.7 }; }
 
 /* ---------- reservoir (水库) ---------- */
@@ -250,9 +354,9 @@ export function buildReservoir(ctx) {
     const y = h(x, z);
     if (y < -0.5 || y > 1.0) return null;
     if (Math.abs(x) < 2.6) return null;
-    return { y: y - 0.05, ry: r() * 6, s: 0.2 + r() * 0.5 };
+    return { y: y - 0.08, ry: r() * 6, s: 0.2 + r() * 0.5 };
   }, rng);
-  root.add(scanRocks(rocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.28, moss: 0.18, shadow: false }));
+  root.add(scanRocks(rocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.28, moss: 0.18, sink: 0.18, shadow: false }));
   // boulders and outcrops breaking out of the far bank and the slopes
   const outcrops = samplePoints(Math.round(150 * q.grass), { x: -420, z: -420, w: 840, h: 560 }, (x, z, r) => {
     const y = h(x, z);
@@ -295,12 +399,13 @@ export function buildReservoir(ctx) {
   // the bait boxes and the bucket stand on the boards, inside the rim (the deck is 1.9 m wide)
   const deckTop = swim.seatY - 0.44 + 0.024;
   const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
-  const bucket = scanProp('wooden_bucket_01', { ry: 1.1 }); bucket.position.set(0.62, deckTop, swim.front + 1.95); root.add(bucket);
+  const bucket = scanProp('wooden_bucket_01', { ry: 1.1 }); bucket.position.set(0.62, deckTop, swim.front + 1.72); root.add(bucket);
   // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
+  const pierShoreZ = findShore(h, -24, -45, 45);
   {
     const k = 0.95;
     const j = scanProp('modular_wooden_pier', { scale: k, ry: 0.35, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
-    j.position.set(-24, 0.5 - 2.67 * k, shoreZ - 0.5);
+    j.position.set(-24, 0.48 - 2.67 * k, pierShoreZ - 0.8);
     root.add(j);
     // Weathered timber shore boardwalk leading onto the angler's platform
     const walkMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xc8baa0, roughness: 0.88 });
@@ -328,6 +433,18 @@ export function buildReservoir(ctx) {
     cast: { minDist: 4, maxDist: 32, poleReach: 6.2 },
     fishZone: (x, z) => h(x, z) < -0.6,
     depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      if (Math.abs(x) < 1.02 && z >= swim.front - 0.06 && z <= swim.front + 2.25) return deckTop + 0.015;
+      return -Infinity;
+    },
+    clampInWater(p, margin = 0.25) {
+      const m = clamp(margin, 0.08, 1.8);
+      if (Math.abs(p.x) < 1.02 + m && p.z > swim.front - m) {
+        pushOutBoxXZ(p, 0, swim.front + 1.1, 1.02 + m, 1.1 + m, -1);
+      }
+      pushOutCircleXZ(p, -24, pierShoreZ - 2.2, 2.3 + m, 0.4, -1);
+      return clampInHeightfieldWater(spot, p, m, { waterAnchor: [0, shoreZ - 14], minDepth: 0.18 });
+    },
     defaults: { time: 'dawn', weather: 'mist' },
     fog: makeFog(0xb9c3c6, 0.02, 0.1),
     update(dt, t) { swim.update && swim.update(dt, t); },
@@ -338,7 +455,7 @@ export function buildReservoir(ctx) {
     seed: 23,
     landmarks: [
       { type: 'weeds', kind: 'weeds', x: 15, z: shoreZ - 14, r: 6.8, zh: '右侧荷叶梗区', en: 'Lotus pad bed' },
-      { type: 'piling', kind: 'piling', x: -24, z: shoreZ - 2.2, r: 4.2, long: 6.5, yaw: 0.35, zh: '旧木栈桥桩', en: 'Old pier pilings' },
+      { type: 'piling', kind: 'piling', x: -24, z: pierShoreZ - 2.2, r: 4.2, long: 6.5, yaw: 0.35, zh: '旧木栈桥桩', en: 'Old pier pilings' },
       { type: 'snag', kind: 'stumps', x: -12, z: shoreZ - 16, r: 3.4, zh: '淹没老树桩', en: 'Drowned stumps' }
     ]
   });
@@ -398,9 +515,9 @@ function scumTexture() {
 export function buildDitch(ctx) {
   const root = new THREE.Group();
   const rng = seeded(11);
-  const W = 2.6, TOP = 1.5, BED = -1.1, LEN = 260;
-  const h = (x, z) => (Math.abs(x) < W ? BED : TOP);
-  const concrete = P.woodMat ? null : null;
+  const W = 3.6, TOP = 1.5, BED = -1.1, LEN = 260;
+  const Z_CENTER = -LEN / 2 + 10;
+  const h = (x, z) => (Math.abs(x) < W && z <= 10 && z >= -LEN + 10 ? BED : TOP);
   const wallMat = new THREE.MeshStandardMaterial({
     map: tex('concrete_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 1, srgb: false }),
     roughness: 0.92, color: 0xbab6ac
@@ -416,21 +533,25 @@ export function buildDitch(ctx) {
   const mk = (geo, mat, x, y, z) => { const m = P.shadowed(new THREE.Mesh(geo, mat)); m.position.set(x, y, z); root.add(m); return m; };
   const uvScale = (g, sx, sy) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy); return g; };
   for (const sgn of [-1, 1]) {
-    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallMat, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, -LEN / 2 + 10);
+    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallMat, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, Z_CENTER);
   }
-  const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, -LEN / 2 + 10);
+  // Upstream culvert headwall behind the angler so the channel ends cleanly at z = 10
+  mk(uvScale(new THREE.BoxGeometry(W * 2 + 0.6, TOP - BED + 0.5, 0.32), (W * 2 + 0.6) / 3, 1), wallMat, 0, (TOP + BED) / 2 - 0.25, 10.16);
+  const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, Z_CENTER);
   bed.rotation.x = -Math.PI / 2;
   // ground both sides: concrete walkway, asphalt road on the right, rough verge on the left
   const asphalt = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 6 }), color: 0x4a4c4e, roughness: 0.85 });
   const walkway = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 4 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 4, srgb: false }), color: 0xa8a49a, roughness: 0.9 });
-  mk(uvScale(new THREE.BoxGeometry(2.4, 0.3, LEN), 1, LEN / 2.4), walkway, W + 0.3 + 1.2, TOP - 0.15, -LEN / 2 + 10);
-  mk(uvScale(new THREE.BoxGeometry(12, 0.3, LEN), 1, LEN / 12), asphalt, W + 2.7 + 6, TOP - 0.2, -LEN / 2 + 10);
+  mk(uvScale(new THREE.BoxGeometry(2.4, 0.3, LEN), 1, LEN / 2.4), walkway, W + 0.3 + 1.2, TOP - 0.15, Z_CENTER);
+  mk(uvScale(new THREE.BoxGeometry(12, 0.3, LEN), 1, LEN / 12), asphalt, W + 2.7 + 6, TOP - 0.2, Z_CENTER);
   // the far bank is a leftover lot between the channel and the blocks: beaten earth, weedy
   // patches, rubble and a few heaps, rising to a boundary wall rather than a green field
-  const vergeH = (x, z) => TOP - 0.1
-    + Math.max(0, fbm(x * 0.05, z * 0.05, 3)) * 0.9
-    + Math.max(0, fbm(x * 0.015 + 3, z * 0.015, 3)) * 2.2
-    + Math.max(0, -x - 30) * 0.05;
+  const vergeH = (x, z) => {
+    const away = smooth(0, 2.5, Math.max(0, -x - W - 0.3));
+    return TOP - 0.08
+      + (Math.max(0, fbm(x * 0.05, z * 0.05, 3)) * 0.9 + Math.max(0, fbm(x * 0.015 + 3, z * 0.015, 3)) * 2.2) * away
+      + Math.max(0, -x - 30) * 0.05;
+  };
   const verge = groundMaterial({ grassTint: 0xd8cdb0, rockSlope: 0.85, wetBand: 0.5, repeat: 0.3, dry: 1.0, macro: 0.8,
     warm: [1.05, 0.98, 0.78], cool: [0.92, 0.86, 0.7] });
   root.add(buildTerrain(vergeH, { x0: -150, z0: -LEN - 30, w: 150 - W - 0.3, h: LEN + 70, res: 2.2, material: verge }));
@@ -444,10 +565,10 @@ export function buildDitch(ctx) {
   const dash = new THREE.MeshBasicMaterial({ color: 0xd8d4c8 });
   for (let z = 8; z > -LEN + 10; z -= 9) { const d = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 3.5), dash); d.rotation.x = -Math.PI / 2; d.position.set(W + 8.7, TOP - 0.04, z); root.add(d); }
   // the kerb between walkway and carriageway, and a painted edge line
-  mk(uvScale(new THREE.BoxGeometry(0.18, 0.42, LEN), 1, LEN / 2), walkway, W + 2.6, TOP - 0.12, -LEN / 2 + 10);
+  mk(uvScale(new THREE.BoxGeometry(0.18, 0.42, LEN), 1, LEN / 2), walkway, W + 2.6, TOP - 0.12, Z_CENTER);
   { const ln = new THREE.Mesh(new THREE.PlaneGeometry(0.12, LEN), new THREE.MeshBasicMaterial({ color: 0xe8e4d8 }));
-    ln.rotation.x = -Math.PI / 2; ln.position.set(W + 3.0, TOP - 0.045, -LEN / 2 + 10); root.add(ln); }
-  const rail = PL.guardrail(LEN); rail.rotation.y = Math.PI / 2; rail.position.set(W + 2.6, TOP, -LEN / 2 + 10); root.add(rail);
+    ln.rotation.x = -Math.PI / 2; ln.position.set(W + 3.0, TOP - 0.045, Z_CENTER); root.add(ln); }
+  const rail = PL.guardrail(LEN); rail.rotation.y = Math.PI / 2; rail.position.set(W + 2.6, TOP, Z_CENTER); root.add(rail);
   // utility poles down the near kerb, with the wires strung between them and a drop to each
   // block: the clutter overhead is half of what makes a street read as a street
   {
@@ -483,59 +604,83 @@ export function buildDitch(ctx) {
     const est = buildTerrain(() => estateY, { x0: W + 14.6, z0: -LEN - 60, w: 300, h: LEN + 140, res: 20, material: pav });
     root.add(est);
   }
-  root.add(PL.cityBackdrop({ n: 38, radius: 150, seed: 4, near: 5, ground: (x, z) => (x < -W ? vergeH(x, z) : estateY) }));
+  root.add(PL.cityBackdrop({ n: 38, radius: 150, seed: 4, near: W + 2.8, ground: (x, z) => (x < -W ? vergeH(x, z) : estateY) }));
   root.add(createVistaHorizon('ditch', { center: [0, -60], innerRadius: 940, outerRadius: 1260, innerHeight: 330, outerHeight: 450, yOffset: -18, opacity: 0.85 }));
   // street trees along the left bank
   const stLeaf = tex('leaves_card_slimshi.png'); stLeaf.wrapS = stLeaf.wrapT = THREE.ClampToEdgeWrapping;
   const stPts = [];
-  for (let z = 2; z > -150; z -= 11) stPts.push({ x: -W - 3.2 + (rng() - 0.5), y: TOP - 0.1, z: z + (rng() - 0.5) * 3, ry: rng() * 6, s: 0.8 + rng() * 0.3 });
+  for (let z = 2; z > -150; z -= 11) {
+    const tx = -W - 3.4 + (rng() - 0.5);
+    const tz = z + (rng() - 0.5) * 3;
+    stPts.push({ x: tx, y: vergeH(tx, tz) - 0.08, z: tz, ry: rng() * 6, s: 0.8 + rng() * 0.3 });
+  }
   root.add(forest(broadleafTemplate(13, { height: 7, crown: 2.6, cards: 70 }), foliageMaterial(stLeaf, { sway: 0.18, translucency: 0.4 }), stPts));
   // weeds on both lips of the channel and on the verge
   const weedMat = foliageMaterial(null, { sway: 0.25, translucency: 0.3, vertexColors: true, roughness: 0.8 });
   const weed = bladeClump({ seed: 5, blades: 28, radius: 0.3, hMin: 0.3, hMax: 0.9, wBase: 0.01, lean: 0.6, segs: 4, green: [0.26, 0.32, 0.12], tip: [0.48, 0.5, 0.24], dryShare: 0.35 });
   const weeds = [];
-  // the near lip is a concrete walkway: weeds only in the joint at its back edge, small and
-  // clear of the angler (they were leaning out over the wall top and into the bank)
-  for (let i = 0; i < 260; i++) {
-    const side = rng() < 0.35 ? 1 : -1;
-    const x = side > 0 ? W + 2.45 - rng() * 0.12 : -(W + 0.6 + rng() * 6), z = 6 - rng() * 120;
-    if (side > 0 && Math.abs(z - 0.4) < 3) continue;
-    weeds.push({ x, y: TOP - 0.05, z, ry: rng() * 6, s: side > 0 ? 0.45 + rng() * 0.4 : 0.6 + rng() * 0.8 });
+  // weeds strictly on the earthen left verge (never sprouting through the right-side solid concrete walkway!)
+  for (let i = 0; i < 200; i++) {
+    const x = -(W + 0.95 + rng() * 6), z = 6 - rng() * 120;
+    const wy0 = vergeH(x, z) - 0.04;
+    weeds.push({ x, y: wy0, z, ry: rng() * 6, s: 0.6 + rng() * 0.8 });
   }
-  // in the channel, rooted in the silt, clear of both walls, tops just out of the water
-  for (let i = 0; i < 90; i++) weeds.push({ x: (rng() - 0.5) * (W - 0.8) * 2, y: BED, z: -10 - rng() * 100, ry: rng() * 6, s: 0.8 + rng() * 0.5, sy: 1.6 });
+  // sparse aquatic sedges rooted in the silt well clear of both concrete canal walls
+  for (let i = 0; i < 55; i++) weeds.push({ x: (rng() - 0.5) * (W - 1.25) * 2, y: BED, z: -12 - rng() * 98, ry: rng() * 6, s: 0.72 + rng() * 0.42, sy: 1.35 });
   root.add(scatterInstances(weed, weedMat.mat, weedMat.depth, weeds, { tint: 0.3 }));
-  // drains trickling into the channel and a cart someone pushed in
+  // drains protruding cleanly from the inner face of the left concrete wall (x = -W + 0.04, zero Z-fighting)
   const trickles = [];
   for (const z of [-14, -46, -88]) {
-    const pipe = PL.drainPipe(); pipe.position.set(-W - 0.02, 0.55, z); pipe.rotation.y = Math.PI / 2; root.add(pipe);
-    trickles.push(new THREE.Vector3(-W + 0.25, 0.45, z));
+    const pipe = PL.drainPipe();
+    pipe.position.set(-W + 0.04, 0.55, z);
+    pipe.rotation.y = Math.PI / 2;
+    root.add(pipe);
+    trickles.push(new THREE.Vector3(-W + 0.31, 0.45, z));
   }
-  const cart = PL.shoppingCart(); cart.position.set(0.8, BED + 0.3, -22); root.add(cart);
+  // dumped shopping cart grounded naturally on the silt bed (wheels/frame resting on BED, clear of walls)
+  const cart = PL.shoppingCart();
+  cart.rotation.set(0.06, 0.38, -0.11);
+  cart.position.set(0.85, 0, -22);
+  cart.updateMatrixWorld(true);
+  {
+    const cartBox = new THREE.Box3().setFromObject(cart);
+    cart.position.y += (BED - 0.015) - cartBox.min.y;
+    if (cartBox.max.x > W - 0.45) cart.position.x -= (cartBox.max.x - (W - 0.45));
+    if (cartBox.min.x < -W + 0.45) cart.position.x += ((-W + 0.45) - cartBox.min.x);
+  }
+  root.add(cart);
   // the sign everyone ignores
   const warn = P.sign('禁止钓鱼\nNO FISHING', { w: 0.7, h: 0.46, post: 0.9 });
   warn.position.set(W + 0.55, TOP, -7.5); warn.rotation.y = -0.35;
   root.add(warn);
-  // water: murky, with scum and litter
+  // water: exact channel width (W * 2 + 0.12) and length (LEN), aligned to Z_CENTER so zero overflow past walls
   const bedMap = bakeBed(h, { x: -10, z: -LEN + 10, w: 20, h: LEN + 20 }, 128, 0, 3);
-  const water = createPond({ size: 600, deep: 0x1d2614, shallow: 0x3b4622, scum: 0x4a5a20, clarity: 0.35, murk: 0.85, wave: 0.5, bed: bedMap });
+  const water = createPond({ w: W * 2 + 0.12, h: LEN, seg: 128, deep: 0x1d2614, shallow: 0x3b4622, scum: 0x4a5a20, clarity: 0.35, murk: 0.85, wave: 0.5, bed: bedMap });
+  water.mesh.position.z = Z_CENTER;
   root.add(water.mesh);
+  // Floating scum patches strictly clamped inside [-(W - rPlane - 0.08), +(W - rPlane - 0.08)]
   const scum = new THREE.MeshStandardMaterial({ map: scumTexture(), transparent: true, depthWrite: false, roughness: 0.7 });
   const scumGroup = new THREE.Group();
   for (let i = 0; i < 26; i++) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.4 + rng() * 2, 1.4 + rng() * 2), scum);
-    m.rotation.x = -Math.PI / 2; m.position.set((rng() - 0.5) * W * 1.6, 0.01, -rng() * 120);
+    const sw = 1.4 + rng() * 2.0, sh = 1.4 + rng() * 2.0;
+    const rPlane = Math.max(sw, sh) * 0.5;
+    const maxX = Math.max(0.05, W - rPlane - 0.08);
+    const sx = clamp((rng() * 2 - 1) * maxX, -(W - rPlane - 0.08), W - rPlane - 0.08);
+    const sz = clamp(-2.5 - rng() * 118, -LEN + 16 + rPlane, 7.5 - rPlane);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), scum);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(sx, 0.012, sz);
     scumGroup.add(m);
   }
   P.bakeStatic(scumGroup);
   scumGroup.children.forEach((m) => { m.renderOrder = 7; });
   root.add(scumGroup);
-  /* Floating litter: one instanced mesh per kind, so a hundred metres of rubbish costs four
-     draws. Each piece keeps its own drift and spin; the matrices are rewritten each frame. */
+  /* Floating litter: strictly clamped within [-(W - 0.45), +(W - 0.45)] */
   const litter = [];
   {
     const kinds = ['bottle', 'can', 'bag', 'box'];
     const per = 7;
+    const litMaxX = W - 0.45;
     for (const kind of kinds) {
       const src = P.litter(kind, rng);
       const im = new THREE.InstancedMesh(src.geometry, src.material, per);
@@ -543,43 +688,179 @@ export function buildDitch(ctx) {
       im.frustumCulled = false;
       root.add(im);
       for (let i = 0; i < per; i++) {
-        litter.push({ im, i, base: src.rotation.clone(), x: (rng() - 0.5) * W * 1.5, z: -3 - rng() * 100, phase: rng() * 10, spin: rng() * 6.283 });
+        const lx = clamp((rng() * 2 - 1) * litMaxX, -litMaxX, litMaxX);
+        const lz = clamp(-3 - rng() * 100, -LEN + 16, 7.2);
+        litter.push({ im, i, base: src.rotation.clone(), x: lx, z: lz, phase: rng() * 10, spin: rng() * 6.283 });
       }
     }
   }
   const litterObj = new THREE.Object3D();
-  // Weathered wooden planks laid along the ditch lip under the angler's stool & an old jutting board stage
+  // Weathered wooden planks laid along the ditch lip under the angler's stool + bucket,
+  // and an old jutting board stage supported by wall steel brackets, diagonal struts & silt pilings
+  const BOARD_TOP = TOP + 0.036;
+  const STAGE_Z = -11.5, STAGE_W = 1.16, STAGE_D = 0.92, STAGE_Y = 0.28;
   {
     const ditchBoardMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xbca98e, roughness: 0.88 });
     applyCustomMap(ditchBoardMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
-    for (let i = 0; i < 3; i++) {
-      const bd = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.036, 1.85), ditchBoardMat));
+    // 4 planks covering [W + 0.345, W + 1.775] so both the stool and bucket sit 100% on the boards
+    for (let i = 0; i < 4; i++) {
+      const bd = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.036, 1.85), ditchBoardMat));
       bd.position.set(W + 0.52 + i * 0.36, TOP + 0.018, 0.25);
-      bd.rotation.y = (rng() - 0.5) * 0.025;
+      bd.rotation.y = (rng() - 0.5) * 0.018;
       root.add(bd);
     }
-    const oldStage = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, 0.9), ditchBoardMat));
-    oldStage.position.set(W - 0.15, 0.28, -11.5);
-    oldStage.rotation.set(0.03, -0.08, -0.05);
-    root.add(oldStage);
+    const stageGrp = new THREE.Group();
+    const oldStage = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(STAGE_W, 0.05, STAGE_D), ditchBoardMat));
+    oldStage.position.set(W - STAGE_W * 0.5, STAGE_Y, STAGE_Z);
+    oldStage.rotation.set(0.012, 0, -0.02);
+    stageGrp.add(oldStage);
+
+    const rustMat = new THREE.MeshStandardMaterial({ color: 0x56463c, roughness: 0.82, metalness: 0.55 });
+    const braceUp = new THREE.Vector3(0, 1, 0);
+    for (const sz of [-0.34, 0.34]) {
+      const bz = STAGE_Z + sz;
+      // Rusted vertical steel wall cleat bolted flush against inner face of right wall (x = W)
+      const cleat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.54, 0.075), rustMat));
+      cleat.position.set(W - 0.013, STAGE_Y - 0.22, bz);
+      stageGrp.add(cleat);
+      // Horizontal timber bearer under the deck board
+      const bearer = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(STAGE_W - 0.04, 0.048, 0.065), ditchBoardMat));
+      bearer.position.set(W - STAGE_W * 0.5, STAGE_Y - 0.046, bz);
+      bearer.rotation.z = -0.02;
+      stageGrp.add(bearer);
+      // 45° diagonal timber/steel strut from wall cleat up to outer bearer
+      const pA = new THREE.Vector3(W - 0.02, STAGE_Y - 0.44, bz);
+      const pB = new THREE.Vector3(W - 0.88, STAGE_Y - 0.055, bz);
+      const bDir = new THREE.Vector3().subVectors(pB, pA);
+      const bLen = bDir.length();
+      const strut = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.045, bLen, 0.055), rustMat));
+      strut.position.copy(pA).addScaledVector(bDir, 0.5);
+      strut.quaternion.setFromUnitVectors(braceUp, bDir.normalize());
+      stageGrp.add(strut);
+      // Weathered timber piling driven into the silt bed (BED - 0.08) supporting the outer end
+      const pileTop = STAGE_Y - 0.045;
+      const pileBot = BED - 0.08;
+      const pile = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, pileTop - pileBot, 8), ditchBoardMat));
+      pile.position.set(W - STAGE_W + 0.14, (pileTop + pileBot) * 0.5, bz);
+      stageGrp.add(pile);
+    }
+    root.add(P.bakeStatic(stageGrp));
   }
-  // a folding stool and a bucket on the walkway: this is where you sit
+  // Folding X-stool on the wooden boards: exact geometry so rubber foot bars sit flush at y = 0 (BOARD_TOP)
   const stool = new THREE.Group();
-  const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.32), new THREE.MeshStandardMaterial({ color: 0x2b3a5a, roughness: 0.8 })));
-  seat.position.y = 0.42; stool.add(seat);
-  for (const x of [-0.17, 0.17]) { const leg = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 6), P.metal(0x888c90))); leg.position.set(x, 0.2, 0); leg.rotation.x = x > 0 ? 0.5 : -0.5; stool.add(leg); }
-  stool.position.set(W + 0.85, TOP + 0.036, 0.4);
+  {
+    const frameMat = P.metal(0x888c90);
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.88 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x2b3a5a, roughness: 0.8 });
+    const footR = 0.013, topY = 0.402, zSpan = 0.135;
+    const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.028, 0.32), seatMat));
+    seat.position.y = topY + 0.014;
+    stool.add(seat);
+    // Bottom rubber-capped foot bars (center at y = footR so bottom touches y = 0.000 exactly) & top rails
+    for (const sz of [-zSpan, zSpan]) {
+      const footBar = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(footR, footR, 0.37, 10), capMat));
+      footBar.rotation.z = Math.PI / 2;
+      footBar.position.set(0, footR, sz);
+      stool.add(footBar);
+      const topBar = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.38, 10), frameMat));
+      topBar.rotation.z = Math.PI / 2;
+      topBar.position.set(0, topY, sz);
+      stool.add(topBar);
+    }
+    // Crossed diagonal steel legs connecting y = footR to y = topY
+    const dyLeg = topY - footR, dzLeg = zSpan * 2;
+    const legLen = Math.hypot(dyLeg, dzLeg);
+    const legTilt = Math.atan2(dzLeg, dyLeg);
+    const legMidY = (footR + topY) * 0.5;
+    for (const sx of [-0.168, 0.168]) {
+      for (const dirSgn of [-1, 1]) {
+        const leg = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, legLen, 8), frameMat));
+        leg.position.set(sx + dirSgn * 0.008, legMidY, 0);
+        leg.rotation.x = dirSgn * legTilt;
+        stool.add(leg);
+      }
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.036, 8), frameMat);
+      pin.rotation.z = Math.PI / 2;
+      pin.position.set(sx, legMidY, 0);
+      stool.add(pin);
+    }
+  }
+  stool.position.set(W + 0.85, BOARD_TOP, 0.4);
   root.add(stool);
-  const bucket = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.3, 18, 1, true), P.plastic(0xd8643a, 0.6)));
-  bucket.material.side = THREE.DoubleSide;
-  bucket.position.set(W + 1.4, TOP + 0.186, 0.1);
+
+  // Plastic bucket with solid bottom resting flush on BOARD_TOP
+  const bucket = new THREE.Group();
+  {
+    const bMat = P.plastic(0xd8643a, 0.6);
+    bMat.side = THREE.DoubleSide;
+    const bWall = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.30, 20, 1, true), bMat));
+    bWall.position.y = 0.15;
+    const bBase = P.shadowed(new THREE.Mesh(new THREE.CircleGeometry(0.13, 20), bMat));
+    bBase.rotation.x = -Math.PI / 2;
+    bBase.position.y = 0.002;
+    const bRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.008, 8, 24), bMat);
+    bRim.rotation.x = Math.PI / 2;
+    bRim.position.y = 0.30;
+    bucket.add(bWall, bBase, bRim);
+  }
+  bucket.position.set(W + 1.38, BOARD_TOP, 0.08);
   root.add(bucket);
+
+  // Invisible analytical + 3D collider group for both concrete canal lips so fishing line drapes smoothly over wall tops
+  const wallLipCollider = new THREE.Group();
+  for (const sgn of [-1, 1]) {
+    const cm = new THREE.Mesh(new THREE.BoxGeometry(0.32, TOP - BED + 0.5, LEN));
+    cm.position.set(sgn * (W + 0.16), (TOP + BED) / 2 - 0.25, Z_CENTER);
+    wallLipCollider.add(cm);
+  }
+  wallLipCollider.updateMatrixWorld(true);
 
   const angler = new THREE.Vector3(W + 0.85, TOP + 0.95, 0.5);
   const spot = {
     id: 'ditch', root, water, heightFn: h, angler, look: new THREE.Vector3(-0.5, -0.26, -1).normalize(), shoreZ: 0,
-    cast: { minDist: 3, maxDist: 26 },
-    fishZone: (x, z) => Math.abs(x) < W && z < 0, depthAt: (x, z) => (Math.abs(x) < W ? -BED : 0),
+    channelHalfW: W,
+    wallLipCollider,
+    wallLip: { halfW: W, topY: TOP, zMin: -LEN + 10, zMax: 10 },
+    cast: { minDist: 2.5, maxDist: 26 },
+    fishZone: (x, z) => Math.abs(x) < W - 0.32 && z < -0.2 && z > -LEN + 14,
+    depthAt: (x, z) => (Math.abs(x) < W && z <= 10 && z >= -LEN + 10 ? -BED : 0),
+    solidTopAt(x, z) {
+      // Wooden boards under angler's stool & bucket
+      if (x >= W + 0.34 && x <= W + 1.78 && z >= -0.68 && z <= 1.18) return BOARD_TOP + 0.012;
+      // Right concrete wall lip, walkway & road
+      if (x >= W - 0.08) {
+        if (x < W) {
+          const u = (x - (W - 0.08)) / 0.08;
+          return TOP - 0.06 * (1 - u) * (1 - u) + 0.018;
+        }
+        return TOP + 0.018;
+      }
+      // Left concrete wall lip & verge
+      if (x <= -W + 0.08) {
+        if (x > -W) {
+          const u = ((-W + 0.08) - x) / 0.08;
+          return TOP - 0.06 * (1 - u) * (1 - u) + 0.018;
+        }
+        return x >= -W - 0.32 ? TOP + 0.018 : vergeH(x, z) + 0.015;
+      }
+      // Old jutting board stage on right wall
+      if (x >= W - STAGE_W - 0.02 && x <= W && Math.abs(z - STAGE_Z) <= STAGE_D * 0.5 + 0.02) {
+        return STAGE_Y + 0.032;
+      }
+      return -Infinity;
+    },
+    clampInWater(p, margin = 0.25) {
+      const mx = clamp(margin, 0.08, W - 0.25);
+      const mz = Math.max(0.08, margin);
+      p.x = clamp(p.x, -W + mx, W - mx);
+      p.z = clamp(p.z, -LEN + 14 + mz, 8 - mz);
+      // Prevent surface floats/lures from clipping into the jutting wooden stage plank
+      if ((p.y == null || p.y > -0.15) && p.x > W - STAGE_W - mx * 0.6 && Math.abs(p.z - STAGE_Z) < STAGE_D * 0.5 + mx * 0.6) {
+        pushOutBoxXZ(p, W - STAGE_W * 0.5, STAGE_Z, STAGE_W * 0.5 + mx * 0.6, STAGE_D * 0.5 + mx * 0.6, 0);
+        p.x = clamp(p.x, -W + mx, W - mx);
+      }
+      return p;
+    },
     defaults: { time: 'dusk', weather: 'cloudy' }, fog: makeFog(0x6e6a7a, 0.004, 0.06),
     setNight(n) {
       const on = clamp((n - 0.15) * 2, 0, 1);
@@ -589,8 +870,10 @@ export function buildDitch(ctx) {
     update(dt, t) {
       if (Math.random() < dt * 25) { const tr = trickles[(Math.random() * trickles.length) | 0]; ctx.fx && ctx.fx.drip(tr.x, tr.y, tr.z, 1); }
       if (Math.random() < dt * 4) { const tr = trickles[(Math.random() * trickles.length) | 0]; water.addRipple(tr.x + 0.3, tr.z, 0.25); }
+      const litMaxX = W - 0.45;
       for (const l of litter) {
-        l.z += Math.sin(t * 0.1 + l.phase) * 0.002;
+        l.z = clamp(l.z + Math.sin(t * 0.1 + l.phase) * 0.002, -LEN + 16, 7.5);
+        l.x = clamp(l.x, -litMaxX, litMaxX);
         l.spin += dt * 0.02;
         litterObj.position.set(l.x, Math.sin(t * 0.8 + l.phase) * 0.01, l.z);
         litterObj.rotation.set(l.base.x, l.base.y + l.spin, l.base.z);
@@ -606,9 +889,9 @@ export function buildDitch(ctx) {
     seed: 31,
     spawnCount: 2,
     landmarks: [
-      { type: 'snag', kind: 'snag', x: 0.8, z: -22, r: 1.7, zh: '沉沟超市推车', en: 'Dumped shopping cart' },
-      { type: 'piling', kind: 'piling', x: W - 0.4, z: -11.5, r: 1.6, zh: '旧木挑板桩', en: 'Old ditch plank pilings' },
-      { type: 'reef', kind: 'rocks', x: -W + 0.45, z: -14, r: 1.5, zh: '排污口碎石坎', en: 'Drain outfall rubble' }
+      { type: 'snag', kind: 'snag', x: 0.85, z: -22, r: 1.7, zh: '沉沟超市推车', en: 'Dumped shopping cart' },
+      { type: 'piling', kind: 'piling', x: W - 0.58, z: STAGE_Z, r: 1.5, zh: '旧木挑板桩', en: 'Old ditch plank pilings' },
+      { type: 'reef', kind: 'rocks', x: -W + 0.55, z: -14, r: 1.4, zh: '排污口碎石坎', en: 'Drain outfall rubble' }
     ]
   });
   return spot;
@@ -743,9 +1026,50 @@ export function buildVilla(ctx) {
   // koi you can see from the deck
   const koi = swimmers(root, ['koi', 'koi', 'goldenkoi', 'koi', 'carp'], 7, (ph, r, w) => [cx + Math.cos(ph + w) * rx * (0.35 + r * 0.45), cz + Math.sin(ph * 1.3 + w) * rz * (0.35 + r * 0.4)], { depth: 0.35, scale: [0.45, 0.75], speed: 0.8 });
   const angler = new THREE.Vector3(0, swim.seatY + 0.95, -2.3 + 0.7);
+  const villaDeckTop = swim.seatY - 0.44 + 0.024;
+  const villaRimRadius = (ang) => {
+    const wob = 1 + Math.sin(ang * 3 + 1) * 0.08 + Math.sin(ang * 5) * 0.04;
+    const ux = Math.cos(ang), uz = Math.sin(ang);
+    // Exact shoreline distance minus the inward protrusion (~0.66 m) of the stone edging slabs
+    return wob / Math.hypot(ux / rx, uz / rz) - 0.66;
+  };
   const spot = {
     id: 'villa', root, water, heightFn: h, life2: { ducks: 2, duckKind: 'mandarin', leaves: 24 }, angler, look: new THREE.Vector3(0.05, -0.12, -1).normalize(), swim, shoreZ: -2.3,
     cast: { minDist: 4, maxDist: 22 }, fishZone: (x, z) => h(x, z) < -0.5, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      if (Math.abs(x) < 1.18 && z >= swim.front - 0.05 && z <= swim.front + 2.88) return villaDeckTop + 0.015;
+      if (h(x, z) >= -0.05) return Math.max(h(x, z), 0.22);
+      return -Infinity;
+    },
+    clampInWater(p, margin = 0.25) {
+      const m = clamp(margin, 0.08, 1.8);
+      // 1) Clamp strictly inside the scalloped stone pond wall
+      const dx = p.x - cx, dz = p.z - cz;
+      const d = Math.hypot(dx, dz);
+      const ang = Math.atan2(dz, dx);
+      const maxD = Math.max(2.5, villaRimRadius(ang) - m);
+      if (d > maxD && d > 1e-4) {
+        p.x = cx + (dx / d) * maxD;
+        p.z = cz + (dz / d) * maxD;
+      }
+      // 2) Keep clear of the angler's timber deck, west stone arch bridge piers & north pavilion base
+      if (Math.abs(p.x) < 1.2 + m && p.z > swim.front - m) {
+        pushOutBoxXZ(p, 0, swim.front + 1.4, 1.2 + m, 1.4 + m, -1);
+      }
+      if (p.x < -20.8 + m && Math.abs(p.z - (-18)) < 4.1 + m) {
+        p.x = -20.8 + m;
+      }
+      pushOutCircleXZ(p, 9, -38, 4.1 + m, -0.2, 1);
+      pushOutCircleXZ(p, -6, -36, 1.85 + m, 0.2, 1);
+      // Re-verify scalloped stone wall after obstacle push
+      const dx2 = p.x - cx, dz2 = p.z - cz, d2 = Math.hypot(dx2, dz2);
+      const maxD2 = Math.max(2.5, villaRimRadius(Math.atan2(dz2, dx2)) - m);
+      if (d2 > maxD2 && d2 > 1e-4) {
+        p.x = cx + (dx2 / d2) * maxD2;
+        p.z = cz + (dz2 / d2) * maxD2;
+      }
+      return p;
+    },
     defaults: { time: 'golden', weather: 'clear' }, fog: makeFog(0xd6c0a0, 0.002, 0.07),
     setNight(n) { const on = 0.4 + clamp(n * 2, 0, 1) * 1.6; for (const l of lamps) { l.userData.light.intensity = 2.2 * on; l.children[0].material.emissiveIntensity = 0.6 + on; } },
     update(dt, t) { koi(dt, t); },
@@ -804,7 +1128,7 @@ export function buildSurge(ctx) {
   weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93 });
   const swim = PL.fishingPlatform({ shoreZ, height: Math.max(0.3, h(0, shoreZ + 1) + 0.06) });
   root.add(swim.group);
-  const fence = PL.chainFence(60, 2.2); fence.position.set(0, h(0, shoreZ + 5), shoreZ + 5); root.add(fence);
+  const fence = PL.chainFence(60, 2.2); fence.position.set(0, h(0, shoreZ + 5) - 0.12, shoreZ + 5); root.add(fence);
   const s1 = P.sign('Surge 鱼塘\n私人水域', { w: 1.6, h: 0.9, post: 1.2, bg: '#1f2a2e', fg: '#e8e2d0', border: '#c9a050', font: '700 64px "PingFang SC","Microsoft YaHei",sans-serif' });
   s1.position.set(-3.2, h(-3.2, shoreZ + 4.6), shoreZ + 4.6); s1.rotation.y = Math.PI + 0.3; root.add(s1);
   const s2 = P.sign('百斤巨物出没\n小心断线', { w: 1.3, h: 0.7, post: 1.0 });
@@ -868,10 +1192,22 @@ export function buildSurge(ctx) {
   giant.group.scale.setScalar(1.7);
   root.add(giant.group);
   let gPhase = 0;
+  const surgeDeckTop = swim.seatY - 0.44 + 0.024;
   const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
   const spot = {
     id: 'surge', root, water, heightFn: h, life2: { heron: true }, angler, look: new THREE.Vector3(0, -0.1, -1).normalize(), swim, shoreZ,
     cast: { minDist: 4, maxDist: 34 }, fishZone: (x, z) => h(x, z) < -0.8, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      if (Math.abs(x) < 1.02 && z >= swim.front - 0.06 && z <= swim.front + 2.25) return surgeDeckTop + 0.015;
+      return -Infinity;
+    },
+    clampInWater(p, margin = 0.25) {
+      const m = clamp(margin, 0.08, 1.8);
+      if (Math.abs(p.x) < 1.02 + m && p.z > swim.front - m) {
+        pushOutBoxXZ(p, 0, swim.front + 1.1, 1.02 + m, 1.1 + m, -1);
+      }
+      return clampInHeightfieldWater(spot, p, m, { waterAnchor: [0, shoreZ - 16], minDepth: 0.18 });
+    },
     defaults: { time: 'morning', weather: 'cloudy' }, fog: makeFog(0x8c949a, 0.004, 0.07),
     update(dt, t) {
       gPhase += dt * 0.025;
@@ -1152,6 +1488,24 @@ export function buildHarbor(ctx) {
     fishZone: () => true,
     heightFn: (x, z) => -activeZone.depthFn(x || 0, z || 0),
     depthAt: (x, z) => activeZone.depthFn(x || 0, z || 0),
+    clampInWater(p, margin = 0.25) {
+      // Keep surface lures / near-surface fish outside the yacht's hull waterline
+      if (p.y == null || p.y > -1.15) {
+        const m = clamp(margin, 0.08, 1.5);
+        const rxH = 1.85 + m, rzH = 4.75 + m;
+        const dx = p.x, dz = p.z + 0.2;
+        const n = Math.hypot(dx / rxH, dz / rzH);
+        if (n < 1) {
+          if (n > 1e-4) {
+            p.x = (dx / n);
+            p.z = -0.2 + (dz / n);
+          } else {
+            p.x = -rxH;
+          }
+        }
+      }
+      return p;
+    },
     defaults: { time: 'morning', weather: 'clear' },
     fog: makeFog(0xc8d6e0, 0.0012, 0.02),
     underTint: activeZone.underTint,
@@ -1692,6 +2046,22 @@ export function buildNeighbor(ctx) {
   const spot = {
     id: 'neighbor', root, water, heightFn: h, angler, look: lookVec, shoreZ: 0, owner,
     cast: { minDist: 0, maxDist: 0 }, fishZone: (x, z) => h(x, z) < -0.4, depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      if (h(x, z) >= -0.04) return Math.max(h(x, z), 0.26);
+      return -Infinity;
+    },
+    clampInWater(p, margin = 0.25) {
+      const m = clamp(margin, 0.08, 1.6);
+      const limRx = Math.max(1.2, R - STONE_WALL_INSET - m);
+      const limRz = Math.max(1.0, RZ - STONE_WALL_INSET - m);
+      const dx = p.x - cx, dz = p.z - cz;
+      const norm = Math.hypot(dx / limRx, dz / limRz);
+      if (norm > 1) {
+        p.x = cx + dx / norm;
+        p.z = cz + dz / norm;
+      }
+      return p;
+    },
     defaults: { time: 'noon', weather: 'clear' }, fog: makeFog(0xc9d9e6, 0.0015, 0.05),
     pondZones,
     pondZoneId: 'fresh',
@@ -1842,9 +2212,66 @@ import { buildStream } from './spots2_slimshi.js';
 import { buildIce } from './spots3_slimshi.js';
 import { buildCoast } from './spots4_slimshi.js';
 
+/* Ensure every spot (including ice & coast) provides a tailored clampInWater(p, margin). */
+function ensureSpotWaterBounds(spot) {
+  if (!spot || typeof spot.clampInWater === 'function') return spot;
+  if (spot.id === 'ice') {
+    const resolveHole = () => {
+      if (spot.hole && Number.isFinite(spot.hole.x) && Number.isFinite(spot.hole.z)) return [spot.hole.x, spot.hole.z];
+      const lx = spot.look ? spot.look.x : 0, lz = spot.look ? spot.look.z : -1;
+      const ll = Math.hypot(lx, lz) || 1;
+      const baseX = (spot.angler ? spot.angler.x : 0) + (lx / ll) * 1.45;
+      const baseZ = (spot.angler ? spot.angler.z : 0) + (lz / ll) * 1.45;
+      if (typeof spot.fishZone === 'function') {
+        for (let r = 0; r <= 2.4; r += 0.2) {
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            const tx = baseX + Math.cos(a) * r, tz = baseZ + Math.sin(a) * r;
+            if (spot.fishZone(tx, tz)) return [tx, tz];
+          }
+        }
+      }
+      return [baseX, baseZ];
+    };
+    let holeXZ = null;
+    spot.clampInWater = (p, margin = 0.25) => {
+      if (!holeXZ) holeXZ = resolveHole();
+      const hx = holeXZ[0], hz = holeXZ[1];
+      const boreR = Math.max(0.06, (spot.holeR || 0.16) - 0.02);
+      const underY = p.y != null ? p.y : 0;
+      // Above or inside the ice bore: keep within the hole; below the ice sheet: expand into an underwater cone
+      const maxR = underY > -0.24 ? boreR : Math.min(8.5, boreR + Math.max(0, -0.24 - underY) * 2.45);
+      const dx = p.x - hx, dz = p.z - hz, d = Math.hypot(dx, dz);
+      if (d > maxR && d > 1e-5) {
+        p.x = hx + (dx / d) * maxR;
+        p.z = hz + (dz / d) * maxR;
+      }
+      if (spot.heightFn && underY <= -0.24) {
+        clampInHeightfieldWater(spot, p, Math.min(0.45, margin), { waterY: 0, minDepth: 0.35, waterAnchor: [hx, hz] });
+      }
+      return p;
+    };
+    return spot;
+  }
+
+  // Coast & any general heightfield shore spot: 8-direction deepest-water push + seaward anchor
+  spot.clampInWater = (p, margin = 0.25) => {
+    const m = clamp(margin, 0.08, 1.8);
+    const lx = spot.look ? spot.look.x : 0, lz = spot.look ? spot.look.z : -1;
+    const ll = Math.hypot(lx, lz) || 1;
+    const ax = (spot.angler ? spot.angler.x : 0) + (lx / ll) * 24;
+    const az = (spot.angler ? spot.angler.z : 0) + (lz / ll) * 24;
+    if (spot.swim && Math.abs(p.x) < 1.1 + m && p.z > spot.swim.front - m) {
+      pushOutBoxXZ(p, 0, spot.swim.front + 1.1, 1.1 + m, 1.1 + m, -1);
+    }
+    return clampInHeightfieldWater(spot, p, m, { waterAnchor: [ax, az], minDepth: spot.id === 'coast' ? 0.26 : 0.18 });
+  };
+  return spot;
+}
+
 /* every builder runs at the engine's quality, then through finishSpot (optimize_slimshi.js):
    merged statics, sector-split scatters with light far models, mirror layers, shadow caps */
-const finished = (build) => (ctx = {}) => { setWorldQuality(ctx.quality); return finishSpot(build(ctx)); };
+const finished = (build) => (ctx = {}) => { setWorldQuality(ctx.quality); return finishSpot(ensureSpotWaterBounds(build(ctx))); };
 export const SPOT_BUILDERS = {
   stream: finished(buildStream),
   ice: finished(buildIce),

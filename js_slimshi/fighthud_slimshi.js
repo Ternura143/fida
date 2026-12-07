@@ -64,6 +64,26 @@ export function createFightHud(h, game) {
         display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffe08a, #98f0b8);
         transition: width .08s linear;
       }
+      #fishbar.land.harpoon .tag {
+        padding: 4px 12px; border-radius: 999px;
+        background: linear-gradient(90deg, rgba(168,104,34,.88), rgba(214,148,56,.88));
+        border: 1px solid rgba(255,226,158,.95); color: #fffaf0; font-weight: 700;
+        box-shadow: 0 3px 16px rgba(214,142,48,.48);
+        animation: coverFlash .52s ease-in-out infinite alternate;
+      }
+      #fishbar.land.harpoon .tag .cap.land {
+        background: rgba(28,18,8,.72); border-color: rgba(255,232,176,.9); color: #ffe8ad;
+      }
+      #fishbar.land.gaff .tag {
+        padding: 4px 12px; border-radius: 999px;
+        background: linear-gradient(90deg, rgba(30,78,118,.88), rgba(54,118,162,.88));
+        border: 1px solid rgba(196,234,255,.92); color: #f4fbff; font-weight: 700;
+        box-shadow: 0 3px 15px rgba(58,138,192,.44);
+        animation: coverFlash .56s ease-in-out infinite alternate;
+      }
+      #fishbar.land.gaff .tag .cap.land {
+        background: rgba(10,24,38,.72); border-color: rgba(198,236,255,.88); color: #dff4ff;
+      }
       #hud.portrait #fight .pump-badge { display: none; }
       @keyframes pumpCue { from { transform: translateY(0); } to { transform: translateY(1.5px); } }
       @keyframes coverFlash { from { opacity: .86; transform: scale(.992); } to { opacity: 1; transform: scale(1.012); } }
@@ -126,7 +146,7 @@ export function createFightHud(h, game) {
   F.hooked = (c) => { feelKg = c.kind === 'shiba' ? c.fakeKg : c.weightKg * (0.8 + Math.random() * 0.4); };
   F.run = () => { runT = 1.3; fishbar.classList.remove('kick'); void fishbar.offsetWidth; fishbar.classList.add('kick'); };
   F.reset = () => {
-    card.classList.remove('on'); fishbar.classList.remove('on', 'land', 'tiring', 'run', 'big', 'kick');
+    card.classList.remove('on'); fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'kick');
     coverAlert.classList.remove('on');
     abrasionRow.classList.add('hidden');
     pumpBadge.textContent = ''; pumpBadge.className = 'pump-badge';
@@ -259,13 +279,26 @@ export function createFightHud(h, game) {
     tagHoldT = Math.max(0, tagHoldT - dt);
     const tiring = !f.canLand && (st < 0.32);
     const running = runT > 0 || (f.behaviour === 'run' && st > 0.25);
-    const swing = f.canLand && game.canSwing && game.canSwing(c);
+    const landTool = f.canLand
+      ? (game.landingToolFor ? game.landingToolFor(c) : (game.canSwing && game.canSwing(c) ? 'swing' : 'net'))
+      : null;
     const tag = fishbar.querySelector('.txt'), arrow = fishbar.querySelector('.arrow'), key = fishbar.querySelector('.cap.land');
 
     let nextTag = '', nextArrow = '', nextKey = '', urgentTag = false;
     if (f.canLand) {
-      nextTag = swing ? (Z ? '乏了 · 飞鱼上岸' : 'Spent · Swing in') : (Z ? '翻白了 · 下抄网' : 'Spent · Net it');
-      nextKey = game.input.touch ? (Z ? (swing ? '点飞鱼' : '点抄网') : (swing ? 'Swing' : 'Net')) : (Z ? '空格' : 'Space');
+      if (landTool === 'harpoon') {
+        nextTag = Z ? '🔱 巨物翻白 · 投掷青铜鱼叉！' : '🔱 Giant Spent · Throw Bronze Harpoon!';
+        nextKey = game.input.touch ? (Z ? '投鱼叉' : 'Harpoon') : (Z ? '空格' : 'Space');
+      } else if (landTool === 'gaff') {
+        nextTag = Z ? '🪝 大鱼靠岸 · 下不锈钢搭钩！' : '🪝 Big Fish Close · Set Steel Gaff!';
+        nextKey = game.input.touch ? (Z ? '下搭钩' : 'Gaff') : (Z ? '空格' : 'Space');
+      } else if (landTool === 'swing') {
+        nextTag = Z ? '乏了 · 飞鱼上岸' : 'Spent · Swing in';
+        nextKey = game.input.touch ? (Z ? '点飞鱼' : 'Swing') : (Z ? '空格' : 'Space');
+      } else {
+        nextTag = Z ? '翻白了 · 下抄网' : 'Spent · Net it';
+        nextKey = game.input.touch ? (Z ? '点抄网' : 'Net') : (Z ? '空格' : 'Space');
+      }
       urgentTag = true;
     } else if (v > 0.92) {
       nextTag = Z ? '⚠ 红区！松手放线' : '⚠ Red zone! Ease off';
@@ -310,6 +343,8 @@ export function createFightHud(h, game) {
     fishbar.classList.toggle('big', big);
     fishbar.classList.toggle('tiring', tiring);
     fishbar.classList.toggle('land', !!f.canLand);
+    fishbar.classList.toggle('harpoon', landTool === 'harpoon');
+    fishbar.classList.toggle('gaff', landTool === 'gaff');
     fishbar.classList.toggle('run', running && !tiring && !f.canLand);
     fishbar.classList.add('on');
     if (f.canLand && !landed0) { landed0 = true; onBeat && onBeat('land'); }

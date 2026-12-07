@@ -564,29 +564,35 @@ export function createRod(spec) {
   const decalS = foreEnd + 0.1, decalLen = Math.min(0.07, spec.decalLen || 0.05);
 
   /* ---- guides or pole joints ---- */
+  const tipRingR = kind === 'pole' ? 0 : Math.max(0.0022, tip * 1.42);
+  const tipStand = tipRingR * 1.48;                     // the ring's centre, off the blank
+  const tipFwd = kind === 'pole' ? 0 : tipRingR * 0.34; // slight forward anti-tangle offset at apex
   const parts = [], jointParts = [];
   const nG = guides;
   if (nG) {
-    const s0 = (foreEnd + (kind === 'fly' ? 0.35 : kind === 'conv' ? 0.18 : 0.42)) / length;
+    const s0 = clamp((foreEnd + (kind === 'fly' ? 0.35 : kind === 'conv' ? 0.18 : kind === 'inline' ? 0.18 : 0.40)) / length, 0.16, 0.68);
+    // Keep final running guide ~8.5–12 cm back from tip-top so line enters tip-top parallel to blank
+    const sEnd = clamp(1 - 0.088 / Math.max(0.75, length), Math.min(0.92, s0 + 0.18), 0.952);
+    const hTipEnd = Math.max(0.0036, tipStand * 1.16);
     for (let i = 0; i < nG; i++) {
       const u = i / Math.max(1, nG - 1);
-      const s = Math.min(0.985, s0 + (0.985 - s0) * (1 - Math.pow(1 - u, 1.35)));
-      // ring and height fall off from the butt/stripper guide to the small running guides near the tip
+      const s = Math.min(sEnd, s0 + (sEnd - s0) * (1 - Math.pow(1 - u, 1.32)));
+      // ring and height fall off smoothly from stripper guide down to match tipStand at the tip
       let ring, height, leanFwd = 0;
       if (kind === 'spin') {
-        ring = lerp(0.0124, 0.0028, Math.pow(u, 0.58));
-        height = lerp(0.036, 0.006, Math.pow(u, 0.54));
-        leanFwd = lerp(0.20, 0.06, u);          // Fuji KL-H forward anti-tangle lean
+        ring = lerp(0.0124, Math.max(0.0025, tipRingR * 1.12), Math.pow(u, 0.58));
+        height = lerp(0.036, hTipEnd, Math.pow(u, 0.56));
+        leanFwd = lerp(0.20, 0.08, u);          // Fuji KL-H -> KT forward anti-tangle lean
       } else if (kind === 'fly') {
-        ring = i === 0 ? 0.0058 : lerp(0.0032, 0.0022, u);
-        height = i === 0 ? 0.0165 : 0.0055;
+        ring = i === 0 ? 0.0058 : lerp(0.0032, Math.max(0.0021, tipRingR * 1.05), u);
+        height = i === 0 ? 0.0165 : lerp(0.0062, hTipEnd, u);
       } else if (kind === 'inline') {
-        ring = lerp(0.0046, 0.0025, u);
-        height = lerp(0.012, 0.005, u);
+        ring = lerp(0.0046, Math.max(0.0023, tipRingR * 1.08), u);
+        height = lerp(0.012, hTipEnd, u);
       } else {
-        ring = lerp(0.0062, 0.0028, u);
-        height = lerp(0.014, 0.0055, u);
-        leanFwd = lerp(0.14, 0.05, u);
+        ring = lerp(0.0062, Math.max(0.0025, tipRingR * 1.12), u);
+        height = lerp(0.014, hTipEnd, u);
+        leanFwd = lerp(0.14, 0.07, u);
       }
       const br = radiusAt(s);
       const gd = guide({
@@ -617,9 +623,8 @@ export function createRod(spec) {
   // the tip-top: a tube epoxied over the tip with gold trim collar, anti-tangle struts and Fuji SiC ring.
   // Built in the guide's frame: +y stands off the blank, +z runs along it toward the tip.
   const tipTop = new THREE.Group();
-  const tipRingR = kind === 'pole' ? 0 : Math.max(0.0021, tip * 1.38);
-  const tipStand = tipRingR * 1.42;                     // the ring's centre, off the blank
   const tipRingL = new THREE.Vector3();
+  const tipRingHole = kind === 'pole' ? 0 : Math.max(0.0009, tipRingR * 0.495);
   if (kind !== 'pole') {
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.18, tip * 1.36, 0.0078, 16, 1, true), frameMat);
     tube.rotation.x = Math.PI / 2; tube.position.z = -0.0036; tipTop.add(tube);
@@ -630,13 +635,16 @@ export function createRod(spec) {
     gTrim.rotation.x = Math.PI / 2; gTrim.position.z = -0.0078; tipTop.add(gTrim);
     const col = new THREE.Mesh(new THREE.TorusGeometry(tip * 1.22, tip * 0.2, 8, 16), frameMat);
     col.position.z = 0.0004; tipTop.add(col);
-    tipTop.add(strut(new THREE.Vector3(0, 0.0004, 0.0002), new THREE.Vector3(0, tipStand - tipRingR * 0.24, 0), tip * 1.5, tipRingR * 0.46, tip * 1.1, tipRingR * 0.3, frameMat));
+    tipTop.add(strut(new THREE.Vector3(0, 0.0004, 0.0002), new THREE.Vector3(0, tipStand - tipRingR * 0.24, tipFwd), tip * 1.5, tipRingR * 0.46, tip * 1.1, tipRingR * 0.3, frameMat));
     for (const sd of [-1, 1]) {
-      tipTop.add(strut(new THREE.Vector3(sd * tipRingR * 0.72, tipStand, 0), new THREE.Vector3(sd * tip * 0.9, 0.0003, -0.0042), tipRingR * 0.28, tip * 0.55, tipRingR * 0.22, tip * 0.45, frameMat));
+      tipTop.add(strut(new THREE.Vector3(sd * tipRingR * 0.72, tipStand, tipFwd), new THREE.Vector3(sd * tip * 0.9, 0.0003, -0.0042), tipRingR * 0.28, tip * 0.55, tipRingR * 0.22, tip * 0.45, frameMat));
     }
-    const fr = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.88, tipRingR * 0.19, 10, 24), frameMat); fr.position.y = tipStand; tipTop.add(fr);
-    const ins = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.64, tipRingR * 0.145, 12, 26), insertMat); ins.position.y = tipStand; tipTop.add(ins);
-    tipRingL.set(0, tipStand, 0);
+    const fr = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.88, tipRingR * 0.19, 10, 24), frameMat);
+    const ins = new THREE.Mesh(new THREE.TorusGeometry(tipRingR * 0.64, tipRingR * 0.145, 12, 26), insertMat);
+    fr.position.set(0, tipStand, tipFwd); ins.position.set(0, tipStand, tipFwd);
+    fr.rotation.x = ins.rotation.x = -0.18;
+    tipTop.add(fr, ins);
+    tipRingL.set(0, tipStand, tipFwd);
   } else {
     // a pole ends in a braided red/gold lillian cord & swivel tip connector
     const gTrim = new THREE.Mesh(new THREE.CylinderGeometry(tip * 1.25, tip * 1.25, 0.0022, 12), goldTrimMat);
@@ -666,6 +674,7 @@ export function createRod(spec) {
     reelMount: new THREE.Vector3(), reel, foreEnd, reelS,
     guidePoints: parts.map(() => new THREE.Vector3()),
     guideHoles: parts.map((gd) => gd.hole),
+    tipRingHole,
     pose(base, axis) { rod.base.copy(base); rod.axis.copy(axis).normalize(); },
     /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8) */
     load(force, extra = 0) {
@@ -755,8 +764,10 @@ export function createRod(spec) {
       parts.forEach((gd, gi) => {
         const f = gd.s * n, i0 = Math.floor(f), i1 = Math.min(n, i0 + 1), t = f - i0;
         const at = V[6].lerpVectors(P[i0], P[i1], t);
-        const tt = V[7].copy(T[i1]);
-        const upS = V[8].copy(NB[i1]).multiplyScalar(guidesUp ? 1 : -1);
+        const tt = V[7].lerpVectors(T[i0], T[i1], t).normalize();
+        const upS = V[8].lerpVectors(NB[i0], NB[i1], t).addScaledVector(tt, -V[8].dot(tt));
+        if (upS.lengthSq() < 1e-8) upS.copy(NB[i1]);
+        upS.normalize().multiplyScalar(guidesUp ? 1 : -1);
         // basis: y = stand-off direction, z = along the rod
         const xx = V[9].crossVectors(upS, tt).normalize();
         m4.makeBasis(xx, upS, tt);
@@ -768,8 +779,10 @@ export function createRod(spec) {
       jointParts.forEach((jp) => {
         const f = jp.s * n, i0 = Math.floor(f), i1 = Math.min(n, i0 + 1), t = f - i0;
         const at = V[6].lerpVectors(P[i0], P[i1], t);
-        const tt = V[7].copy(T[i1]);
-        const upS = V[8].copy(NB[i1]);
+        const tt = V[7].lerpVectors(T[i0], T[i1], t).normalize();
+        const upS = V[8].lerpVectors(NB[i0], NB[i1], t).addScaledVector(tt, -V[8].dot(tt));
+        if (upS.lengthSq() < 1e-8) upS.copy(NB[i1]);
+        upS.normalize();
         const xx = V[9].crossVectors(upS, tt).normalize();
         m4.makeBasis(xx, upS, tt);
         jp.group.quaternion.setFromRotationMatrix(m4);

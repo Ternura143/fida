@@ -224,8 +224,8 @@ export function buildStream(ctx) {
   fall.rotation.y = Math.PI / 2;
   root.add(fall);
   const fallRocks = [];
-  for (let i = 0; i < 14; i++) fallRocks.push({ x: FALLS_X + rng() * 3 - 1, y: rng() * 1.2, z: zc(FALLS_X) + (rng() * 2 - 1) * wd(FALLS_X) * 1.1, ry: rng() * 6, s: 0.8 + rng() * 1.4 });
-  root.add(scanRocks(fallRocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'boulders', waterY: 0, wet: FALLS_H + 0.6, moss: 0.1, tint: 0xb8b4ac }));
+  for (let i = 0; i < 14; i++) fallRocks.push({ x: FALLS_X + rng() * 3 - 1, y: rng() * 1.1, z: zc(FALLS_X) + (rng() * 2 - 1) * wd(FALLS_X) * 1.1, ry: rng() * 6, s: 0.8 + rng() * 1.4 });
+  root.add(scanRocks(fallRocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'boulders', waterY: 0, wet: FALLS_H + 0.6, moss: 0.1, tint: 0xb8b4ac, sink: 0.25 }));
   const mist = fluttering(160, { x: FALLS_X, y: 0, z: zc(FALLS_X) - 6, w: 8, hgt: 4, d: 12 }, { color: 0xe8f0f0, size: 0.6, rise: 0.4, sway: 0.5 });
   mist.pts.material.opacity = 0.12;
   root.add(mist.pts);
@@ -237,7 +237,7 @@ export function buildStream(ctx) {
   {
     const heroRockMat = riverRockMaterial(0xb2ae9e, 0, { moss: 0.72, wet: 0.42 });
     const heroRocks = boulders.slice(0, 8).map((b, idx) => ({
-      x: b.x + 0.35, y: h(b.x, b.z) - b.r * 0.28, z: b.z - 0.25,
+      x: b.x + 0.35, y: h(b.x, b.z) - b.r * 0.32, z: b.z - 0.25,
       ry: idx * 1.37, s: b.r * 0.85, sy: 0.68
     }));
     root.add(scatterInstances(rockGeometry(307, 3), heroRockMat, null, heroRocks));
@@ -246,9 +246,9 @@ export function buildStream(ctx) {
   const bankRocks = samplePoints(220, { x: -150, z: -60, w: 300, h: 90 }, (x, z, r) => {
     const a = Math.abs(z - zc(x)) - wd(x);
     if (a < -0.5 || a > 9) return null;
-    return { y: h(x, z) - 0.05, ry: r() * 6, s: 0.15 + r() * 0.5 };
+    return { y: h(x, z) - 0.08, ry: r() * 6, s: 0.15 + r() * 0.5 };
   }, rng);
-  root.add(scanRocks(bankRocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.2, moss: 0.2, shadow: false }));
+  root.add(scanRocks(bankRocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.2, moss: 0.2, sink: 0.22, shadow: false }));
   // rock outcrops breaking through the forest on the valley sides
   const outcrops = samplePoints(60, { x: -120, z: -80, w: 240, h: 130 }, (x, z, r) => {
     const a = Math.abs(z - zc(x)) - wd(x);
@@ -329,11 +329,76 @@ export function buildStream(ctx) {
   const ax = 6, az = zc(6) + wd(6) + 1.2;
   const angler = new THREE.Vector3(ax, h(ax, az) + 1.68, az);
   const look = new THREE.Vector3(-0.45, -0.2, -1).normalize();
+  const DIRS8_STREAM = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [0.70710678, 0.70710678], [-0.70710678, 0.70710678],
+    [0.70710678, -0.70710678], [-0.70710678, -0.70710678]
+  ];
   const spot = {
     id: 'stream', root, water, extraWater: [upper], heightFn: h, angler, look, shoreZ: az,
     cast: { minDist: 4, maxDist: 22 },
-    fishZone: (x, z) => Math.abs(z - zc(x)) < wd(x) * 0.85 && x > FALLS_X,
+    fishZone: (x, z) => Math.abs(z - zc(x)) < wd(x) * 0.85 && x > FALLS_X + 1.0 && h(x, z) < -0.16,
     depthAt: (x, z) => Math.max(0, -h(x, z)),
+    clampInWater(p, margin = 0.25) {
+      const m = clamp(margin, 0.08, 1.6);
+      // 1) Keep downstream of the waterfall cliff face & inside the meandering gravel banks
+      p.x = clamp(p.x, FALLS_X + 1.4 + m, 95 - m);
+      const cz = zc(p.x);
+      const maxHalfW = Math.max(1.1, wd(p.x) * 0.88 - m);
+      if (Math.abs(p.z - cz) > maxHalfW) {
+        p.z = cz + (p.z >= cz ? 1 : -1) * maxHalfW;
+      }
+      // 2) Push clear of emergent stream boulders so neither floats nor fish clip through rocks
+      for (let i = 0; i < boulders.length; i++) {
+        const b = boulders[i];
+        if (-0.2 + b.r * 0.6 <= -0.14) continue;
+        const exclR = b.r * 1.02 + m * 0.85;
+        const dx = p.x - b.x, dz = p.z - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d < exclR) {
+          if (d > 1e-4) {
+            p.x = b.x + (dx / d) * exclR;
+            p.z = b.z + (dz / d) * exclR;
+          } else {
+            p.z = b.z + (b.z > zc(b.x) ? -exclR : exclR);
+          }
+        }
+      }
+      // 3) 8-direction deepest-water gradient push whenever heightFn > waterLevel - 0.08 or depth < 0.18m
+      const wyAt = (x, z) => (water && water.heightAt ? water.heightAt(x, z, 0) : 0);
+      const isShallow = (x, z) => {
+        const wy0 = wyAt(x, z);
+        if (h(x, z) > wy0 - 0.18) return true;
+        for (let k = 0; k < DIRS8_STREAM.length; k++) {
+          if (h(x + DIRS8_STREAM[k][0] * m * 0.8, z + DIRS8_STREAM[k][1] * m * 0.8) > wy0 - 0.08) return true;
+        }
+        return false;
+      };
+      for (let iter = 0; iter < 12 && isShallow(p.x, p.z); iter++) {
+        let bestDx = 0, bestDz = 0, bestY = Infinity;
+        for (const rad of [Math.max(0.4, m), 1.3, 2.8]) {
+          for (let k = 0; k < DIRS8_STREAM.length; k++) {
+            const dx = DIRS8_STREAM[k][0], dz = DIRS8_STREAM[k][1];
+            const sx = p.x + dx * rad, sz = p.z + dz * rad;
+            if (sx <= FALLS_X + 1.2) continue;
+            const sy = h(sx, sz) - wyAt(sx, sz);
+            if (sy < bestY) { bestY = sy; bestDx = dx; bestDz = dz; }
+          }
+          if (bestY <= -0.24) break;
+        }
+        if (bestDx === 0 && bestDz === 0) break;
+        p.x = clamp(p.x + bestDx * (0.24 + m * 0.3), FALLS_X + 1.4 + m, 95 - m);
+        p.z += bestDz * (0.24 + m * 0.3);
+      }
+      if (isShallow(p.x, p.z)) {
+        const anchorZ = zc(p.x);
+        for (let k = 1; k <= 12; k++) {
+          const tz = lerp(p.z, anchorZ, k / 12);
+          if (!isShallow(p.x, tz)) { p.z = tz; break; }
+        }
+      }
+      return p;
+    },
     /* the current at a point: fast in the middle, slow at the edges and behind boulders */
     flowAt(x, z) {
       const a = Math.abs(z - zc(x)) / wd(x);

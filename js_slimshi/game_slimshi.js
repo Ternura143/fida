@@ -612,33 +612,83 @@ export function createGame(engine, input) {
       const c = f.c;
       c.recovered = true;
       bus.emit('landed', c);
-    });
+    }, f.c);
     return true;
   }
 
-  /* The landing net. The free hand (the cranking hand; the left hand on a pole or a fly rod)
-     takes the net. It reaches out over the water between the angler and the fish, sinks the
-     hoop, the rod leads the beaten fish head first over it, then the hoop comes up with the
-     fish lying curled in the bag, dripping, and swings in to the angler. The handle telescopes
-     to whatever length that takes (a high rock needs a long reach). */
-  const NET_T = 4.0, GAFF_T = 3.2, HARPOON_T = 4.2;
-  game.netScoop = (pos, done) => {
+  /* Smart multi-tier landing gear selection + player-configurable landingGear preference:
+     - 'auto' (default):
+         * Giants >= 16 kg (or bluefin, marlin, black carp >=18kg, giant catfish >=18kg,
+           giant grouper >=16kg, abyssal boss) -> phosphor-bronze toggle harpoon ('harpoon')
+         * Medium-large saltwater/reef gamefish (5.5..16 kg) or fierce lure predators
+           (pike / yellowcheek / topmouth culter >= 8 kg) -> forged 316 stainless gaff ('gaff')
+         * Mild carp/crucian/koi and smaller catches -> adaptive landing net ('net')
+     - 'harpoon' (harpoon-priority): >= 5.0 kg -> 'harpoon'
+     - 'gaff'    (gaff-priority)   : 4.5..25 kg -> 'gaff', >= 25 kg -> 'harpoon'
+     - 'net'     (fish-care net)   : < 40 kg -> adaptive oversized 'net', >= 40 kg -> 'harpoon' */
+  const ALWAYS_HARPOON_IDS = new Set(['bluefin', 'marlin', 'sailfish', 'swordfish', 'lurker', 'abyssal']);
+  const ALWAYS_HARPOON_RE = /蓝鳍|枪鱼|旗鱼|剑鱼|深海潜伏|潜伏者|bluefin|marlin|billfish|swordfish|sailfish|lurker/i;
+  const FIERCE_GAFF_IDS = new Set([
+    'pike', 'northernpike', 'elopichthys', 'yellowcheek', 'gan', 'culter', 'topmouth', 'qiaozui',
+    'snakehead', 'channa', 'catfish', 'wels', 'giantcat', 'silurus', 'taimen', 'hucho', 'mandarin', 'siniperca',
+    'seabass', 'lates', 'yellowtail', 'amberjack', 'grouper', 'giantgrouper', 'mahi', 'gt', 'barracuda'
+  ]);
+  const FIERCE_GAFF_RE = /狗鱼|鳡|翘嘴|黑鱼|乌鳢|鲶|哲罗|鳜|海鲈|鰤|章红|琥珀|石斑|龙趸|鲯鳅|鬼头刀|鲣|鲷|梭|鲹|pike|yellowcheek|culter|topmouth|snakehead|catfish|taimen|mandarin|seabass|yellowtail|amberjack|grouper|mahi|bonito|skipjack|trevally|barracuda|snapper/i;
+
+  game.landingToolFor = (c) => {
+    const item = c || (game.mode && (game.mode.catch || (game.mode.fight && game.mode.fight.c)));
+    if (!item) return 'net';
+    if (game.canSwing(item)) return 'swing';
+    if (item.kind !== 'fish') return 'net';
+
+    const kg = Number(item.weightKg) || 0;
+    const sp = SPECIES[item.id] || null;
+    const spText = `${item.id || ''} ${(sp && sp.zh) || ''} ${(sp && sp.en) || ''}`;
+    const isBossOrPelagic = !!(sp && sp.boss) || ALWAYS_HARPOON_IDS.has(item.id) || ALWAYS_HARPOON_RE.test(spText);
+    const pref = (profile && profile.settings && profile.settings.landingGear) || 'auto';
+
+    if (pref === 'harpoon') {
+      return (kg >= 5.0 || isBossOrPelagic) ? 'harpoon' : 'net';
+    }
+    if (pref === 'gaff') {
+      if (kg >= 25 || isBossOrPelagic) return 'harpoon';
+      if (kg >= 4.5) return 'gaff';
+      return 'net';
+    }
+    if (pref === 'net') {
+      return (kg >= 40 || (sp && sp.boss)) ? 'harpoon' : 'net';
+    }
+
+    // 'auto' smart tiering
+    if (kg >= 16 || isBossOrPelagic) return 'harpoon';
+
+    const spotId = (game.spotDef && game.spotDef.id) || (game.spot && game.spot.id) || '';
+    const spotText = game.spotDef ? `${spotId} ${game.spotDef.zh || ''} ${game.spotDef.en || ''}` : spotId;
+    const isSaltSpot = !!(
+      (game.spot && (game.spot.boat || game.spot.ambience === 'sea')) ||
+      game.modeId === 'sea' ||
+      /harbor|sea|offshore|reef|coast|ocean|海|礁|港|洋/i.test(spotText)
+    );
+    if (isSaltSpot && kg >= 5.5) return 'gaff';
+
+    const isMildCyprinid = !/青鱼|black\s*carp/i.test(spText) && /鲤|鲫|草鱼|鲢|鳙|鳊|鲂|鲴|罗非|carp|crucian|koi|bream|tilapia|roach|tench/i.test(spText);
+    const isFiercePredator = FIERCE_GAFF_IDS.has(item.id) || FIERCE_GAFF_RE.test(spText) || (game.modeId === 'lure' && !isMildCyprinid);
+    if (isFiercePredator && kg >= 8) return 'gaff';
+
+    return 'net';
+  };
+
+  /* The landing net / forged 316 sea gaff / phosphor-bronze toggle harpoon. */
+  const NET_T = 4.0, GAFF_T = 3.25, HARPOON_T = 4.3;
+  game.netScoop = (pos, done, catchArg = null) => {
     const m = game.mode;
-    const c = m && m.catch;
+    const c = catchArg || (m && (m.catch || (m.fight && m.fight.c)));
     const fishLen = c && c.lengthCm ? c.lengthCm / 100 : 0.35;
-    const fishKg = c && c.weightKg ? c.weightKg : 1.0;
     const onBoat = !!(game.spot && game.spot.boat);
 
-    // Choose landing tool per 50 CFR 635.19 & species size:
-    // - Offshore giants (>45kg or bluefin/marlin): bronze-dart harpoon + tail rope secured at rail
-    // - Offshore medium-large (8..45kg): forged 316 sea gaff hoisted over gunwale
-    // - All freshwater, shore lure, & small boat catches: dynamically scaled landing net
-    let tool = 'net', dur = NET_T;
-    if (onBoat && c && c.kind === 'fish' && (fishKg > 45 || c.id === 'bluefin' || c.id === 'marlin')) {
-      tool = 'harpoon'; dur = HARPOON_T;
-    } else if (onBoat && c && c.kind === 'fish' && fishKg >= 8) {
-      tool = 'gaff'; dur = GAFF_T;
-    }
+    const chosen = c ? game.landingToolFor(c) : 'net';
+    const tool = (chosen === 'harpoon' || chosen === 'gaff') ? chosen : 'net';
+    const dur = tool === 'harpoon' ? HARPOON_T : tool === 'gaff' ? GAFF_T : NET_T;
 
     net.group.visible = tool === 'net';
     gaff.group.visible = tool === 'gaff';
@@ -651,25 +701,32 @@ export function createGame(engine, input) {
     const reachCap = tool === 'harpoon' ? harpoon.maxReach : tool === 'gaff' ? gaff.maxReach : net.maxReach;
     const wy0 = game.water.heightAt(pos.x, pos.z, game.time);
     const drop = Math.max(0.3, eye.y - 0.4 - wy0);
-    const maxH = Math.max(1.0, Math.sqrt(Math.max(0, (reachCap - 0.45) ** 2 - drop * drop)));
-    const minIn = onBoat ? 1.85 : 1.2;
-    let dIn = clamp(dist * 0.55, minIn, Math.max(minIn, Math.min(2.6, maxH)));
+    const geomMaxH = Math.sqrt(Math.max(0, (reachCap - 0.35) ** 2 - drop * drop));
+    const maxH = tool === 'harpoon' ? Math.max(2.6, geomMaxH, Math.min(dist, 3.35))
+      : tool === 'gaff' ? Math.max(1.9, geomMaxH, Math.min(dist, 2.45))
+      : Math.max(1.0, geomMaxH);
+    const minIn = onBoat ? 1.85 : tool === 'harpoon' ? 1.75 : tool === 'gaff' ? 1.35 : 1.2;
+    const targetCap = tool === 'harpoon' ? 2.95 : tool === 'gaff' ? 2.35 : 2.6;
+    let dIn = clamp(dist * (tool === 'harpoon' ? 0.68 : 0.58), minIn, Math.max(minIn, Math.min(targetCap, maxH)));
     const at = new THREE.Vector3();
     let sinkD = 0.22;
-    for (let k = 0; k < 16; k++) {
+    const needDepth = tool === 'harpoon' ? 0.32 : tool === 'gaff' ? 0.24 : 0.20;
+    for (let k = 0; k < 18; k++) {
       at.copy(eye).addScaledVector(dirF, dIn);
       const wy = game.water.heightAt(at.x, at.z, game.time);
       const ground = game.spot.heightFn ? game.spot.heightFn(at.x, at.z) : -99;
-      sinkD = clamp(wy - ground - 0.06, 0.06, 0.26);
-      if (ground < wy - 0.2 || dIn >= Math.min(dist, maxH)) break;
-      dIn = Math.min(dIn + 0.2, maxH);
+      const topSolid = game.spot ? surfacesBelow(at.x, at.z, eye.y + 0.4, 6)[0] : undefined;
+      const bedTop = topSolid !== undefined ? Math.max(ground, topSolid) : ground;
+      sinkD = clamp(wy - bedTop - 0.06, 0.06, 0.26);
+      if (bedTop < wy - needDepth || dIn >= maxH) break;
+      dIn = Math.min(dIn + 0.22, maxH);
     }
     at.y = game.water.heightAt(at.x, at.z, game.time);
     const kind = m && m.rod ? m.rod.kind : null;
     const side = kind === 'bait' || kind === 'conv' ? 1 : -1;
-    game.netAnim = { tool, dur, at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, t: 0, done, len: fishLen };
+    game.netAnim = { tool, dur, at, wy: at.y, sinkD, fishFrom: pos.clone(), dirF, side, onBoat, t: 0, done, len: fishLen };
     game.netPose = null;
-    sfx.whoosh(0.35);
+    sfx.whoosh(tool === 'harpoon' ? 0.55 : 0.38);
   };
 
   // the hand's grip and the hoop's centre along the sequence
@@ -751,12 +808,15 @@ export function createGame(engine, input) {
   }
   game.surfacesBelow = surfacesBelow;
 
-  /* 飞鱼: when the line and rod comfortably out-hold the fish there is no net — it is lifted
-     clean out of the water on the rod and swung round to the angler's feet, still kicking.
-     A light fish on strong tackle comes out of the water like that; only a fish near the
-     tackle's limit needs the net. */
+  /* 飞鱼: when the line and rod comfortably out-hold a small fish (< 4.5 kg) there is no net —
+     it is lifted clean out of the water on the rod and swung round to the angler's feet.
+     Any catch >= 4.5 kg is strictly forbidden from rod-swinging and must use landing gear. */
   game.canSwing = (c) => {
-    if (!c || !c.weightKg || c.kind === 'shiba') return false;
+    if (!c || !c.weightKg || c.kind === 'shiba' || c.kind === 'dead') return false;
+    if (c.weightKg >= 4.5) return false;
+    const sp = c.kind === 'fish' ? SPECIES[c.id] : null;
+    if (sp && sp.boss) return false;
+    if (ALWAYS_HARPOON_IDS.has(c.id)) return false;
     return c.weightKg <= game.liftKg();
   };
   game.liftKg = () => liftKgFor(game.modeId || 'tai', game.modeLineKg || lineFor(game.modeId || 'tai').breakKg);
@@ -888,13 +948,28 @@ export function createGame(engine, input) {
       netGrip.copy(eye).addScaledVector(rVec, a.side * 0.24).add(V[1].set(0, -0.44, 0)).addScaledVector(a.dirF, 0.42);
       const wy = game.water ? game.water.heightAt(a.at.x, a.at.z, game.time) : a.wy;
       const target = V[2].copy(a.at).setY(wy - 0.08);
-      const st = gaff.poseStrike(netGrip, target, u, fm && fm.group, { side: a.side, waterY: wy, eyePos: eye });
+      const st = gaff.poseStrike(netGrip, target, u, fm && fm.group, { side: a.side, onBoat: !!a.onBoat, waterY: wy, eyePos: eye, fishLenM: a.len });
       a.gaffState = st;
       a.phase = st.phase;
+      // Update netHoop to the live gaff focus so camera framing centers the hook-set & hoisted fish!
+      if (!st.struck) {
+        netHoop.lerpVectors(st.splashPos, st.hookWorldPos, 0.35);
+      } else {
+        netHoop.copy(st.fishPos);
+        netHoop.y -= Math.min(0.18, a.len * 0.12);
+      }
       if (st.strikeHit) {
-        fx.splash(st.splashPos.x, st.splashPos.z, 1.15);
-        sfx.splash(0.85);
-        sfx.thud && sfx.thud();
+        fx.splash(st.splashPos.x, st.splashPos.z, 1.2 + Math.min(0.45, a.len * 0.3));
+        for (let i = 0; i < 12; i++) {
+          fx.normal.spawn(
+            st.splashPos.x + rand(-0.12, 0.12), wy + 0.03, st.splashPos.z + rand(-0.12, 0.12),
+            { life: rand(0.42, 0.72), vx: rand(-0.65, 0.65), vy: rand(1.3, 2.8), vz: rand(-0.65, 0.65), grav: 9.8, size: rand(0.014, 0.030), alpha: 0.85, color: [0.86, 0.93, 0.98], water: 'above' }
+          );
+        }
+        if (game.water && game.water.addRipple) game.water.addRipple(st.splashPos.x, st.splashPos.z, 0.42);
+        sfx.splash(0.88);
+        sfx.thud && sfx.thud(0.55);
+        game.shake = Math.max(game.shake, 0.24);
       }
       game.netPose = st.struck ? { pos: st.fishPos, quat: st.fishQuat } : { pos: target.clone(), quat: null };
       if (fm && fm.group) a.fishGroup = fm.group;
@@ -903,20 +978,47 @@ export function createGame(engine, input) {
 
     if (a.tool === 'harpoon') {
       const wy = game.water ? game.water.heightAt(a.at.x, a.at.z, game.time) : a.wy;
-      const railPos = V[0].copy(eye).addScaledVector(a.dirF, 1.05);
-      railPos.y = Math.max(wy + 0.65, eye.y - 0.78);
-      const target = V[1].copy(a.at).setY(wy - 0.12);
-      const hs = harpoon.poseSecure(railPos, wy, target, u, a.len, { side: a.side, time: game.time, eyePos: eye });
+      const railPos = V[0].copy(eye).addScaledVector(a.dirF, a.onBoat ? 1.05 : 0.62);
+      railPos.y = a.onBoat ? Math.max(wy + 0.65, eye.y - 0.78) : (eye.y - 0.56);
+      const target = V[1].copy(a.at).setY(wy - 0.10);
+      const hs = harpoon.poseSecure(railPos, wy, target, u, a.len, {
+        side: a.side,
+        onBoat: !!a.onBoat,
+        time: game.time,
+        eyePos: eye,
+        fishGroup: fm && fm.group
+      });
       a.harpoonState = hs;
       a.phase = hs.phase;
+      // Update netHoop so camera frames incoming bronze dart -> dorsal strike -> tail-noose secure!
+      if (u < 0.24) {
+        netHoop.lerpVectors(hs.hitWorldPos, hs.dartTipWorldPos, 0.30);
+      } else if (u < 0.54) {
+        netHoop.lerpVectors(hs.hitWorldPos, hs.fishPos, 0.35);
+      } else {
+        netHoop.copy(hs.fishPos).multiplyScalar(0.55)
+          .addScaledVector(hs.hitWorldPos, 0.25)
+          .addScaledVector(hs.tailWorldPos, 0.20);
+      }
       if (hs.dartHit) {
-        fx.splash(hs.hitWorldPos.x, hs.hitWorldPos.z, 1.45);
-        sfx.splash(0.95);
-        sfx.thud && sfx.thud();
+        const spScale = 1.55 + clamp(a.len * 0.28, 0, 0.65);
+        fx.splash(hs.hitWorldPos.x, hs.hitWorldPos.z, spScale);
+        // 3D vertical water plume column on thunderous bronze dart penetration
+        for (let i = 0; i < 22; i++) {
+          fx.normal.spawn(
+            hs.hitWorldPos.x + rand(-0.16, 0.16), wy + 0.04, hs.hitWorldPos.z + rand(-0.16, 0.16),
+            { life: rand(0.55, 0.95), vx: rand(-0.95, 0.95), vy: rand(1.9, 4.5), vz: rand(-0.95, 0.95), grav: 9.8, size: rand(0.018, 0.042), alpha: 0.90, color: [0.88, 0.94, 0.99], water: 'above' }
+          );
+        }
+        if (game.water && game.water.addRipple) game.water.addRipple(hs.hitWorldPos.x, hs.hitWorldPos.z, 0.65);
+        sfx.splash(0.96);
+        sfx.thud && sfx.thud(0.82);
+        game.shake = Math.max(game.shake, 0.42);
       }
       if (hs.nooseCinch) {
-        fx.splash(hs.tailWorldPos.x, hs.tailWorldPos.z, 0.85);
-        sfx.splash(0.55);
+        fx.splash(hs.tailWorldPos.x, hs.tailWorldPos.z, 0.90);
+        if (game.water && game.water.addRipple) game.water.addRipple(hs.tailWorldPos.x, hs.tailWorldPos.z, 0.38);
+        sfx.splash(0.60);
       }
       game.netPose = { pos: hs.fishPos, quat: hs.fishQuat };
       if (fm && fm.group) a.fishGroup = fm.group;
@@ -976,6 +1078,12 @@ export function createGame(engine, input) {
     if (a.tool === 'harpoon') {
       const hs = a.harpoonState;
       if (fm && fm.animate && hs) fm.animate(game.time, { speed: 0.25, bend: hs.bend, struggle: hs.struggle });
+      if (hs && hs.darted && hs.u < 0.62 && Math.random() < dt * 26) {
+        const mx = lerp(hs.hitWorldPos.x, hs.cleatWorldPos.x, Math.random() * 0.75);
+        const my = lerp(hs.hitWorldPos.y, hs.cleatWorldPos.y, Math.random() * 0.75);
+        const mz = lerp(hs.hitWorldPos.z, hs.cleatWorldPos.z, Math.random() * 0.75);
+        fx.normal.spawn(mx, my, mz, { life: 0.48, vx: rand(-0.2, 0.2), vy: rand(0.1, 0.55), vz: rand(-0.2, 0.2), grav: 9.8, size: 0.009, alpha: 0.78, color: [0.88, 0.94, 0.99] });
+      }
       if (a.t >= dur) {
         game.netAnim = null; game.netPose = null;
         harpoon.group.visible = false;
@@ -1149,27 +1257,42 @@ export function createGame(engine, input) {
     if (m && m.camOffset) pos.add(m.camOffset);
     let fightYaw = 0, fightPitch = 0, fovT = 50;
     const swinging = !!(game.swingAnim && game.swingAnim.pos);
+    const netTool = game.netAnim ? game.netAnim.tool : null;
     const netting = !!game.netAnim || swinging;    // a swung fish is followed like the net
     if (m && ((m.state === 'fight' || m.state === 'landing') && m.fishPos || netting)) {
       // frame the water where the fish is, not the fish itself when it is deep below; while
-      // netting, look down at the hoop. Close to the end, look at the fish itself: at sea it is
-      // planing up beside the hull and the player should see it come.
+      // netting / gaffing / harpooning, track the active landing focal point in golden close-up.
       const fw = V[7].copy(swinging ? game.swingAnim.pos : netting ? netHoop : m.fishPos);
-      if (netting && !swinging) fw.y += 0.25;
+      if (netting && !swinging) {
+        if (netTool === 'harpoon') fw.y += 0.08;
+        else if (netTool === 'gaff') fw.y += (game.netAnim.gaffState && game.netAnim.gaffState.struck) ? -0.04 : 0.10;
+        else fw.y += 0.25;
+      }
       // (through the ice the fish is framed by the hole itself, not by looking down after it)
       const closeK = m.fight && game.modeId !== 'ice' ? m.fight.close || 0 : 0;
-      if (game.water) fw.y = Math.max(fw.y, game.water.heightAt(fw.x, fw.z, game.time) - lerp(0.3, 2.5, closeK));
+      const gaffHoisted = netTool === 'gaff' && game.netAnim.gaffState && game.netAnim.gaffState.struck;
+      if (game.water && !gaffHoisted) fw.y = Math.max(fw.y, game.water.heightAt(fw.x, fw.z, game.time) - lerp(0.3, 2.5, closeK));
       const d = V[3].subVectors(fw, pos);
       const yawToFish = Math.atan2(-d.x, -d.z);
       let dy = yawToFish - game.camYaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      fightYaw = clamp(dy * (netting ? 0.85 : 0.6), -0.7, 0.7);
+      const yawGain = (netTool === 'harpoon' || netTool === 'gaff') ? 0.92 : netting ? 0.85 : 0.6;
+      const yawLim = (netTool === 'harpoon' || netTool === 'gaff') ? 0.95 : 0.7;
+      fightYaw = clamp(dy * yawGain, -yawLim, yawLim);
       fovT = 44;
       // keep the bent tip and the fish's water both in frame: aim between them, widen if needed
       if (netting) {
         const pNet = Math.atan2(d.y, Math.hypot(d.x, d.z));
-        fightPitch = clamp(pNet * 0.8 - (game.camPitch + game.lookPitch), -0.62, 0.4);
-        fovT = 54;
+        if (netTool === 'harpoon') {
+          fightPitch = clamp(pNet * 0.94 - (game.camPitch + game.lookPitch), -0.88, 0.45);
+          fovT = 58;
+        } else if (netTool === 'gaff') {
+          fightPitch = clamp(pNet * 0.92 - (game.camPitch + game.lookPitch), -0.85, 0.50);
+          fovT = 57;
+        } else {
+          fightPitch = clamp(pNet * 0.8 - (game.camPitch + game.lookPitch), -0.62, 0.4);
+          fovT = 54;
+        }
       } else if (m.rod) {
         const tp = m.rod.tipPos;
         const dT = V[6].subVectors(tp, pos);
@@ -1200,11 +1323,12 @@ export function createGame(engine, input) {
       fwP = clamp(pitchTo - game.camPitch + fovV * 0.12, -0.3, 0.25);
     }
     if (m && m.camBias && game.state === 'play') { const k = clamp(1 - Math.abs(game.lookPitch) * 2.5, 0, 1); fwY += (m.camBias.yaw || 0) * k; fwP += (m.camBias.pitch || 0) * k; }
+    const heavyTrack = netTool === 'harpoon' || netTool === 'gaff';
     game.frameYaw = damp(game.frameYaw || 0, fwY, 1.3, dt);
     game.framePitch = damp(game.framePitch || 0, fwP, 1.3, dt);
-    game.fy = damp(game.fy || 0, fightYaw, 2.5, dt);
-    game.fp = damp(game.fp || 0, fightPitch, 2.5, dt);
-    game.fov = damp(game.fov, fovT, 2, dt);
+    game.fy = damp(game.fy || 0, fightYaw, heavyTrack ? 7.5 : 2.5, dt);
+    game.fp = damp(game.fp || 0, fightPitch, heavyTrack ? 7.5 : 2.5, dt);
+    game.fov = damp(game.fov, fovT, heavyTrack ? 6.0 : 2, dt);
     game.shake = damp(game.shake, 0, 3, dt);
     const sh = game.shake * 0.01;
     const fo = game.feel.offset;
@@ -1281,12 +1405,22 @@ export function createGame(engine, input) {
       if (!(m.armsCustom && m.armsCustom(arms, camera))) {
         const kind = m.rod.kind || (game.modeId === 'tai' ? 'pole' : 'spin');
         const holds = holdsFor(m.rod, kind, arms.body, { lift: m.liftT || 0, lineHand: m.lineHand || null, thumbPress: m.thumbK || 0, lineOpen: !!m.lineHandOpen, cast: m.state === 'casting' || m.state === 'cast' });
-        if (game.netAnim && net.group.visible) {
-          // the free hand round the net's grip, thumb along the handle toward the hoop
+        if (game.netAnim) {
           const a = game.netAnim;
-          const along = V[8].subVectors(netHoop, netGrip).normalize();
-          const palm = V[9].set(0, -1, 0).addScaledVector(along, 0.3).addScaledVector(V[10].set(-a.dirF.z, 0, a.dirF.x), -a.side * 0.6).normalize();
-          holds[a.side > 0 ? 'right' : 'left'] = { at: netGrip.clone(), thumb: along.clone(), palm: palm.clone(), pose: 'grip' };
+          if (net.group.visible) {
+            // the free hand round the net's grip, thumb along the handle toward the hoop
+            const along = V[8].subVectors(netHoop, netGrip).normalize();
+            const palm = V[9].set(0, -1, 0).addScaledVector(along, 0.3).addScaledVector(V[10].set(-a.dirF.z, 0, a.dirF.x), -a.side * 0.6).normalize();
+            holds[a.side > 0 ? 'right' : 'left'] = { at: netGrip.clone(), thumb: along.clone(), palm: palm.clone(), pose: 'grip' };
+          } else if (gaff.group.visible && a.gaffState) {
+            const along = V[8].subVectors(a.gaffState.hookWorldPos, a.gaffState.handWorldPos).normalize();
+            const palm = V[9].set(0, -1, 0).addScaledVector(along, 0.28).addScaledVector(V[10].set(-a.dirF.z, 0, a.dirF.x), -a.side * 0.55).normalize();
+            holds[a.side > 0 ? 'right' : 'left'] = { at: a.gaffState.handWorldPos.clone(), thumb: along.clone(), palm: palm.clone(), pose: 'grip' };
+          } else if (harpoon.group.visible && a.harpoonState && a.side > 0) {
+            const along = V[8].subVectors(a.harpoonState.hitWorldPos, a.harpoonState.handWorldPos).normalize();
+            const palm = V[9].set(0, -1, 0).addScaledVector(along, 0.25).normalize();
+            holds.right = { at: a.harpoonState.handWorldPos.clone(), thumb: along.clone(), palm: palm.clone(), pose: 'grip' };
+          }
         }
         arms.solve(camera, game.camYaw, holds, game.time);
       }

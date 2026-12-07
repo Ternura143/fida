@@ -141,8 +141,14 @@ export function dexBaits(fishId, h) {
 /* ---------- the panels ----------
    One modal with three tabs (bucket, shop, the chart); the same paper, cells and buttons as the
    tackle shop. The rod shop is a second modal over the same style. */
-export function openBaitShop(ui) { openBaitPanel(ui, 'shop'); }
-export function openBucket(ui) { openBaitPanel(ui, 'bucket'); }
+export function openBaitShop(ui) {
+  if (ui && typeof ui.armory === 'function') return ui.armory('shop', 'baits');
+  openBaitPanel(ui, 'shop');
+}
+export function openBucket(ui) {
+  if (ui && typeof ui.armory === 'function') return ui.armory('mine', 'baits');
+  openBaitPanel(ui, 'bucket');
+}
 
 /* one paper at a time: a panel opened from another (the shop, the tackle box) closes it first
    through its own close button, so the pause and the ledger are put back properly */
@@ -269,6 +275,7 @@ function chartTab(ui, box) {
 
 /* the rod shop: every method's actions, owned ones in hand or in the bag, lost ones gone */
 export function openRodShop(ui) {
+  if (ui && typeof ui.armory === 'function') return ui.armory('shop', 'rods');
   closeOthers();
   const h = ui.h;
   ui.modal((p) => {

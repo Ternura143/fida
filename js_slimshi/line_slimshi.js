@@ -31,6 +31,7 @@ import * as THREE from 'three';
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const UPV = new THREE.Vector3(0, 1, 0);
 const T0 = new THREE.Vector3(), T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3(), T4 = new THREE.Vector3();
+const T5 = new THREE.Vector3(), T6 = new THREE.Vector3(), T7 = new THREE.Vector3();
 
 /* sinh(z) = k·z for z > 0 (k ≥ 1): Newton from the right of the root on a convex function */
 function solveZ(k) {
@@ -184,6 +185,7 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
   const N = points;
   const p = Array.from({ length: N }, () => new THREE.Vector3());
   const goal = Array.from({ length: N }, () => new THREE.Vector3());
+  const goalTmp = Array.from({ length: N }, () => new THREE.Vector3());
   const off = Array.from({ length: N }, () => new THREE.Vector3());
   const geo = new THREE.BufferGeometry();
   const arr = new Float32Array(N * 3);
@@ -201,7 +203,10 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
   const cumArc = new Float32Array(N);
   const E = new THREE.Vector3(), Hd = new THREE.Vector3(), Es = new THREE.Vector3(), down = new THREE.Vector3(), downW = new THREE.Vector3();
   const lastA = new THREE.Vector3(), lastB = new THREE.Vector3();
-  let primed = false, wasWet = false;
+  const vibChord = new THREE.Vector3(), vibE1 = new THREE.Vector3(), vibE2 = new THREE.Vector3(), vibDir = new THREE.Vector3();
+  const relPrev = new THREE.Vector3(), relNext = new THREE.Vector3(), relMid = new THREE.Vector3(), relSpan = new THREE.Vector3();
+  const relBefore = new THREE.Vector3(), relDelta = new THREE.Vector3(), chordDir = new THREE.Vector3(), outDir = new THREE.Vector3();
+  let primed = false, wasWet = false, filmEase = 0;
   const CA = {}, CW = {};
   const line = {
     mesh, p, N, length: 6, waterY: 0, tension: 0, pinEnd: true, pinStart: true, sink: false,
@@ -214,11 +219,13 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
     floatOnFilm: true,           // slack that reaches the water lies on it (floating mono, braid)
     sunkDepth: 0.06,             // a sunk line (floatOnFilm false) lies this far under the film
     sag: 0, slack: 0, drawn: 0, stretch: 0, onFilm: 0,
-    reset(a, b) { for (let i = 0; i < N; i++) { p[i].lerpVectors(a, b, i / (N - 1)); off[i].set(0, 0, 0); } primed = false; wasWet = false; },
+    reset(a, b) { for (let i = 0; i < N; i++) { p[i].lerpVectors(a, b, i / (N - 1)); off[i].set(0, 0, 0); } primed = false; wasWet = false; filmEase = 0; },
     // a change of tackle (another rod, another rig): the next frame takes its shape at once
-    snap() { primed = false; wasWet = false; },
+    snap() { primed = false; wasWet = false; filmEase = 0; },
     step(dt, a, b, { time = 0 } = {}) {
+      if (a && a._rodLine && a === a._rodLine.ring && a._rodLine.syncRingFromRod) a._rodLine.syncRingFromRod();
       if (!Number.isFinite(a.x + a.y + a.z + b.x + b.y + b.z)) return T4.set(0, -1, 0);
+      const dts = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.1);
       const wyAt = (x, z) => (line.heightAt ? line.heightAt(x, z, time) : line.waterY);
       const span = a.distanceTo(b);
       // the one length: from the tension when a fight knows it, from the mode otherwise
@@ -243,7 +250,7 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         E.lerp(nearEnd, clamp(slack / Math.max(0.5, span * 0.08), 0, 1));
         E.y = wyAt(E.x, E.z);
         // the entry slides along the surface instead of jumping (a line cuts through water)
-        if (!primed || !wasWet) Es.copy(E); else Es.lerp(E, 1 - Math.exp(-6 * dt));
+        if (!primed || !wasWet) Es.copy(E); else Es.lerp(E, 1 - Math.exp(-6 * dts));
         Es.y = wyAt(Es.x, Es.z);
         E.copy(Es);
         airEnd = E;
@@ -258,12 +265,26 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         Lw = lw + extra * wShare; La = la + extra * (1 - wShare);
       } else La = Math.max(L, la);
       // ---- the shape: a catenary in the air under weight and wind, another under the water
-      // with the line's sinking and the current; the whole rope sampled at equal arc length, so
-      // the surface crossing falls between points and nothing hops from one leg to the other ----
+      // with the line's sinking and the current; the whole rope sampled at equal arc length ----
       const wv = line.wind;
-      const windK = clamp((wv ? Math.hypot(wv.x, wv.z) : 0) * 0.55, 0, 1.6);
+      const chX = b.x - a.x, chZ = b.z - a.z, chH = Math.hypot(chX, chZ);
+      const windK = clamp((wv ? Math.hypot(wv.x, wv.z) : 0) * 0.55, 0, 1.4);
       down.set(0, -1, 0);
-      if (wv && windK > 0) { T3.set(wv.x, 0, wv.z).normalize(); down.addScaledVector(T3, windK); down.normalize(); }
+      if (wv && windK > 0) {
+        T3.set(wv.x, 0, wv.z).normalize().multiplyScalar(windK);
+        // Cap parallel-to-chord wind tilt when slack so a 3D catenary never overshoots past b
+        // and projects into a 180-degree hairpin fold on the water film
+        if (chH > 1e-4 && slack > 0.05) {
+          const ux = chX / chH, uz = chZ / chH;
+          const par = T3.x * ux + T3.z * uz;
+          const maxPar = 0.28;
+          if (Math.abs(par) > maxPar) {
+            const trim = par - Math.sign(par) * maxPar;
+            T3.x -= ux * trim; T3.z -= uz * trim;
+          }
+        }
+        down.add(T3).normalize();
+      }
       const ca = catenary(a, airEnd, La, down, CA);
       const Lair = ca.straight ? ca.chord : La;
       let cw = null, Lwat = 0;
@@ -274,7 +295,8 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         cw = catenary(E, b, Math.max(Lw, lw), downW, CW);
         Lwat = cw.straight ? cw.chord : Math.max(Lw, lw);
       }
-      const Ltot = Lair + Lwat;
+      const Ltot = Math.max(1e-5, Lair + Lwat);
+      const iEntryFloat = wet ? clamp(Lair / Ltot, 0, 1) * (N - 1) : N - 1;
       let iAir = N - 1;
       for (let i = 0; i < N; i++) {
         const S = Ltot * i / (N - 1);
@@ -282,27 +304,124 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         else { cw.at(S - Lair, goal[i]); if (iAir === N - 1) iAir = i - 1; }
       }
       line.sag = ca.sag;
-      // slack that reaches the water lies on the film (a floating line) or a hand's width under it
-      // (a sunk one: in water a line weighs an eighth of what it does in air, so it does not hang
-      // on down); the length it would have hung curls into S-bends there instead
+
+      // Enforce horizontal chordwise monotonicity on goal[0..N-1] so wind/current catenaries
+      // never loop past endpoints and fold back when resting on water
+      if (chH > 0.12) {
+        const ux = chX / chH, uz = chZ / chH;
+        const minStep = (chH / (N - 1)) * 0.15;
+        let prevS = 0;
+        for (let i = 1; i < N - 1; i++) {
+          const s = (goal[i].x - a.x) * ux + (goal[i].z - a.z) * uz;
+          const maxS = chH - minStep * (N - 1 - i);
+          const sClamped = clamp(s, prevS + minStep, Math.max(prevS + minStep, maxS));
+          if (Math.abs(sClamped - s) > 1e-6) {
+            goal[i].x += ux * (sClamped - s);
+            goal[i].z += uz * (sClamped - s);
+          }
+          prevS = sClamped;
+        }
+      }
+
+      // ---- smooth water-film contact (softMax) & continuous single-peak downwind/current drift ----
+      // Replaces discrete r0..r1 multi-bend S-curls so vertex indices never hop or twist into Z-folds.
       line.onFilm = 0;
       {
-        const lay = line.floatOnFilm ? 0.002 : -line.sunkDepth;
-        let r0 = -1, r1 = -1;
+        const layBase = line.floatOnFilm ? 0.002 : -line.sunkDepth;
+        let filmSum = 0;
         for (let i = 1; i <= iAir && i < N - 1; i++) {
-          const g = goal[i], fy = wyAt(g.x, g.z) + lay;
-          if (g.y < fy) { g.y = fy; if (r0 < 0) r0 = i; r1 = i; line.onFilm++; }
+          const g = goal[i];
+          const layI = wet && line.floatOnFilm ? layBase * clamp((iEntryFloat - i) / 2.5, 0, 1) : layBase;
+          const fy = wyAt(g.x, g.z) + layI;
+          const rawDiff = g.y - fy;
+          if (rawDiff < 0.012) line.onFilm++;
+          filmSum += clamp(1 - rawDiff / 0.08, 0, 1);
         }
-        // the run that lies flat, with one point either side as its anchors
-        if (r0 > 0 && line.onFilm > 2) curlOnFilm(goal, r0 - 1, Math.min(r1 + 1, N - 1), Lair / Math.max(1, iAir), wv, wyAt, lay);
+        const filmFrac = filmSum / Math.max(1, N - 2);
+        if (!primed) filmEase = filmFrac;
+        else filmEase += (filmFrac - filmEase) * (1 - Math.exp(-8 * dts));
+
+        // Continuous unidirectional horizontal drift vector (no sign-flip discontinuity across wind)
+        const cur = line.current;
+        const flowX = (wv ? wv.x * 0.45 : 0) + (cur ? cur.x * 0.85 : 0);
+        const flowZ = (wv ? wv.z * 0.45 : 0) + (cur ? cur.z * 0.85 : 0);
+        let dx = flowX, dz = flowZ;
+        if (chH > 1e-4) {
+          const ux = chX / chH, uz = chZ / chH;
+          const along = flowX * ux + flowZ * uz;
+          dx -= ux * along * 0.85;
+          dz -= uz * along * 0.85;
+        }
+        const flowMag = Math.hypot(dx, dz);
+        const bellyAmp = (filmEase > 0.004 && slack > 0.008 && flowMag > 1e-4)
+          ? Math.min(span * 0.15, Math.sqrt(slack * Math.max(0.2, span)) * 0.24) * filmEase * clamp(flowMag, 0, 1.25) / flowMag
+          : 0;
+
+        for (let i = 1; i < N - 1; i++) {
+          const sNorm = i / (N - 1);
+          if (bellyAmp > 0) {
+            // Strictly C-infinity single-peak arch of sNorm: zero inflection S-bends, zero index jumps
+            const arch = Math.sin(Math.PI * sNorm) * (0.84 + 0.16 * Math.sin(Math.PI * 0.5 * sNorm));
+            goal[i].x += dx * bellyAmp * arch;
+            goal[i].z += dz * bellyAmp * arch;
+          }
+          if (i <= iAir) {
+            const endTaper = Math.min(1, Math.sin(Math.PI * sNorm) * 4.5);
+            const layI = wet && line.floatOnFilm ? layBase * clamp((iEntryFloat - i) / 2.5, 0, 1) : layBase;
+            const fy = wyAt(goal[i].x, goal[i].z) + layI;
+            const eps = 0.028 * endTaper;
+            const diff = goal[i].y - fy;
+            goal[i].y = fy + 0.5 * (diff + Math.sqrt(diff * diff + eps * eps));
+          }
+        }
       }
-      // nothing under the film may rise out of it
-      for (let i = iAir + 1; i < N - 1; i++) { const g = goal[i], wy = wyAt(g.x, g.z); if (g.y > wy - 0.004) g.y = wy - 0.004; }
+
+      // ---- endpoint-preserving Laplacian / curvature fairing across ca-cw entry (±5 pts) ----
       goal[0].copy(a); goal[N - 1].copy(b);
-      // ---- motion: ease the shape (offsets from the chord), not the points ----
-      // a line comes tight fast and falls slack slowly (it has to fall through the air); neither
-      // faster than a line really moves sideways — a strike snaps it straight at a few metres a
-      // second, not in a frame — so a slack belly is wiped out over several frames
+      {
+        const smoothPasses = wet ? 14 : 6;
+        for (let pass = 0; pass < smoothPasses; pass++) {
+          goalTmp[0].copy(a);
+          goalTmp[N - 1].copy(b);
+          for (let i = 1; i < N - 1; i++) {
+            const dEntry = wet ? (i - iEntryFloat) / 5.5 : 10;
+            const wEntry = wet ? Math.exp(-0.5 * dEntry * dEntry) : 0;
+            const alpha = clamp(0.16 * (1 - 0.65 * line.tension) + 0.34 * wEntry, 0, 0.48);
+            const mx = 0.5 * (goal[i - 1].x + goal[i + 1].x);
+            const my = 0.5 * (goal[i - 1].y + goal[i + 1].y);
+            const mz = 0.5 * (goal[i - 1].z + goal[i + 1].z);
+            goalTmp[i].set(
+              goal[i].x + (mx - goal[i].x) * alpha,
+              goal[i].y + (my - goal[i].y) * alpha,
+              goal[i].z + (mz - goal[i].z) * alpha
+            );
+          }
+          for (let i = 1; i < N - 1; i++) goal[i].copy(goalTmp[i]);
+        }
+        // Smooth underwater ceiling (softMin <= wy): never pokes above water, zero entry step kink
+        const layAir = line.floatOnFilm ? 0.002 : -line.sunkDepth;
+        for (let i = 1; i < N - 1; i++) {
+          const g = goal[i];
+          if (i > iAir) {
+            const wy = wyAt(g.x, g.z) - 0.0015;
+            const subFrac = clamp((i - iEntryFloat) / 3.5, 0.08, 1);
+            const epsSub = 0.016 * subFrac;
+            const diff = wy - g.y;
+            g.y = wy - 0.5 * (diff + Math.sqrt(diff * diff + epsSub * epsSub));
+          } else if (!wet || i < iEntryFloat - 2.5) {
+            const sNorm = i / (N - 1);
+            const endTaper = Math.min(1, Math.sin(Math.PI * sNorm) * 4.5);
+            const fy = wyAt(g.x, g.z) + layAir * endTaper;
+            if (g.y < fy) {
+              const diff = g.y - fy;
+              g.y = fy + 0.5 * (diff + Math.hypot(diff, 0.012 * endTaper));
+            }
+          }
+        }
+      }
+      goal[0].copy(a); goal[N - 1].copy(b);
+
+      // ---- motion: ease the shape (offsets from the chord), with continuous rate blending ----
       const tight = line.tension > 0.9 || line.stretch > 0;
       for (let i = 0; i < N; i++) {
         const t = i / (N - 1);
@@ -310,19 +429,33 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         const o = T4.subVectors(goal[i], T3);
         if (!primed) off[i].copy(o);
         else {
-          const falling = o.lengthSq() > off[i].lengthSq();
-          const k = tight ? 40 : falling ? 7 : 22;
-          const d = T2.subVectors(o, off[i]).multiplyScalar(1 - Math.exp(-k * dt));
-          const vmax = (falling ? 4 : 7) * dt, dl = d.length();
-          if (dl > vmax) d.multiplyScalar(vmax / dl);
+          const lenO = o.length(), lenOff = off[i].length();
+          const fallBlend = clamp((lenO - lenOff) / 0.05, -1, 1) * 0.5 + 0.5;
+          const k = tight ? 42 : 22 - 15 * fallBlend;
+          const d = T2.subVectors(o, off[i]).multiplyScalar(1 - Math.exp(-k * dts));
+          const vmax = (tight ? 16 : 7.0 - 3.0 * fallBlend) * dts, dl = d.length();
+          if (dl > vmax && dl > 1e-9) d.multiplyScalar(vmax / dl);
           off[i].add(d);
         }
+      }
+      if (primed && !tight) {
+        for (let i = 1; i < N - 1; i++) {
+          goalTmp[i].copy(off[i - 1]).add(off[i + 1]).multiplyScalar(0.5).sub(off[i]);
+        }
+        for (let i = 1; i < N - 1; i++) off[i].addScaledVector(goalTmp[i], 0.08);
+      }
+      for (let i = 0; i < N; i++) {
+        T3.lerpVectors(a, b, i / (N - 1));
         p[i].copy(T3).add(off[i]);
       }
+      const wasPrimed = primed;
       primed = true;
       p[0].copy(a); if (line.pinEnd) p[N - 1].copy(b);
-      // ---- contact ----
-      contact(wyAt, iAir);
+
+      // ---- contact + bending-stiffness relaxation & chordwise monotonicity ----
+      const hadContact = contact(wyAt, iAir);
+      relaxBending(wyAt, iAir, a, b, hadContact, !wasPrimed);
+
       // the length actually drawn
       let dl = 0;
       cumArc[0] = 0;
@@ -334,14 +467,34 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
       // Keep base tint bright-neutral even if a mode resets material.color (e.g. sea rig switch)
       // so all five 10 m PE colours render vividly without green/dark channel crushing.
       if (mat.color.r < 0.78 || mat.color.g < 0.78 || mat.color.b < 0.78) mat.color.lerp(WHITE_C, 0.86);
-      // ---- the buffer, with the singing vibration of a line under load ----
-      line.t = (line.t || 0) + dt;
+
+      // ---- the buffer, with smooth 1st & 2nd harmonic standing-wave string vibration ----
+      line.t = (line.t || 0) + dts;
       const vib = line.vib || 0;
       const Lout = Math.max(0.02, line.length || 0);
       const invDl = dl > 1e-5 ? 1 / dl : 0;
+      if (vib) {
+        vibChord.subVectors(b, a);
+        if (vibChord.lengthSq() < 1e-8) vibChord.set(0, -1, 0);
+        else vibChord.normalize();
+        vibE1.crossVectors(vibChord, UPV);
+        if (vibE1.lengthSq() < 1e-6) vibE1.set(1, 0, 0).addScaledVector(vibChord, -vibChord.x);
+        vibE1.normalize();
+        vibE2.crossVectors(vibE1, vibChord).normalize();
+        // Strictly orthogonal to chord a -> b (dot(vibDir, vibChord) === 0)
+        vibDir.copy(vibE1).multiplyScalar(0.76).addScaledVector(vibE2, 0.65).normalize();
+      }
       for (let i = 0; i < N; i++) {
-        const kk = vib ? Math.sin(Math.PI * i / (N - 1)) * vib * Math.sin(line.t * 90 + i * 0.9) : 0;
-        arr[i * 3] = p[i].x + kk; arr[i * 3 + 1] = p[i].y + kk * 0.7; arr[i * 3 + 2] = p[i].z;
+        let vx = 0, vy = 0, vz = 0;
+        if (vib && i > 0 && i < N - 1) {
+          const u = i / (N - 1);
+          const env = Math.sin(Math.PI * u);
+          const wave = 0.75 * Math.sin(Math.PI * u) * Math.sin(line.t * 68)
+                     + 0.25 * Math.sin(2 * Math.PI * u) * Math.cos(line.t * 105);
+          const amp = env * vib * wave;
+          vx = vibDir.x * amp; vy = vibDir.y * amp; vz = vibDir.z * amp;
+        }
+        arr[i * 3] = p[i].x + vx; arr[i * 3 + 1] = p[i].y + vy; arr[i * 3 + 2] = p[i].z + vz;
         // Exact arc-length conservation: s = 0 is pinned at terminal end p[N-1] (lure/sinker),
         // s = Lout at p[0] (rod tip-top ring).
         const sFromEnd = invDl > 0 ? (dl - cumArc[i]) * invDl * Lout : Lout * (1 - i / Math.max(1, N - 1));
@@ -349,65 +502,35 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
       }
       geo.attributes.position.needsUpdate = true;
       colAttr.needsUpdate = true;
-      // Synchronise shared arc-length origin with the active rodLine and reel spool automatically
-      if (a && a._rodLine && a._rodLine.syncFromLine) a._rodLine.syncFromLine(Lout, line.tension);
+      outDir.subVectors(p[1], p[0]);
+      if (outDir.lengthSq() < 1e-10) outDir.subVectors(b, a);
+      if (outDir.lengthSq() < 1e-10) outDir.set(0, -1, 0);
+      else outDir.normalize();
+      // Synchronise shared arc-length origin & outgoing tip tangent with rodLine and reel spool
+      if (a && a._rodLine && a._rodLine.syncFromLine) a._rodLine.syncFromLine(Lout, line.tension, outDir);
       // the surface crossing: the first point under the film, and how fast it slides along it
       line.entryPrev.copy(line.entry);
       line.entryOnFilm = wet && iAir < N - 1;
       if (line.entryOnFilm) line.entry.copy(E);
-      line.entrySpeed = line.entryOnFilm ? line.entry.distanceTo(line.entryPrev) / Math.max(1e-3, dt) : 0;
+      line.entrySpeed = line.entryOnFilm ? line.entry.distanceTo(line.entryPrev) / Math.max(1e-3, dts) : 0;
       lastA.copy(a); lastB.copy(b);
-      return T4.subVectors(p[1], p[0]).normalize();
+      return T4.copy(outDir);
     },
     entry: new THREE.Vector3(), entryPrev: new THREE.Vector3(), entrySpeed: 0, entryOnFilm: false,
     setVisible(v) { mesh.visible = v; }
   };
 
-  /* the S-bends of slack line lying on water: the run on the film gets a gentle sideways wave
-     whose extra arc length is the length the run lost when it was laid flat */
-  let curlTmp = [];
-  function curlOnFilm(g, i0, i1, seg, wv, wyAt, lay = 0.002) {
-    if (i1 - i0 < 3) return;
-    let have = 0;
-    for (let i = i0 + 1; i <= i1; i++) have += g[i].distanceTo(g[i - 1]);
-    const want = seg * (i1 - i0);
-    const excess = want - have;
-    if (excess < 0.01) return;
-    const run = T3.subVectors(g[i1], g[i0]); run.y = 0;
-    const rl = run.length(); if (rl < 0.05) return;
-    run.multiplyScalar(1 / rl);
-    const side = T4.set(-run.z, 0, run.x);
-    if (wv && side.dot(wv) < 0) side.negate();
-    const bends = clamp(Math.round(rl / 1.6), 1, 4);
-    // a sine of amplitude A over length l adds about (πkA)²/4l of arc
-    const A = Math.min(rl * 0.22, rl / (Math.PI * bends) * 2 * Math.sqrt(excess / rl));
-    // lay the bends, then correct the amplitude once (the arc they add goes as A²)
-    const base = curlTmp.length >= g.length ? curlTmp : (curlTmp = g.map((v) => v.clone()));
-    for (let i = i0; i <= i1; i++) base[i].copy(g[i]);
-    let amp = A;
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = i0 + 1; i < i1; i++) {
-        const u = (i - i0) / (i1 - i0);
-        g[i].copy(base[i]).addScaledVector(side, amp * Math.sin(Math.PI * bends * u));
-        g[i].y = wyAt(g[i].x, g[i].z) + lay;
-      }
-      let got = 0;
-      for (let i = i0 + 1; i <= i1; i++) got += g[i].distanceTo(g[i - 1]);
-      const added = got - have;
-      if (pass === 0 && added > 1e-4) amp = Math.min(rl * 0.3, amp * Math.sqrt(excess / added));
-    }
-  }
-
-  /* push points out of what they cannot pass through, then re-space so the length holds; two
-     rounds, so re-spacing never leaves a point back inside what it was pushed out of */
+  /* push points out of what they cannot pass through, re-space so the length holds, and relax
+     sharp folds so contacts drape smoothly over banks, canal walls, hulls and boulders */
   function contact(wyAt, nAir) {
+    const seg = Math.max(line.length, p[0].distanceTo(p[N - 1])) / (N - 1);
+    let anySolid = false;
     for (let round = 0; round < 3; round++) {
       let moved = false;
-      for (let i = 1; i < N - 1; i++) if (pushOut(p[i], i, wyAt, nAir)) moved = true;
-      if (!moved || round === 2) return;
-      // re-space: no segment longer than its share of the length (a rope does not stretch round
-      // a rock; it takes the length from either side), the ends pinned
-      const seg = Math.max(line.length, p[0].distanceTo(p[N - 1])) / (N - 1);
+      for (let i = 1; i < N - 1; i++) if (pushOut(p[i], i, wyAt, nAir)) { moved = true; anySolid = true; }
+      if (!moved) break;
+      if (round === 2) break;
+      // re-space: no segment longer than its share of the length, the ends pinned
       for (let it = 0; it < 3; it++) {
         for (let i = 0; i < N - 1; i++) {
           const d = T0.subVectors(p[i + 1], p[i]); const l = d.length();
@@ -419,18 +542,120 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         }
       }
     }
+    return anySolid;
   }
-  function pushOut(q, i, wyAt, nAir) {
+
+  /* Bending Stiffness Relaxation & Chordwise Monotonicity Protection:
+     eliminates sharp kinks (dot(dPrev, dNext) < 0.85) and backward Z-folds while respecting
+     groundAt, solidTop, water film and colliders so the line forms a smooth convex envelope. */
+  function relaxBending(wyAt, nAir, aEnd, bEnd, hadContact, firstFrame = false) {
+    chordDir.subVectors(p[N - 1], p[0]);
+    const chordLen = chordDir.length();
+    if (chordLen > 1e-5) chordDir.multiplyScalar(1 / chordLen);
+    else chordDir.set(0, -1, 0);
+    const seg = Math.max(line.length, chordLen) / (N - 1);
+    const maxLift = seg * 0.48;
+    const passes = firstFrame && hadContact ? 16 : hadContact ? 10 : 6;
+
+    for (let pass = 0; pass < passes; pass++) {
+      for (let i = 1; i < N - 1; i++) {
+        // 1. Local & chordwise anti-Z-fold monotonicity protection
+        relSpan.subVectors(p[i + 1], p[i - 1]);
+        const spanSq = relSpan.lengthSq();
+        if (spanSq > 1e-10) {
+          const tProj = relPrev.subVectors(p[i], p[i - 1]).dot(relSpan) / spanSq;
+          if (tProj < 0.22 || tProj > 0.78) {
+            const tClamped = clamp(tProj, 0.28, 0.72);
+            p[i].addScaledVector(relSpan, (tClamped - tProj) * 0.8);
+          }
+          if (chordLen > 0.06 && relSpan.dot(chordDir) > 0) {
+            const sPrev = relPrev.subVectors(p[i], p[i - 1]).dot(chordDir);
+            const sNext = relNext.subVectors(p[i + 1], p[i]).dot(chordDir);
+            if (sPrev < 0 || sNext < 0) {
+              relMid.copy(p[i - 1]).add(p[i + 1]).multiplyScalar(0.5);
+              p[i].lerp(relMid, 0.7);
+            }
+          }
+        }
+
+        // 2. Bending stiffness relaxation when adjacent segments form an angle (cos < 0.85)
+        relPrev.subVectors(p[i], p[i - 1]);
+        relNext.subVectors(p[i + 1], p[i]);
+        const l0 = relPrev.length(), l1 = relNext.length();
+        relMid.copy(p[i - 1]).add(p[i + 1]).multiplyScalar(0.5);
+        let relaxed = false;
+        if (l0 < 1e-6 || l1 < 1e-6) {
+          p[i].lerp(relMid, 0.5);
+          relaxed = true;
+        } else {
+          const cosAng = relPrev.dot(relNext) / (l0 * l1);
+          if (cosAng < 0.85) {
+            const kBend = clamp(0.38 + 0.42 * ((0.85 - cosAng) / 0.85), 0.38, 0.78);
+            p[i].lerp(relMid, kBend);
+            relaxed = true;
+          } else if (cosAng < 0.965) {
+            p[i].lerp(relMid, 0.14 * ((0.965 - cosAng) / 0.115));
+            relaxed = true;
+          }
+        }
+
+        // 3. Enforce obstacle clearance; if an edge blocks inward straightening, gently lift
+        //    neighbors outward so the line drapes over rock/bank edges in a smooth convex arc
+        if (relaxed) {
+          relBefore.copy(p[i]);
+          const blocked = pushOut(p[i], i, wyAt, nAir, true);
+          if (blocked) {
+            relDelta.subVectors(p[i], relBefore);
+            const dLen = relDelta.length();
+            if (dLen > 1e-5) {
+              if (dLen > maxLift) relDelta.multiplyScalar(maxLift / dLen);
+              if (i > 1) p[i - 1].addScaledVector(relDelta, 0.23);
+              if (i + 1 < N - 1) p[i + 1].addScaledVector(relDelta, 0.23);
+            }
+          }
+        }
+      }
+    }
+    // Final clearance & underwater surface guarantee
+    for (let i = 1; i < N - 1; i++) {
+      pushOut(p[i], i, wyAt, nAir, false);
+      if (i > nAir) {
+        const wy = wyAt(p[i].x, p[i].z);
+        if (p[i].y > wy) p[i].y = wy;
+      }
+    }
+    // Persist obstacle-draped envelope into off[] so off-ledge spans bridge smoothly from the
+    // ledge lip instead of re-shearing through solid ledges every frame
+    if (hadContact) {
+      for (let i = 1; i < N - 1; i++) {
+        T3.lerpVectors(aEnd, bEnd, i / (N - 1));
+        T4.subVectors(p[i], T3);
+        off[i].lerp(T4, 0.65);
+      }
+    }
+  }
+
+  function pushOut(q, i, wyAt, nAir, countWater = false) {
     let moved = false;
-    if (i <= nAir) { const fy = wyAt(q.x, q.z) + (line.floatOnFilm ? 0.0015 : -line.sunkDepth - 0.01); if (q.y < fy) q.y = fy; }
+    if (i <= nAir) {
+      const sNorm = i / (N - 1);
+      const endTaper = Math.min(1, Math.sin(Math.PI * sNorm) * 4.5);
+      const lay = line.floatOnFilm
+        ? (nAir < N - 1 ? 0.0015 * clamp((nAir - i) / 2.0, 0, 1) : 0.0015 * endTaper)
+        : -line.sunkDepth - 0.01;
+      const fy = wyAt(q.x, q.z) + lay;
+      // Only enforce water floor if endpoint itself isn't pinned below a local wave crest near b
+      const pinFloor = i > N - 5 ? Math.min(fy, p[N - 1].y + (fy - p[N - 1].y) * ((N - 1 - i) / 4)) : fy;
+      if (q.y < pinFloor) { q.y = pinFloor; if (countWater) moved = true; }
+    }
     if (line.groundAt) { const gy = line.groundAt(q.x, q.z); if (gy != null && q.y < gy + 0.006) { q.y = gy + 0.006; moved = true; } }
     if (line.solidTop) { const top = line.solidTop(q.x, q.z, q.y); if (top != null && q.y < top + 0.004) { q.y = top + 0.004; moved = true; } }
     for (const c of line.colliders) {
       if (c.fn) { if (c.fn(q, i)) moved = true; continue; }
       let cx, cy, cz;
       if (c.b) {
-        const ab = T0.subVectors(c.b, c.a), t = clamp(T1.subVectors(q, c.a).dot(ab) / Math.max(1e-9, ab.lengthSq()));
-        T2.copy(c.a).addScaledVector(ab, t); cx = T2.x; cy = T2.y; cz = T2.z;
+        const ab = T5.subVectors(c.b, c.a), t = clamp(T6.subVectors(q, c.a).dot(ab) / Math.max(1e-9, ab.lengthSq()));
+        T7.copy(c.a).addScaledVector(ab, t); cx = T7.x; cy = T7.y; cz = T7.z;
       } else { cx = c.c.x; cy = c.c.y; cz = c.c.z; }
       const dx = q.x - cx, dy = q.y - cy, dz = q.z - cz, d = Math.hypot(dx, dy, dz);
       if (d < c.r) {
@@ -445,7 +670,7 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
 }
 
 /* the hull of a boat as a line collider: any point inside its skin (in the hull's own frame) is
-   pushed out through the nearer side, a centimetre clear of it */
+   pushed out the shortest way — over the gunwale top if just below the rim, or clear of the side */
 export function hullCollider(hull, halfWidthAt, { Z0, L, top = 2.2 }) {
   const inv = new THREE.Matrix4(), q = new THREE.Vector3();
   return {
@@ -454,10 +679,13 @@ export function hullCollider(hull, halfWidthAt, { Z0, L, top = 2.2 }) {
     fn(pt) {
       q.copy(pt).applyMatrix4(inv);
       const u = (q.z - Z0) / L;
-      if (u < 0 || u > 1 || q.y > top) return false;
-      const hw = halfWidthAt(u, q.y);
+      if (u < 0 || u > 1 || q.y > top + 0.01) return false;
+      const hw = halfWidthAt(u, Math.min(q.y, top));
       if (!(Math.abs(q.x) < hw + 0.01)) return false;
-      q.x = Math.sign(q.x || 1) * (hw + 0.012);
+      const dxOut = (hw + 0.012) - Math.abs(q.x);
+      const dyTop = (top + 0.01) - q.y;
+      if (dyTop < dxOut) q.y = top + 0.01;
+      else q.x = (q.x >= 0 ? 1 : -1) * (hw + 0.012);
       pt.copy(q.applyMatrix4(hull.matrixWorld));
       return true;
     }
@@ -481,7 +709,7 @@ const FINGERS = ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky
 const JOINTS = ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'];
 const JR = [0.0105, 0.0088, 0.0076, 0.0068, 0.006];
 export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {}) {
-  const MAXP = 480;
+  const MAXP = 640;
   const pos = new Float32Array(MAXP * 3);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -498,11 +726,12 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   rod.group.add(mesh);
   rod.guideLine.visible = false;
   rod.guideLine.userData.keepHidden = true;
-  const ring = new THREE.Vector3(), exit = new THREE.Vector3(), GS = new THREE.Vector3();
+  const ring = new THREE.Vector3(), ringCenter = new THREE.Vector3(), exit = new THREE.Vector3(), GS = new THREE.Vector3();
   const coneAxis = new THREE.Vector3(), coneE1 = new THREE.Vector3(), coneE2 = new THREE.Vector3(), coneSpool = new THREE.Vector3(), coneRel = new THREE.Vector3();
+  const coneNextDir = new THREE.Vector3(), coneTangDelta = new THREE.Vector3(), rlExitDir = new THREE.Vector3(0, -1, 0);
   const rodCumArc = new Float32Array(MAXP);
   const pts = [];
-  const tmp = Array.from({ length: 8 }, () => new THREE.Vector3());
+  const tmp = Array.from({ length: 12 }, () => new THREE.Vector3());
   const caps = [];                    // hand capsules this frame: { a, b, r }
   // the blank's radius per station, read from its own mesh (ring i, first vertex vs the axis)
   const blankR = [];
@@ -661,10 +890,23 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
 
   const rl = {
     mesh, ring, exit, rod, reel, points: pts, handHits: 0, blankHits: 0, guideLen: 0,
-    _syncedL: null, _tension: 0,
-    syncFromLine(L, tension = 0) {
+    _syncedL: null, _tension: 0, _exitDir: rlExitDir, _hasExitDir: false,
+    syncRingFromRod() {
+      const gp = rod.guideLine && rod.guideLine.geometry && rod.guideLine.geometry.attributes.position;
+      const n = gp ? gp.count : 0;
+      if (!reel || !n) { if (rod.tipPos) ring.copy(rod.tipPos); return; }
+      ringCenter.fromBufferAttribute(gp, n - 1);
+      const tipHole = rod.tipRingHole || 0.0011;
+      if (rl._hasExitDir) ring.copy(ringCenter).addScaledVector(rlExitDir, tipHole * 0.72);
+      else ring.copy(ringCenter);
+    },
+    syncFromLine(L, tension = 0, exitDir = null) {
       rl._syncedL = L;
       rl._tension = tension;
+      if (exitDir && Number.isFinite(exitDir.x + exitDir.y + exitDir.z) && exitDir.lengthSq() > 1e-8) {
+        rlExitDir.copy(exitDir).normalize();
+        rl._hasExitDir = true;
+      }
       paintRodColors(L);
     },
     update() {
@@ -672,10 +914,13 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       const n = gp.count;
       // a pole has no guides: the line is tied to the connector at the tip
       if (!reel || !n) { ring.copy(rod.tipPos); drawnCount = 0; geo.setDrawRange(0, 0); return; }
-      ring.fromBufferAttribute(gp, n - 1);
+      ringCenter.fromBufferAttribute(gp, n - 1);
+      const tipHole = rod.tipRingHole || 0.0011;
+      if (rl._hasExitDir) ring.copy(ringCenter).addScaledVector(rlExitDir, tipHole * 0.72);
+      else ring.copy(ringCenter);
       blankR.length = 0;
       exit.fromBufferAttribute(gp, 0);
-      // the coarse path: exit -> [lineVia] -> G_0 (stripper guide) -> G_1 .. G_{k-1} -> tip-top ring
+      // the coarse path: exit -> [lineVia] -> G_0 (stripper guide) -> G_1 .. G_{k-1} -> tip-top ringCenter
       pts.length = 0;
       pts.push(exit.clone());
       if (rod.lineVia) pts.push(rod.lineVia.clone());
@@ -684,7 +929,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       const via2 = rod.lineVia2 && rod.lineVia2.clone();
       if (via2) pts.push(via2);
       for (let i = 2; i < n; i++) pts.push(new THREE.Vector3().fromBufferAttribute(gp, i));
-      pts[pts.length - 1].copy(ring);
+      pts[pts.length - 1].copy(ringCenter);
 
       gatherHands();
       gatherFists();
@@ -722,10 +967,10 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           const open = !!reel.bailOpen;
           const tens = clamp(rl._tension || 0, 0, 1);
           // Choke radius inside the 1st Stripper Guide's SiC ring (never exceeds inner hole!)
-          const r1 = hole0 * (open ? (0.28 + 0.36 * act) : (0.22 + 0.30 * act) * (1 - 0.55 * tens));
-          // Conical helix twist ONLY between reel and 1st Stripper Guide; choked to zero thereafter
+          const r1 = hole0 * (open ? (0.26 + 0.34 * act) : (0.18 + 0.28 * act) * (1 - 0.6 * tens));
+          // Conical helix twist ONLY between reel and 1st Stripper Guide; choked C1-smoothly to zero at G_0
           const twist = open ? (0.35 + 2.15 * act) * Math.PI : (0.12 + 1.08 * act * (1 - 0.5 * tens)) * Math.PI;
-          const balloon = open ? (0.0025 + 0.0085 * act) : (0.0032 * act * (1 - 0.6 * tens));
+          const balloon = open ? (0.0025 + 0.0080 * act) : (0.0030 * act * (1 - 0.6 * tens));
           const phi1 = phi0 - twist;
           pts[firstGuide].copy(g0Center)
             .addScaledVector(coneE1, Math.cos(phi1) * r1)
@@ -741,56 +986,174 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
         for (let gi = (isSpinCone ? 1 : 0); gi < gHoles.length; gi++) {
           const pIdx = firstGuide + gi;
           if (pIdx >= pts.length - 1) break;
-          // Slight steady seating toward blank-side inner SiC wall under tension
           pts[pIdx].addScaledVector(gside, -gHoles[gi] * 0.32 * tens);
         }
       }
+      if (spinConeCfg && firstGuide + 1 < pts.length) {
+        coneNextDir.subVectors(pts[firstGuide + 1], pts[firstGuide]);
+        if (coneNextDir.lengthSq() > 1e-8) coneNextDir.normalize();
+        else coneNextDir.copy(coneAxis);
+      }
 
       // refine: subdivide each span, push out of hands (reel → first guide) and the blank
-      const out = [pts[0]];
+      const rawOut = [pts[0]];
       rl.handHits = 0; rl.blankHits = 0;
       for (let s = 0; s + 1 < pts.length; s++) {
         const a = pts[s], b = pts[s + 1];
         const len = a.distanceTo(b);
         const nearHands = s < firstGuide;
         if (s === 0 && spinConeCfg) {
-          // Spinning reel -> 1st Stripper Guide: rotating conical helix choked at G_0
-          const k = 40;
+          // Spinning reel -> 1st Stripper Guide: C1-choked conical helix aligned into G_0 -> G_1
+          const k = 44;
           const { z0, z1, r0, r1, phi0, twist, balloon } = spinConeCfg;
+          const dz = z1 - z0;
+          coneTangDelta.subVectors(coneNextDir, coneAxis).multiplyScalar(dz * 0.65);
+          const coneSpan = [a];
+          let coneHit = false;
           for (let j = 1; j < k; j++) {
             const u = j / k;
-            const z = z0 + (z1 - z0) * u;
-            const rEnv = r0 * Math.pow(1 - u, 0.88) + r1 * u + Math.sin(Math.PI * u) * balloon;
-            const phi = phi0 - twist * Math.pow(u, 0.92);
+            const z = z0 + dz * u;
+            // Smooth decay with zero radial & angular derivative at u = 1 (eliminates kink at G_0)
+            const decay = Math.pow(1 - u, 1.65);
+            const bulge = Math.pow(Math.sin(Math.PI * u), 1.6) * balloon;
+            const rEnv = r0 * decay + r1 * (1 - decay) + bulge;
+            const phi = phi0 - twist * (1 - Math.pow(1 - u, 1.75));
+            const h11 = u * u * (u - 1);
             const q = new THREE.Vector3().copy(coneSpool)
               .addScaledVector(coneAxis, z)
               .addScaledVector(coneE1, Math.cos(phi) * rEnv)
-              .addScaledVector(coneE2, Math.sin(phi) * rEnv);
-            if (pushOutOfFists(q, gside)) rl.handHits++;
-            if (caps.length && pushOutOfHands(q)) rl.handHits++;
-            if (pushOutOfBlank(q)) rl.blankHits++;
-            out.push(q);
+              .addScaledVector(coneE2, Math.sin(phi) * rEnv)
+              .addScaledVector(coneTangDelta, h11);
+            if (pushOutOfFists(q, gside)) { rl.handHits++; coneHit = true; }
+            if (caps.length && pushOutOfHands(q)) { rl.handHits++; coneHit = true; }
+            if (pushOutOfBlank(q)) { rl.blankHits++; coneHit = true; }
+            coneSpan.push(q);
           }
-          out.push(b);
+          coneSpan.push(b);
+          if (coneHit) {
+            for (let pass = 0; pass < 2; pass++) {
+              for (let j = 1; j < k; j++) {
+                tmp[7].copy(coneSpan[j - 1]).add(coneSpan[j + 1]).multiplyScalar(0.5);
+                coneSpan[j].lerp(tmp[7], 0.35);
+                pushOutOfFists(coneSpan[j], gside);
+                if (caps.length) pushOutOfHands(coneSpan[j]);
+                pushOutOfBlank(coneSpan[j]);
+              }
+            }
+          }
+          for (let j = 1; j <= k; j++) rawOut.push(coneSpan[j]);
           continue;
         }
-        // fine steps past the hands (a finger is 16 mm across), coarse ones along the blank
-        const k = nearHands ? Math.min(90, Math.max(1, Math.ceil(len / 0.006))) : Math.min(24, Math.max(1, Math.ceil(len / 0.02)));
+
+        // fine steps past the hands (a finger is 16 mm across), moderate along curved blank spans
+        const k = nearHands
+          ? Math.min(84, Math.max(1, Math.ceil(len / 0.006)))
+          : Math.min(22, Math.max(1, Math.ceil(len / 0.018)));
+        if (k <= 1) { rawOut.push(b); continue; }
+
+        const spanPts = [a];
+        const spanHeld = [true];
+        let spanMoved = false;
         for (let j = 1; j < k; j++) {
           const q = new THREE.Vector3().lerpVectors(a, b, j / k);
-          let moved = false;
-          // (not where the line hand holds it: the line lies in that hand's fingers by design)
           const held = (rod.lineVia && q.distanceTo(rod.lineVia) < 0.035) || (via2 && q.distanceTo(via2) < 0.03);
-          if (nearHands && !held && pushOutOfFists(q, gside)) { rl.handHits++; moved = true; }
-          if (nearHands && caps.length && !held && pushOutOfHands(q)) { rl.handHits++; moved = true; }
-          if (pushOutOfBlank(q)) { rl.blankHits++; moved = true; }
-          if (moved || nearHands) out.push(q);
-          else if (s >= firstGuide) { /* straight taut segment between guides: no extra point needed */ }
+          if (nearHands && !held && pushOutOfFists(q, gside)) { rl.handHits++; spanMoved = true; }
+          if (nearHands && caps.length && !held && pushOutOfHands(q)) { rl.handHits++; spanMoved = true; }
+          if (pushOutOfBlank(q)) { rl.blankHits++; spanMoved = true; }
+          spanPts.push(q);
+          spanHeld.push(!!held);
         }
-        out.push(b);
+        spanPts.push(b);
+        spanHeld.push(true);
+
+        if (spanMoved) {
+          // Relax sharp knuckle/blank push-out corners while maintaining obstacle clearance
+          const passes = nearHands ? 3 : 2;
+          for (let pass = 0; pass < passes; pass++) {
+            for (let j = 1; j < k; j++) {
+              if (spanHeld[j]) continue;
+              tmp[7].subVectors(spanPts[j], spanPts[j - 1]);
+              tmp[8].subVectors(spanPts[j + 1], spanPts[j]);
+              const l0 = tmp[7].length(), l1 = tmp[8].length();
+              if (l0 > 1e-6 && l1 > 1e-6 && tmp[7].dot(tmp[8]) / (l0 * l1) < 0.94) {
+                tmp[9].copy(spanPts[j - 1]).add(spanPts[j + 1]).multiplyScalar(0.5);
+                spanPts[j].lerp(tmp[9], 0.42);
+                if (nearHands) {
+                  pushOutOfFists(spanPts[j], gside);
+                  if (caps.length) pushOutOfHands(spanPts[j]);
+                }
+                pushOutOfBlank(spanPts[j]);
+              }
+            }
+          }
+          for (let j = 1; j <= k; j++) rawOut.push(spanPts[j]);
+        } else if (nearHands) {
+          rawOut.push(b);
+        } else {
+          // Straight taut segment between guides: keep clean endpoints for SiC ring filleting
+          rawOut.push(b);
+        }
+      }
+
+      // Smooth 3-point quadratic Bezier micro-fillet across loaded running guide rings so bent
+      // rods show natural ceramic-insert rounding instead of polygonal guide corners
+      const out = [rawOut[0]];
+      for (let i = 1; i < rawOut.length - 1; i++) {
+        const prev = rawOut[i - 1], curr = rawOut[i], next = rawOut[i + 1];
+        const held = (rod.lineVia && curr.distanceTo(rod.lineVia) < 0.02) || (via2 && curr.distanceTo(via2) < 0.02);
+        tmp[7].subVectors(curr, prev);
+        tmp[8].subVectors(next, curr);
+        const l0 = tmp[7].length(), l1 = tmp[8].length();
+        if (!held && l0 > 0.012 && l1 > 0.012) {
+          const cosAng = tmp[7].dot(tmp[8]) / (l0 * l1);
+          if (cosAng < 0.994) {
+            const rBev = Math.min(0.0038, l0 * 0.22, l1 * 0.22);
+            const pA = curr.clone().addScaledVector(tmp[7], -rBev / l0);
+            const pB = curr.clone().addScaledVector(tmp[8], rBev / l1);
+            const pM = pA.clone().add(pB).multiplyScalar(0.25).addScaledVector(curr, 0.5);
+            out.push(pA, pM, pB);
+            continue;
+          }
+        }
+        out.push(curr);
+      }
+      if (rawOut.length > 1) out.push(rawOut[rawOut.length - 1]);
+
+      // Tip-Top SiC ceramic lip exit transition: convex quadratic Bezier (pStart -> ringCenter -> ring)
+      // seated against the inner SiC torus rim in the pull direction, giving inflection-free G1 continuity
+      if (rl._hasExitDir && out.length >= 2) {
+        out.pop(); // remove ringCenter placeholder
+        const rFillet = tipHole * 0.72;
+        while (out.length > 1 && out[out.length - 1].distanceTo(ringCenter) < rFillet * 1.5) out.pop();
+        const pPrev = out[out.length - 1];
+        tmp[7].subVectors(ringCenter, pPrev);
+        const segL = tmp[7].length();
+        if (segL > rFillet * 1.5) {
+          const dIn = tmp[7].multiplyScalar(1 / segL);
+          const cosTip = dIn.dot(rlExitDir);
+          if (cosTip < 0.998) {
+            const pStart = ringCenter.clone().addScaledVector(dIn, -rFillet);
+            const ctrl = ringCenter.clone();
+            if (cosTip < -0.5) ctrl.addScaledVector(gside, rFillet * 0.65 * clamp(-0.5 - cosTip, 0, 1));
+            out.push(pStart);
+            const steps = 8;
+            for (let j = 1; j < steps; j++) {
+              const u = j / steps, om = 1 - u;
+              const q = new THREE.Vector3()
+                .addScaledVector(pStart, om * om)
+                .addScaledVector(ctrl, 2 * om * u)
+                .addScaledVector(ring, u * u);
+              out.push(q);
+            }
+          }
+        }
+        out.push(ring.clone());
+      } else if (out.length >= 1) {
+        out[out.length - 1].copy(ring);
       }
 
       const m = Math.min(MAXP, out.length);
+      if (m > 0 && out.length > MAXP) out[m - 1].copy(ring);
       drawnCount = m;
       let arc = 0;
       rodCumArc[0] = 0;
