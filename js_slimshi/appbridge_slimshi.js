@@ -139,6 +139,46 @@
     return rewritten;
   }
 
+  function requestAllowsBody(method) {
+    const upper = String(method || 'GET').toUpperCase();
+    return upper !== 'GET' && upper !== 'HEAD';
+  }
+
+  function cloneRequestWithUrl(input, nextUrl, init) {
+    const method = (init && init.method) || input.method || 'GET';
+    const nextInit = {
+      method,
+      headers: init && init.headers ? init.headers : new Headers(input.headers || {}),
+      credentials: init && init.credentials !== undefined ? init.credentials : input.credentials,
+      cache: init && init.cache !== undefined ? init.cache : input.cache,
+      redirect: init && init.redirect !== undefined ? init.redirect : input.redirect,
+      integrity: init && init.integrity !== undefined ? init.integrity : input.integrity,
+      keepalive: init && init.keepalive !== undefined ? init.keepalive : input.keepalive,
+      mode: init && init.mode !== undefined ? init.mode : input.mode,
+      referrer: init && init.referrer !== undefined ? init.referrer : input.referrer,
+      referrerPolicy: init && init.referrerPolicy !== undefined ? init.referrerPolicy : input.referrerPolicy,
+      signal: init && init.signal !== undefined ? init.signal : input.signal
+    };
+    if ('duplex' in Request.prototype || 'duplex' in input) {
+      const duplex = init && init.duplex !== undefined ? init.duplex : input.duplex;
+      if (duplex !== undefined) nextInit.duplex = duplex;
+    }
+    if ('priority' in input) {
+      const priority = init && init.priority !== undefined ? init.priority : input.priority;
+      if (priority !== undefined) nextInit.priority = priority;
+    }
+    if (init && Object.prototype.hasOwnProperty.call(init, 'body')) {
+      nextInit.body = init.body;
+    } else if (requestAllowsBody(method)) {
+      try {
+        nextInit.body = input.clone().body;
+      } catch (_) {
+        // Fall back to the original request when the body stream is unavailable.
+      }
+    }
+    return new Request(nextUrl, nextInit);
+  }
+
   function patchFetch() {
     if (!w || typeof w.fetch !== 'function' || w.fetch.__fidaPatchedSlimshi) return;
     const originalFetch = w.fetch.bind(w);
@@ -146,7 +186,7 @@
       try {
         if (typeof Request !== 'undefined' && input instanceof Request) {
           const nextUrl = rewriteApiUrl(input.url);
-          if (nextUrl !== input.url) return originalFetch(new Request(nextUrl, input), init);
+          if (nextUrl !== input.url) return originalFetch(cloneRequestWithUrl(input, nextUrl, init));
         } else if (typeof URL !== 'undefined' && input instanceof URL) {
           const nextUrl = rewriteApiUrl(input.href);
           if (nextUrl !== input.href) return originalFetch(new URL(nextUrl), init);

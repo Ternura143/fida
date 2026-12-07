@@ -2224,6 +2224,11 @@ export function createUI(game, engine) {
     // on a narrow window it must still leave the dock room beside it
     fit: (c, el) => { const w = Math.round(Math.min(340, c.W - 2 * c.pad - c.railW - 8)); if (el._mw !== w) { el.style.width = `${w}px`; el._mw = w; } },
     places: [
+    (c, w, hh, tk) => {
+      if (!mobRig.isActive() || !hud.classList.contains('mobile-compact')) return null;
+      const topInset = (mobRig.insets && mobRig.insets().top) || 0;
+      return centred(c, Math.max(c.pad + topInset, c.tlB + 10), w, hh, tk.concat(c.crit));
+    },
     (c, w, hh) => ({ x: c.pad, y: c.H - c.pad - hh }),
     (c, w, hh) => ({ x: c.pad, y: c.tlB + 10 }),
     scanSide(true),
@@ -2625,7 +2630,10 @@ export function createUI(game, engine) {
     // the tutorial's ring round the thing the step is about
     coach.update(dt, W, H, (sel) => {
       if (sel === 'pip') return pipC ? { x: pipC.cx - pipC.r, y: pipC.cy - pipC.r, w: pipC.r * 2, h: pipC.r * 2 } : null;
-      const el = (sel === '#strike' && mobRig.isActive()) ? mobRig.mainButton() : hud.querySelector(sel);
+      const mobMain = mobRig.isActive() && (sel === '#strike' || sel === '#touchbar' || sel === '#mob-right .mbtn.main')
+        ? mobRig.mainButton()
+        : null;
+      const el = mobMain || hud.querySelector(sel);
       if (!vis(el) || +getComputedStyle(el).opacity < 0.2) return null;
       const b = el.getBoundingClientRect();
       return { x: b.left, y: b.top, w: b.width, h: b.height };

@@ -900,6 +900,53 @@ export const sfx = {
       o.start(t + i * 0.09); o2.start(t + i * 0.09); o.stop(t + i * 0.09 + 1.6); o2.stop(t + i * 0.09 + 1.6);
     });
   },
+  cookSlice(level = 0.75) {
+    if (!ctx) return;
+    const lv = finClamp(level, 0.18, 1.4, 0.75);
+    const t = ctx.currentTime;
+    const air = noiseSrc();
+    const airBp = ctx.createBiquadFilter(); airBp.type = 'bandpass'; airBp.Q.value = 1.45;
+    airBp.frequency.setValueAtTime(1650 + lv * 520, t);
+    airBp.frequency.exponentialRampToValueAtTime(920, t + 0.075);
+    const airLp = ctx.createBiquadFilter(); airLp.type = 'lowpass'; airLp.frequency.value = 4200;
+    const airG = ctx.createGain(); env(airG, t, 0.003, 0.030 + lv * 0.028, 0.07);
+    const edge = ctx.createOscillator(); edge.type = 'triangle';
+    edge.frequency.setValueAtTime(1460 + lv * 260, t);
+    edge.frequency.exponentialRampToValueAtTime(820, t + 0.055);
+    const edgeG = ctx.createGain(); env(edgeG, t, 0.0015, 0.018 + lv * 0.018, 0.05);
+    air.connect(airBp); airBp.connect(airLp); airLp.connect(airG); airG.connect(sfxBus);
+    edge.connect(edgeG); edgeG.connect(sfxBus);
+    air.start(t); air.stop(t + 0.10);
+    edge.start(t); edge.stop(t + 0.08);
+  },
+  cookSizzle(level = 0.7) {
+    if (!ctx) return;
+    const lv = finClamp(level, 0.2, 1.5, 0.7);
+    const t = ctx.currentTime;
+    const s = noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.9;
+    bp.frequency.setValueAtTime(1580 + lv * 260, t);
+    bp.frequency.exponentialRampToValueAtTime(960, t + 0.16);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600;
+    const g = ctx.createGain(); env(g, t, 0.005, 0.032 + lv * 0.040, 0.14 + lv * 0.05);
+    s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(sfxBus);
+    s.start(t); s.stop(t + 0.22);
+  },
+  cookPlate(stars = 4) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const top = stars >= 5 ? [783.99, 1046.5, 1318.51] : [659.25, 880.0, 1046.5];
+    top.forEach((fq, i) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
+      const bell = ctx.createOscillator(); bell.type = 'triangle'; bell.frequency.value = fq * 2.01;
+      const g = ctx.createGain(); env(g, t + i * 0.055, 0.004, stars >= 5 ? 0.080 : 0.058, stars >= 5 ? 1.2 : 0.78);
+      const g2 = ctx.createGain(); g2.gain.value = stars >= 5 ? 0.18 : 0.12;
+      o.connect(g); bell.connect(g2); g2.connect(g); g.connect(sfxBus);
+      o.start(t + i * 0.055); bell.start(t + i * 0.055);
+      o.stop(t + i * 0.055 + (stars >= 5 ? 1.35 : 0.95));
+      bell.stop(t + i * 0.055 + (stars >= 5 ? 1.15 : 0.82));
+    });
+  },
   thud(power = 0.85) {
     if (!ctx) return;
     const p = finClamp(power, 0.05, 1.5, 0.85);
@@ -1937,6 +1984,7 @@ function fightEnd(lost) {
 let endHold = 0;
 const LOST = new Set(['snap', 'unhook', 'spooled', 'straighten', 'lurker']);
 bus.on('spot-loaded', (ev) => {
+  if (bucketL) { bucketL.stop(); bucketL = null; }
   if (ev && typeof ev.mode === 'string' && ev.mode) liveModeId = ev.mode;
 });
 bus.on('strike', () => {

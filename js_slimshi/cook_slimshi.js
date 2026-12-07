@@ -4820,7 +4820,7 @@ export function createCook(engine) {
       freshness: fresh,
       input: { down: false, tap: false, spaceDown: false },
       knife: { hits: 0, quality: 0, cursor: 0.5 },
-      fire: { heat: 0.52, sweet: 0, score: 0.8, zone: guide && guide.perfectMatch ? [0.50, 0.70] : [0.46, 0.66] },
+      fire: { heat: 0.52, sweet: 0, score: 0.8, zone: guide && guide.perfectMatch ? [0.50, 0.70] : [0.46, 0.66], audioT: 0 },
       finish: { done: false, quality: 0, cursor: 0.5 },
       metrics: {
         knife: 82,
@@ -4977,6 +4977,10 @@ export function createCook(engine) {
       C.stage = stage;
       C.stageKey = stage.key;
       setCraftPulse(stage.titleZh, stage.key === 'fire' ? '#b9672f' : '#7f633e');
+      try {
+        if (stage.key === 'fire') sfx.cookSizzle && sfx.cookSizzle(0.46);
+        else if (stage.key === 'finish') sfx.cookSizzle && sfx.cookSizzle(0.40);
+      } catch (_) { /* no audio */ }
     } else if (!stage) {
       C.stage = null;
       C.stageKey = 'idle';
@@ -4990,6 +4994,7 @@ export function createCook(engine) {
         const q = clamp(1 - Math.abs(C.knife.cursor - 0.53) / 0.11);
         C.knife.hits++;
         C.knife.quality = Math.max(C.knife.quality, q);
+        try { sfx.cookSlice && sfx.cookSlice(0.42 + q * 0.72); } catch (_) { /* no audio */ }
         if (q > 0.82) setCraftPulse('刀工如神 · 薄如蝉翼', '#96712a');
         else if (q > 0.45) setCraftPulse('刀路稳准，纹理开花', '#6c835d');
         else setCraftPulse('主厨轻轻收刀，保住了鱼身纹理', '#8e6d4d');
@@ -5014,6 +5019,11 @@ export function createCook(engine) {
       C.metrics.aroma = Math.max(80, Math.min(100, Math.round(80 + fit * 12 + (C.metrics.knife - 80) * 0.18)));
       warmBoost = 0.02 + fit * 0.06 + (C.input.down ? 0.01 : 0);
       steam.material.uniforms.uOpacity.value = 1.04 + fit * 0.35;
+      C.fire.audioT = Math.max(0, (C.fire.audioT || 0) - dt);
+      if ((C.input.down || fit > 0.86) && (C.fire.audioT || 0) <= 0) {
+        try { sfx.cookSizzle && sfx.cookSizzle(0.34 + fit * 0.52 + (C.input.down ? 0.08 : 0)); } catch (_) { /* no audio */ }
+        C.fire.audioT = fit > 0.82 ? 0.16 : 0.26;
+      }
       if (Math.random() < dt * (10 + fit * 18)) emitCraftAroma(0.55 + fit * 0.7, fit > 0.72 ? 0xfff0da : 0xe9ddd0);
       if (fit > 0.84 && Math.random() < dt * 8) finishSpark.spawn(craftFocus().x + rand(-0.02, 0.02), craftFocus().y + 0.03, craftFocus().z + rand(-0.02, 0.02), 0.002, { burst: 0.08, floor: craftFocus().y + 0.01 });
     } else if (stage && stage.key === 'finish') {
@@ -5021,6 +5031,7 @@ export function createCook(engine) {
       if (tap && !C.finish.done) {
         C.finish.done = true;
         C.finish.quality = clamp(1 - Math.abs(C.finish.cursor - 0.53) / 0.10);
+        try { sfx.cookSizzle && sfx.cookSizzle(0.55 + C.finish.quality * 0.65); } catch (_) { /* no audio */ }
         if (C.finish.quality > 0.84) setCraftPulse('滚油激香 · 满堂回甘', '#a96e24');
         else if (C.finish.quality > 0.45) setCraftPulse('香气立起，主厨稳稳收尾', '#7b6a48');
         else setCraftPulse('主厨代劳封香，稳稳装盘', '#8e6d4d');
@@ -5411,7 +5422,7 @@ export function createCook(engine) {
     if (R.state === 'cook' && R.t >= st.duration) {
       R.state = 'done';
       const result = buildCraftResult();
-      if (!R.doneFired) { R.doneFired = true; try { sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ } } }
+      if (!R.doneFired) { R.doneFired = true; try { if (sfx.cookPlate) sfx.cookPlate(result && result.stars ? result.stars : 4); else sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ } } }
     }
     applyCam(R.t, dt);
     if (R.debugCam) {

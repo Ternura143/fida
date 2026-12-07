@@ -2,17 +2,11 @@
 
 import * as THREE from 'three';
 import './appbridge_slimshi.js';
-import './fishloader_slimshi.js';
-import './gyotaku_slimshi.js';
 import { createEngine, createInput, bus, clamp, tex } from './core_slimshi.js';
 import { createGame } from './game_slimshi.js';
 import { createUI } from './ui_slimshi.js';
 import { profile, save, isDev } from './profile_slimshi.js';
-import { createDevPanel } from './dev_slimshi.js';
 import { setSound, initAudio, sfx } from './audio_slimshi.js';
-import { createPhoto } from './photo_slimshi.js';
-import { createMeta } from './meta_slimshi.js';
-import { createMusic } from './music_slimshi.js';
 import { preloadScansForSpot, queueIdleScanWarmup } from './scan_slimshi.js';
 import {
   customTexStatus,
@@ -23,12 +17,21 @@ import {
   setCustomTexPerfHints
 } from './customtex_slimshi.js';
 import { setFishAssetMutationDefer, flushDeferredFishAssetWork, setFishPerfHints } from './fish_slimshi.js';
-import { createDexGuide } from './dexguide_slimshi.js';
-import { initVercelAnalytics } from './analytics_slimshi.js';
 import { installQualityAdvisor } from './quality_advisor_slimshi.js';
 
 const params = new URLSearchParams(location.search);
 if (params.get('lang')) profile.settings.lang = params.get('lang');
+const markBootPhase = (phase) => {
+  if (typeof window === 'undefined') return;
+  window.__fidaBootPhase = phase;
+  const boot = document.querySelector('[data-boot-stub-slimshi]');
+  if (boot) {
+    boot.setAttribute('data-phase', phase);
+    boot.innerHTML = `正在预热钓场与渔具细节...<small>${phase}</small>`;
+  }
+};
+const idleYield = () => new Promise((resolve) => setTimeout(resolve, 0));
+markBootPhase('module-start');
 const canvas = document.getElementById('gl');
 const initialSpot = params.get('spot') || profile.lastSpot || 'reservoir';
 const initialMode = params.get('mode') || profile.lastMode || 'tai';
@@ -42,7 +45,9 @@ function detectInitialQuality() {
   return cores >= 6 ? 'high' : 'medium';
 }
 const startQuality = detectInitialQuality();
+markBootPhase('quality-picked');
 const engine = createEngine(canvas, startQuality);
+markBootPhase('engine-ready');
 function coarseMobileViewport() {
   try {
     if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return true;
@@ -54,38 +59,89 @@ function syncPerfHints() {
   const fastPath = !!(q.fastPath || q.name === 'low');
   const mobile = coarseMobileViewport();
   setCustomTexPerfHints({ mobile, fastPath });
-  setFishPerfHints({ mobile, fastPath });
+  setFishPerfHints({ mobile, fastPath, software: !!(engine.gpuProfile && engine.gpuProfile.isSoftware) });
 }
 syncPerfHints();
 // fetch every texture up front so a swim never shows untextured black on its first visit
 for (const n of ["bark_albedo_slimshi.jpg", "bark_normal_slimshi.jpg", "caustics_slimshi.jpg", "cloudnoise_slimshi.jpg", "concrete_albedo_slimshi.jpg", "concrete_normal_slimshi.jpg", "foam_slimshi.jpg", "grass_albedo_slimshi.jpg", "grass_card_slimshi.png", "grass_normal_slimshi.jpg", "ice_albedo_slimshi.jpg", "ice_normal_slimshi.jpg", "lakebed_albedo_slimshi.jpg", "lakebed_normal_slimshi.jpg", "leaves_autumn_card_slimshi.png", "leaves_card_slimshi.png", "lotus_leaf_slimshi.png", "mud_albedo_slimshi.jpg", "mud_normal_slimshi.jpg", "mud_rough_slimshi.jpg", "pine_card_slimshi.png", "reed_card_slimshi.png", "rock_albedo_slimshi.jpg", "rock_normal_slimshi.jpg", "sand_albedo_slimshi.jpg", "sand_normal_slimshi.jpg", "snow_albedo_slimshi.jpg", "snow_normal_slimshi.jpg", "water_normal_slimshi.jpg", "willow_card_slimshi.png", "wood_albedo_slimshi.jpg", "wood_normal_slimshi.jpg", "wood_rough_slimshi.jpg"]) tex(n, { srgb: !["bark_normal_slimshi.jpg", "caustics_slimshi.jpg", "cloudnoise_slimshi.jpg", "concrete_normal_slimshi.jpg", "foam_slimshi.jpg", "grass_normal_slimshi.jpg", "ice_normal_slimshi.jpg", "lakebed_normal_slimshi.jpg", "mud_normal_slimshi.jpg", "mud_rough_slimshi.jpg", "rock_normal_slimshi.jpg", "sand_normal_slimshi.jpg", "snow_normal_slimshi.jpg", "water_normal_slimshi.jpg", "wood_normal_slimshi.jpg", "wood_rough_slimshi.jpg"].includes(n) });
 // only pull the launch swim's scans up front; the rest stream in behind the curtain or on idle.
-const scansIn = preloadScansForSpot(initialSpot);
+// Kick off the launch spot scan stream early, but never block module evaluation on it.
+// The boot curtain already waits on `game.scanWarmStatus.ready`, so software renderers can
+// reach frame 0 quality detection immediately instead of stalling DOMContentLoaded.
+preloadScansForSpot(initialSpot).catch(() => null);
 const input = createInput(canvas);
+markBootPhase('input-ready');
 const game = createGame(engine, input);
+markBootPhase('game-ready');
 const ui = createUI(game, engine);
+markBootPhase('ui-ready');
 const qualityAdvisor = installQualityAdvisor({ engine, game, ui });
 // modes reach the review desk through the game (a baitcaster's bird's nest is picked out there)
 game.ui = ui;
 game.qualityAdvisor = qualityAdvisor;
 ui.qualityAdvisor = qualityAdvisor;
-let devPanel = isDev ? createDevPanel(game, ui, engine) : null;
-bus.on('play-mode-changed', (on) => {
-  if (on && !devPanel) devPanel = createDevPanel(game, ui, engine);
-  if (devPanel && devPanel.setActive) devPanel.setActive(on);
-});
-const photo = createPhoto(game, engine, ui);
+markBootPhase('advisor-ready');
+let createDevPanelFactory = null;
+let devPanel = null;
+let photo = null;
+let meta = { update() {}, open() {}, tourList() {} };
+let music = { on: profile.settings.music !== false, update() {}, win() {} };
 ui.photo = photo;
-const meta = createMeta(game, ui);
 ui.meta = meta;
-initVercelAnalytics(game);
-const dexGuide = createDexGuide(game, ui);
-ui.dex = dexGuide.open;
-const music = createMusic();
-music.on = profile.settings.music !== false;
 ui.music = music;
+ui.dex = () => null;
+async function ensureDevPanel(active = false) {
+  if (!isDev && !active) return null;
+  if (!createDevPanelFactory) {
+    const mod = await import('./dev_slimshi.js');
+    createDevPanelFactory = mod.createDevPanel || null;
+  }
+  if (!devPanel && createDevPanelFactory) devPanel = createDevPanelFactory(game, ui, engine);
+  if (devPanel && devPanel.setActive) devPanel.setActive(active);
+  return devPanel;
+}
+bus.on('play-mode-changed', (on) => {
+  if (on) void ensureDevPanel(true);
+  else if (devPanel && devPanel.setActive) devPanel.setActive(false);
+});
 bus.on('landed', (c) => { if (c && c.kind === 'fish') music.win(); });
 setSound(profile.settings.sound, profile.settings.volume);
+
+async function loadOptionalSystems() {
+  markBootPhase('optional-start');
+  await idleYield();
+  import('./fishloader_slimshi.js').catch(() => null);
+  import('./gyotaku_slimshi.js').catch(() => null);
+  const [photoMod, metaMod, musicMod, dexMod] = await Promise.all([
+    import('./photo_slimshi.js'),
+    import('./meta_slimshi.js'),
+    import('./music_slimshi.js'),
+    import('./dexguide_slimshi.js')
+  ]);
+  markBootPhase('optional-ui');
+  photo = photoMod.createPhoto(game, engine, ui);
+  ui.photo = photo;
+  meta = metaMod.createMeta(game, ui);
+  ui.meta = meta;
+  const liveMusic = musicMod.createMusic();
+  liveMusic.on = profile.settings.music !== false;
+  music = liveMusic;
+  ui.music = music;
+  const dexGuide = dexMod.createDexGuide(game, ui);
+  ui.dex = dexGuide.open;
+  if (typeof window !== 'undefined' && window.__fida) {
+    window.__fida.photo = photo;
+    window.__fida.meta = meta;
+    window.__fida.music = music;
+  }
+  await idleYield();
+  import('./analytics_slimshi.js').then(({ initVercelAnalytics }) => initVercelAnalytics(game)).catch(() => null);
+  if (isDev) void ensureDevPanel(false);
+  setTimeout(() => {
+    import('./social_slimshi.js').catch(() => null);
+  }, 0);
+  markBootPhase('optional-done');
+}
 
 // loading: textures report through three's default manager
 let loadedOnce = false;
@@ -93,11 +149,17 @@ THREE.DefaultLoadingManager.onProgress = (url, loaded, total) => ui.bootProgress
 THREE.DefaultLoadingManager.onLoad = () => { loadedOnce = true; };
 
 // a live world behind the title screen
-await scansIn;
-game.load(initialSpot, initialMode);
-game.state = 'idle';
-if (ui.primeSpotThumbs) ui.primeSpotThumbs(initialSpot);
-queueIdleScanWarmup(initialSpot);
+function bootInitialSpot() {
+  if (bootInitialSpot.done) return;
+  bootInitialSpot.done = true;
+  markBootPhase('spot-load-start');
+  game.load(initialSpot, initialMode);
+  game.state = 'idle';
+  if (ui.primeSpotThumbs) ui.primeSpotThumbs(initialSpot);
+  queueIdleScanWarmup(initialSpot);
+  markBootPhase('spot-load-done');
+}
+setTimeout(bootInitialSpot, 0);
 bus.on('spot-loaded', ({ spot }) => {
   if (spot && spot.id) queueIdleScanWarmup(spot.id);
 });
@@ -290,6 +352,7 @@ function frame(now, fixedDt = null, draw = true) {
 if (!manual) requestAnimationFrame(frame);
 
 /* A handle for scripted play-testing. */
+markBootPhase('exports-ready');
 window.__fida = {
   engine, game, ui, profile, input, THREE, bus, photo, meta, music, sfx,
   step(n = 1, dt = 1 / 30) {
@@ -315,3 +378,6 @@ window.__fida = {
     };
   }
 };
+setTimeout(() => {
+  void loadOptionalSystems();
+}, 0);

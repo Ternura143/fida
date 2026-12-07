@@ -550,6 +550,7 @@ export function createEngine(canvas, qualityName = 'medium') {
   function buildComposer() {
     const q = engine.quality;
     updateTextureBudget(engine.gpuProfile, q);
+    const softwareRenderer = !!(engine.gpuProfile && engine.gpuProfile.isSoftware);
     const coarseMobile = typeof window !== 'undefined'
       && !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
       && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900;
@@ -568,7 +569,7 @@ export function createEngine(canvas, qualityName = 'medium') {
     engine.composite = null;
     engine.grade = null;
     engine.atmos = null;
-    renderer.shadowMap.enabled = q.shadows > 0;
+    renderer.shadowMap.enabled = q.shadows > 0 && !softwareRenderer;
     renderer.shadowMap.type = q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
     engine.staticShadowUpdatesLeft = q.fastPath && renderer.shadowMap.enabled ? 1 : Number.POSITIVE_INFINITY;

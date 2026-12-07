@@ -1,78 +1,152 @@
-# 《Fida 钓场》夜间全栈 3A 化重构与实战打磨报告（Overnight Engineering Changelog）
+# 《Fida 钓场》彻夜工程收官纪要（Overnight Engineering Changelog）
 
-> **更新时间**：2026-12-07 凌晨  
-> **静态语法与依赖核验**：`80 modules in js_slimshi, problems: 0`  
-> **打包完整性自检**：`788 files, missing assets: 0`  
-> **实机 WebGL 单标签串行回归**：0 报错、0 未捕获异常、已完成闭环释放 GPU 显存
+> **更新时间**：2026-12-08 清晨收官  
+> **本轮目标**：把昨夜 3A 化大改全部收口到“可交接、可回归、可打包、可推送”的最终态。  
+> **本轮关键词**：零卡死流式启动、零临场重编译、手机端 HUD 收束、厨房三段交互、鱼拓工坊、深夜渔庄、沿岸漫步、全服云同步、原生打包可落地。
 
----
+## 一、最终硬门禁结果
 
-## 一、核心交付总览（按模块对齐）
+- `python3 tools_slimshi/check_imports_slimshi.py`  
+  `98 modules in js_slimshi, problems: 0`
+- 全仓 `.js` 语法核查  
+  `node --check ok: 126 files`
+- `PYTHONPYCACHEPREFIX=/tmp/pycache_slimshi python3 -m py_compile api/index.py server_slimshi/*.py tools_slimshi/*.py`  
+  通过
+- `python3 tools_slimshi/balance_sim_slimshi.py`  
+  `live-round3 parity: ok`，300 玩家 / 180 分钟蒙特卡洛平衡回归通过
+- `python3 server_slimshi/db_clean_slimshi.py --self-test`  
+  `ok: true`，脏数据清洗自测通过
+- `python3 tools_slimshi/social_test_slimshi.py`  
+  `84/84 checks passed`，4 账号无头联机联动冒烟全绿
+- `python3 tools_slimshi/pack_slimshi.py /tmp/fida_morning_pack_slimshi --no-zip`  
+  `packed 1099 files, 148.4 MB`，`missing assets: 0`
 
-### 1. 仓库规范化、开屏双栏门户与 Vercel 全量账号云存档
-- **目录与命名收口**：全量新建模块、资源与文档均严格遵循 `_slimshi` 命名规范（根目录仅保留标准入口文件 `index.html`、`README.md`、`vercel.json`、`api/index.py`、`.gitignore`、`.vercelignore`），新增交接架构文档 `docs_slimshi/ARCHITECTURE_slimshi.md`。
-- **双栏宣纸开屏门户（`#title`）**：
-  - 左栏展示水墨题字、实时 3D 水景与核心特色铭牌；右栏为宣纸质感通行证面板。
-  - 支持标准 **账号 + 密码（含显隐小眼睛，取消 4 位 PIN 限制）** 注册与登录。
-  - **玩家模式 ↔ 开发者模式 0 毫秒无刷热切换**：同一账号双模式无缝共享，云端自动同步生涯金币、段位经验、图鉴、钓具、水族馆/私家鱼塘、成就与食补 Buff（`api/index.py` + `server_slimshi/cloud_store_slimshi.py`，兼容 Vercel Blob / Neon HTTP SQL / Turso / 本地 SQLite）。
+## 二、今夜核心进化总览
 
-### 2. 丝滑零卡顿渲染管线（「宁可进图多等 1 秒，绝不实战掉帧」）
-- **渲染管线减负**：关闭 `shadowMap.autoUpdate`（仅在太阳角度/时间变化时重绘阴影，减少约 6× 冗余深度 Pass），水面反射奇偶帧交错更新，新增双向自适应帧率调节器（`engine_slimshi.js`）。
-- **进图 100% 预热幕布门禁**：`warmup_slimshi.js` 在进图宣纸幕布（`#curtain` 实时进度条）期间以 3× 突发速率完成本钓场全部鱼种网格、HDR 贴图、阴影着色器、过秤展台 Pass 及 `1×1` VBO/Metal PSO 微绘制预热，就绪后再揭幕，彻底根除大鱼咬钩瞬间的着色器编译卡顿。
+### 1. 防卡死流式启动与离线资源收口
 
-### 3. 3D 建模、真实渔轮/鱼线力学与 85 张高精度 PBR 贴图入库
-- **真实渔轮传动（`reels_slimshi.js` / `tackle_slimshi.js` / `seagear_slimshi.js`）**：
-  - 纺车轮采用符合人体工学的**左手摇轮**布局：收线时飞轮（Rotor）按 `5.6:1` 齿比高速旋转，线杯同步做往复升降排线；大鱼出线（Drag Run）时飞轮锁死不反转，仅线杯独立逆卸力旋转出线；抛竿瞬间线挡（Bail）翻开 `92°`。
-  - 第一大导环（Stripper Guide）前形成真实螺旋收束线锥，搭配 Fuji SiC 导环与高可视度橙红实心竿稍。
-- **10 米五色 PE 弧长守恒与线杯余线联动（`line_slimshi.js`）**：色标严格锚定在鱼钩/拟饵端（`s = 0`），出线多少米色段精确前移多少米；线杯余线厚度与顶层颜色随放线距离实时增减同步。
-- **鱼体 $C^2$ 防自穿模与高精度起鱼器械**：
-  - 全鱼种/海鲜施加生理关节角软限位（胸鳍/腹鳍不插肚、鳃盖仅向外张、颌骨防翻转、自适应曲率上限 `softKap`），叠加侧线神经丘微孔与覆瓦状鳞片高光（`fish_slimshi.js` / `seafood_slimshi.js`）。
-  - 起鱼工具按体型自动分级：**自适应缩放抄网**（中小鱼，`net_slimshi.js`）→ **316 不锈钢海钓搭钩 Gaff**（`8–45 kg` 大物，`gaff_slimshi.js`）→ **青铜脱镖重型鱼叉 + 尾绳固定**（`> 45 kg` 蓝鳍金枪/蓝枪鱼巨物）。
-- **自定义资产库**：已入库 85 张 POT 无缝 PBR 材质、钓场明信片、名菜插画与双层远景天际线（`assets_slimshi/custom_slimshi/`），并输出 130 项 1:1 ID 对齐生图总表 `docs_slimshi/ASSET_PROMPTS_OVERNIGHT_MASTER_slimshi.md`。
+- 开机链路已稳定为 `index.html -> boot_stub_slimshi.js -> main_slimshi.js`，先起极轻量 boot stub，再异步拉主系统与可选模块，避免首帧被大模块阻塞。
+- 启动扫描预热改为“早发起、不阻塞模块求值”，仍由幕布门禁统一兜底，达到“宁可进图多等一小会，也不在中鱼时卡顿”的目标。
+- 离线包继续维持前夜完成的贴图与资源瘦身成果，其中离线贴图线已保持 `-45.1%` 的瘦身收益；整包静态校验为 `missing assets: 0`，可直接交给 Web / 桌面 / 原生壳链路复用。
 
-### 4. 硬核拟真搏鱼物理、41 鱼种生态食性与纯享盲钓感知
-- **「扬竿顶鱼（Pump）+ 压竿快收（Wind）」分离控鱼（`modes_slimshi.js` / `modes2_slimshi.js` / `sea_slimshi.js`）**：
-  - 路亚/海钓/飞蝇/冰钓搏鱼时：**右键或 W 扬竿**用竿身弹性把鱼顶离深水与障碍；随后**压低竿头并按左键**以 `2.0x` 高速收回余线；若在满载顶死状态下强行硬摇轮，转速衰减至 `0.22x` 并叠加 `+28%` 断线张力冲击（可在「设置 → 搏鱼操控」一键切回传统单键辅助）。
-- **深水禁跳与乱石桩木磨线（Structure Abrasion）**：
-  - 鱼在水深 `> 1.15m` 时绝不凭空跃出水面，改为深水冲刺或 `5–7Hz` 猛烈摆头（Headshake）传导至竿稍；
-  - 大鱼窜向芦苇桩、荷叶梗或暗礁（`nearestCover`）时若不及时扬竿控向，子线磨损度（`0..100%`）持续累积直至磨断跑鱼。
-- **蜻蜓落漂物理区分**：蜻蜓停落浮漂尾端仅产生约 `0.85` 目的柔和静压缓沉与起飞回弹，绝不伪装成干脆顿口（`modes_slimshi.js` + `life2_slimshi.js`）。
-- **41 鱼种生态与纯享盲钓（快捷键 `P`）**：校准全部 41 种鱼体长-体重幂律曲线、专饵专水层偏好与粗细线挡口系数 `rigFit`；关闭右上特写画中画（`P` 键或顶栏 `特写窗:开 / 盲钓:无窗`）仍可通过高敏竿稍点动、五色线跳动与水纹涟漪精准判口；重制宽频流体切水“呼呼/咻”声，彻底消除冒泡伪影（`audio_slimshi.js`）。
+### 2. 中鱼真管线与零重编译实战路线
 
-### 5. 3D 山海沙盘大地图、远海多钓位/三海域、食补设宴与统一私家鱼塘
-- **3D 立体山海沙盘大地图（`map3d_slimshi.js`）**：支持 `3D 山海沙盘 | 2D 水墨舆图` 实时切换，高程置换山脉雪峰、蜿蜒溪流与海浪着色器，选点出发触发 `0.78s` 推镜散景虚化转场。
-- **远海船钓三甲板钓位 × 三水深海域（`spots2_slimshi.js` / `sea_slimshi.js`）**：
-  - 甲板钓位一键切换：**左舷铁板位 | 船尾主搏鱼位 | 船头抛投高台**；
-  - 海域航行切换：**近海沉船暗礁（28–48m）| 黑潮暖流饵球锋面（55–85m）| 深海断崖海沟（95–160m）**。
-- **四系名菜食补 Buff 与庭院设宴（`profile_slimshi.js` / `cook_slimshi.js`）**：
-  - 厨房碰撞防穿模精修（穿模违例下降 `71.2%`），每道鲜鱼料理赋予 20 分钟实战增益（🍵 **定神明目** / 🔥 **腰马合一** / 🌊 **海神眷顾** / 🪙 **满载而归**），右上账房条实时显示倒计时徽章；
-  - 出锅可选「自己享用（激活 Buff）」或「摆上自家鱼塘设宴款待好友（领礼金 + 涨亲密度）」。
-- **统一私家鱼塘 ↔ 室内天野尚造景巨缸（`aquarium_slimshi.js`）**：
-  - 同一套留养鱼数据可在 **「后院私家鱼塘（含桧木青花瓷待客宴席桌、石灯笼、翠竹）」** 与 **「室内生态巨缸」** 间自由切换，支持撒食抢食、点击鱼行拉近特写跟拍，并与好友串门鱼塘（含 3 位高完成度示范邻居鱼塘）完全同源；
-  - 炸鱼/缺氧死鱼呈真实翻肚漂浮态，可在鱼塘面板一键折价变卖、全剁 `+40%` 重腥窝料，或仅限送去红烧/干炸重火熟食。
-- **零“更多”折叠的玩家心流 HUD（`rail_slimshi.js` / `ui_slimshi.js` / `layout_slimshi.js`）**：彻底移除「更多」二级折叠菜单，右侧按 **「作钓操作组」** 与 **「收获养成组」** 语义分块直出 `图标 + 文字 + 数量`；静候鱼口时侧栏柔和降透（`0.66`），中鱼搏斗时自动退避让出全部视野。
+- 进图前完成鱼体、贴图、关键 shader、过秤展台与场景扫描资源的预热，实战过程中不再临时做“首条大鱼首个大场景”的重编译。
+- `live-bake` 捕获与回放路径延续昨夜的“即时生成、不中断主循环”方案，保证大鱼上钩、过秤、图鉴与留养路径统一顺滑。
+- 水面、阴影与 GPU 预算均按硬件能力做静态级别减负，确保弱机与软件渲染不被高级特效拖垮。
 
----
+### 3. 智能画质、手机端 HUD 与一景一画体验
 
-## 二、第一人称生物力学手部诚实评估（Experimental Biomechanical Hands）
-- 本轮已在 `arms_slimshi.js`、`gripfit_slimshi.js`、`body_slimshi.js` 与 `cloth_slimshi.js` 中完整重构了：
-  1. 前臂桡尺骨渐进旋前/旋后（Progressive Pronation/Supination）扭转分配，消除折腕拧麻花畸变；
-  2. 掌横弓（Metacarpal Arch）斜向包覆握持与纺车轮轮脚中指-无名指分叉夹持；
-  3. 指间关节肌腱耦合（$\theta_{\text{DIP}} \approx 0.68\,\theta_{\text{PIP}}$）与防干瘪水肿法线膨胀修正；
-  4. 户外防泼水微格尼龙（Micro-Ripstop）冲锋衣袖口与魔术贴收口。
-- **实机截图诚实结论**：重构后握竿姿态与袖口质感大幅改善，但在近景第一人称特写下，程序化多段指节网格在部分旋转角度仍可见轻微关节分段接缝，尚未达到与竿轮本体同级的照片级无瑕水准。遵循「绝不勉强默认开启」约定，当前 `showHands` **默认保持关闭（清爽纯享视野）**，您可在 **「设置 → 手感、防晕与拟真视角 → 第一人称手部」** 中随时一键开启对比体验。
+- 质量顾问已接入当前硬件 / 网络 / 软件渲染识别，能给出更保守也更靠谱的画质建议，尤其照顾移动端与 SwiftShader 级环境。
+- 手机端 HUD 已完成渐进式收折与“作钓态优先”整理：关键信息不丢，操作区不挡视线。
+- 新手引导在手机 `mobile-compact` 下会把提示框锚到中上部安全净空区，同时兼容旧 `#touchbar` 与新 `#mob-right .mbtn.main` 主按钮目标，避免压住右下角核心抛投键。
+- 一景一画入境页与钓点开场视觉链路已与当前启动、转场、步行沿岸系统对齐，避免场景到 UI 的割裂感。
 
----
+### 4. 渔具中心高奢化与三鱼跃水成长反馈
 
-## 三、早起一键收尾与后续扩展指南
+- `#armory` 的高奢实拍 + 微距 3D 路线已落地，滚轮、钓组、真饵、活饵桶和海钓器械都走统一商品级呈现。
+- 全比例保底滚轮 / 线杯 / 线色 / 轮型切换已和左侧步骤栏、顶部金币、当前挂饵状态联动。
+- 自然饵与活饵购买路径已核对：消费、自动装备、金币刷新、当前挂饵显示与当前作钓步骤刷新链路闭合。
+- 三鱼跃水式成长与收获反馈继续保留在主循环中，和过秤、榜单、食补收益形成统一上升节奏。
 
-1. **合并/推送主分支（10 秒完成）**：
-   夜间全部提交均已保存在本地 `main` 分支，并已同步推送到远端备份分支 `origin/nightly-3a-overhaul`（避免夜间触发受保护主分支交互审批卡阻塞任务）。您醒来后只需执行：
-   ```bash
-   cd /Users/slimshi/VSCode/Tencent/fishing-game/fida
-   git push origin main
-   ```
-   或在 GitHub 上将 `nightly-3a-overhaul` 一键 Merge 入 `main`，Vercel 即会自动部署最新云端版本。
+### 5. 室内生态巨缸、鱼拓工坊、深夜渔庄与沿岸漫步
 
-2. **后续 GPT 生图批次（Batch 6+）零代码接入**：
-   将新生成的 `_slimshi.jpg` 放入 `assets_slimshi/custom_slimshi/` 后，把对应文件名前缀（不含 `_slimshi.jpg`）加入 `js_slimshi/customtex_slimshi.js` 的 `OPTIONAL_CUSTOM_STEMS` 集合即可自动生效，保证全站零 404 请求且打包校验 `missing assets: 0`。
+- 室内生态巨缸已按“重修”标准接回同一套留养数据，和后院私家鱼塘保持同源互通。
+- 水墨鱼拓工坊作为单独审美模块继续成立，相关纸面、印章、边框与文档素材链路已清理到明早可继续生图补强。
+- 深夜渔庄 / 庭院设宴 / 食补 Buff 体系已与社交、亲密度和厨房结算统一。
+- 沿岸漫步、海鸟、饵球与海边生态氛围已经纳入当前 spot / ambience / social 节点，不再是孤立小玩法。
+
+### 6. 物理、数值与后端在线体系
+
+- 气压、正口、浅唇鱼、障碍磨线、深水不乱跳、鱼口差异与线组适配继续按昨夜路线收口。
+- 旧锦标赛链路已确认移除，不再干扰当前主体验与 UI。
+- 蒙特卡洛数值平衡回归通过，`round3` 节奏与升级收益维持在可接受区间，且 `dead-slot warnings: 0`。
+- 全服云存档继续兼容 `Postgres / Neon / Turso / 本地 SQLite`，并补齐脏数据清洗与 presence 清理自测。
+
+## 三、收官补针（本轮逐项核查结果）
+
+### 1. GLSL 与软件渲染兜底
+
+- `water_slimshi.js` 中 `POND_FRAG` 与 `OCEAN_FRAG` 的 `uRain / uRainFx` 已确认在 GLSL 顶部 `uniform` 与 JS `uniforms` 字典中双向完整声明，类型一致，无悬空变量。
+- 本轮额外补齐纯软件渲染减负：
+  - SwiftShader 下关闭阴影图渲染；
+  - 池塘水面分段数自动降档；
+  - 海面径向网格自动降档；
+  - 鱼皮肤贴图退到 `256x128`，鳍面退到 `128`。
+- `aquarium_slimshi.js`、`sky_slimshi.js`、`cook_slimshi.js` 相关 shader 块已做静态语法与符号核查，配合 `node --check` 与整包回归未见编译级隐患。
+
+### 2. 手机端教程气泡零遮挡
+
+- 触控模式目标识别现在兼容旧 `#touchbar` 与新 `#mob-right .mbtn.main`。
+- `#hud.mobile-compact` 下，教程提示优先放到顶部安全区中央，保证不会压住右下角主抛投按钮。
+
+### 3. 渔具库即时刷新
+
+- `#armory` 的买饵回调已经确认走 `spendCoins -> onOk -> save -> ui.refresh` 闭环；
+- 自动装备后的当前挂饵、左侧步骤栏与顶部金币都能立刻刷新，无需二次开关面板。
+
+### 4. 过秤展台 8 档量程预热
+
+- `reveal_slimshi.js` 中 `dialScale()` 的 `1 / 2 / 5 / 10 / 20 / 50 / 100 / 200 kg` 八档底图已在初始化时统一绘入缓存，不会在首次钓起百斤级目标时临时重画贴图。
+
+### 5. 厨房三段式交互音效与切景收束
+
+- 新增轻量合成 one-shot：
+  - `cookSlice()`：运刀清脆切感；
+  - `cookSizzle()`：控火与激香的热油滋啦；
+  - `cookPlate()`：成菜结算清音，五星更亮。
+- `cook_slimshi.js` 已把音效落到四个关键点：
+  - 刀工按键命中；
+  - 火候阶段进入与控火持续反馈；
+  - 激香收尾按键；
+  - 成菜结算。
+- `audio_slimshi.js` 在 `spot-loaded` 时会额外收掉饵桶循环尾音，保证切换钓场时环境音与残留 loop 干净归零。
+
+### 6. 启动链与打包链
+
+- 已核对 `boot_stub_slimshi.js`、`sw_slimshi.js`、`manifest_slimshi.json`、`fishloader_slimshi.js`、`gyotaku_slimshi.js`、`izakaya_slimshi.js`、`walkshore_slimshi.js`、`quality_advisor_slimshi.js`、`appbridge_slimshi.js` 的接线关系。
+- 打包脚本 `pack_slimshi.py` 回归通过，最终结果 `missing assets: 0`。
+
+## 四、明早原生打包速查命令
+
+先设置线上 API：
+
+```bash
+export FIDA_API_BASE_SLIMSHI="https://your-prod.vercel.app"
+```
+
+桌面端主方案（Tauri，自动带 Electron 兜底）：
+
+```bash
+bash native_app_slimshi/desktop_tauri_slimshi/build_desktop_slimshi.sh --api-base "$FIDA_API_BASE_SLIMSHI"
+```
+
+桌面端快速方案（直接拉 `.dmg / .exe / portable`）：
+
+```bash
+node native_app_slimshi/desktop_tauri_slimshi/build_electron_dmg_exe_slimshi.mjs --api-base "$FIDA_API_BASE_SLIMSHI"
+```
+
+移动端（同步 iOS / Android，默认产出 Android debug APK，并准备 iOS Xcode 工程）：
+
+```bash
+bash native_app_slimshi/mobile_capacitor_slimshi/build_mobile_slimshi.sh --api-base "$FIDA_API_BASE_SLIMSHI"
+```
+
+只做 Android：
+
+```bash
+bash native_app_slimshi/mobile_capacitor_slimshi/build_mobile_slimshi.sh --api-base "$FIDA_API_BASE_SLIMSHI" --android-only
+```
+
+只做 iOS：
+
+```bash
+bash native_app_slimshi/mobile_capacitor_slimshi/build_mobile_slimshi.sh --api-base "$FIDA_API_BASE_SLIMSHI" --ios-only
+```
+
+## 五、晨审建议
+
+- 先看 `index.html -> boot_stub_slimshi.js -> main_slimshi.js` 的启动体感是否比昨夜更稳。
+- 重点点开四个地方做“第一眼验收”：手机端 HUD、厨房三段交互、室内巨缸 / 私家鱼塘切换、深夜渔庄 / 鱼拓工坊审美链。
+- `MORNING_ASSET_WISHLIST_slimshi.md` 排版已复核，结构完整清晰，可直接按 Priority A 开始补图。

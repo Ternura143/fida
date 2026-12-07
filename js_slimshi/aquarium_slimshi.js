@@ -794,13 +794,13 @@ export function createAquarium(engine) {
   // Dual sintered ceramic airstone diffusers + pearlescent micro-bubble curtain (220 multi-scale bubbles)
   const diffuserMat = new THREE.MeshStandardMaterial({ color: 0x3a464e, roughness: 0.92, metalness: 0.06 });
   const tubeAirMat = new THREE.MeshPhysicalMaterial({ color: 0xbfd8dc, roughness: 0.2, transparent: true, opacity: 0.42 });
-  const diffuserGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.17, 12);
-  diffuserGeo.rotateZ(Math.PI / 2);
-  diffuserGeo.userData.shared = true;
+  const airstoneGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.17, 12);
+  airstoneGeo.rotateZ(Math.PI / 2);
+  airstoneGeo.userData.shared = true;
   const airTubeGeo = new THREE.CylinderGeometry(0.0035, 0.0035, TANK.h - 0.09, 6);
   airTubeGeo.userData.shared = true;
   for (const sx of [-1, 1]) {
-    const stone = new THREE.Mesh(diffuserGeo, diffuserMat);
+    const stone = new THREE.Mesh(airstoneGeo, diffuserMat);
     stone.position.set(sx * 1.01, TANK.y + 0.066, -0.32);
     stone.castShadow = stone.receiveShadow = true;
     const airTube = new THREE.Mesh(airTubeGeo, tubeAirMat);

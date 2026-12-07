@@ -94,7 +94,8 @@ const DEFAULT_PRELOAD_LOOKS = ['bluefin', 'giant', 'crucian', 'carp'];
 let deferFishAssetMutations = false;
 const fishPerfHints = {
   mobile: detectMobileFishPath(),
-  fastPath: false
+  fastPath: false,
+  software: false
 };
 
 function nowMs() {
@@ -118,16 +119,19 @@ function fishFastPath() {
 }
 
 function fishSkinResolution() {
+  if (fishPerfHints.software) return { width: 256, height: 128 };
   return fishFastPath() ? { width: 512, height: 256 } : { width: 1024, height: 512 };
 }
 
 function fishFinResolution() {
+  if (fishPerfHints.software) return 128;
   return fishFastPath() ? 256 : 512;
 }
 
-export function setFishPerfHints({ mobile = null, fastPath = null } = {}) {
+export function setFishPerfHints({ mobile = null, fastPath = null, software = null } = {}) {
   if (mobile != null) fishPerfHints.mobile = !!mobile;
   if (fastPath != null) fishPerfHints.fastPath = !!fastPath;
+  if (software != null) fishPerfHints.software = !!software;
   return { ...fishPerfHints };
 }
 

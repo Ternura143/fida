@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'fida-slimshi-v1';
+const CACHE_VERSION = 'fida-slimshi-v2';
 const CODE_CACHE = `${CACHE_VERSION}-code`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
@@ -31,11 +31,15 @@ function isStaticAssetRequest(url) {
     url.pathname.includes('/vendor_slimshi/');
 }
 
+function isCacheableResponse(response) {
+  return !!response && response.status === 200 && response.type === 'basic';
+}
+
 async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   try {
     const response = await fetch(request);
-    if (response && response.ok) cache.put(request, response.clone());
+    if (isCacheableResponse(response)) cache.put(request, response.clone());
     return response;
   } catch (_) {
     const cached = await cache.match(request);
@@ -48,7 +52,7 @@ async function staleWhileRevalidate(request, cacheName, event) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   const networkPromise = fetch(request).then((response) => {
-    if (response && response.ok) cache.put(request, response.clone());
+    if (isCacheableResponse(response)) cache.put(request, response.clone());
     return response;
   }).catch(() => null);
   if (cached) {
@@ -62,7 +66,9 @@ async function staleWhileRevalidate(request, cacheName, event) {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (!request || request.method !== 'GET') return;
+  if (request.headers.has('range')) return;
   const url = new URL(request.url);
+  if (url.protocol === 'chrome-extension:' || (url.protocol !== 'http:' && url.protocol !== 'https:')) return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.includes('/api/')) return;
 

@@ -16,6 +16,10 @@ const CUBEUV_DEFINES = {
 
 const MAX_RIPPLES = 48;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const softwareWaterProfile = () => !!(typeof window !== 'undefined'
+  && window.__fida
+  && window.__fida.gpuProfile
+  && window.__fida.gpuProfile.isSoftware);
 
 // Real-world sight-fishing visibility caps by water body (polarized view baseline, meters).
 export const SIGHT_VIS_DEPTH_M = Object.freeze({
@@ -458,7 +462,8 @@ export function createPond(opts = {}) {
     deep = 0x0b2a2a, shallow = 0x4f7a5a, scum = 0x000000,
     clarity = 1.0, murk = 0.15, wave = 1.0, bed = null
   } = opts;
-  const geo = new THREE.PlaneGeometry(opts.w || size, opts.h || size, seg, seg);
+  const segs = softwareWaterProfile() ? Math.min(seg, 72) : seg;
+  const geo = new THREE.PlaneGeometry(opts.w || size, opts.h || size, segs, segs);
   geo.rotateX(-Math.PI / 2);
   const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
   const mirror = createMirror(level);
@@ -878,7 +883,7 @@ export function createOcean(opts = {}) {
     uniforms, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG,
     defines: { ...CUBEUV_DEFINES }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
-  const geo = radialGrid();
+  const geo = softwareWaterProfile() ? radialGrid(120, 96) : radialGrid();
   const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = 6.5;
   mesh.frustumCulled = false;
