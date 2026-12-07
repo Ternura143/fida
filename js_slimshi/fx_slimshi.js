@@ -10,6 +10,7 @@ import { createBlastFx } from './blast_slimshi.js';
 import { createWakeFx } from './wakefx_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const PVERT = /* glsl */`
 attribute float aSize; attribute float aAlpha; attribute vec3 aColor;
@@ -23,20 +24,33 @@ void main(){
 }`;
 const PFRAG = /* glsl */`
 varying float vAlpha; varying vec3 vColor;
-uniform float uSoft;
+uniform float uSoft, uUseMask;
+uniform sampler2D uMask;
 void main(){
   vec2 d = gl_PointCoord - 0.5;
   float r = length(d);
-  float a = smoothstep(0.5, uSoft, r) * vAlpha;
+  vec4 mask = texture2D(uMask, gl_PointCoord);
+  float maskA = max(mask.a, max(mask.r, max(mask.g, mask.b)));
+  float a = smoothstep(0.5, uSoft, r) * vAlpha * mix(1.0, maskA, uUseMask);
   if (a < 0.003) discard;
   // a little highlight so drops read as round water, not dust
-  float hl = smoothstep(0.22, 0.0, length(d - vec2(-0.12, -0.14)));
+  float hl = smoothstep(0.22, 0.0, length(d - vec2(-0.12, -0.14))) * mix(1.0, maskA, uUseMask);
   gl_FragColor = vec4(vColor + hl * 0.6, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
-function pointPool(n, additive) {
+let WHITE_MASK = null;
+function whiteMask() {
+  if (WHITE_MASK) return WHITE_MASK;
+  const data = new Uint8Array([255, 255, 255, 255]);
+  WHITE_MASK = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  WHITE_MASK.needsUpdate = true;
+  WHITE_MASK.userData.shared = true;
+  return WHITE_MASK;
+}
+
+function pointPool(n, additive, { mask = null } = {}) {
   const pos = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n), col = new Float32Array(n * 3);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -44,7 +58,12 @@ function pointPool(n, additive) {
   g.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage));
   g.setAttribute('aColor', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
   const m = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 300 }, uSoft: { value: additive ? 0.0 : 0.3 } },
+    uniforms: {
+      uScale: { value: 300 },
+      uSoft: { value: additive ? 0.0 : 0.3 },
+      uMask: { value: mask || whiteMask() },
+      uUseMask: { value: mask ? 1.0 : 0.0 }
+    },
     vertexShader: PVERT, fragmentShader: PFRAG, transparent: true, depthWrite: false,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
   });
@@ -231,7 +250,17 @@ function rainRings(n) {
 export function createFx(scene) {
   const normal = pointPool(2600, false);
   const glow = pointPool(500, true);
-  scene.add(normal.pts, glow.pts);
+  const chumCloud = pointPool(640, false, {
+    mask: customCutoutAlphaTex('vfx_chum_cloud_underwater_particles_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    })
+  });
+  const steam = pointPool(420, false, {
+    mask: customCutoutAlphaTex('vfx_kitchen_rising_steam_wisp_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    })
+  });
+  scene.add(normal.pts, glow.pts, chumCloud.pts, steam.pts);
 
   /* Rain: a few thousand thin streaks in a box that travels with the camera, all moved on the
      GPU (no per-drop work on the CPU). Each streak is a camera-facing ribbon stretched along
@@ -243,7 +272,7 @@ export function createFx(scene) {
   const rings = rainRings(420);
   scene.add(rings.mesh);
   const fx = {
-    normal, glow, water: null, rainOn: 0, rainAmt: 0, time: 0, center: new THREE.Vector3(),
+    normal, glow, chumCloud, steamPool: steam, water: null, rainOn: 0, rainAmt: 0, time: 0, center: new THREE.Vector3(),
     waterAt: (x, z) => (fx.water ? fx.water.heightAt(x, z, fx.time) : 0),
 
     splash(x, z, strength = 1, color = [0.86, 0.92, 0.94]) {
@@ -296,12 +325,38 @@ export function createFx(scene) {
     chum(x, z, n = 70) {
       const y = fx.waterAt(x, z);
       for (let i = 0; i < n; i++) {
-        normal.spawn(x + rand(-0.4, 0.4), y - 0.02, z + rand(-0.4, 0.4), {
+        const px = x + rand(-0.4, 0.4), pz = z + rand(-0.4, 0.4);
+        normal.spawn(px, y - 0.02, pz, {
           life: 6 + Math.random() * 6, vx: rand(-0.06, 0.06), vy: -0.1 - Math.random() * 0.2, vz: rand(-0.06, 0.06),
           grav: 0.02, drag: 0.4, size: 0.035 + Math.random() * 0.05, grow: 2.5, alpha: 0.5, color: [0.42, 0.33, 0.2], wobble: 0.08
         });
+        if (i < Math.round(n * 0.6)) {
+          chumCloud.spawn(px, y - 0.04 - Math.random() * 0.12, pz, {
+            life: 4.5 + Math.random() * 3.5,
+            vx: rand(-0.04, 0.04), vy: -0.05 - Math.random() * 0.08, vz: rand(-0.04, 0.04),
+            grav: 0.01, drag: 0.28, size: 0.09 + Math.random() * 0.08, grow: 3.6,
+            alpha: 0.36, color: [0.76, 0.70, 0.58], wobble: 0.05, water: 'below'
+          });
+        }
       }
       fx.splash(x, z, 0.5, [0.7, 0.62, 0.45]);
+    },
+    steam(x, y, z, n = 1, opts = {}) {
+      for (let i = 0; i < n; i++) {
+        steam.spawn(x + rand(-0.02, 0.02), y + rand(-0.01, 0.02), z + rand(-0.02, 0.02), {
+          life: opts.life || (1.8 + Math.random() * 1.2),
+          vx: rand(-0.04, 0.04) + (opts.vx || 0),
+          vy: (opts.vy || 0.16) + Math.random() * 0.12,
+          vz: rand(-0.04, 0.04) + (opts.vz || 0),
+          grav: -0.02,
+          drag: opts.drag || 0.18,
+          size: opts.size || (0.11 + Math.random() * 0.07),
+          grow: opts.grow || 2.0,
+          alpha: opts.alpha || 0.22,
+          color: opts.color || [0.94, 0.96, 0.98],
+          wobble: opts.wobble || 0.08
+        });
+      }
     },
     blast(x, z, power = 1) {
       // the column, mist, ring and slick are their own soft-sprite effect; here only the fine
@@ -331,6 +386,8 @@ export function createFx(scene) {
       if (fx.blastFx.active) fx.blastFx.update(dt, fx.blastLit, fx.blastShade);
       normal.update(dt, fx.waterAt, time);
       glow.update(dt, fx.waterAt, time);
+      chumCloud.update(dt, fx.waterAt, time);
+      steam.update(dt, fx.waterAt, time);
       wakeFx.update(dt, time, fx.water);
       // rain fades in and out over a few seconds rather than switching
       fx.rainAmt += ((fx.rainOn || 0) - fx.rainAmt) * (1 - Math.exp(-dt * 0.8));

@@ -1037,6 +1037,9 @@ function ensureArmoryStyles() {
       display: flex;
       justify-content: flex-end;
     }
+    .arm-mobile-footer {
+      display: none;
+    }
     .arm-main {
       min-width: 0;
       min-height: 0;
@@ -1300,6 +1303,258 @@ function ensureArmoryStyles() {
       }
       .arm-content {
         overflow: auto;
+      }
+    }
+    @media (max-width: 760px) {
+      .arm-paper {
+        width: 100vw;
+        max-width: 100vw;
+        height: auto;
+        max-height: 90dvh;
+        align-self: end;
+        padding: 12px 12px calc(88px + env(safe-area-inset-bottom, 0px));
+        border-radius: 22px 22px 0 0;
+        overflow: hidden;
+      }
+      .arm-paper::after {
+        inset: 5px 5px calc(5px + env(safe-area-inset-bottom, 0px));
+        border-radius: 18px 18px 0 0;
+      }
+      .arm-root {
+        height: auto;
+        min-height: 0;
+        padding-right: 0;
+        gap: 8px;
+      }
+      .arm-shell {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .arm-sidebar {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        gap: 8px;
+        padding: 10px 10px 8px;
+        border-radius: 18px;
+      }
+      .arm-side-top {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: start;
+      }
+      .arm-side-brand h2 {
+        font-size: 17px;
+      }
+      .arm-side-note {
+        display: none;
+      }
+      .arm-side-top .arm-mode-capsule {
+        width: auto;
+        display: inline-grid;
+        grid-template-columns: 1fr 1fr;
+        min-width: 148px;
+      }
+      .arm-side-top .arm-maintab {
+        min-height: 34px;
+        padding: 7px 10px;
+      }
+      .arm-side-top .arm-wallet {
+        grid-column: 1 / -1;
+        width: 100%;
+        padding: 6px 10px;
+      }
+      .arm-side-nav {
+        display: flex;
+        flex-direction: row;
+        gap: 8px;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        scroll-snap-type: x proximity;
+        -webkit-overflow-scrolling: touch;
+      }
+      .arm-side-nav::-webkit-scrollbar {
+        display: none;
+      }
+      .arm-side-step {
+        flex: 0 0 auto;
+        min-width: max-content;
+        padding: 8px 11px;
+        border-radius: 999px;
+        align-items: center;
+        gap: 6px;
+        scroll-snap-align: start;
+      }
+      .arm-side-step .arm-rc-step {
+        gap: 6px;
+        font-size: 11px;
+      }
+      .arm-side-step .arm-rc-main {
+        font-size: 13px;
+        line-height: 1.15;
+        white-space: nowrap;
+      }
+      .arm-side-step .arm-rc-edit,
+      .arm-side-step .arm-rc-sub,
+      .arm-method-rail {
+        display: none;
+      }
+      .arm-side-bottom {
+        display: none;
+      }
+      .arm-main {
+        gap: 8px;
+      }
+      .arm-preview-stage {
+        grid-template-columns: 80px minmax(0, 1fr);
+        gap: 10px;
+        min-height: 92px;
+        height: 92px;
+        padding: 8px 10px;
+        border-radius: 18px;
+      }
+      .arm-preview-canvas-wrap {
+        min-height: 80px;
+        height: 80px;
+        border-radius: 16px;
+      }
+      .arm-preview-canvas-wrap::after {
+        inset: auto 10px 8px;
+        height: 12px;
+      }
+      .arm-preview-info {
+        gap: 4px;
+        justify-content: center;
+      }
+      .arm-preview-kicker {
+        font-size: 10.5px;
+        padding: 4px 8px;
+      }
+      .arm-preview-head h3,
+      .arm-preview-info h3 {
+        font-size: 14px;
+      }
+      .arm-preview-sub {
+        font-size: 11.5px;
+        line-height: 1.3;
+      }
+      .arm-preview-callouts,
+      .arm-preview-tip {
+        display: none;
+      }
+      .arm-content {
+        overflow: auto;
+        padding-bottom: 8px;
+      }
+      .arm-sec {
+        margin-top: 4px;
+      }
+      .arm-card-grid,
+      .arm-grid,
+      .arm-wide-grid {
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 8px;
+      }
+      .arm-gear-card {
+        grid-template-columns: 76px minmax(0, 1fr);
+        min-height: 98px;
+        padding: 9px 10px;
+      }
+      .arm-gear-visual {
+        width: 76px;
+        min-width: 76px;
+        height: 68px;
+      }
+      .arm-card-metrics {
+        gap: 6px;
+        padding: 0 8px;
+      }
+      .arm-metric-lbl,
+      .arm-metric-val,
+      .arm-gear-card .price,
+      .arm-gear-card .row .btn {
+        font-size: 11.5px;
+      }
+      .arm-gear-card .row .btn {
+        min-height: 36px;
+      }
+      .arm-mobile-footer {
+        position: sticky;
+        bottom: calc(-12px - env(safe-area-inset-bottom, 0px));
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 8px;
+        padding: 10px 2px calc(2px + env(safe-area-inset-bottom, 0px));
+        background: linear-gradient(180deg, rgba(247, 250, 253, 0), rgba(247, 250, 253, 0.96) 24%, rgba(247, 250, 253, 0.99) 100%);
+      }
+      .arm-mobile-footer .arm-health-pill {
+        margin-right: auto;
+        white-space: nowrap;
+      }
+      .arm-mobile-footer .btn {
+        min-height: 44px;
+        padding: 10px 18px;
+        border-radius: 999px;
+        box-shadow: 0 10px 22px -14px rgba(29, 58, 80, .38);
+      }
+    }
+    @media (max-height: 500px) and (min-width: 761px) {
+      .arm-paper {
+        height: min(96dvh, calc(100vh - 18px));
+        max-height: min(96dvh, calc(100vh - 18px));
+        padding: 12px;
+      }
+      .arm-shell {
+        grid-template-columns: 176px minmax(0, 1fr);
+        gap: 10px;
+      }
+      .arm-sidebar {
+        gap: 8px;
+        padding: 11px 10px 10px;
+      }
+      .arm-side-brand h2 {
+        font-size: 18px;
+      }
+      .arm-side-note,
+      .arm-methods-lbl {
+        display: none;
+      }
+      .arm-side-step {
+        padding: 8px 9px;
+      }
+      .arm-side-step .arm-rc-sub {
+        display: none;
+      }
+      .arm-preview-stage {
+        grid-template-columns: 132px minmax(0, 1fr);
+        min-height: 88px;
+        height: 88px;
+      }
+      .arm-preview-canvas-wrap {
+        min-height: 76px;
+        height: 76px;
+      }
+      .arm-preview-callouts,
+      .arm-preview-tip {
+        display: none;
+      }
+      .arm-card-grid,
+      .arm-grid,
+      .arm-wide-grid {
+        grid-template-columns: repeat(auto-fit, minmax(212px, 1fr));
+        gap: 8px;
+      }
+      .arm-gear-card {
+        min-height: 90px;
+        padding: 8px 10px;
+      }
+      .arm-gear-card .row .btn {
+        min-height: 30px;
       }
     }
   `;
@@ -2080,6 +2335,13 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
             h('span', {}, `${METHOD_ICONS[mk] || ''} ${L(MODES[mk])}`),
             isLive ? h('span', { class: 'arm-mpill-live' }, Z('手持', 'Live')) : null);
           }))));
+    }
+
+    function renderMobileFooter() {
+      const { health } = getRigSummary(targetMode);
+      return h('div', { class: 'arm-mobile-footer' },
+        h('div', { class: `arm-health-pill ${health.tone}` }, health.text),
+        h('button', { class: 'btn jade', onclick: () => close() }, Z('完成配装', 'Done')));
     }
 
     function renderRodsSection(box) {
@@ -2996,6 +3258,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       main.append(content);
       shell.append(renderSidebar(spotLabel, modeLabel, coinTxt, close), main);
       root.append(shell);
+      root.append(renderMobileFooter());
 
       // Post-render tactile spring micro-interactions
       if (pendingBounceStep) {

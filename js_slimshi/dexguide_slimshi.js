@@ -1198,6 +1198,116 @@ export function injectDexGuideStyles() {
       color: var(--sl-ink-3, #6b92b8);
       font-size: 13px;
     }
+    .dg-mobile-back {
+      display: none;
+    }
+    @media (max-width: 760px) {
+      #ui .modal > .paper.fida-dex-paper {
+        width: 100vw !important;
+        max-width: 100vw;
+        max-height: 90dvh;
+        align-self: end;
+        padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+        border-radius: 22px 22px 0 0;
+      }
+      .dg-banner {
+        border-radius: 18px;
+        padding: 12px 14px 12px 14px;
+      }
+      .dg-title-group h2 {
+        font-size: 21px !important;
+      }
+      .dg-prog-pill,
+      .dg-mode-btn,
+      .dg-smart-pill,
+      .dg-pill,
+      .dg-search {
+        font-size: 12px;
+      }
+      .dg-search-wrap {
+        margin-left: 0;
+        width: 100%;
+      }
+      .dg-search {
+        width: 100%;
+      }
+      .dg-facet-row {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .dg-facet-row::-webkit-scrollbar,
+      .dg-gallery::-webkit-scrollbar {
+        display: none;
+      }
+      .dg-workspace {
+        gap: 10px;
+      }
+      .dg-gallery-col {
+        border-radius: 18px;
+        padding: 8px;
+      }
+      .dg-gallery-head {
+        padding: 2px 4px 6px;
+      }
+      .dg-gallery {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 0 1px 2px;
+        max-height: none;
+      }
+      .dg-card {
+        flex: 0 0 112px;
+        min-width: 112px;
+        padding: 7px;
+        border-radius: 14px;
+      }
+      .dg-card-art {
+        height: 66px;
+      }
+      .dg-card-title {
+        font-size: 12px;
+      }
+      .dg-card-sub {
+        display: none;
+      }
+      .dg-detail {
+        border-radius: 20px;
+        padding: 14px;
+        font-size: 14px;
+      }
+      .dg-mobile-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        align-self: flex-start;
+        margin-bottom: 2px;
+        border: 0;
+        border-radius: 999px;
+        padding: 6px 12px;
+        background: var(--sl-accent-soft, #e3f0fb);
+        color: var(--sl-accent, #2f6fae);
+        font-size: 12.5px;
+        font-weight: 700;
+      }
+      .dg-workspace.mobile-focus .dg-gallery-col {
+        display: none;
+      }
+      .dg-workspace.mobile-focus .dg-detail {
+        animation: dgDetailIn .24s var(--sl-enter, cubic-bezier(.22,1,.36,1)) both;
+      }
+      .dg-hero-title-row h3 {
+        font-size: 20px;
+      }
+      .dg-hydro-line,
+      .dg-tip-box,
+      .dg-bait-chip {
+        font-size: 13px;
+      }
+    }
   `;
   document.head.appendChild(st);
 }
@@ -1217,8 +1327,10 @@ export function createDexGuide(game, ui) {
     spot: 'all',
     win: 'all',
     q: '',
-    selectedId: 'crucian'
+    selectedId: 'crucian',
+    mobileFocus: false
   };
+  const phoneLayout = () => window.innerWidth <= 760;
 
   function currentSwimRecommendation(zh, onPickSpecies) {
     const curSpotId = (game && game.spotDef && game.spotDef.id) || profile.lastSpot || 'reservoir';
@@ -1349,6 +1461,7 @@ export function createDexGuide(game, ui) {
         if (!SPECIES[spId]) return;
         state.view = 'species';
         state.selectedId = spId;
+        state.mobileFocus = phoneLayout();
         if (!matchesFilters(spId, SPECIES[spId])) {
           state.eco = 'all';
           state.spot = 'all';
@@ -1760,6 +1873,16 @@ export function createDexGuide(game, ui) {
           elH('div', { class: 'dg-hydro-line' }, `🏡 ${zh ? '养蓄分区：' : 'Pond Zone: '}${pondZoneText}`)
         );
 
+        if (phoneLayout()) {
+          detailCol.append(elH('button', {
+            type: 'button',
+            class: 'dg-mobile-back',
+            onclick: () => {
+              state.mobileFocus = false;
+              renderAll(false);
+            }
+          }, zh ? '← 返回鱼群列表' : '← Back to Gallery'));
+        }
         detailCol.append(hero, spotSec, hydroSec, baitSec, dishSec);
       }
 
@@ -1811,6 +1934,7 @@ export function createDexGuide(game, ui) {
       }
 
       function renderGalleryAndDetail(scrollToSelected = false) {
+        if (!phoneLayout()) state.mobileFocus = false;
         let filtered = allEntries.filter(([id, sp]) => matchesFilters(id, sp));
 
         // Sort descending by spot spawn weight when a specific spot is active!
@@ -1827,6 +1951,7 @@ export function createDexGuide(game, ui) {
         }
 
         const activeSpotObj = state.spot !== 'all' ? spotMap.get(state.spot) : null;
+        workspace.classList.toggle('mobile-focus', !!(phoneLayout() && state.mobileFocus));
         galleryHead.innerHTML = '';
         galleryHead.append(
           elH('span', {},
@@ -1882,9 +2007,12 @@ export function createDexGuide(game, ui) {
               onclick: (e) => {
                 springPop(e.currentTarget, 0.94, 1.04);
                 state.selectedId = id;
-                for (const c of galleryGrid.querySelectorAll('.dg-card')) {
-                  c.classList.toggle('active', c === e.currentTarget);
+                if (phoneLayout()) {
+                  state.mobileFocus = true;
+                  renderAll(false);
+                  return;
                 }
+                for (const c of galleryGrid.querySelectorAll('.dg-card')) c.classList.toggle('active', c === e.currentTarget);
                 updateBannerHeader();
                 renderDetail(id);
               }
@@ -1923,6 +2051,7 @@ export function createDexGuide(game, ui) {
       }
 
       function renderAll(scrollToSelected = false) {
+        if (!phoneLayout()) state.mobileFocus = false;
         updateBannerHeader();
         facetsEl.style.display = state.view === 'species' ? '' : 'none';
         bodyHost.innerHTML = '';

@@ -9,8 +9,11 @@ import { SEAFOOD_LOOKS, buildSeafood } from './seafood_slimshi.js';
 import { applyOptionalCustomStem, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem } from './customtex_slimshi.js';
 
 const FIN_RAYS_STEM = 'fish_fin_membrane_rays';
+const FIN_NORMAL_STEM = 'fish_fin_rays_normal_map';
 const GILL_DETAIL_STEM = 'fish_operculum_gill_plate';
 const BODY_SCALE_NORMAL_STEM = 'fish_scales_normal_diamond';
+const LARGE_CARP_SCALE_NORMAL_STEM = 'fish_scales_large_carp_normal_map';
+const FINE_SCALE_NORMAL_STEM = 'fish_scales_fine_trout_normal_map';
 const EYE_IRIS_STEM = 'fish_eye_gold_iris_crystalline';
 const MOUTH_PALATE_STEM = 'fish_mouth_palate_cartilage';
 
@@ -54,6 +57,15 @@ const SPECIES_SKIN_STEMS = {
   horsemackerel: 'skin_horsemackerel_scute_lateral'
 };
 
+const LARGE_CARP_SCALE_LOOKS = new Set(['carp', 'crucian', 'grasscarp', 'blackcarp', 'koi', 'goldenkoi', 'bream', 'tilapia']);
+const FINE_SCALE_LOOKS = new Set([
+  'rainbow', 'browntrout', 'char', 'salmon',
+  'culter', 'topmouth', 'sharpbelly',
+  'bass', 'perch', 'walleye', 'pike',
+  'bluefin', 'skipjack', 'marlin', 'mackerel', 'yellowtail', 'sardine', 'horsemackerel',
+  'seabass', 'seabream', 'grouper'
+]);
+
 function resolveOptionalStem(raw) {
   if (!raw) return null;
   const clean = String(raw).replace(/\.jpg$/i, '').replace(/_slimshi$/i, '');
@@ -67,6 +79,13 @@ function resolveSkinStem(lookId) {
   const mapped = FISH_SKIN_MAP && FISH_SKIN_MAP[lookId] ? resolveOptionalStem(FISH_SKIN_MAP[lookId]) : null;
   if (mapped && lookId !== 'carp') return mapped;
   return resolveOptionalStem(SPECIES_SKIN_STEMS[lookId]);
+}
+
+function bodyScaleNormalStemFor(lookId, L) {
+  if (!L || L.scale <= 0) return null;
+  if (LARGE_CARP_SCALE_LOOKS.has(lookId)) return resolveOptionalStem(LARGE_CARP_SCALE_NORMAL_STEM) || resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
+  if (FINE_SCALE_LOOKS.has(lookId)) return resolveOptionalStem(FINE_SCALE_NORMAL_STEM) || resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
+  return resolveOptionalStem(BODY_SCALE_NORMAL_STEM);
 }
 
 /* ---------- species visuals ---------- */
@@ -2109,19 +2128,21 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
           onApply: (m) => { m.bumpScale = 0.012; }
         });
       }
-      if (L.scale > 0 && resolveOptionalStem(BODY_SCALE_NORMAL_STEM)) {
-        const scaleNormal = customNormalTex(BODY_SCALE_NORMAL_STEM, {
+      const scaleNormalStem = bodyScaleNormalStemFor(lookId, L);
+      if (scaleNormalStem) {
+        const scaleNormal = customNormalTex(scaleNormalStem, {
           repeat: [1, 2],
           clampEdge: false,
           wrapS: THREE.RepeatWrapping,
           wrapT: THREE.MirroredRepeatWrapping
         });
-        const detailScale = 0.24;
+        const detailScale = scaleNormalStem === LARGE_CARP_SCALE_NORMAL_STEM ? 0.30
+          : scaleNormalStem === FINE_SCALE_NORMAL_STEM ? 0.20
+            : 0.24;
         bodyMat.normalMap = scaleNormal;
         bodyMat.normalScale = new THREE.Vector2(detailScale, detailScale);
         bodyMat.clearcoatNormalMap = scaleNormal;
         bodyMat.clearcoatNormalScale = new THREE.Vector2(detailScale * 0.45, detailScale * 0.45);
-        bodyMat.needsUpdate = true;
       }
       return bodyMat;
     }
@@ -2137,6 +2158,16 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         iridescence: clamp(0.12 + L.silver * 0.24, 0.12, 0.42), iridescenceIOR: 1.34,
         opacity: 1
       }), U, 'fin');
+      const finNormalStem = resolveOptionalStem(FIN_NORMAL_STEM);
+      if (finNormalStem) {
+        finMat.normalMap = customNormalTex(finNormalStem, {
+          repeat: [1, 1],
+          clampEdge: true,
+          wrapS: THREE.ClampToEdgeWrapping,
+          wrapT: THREE.ClampToEdgeWrapping
+        });
+        finMat.normalScale = new THREE.Vector2(0.26, 0.26);
+      }
       const finStem = resolveOptionalStem(FIN_RAYS_STEM);
       if (finStem) {
         applyOptionalCustomStem(finMat, 'bumpMap', finStem, {

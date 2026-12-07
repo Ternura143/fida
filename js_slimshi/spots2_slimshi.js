@@ -66,6 +66,38 @@ function waterfall(width, height) {
   return m;
 }
 
+let STREAM_WHITEWATER_MAP = null;
+function streamWhitewaterMap() {
+  if (STREAM_WHITEWATER_MAP) return STREAM_WHITEWATER_MAP;
+  STREAM_WHITEWATER_MAP = customCutoutAlphaTex('vfx_stream_whitewater_foam_cascade_cutout', {
+    size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+  });
+  STREAM_WHITEWATER_MAP.wrapS = STREAM_WHITEWATER_MAP.wrapT = THREE.RepeatWrapping;
+  return STREAM_WHITEWATER_MAP;
+}
+
+function whitewaterRibbon(width, height, { color = 0xf7fbfc, opacity = 0.88 } = {}) {
+  const map = streamWhitewaterMap().clone();
+  map.repeat.set(1.0, 1.0);
+  map.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({
+    map,
+    alphaMap: map,
+    transparent: true,
+    alphaTest: 0.12,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    color,
+    opacity,
+    roughness: 0.22,
+    emissive: 0xd7eaee,
+    emissiveIntensity: 0.16
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
+  mesh.renderOrder = 8.2;
+  return mesh;
+}
+
 /* River stone: patchy moss on the upward faces (broken up by noise so it is never a flat
    cap), a dark glossy band from the waterline to a splash height, lichen flecks above,
    mounted with high-detail wet_moss_rock_slimshi.jpg. */
@@ -136,6 +168,7 @@ export function buildStream(ctx) {
   const root = new THREE.Group();
   const rng = seeded(301);
   const q = quality(ctx);
+  const fx = ctx.fx;
   // boulders that break the current
   const boulders = [];
   for (let i = 0; i < 26; i++) {
@@ -224,12 +257,27 @@ export function buildStream(ctx) {
   fall.position.set(FALLS_X - 0.2, FALLS_H / 2 - 0.1, zc(FALLS_X));
   fall.rotation.y = Math.PI / 2;
   root.add(fall);
+  const foamSheets = [];
+  for (const cfg of [
+    { x: FALLS_X + 0.85, y: 0.36, z: zc(FALLS_X), w: wd(FALLS_X) * 1.75, hgt: 2.4, ry: Math.PI / 2, rx: -1.10, s: 0.11 },
+    { x: FALLS_X + 3.4, y: 0.16, z: zc(FALLS_X) - 0.85, w: 4.6, hgt: 1.7, ry: 1.44, rx: -1.28, s: 0.17 },
+    { x: FALLS_X + 5.8, y: 0.12, z: zc(FALLS_X) + 0.92, w: 4.2, hgt: 1.45, ry: 1.72, rx: -1.33, s: 0.21 }
+  ]) {
+    const foam = whitewaterRibbon(cfg.w, cfg.hgt);
+    foam.position.set(cfg.x, cfg.y, cfg.z);
+    foam.rotation.set(cfg.rx, cfg.ry, 0);
+    foam.userData.scroll = cfg.s;
+    foam.userData.keep = true;
+    root.add(foam);
+    foamSheets.push(foam);
+  }
   const fallRocks = [];
   for (let i = 0; i < 14; i++) fallRocks.push({ x: FALLS_X + rng() * 3 - 1, y: rng() * 1.1, z: zc(FALLS_X) + (rng() * 2 - 1) * wd(FALLS_X) * 1.1, ry: rng() * 6, s: 0.8 + rng() * 1.4 });
   root.add(scanRocks(fallRocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'boulders', waterY: 0, wet: FALLS_H + 0.6, moss: 0.1, tint: 0xb8b4ac, sink: 0.25 }));
   const mist = fluttering(160, { x: FALLS_X, y: 0, z: zc(FALLS_X) - 6, w: 8, hgt: 4, d: 12 }, { color: 0xe8f0f0, size: 0.6, rise: 0.4, sway: 0.5 });
   mist.pts.material.opacity = 0.12;
   root.add(mist.pts);
+  let fallsSteamAcc = 0;
 
   // boulders in the river: water-worn, moss in patches on top, dark and glossy where wet
   // the bed rises in a mound round each boulder; the rock's base sits at the mound's foot
@@ -479,6 +527,22 @@ export function buildStream(ctx) {
     life2: { heron: true, leaves: 50 },
     update(dt, t) {
       flies.update(dt, t, 0.3); mist.update(dt, t, 0.6);
+      for (const foam of foamSheets) {
+        if (foam.material && foam.material.map) foam.material.map.offset.y = -((t * foam.userData.scroll) % 1);
+      }
+      if (fx && fx.steam) {
+        fallsSteamAcc += dt * 8.0;
+        while (fallsSteamAcc > 1) {
+          fallsSteamAcc -= 1;
+          fx.steam(FALLS_X + 1.4 + rand(-0.4, 0.8), 0.22 + rand(0, 0.36), zc(FALLS_X) + rand(-2.1, 2.1), 1, {
+            life: 1.25 + Math.random() * 0.8,
+            size: 0.20 + Math.random() * 0.08,
+            alpha: 0.12,
+            color: [0.92, 0.96, 0.98],
+            wobble: 0.12
+          });
+        }
+      }
       if (Math.random() < dt * 6) water.addRipple(FALLS_X + 1 + Math.random() * 2, zc(FALLS_X) + (Math.random() * 2 - 1) * wd(FALLS_X) * 0.8, 0.7);
     },
     dispose() {}

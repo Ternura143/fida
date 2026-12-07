@@ -326,7 +326,13 @@ function mat(name) {
       break;
     case 'castWok':
       m = new THREE.MeshPhysicalMaterial({ color: 0x26282c, metalness: 0.80, roughness: 0.40, clearcoat: 0.28, clearcoatRoughness: 0.25 });
-      applyCustomMap(m, 'map', 'cast_iron_wok_patina_slimshi.jpg', { repeat: [1.5, 1.5], srgb: true, onApply: (mt) => { mt.color.setHex(0xd2d6da); } });
+      applyCustomMap(m, 'map', 'cook_seasoned_carbon_wok_hammered_slimshi.jpg', { repeat: [1.5, 1.5], srgb: true, onApply: (mt) => { mt.color.setHex(0xe7edf2); } });
+      applyCustomMap(m, 'bumpMap', 'cook_seasoned_carbon_wok_hammered_slimshi.jpg', { repeat: [1.5, 1.5], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0012; } });
+      break;
+    case 'butcherBlockWet':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x7c5538, roughness: 0.52, clearcoat: 0.26, clearcoatRoughness: 0.22 });
+      applyCustomMap(m, 'map', 'cook_endgrain_butcher_block_wet_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf3eadc); } });
+      applyCustomMap(m, 'bumpMap', 'cook_endgrain_butcher_block_wet_slimshi.jpg', { repeat: [1, 1], srgb: false, clampEdge: true, onApply: (mt) => { mt.bumpScale = 0.0014; } });
       break;
     case 'knifeWood':
       m = new THREE.MeshPhysicalMaterial({ color: 0x422416, roughness: 0.42, clearcoat: 0.52, clearcoatRoughness: 0.22 });
@@ -346,6 +352,11 @@ function mat(name) {
       m = new THREE.MeshPhysicalMaterial({ color: 0x9ab878, roughness: 0.74, clearcoat: 0.12, clearcoatRoughness: 0.45, sheen: 0.25, sheenColor: new THREE.Color(0xeef6d8) });
       applyCustomMap(m, 'map', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xf2f6ec); } });
       applyCustomMap(m, 'bumpMap', 'bamboo_mat_slimshi.jpg', { repeat: [1.3, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0014; } });
+      break;
+    case 'steamerBamboo':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xb9995e, roughness: 0.58, clearcoat: 0.18, clearcoatRoughness: 0.32, sheen: 0.18, sheenColor: new THREE.Color(0xf8f0d6) });
+      applyCustomMap(m, 'map', 'cook_bamboo_steamer_weave_rim_slimshi.jpg', { repeat: [1.4, 1.1], srgb: true, onApply: (mt) => { mt.color.setHex(0xf9f1e0); } });
+      applyCustomMap(m, 'bumpMap', 'cook_bamboo_steamer_weave_rim_slimshi.jpg', { repeat: [1.4, 1.1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0012; } });
       break;
     case 'hinokiCounter':
       m = new THREE.MeshPhysicalMaterial({ color: 0xc8a47c, roughness: 0.46, clearcoat: 0.34, clearcoatRoughness: 0.24 });
@@ -370,6 +381,11 @@ function mat(name) {
     case 'garlicSkin': m = new THREE.MeshPhysicalMaterial({ color: 0xe8dcc8, roughness: 0.6, sheen: 0.6, sheenColor: new THREE.Color(0xfff4e0) }); break;
     case 'twine': m = new THREE.MeshStandardMaterial({ color: 0x9a7a4a, roughness: 0.9 }); break;
     case 'cloth': m = new THREE.MeshPhysicalMaterial({ color: 0xd8d2c4, roughness: 0.9, sheen: 0.6, sheenColor: new THREE.Color(0xfff4e6) }); break;
+    case 'charcoalEmber':
+      m = new THREE.MeshStandardMaterial({ color: 0xffb06a, roughness: 0.88, emissive: 0xff5a18, emissiveIntensity: 0.42 });
+      applyCustomMap(m, 'map', 'cook_charcoal_ember_glow_bed_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xffffff); } });
+      applyCustomMap(m, 'emissiveMap', 'cook_charcoal_ember_glow_bed_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true });
+      break;
     default: m = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 });
   }
   m.userData.shared = true;
@@ -601,6 +617,13 @@ function rearBraisedPotAndQinghua(root, x, z = BACK + 0.19, { ironWok = false, w
 
   const R = ironWok ? 0.135 : 0.115;
   const H = ironWok ? 0.072 : 0.086;
+  if (ironWok) {
+    const ember = new THREE.Mesh(new THREE.CircleGeometry(R * 0.72, 28), mat('charcoalEmber'));
+    ember.rotation.x = -Math.PI / 2;
+    ember.position.y = 0.003;
+    ember.receiveShadow = true;
+    g.add(ember);
+  }
   // Trivet ring on the rear counter
   const triv = new THREE.Mesh(new THREE.TorusGeometry(R * 0.68, 0.006, 8, 24), mat('blackSteel'));
   triv.rotation.x = Math.PI / 2; triv.position.y = 0.006;
@@ -660,6 +683,53 @@ function rearBraisedPotAndQinghua(root, x, z = BACK + 0.19, { ironWok = false, w
     qBowl.castShadow = true; qBowl.receiveShadow = true;
     g.add(qBowl);
   }
+
+  g.traverse((o) => { o.userData.noClip = true; });
+  root.add(g);
+  return g;
+}
+
+function prepBlockAndSteamer(root, x, z = FRONT - 0.32, ry = -0.18) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = ry;
+  g.userData.noClip = true;
+
+  const block = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.10, 28), mat('butcherBlockWet'));
+  block.position.set(-0.08, 0.05, 0.01);
+  block.castShadow = true;
+  block.receiveShadow = true;
+  g.add(block);
+
+  const blockRim = new THREE.Mesh(new THREE.TorusGeometry(0.117, 0.004, 8, 28), mat('blackSteel'));
+  blockRim.rotation.x = Math.PI / 2;
+  blockRim.position.set(-0.08, 0.101, 0.01);
+  g.add(blockRim);
+
+  const steamerBase = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.09, 0.018, 30), mat('steamerBamboo'));
+  steamerBase.position.set(0.10, 0.010, -0.01);
+  steamerBase.castShadow = true;
+  steamerBase.receiveShadow = true;
+  g.add(steamerBase);
+  for (const y of [0.034, 0.062]) {
+    const tier = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.092, 0.026, 30, 1, true), mat('steamerBamboo'));
+    tier.position.set(0.10, y, -0.01);
+    tier.castShadow = true;
+    g.add(tier);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.004, 8, 28), mat('steamerBamboo'));
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0.10, y + 0.013, -0.01);
+    g.add(rim);
+  }
+  const lid = new THREE.Mesh(new THREE.SphereGeometry(0.082, 26, 16, 0, Math.PI * 2, 0, Math.PI * 0.5), mat('steamerBamboo'));
+  lid.scale.y = 0.48;
+  lid.rotation.x = Math.PI;
+  lid.position.set(0.10, 0.094, -0.01);
+  lid.castShadow = true;
+  g.add(lid);
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.022, 12), mat('steamerBamboo'));
+  knob.position.set(0.10, 0.107, -0.01);
+  g.add(knob);
 
   g.traverse((o) => { o.userData.noClip = true; });
   root.add(g);
@@ -790,6 +860,7 @@ function roomPrep(root, top) {
   prop(root, 'ceramic_pot', -0.75, 1.013, BACK + 0.12, { fit: 0.18 });
   bottles(root, 0.75, BACK + 0.08, ['soy', 'vinegar', 'oil']);
   passSlateAndBamboo(root, -0.78, BACK + 0.18, 0.16);
+  prepBlockAndSteamer(root, 0.18, FRONT - 0.30, -0.14);
   wallDamascusKnifeRack(root, 0.26, 0.46);
   rearBraisedPotAndQinghua(root, 1.04, BACK + 0.19, { ironWok: false, withBowl: false });
   return [pendantLamp(root, 0.0, 1.18, 0.0, { color: 0xffd2a0, power: 1.3 })];

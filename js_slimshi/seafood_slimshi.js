@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
-import { applyOptionalCustomStem, customTexRecord, OPTIONAL_CUSTOM_STEMS } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customNormalTex, customTexRecord, OPTIONAL_CUSTOM_STEMS } from './customtex_slimshi.js';
 
 // h: half height (for the hook holder), w: half width; the colours are for anything that tints by look
 export const SEAFOOD_LOOKS = {
@@ -136,7 +136,15 @@ function grainTex(seed, dens = 1) {
   }, false));
 }
 
+const SHELLFISH_CARAPACE_NORMAL_STEM = 'shellfish_ribbed_carapace_normal_map';
+
 const shellMat = (o) => new THREE.MeshPhysicalMaterial({ roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.22, sheen: 0.2, sheenRoughness: 0.5, ...o });
+
+function applyShellfishCarapaceNormal(mat, repeat = [1, 1], scale = 0.22, clampEdge = false) {
+  mat.normalMap = customNormalTex(SHELLFISH_CARAPACE_NORMAL_STEM, { repeat, clampEdge });
+  mat.normalScale = new THREE.Vector2(scale, scale);
+  return mat;
+}
 
 export function lobsterShellTex({ srgb = true, clampEdge = false } = {}) {
   return customTexRecord('skin_lobster_crimson_mottled_shell_slimshi.jpg', { srgb, clampEdge }).tex;
@@ -271,6 +279,7 @@ function buildShrimp(detail) {
   }));
   fuseSeafoodSkin(cellTex, 'skin_prawn_translucent_amber', 0.28);
   const shell = shellMat({ map: cellTex, bumpMap: grainTex(3, 0.6), bumpScale: 0.02, roughness: 0.34, clearcoat: 0.9, clearcoatRoughness: 0.12, iridescence: 0.18, iridescenceThicknessRange: [200, 500] });
+  applyShellfishCarapaceNormal(shell, [2.2, 1.2], 0.18);
   applyOptionalCustomStem(shell, 'bumpMap', 'skin_prawn_translucent_amber', {
     repeat: [1, 1],
     srgb: false,
@@ -551,6 +560,7 @@ function buildCrab(detail) {
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
   }));
   const shell = shellMat({ map: shellTex, bumpMap: grainTex(5, 1.2), bumpScale: 0.03, roughness: 0.32, clearcoat: 0.9, clearcoatRoughness: 0.14, sheen: 0.3, sheenColor: new THREE.Color('#8fb0e0') });
+  applyShellfishCarapaceNormal(shell, [1.2, 1.2], 0.24);
   applyOptionalCustomStem(shell, 'map', 'crab_carapace_calcified_bumps', { repeat: [1, 1], srgb: true });
   applyOptionalCustomStem(shell, 'bumpMap', 'crab_carapace_calcified_bumps', {
     repeat: [1, 1],
@@ -986,6 +996,7 @@ function buildScallop(detail) {
   }, false));
   fuseSeafoodSkin(shellTex, 'skin_scallop_ribbed_coral', 0.30);
   const outer = shellMat({ map: shellTex, bumpMap: ribTex, bumpScale: 0.008, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.22, side: THREE.DoubleSide });
+  applyShellfishCarapaceNormal(outer, [1, 1], 0.32, true);
   applyOptionalCustomStem(outer, 'bumpMap', 'skin_scallop_ribbed_coral', {
     repeat: [1, 1],
     srgb: false,

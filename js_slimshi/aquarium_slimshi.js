@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { tex, clamp, lerp, rand } from './core_slimshi.js';
-import { applyCustomMap, customTexRecord } from './customtex_slimshi.js';
+import { applyCustomMap, customCutoutAlphaTex, customTexRecord } from './customtex_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { buildShiba } from './critters_slimshi.js';
 import { bladeClump, foliageMaterial, scatterInstances, rockGeometry, rockMaterial, SHARED } from './nature_slimshi.js';
@@ -63,6 +63,16 @@ function buildDriftwoodGroup(bindCaustic = null) {
     map: tex('bark_albedo_slimshi.jpg', { repeat: 2 }),
     normalMap: tex('bark_normal_slimshi.jpg', { srgb: false, repeat: 2 })
   });
+  applyCustomMap(barkMat, 'map', 'aqua_driftwood_sunken_bogwood_slimshi.jpg', {
+    repeat: [2.4, 2.0],
+    srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xf1e6dc); }
+  });
+  applyCustomMap(barkMat, 'bumpMap', 'aqua_driftwood_sunken_bogwood_slimshi.jpg', {
+    repeat: [2.4, 2.0],
+    srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.014; }
+  });
   if (bindCaustic) bindCaustic(barkMat, '0.58, 0.90, 0.78', 'aq-caustic-driftwood-r1', 0.36);
   const branches = [
     [[[-0.65, 0.04, -0.18], [-0.42, 0.19, -0.10], [-0.12, 0.36, -0.04], [0.16, 0.48, 0.05]], 0.042, 0.011],
@@ -94,6 +104,26 @@ function buildCoralCluster(seed, mainHex, tipHex, scale = 1, bindCaustic = null)
   const coralMat = new THREE.MeshStandardMaterial({ color: mainHex, roughness: 0.62, metalness: 0.04 });
   if (bindCaustic) bindCaustic(coralMat, '0.44, 0.88, 1.00', `aq-caustic-coral-${seed}`, 0.34);
   const polypMat = new THREE.MeshStandardMaterial({ color: tipHex, roughness: 0.48, emissive: tipHex, emissiveIntensity: 0.08 });
+  applyCustomMap(coralMat, 'map', 'coral_staghorn_biolum_polyps_slimshi.jpg', {
+    repeat: [1.3, 1.3],
+    srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xffffff); }
+  });
+  applyCustomMap(coralMat, 'bumpMap', 'coral_staghorn_biolum_polyps_slimshi.jpg', {
+    repeat: [1.3, 1.3],
+    srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.008; }
+  });
+  applyCustomMap(polypMat, 'map', 'coral_staghorn_biolum_polyps_slimshi.jpg', {
+    repeat: [1.1, 1.1],
+    srgb: true,
+    onApply: (mat) => {
+      mat.color.setHex(0xffffff);
+      mat.emissive.setHex(tipHex);
+      mat.emissiveIntensity = 0.18;
+    }
+  });
+  applyCustomMap(polypMat, 'emissiveMap', 'coral_staghorn_biolum_polyps_slimshi.jpg', { repeat: [1.1, 1.1], srgb: true });
   const tipGeo = new THREE.SphereGeometry(0.016, 8, 6);
   tipGeo.userData.shared = true;
   const arms = 5 + (seed % 3);
@@ -213,6 +243,18 @@ export function createAquarium(engine) {
   const mossRockMat = rockMaterial(0x8c9288);
   applyCustomMap(mossRockMat, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.5, 1.5], srgb: true });
   attachCaustics(mossRockMat, '0.56, 0.92, 0.82', 'aq-caustic-mossrock-r1', 0.40);
+  const dragonStoneMat = rockMaterial(0x8d9087);
+  applyCustomMap(dragonStoneMat, 'map', 'aqua_seiryu_dragon_stone_veins_slimshi.jpg', {
+    repeat: [1.9, 1.9],
+    srgb: true,
+    onApply: (mat) => { mat.color.setHex(0xf0f4f6); }
+  });
+  applyCustomMap(dragonStoneMat, 'bumpMap', 'aqua_seiryu_dragon_stone_veins_slimshi.jpg', {
+    repeat: [1.9, 1.9],
+    srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.012; }
+  });
+  attachCaustics(dragonStoneMat, '0.56, 0.92, 0.82', 'aq-caustic-seiryu-r1', 0.42);
 
   const basaltRockMat = new THREE.MeshStandardMaterial({
     color: 0x262f3a,
@@ -321,7 +363,7 @@ export function createAquarium(engine) {
   const freshTankDecor = new THREE.Group();
   tankGroup.add(freshTankDecor);
   for (let i = 0; i < 8; i++) {
-    const rk = new THREE.Mesh(rockGeometry(80 + i, 2), mossRockMat);
+    const rk = new THREE.Mesh(rockGeometry(80 + i, 2), dragonStoneMat);
     rk.scale.set(0.08 + (i % 3) * 0.04, 0.06 + (i % 2) * 0.04, 0.07 + (i % 3) * 0.03);
     rk.position.set(-0.95 + i * 0.27, TANK.y + 0.07, -0.34 + (i % 2) * 0.14);
     rk.rotation.y = i * 1.1;
@@ -365,6 +407,24 @@ export function createAquarium(engine) {
     saltTankDecor.add(cr);
   });
   const kelpMat = foliageMaterial(null, { sway: 0.44, translucency: 0.50, vertexColors: true, roughness: 0.42 });
+  const kelpFrondTex = customCutoutAlphaTex('foliage_kelp_seaweed_frond_cutout', {
+    size: 1024,
+    low: 10,
+    high: 44,
+    chromaWeight: 0.58,
+    clampEdge: true
+  });
+  kelpMat.mat.map = kelpFrondTex;
+  kelpMat.mat.alphaMap = kelpFrondTex;
+  kelpMat.mat.color.setHex(0xf2fff0);
+  kelpMat.mat.transparent = true;
+  kelpMat.mat.alphaTest = 0.14;
+  kelpMat.mat.depthWrite = false;
+  if (kelpMat.depth) {
+    kelpMat.depth.map = kelpFrondTex;
+    kelpMat.depth.alphaMap = kelpFrondTex;
+    kelpMat.depth.alphaTest = 0.14;
+  }
   const kelpClump = bladeClump({ seed: 29, blades: 16, radius: 0.10, hMin: 0.28, hMax: 0.62, wBase: 0.022, lean: 0.32, segs: 6, green: [0.13, 0.38, 0.26], tip: [0.46, 0.58, 0.18], dryShare: 0 });
   saltTankDecor.add(scatterInstances(kelpClump, kelpMat.mat, kelpMat.depth, [
     { x: -1.04, y: TANK.y + 0.05, z: -0.34, s: 1.15 },

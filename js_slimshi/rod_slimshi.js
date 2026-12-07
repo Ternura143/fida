@@ -29,15 +29,15 @@ const THEME_COLOR_C = new THREE.Color();
 const THEME_COLOR_D = new THREE.Color();
 
 export const ROD_VISUAL_THEMES = Object.freeze({
-  UL: Object.freeze({ id: 'UL', blankBase: 0x48c7a6, blankGradient: [0xcff8ea, 0x2e7569], blankAccent: 0x9ef3de, wrapColor: 0x4e8f74, trimColor: 0xe7edf5, hoodColor: 0xd9e5ef, frameColor: 0xb7c7d7, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf5e0bb, seatBodyColor: 0xced7df, seatCarbonColor: 0xecf1f5, blankButtMul: 0.92, blankTipMul: 0.78, guideScale: 0.92, decalBg: '#1b3e3a', badgeCurve: 'parabolic', badgeColor: '#8de8c2', badgeGlow: '#e8fff6' }),
+  UL: Object.freeze({ id: 'UL', blankBase: 0x48c7a6, blankGradient: [0xcff8ea, 0x2e7569], blankAccent: 0x9ef3de, wrapColor: 0x4e8f74, trimColor: 0xe7edf5, hoodColor: 0xd9e5ef, frameColor: 0xb7c7d7, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf5e0bb, seatBodyColor: 0xced7df, seatCarbonColor: 0xecf1f5, blankButtMul: 0.92, blankTipMul: 0.78, guideScale: 0.92, finishStem: 'rod_finish_emerald_bamboo_chameleon', finishRepeat: [1.35, 14], decalBg: '#1b3e3a', badgeCurve: 'parabolic', badgeColor: '#8de8c2', badgeGlow: '#e8fff6' }),
   L: Object.freeze({ id: 'L', blankBase: 0xb57a42, blankGradient: [0xf0cd96, 0x7d4924], blankAccent: 0xe8b765, wrapColor: 0x7e4f2b, trimColor: 0xb48353, hoodColor: 0xd6c0a3, frameColor: 0x8f8e90, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf1d3a6, seatBodyColor: 0x302722, seatCarbonColor: 0xcbb49a, blankButtMul: 0.95, blankTipMul: 0.84, guideScale: 0.95, decalBg: '#4d3021', badgeCurve: 'round', badgeColor: '#efc77d', badgeGlow: '#fff2d6' }),
-  ML: Object.freeze({ id: 'ML', blankBase: 0x17538f, blankGradient: [0x6cc9ff, 0x0d315e], blankAccent: 0x2d9fe8, wrapColor: 0x123f77, trimColor: 0xe0b758, hoodColor: 0xc7d4e5, frameColor: 0x9ab5d4, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xe9d4b0, seatBodyColor: 0x203144, seatCarbonColor: 0x8bb8d7, blankButtMul: 0.98, blankTipMul: 0.9, guideScale: 0.98, decalBg: '#142f57', badgeCurve: 'supple', badgeColor: '#76c7ff', badgeGlow: '#edf7ff' }),
+  ML: Object.freeze({ id: 'ML', blankBase: 0x17538f, blankGradient: [0x6cc9ff, 0x0d315e], blankAccent: 0x2d9fe8, wrapColor: 0x123f77, trimColor: 0xe0b758, hoodColor: 0xc7d4e5, frameColor: 0x9ab5d4, rearGripMat: 'cork', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xe9d4b0, seatBodyColor: 0x203144, seatCarbonColor: 0x8bb8d7, blankButtMul: 0.98, blankTipMul: 0.9, guideScale: 0.98, finishStem: 'rod_finish_sapphire_cobalt_weave', finishRepeat: [1.55, 16], decalBg: '#142f57', badgeCurve: 'supple', badgeColor: '#76c7ff', badgeGlow: '#edf7ff' }),
   M: Object.freeze({ id: 'M', blankBase: 0x242424, blankGradient: [0x4a4a4a, 0x090909], blankAccent: 0xcda34d, wrapColor: 0x1a1a1a, trimColor: 0xd7b15b, hoodColor: 0xcfb168, frameColor: 0xb1a488, rearGripMat: 'eva', seatGripMat: 'cork', foreGripMat: 'cork', corkTint: 0xf0dab3, evaColor: 0x1f2022, evaTextureTint: 0x66707a, seatBodyColor: 0x181818, seatCarbonColor: 0xa2a08e, blankButtMul: 1.02, blankTipMul: 0.96, guideScale: 1.0, decalBg: '#19160f', badgeCurve: 'progressive', badgeColor: '#f0d07a', badgeGlow: '#fff5dd' }),
-  MH: Object.freeze({ id: 'MH', blankBase: 0x68141d, blankGradient: [0xdb5766, 0x29070b], blankAccent: 0xc58a44, wrapColor: 0x60111a, trimColor: 0xcf4f42, hoodColor: 0xced0d5, frameColor: 0x7a8089, rearGripMat: 'eva', seatGripMat: 'eva', foreGripMat: 'eva', evaColor: 0x1a1c20, evaTextureTint: 0x646a71, seatBodyColor: 0x1d1d1f, seatCarbonColor: 0x8f969f, blankButtMul: 1.08, blankTipMul: 1.02, guideScale: 1.06, decalBg: '#2a0a11', badgeCurve: 'fast', badgeColor: '#ff8b76', badgeGlow: '#ffe6df' }),
+  MH: Object.freeze({ id: 'MH', blankBase: 0x68141d, blankGradient: [0xdb5766, 0x29070b], blankAccent: 0xc58a44, wrapColor: 0x60111a, trimColor: 0xcf4f42, hoodColor: 0xced0d5, frameColor: 0x7a8089, rearGripMat: 'eva', seatGripMat: 'eva', foreGripMat: 'eva', evaColor: 0x1a1c20, evaTextureTint: 0x646a71, seatBodyColor: 0x1d1d1f, seatCarbonColor: 0x8f969f, blankButtMul: 1.08, blankTipMul: 1.02, guideScale: 1.06, finishStem: 'rod_finish_crimson_gold_urushi', finishRepeat: [1.45, 15], decalBg: '#2a0a11', badgeCurve: 'fast', badgeColor: '#ff8b76', badgeGlow: '#ffe6df' }),
   H: Object.freeze({ id: 'H', blankBase: 0x101214, blankGradient: [0x52565c, 0x050607], blankAccent: 0xb89139, wrapColor: 0x141415, trimColor: 0xb89139, hoodColor: 0xcdba7c, frameColor: 0x9ba2ab, rearGripMat: 'eva', seatGripMat: 'eva', foreGripMat: 'eva', evaColor: 0x121418, evaTextureTint: 0x545e68, seatBodyColor: 0x101113, seatCarbonColor: 0x7f858d, blankButtMul: 1.2, blankTipMul: 1.08, guideScale: 1.14, forceDoubleFoot: true, decalBg: '#12110d', badgeCurve: 'extra-fast', badgeColor: '#e1be67', badgeGlow: '#fff3d4' }),
   TAI_SHORT: Object.freeze({ id: 'TAI_SHORT', blankBase: 0x9d6130, blankGradient: [0xf4d1a2, 0x5e2e18], blankAccent: 0xd6a36a, wrapColor: 0x61311a, trimColor: 0xc29d69, hoodColor: 0xdcc4a4, frameColor: 0xa99782, blankButtMul: 0.98, blankTipMul: 0.92, guideScale: 0.98, decalBg: '#5e3421', badgeCurve: 'tanago', badgeColor: '#f1d0a2', badgeGlow: '#fff2df' }),
-  TAI_MID: Object.freeze({ id: 'TAI_MID', blankBase: 0x34564f, blankGradient: [0x9fd2bf, 0x1a2f2c], blankAccent: 0xcab25f, wrapColor: 0x213f3a, trimColor: 0xbfa25b, hoodColor: 0xd5d9c8, frameColor: 0x97aaa2, blankButtMul: 1.03, blankTipMul: 0.96, guideScale: 1.0, decalBg: '#213b36', badgeCurve: 'progressive', badgeColor: '#9fd4c2', badgeGlow: '#ecfff6' }),
-  TAI_LONG: Object.freeze({ id: 'TAI_LONG', blankBase: 0x181818, blankGradient: [0x5f1f17, 0x050505], blankAccent: 0xe0b160, wrapColor: 0x2b0909, trimColor: 0xd9b063, hoodColor: 0xcaa25b, frameColor: 0x8f8f94, blankButtMul: 1.1, blankTipMul: 1.0, guideScale: 1.04, forceDoubleFoot: true, decalBg: '#22110e', badgeCurve: 'cannon', badgeColor: '#f0bb68', badgeGlow: '#fff1db' })
+  TAI_MID: Object.freeze({ id: 'TAI_MID', blankBase: 0x34564f, blankGradient: [0x9fd2bf, 0x1a2f2c], blankAccent: 0xcab25f, wrapColor: 0x213f3a, trimColor: 0xbfa25b, hoodColor: 0xd5d9c8, frameColor: 0x97aaa2, blankButtMul: 1.03, blankTipMul: 0.96, guideScale: 1.0, finishStem: 'rod_finish_emerald_bamboo_chameleon', finishRepeat: [1.15, 11], decalBg: '#213b36', badgeCurve: 'progressive', badgeColor: '#9fd4c2', badgeGlow: '#ecfff6' }),
+  TAI_LONG: Object.freeze({ id: 'TAI_LONG', blankBase: 0x181818, blankGradient: [0x5f1f17, 0x050505], blankAccent: 0xe0b160, wrapColor: 0x2b0909, trimColor: 0xd9b063, hoodColor: 0xcaa25b, frameColor: 0x8f8f94, blankButtMul: 1.1, blankTipMul: 1.0, guideScale: 1.04, finishStem: 'rod_finish_crimson_gold_urushi', finishRepeat: [1.2, 12], forceDoubleFoot: true, decalBg: '#22110e', badgeCurve: 'cannon', badgeColor: '#f0bb68', badgeGlow: '#fff1db' })
 });
 
 function poleThemeIdForLength(length = 4.5) {
@@ -347,7 +347,22 @@ export const ROD_MAT = {
   // Metallic 24K gold trim band (金色细装饰箍圈)
   goldTrim: (color = 0xdfa93a) => new THREE.MeshPhysicalMaterial({ color, metalness: 1.0, roughness: 0.15, clearcoat: 0.72, clearcoatRoughness: 0.08 }),
   rubber: (color = 0x141414) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 }),
-  wood: (color = 0x6a3a1e) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 1 })
+  wood: (color = 0x6a3a1e) => {
+    const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.10 });
+    applyCustomMap(m, 'map', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+      repeat: [1.2, 1],
+      clampT: true,
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xf2e2d2); }
+    });
+    applyCustomMap(m, 'bumpMap', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+      repeat: [1.2, 1],
+      clampT: true,
+      srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.0012; }
+    });
+    return m;
+  }
 };
 
 /* a turned part along +y: profile [[r, y], ...] */
@@ -513,16 +528,18 @@ export function createRod(spec) {
   const power = (spec.power || { pole: 0.8, spin: 1.8, inline: 0.45, bait: 2.6, conv: 8, fly: 0.9 }[kind] || 2) * Math.sqrt(stiffness);
   const material = spec.material || (() => {
     const blank = ROD_MAT.blank(spec.blankColor != null ? spec.blankColor : (visual.blankBase || 0x15191c));
-    if (kind === 'pole') {
-      applyCustomMap(blank, 'map', 'rod_pole_bamboo_lacquer_urushi_slimshi.jpg', {
-        repeat: [1.4, 11],
+    const finishStem = visual.finishStem || (kind === 'pole' ? 'rod_pole_bamboo_lacquer_urushi' : null);
+    const finishRepeat = visual.finishRepeat || (kind === 'pole' ? [1.4, 11] : [2, 22]);
+    if (finishStem) {
+      applyCustomMap(blank, 'map', `${finishStem}_slimshi.jpg`, {
+        repeat: finishRepeat,
         srgb: true,
-        onApply: (mat) => { mat.color.setHex(visual.blankGradient ? visual.blankGradient[0] : 0xe9ddd0); }
+        onApply: (mat) => { mat.color.setHex(0xffffff); }
       });
-      applyCustomMap(blank, 'bumpMap', 'rod_pole_bamboo_lacquer_urushi_slimshi.jpg', {
-        repeat: [1.4, 11],
+      applyCustomMap(blank, 'bumpMap', `${finishStem}_slimshi.jpg`, {
+        repeat: finishRepeat,
         srgb: false,
-        onApply: (mat) => { mat.bumpScale = 0.00085; }
+        onApply: (mat) => { mat.bumpScale = kind === 'pole' ? 0.00085 : 0.00075; }
       });
     }
     return blank;

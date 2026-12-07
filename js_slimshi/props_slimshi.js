@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, pbr, seeded, clamp } from './core_slimshi.js';
-import { applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 
 const cache = new Map();
 function once(key, make) { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); }
@@ -37,6 +37,16 @@ const plastic = (color, rough = 0.45) => new THREE.MeshPhysicalMaterial({ color,
 const metal = (color = 0xb8bcc0, rough = 0.32) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.9 });
 
 function shadowed(m) { m.castShadow = true; m.receiveShadow = true; return m; }
+
+function applyLinearNormal(mat, stem, repeat = [1, 1], scale = 1.0) {
+  const nm = customNormalTex(stem, { repeat });
+  if (!nm || !mat) return mat;
+  mat.normalMap = nm;
+  if (mat.normalScale) mat.normalScale.set(scale, scale);
+  else mat.normalScale = new THREE.Vector2(scale, scale);
+  mat.needsUpdate = true;
+  return mat;
+}
 
 export function aeratedBucket() {
   const g = new THREE.Group();
@@ -105,7 +115,8 @@ export function bambooCreel() {
 export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height = 0.32 } = {}) {
   const g = new THREE.Group();
   const planks = 7;
-  const wm = woodMat(0.5);
+  const wm = woodMat(0.5).clone();
+  applyLinearNormal(wm, 'arch_weathered_planks_normal_map', [1.1, 1.1], 0.78);
   const front = shoreZ - depth * 0.62;
   for (let i = 0; i < planks; i++) {
     const w = width / planks - 0.015;
@@ -116,7 +127,8 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
     g.add(m);
   }
   // cross beams and legs going down into the water and mud
-  const beamM = woodMat(0.3, 0xb8a890);
+  const beamM = woodMat(0.3, 0xb8a890).clone();
+  applyLinearNormal(beamM, 'arch_weathered_planks_normal_map', [1.0, 1.0], 0.76);
   for (const z of [front + 0.15, front + depth - 0.15]) {
     const b = shadowed(new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.07, 0.09), beamM));
     b.position.set(0, height - 0.055, z);
@@ -158,6 +170,14 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   // rod rest (炮台 + 竿架): a clamp on the front beam holding a fork
   const rest = new THREE.Group();
   const rm = metal(0x2d3236, 0.35);
+  applyCustomMap(rm, 'map', 'prop_pole_turret_anodized_blue_gold', {
+    repeat: [1.4, 1.4], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd2d9e8); }
+  });
+  applyCustomMap(rm, 'bumpMap', 'prop_pole_turret_anodized_blue_gold', {
+    repeat: [1.4, 1.4], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.010; }
+  });
   const post = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8), rm));
   post.position.y = 0.25; post.rotation.x = 0.35;
   const fork = new THREE.Group();
@@ -175,10 +195,15 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   const keep = new THREE.Group();
   const ring = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.008, 6, 28), metal(0x6c7276)));
   ring.rotation.x = Math.PI / 2;
-  const netMap = netTexture(14, 'rgba(36,52,40,1)', 256, 2);
-  const netM = new THREE.MeshStandardMaterial({ map: netMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, transparent: false });
-  const netMap2 = netMap.clone(); netMap2.repeat.set(4, 6); netMap2.needsUpdate = true;
-  netM.map = netMap2;
+  const netMap = customCutoutAlphaTex('prop_keepnet_rubber_hex_ring_cutout', {
+    size: 512, low: 8, high: 38, chromaWeight: 0.58, clampEdge: true
+  });
+  netMap.wrapS = netMap.wrapT = THREE.RepeatWrapping;
+  netMap.repeat.set(2.8, 5.2);
+  const netM = new THREE.MeshStandardMaterial({
+    map: netMap, alphaMap: netMap, alphaTest: 0.34, side: THREE.DoubleSide,
+    roughness: 0.88, color: 0x4e5c4f, transparent: false
+  });
   const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 1.4, 20, 6, true), netM);
   tube.position.y = -0.7;
   const pole = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.4, 6), metal(0x3a3f43)));
@@ -188,7 +213,16 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   g.add(keep);
 
   // groundbait bowl on the platform
-  const bowl = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.06, 20, 1, true), plastic(0x3f7d68, 0.5)));
+  const bowlMat = plastic(0x3f7d68, 0.5);
+  applyCustomMap(bowlMat, 'map', 'prop_bait_bowl_frosted_graduated', {
+    repeat: [1.1, 1.1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe2efe8); mt.roughness = 0.62; }
+  });
+  applyCustomMap(bowlMat, 'bumpMap', 'prop_bait_bowl_frosted_graduated', {
+    repeat: [1.1, 1.1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.008; }
+  });
+  const bowl = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.06, 20, 1, true), bowlMat));
   bowl.material.side = THREE.DoubleSide;
   bowl.position.set(-0.55, height + 0.05, front + depth - 0.5);
   const dough = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 1 })));

@@ -14,9 +14,9 @@
 
 import * as THREE from 'three';
 import { scanProp, scanRocks, scanSize, wetRock } from './scan_slimshi.js';
-import { bladeClump, foliageMaterial, scatterInstances, lilyPads, rockGeometry, rockMaterial, seeded } from './nature_slimshi.js';
+import { bladeClump, foliageMaterial, scatterInstances, lilyPads, rockGeometry, rockMaterial, seeded, cardGeometry } from './nature_slimshi.js';
 import { tex } from './core_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
@@ -51,6 +51,36 @@ function sharedGeos() {
     GEO_PROXY_SPH.userData.shared = true;
   }
   return { GEO_LIMB, GEO_STEM, GEO_PILE, GEO_BRACE, GEO_PROXY_CYL, GEO_PROXY_SPH };
+}
+
+const coverCutoutCache = new Map();
+function coverCutoutPair(stem, {
+  sway = 0.12,
+  translucency = 0.22,
+  color = 0xd6ceb8,
+  texOpts = {}
+} = {}) {
+  if (coverCutoutCache.has(stem)) return coverCutoutCache.get(stem);
+  const map = customCutoutAlphaTex(stem, {
+    size: 512,
+    low: 8,
+    high: 38,
+    chromaWeight: 0.58,
+    clampEdge: true,
+    ...texOpts
+  });
+  const pair = foliageMaterial(map, { sway, translucency, color });
+  pair.mat.side = THREE.DoubleSide;
+  pair.mat.alphaTest = 0.30;
+  pair.mat.needsUpdate = true;
+  if (pair.depth) {
+    pair.depth.side = THREE.DoubleSide;
+    pair.depth.alphaTest = 0.30;
+    pair.depth.needsUpdate = true;
+  }
+  const out = { map, mat: pair.mat, depth: pair.depth };
+  coverCutoutCache.set(stem, out);
+  return out;
 }
 
 function canonicalType(raw) {
@@ -176,12 +206,40 @@ function buildStructureVisual(group, it, spot, water, rng) {
       group.add(m);
       colliders.push({ kind: 'cyl', x: px, y: bed + h * 0.5, z: pz, r: 0.12, h });
     }
+    const snagCutout = coverCutoutPair('foliage_drowned_cedar_snag_branch_cutout', {
+      sway: 0.04,
+      translucency: 0.16,
+      color: 0xd1c4b4,
+      texOpts: { high: 42 }
+    });
+    const snagCards = [];
+    for (let i = 0; i < 6; i++) {
+      const u = 0.16 + i * 0.14;
+      snagCards.push({
+        x: (u - 0.5) * want,
+        y: 0.45 + i * 0.11 + rng() * 0.14,
+        z: (rng() - 0.5) * 0.75,
+        ry: rng() * Math.PI * 2,
+        rx: -0.25 + rng() * 0.2,
+        rz: (rng() - 0.5) * 0.18,
+        s: 0.85 + rng() * 0.42,
+        sy: 0.9 + rng() * 0.25
+      });
+    }
+    holder.add(scatterInstances(cardGeometry(1.35, 1.05, 3), snagCutout.mat, snagCutout.depth, snagCards, { castShadow: false, tint: 0.12 }));
     colliders.push({ kind: 'beam', x: it.x, y: y - it.depth * 0.35, z: it.z, yaw: it.yaw, len: want * 0.9, r: 0.28 });
     it.r = want * 0.5; it.long = want; it.halfWidth = 0.95;
     it.snag = 0.58; it.abrasion = 0.86; it.bonus = 2.2;
   } else if (it.kind === 'stumps') {
     const n = 4 + ((rng() * 4) | 0);
     const s = scanSize('tree_stump_01');
+    const snagCutout = coverCutoutPair('foliage_drowned_cedar_snag_branch_cutout', {
+      sway: 0.04,
+      translucency: 0.16,
+      color: 0xcabcae,
+      texOpts: { high: 42 }
+    });
+    const stumpBranchPts = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + rng() * 0.6, d = 0.4 + rng() * 2.1;
       const px = it.x + Math.cos(a) * d, pz = it.z + Math.sin(a) * d;
@@ -192,8 +250,17 @@ function buildStructureVisual(group, it, spot, water, rng) {
       const st = scanProp('tree_stump_01', { scale: sc, ry: rng() * 6.28, wet: { waterY: y, wet: 0.32, moss: 0.38 } });
       st.position.set(px, bedHere - 0.05, pz);
       group.add(st);
+      stumpBranchPts.push({
+        x: px,
+        y: Math.min(top, y + 0.18) + 0.18 + rng() * 0.12,
+        z: pz,
+        ry: rng() * Math.PI * 2,
+        s: 0.52 + rng() * 0.22,
+        sy: 0.8 + rng() * 0.25
+      });
       colliders.push({ kind: 'sph', x: px, y: bedHere + h * 0.5, z: pz, r: 0.28 });
     }
+    if (stumpBranchPts.length) group.add(scatterInstances(cardGeometry(0.95, 0.75, 3), snagCutout.mat, snagCutout.depth, stumpBranchPts, { castShadow: false, tint: 0.10 }));
     it.r = 2.9; it.snag = 0.46; it.abrasion = 0.78; it.bonus = 1.95;
   } else if (it.kind === 'piling') {
     // Old weathered wooden pier/bridge pilings with waterline algae & diagonal cross-braces
@@ -282,15 +349,31 @@ function buildStructureVisual(group, it, spot, water, rng) {
     const geo = bladeClump({ seed: 17 + ((rng() * 50) | 0), blades: 28, radius: 0.35, hMin: 0.9, hMax: 1.85, wBase: 0.018, lean: 0.26, dryShare: 0.15 });
     const mat = foliageMaterial(null, { sway: 0.3, translucency: 0.3, vertexColors: true, roughness: 0.7 });
     const pts = [];
+    const hornwortPts = [];
     for (let i = 0; i < 20; i++) {
       const a = rng() * Math.PI * 2, d = Math.sqrt(rng()) * 2.6;
       const px = it.x + Math.cos(a) * d * 1.25, pz = it.z + Math.sin(a) * d;
       pts.push({ x: px, y: wy(px, pz) - 0.28, z: pz, s: 0.7 + rng() * 0.6, ry: rng() * 6.28 });
+      hornwortPts.push({
+        x: px,
+        y: wy(px, pz) - 0.42 - rng() * 0.18,
+        z: pz,
+        ry: rng() * 6.28,
+        s: 0.72 + rng() * 0.52,
+        sy: 0.85 + rng() * 0.35
+      });
     }
     group.add(scatterInstances(geo, mat.mat, mat.depth, pts, { tint: 0.25 }));
+    const hornwort = coverCutoutPair('foliage_hornwort_feathery_weed_cutout', {
+      sway: 0.16,
+      translucency: 0.26,
+      color: 0xbfdcb8
+    });
+    if (hornwortPts.length) group.add(scatterInstances(cardGeometry(0.92, 1.18, 3), hornwort.mat, hornwort.depth, hornwortPts, { castShadow: false, tint: 0.18 }));
 
     const pads = [];
     const stemTransforms = [];
+    const lilyStemPts = [];
     for (let i = 0; i < 26; i++) {
       const a = rng() * Math.PI * 2, d = 1.4 + rng() * 2.5;
       const px = it.x + Math.cos(a) * d * 1.18, pz = it.z + Math.sin(a) * d;
@@ -298,6 +381,14 @@ function buildStructureVisual(group, it, spot, water, rng) {
       pads.push({ x: px, y: py, z: pz, s: 0.30 + rng() * 0.32, ry: rng() * 6.28 });
       const depP = Math.max(0.25, spot.depthAt(px, pz));
       stemTransforms.push({ x: px, y: py, z: pz, h: depP + 0.05, rx: (rng() - 0.5) * 0.16, rz: (rng() - 0.5) * 0.16 });
+      lilyStemPts.push({
+        x: px,
+        y: py - depP * 0.46,
+        z: pz,
+        ry: rng() * 6.28,
+        s: 0.42 + rng() * 0.18,
+        sy: Math.max(0.65, depP * 0.88)
+      });
     }
     group.add(lilyPads(pads));
     if (stemTransforms.length) {
@@ -316,6 +407,12 @@ function buildStructureVisual(group, it, spot, water, rng) {
       stems.computeBoundingSphere();
       group.add(stems);
     }
+    const lilyStem = coverCutoutPair('foliage_lily_stem_underwater_cutout', {
+      sway: 0.10,
+      translucency: 0.22,
+      color: 0xd3e2bf
+    });
+    if (lilyStemPts.length) group.add(scatterInstances(cardGeometry(0.48, 1.22, 3), lilyStem.mat, lilyStem.depth, lilyStemPts, { castShadow: false, tint: 0.10 }));
     it.r = 3.4; it.snag = 0.48; it.abrasion = 0.42; it.bonus = 1.78; it.weeds = true;
   }
 

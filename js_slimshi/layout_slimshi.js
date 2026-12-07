@@ -73,9 +73,29 @@ export function createLayout() {
       if (p.fit) p.fit(ctx, el, taken);
       const w = el.offsetWidth, h = el.offsetHeight;
       if (w < 2 || h < 2) { p.rect = null; continue; }
+      const manualPos = p.manual ? p.manual(ctx, el, taken) : null;
+      const manualRect = manualPos ? (() => {
+        const x = Math.min(Math.max(manualPos.x, ctx.pad), Math.max(ctx.pad, ctx.W - ctx.pad - w));
+        const y = Math.min(Math.max(manualPos.y, ctx.pad), Math.max(ctx.pad, ctx.H - ctx.pad - h));
+        return rect(x, y, w, h);
+      })() : null;
       const cand = p.places.map((f) => { const q = f(ctx, w, h, taken); return q ? rect(q.x, q.y, w, h) : null; });
       const hard = (r) => r && inside(r) && !hitsAny(r, taken, 5) && !hitsAny(r, ctx.crit, 6);
       const clean = (r) => hard(r) && !hitsAny(r, ctx.soft, 0);
+      if (manualRect && hard(manualRect)) {
+        p.cur = -1;
+        p.badT = p.betterT = 0;
+        p.cands = cand.map((r) => (r ? [Math.round(r.x), Math.round(r.y), Math.round(r.r - r.x), Math.round(r.b - r.y)] : null));
+        p.rect = manualRect;
+        el.classList.toggle('ghost', hitsAny(manualRect, ctx.crit, 0) || hitsAny(manualRect, ctx.soft, 0));
+        manualRect.id = p.el.id;
+        if (Math.abs((p.x ?? -1e4) - manualRect.x) > 0.5 || Math.abs((p.y ?? -1e4) - manualRect.y) > 0.5) {
+          el.style.left = `${Math.round(manualRect.x)}px`; el.style.top = `${Math.round(manualRect.y)}px`;
+          p.x = manualRect.x; p.y = manualRect.y;
+        }
+        taken.push(manualRect);
+        continue;
+      }
       // nothing clear anywhere: strongly penalize covering PiP/target (crit) or fixed docks (taken)
       const cost = (r) => {
         if (!r) return Infinity;

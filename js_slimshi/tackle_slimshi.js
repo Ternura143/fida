@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, damp, V } from './core_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
@@ -19,7 +19,9 @@ const MAT = {
   hammeredBlade: () => {
     const m = new THREE.MeshPhysicalMaterial({
       color: 0xecd89c, metalness: 0.95, roughness: 0.14,
-      clearcoat: 0.68, clearcoatRoughness: 0.06, side: THREE.DoubleSide
+      clearcoat: 0.68, clearcoatRoughness: 0.06, side: THREE.DoubleSide,
+      normalMap: customNormalTex('lure_hammered_spoon_dimple_normal_map', { repeat: [1, 1] }),
+      normalScale: new THREE.Vector2(0.30, 0.30)
     });
     applyCustomMap(m, 'map', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
       repeat: [1, 1], srgb: true,
@@ -621,7 +623,7 @@ function embossedGillPlate(rx = 0.0058, ry = 0.0074) {
 /* Holographic laser scale lure finish: composites `lure_holo_scale_slimshi.jpg` under the
    dorsal/belly airbrush and binds it as micro-scale bumpMap & iridescenceMap under thick urethane clearcoat! */
 const lureSkins = new Map();
-function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots = null, gill = true, foil = true, zebraGlow = false }) {
+function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots = null, gill = true, foil = true, zebraGlow = false, sideNormal = false }) {
   if (lureSkins.has(key)) return lureSkins.get(key);
   const W = 512, H = 256;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -689,6 +691,14 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
     iridescenceIOR: 1.68,
     iridescenceThicknessRange: [220, 580]
   });
+  if (sideNormal) {
+    m.normalMap = customNormalTex('lure_diamond_scale_gill_normal_map', {
+      repeat: [2, 1],
+      wrapS: THREE.RepeatWrapping,
+      wrapT: THREE.ClampToEdgeWrapping
+    });
+    m.normalScale = new THREE.Vector2(0.38, 0.38);
+  }
   if (key === 'jig') {
     applyCustomMap(m, 'map', 'lure_jig_zebra_luminous_foil_slimshi.jpg', {
       repeat: [2, 1],
@@ -921,7 +931,7 @@ export function createLure(kind) {
   if (kind === 'minnow') {
     // Holographic Ayu/Sardine jerkbait minnow: `lure_holo_scale_slimshi.jpg` flank under clearcoat, clear diving lip,
     // 3D amber eyes, nose Cross-Lock Snap, crimson blood-red strike-trigger belly treble & mirror-chrome tail treble
-    const skin = lureSkin('minnow', { back: '#163548', flank: '#b8d2de', belly: '#f6f4ec', stripe: 'rgba(238,208,118,0.45)', foil: true });
+    const skin = lureSkin('minnow', { back: '#163548', flank: '#b8d2de', belly: '#f6f4ec', stripe: 'rgba(238,208,118,0.45)', foil: true, sideNormal: true });
     const body = lureBody([[-0.04, 0.001], [-0.036, 0.0045], [-0.024, 0.0075], [-0.004, 0.0098], [0.014, 0.0102], [0.03, 0.0088], [0.038, 0.0065], [0.043, 0.0032], [0.045, 0.0005]], 0.78, 1.18, skin);
     sculptLure(body, (v) => {
       const u = clamp((v.z + 0.040) / 0.085, 0, 1);
@@ -1002,7 +1012,7 @@ export function createLure(kind) {
     };
   } else if (kind === 'popper') {
     // Topwater holographic shad/frog popper: crimson concave spitting cup, Cross-Lock Snap, feathered + tinsel tail treble
-    const skin = lureSkin('popper', { back: '#204628', flank: '#dcc878', belly: '#f6eed2', foil: true, spots: 'rgba(32,38,18,0.68)' });
+    const skin = lureSkin('popper', { back: '#204628', flank: '#dcc878', belly: '#f6eed2', foil: true, spots: 'rgba(32,38,18,0.68)', sideNormal: true });
     const body = lureBody([[-0.03, 0.0015], [-0.026, 0.0055], [-0.012, 0.0085], [0.008, 0.0105], [0.022, 0.0112], [0.026, 0.0112]], 1, 1, skin);
     sculptLure(body, (v) => {
       const u = clamp((v.z + 0.03) / 0.056, 0, 1);
@@ -1244,7 +1254,7 @@ export function createLure(kind) {
   } else {
     // VIB: lipless rattle crankbait with holographic gold-craw finish, dorsal Cross-Lock Snap,
     // crimson blood-red strike-trigger belly treble & mirror-chrome tail treble + high-freq rattle dynamics
-    const skin = lureSkin('vib', { back: '#4e2212', flank: '#e89644', belly: '#faecd8', stripe: 'rgba(90,32,16,0.35)', foil: true });
+    const skin = lureSkin('vib', { back: '#4e2212', flank: '#e89644', belly: '#faecd8', stripe: 'rgba(90,32,16,0.35)', foil: true, sideNormal: true });
     const body = lureBody([[-0.026, 0.001], [-0.02, 0.008], [-0.006, 0.0165], [0.008, 0.019], [0.018, 0.016], [0.024, 0.009], [0.026, 0.001]], 0.34, 1.06, skin);
     for (const sd of [-1, 1]) { const e = lureEye(0.0032, 0xf4a824); e.position.set(sd * 0.0060, 0.006, 0.017); e.rotation.z = -sd * Math.PI / 2; g.add(e); }
     for (const sd of [-1, 1]) {

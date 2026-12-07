@@ -503,6 +503,34 @@ function smoke(fx, at, { rate = 3, size = 0.6 } = {}) {
   };
 }
 
+function frostCracks(points) {
+  const map = customCutoutAlphaTex('vfx_ice_crack_frost_crystals_cutout', {
+    size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+  });
+  const mat = new THREE.MeshStandardMaterial({
+    map,
+    alphaMap: map,
+    transparent: true,
+    alphaTest: 0.12,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    color: 0xeaf6ff,
+    roughness: 0.3,
+    emissive: 0x8aaec0,
+    emissiveIntensity: 0.14
+  });
+  const g = new THREE.Group();
+  for (const p of points) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.h), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = p.rz || 0;
+    m.position.set(p.x, p.y, p.z);
+    m.renderOrder = 2.2;
+    g.add(m);
+  }
+  return g;
+}
+
 /* ---------- 冰湖 ---------- */
 
 export function buildIce(ctx) {
@@ -647,6 +675,14 @@ export function buildIce(ctx) {
   for (const [o, x, z, ry] of others) { o.position.set(x, 0, z); o.rotation.y = ry + Math.PI; root.add(o); }
   root.add(oldHoles(samplePoints(26, { x: -12, z: -22, w: 30, h: 20 }, (x, z) => (Math.hypot(x, z) < 2.5 ? null : {}), rng)));
   root.add(pressureRidge(new THREE.Vector3(-30, 0, -110), new THREE.Vector3(150, 0, -95), rng));
+  root.add(frostCracks([
+    { x: 0.8, y: 0.012, z: -1.6, w: 6.2, h: 5.4, rz: 0.18 },
+    { x: -6.0, y: 0.012, z: -9.8, w: 4.8, h: 4.2, rz: -0.42 },
+    { x: 6.2, y: 0.012, z: -9.2, w: 4.5, h: 3.8, rz: 0.74 },
+    { x: -3.8, y: 0.012, z: -39.8, w: 3.8, h: 3.2, rz: 1.12 },
+    { x: 29.6, y: 0.012, z: -34.5, w: 4.6, h: 3.8, rz: -0.36 },
+    { x: 55.4, y: 0.012, z: -75.2, w: 6.4, h: 5.6, rz: 0.52 }
+  ]));
   // footpath and sled tracks: darker compacted snow lines toward the camp
   const trackM = new THREE.MeshStandardMaterial({ color: 0xc8d0dc, roughness: 0.95, transparent: true, opacity: 0.55, depthWrite: false });
   for (const [x0, z0, x1, z1] of [[0, 3, -5.5, -10], [0, 3, -8.5, -5], [-8.5, -5, 58, -36], [-30, -20, 0, 3]]) {

@@ -631,7 +631,21 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'spot_stream', 'spot_surge', 'spot_villa', 'submerged_kelp_frond',
   'tacklebox_velvet_foam_slit', 'title_hero', 'title_ink_scroll_parchment', 'tool_gaff_brushed_316_steel',
   'tourney_banner_champion', 'vfx_caustics_chromatic_shimmer', 'vfx_wake_seafoam_lace_cutout',
-  'water_caustics_tile', 'water_normal_micro_wave', 'weathered_dock_wood', 'wet_moss_rock', 'wood_burl_reelseat'
+  'water_caustics_tile', 'water_normal_micro_wave', 'weathered_dock_wood', 'wet_moss_rock', 'wood_burl_reelseat',
+  'aqua_driftwood_sunken_bogwood', 'aqua_seiryu_dragon_stone_veins',
+  'arch_clay_roof_tiles_normal_map', 'arch_courtyard_curving_stone_path', 'arch_courtyard_stone_normal_map', 'arch_weathered_planks_normal_map',
+  'boat_hull_gelcoat_salt_waterline', 'boat_outboard_cowling_metallic', 'boat_upholstery_diamond_stitched_vinyl',
+  'cook_bamboo_steamer_weave_rim', 'cook_charcoal_ember_glow_bed', 'cook_endgrain_butcher_block_wet', 'cook_seasoned_carbon_wok_hammered',
+  'coral_staghorn_biolum_polyps',
+  'fish_fin_rays_normal_map', 'fish_scales_fine_trout_normal_map', 'fish_scales_large_carp_normal_map',
+  'foliage_drowned_cedar_snag_branch_cutout', 'foliage_hornwort_feathery_weed_cutout', 'foliage_kelp_seaweed_frond_cutout', 'foliage_lily_stem_underwater_cutout',
+  'harbor_rusted_mooring_bollard_iron', 'line_pe8_braided_weave_normal_map',
+  'lure_diamond_scale_gill_normal_map', 'lure_hammered_spoon_dimple_normal_map',
+  'prop_bait_bowl_frosted_graduated', 'prop_fishing_umbrella_uv_fabric', 'prop_keepnet_rubber_hex_ring_cutout', 'prop_pole_turret_anodized_blue_gold',
+  'reel_honeycomb_spool_normal_map', 'rock_coastal_barnacle_normal_map',
+  'rod_finish_crimson_gold_urushi', 'rod_finish_emerald_bamboo_chameleon', 'rod_finish_sapphire_cobalt_weave', 'rod_walnut_burl_reelseat_spacer',
+  'shellfish_ribbed_carapace_normal_map',
+  'vfx_chum_cloud_underwater_particles_cutout', 'vfx_ice_crack_frost_crystals_cutout', 'vfx_kitchen_rising_steam_wisp_cutout', 'vfx_stream_whitewater_foam_cascade_cutout'
 ]);
 
 const OPTIONAL_CUSTOM_STEM_ALLOWLIST = new Set();

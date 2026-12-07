@@ -6,7 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, V } from './core_slimshi.js';
 import { hookMesh, trebleHook, splitRing, lureEye, MAT } from './tackle_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customNormalTex } from './customtex_slimshi.js';
 
 const T = Array.from({ length: 8 }, () => new THREE.Vector3());
 const bobQ = new THREE.Quaternion();
@@ -391,7 +391,11 @@ export function iceJig() {
     );
   }
   spoonGeo.computeVertexNormals();
-  const spoonMat = new THREE.MeshPhysicalMaterial({ color: 0xeeb94c, metalness: 0.94, roughness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.04, iridescence: 0.55 });
+  const spoonMat = new THREE.MeshPhysicalMaterial({
+    color: 0xeeb94c, metalness: 0.94, roughness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.04, iridescence: 0.55,
+    normalMap: customNormalTex('lure_hammered_spoon_dimple_normal_map', { repeat: [1, 1] }),
+    normalScale: new THREE.Vector2(0.28, 0.28)
+  });
   applyCustomMap(spoonMat, 'map', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
     repeat: [1, 1], srgb: true,
     onApply: (m) => { m.color.setHex(0xfff6e2); }

@@ -444,6 +444,22 @@ export function createUI(game, engine) {
   const act = (s) => { initAudio(); sfx.click(); s.run(); };
   const rail = createRail(h, { id: 'rail', axis: 'col', onAction: act, lang: () => profile.settings.lang });
   const metabar = createRail(h, { id: 'metabar', axis: 'row', onAction: act, lang: () => profile.settings.lang });
+  let railCollapsed = !!profile.settings.mobileRailCollapsed;
+  let railForceOpen = false;
+  const railToggle = h('button', {
+    id: 'railToggle',
+    class: 'hidden',
+    onclick: () => {
+      const autoPeek = railToggle.classList.contains('auto-peek');
+      if (autoPeek) railForceOpen = !railForceOpen;
+      else {
+        railCollapsed = !railCollapsed;
+        profile.settings.mobileRailCollapsed = railCollapsed;
+        save();
+      }
+      sfx.click();
+    }
+  });
   const hint = h('div', { id: 'hint', 'aria-live': 'polite' });
   const signal = h('div', { id: 'signal', class: 'shadowed' });
   const pipLabel = h('div', { id: 'pipLabel', class: 'shadowed' });
@@ -492,7 +508,7 @@ export function createUI(game, engine) {
   // the bottom-centre stack: what the hands are doing now, then the hint under it
   const bc = h('div', { id: 'bc' }, flyMeter, raidHud, reelbox, hint);
   put(tl, where, cond, chumChip);
-  hud.append(tl, ledger, rail.el, rail.more, metabar.el, metabar.more, fishbar, F.edge, signal, pipLabel, fight, sonar, flasher, card, br, bc);
+  hud.append(tl, ledger, rail.el, rail.more, railToggle, metabar.el, metabar.more, fishbar, F.edge, signal, pipLabel, fight, sonar, flasher, card, br, bc);
   root.append(hud, toasts);
   /* the first-time tutorials, one per method (coach_slimshi.js): a card that names the step and
      shows its keys, and a ring round the control or readout it is about */
@@ -1492,6 +1508,38 @@ export function createUI(game, engine) {
               }
             }
           )),
+          ...(ui.mobile && ui.mobile.getThumbPrefs && ui.mobile.setThumbPrefs ? (() => {
+            const prefs = ui.mobile.getThumbPrefs();
+            const liftOut = h('b', { class: 'clockread', style: { minWidth: '42px', textAlign: 'right' } }, `${Math.round(prefs.lift)}px`);
+            const insetOut = h('b', { class: 'clockread', style: { minWidth: '42px', textAlign: 'right' } }, `${Math.round(prefs.inset)}px`);
+            const liftInp = h('input', {
+              type: 'range', min: -18, max: 54, step: 2, value: prefs.lift, class: 'clock',
+              'aria-label': Z('拇指操控台高度', 'Thumb Pad Height'),
+              oninput: (e) => {
+                const next = clamp(+e.target.value, -18, 54);
+                liftOut.textContent = `${Math.round(next)}px`;
+                ui.mobile.setThumbPrefs({ lift: next, inset: +insetInp.value });
+              }
+            });
+            const insetInp = h('input', {
+              type: 'range', min: -4, max: 34, step: 2, value: prefs.inset, class: 'clock',
+              'aria-label': Z('拇指边距', 'Thumb Pad Inset'),
+              oninput: (e) => {
+                const next = clamp(+e.target.value, -4, 34);
+                insetOut.textContent = `${Math.round(next)}px`;
+                ui.mobile.setThumbPrefs({ lift: +liftInp.value, inset: next });
+              }
+            });
+            return [
+              h('div', { class: 'set-sec' }, Z('移动端 HUD 与双拇指操控台', 'Mobile HUD & Thumb Zones')),
+              row(Z('拇指操控台高度', 'Thumb Pad Height'), h('div', { class: 'clockrow' }, liftInp, liftOut)),
+              row(Z('拇指边距', 'Thumb Pad Inset'), h('div', { class: 'clockrow' }, insetInp, insetOut)),
+              row(Z('界面模块位置', 'HUD Module Layout'), h('div', { class: 'acts' },
+                h('button', { class: 'btn', onclick: () => { ui.mobile.resetLayout(); liftInp.value = 0; insetInp.value = 0; liftOut.textContent = '0px'; insetOut.textContent = '0px'; } }, Z('恢复默认位置', 'Restore Defaults')),
+                h('span', { class: 'warn', style: { color: 'var(--ink-3)', maxWidth: '24em' } }, Z('拖动声呐、冰盘、搏鱼卡片和双拇指角标即可记住你自己的位置。', 'Drag sonar, flasher, fight card, or thumb anchors to save your layout.'))
+              ))
+            ];
+          })() : []),
 
           swim && h('div', { class: 'set-sec' }, Z('钓场环境', 'Swim Environment')),
           swim && row(Z('时间', 'Time'), seg([['dawn', Z('黎明', 'Dawn')], ['morning', Z('上午', 'Morning')], ['noon', Z('正午', 'Noon')], ['golden', Z('傍晚', 'Golden')], ['dusk', Z('黄昏', 'Dusk')], ['night', Z('夜里', 'Night')]], game.timeName, (v) => { game.setTime(v); renderWhere(); })),
@@ -1669,6 +1717,7 @@ export function createUI(game, engine) {
     // the strip along the bottom of a phone is the fight's own ground: it claims it before
     // the fish bar does, which then settles just above it
     rank: () => (portraitNow() ? -1 : 1),
+    manual: (c, el) => mobRig.manualRect ? mobRig.manualRect('fight', c, el) : null,
     // in the bottom strip it is as wide as the window allows, and the dock is hidden by then
     fit: (c, el, tk) => {
       // on mobile portrait, fight instrument strip sits cleanly across full width above both thumb controls
@@ -1699,7 +1748,7 @@ export function createUI(game, engine) {
     (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
     scanSide(false), scanCentred] });
   // the ice flasher: bottom left, else beside the instrument card, else down either side
-  layout.add({ el: flasher, rank: () => 4, places: [
+  layout.add({ el: flasher, rank: () => 4, manual: (c, el) => mobRig.manualRect ? mobRig.manualRect('flasher', c, el) : null, places: [
     (c, w, hh) => ({ x: c.pad, y: c.H - c.pad - hh }),
     besideNamed('fight'),
     (c, w, hh) => ({ x: c.pad, y: c.tlB + 10 }),
@@ -1771,17 +1820,36 @@ export function createUI(game, engine) {
     const zh = zhNow();
     const playing = game.state === 'play' && !ui.screen;
     const narrow = W < 640, portrait = W < H;
+    const shortLandscape = H <= 500 && W > H;
     const calmWait = !!(playing && m && ['waiting', 'settling', 'drift', 'retrieve', 'jig', 'drop'].includes(m.state));
     hud.classList.toggle('calm-wait', calmWait);
     hud.classList.toggle('fighting', !!(playing && m && m.state === 'fight'));
     hud.classList.toggle('revealing', game.state === 'reveal');
     hud.classList.toggle('narrow', narrow);
     hud.classList.toggle('portrait', portrait);
+    hud.classList.toggle('short-landscape', shortLandscape);
     hud.classList.toggle('coarse', !!game.input.touch);
+    hud.classList.toggle('mobile-ui', !!game.input.touch);
     for (const d of [rail, metabar]) d.el.classList.toggle('coarse', !!game.input.touch);
     metabar.el.classList.toggle('tiny', narrow);
     // the desk is for between casts: it steps aside while a fish is on a small screen
     metabar.el.classList.toggle('hidden', !!(narrow && m && m.state === 'fight' && playing));
+    const railAutoPeekWanted = !!(game.input.touch && playing && (shortLandscape || (m && m.state === 'fight')));
+    if (!railAutoPeekWanted) railForceOpen = false;
+    const railAutoPeek = railAutoPeekWanted && !railForceOpen;
+    rail.el.classList.toggle('rail-peek', railCollapsed || railAutoPeek);
+    rail.el.classList.toggle('auto-peek', railAutoPeek);
+    rail.el.classList.toggle('short-grid', shortLandscape);
+    const showRailToggle = !!(game.input.touch && playing);
+    railToggle.classList.toggle('hidden', !showRailToggle);
+    railToggle.classList.toggle('auto-peek', railAutoPeekWanted);
+    if (showRailToggle) {
+      const collapsedNow = rail.el.classList.contains('rail-peek');
+      const railTxt = collapsedNow
+        ? (zh ? '▴ 展开工具栏' : '▴ Expand Tools')
+        : (zh ? '▾ 收起工具栏' : '▾ Collapse Tools');
+      if (railToggle._t !== railTxt) { railToggle.textContent = railTxt; railToggle._t = railTxt; }
+    }
     // the cards other modules hang on the HUD join the top-left column, so the layout
     // counts them with the rest of the furniture instead of finding them in its way
     for (const id of ['tourney', 'so-chip']) {
@@ -2071,6 +2139,11 @@ export function createUI(game, engine) {
     const tlr = tl.getBoundingClientRect();
     const fixed = [rectOf(tl), rectOf(ledger)];
     const rr = rectOf(rail.el); rr.id = 'rail'; fixed.push(rr);
+    if (!railToggle.classList.contains('hidden')) {
+      railToggle.style.top = `${Math.max(mbr.b + 6, rr.y - 34)}px`;
+      railToggle.style.right = `${Math.max(8, W - rr.r)}px`;
+      fixed.push(rectOf(railToggle));
+    }
     if (vis(metabar.el)) { const m2 = rectOf(metabar.el); m2.id = 'metabar'; fixed.push(m2); }
     for (const mo of mobObs) fixed.push(mo);
     for (const el of [sonar, pipLabel, rail.more, metabar.more, document.getElementById('devchip'), document.getElementById('devstats')]) if (vis(el) && (el !== pipLabel || +pipLabel.style.opacity > 0)) fixed.push(rectOf(el));

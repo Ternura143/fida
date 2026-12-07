@@ -13,7 +13,7 @@ import { scanRocks, scanProp, wetRock } from './scan_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, bus, FOG_GLSL } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -313,6 +313,62 @@ function patchStemmedSurface(mat, stem, opts = {}) {
   return out;
 }
 
+function applyLinearNormal(mat, stem, repeat = [1, 1], scale = 1.0) {
+  const nm = customNormalTex(stem, { repeat });
+  if (!nm || !mat) return mat;
+  mat.normalMap = nm;
+  if (mat.normalScale) mat.normalScale.set(scale, scale);
+  else mat.normalScale = new THREE.Vector2(scale, scale);
+  mat.needsUpdate = true;
+  return mat;
+}
+
+function courtyardStonePathMaterial(length, width = 1.35) {
+  const m = new THREE.MeshStandardMaterial({
+    color: 0xd8d3c6,
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
+  const rep = [Math.max(1.1, width * 0.95), Math.max(1.5, length / 1.35)];
+  applyCustomMap(m, 'map', 'arch_courtyard_curving_stone_path', {
+    repeat: rep, srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe8e1d2); }
+  });
+  applyLinearNormal(m, 'arch_courtyard_stone_normal_map', rep, 0.92);
+  return m;
+}
+
+function addCourtyardStonePath(root, h, points, { width = 1.35, lift = 0.035 } = {}) {
+  if (!root || !points || points.length < 2) return;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [ax, az] = points[i];
+    const [bx, bz] = points[i + 1];
+    const dx = bx - ax, dz = bz - az;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+    const ang = Math.atan2(dx, dz);
+    const cs = Math.cos(ang), sn = Math.sin(ang);
+    const geo = new THREE.PlaneGeometry(width, len, 1, Math.max(8, Math.round(len * 3)));
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      const lx = pos.getX(k), lz = pos.getZ(k);
+      const wx = mx + lx * cs + lz * sn;
+      const wz = mz - lx * sn + lz * cs;
+      pos.setXYZ(k, wx, h(wx, wz) + lift, wz);
+    }
+    geo.computeVertexNormals();
+    const strip = new THREE.Mesh(geo, courtyardStonePathMaterial(len, width));
+    strip.receiveShadow = true;
+    strip.renderOrder = 1.15;
+    root.add(strip);
+  }
+}
+
 function patchJiangnanArchitecture(group) {
   if (!group) return group;
   group.traverse((o) => {
@@ -325,10 +381,12 @@ function patchJiangnanArchitecture(group) {
     const zSpan = bb.max.z - bb.min.z;
     const lum = o.material.color ? (o.material.color.r + o.material.color.g + o.material.color.b) / 3 : 1;
     if (ySpan < 0.28 && Math.max(xSpan, zSpan) > 0.55) {
+      const rep = [Math.max(1.5, xSpan * 0.7), Math.max(1.5, zSpan * 0.7)];
       o.material = patchStemmedSurface(o.material, 'arch_jiangnan_grey_clay_roof_tiles', {
-        repeat: [Math.max(1.5, xSpan * 0.7), Math.max(1.5, zSpan * 0.7)],
+        repeat: rep,
         srgb: true
       });
+      applyLinearNormal(o.material, 'arch_clay_roof_tiles_normal_map', rep, 0.95);
       return;
     }
     if (lum > 0.58 && ySpan > 0.5) {
@@ -464,6 +522,7 @@ export function buildReservoir(ctx) {
   const h = reservoirH;
   const rng = seeded(42);
   const q = quality(ctx);
+  const fx = ctx.fx;
   const shoreZ = findShore(h, 0, -40, 40);
 
   // woods: denser in the hollows and on the north-facing slopes, none on rock or in the water
@@ -709,6 +768,9 @@ export function buildReservoir(ctx) {
   // the bait boxes and the bucket stand on the boards, inside the rim (the deck is 1.9 m wide)
   const deckTop = swim.seatY - 0.44 + 0.024;
   const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
+  const thermosSteamLocal = (boxes.userData && boxes.userData.steamLocal) ? boxes.userData.steamLocal.clone() : new THREE.Vector3(0.62, 0.35, 0.02);
+  const thermosSteamWorld = new THREE.Vector3();
+  let thermosSteamAcc = 0;
   const bucket = P.aeratedBucket(); bucket.position.set(0.62, deckTop, swim.front + 1.72); bucket.rotation.y = 1.1; root.add(bucket);
   const creel = P.bambooCreel(); creel.position.set(-0.26, deckTop, swim.front + 1.76); creel.rotation.y = -0.45; creel.scale.setScalar(0.9); root.add(creel);
   // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
@@ -726,6 +788,7 @@ export function buildReservoir(ctx) {
     const walkMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xc8baa0, roughness: 0.88 });
     applyOptionalCustomStem(walkMat, 'arch_weathered_boardwalk_planks', { repeat: [1.4, 3.4], srgb: true });
     applyCustomMap(walkMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
+    applyLinearNormal(walkMat, 'arch_weathered_planks_normal_map', [1.4, 3.4], 0.88);
     for (let i = 0; i < 4; i++) {
       const bz = shoreZ + 1.15 + i * 0.34;
       const plank = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.045, 0.28), walkMat));
@@ -763,7 +826,24 @@ export function buildReservoir(ctx) {
     },
     defaults: { time: 'dawn', weather: 'mist' },
     fog: makeFog(0xb9c3c6, 0.02, 0.1),
-    update(dt, t) { swim.update && swim.update(dt, t); },
+    update(dt, t) {
+      swim.update && swim.update(dt, t);
+      if (fx && fx.steam) {
+        thermosSteamAcc += dt * 2.4;
+        while (thermosSteamAcc > 1) {
+          thermosSteamAcc -= 1;
+          thermosSteamWorld.copy(thermosSteamLocal);
+          boxes.localToWorld(thermosSteamWorld);
+          fx.steam(thermosSteamWorld.x, thermosSteamWorld.y, thermosSteamWorld.z, 1, {
+            life: 1.5 + Math.random() * 0.9,
+            size: 0.14 + Math.random() * 0.04,
+            alpha: 0.18,
+            color: [0.96, 0.97, 0.98],
+            wobble: 0.05
+          });
+        }
+      }
+    },
     dispose() { root.traverse((o) => { if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose(); }); }
   };
   populateSpotStructures(spot, {
@@ -1047,6 +1127,7 @@ export function buildDitch(ctx) {
     const ditchBoardMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xbca98e, roughness: 0.88 });
     applyOptionalCustomStem(ditchBoardMat, 'arch_weathered_boardwalk_planks', { repeat: [1.4, 3.4], srgb: true });
     applyCustomMap(ditchBoardMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
+    applyLinearNormal(ditchBoardMat, 'arch_weathered_planks_normal_map', [1.4, 3.4], 0.88);
     // 4 planks covering [W + 0.345, W + 1.775] so both the stool and bucket sit 100% on the boards
     for (let i = 0; i < 4; i++) {
       const bd = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.036, 1.85), ditchBoardMat));
@@ -1327,6 +1408,8 @@ export function buildVilla(ctx) {
     }
     const w = patchJiangnanArchitecture(PL.gardenWall(L, 2.8)); w.position.set(x, lo - 0.25, z); w.rotation.y = r; root.add(w);
   }
+  addCourtyardStonePath(root, h, [[-0.4, -1.4], [-2.4, -6.0], [-6.8, -11.8], [-11.4, -16.2], [-18.4, -18.0]], { width: 1.45, lift: 0.040 });
+  addCourtyardStonePath(root, h, [[1.6, -2.2], [4.8, -7.6], [7.6, -15.0], [8.8, -24.0], [9.2, -34.2]], { width: 1.25, lift: 0.040 });
   for (const [x, z, sd] of [[-14, -40, 1], [24, -36, 2], [30, -6, 3], [-30, -6, 4], [-8, -44, 5]]) {
     const b = upgradeBambooGroveCutout(PL.bamboo(sd, 11), sd);
     b.position.set(x, h(x, z), z);
@@ -1741,6 +1824,13 @@ export function buildHarbor(ctx) {
     const pierJetty = scanProp('modular_wooden_pier', { scale: 1.15, ry: -0.75, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
     pierJetty.position.set(232, -2.4, -468);
     root.add(pierJetty);
+    for (const [x, y, z, ry, s] of [[229.6, 0.24, -467.6, 0.28, 0.95], [233.8, 0.24, -470.8, -0.62, 0.92]]) {
+      const bollard = PL.mooringBollard();
+      bollard.position.set(x, y, z);
+      bollard.rotation.y = ry;
+      bollard.scale.setScalar(s);
+      root.add(bollard);
+    }
     // 3-pile lashed offshore channel-marker timber dolphins encrusted with barnacles & sea-lettuce at waterline
     root.add(buildBarnaclePilingCluster([
       { x: -35.8, z: -57.8, botY: -3.2, topY: 2.35, r: 0.16, leanX: 0.04, leanZ: 0.03 },
@@ -2113,6 +2203,8 @@ export function buildNeighbor(ctx) {
   root.add(house);
   // a low yard wall either side of the house, tying it to the garden, framed by Jiangnan Moso bamboo
   for (const sx of [-1, 1]) { const yw = patchJiangnanArchitecture(PL.gardenWall(9, 1.4)); yw.position.set(sx * 11, 0.25, -16); root.add(yw); }
+  addCourtyardStonePath(root, h, [[-0.3, -13.4], [-0.1, -11.2], [0.0, -8.8], [0.1, -6.2], [0.2, -3.8], [0.4, -1.6]], { width: 1.38, lift: 0.038 });
+  addCourtyardStonePath(root, h, [[1.8, -11.0], [4.4, -8.8], [7.1, -5.5], [9.6, -2.2]], { width: 1.08, lift: 0.038 });
   for (const [bx, bz, sd] of [[-9.6, -13.2, 6], [9.6, -12.8, 7], [-11.2, -4.8, 8]]) {
     const bg = upgradeBambooGroveCutout(PL.bamboo(sd, 9), sd);
     bg.position.set(bx, h(bx, bz), bz);

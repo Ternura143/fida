@@ -5,10 +5,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { tex, pbr, seeded, clamp, lerp } from './core_slimshi.js';
-import { woodMat, metal, plastic, shadowed, lantern, streetLamp, sign, bakeStatic, netTexture } from './props_slimshi.js';
+import { woodMat, metal, plastic, shadowed, lantern, streetLamp, sign, bakeStatic } from './props_slimshi.js';
 import { rockGeometry, rockMaterial, foliageMaterial, bladeClump, scatterInstances } from './nature_slimshi.js';
 import { wetRock } from './scan_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customNormalTex, customCutoutAlphaTex } from './customtex_slimshi.js';
 
 function canvasTex(w, h, draw, repeat = [1, 1]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -17,6 +17,16 @@ function canvasTex(w, h, draw, repeat = [1, 1]) {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat);
   return t;
+}
+
+function applyLinearNormal(mat, stem, repeat = [1, 1], scale = 1.0) {
+  const nm = customNormalTex(stem, { repeat });
+  if (!nm || !mat) return mat;
+  mat.normalMap = nm;
+  if (mat.normalScale) mat.normalScale.set(scale, scale);
+  else mat.normalScale = new THREE.Vector2(scale, scale);
+  mat.needsUpdate = true;
+  return mat;
 }
 
 /* ---------- garden pieces ---------- */
@@ -80,6 +90,7 @@ export function pavilion({ size = 4.2, height = 2.7 } = {}) {
   }
   geo.computeVertexNormals();
   const roofMat = new THREE.MeshStandardMaterial({ map: tileTex(), roughness: 0.7, side: THREE.DoubleSide, metalness: 0.1 });
+  applyLinearNormal(roofMat, 'arch_clay_roof_tiles_normal_map', [6, 3], 0.95);
   const roof = shadowed(new THREE.Mesh(geo, roofMat));
   roof.position.y = 0.5 + height + 0.05;
   g.add(roof);
@@ -254,6 +265,7 @@ export function farmhouse({ w = 13, d = 8, storey = 3.1, floors = 2 } = {}) {
     const slopeL = Math.hypot(half, rise);
     const roofTex = tileTex(); roofTex.repeat.set(len / 1.6, slopeL / 1.2);
     const roofM = new THREE.MeshStandardMaterial({ map: roofTex, color: 0x8a8e90, roughness: 0.72, side: THREE.DoubleSide });
+    applyLinearNormal(roofM, 'arch_clay_roof_tiles_normal_map', [len / 1.6, slopeL / 1.2], 0.95);
     for (const sgn of [-1, 1]) {
       const geo = new THREE.PlaneGeometry(len, slopeL, Math.round(len / 0.22), 4);
       const p = geo.attributes.position;
@@ -1092,7 +1104,16 @@ export function umbrella({ color = 0x2f6a4e, radius = 1.25 } = {}) {
     p.setY(i, p.getY(i) - sag);
   }
   canopyGeo.computeVertexNormals();
-  const canopy = shadowed(new THREE.Mesh(canopyGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.85, side: THREE.DoubleSide })));
+  const canopyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.85, side: THREE.DoubleSide });
+  applyCustomMap(canopyMat, 'map', 'prop_fishing_umbrella_uv_fabric', {
+    repeat: [1.55, 1.55], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe2e8e4); }
+  });
+  applyCustomMap(canopyMat, 'bumpMap', 'prop_fishing_umbrella_uv_fabric', {
+    repeat: [1.55, 1.55], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.010; }
+  });
+  const canopy = shadowed(new THREE.Mesh(canopyGeo, canopyMat));
   canopy.position.y = 2.25;
   g.add(canopy);
   const ribM = metal(0x3a3e40, 0.4);
@@ -1131,6 +1152,7 @@ export function baitBoxes() {
   const cap = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 16), plastic(0x2a2e30, 0.5)));
   cap.position.set(0.62, 0.29, 0.02);
   g.add(thermos, cap);
+  g.userData.steamLocal = new THREE.Vector3(0.62, 0.35, 0.02);
   return bakeStatic(g);
 }
 
@@ -1217,6 +1239,32 @@ export function buoy(color = 0xe05a2a) {
   return g;
 }
 
+export function mooringBollard() {
+  const g = new THREE.Group();
+  const iron = new THREE.MeshStandardMaterial({ color: 0x8a7d6e, metalness: 0.82, roughness: 0.58 });
+  applyCustomMap(iron, 'map', 'harbor_rusted_mooring_bollard_iron', {
+    repeat: [1.1, 1.1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd0c0ac); }
+  });
+  applyCustomMap(iron, 'bumpMap', 'harbor_rusted_mooring_bollard_iron', {
+    repeat: [1.1, 1.1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.016; }
+  });
+  const base = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.42, 20), iron));
+  base.position.y = 0.21;
+  const head = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 16), iron));
+  head.position.y = 0.47;
+  const hornGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.38, 14);
+  hornGeo.rotateZ(Math.PI / 2);
+  const horn = shadowed(new THREE.Mesh(hornGeo, iron));
+  horn.position.y = 0.49;
+  const rim = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.012, 8, 20), iron));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.36;
+  g.add(base, head, horn, rim);
+  return bakeStatic(g);
+}
+
 /* ---------- the angler's dock, rebuilt ----------
    Drop-in for the props module's fishingPlatform (same arguments, same returned shape). Boards
    are boards here: nine lengths of timber each with its own uv window and tint, bevelled
@@ -1228,17 +1276,14 @@ const dockWood = (() => {
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   const mk = (color) => {
     const m = new THREE.MeshStandardMaterial({ map, color, roughness: 0.86, metalness: 0 });
-    m.normalMap = tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 });
-    m.normalScale.set(0.65, 0.65);
     applyCustomMap(m, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
+    applyLinearNormal(m, 'arch_weathered_planks_normal_map', [1, 1], 0.82);
     return m;
   };
   return [mk(0xc6b89e), mk(0xd2c4aa), mk(0xb5a48a), mk(0xdcd0b6)];
 })();
 const dockEdgeMat = (() => {
   const m = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0xb39f84, roughness: 0.82 });
-  m.normalMap = tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 });
-  m.normalScale.set(0.75, 0.75);
   applyCustomMap(m, 'map', 'prop_wooden_dock_wet_moss_edge_slimshi.jpg', {
     repeat: [1.2, 1], srgb: true,
     onApply: (mt) => { mt.color.setHex(0xd9d1bd); }
@@ -1247,6 +1292,7 @@ const dockEdgeMat = (() => {
     repeat: [1.2, 1], srgb: false,
     onApply: (mt) => { mt.bumpScale = 0.016; }
   });
+  applyLinearNormal(m, 'arch_weathered_planks_normal_map', [1.2, 1], 0.88);
   return m;
 })();
 
@@ -1291,8 +1337,9 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
      driven into the bed, and X-braces between the piles on every side so the deck cannot
      rack. The piles are dark with age and take a wet band and a green-brown film below the
      waterline from the shader (the same as the rocks), not a painted block. */
-  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x9c8c74, roughness: 0.92 });
+  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0x9c8c74, roughness: 0.92 });
   applyCustomMap(beamM, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
+  applyLinearNormal(beamM, 'arch_weathered_planks_normal_map', [1, 1], 0.84);
   const pileBase = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x766858, roughness: 0.9 });
   applyCustomMap(pileBase, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
   const pileM = wetRock(pileBase, { waterY: 0, wet: 0.22, moss: 0.0 });
@@ -1350,6 +1397,14 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
 
   const rest = new THREE.Group();
   const rm = metal(0x2d3236, 0.35);
+  applyCustomMap(rm, 'map', 'prop_pole_turret_anodized_blue_gold', {
+    repeat: [1.4, 1.4], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd2d9e8); }
+  });
+  applyCustomMap(rm, 'bumpMap', 'prop_pole_turret_anodized_blue_gold', {
+    repeat: [1.4, 1.4], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.010; }
+  });
   const post = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8), rm));
   post.position.y = 0.25; post.rotation.x = 0.35;
   const fork = new THREE.Group();
@@ -1364,8 +1419,15 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   const keep = new THREE.Group();
   const ring = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.008, 6, 28), metal(0x6c7276)));
   ring.rotation.x = Math.PI / 2;
-  const netMap = netTexture(14, 'rgba(36,52,40,1)', 256, 2);
-  const netM = new THREE.MeshStandardMaterial({ map: netMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  const netMap = customCutoutAlphaTex('prop_keepnet_rubber_hex_ring_cutout', {
+    size: 512, low: 8, high: 38, chromaWeight: 0.58, clampEdge: true
+  });
+  netMap.wrapS = netMap.wrapT = THREE.RepeatWrapping;
+  netMap.repeat.set(2.8, 5.2);
+  const netM = new THREE.MeshStandardMaterial({
+    map: netMap, alphaMap: netMap, alphaTest: 0.34, side: THREE.DoubleSide,
+    roughness: 0.88, color: 0x4e5c4f
+  });
   const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 1.4, 20, 6, true), netM);
   tube.position.y = -0.7;
   const pole = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.4, 6), metal(0x3a3f43)));
@@ -1374,7 +1436,16 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   keep.position.set(width / 2 + 0.25, 0.04, front + 0.6);
   g.add(keep);
 
-  const bowl = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.06, 20, 1, true), plastic(0x3f7d68, 0.5)));
+  const bowlMat = plastic(0x3f7d68, 0.5);
+  applyCustomMap(bowlMat, 'map', 'prop_bait_bowl_frosted_graduated', {
+    repeat: [1.1, 1.1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe2efe8); mt.roughness = 0.62; }
+  });
+  applyCustomMap(bowlMat, 'bumpMap', 'prop_bait_bowl_frosted_graduated', {
+    repeat: [1.1, 1.1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.008; }
+  });
+  const bowl = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.06, 20, 1, true), bowlMat));
   bowl.material.side = THREE.DoubleSide;
   bowl.position.set(-0.55, height + 0.05, front + depth - 0.5);
   const dough = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 1 })));

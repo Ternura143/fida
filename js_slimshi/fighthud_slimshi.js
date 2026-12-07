@@ -601,6 +601,78 @@ export function createFightHud(h, game) {
       #hud.portrait #fight .steer-compass { padding: 4px 7px 5px; }
       #hud.portrait #fight .steer-track { height: 22px; }
       #hud.portrait #fight .target-zone .tz-lbl { font-size: 9.5px; }
+      #hud.portrait #fishbar {
+        width: min(94vw, 370px);
+        padding: 6px 10px 7px;
+        border-radius: 12px;
+      }
+      #hud.portrait #fishbar .nm {
+        font-size: 18px;
+        gap: 5px;
+      }
+      #hud.portrait #fishbar .mode-seal,
+      #hud.portrait #fishbar .dist-pill {
+        font-size: 10px;
+      }
+      #hud.portrait #fishbar .fb-stages {
+        display: none;
+      }
+      #hud.portrait #fishbar .tag {
+        margin-top: 5px;
+        font-size: 12.5px;
+        min-height: 1.2em;
+      }
+      #hud.short-landscape #fight {
+        width: min(322px, calc(100vw - 24px));
+        padding: 7px 9px 8px;
+        gap: 4px 8px;
+      }
+      #hud.short-landscape #fight .dialbox,
+      #hud.short-landscape #fight .dial {
+        width: 112px;
+      }
+      #hud.short-landscape #fight .dial {
+        height: 60px;
+      }
+      #hud.short-landscape #fight .num {
+        font-size: 15px;
+      }
+      #hud.short-landscape #fight .cap,
+      #hud.short-landscape #fight .fh-side {
+        font-size: 10.5px;
+      }
+      #hud.short-landscape #fight .fh-mode-head {
+        display: none;
+      }
+      #hud.short-landscape #fight .steer-compass {
+        padding: 4px 7px 5px;
+      }
+      #hud.short-landscape #fight .steer-track {
+        height: 20px;
+      }
+      #hud.short-landscape #fight .pump-badge {
+        padding: 3px 8px;
+        font-size: 10.5px;
+      }
+      #hud.short-landscape #fishbar {
+        width: min(420px, 60vw);
+        padding: 5px 9px 6px;
+        border-radius: 12px;
+      }
+      #hud.short-landscape #fishbar .nm {
+        font-size: 17px;
+      }
+      #hud.short-landscape #fishbar .mode-seal,
+      #hud.short-landscape #fishbar .dist-pill {
+        font-size: 10px;
+      }
+      #hud.short-landscape #fishbar .fb-stages {
+        display: none;
+      }
+      #hud.short-landscape #fishbar .tag {
+        margin-top: 4px;
+        font-size: 12px;
+      }
 
       @media (min-width: 1800px) and (min-height: 950px) {
         #hud:not(.portrait) #fight { width: 456px; padding: 14px 18px 13px 14px; }

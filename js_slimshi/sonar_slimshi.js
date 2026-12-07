@@ -60,10 +60,22 @@ export function echoOf(L, pxPerM, kg = null) {
 }
 
 export function createSonar(canvas) {
-  const W = canvas.width, H = canvas.height, AX = 30, TW = W - AX;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(1, Math.round(canvas.clientWidth || canvas.width || 1));
+  const cssH = Math.max(1, Math.round(canvas.clientHeight || canvas.height || 1));
+  const W = cssW;
+  const H = cssH;
+  const AX = 30, TW = W - AX;
+  if (!canvas.style.width) canvas.style.width = `${cssW}px`;
+  if (!canvas.style.height) canvas.style.height = `${cssH}px`;
+  canvas.width = Math.max(1, Math.round(W * dpr));
+  canvas.height = Math.max(1, Math.round(H * dpr));
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
   const trace = document.createElement('canvas'); trace.width = TW; trace.height = H;
   const tc = trace.getContext('2d');
+  tc.imageSmoothingEnabled = false;
   tc.fillStyle = 'rgb(6,14,34)'; tc.fillRect(0, 0, TW, H);
   const colImg = tc.createImageData(1, H);
   const v = new Float32Array(H);
@@ -73,6 +85,8 @@ export function createSonar(canvas) {
   const arches = [];
   const icons = [];
   const S = { fishId: true, draw, reset };
+  const SERIF = '"Fida Formal Serif", "Iowan Old Style", Georgia, serif';
+  const MONO = '"SFMono-Regular", "Roboto Mono", "Fida Mono", ui-monospace, Menlo, monospace';
 
   function reset() {
     tc.fillStyle = 'rgb(6,14,34)'; tc.fillRect(0, 0, TW, H);
@@ -227,10 +241,12 @@ export function createSonar(canvas) {
     const zh = profile.settings.lang !== 'en';
     const compact = (canvas.clientWidth || W) < 155;
 
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
     ctx.drawImage(trace, AX, 0);
     // depth grid and ruler
     ctx.fillStyle = '#071119'; ctx.fillRect(0, 0, AX, H);
-    ctx.font = compact ? '700 10.5px ui-monospace, Menlo, monospace' : '500 9px ui-monospace, Menlo, monospace';
+    ctx.font = compact ? `700 10.5px ${MONO}` : `600 9.5px ${MONO}`;
     ctx.textAlign = 'right';
     const step = maxD > 60 ? 20 : maxD > 24 ? 10 : 5;
     for (let d = step; d < maxD; d += step) {
@@ -243,7 +259,7 @@ export function createSonar(canvas) {
 
     if (S.fishId) {
       ctx.textAlign = 'center';
-      ctx.font = compact ? '700 10px ui-monospace, Menlo, monospace' : '600 9px ui-monospace, Menlo, monospace';
+      ctx.font = compact ? `700 10px ${MONO}` : `600 9.5px ${MONO}`;
       for (const ic of icons) {
         const x = AX + TW - 1 - ic.age;
         if (x < AX + 6) continue;
@@ -273,7 +289,7 @@ export function createSonar(canvas) {
       ctx.stroke();
       if (F.modeState === 'drop' && inZone && !compact) {
         const msg = zh ? '● 到鱼层 · 点左键' : '● In Zone · Click!';
-        ctx.font = '700 11px var(--sans, sans-serif)';
+        ctx.font = `700 11px ${SERIF}`;
         const bw = ctx.measureText(msg).width + 12;
         const by = clamp((y0 + y1) * 0.5 - 9, 20, H - 68);
         ctx.fillStyle = 'rgba(10,36,28,.92)';
@@ -301,7 +317,7 @@ export function createSonar(canvas) {
       ctx.lineWidth = 1.4;
       ctx.strokeRect(bx, by, bw, bh);
       ctx.fillStyle = '#fff';
-      ctx.font = '700 10.5px var(--sans, sans-serif)';
+      ctx.font = `700 10.5px ${SERIF}`;
       ctx.textAlign = 'center';
       ctx.fillText(ready ? (zh ? '✓ 按空格刺鱼！' : '✓ Press Space!') : (zh ? '吞饵中…等绿满' : 'Swallowing…'), bx + bw * 0.5, by + 13);
       ctx.restore();
@@ -311,18 +327,18 @@ export function createSonar(canvas) {
       const y = (F.alert.d / maxD) * H, k = 0.5 + 0.5 * Math.sin(performance.now() / 120);
       ctx.strokeStyle = `rgba(255,90,60,${0.5 + 0.5 * k})`; ctx.lineWidth = 1.5;
       ctx.strokeRect(W - 44, y - 9, 36, 18);
-      ctx.fillStyle = `rgba(255,120,90,${0.6 + 0.4 * k})`; ctx.font = '700 10px ui-monospace, Menlo, monospace'; ctx.textAlign = 'right';
+      ctx.fillStyle = `rgba(255,120,90,${0.6 + 0.4 * k})`; ctx.font = `700 10px ${MONO}`; ctx.textAlign = 'right';
       ctx.fillText('!', W - 47, y + 4);
     }
     if (!compact) {
-      ctx.textAlign = 'left'; ctx.font = '600 9px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'left'; ctx.font = `700 9px ${SERIF}`;
       ctx.fillStyle = 'rgba(5,14,20,.75)'; ctx.fillRect(AX + 2, 3, 96, 13);
       ctx.fillStyle = 'rgba(143,216,200,.9)'; ctx.fillText(`200kHz${S.fishId ? ' · FISH ID' : ''}`, AX + 6, 13);
     }
     if (F.flag && F.flag.text) {
       const y = F.flag.d != null ? clamp((F.flag.d / maxD) * H - 16, 20, H - 60) : 40;
       const a = clamp(F.flag.k == null ? 1 : F.flag.k);
-      ctx.font = '700 11px ui-monospace, Menlo, monospace';
+      ctx.font = `700 11px ${SERIF}`;
       const w = ctx.measureText(F.flag.text).width + 12;
       ctx.fillStyle = `rgba(5,14,20,${0.82 * a})`; ctx.fillRect(W - w - 8, y, w, 16);
       ctx.fillStyle = F.flag.color || `rgba(255,214,92,${a})`; ctx.textAlign = 'right'; ctx.fillText(F.flag.text, W - 14, y + 12);
@@ -331,13 +347,13 @@ export function createSonar(canvas) {
     ctx.fillStyle = 'rgba(5,14,20,.86)'; ctx.fillRect(W - 96, H - 46, 92, 42);
     ctx.textAlign = 'right';
     const ld = F.lure ? F.lure.d : 0;
-    ctx.fillStyle = '#ffd24a'; ctx.font = compact ? '700 16px ui-monospace, Menlo, monospace' : '600 15px ui-monospace, Menlo, monospace';
+    ctx.fillStyle = '#ffd24a'; ctx.font = compact ? `700 16px ${MONO}` : `700 15px ${MONO}`;
     ctx.fillText(F.lure && F.lure.kind === 'pop' ? (zh ? '水面' : 'TOP') : `${ld.toFixed(1)} m`, W - 8, H - 25);
-    ctx.fillStyle = 'rgba(190,225,218,.9)'; ctx.font = compact ? '600 11px ui-monospace, Menlo, monospace' : '500 10px ui-monospace, Menlo, monospace';
+    ctx.fillStyle = 'rgba(190,225,218,.9)'; ctx.font = compact ? `600 11px ${SERIF}` : `600 10px ${SERIF}`;
     ctx.fillText(`${zh ? '水深' : 'depth'} ${bottom.toFixed(0)} m`, W - 8, H - 9);
     if (F.rigLabel && !compact) {
       ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(5,14,20,.82)';
-      ctx.font = '600 10px ui-monospace, Menlo, monospace';
+      ctx.font = `700 10px ${SERIF}`;
       const w = ctx.measureText(F.rigLabel).width + 10;
       ctx.fillRect(AX + 3, H - 20, w, 16);
       ctx.fillStyle = '#cfe8de'; ctx.fillText(F.rigLabel, AX + 8, H - 8);

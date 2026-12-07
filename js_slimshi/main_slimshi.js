@@ -13,6 +13,7 @@ import { createMusic } from './music_slimshi.js';
 import { preloadScans } from './scan_slimshi.js';
 import { customTexStatus, flushCustomTexGPU } from './customtex_slimshi.js';
 import { createDexGuide } from './dexguide_slimshi.js';
+import { initVercelAnalytics } from './analytics_slimshi.js';
 
 const params = new URLSearchParams(location.search);
 if (params.get('lang')) profile.settings.lang = params.get('lang');
@@ -46,6 +47,7 @@ const photo = createPhoto(game, engine, ui);
 ui.photo = photo;
 const meta = createMeta(game, ui);
 ui.meta = meta;
+initVercelAnalytics(game);
 const dexGuide = createDexGuide(game, ui);
 ui.dex = dexGuide.open;
 const music = createMusic();

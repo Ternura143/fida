@@ -223,6 +223,83 @@ html, body {
   display: block;
 }
 
+.hud-drag-target {
+  position: absolute;
+}
+.hud-drag-target.dragging {
+  z-index: 8 !important;
+}
+.hud-drag-target.dragging::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1px rgba(134, 212, 255, 0.58), 0 0 22px rgba(98, 182, 255, 0.28);
+  pointer-events: none;
+}
+.hud-drag-handle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(8, 18, 24, 0.72);
+  color: rgba(244, 246, 248, 0.96);
+  font-family: var(--serif);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  opacity: 0.72;
+  cursor: grab;
+  touch-action: none;
+  z-index: 2;
+}
+.hud-drag-target:hover .hud-drag-handle,
+.hud-drag-target.dragging .hud-drag-handle,
+#hud.coarse .hud-drag-handle {
+  opacity: 1;
+}
+.hud-drag-handle:active {
+  cursor: grabbing;
+  transform: scale(0.94);
+}
+#fight.hud-drag-target,
+#sonar.hud-drag-target,
+#flasher.hud-drag-target {
+  pointer-events: auto;
+}
+#fight.hud-drag-target .hud-drag-handle {
+  top: auto;
+  bottom: 8px;
+  right: 10px;
+}
+#flasher.hud-drag-target .hud-drag-handle {
+  top: 6px;
+  right: 50%;
+  transform: translateX(50%);
+}
+#mob-left .hud-drag-handle,
+#mob-right .hud-drag-handle {
+  top: auto;
+  bottom: -12px;
+  right: 50%;
+  transform: translateX(50%);
+  min-width: 34px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+#mob-left.dragging,
+#mob-right.dragging {
+  filter: drop-shadow(0 0 14px rgba(92, 182, 255, 0.42));
+}
+
 /* Subtle gaze water-aim reticle when aiming via virtual thumbpad */
 #mob-reticle {
   position: absolute;
@@ -433,6 +510,14 @@ html, body {
 }
 .mpill.muted {
   opacity: 0.46;
+}
+.mpill.reset-ui {
+  background: rgba(26, 54, 72, 0.68);
+  border-color: rgba(136, 204, 244, 0.34);
+}
+.mpill.reset-ui:active,
+.mpill.reset-ui.held {
+  transform: scale(0.92);
 }
 
 .mdrag-grp {
@@ -838,6 +923,7 @@ export function createMobileRig(game, ui, engine) {
   const pillLetOut = el('button', 'mpill');
   const pillGear = el('button', 'mpill');
   const pillAuto = el('button', 'mpill');
+  const pillResetUi = el('button', 'mpill reset-ui');
 
   const dragGrp = el('div', 'mdrag-grp hidden');
   const dragMinus = el('button', 'mdrag-btn', '−');
@@ -845,7 +931,18 @@ export function createMobileRig(game, ui, engine) {
   const dragPlus = el('button', 'mdrag-btn', '+');
   dragGrp.append(dragMinus, dragVal, dragPlus);
 
-  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum);
+  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum, pillResetUi);
+
+  const leftHandle = el('button', 'hud-drag-handle', '⌖');
+  leftHandle.type = 'button';
+  leftHandle.setAttribute('aria-label', 'Move left control');
+  const rightHandle = el('button', 'hud-drag-handle', '⌖');
+  rightHandle.type = 'button';
+  rightHandle.setAttribute('aria-label', 'Move right control');
+  mobLeft.classList.add('hud-drag-target');
+  mobRight.classList.add('hud-drag-target');
+  mobLeft.append(leftHandle);
+  mobRight.append(rightHandle);
 
   // Main & Secondary Q-Bounce Round Buttons
   const mobBtns = el('div', '');
@@ -896,6 +993,220 @@ export function createMobileRig(game, ui, engine) {
   let autoDual = false;
   let wasCanLand = false;
   let reticleFadeT = 0;
+  const LAYOUT_KEY = 'fida.mobileLayout.v2';
+  const THUMB_KEY = 'fida.mobileThumb.v1';
+  const DEFAULT_THUMBS = { lift: 0, inset: 0 };
+  let savedLayout = loadJson(LAYOUT_KEY, {});
+  let thumbPrefs = { ...DEFAULT_THUMBS, ...loadJson(THUMB_KEY, DEFAULT_THUMBS) };
+  let dragState = null;
+  let dragHandlesBound = false;
+  const dragTargets = new Map();
+
+  function loadJson(key, fallback) {
+    try {
+      if (typeof localStorage === 'undefined') return fallback;
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const val = JSON.parse(raw);
+      return (val && typeof val === 'object') ? val : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveJson(key, value) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) { /* ignore storage failures */ }
+  }
+
+  function saveLayoutState() {
+    saveJson(LAYOUT_KEY, savedLayout);
+  }
+
+  function saveThumbPrefs() {
+    saveJson(THUMB_KEY, thumbPrefs);
+  }
+
+  function getHudEl() {
+    return mobRight.parentElement || document.getElementById('hud') || document.body;
+  }
+
+  function keepInside(id, x, y, w, h, vw = window.innerWidth || 390, vh = window.innerHeight || 844) {
+    const ins = insets();
+    const margin = 8;
+    let minX = ins.left + margin;
+    let maxX = vw - ins.right - margin - w;
+    let minY = ins.top + margin;
+    let maxY = vh - ins.bottom - margin - h;
+    if (id === 'mobleft' || id === 'mobright') {
+      minY = Math.max(minY, vh * 0.34);
+      maxY = Math.max(minY, vh - ins.bottom - margin - h);
+    }
+    return {
+      minX,
+      maxX: Math.max(minX, maxX),
+      minY,
+      maxY: Math.max(minY, maxY)
+    };
+  }
+
+  function normalizePos(id, x, y, w, h, vw = window.innerWidth || 390, vh = window.innerHeight || 844) {
+    const b = keepInside(id, x, y, w, h, vw, vh);
+    return {
+      x: clamp(x, b.minX, b.maxX),
+      y: clamp(y, b.minY, b.maxY),
+      bounds: b
+    };
+  }
+
+  function storePos(id, x, y, w, h, vw = window.innerWidth || 390, vh = window.innerHeight || 844) {
+    const { x: nx, y: ny, bounds } = normalizePos(id, x, y, w, h, vw, vh);
+    const spanX = Math.max(1, bounds.maxX - bounds.minX);
+    const spanY = Math.max(1, bounds.maxY - bounds.minY);
+    savedLayout[id] = {
+      nx: Number(((nx - bounds.minX) / spanX).toFixed(4)),
+      ny: Number(((ny - bounds.minY) / spanY).toFixed(4))
+    };
+    saveLayoutState();
+    return { x: nx, y: ny };
+  }
+
+  function resolvedPos(id, w, h, vw = window.innerWidth || 390, vh = window.innerHeight || 844) {
+    const rec = savedLayout[id];
+    if (!rec) return null;
+    const b = keepInside(id, 0, 0, w, h, vw, vh);
+    const spanX = Math.max(1, b.maxX - b.minX);
+    const spanY = Math.max(1, b.maxY - b.minY);
+    return {
+      x: clamp(b.minX + spanX * clamp(rec.nx, 0, 1), b.minX, b.maxX),
+      y: clamp(b.minY + spanY * clamp(rec.ny, 0, 1), b.minY, b.maxY)
+    };
+  }
+
+  function snapToEdge(id, x, y, w, h, vw = window.innerWidth || 390, vh = window.innerHeight || 844) {
+    const { x: cx, y: cy, bounds } = normalizePos(id, x, y, w, h, vw, vh);
+    const leftDist = Math.abs(cx - bounds.minX);
+    const rightDist = Math.abs(bounds.maxX - cx);
+    return {
+      x: leftDist <= rightDist ? bounds.minX : bounds.maxX,
+      y: cy
+    };
+  }
+
+  function thumbBase(side) {
+    const ins = insets();
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 844;
+    const edge = 12 + thumbPrefs.inset;
+    const lift = 14 + thumbPrefs.lift;
+    const node = side === 'left' ? mobLeft : mobRight;
+    const w = node.offsetWidth || (side === 'left' ? 106 : 144);
+    const h = node.offsetHeight || 106;
+    const x = side === 'left'
+      ? ins.left + edge
+      : vw - ins.right - edge - w;
+    const y = vh - ins.bottom - lift - h;
+    return normalizePos(side === 'left' ? 'mobleft' : 'mobright', x, y, w, h, vw, vh);
+  }
+
+  function placeThumb(node, side) {
+    const key = side === 'left' ? 'mobleft' : 'mobright';
+    const w = node.offsetWidth || (side === 'left' ? 106 : 144);
+    const h = node.offsetHeight || 106;
+    const pos = (dragState && dragState.id === key)
+      ? normalizePos(key, dragState.liveX != null ? dragState.liveX : node.getBoundingClientRect().left, dragState.liveY != null ? dragState.liveY : node.getBoundingClientRect().top, w, h)
+      : (resolvedPos(key, w, h) || thumbBase(side));
+    node.style.left = `${Math.round(pos.x)}px`;
+    node.style.top = `${Math.round(pos.y)}px`;
+    node.style.right = 'auto';
+    node.style.bottom = 'auto';
+  }
+
+  function applyThumbAnchors() {
+    placeThumb(mobLeft, 'left');
+    placeThumb(mobRight, 'right');
+  }
+
+  function resetLayoutPositions() {
+    savedLayout = {};
+    thumbPrefs = { ...DEFAULT_THUMBS };
+    saveLayoutState();
+    saveThumbPrefs();
+    applyThumbAnchors();
+    if (ui && ui.toast) ui.toast(zhNow() ? '已恢复 HUD 与双拇指控台默认位置' : 'HUD layout reset to defaults');
+  }
+
+  function setThumbPrefs(next = {}) {
+    thumbPrefs = {
+      lift: clamp(Number(next.lift != null ? next.lift : thumbPrefs.lift) || 0, -18, 54),
+      inset: clamp(Number(next.inset != null ? next.inset : thumbPrefs.inset) || 0, -4, 34)
+    };
+    delete savedLayout.mobleft;
+    delete savedLayout.mobright;
+    saveThumbPrefs();
+    saveLayoutState();
+    applyThumbAnchors();
+  }
+
+  function bindHandle(id, node, handle) {
+    if (!node || !handle || handle._dragBound) return;
+    handle._dragBound = true;
+    dragTargets.set(id, node);
+    handle.addEventListener('pointerdown', (e) => {
+      if ((e.pointerType === 'mouse' && e.button !== 0) || ui.modalOpen) return;
+      const r = node.getBoundingClientRect();
+      dragState = {
+        id,
+        node,
+        w: r.width,
+        h: r.height,
+        liveX: r.left,
+        liveY: r.top,
+        dx: e.clientX - r.left,
+        dy: e.clientY - r.top
+      };
+      node.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  }
+
+  window.addEventListener('pointermove', (e) => {
+    if (!dragState) return;
+    const pos = snaplessDrag(dragState.id, dragState.w, dragState.h, e.clientX - dragState.dx, e.clientY - dragState.dy);
+    dragState.node.style.left = `${Math.round(pos.x)}px`;
+    dragState.node.style.top = `${Math.round(pos.y)}px`;
+    dragState.node.style.right = 'auto';
+    dragState.node.style.bottom = 'auto';
+    dragState.liveX = pos.x;
+    dragState.liveY = pos.y;
+    e.preventDefault();
+  }, { passive: false });
+
+  window.addEventListener('pointerup', () => finishDrag());
+  window.addEventListener('pointercancel', () => finishDrag());
+
+  function snaplessDrag(id, w, h, x, y) {
+    return normalizePos(id, x, y, w, h);
+  }
+
+  function finishDrag() {
+    if (!dragState) return;
+    const { id, node, w, h } = dragState;
+    const liveX = dragState.liveX != null ? dragState.liveX : node.getBoundingClientRect().left;
+    const liveY = dragState.liveY != null ? dragState.liveY : node.getBoundingClientRect().top;
+    const snap = snapToEdge(id, liveX, liveY, w, h);
+    const stored = storePos(id, snap.x, snap.y, w, h);
+    node.style.left = `${Math.round(stored.x)}px`;
+    node.style.top = `${Math.round(stored.y)}px`;
+    node.style.right = 'auto';
+    node.style.bottom = 'auto';
+    node.classList.remove('dragging');
+    dragState = null;
+  }
 
   function stopDragRepeat() {
     clearTimeout(dragRepeatTimer);
@@ -1064,6 +1375,15 @@ export function createMobileRig(game, ui, engine) {
     sfx.click();
   });
 
+  pillResetUi.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    vibrate([10, 28, 12], 70);
+    sfx.click();
+    resetLayoutPositions();
+  });
+
   pillLetOut.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     e.preventDefault();
@@ -1211,8 +1531,30 @@ export function createMobileRig(game, ui, engine) {
   mainBtn.addEventListener('pointercancel', endMainBtn);
 
   /* ---------- 6. Mount helper & Frame-by-Frame Context Synchronizer ---------- */
+  function ensureHudDragTargets() {
+    if (dragHandlesBound) return;
+    dragHandlesBound = true;
+    for (const [id, label] of [['sonar', '拖动'], ['flasher', '拖动'], ['fight', '拖动']]) {
+      const node = document.getElementById(id);
+      if (!node) continue;
+      node.classList.add('hud-drag-target');
+      let handle = node.querySelector(':scope > .hud-drag-handle');
+      if (!handle) {
+        handle = el('button', 'hud-drag-handle', label);
+        handle.type = 'button';
+        handle.setAttribute('aria-label', label);
+        node.append(handle);
+      }
+      bindHandle(id, node, handle);
+    }
+    bindHandle('mobleft', mobLeft, leftHandle);
+    bindHandle('mobright', mobRight, rightHandle);
+  }
+
   function mount(hudEl) {
     hudEl.append(reticle, mobLeft, mobRight);
+    ensureHudDragTargets();
+    applyThumbAnchors();
   }
 
   function setBtnCopy(iconEl, wordEl, subEl, icon, word, sub) {
@@ -1265,6 +1607,7 @@ export function createMobileRig(game, ui, engine) {
     activeNow = true;
     mobLeft.classList.add('on');
     mobRight.classList.add('on');
+    applyThumbAnchors();
 
     const modeId = game.modeId;
     const st = m.state;
@@ -1387,8 +1730,10 @@ export function createMobileRig(game, ui, engine) {
         : (zh ? (autoDual ? '⚡ 自动溜鱼:锁' : '⚡ 自动立竿溜鱼') : (autoDual ? '⚡ Auto Lift:On' : '⚡ Auto Lift'));
       if (pillAuto._t !== at) { pillAuto.textContent = at; pillAuto._t = at; }
     }
+    const resetTxt = zh ? '🔄 重置 HUD' : '🔄 Reset HUD';
+    if (pillResetUi._t !== resetTxt) { pillResetUi.textContent = resetTxt; pillResetUi._t = resetTxt; }
 
-    const anyPill = canPol || canChum || showLetOut || showGear || showDrag || showAuto;
+    const anyPill = true;
     mobPills.classList.toggle('hidden', !anyPill);
 
     /* ---- Configure Main & Secondary Round Buttons by Context ---- */
@@ -1561,12 +1906,30 @@ export function createMobileRig(game, ui, engine) {
     return out;
   }
 
+  function manualRect(id, ctx, node) {
+    if (dragState && dragState.id === id) {
+      return {
+        x: dragState.liveX != null ? dragState.liveX : node.getBoundingClientRect().left,
+        y: dragState.liveY != null ? dragState.liveY : node.getBoundingClientRect().top
+      };
+    }
+    if (!savedLayout[id]) return null;
+    const w = node.offsetWidth || 1;
+    const h = node.offsetHeight || 1;
+    const pos = resolvedPos(id, w, h, ctx.W, ctx.H);
+    return pos ? { x: pos.x, y: pos.y } : null;
+  }
+
   return {
     mount,
     update,
     insets,
     obstacles,
     isActive: () => activeNow,
-    mainButton: () => mainBtn
+    mainButton: () => mainBtn,
+    manualRect,
+    resetLayout: resetLayoutPositions,
+    getThumbPrefs: () => ({ ...thumbPrefs }),
+    setThumbPrefs
   };
 }

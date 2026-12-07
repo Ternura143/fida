@@ -325,6 +325,8 @@ function peSpoolMat(repeat = [8, 4]) {
   const m = new THREE.MeshPhysicalMaterial({
     color: SPOOL_COL.clone(),
     map: fb,
+    normalMap: customNormalTex('line_pe8_braided_weave_normal_map', { repeat }),
+    normalScale: new THREE.Vector2(0.34, 0.34),
     bumpMap: fb,
     bumpScale: 0.0009,
     roughness: 0.56,
@@ -342,6 +344,8 @@ function peSpoolMat(repeat = [8, 4]) {
 function reelSpoolAccentMat(color, repeat = [1.5, 1]) {
   const m = M.anod(color);
   applyOptionalCustomStem(m, 'reel_spool_anodized_cnc_gold', { repeat, srgb: true });
+  m.normalMap = customNormalTex('reel_honeycomb_spool_normal_map', { repeat });
+  m.normalScale = new THREE.Vector2(0.34, 0.34);
   return m;
 }
 /* Sculpted 3D swept crank arm from a path of [x, y, z] points with rectangular rounded cross-section */

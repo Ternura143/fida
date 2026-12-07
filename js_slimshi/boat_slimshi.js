@@ -494,6 +494,16 @@ export function sportBoat() {
     rub: new THREE.MeshStandardMaterial({ color: 0x33352f, roughness: 0.7, metalness: 0.1 }),
     stain: new THREE.MeshBasicMaterial({ map: stainMap(), transparent: true, opacity: 0.5, depthWrite: false, color: 0x6a6a54 })
   };
+  applyCustomMap(mats.hull, 'map', 'boat_hull_gelcoat_salt_waterline_slimshi.jpg', {
+    repeat: [1.05, 1.35],
+    srgb: true,
+    onApply: (m) => { m.color.setHex(0xffffff); }
+  });
+  applyCustomMap(mats.hull, 'bumpMap', 'boat_hull_gelcoat_salt_waterline_slimshi.jpg', {
+    repeat: [1.05, 1.35],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0028; }
+  });
   // Mount Vol.6 moulded white gelcoat fiberglass diamond non-skid PBR texture onto sole & flush deck hatches
   applyCustomMap(mats.deck, 'map', 'boat_fiberglass_diamond_nonskid_slimshi.jpg', {
     repeat: [1.5, 1.5], srgb: true,
@@ -511,9 +521,13 @@ export function sportBoat() {
     repeat: [1.1, 1.1], srgb: false,
     onApply: (m) => { m.bumpScale = 0.0034; }
   });
-  applyCustomMap(mats.cushion, 'map', 'boat_marine_vinyl_leather_slimshi.jpg', {
+  applyCustomMap(mats.cushion, 'map', 'boat_upholstery_diamond_stitched_vinyl_slimshi.jpg', {
     repeat: [2, 1], srgb: true,
     onApply: (m) => { m.color.setHex(0xdcd7ca); }
+  });
+  applyCustomMap(mats.cushion, 'bumpMap', 'boat_upholstery_diamond_stitched_vinyl_slimshi.jpg', {
+    repeat: [2, 1], srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0026; }
   });
   const hull = new THREE.Mesh(hullGeometry(), mats.hull); hull.castShadow = true; hull.receiveShadow = true;
   g.add(hull, ...linerAndDeck(mats), ...gunwaleCaps(mats));
@@ -729,6 +743,16 @@ export function sportBoat() {
   for (const x of [-0.42, 0.42]) {
     const eng = new THREE.Group(); eng.position.set(x, 0.55, Z0 - 0.30);
     const cowlM = new THREE.MeshPhysicalMaterial({ color: 0x191b1e, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.1 });
+    applyCustomMap(cowlM, 'map', 'boat_outboard_cowling_metallic_slimshi.jpg', {
+      repeat: [1.2, 1.2],
+      srgb: true,
+      onApply: (m) => { m.color.setHex(0xf2f5f8); }
+    });
+    applyCustomMap(cowlM, 'bumpMap', 'boat_outboard_cowling_metallic_slimshi.jpg', {
+      repeat: [1.2, 1.2],
+      srgb: false,
+      onApply: (m) => { m.bumpScale = 0.0016; }
+    });
     const cowl = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.68, 0.70, 5, 0.16), cowlM);
     cowl.position.y = 0.36; eng.add(cowl);
     const topC = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.12, 0.62, 3, 0.05), cowlM); topC.position.y = 0.72; eng.add(topC);

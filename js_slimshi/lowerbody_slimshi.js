@@ -25,6 +25,115 @@ function table(t, y) {
   for (let i = 1; i < t.length; i++) if (y <= t[i][0]) { const [y0, v0] = t[i - 1], [y1, v1] = t[i]; return lerp(v0, v1, smooth(0, 1, (y - y0) / (y1 - y0))); }
   return t[t.length - 1][1];
 }
+const DETAIL_ROOTS = ['./assets_slimshi/textures/', './assets_slimshi/fabrics/', './assets_slimshi/wardrobe/', './assets_slimshi/'];
+function solidCanvas(fill) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 2;
+  const g = c.getContext('2d');
+  g.fillStyle = fill;
+  g.fillRect(0, 0, 2, 2);
+  return c;
+}
+function loadDetailTexture(name, { fill = '#808080', repeat = [1, 1], color = true } = {}) {
+  const tex = new THREE.Texture(solidCanvas(fill));
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  const urls = DETAIL_ROOTS.map((root) => root + name);
+  let i = 0;
+  const tryNext = () => {
+    if (i >= urls.length) return;
+    const img = new Image();
+    const url = urls[i++];
+    img.onload = () => { tex.image = img; tex.needsUpdate = true; };
+    img.onerror = tryNext;
+    img.src = url;
+  };
+  tryNext();
+  return tex;
+}
+const PANT_WEAVE_TEX = loadDetailTexture('outdoor_sleeve_fabric_slimshi.jpg', { fill: '#7c816d', repeat: [8, 12] });
+const PANT_RIPSTOP_TEX = loadDetailTexture('camp_chair_ripstop_canvas_olive_slimshi.jpg', { fill: '#5f6a4c', repeat: [5, 7] });
+const DETAIL_GLSL = `
+  float detailLuma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+  vec3 detailPerturb(vec3 surf_pos, vec3 surf_norm, float h){
+    vec3 sx = dFdx(surf_pos), sy = dFdy(surf_pos);
+    vec3 r1 = cross(sy, surf_norm), r2 = cross(surf_norm, sx);
+    float det = dot(sx, r1);
+    vec2 dh = vec2(dFdx(h), dFdy(h));
+    vec3 grad = sign(det) * (dh.x * r1 + dh.y * r2);
+    return normalize(abs(det) * surf_norm - grad);
+  }`;
+function wrapCompile(material, install, key) {
+  const prevCompile = material.onBeforeCompile;
+  material.onBeforeCompile = (sh) => {
+    if (prevCompile) prevCompile(sh);
+    install(sh);
+  };
+  const prevKey = material.customProgramCacheKey ? material.customProgramCacheKey.bind(material) : () => '';
+  material.customProgramCacheKey = () => `${prevKey()}|${key}`;
+}
+function addTextileDetail(material, { tint = 0x758164, weaveScale = new THREE.Vector2(8, 12), ripScale = new THREE.Vector2(5, 7), strength = 0.24, roughBoost = 0.13, bump = 0.00022 } = {}) {
+  wrapCompile(material, (sh) => {
+    sh.uniforms.uWeaveTex = { value: PANT_WEAVE_TEX };
+    sh.uniforms.uRipstopTex = { value: PANT_RIPSTOP_TEX };
+    sh.uniforms.uWeaveScale = { value: weaveScale };
+    sh.uniforms.uRipScale = { value: ripScale };
+    sh.uniforms.uFabricTint = { value: new THREE.Color(tint) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailUv = uv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vDetailUv;
+      uniform sampler2D uWeaveTex;
+      uniform sampler2D uRipstopTex;
+      uniform vec2 uWeaveScale;
+      uniform vec2 uRipScale;
+      uniform vec3 uFabricTint;
+      float detailH = 0.0, weaveL = 0.5, ripL = 0.5;
+      ${DETAIL_GLSL}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 weaveTex = pow(texture2D(uWeaveTex, vDetailUv * uWeaveScale).rgb, vec3(2.2));
+      vec3 ripTex = pow(texture2D(uRipstopTex, vDetailUv * uRipScale).rgb, vec3(2.2));
+      weaveL = detailLuma(weaveTex);
+      ripL = detailLuma(ripTex);
+      vec3 clothTint = mix(vec3(0.92), uFabricTint, 0.55) * (0.86 + 0.18 * weaveL) * (0.9 + 0.14 * ripL);
+      diffuseColor.rgb *= mix(vec3(1.0), clothTint, ${strength.toFixed(3)});
+      detailH = (weaveL - 0.5) * ${bump.toFixed(6)} + (ripL - 0.5) * ${(bump * 1.35).toFixed(6)};`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      normal = detailPerturb(-vViewPosition, normal, detailH);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + (1.0 - weaveL) * ${(roughBoost * 0.45).toFixed(3)} + (1.0 - ripL) * ${(roughBoost * 0.55).toFixed(3)}, 0.0, 1.0);`);
+  }, 'lowerbody-textile');
+}
+function addWetRubberDetail(material) {
+  material.clearcoat = Math.max(material.clearcoat || 0, 0.26);
+  material.clearcoatRoughness = Math.min(material.clearcoatRoughness == null ? 1 : material.clearcoatRoughness, 0.3);
+  material.specularIntensity = Math.max(material.specularIntensity || 0, 0.52);
+  wrapCompile(material, (sh) => {
+    sh.uniforms.uWetTex = { value: PANT_WEAVE_TEX };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;\nvarying vec3 vBootPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailUv = uv;\nvBootPos = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vDetailUv;
+      varying vec3 vBootPos;
+      uniform sampler2D uWetTex;
+      float detailH = 0.0;
+      float weaveL = 0.5;
+      ${DETAIL_GLSL}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 wetTex = pow(texture2D(uWetTex, vDetailUv * vec2(7.0, 5.5)).rgb, vec3(2.2));
+      weaveL = detailLuma(wetTex);
+      float toeWet = smoothstep(0.055, 0.19, -vBootPos.z) * (1.0 - smoothstep(0.045, 0.11, vBootPos.y));
+      diffuseColor.rgb *= (0.9 + 0.16 * weaveL) * mix(1.0, 1.06, toeWet);
+      detailH = (weaveL - 0.5) * 0.00028;`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      normal = detailPerturb(-vViewPosition, normal, detailH);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      float toeWet = smoothstep(0.055, 0.19, -vBootPos.z) * (1.0 - smoothstep(0.045, 0.11, vBootPos.y));
+      roughnessFactor = mix(clamp(roughnessFactor + (1.0 - weaveL) * 0.08, 0.0, 1.0), 0.22 + (1.0 - weaveL) * 0.05, toeWet);`);
+  }, 'lowerbody-wet-rubber');
+}
 
 /* ---------- the boot ----------
    Built in its own frame: y up from the ground, the ankle's axis at x = z = 0, toes toward -z.
@@ -101,7 +210,7 @@ let bootMats = null;
 function bootMaterials() {
   if (bootMats) return bootMats;
   const grain = foldNormalTexture('trouser');
-  const rubber = new THREE.MeshPhysicalMaterial({ color: 0x2b2724, roughness: 0.74, sheen: 0.15, sheenColor: new THREE.Color(0x504840), vertexColors: true });
+  const rubber = new THREE.MeshPhysicalMaterial({ color: 0x2b2724, roughness: 0.74, sheen: 0.15, sheenColor: new THREE.Color(0x504840), clearcoat: 0.22, clearcoatRoughness: 0.32, specularIntensity: 0.46, vertexColors: true });
   // moulded rubber has a faint pebble; a scaled-down fold map reads as that
   rubber.normalMap = grain.clone(); rubber.normalMap.repeat.set(2, 2); rubber.normalScale.set(0.25, 0.25);
   const sole = new THREE.MeshStandardMaterial({ color: 0x1b1918, roughness: 0.92, vertexColors: true });
@@ -111,6 +220,8 @@ function bootMaterials() {
   const lace = new THREE.MeshStandardMaterial({ color: 0x6a3f24, roughness: 0.85 });
   const metal = new THREE.MeshStandardMaterial({ color: 0x3a352c, roughness: 0.45, metalness: 0.85 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x141312, roughness: 0.95, side: THREE.DoubleSide });
+  addWetRubberDetail(rubber);
+  addTextileDetail(upper, { tint: 0x6a7458, weaveScale: new THREE.Vector2(7, 9), ripScale: new THREE.Vector2(4, 5), strength: 0.2, roughBoost: 0.1, bump: 0.00018 });
   bootMats = { rubber, sole, upper, felt, lace, metal, dark };
   return bootMats;
 }
@@ -312,6 +423,8 @@ export function createLowerBody(scene) {
   const g = new THREE.Group();
   const trouser = clothMaterial({ color: 0x35362f, sheenColor: 0x6e6e5e, roughness: 0.84, sheen: 0.35, kind: 'trouser', thread: 0x7d7360, patch: 0x18191a, patchRough: 0.55, near: 0.16, far: 0.26, normalScale: 0.9 });
   const plain = clothMaterial({ color: 0x35362f, sheenColor: 0x6e6e5e, roughness: 0.84, sheen: 0.35, kind: 'trouser', marks: false, side: THREE.FrontSide, near: 0.16, far: 0.26, normalScale: 0.9 });
+  addTextileDetail(trouser, { tint: 0x72805e, weaveScale: new THREE.Vector2(8, 12), ripScale: new THREE.Vector2(5, 7), strength: 0.24, roughBoost: 0.14, bump: 0.00024 });
+  addTextileDetail(plain, { tint: 0x72805e, weaveScale: new THREE.Vector2(8, 12), ripScale: new THREE.Vector2(5, 7), strength: 0.22, roughBoost: 0.12, bump: 0.0002 });
   const legs = [-1, 1].map((side) => {
     const front = new THREE.Vector3(0, 0, -1);
     const tr = clothTube(trouser, {

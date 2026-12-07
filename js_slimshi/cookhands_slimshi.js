@@ -28,6 +28,36 @@ export function loadChefHand(side) {
   return LOADS[side];
 }
 export function preloadChefHands() { return Promise.all([loadChefHand(1), loadChefHand(-1)]).catch(() => null); }
+const DETAIL_ROOTS = ['./assets_slimshi/hands/', './assets_slimshi/textures/', './assets_slimshi/skin/', './assets_slimshi/'];
+function solidCanvas(fill) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 2;
+  const g = c.getContext('2d');
+  g.fillStyle = fill;
+  g.fillRect(0, 0, 2, 2);
+  return c;
+}
+function loadDetailTexture(name, { fill = '#ffffff', repeat = [1, 1], color = true } = {}) {
+  const tex = new THREE.Texture(solidCanvas(fill));
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  const urls = DETAIL_ROOTS.map((root) => root + name);
+  let i = 0;
+  const tryNext = () => {
+    if (i >= urls.length) return;
+    const img = new Image();
+    const url = urls[i++];
+    img.onload = () => { tex.image = img; tex.needsUpdate = true; };
+    img.onerror = tryNext;
+    img.src = url;
+  };
+  tryNext();
+  return tex;
+}
+const HAND_SSS_TEX = loadDetailTexture('hand_skin_subsurface_slimshi.jpg', { fill: '#edd0c0', repeat: [1.35, 1.35] });
+const HAND_NAIL_TEX = loadDetailTexture('hand_fingernail_keratin_lunula_slimshi.jpg', { fill: '#f5dfd7', repeat: [4.2, 4.2] });
 
 const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
 const PHAL = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
@@ -227,11 +257,12 @@ const SKIN_COMMON = `
     return mix(mix(mix(skH(i), skH(i + vec3(1,0,0)), f.x), mix(skH(i + vec3(0,1,0)), skH(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(skH(i + vec3(0,0,1)), skH(i + vec3(1,0,1)), f.x), mix(skH(i + vec3(0,1,1)), skH(i + vec3(1,1,1)), f.x), f.y), f.z); }
   vec3 skinBase(vec3 p){
-    vec3 c = pow(vec3(0.80, 0.60, 0.49), vec3(2.2));
+    vec3 c = pow(vec3(0.90, 0.72, 0.60), vec3(2.2));
     float m = skN(p * 60.0) * 0.6 + skN(p * 190.0) * 0.4;
-    c *= 0.9 + 0.12 * m;
-    // ruddier in patches, as skin is
-    c = mix(c, pow(vec3(0.80, 0.52, 0.44), vec3(2.2)), smoothstep(0.55, 0.85, skN(p * 28.0 + 3.1)) * 0.4);
+    c *= 0.94 + 0.11 * m;
+    c = mix(c, pow(vec3(0.96, 0.77, 0.62), vec3(2.2)), smoothstep(0.3, 0.78, skN(p * 16.0 + 1.4)) * 0.16);
+    // ruddier in patches, as living skin is
+    c = mix(c, pow(vec3(0.92, 0.60, 0.50), vec3(2.2)), smoothstep(0.55, 0.85, skN(p * 28.0 + 3.1)) * 0.32);
     return c;
   }
   vec3 skPerturb(vec3 surf_pos, vec3 surf_norm, float h){
@@ -270,10 +301,12 @@ const SKIN_SSS = `
     vec3 Ls = directionalLights[0].direction;
     float ndl = dot(normal, Ls);
     // wrapped diffuse: light carried past the terminator by the skin, tinted by blood
-    float wrapK = max(0.0, (ndl + 0.5) / 1.5) - max(0.0, ndl);
+    float wrapK = max(0.0, (ndl + 0.52) / 1.52) - max(0.0, ndl);
+    float warmBand = exp(-pow((ndl + 0.08) / 0.34, 2.0));
     vec3 Vv = normalize(vViewPosition);
     float back = pow(clamp(dot(-Vv, Ls), 0.0, 1.0), 3.0) * (1.0 - abs(dot(normal, Vv)));
-    outgoingLight += diffuseColor.rgb * directionalLights[0].color * vec3(1.0, 0.5, 0.38) * (wrapK * 0.13 + back * skThin * 0.5);
+    vec3 bloodWarm = mix(vec3(1.0, 0.44, 0.32), vec3(1.0, 0.62, 0.46), skWarmBand);
+    outgoingLight += diffuseColor.rgb * directionalLights[0].color * bloodWarm * (wrapK * 0.16 + warmBand * (0.03 + skWarmBand * 0.06) + back * skThin * 0.56);
   }
   #endif`;
 
@@ -289,11 +322,16 @@ function handSkin(info) {
     sh.uniforms.uNailN = { value: info.nailN };   // per digit, the side the nail faces
     sh.uniforms.uTh = { value: info.thumb };      // thumb: proximal, distal, tip
     sh.uniforms.uFR = { value: info.fingerR };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
+    sh.uniforms.uSkinSSS = { value: HAND_SSS_TEX };
+    sh.uniforms.uNailTex = { value: HAND_NAIL_TEX };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nvarying vec2 vSkinUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;\nvSkinUv = uv;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vBind; uniform vec3 uJ[16]; uniform vec3 uDors; uniform vec3 uNailN[5]; uniform vec3 uTh[3]; uniform float uFR;
-      float skThin = 0.0, skNail = 0.0, skH0 = 0.0;
+      varying vec3 vBind; varying vec2 vSkinUv;
+      uniform vec3 uJ[16]; uniform vec3 uDors; uniform vec3 uNailN[5]; uniform vec3 uTh[3]; uniform float uFR;
+      uniform sampler2D uSkinSSS; uniform sampler2D uNailTex;
+      float skThin = 0.0, skNail = 0.0, skH0 = 0.0, skWarmBand = 0.0, skLunula = 0.0;
+      vec3 skNailTint = vec3(1.0);
       ${SKIN_COMMON}
       ${FADE_PARS}
       // distance of p from segment a-b, and where along it (0..1, unclamped)
@@ -303,9 +341,14 @@ function handSkin(info) {
       {
         vec3 p = vBind;
         vec3 c = skinBase(p);
+        vec3 skinTex = pow(texture2D(uSkinSSS, vSkinUv * vec2(1.35, 1.35) + vec2(0.03, -0.02)).rgb, vec3(2.2));
+        float skinMask = dot(skinTex, vec3(0.299, 0.587, 0.114));
+        c *= 0.9 + 0.22 * skinTex;
+        c = mix(c, pow(vec3(0.96, 0.74, 0.60), vec3(2.2)), smoothstep(0.42, 0.82, skinMask) * 0.16);
+        skWarmBand = smoothstep(0.34, 0.92, skinTex.r) * (0.55 + 0.45 * skinMask);
         float dors = 0.0;
         float h = 0.0;
-        float nail = 0.0, edge = 0.0;
+        float nail = 0.0, edge = 0.0, lunula = 0.0;
         for (int f = 0; f < 5; f++) {
           vec3 a, b, d, tip;
           if (f < 4) { a = uJ[f * 4]; b = uJ[f * 4 + 1]; d = uJ[f * 4 + 2]; tip = uJ[f * 4 + 3]; }
@@ -325,9 +368,10 @@ function handSkin(info) {
           nail = max(nail, nm);
           // the free edge, pale where it leaves the bed
           edge = max(edge, nm * smoothstep(1.42, 1.52, u));
+          lunula = max(lunula, smoothstep(0.28, 0.38, u) * (1.0 - smoothstep(0.5, 0.62, u)) * smoothstep(0.42, 0.7, facing) * onTip);
           // cuticle: a fine darker line round the base of the nail
           float cut = (1.0 - smoothstep(0.0, 0.05, abs(u - 0.36))) * smoothstep(0.35, 0.6, facing) * onTip;
-          c = mix(c, c * vec3(0.78, 0.62, 0.6), cut * 0.7);
+          c = mix(c, c * vec3(0.82, 0.68, 0.64), cut * 0.52);
           // knuckle skin: wrinkled on the back of each joint, a crease on the palm side
           if (f < 4) {
             for (int j = 0; j < 3; j++) {
@@ -339,32 +383,38 @@ function handSkin(info) {
               float back = dot(normalize(r2 + uDors * 1e-5), uDors);
               float band = exp(-pow(along / (j == 0 ? 0.008 : 0.0045), 2.0)) * near;
               float wr = 0.5 + 0.5 * sin(along * 5200.0 + skN(p * 400.0) * 4.0);
-              h -= band * smoothstep(0.1, 0.6, back) * wr * 0.00012;
-              c = mix(c, c * vec3(0.9, 0.8, 0.77), band * smoothstep(0.0, 0.6, back) * (0.25 + 0.2 * wr));
+              h -= band * smoothstep(0.1, 0.6, back) * wr * 0.00008;
+              c = mix(c, c * vec3(0.92, 0.84, 0.8), band * smoothstep(0.0, 0.6, back) * (0.16 + 0.14 * wr));
               float crease = exp(-pow(along / 0.0007, 2.0)) * near * smoothstep(0.1, 0.6, -back);
-              h -= crease * 0.00025;
-              c = mix(c, c * vec3(0.8, 0.66, 0.63), crease * 0.3);
+              h -= crease * 0.00016;
+              c = mix(c, c * vec3(0.86, 0.74, 0.7), crease * 0.18);
               dors = max(dors, near * smoothstep(-0.2, 0.6, back));
             }
           }
         }
         // the palm and the pads are pinker; the back of the hand a little paler, with faint veins
         float palm = smoothstep(0.0, 0.8, -dot(normalize(p - (uJ[4] + uJ[0]) * 0.5 + uDors * 0.0001), uDors));
-        c = mix(c, pow(vec3(0.84, 0.6, 0.53), vec3(2.2)), palm * 0.3);
+        c = mix(c, pow(vec3(0.89, 0.63, 0.55), vec3(2.2)), palm * 0.28);
         float vein = smoothstep(0.82, 0.98, 1.0 - abs(skN(p * vec3(34.0, 34.0, 34.0) + 7.3) * 2.0 - 1.0)) * (1.0 - palm) * (1.0 - skThin);
-        c = mix(c, c * vec3(0.82, 0.86, 0.95), vein * 0.25);
-        h += vein * 0.0003;
-        vec3 nailC = mix(pow(vec3(0.86, 0.64, 0.6), vec3(2.2)), pow(vec3(0.95, 0.9, 0.84), vec3(2.2)), edge);
+        c = mix(c, c * vec3(0.84, 0.88, 0.95), vein * 0.16);
+        h += vein * 0.00022;
+        vec3 nailTex = pow(texture2D(uNailTex, vSkinUv * vec2(4.2, 4.2)).rgb, vec3(2.2));
+        float nailPorcelain = dot(nailTex, vec3(0.299, 0.587, 0.114));
+        vec3 nailC = mix(pow(vec3(0.92, 0.74, 0.7), vec3(2.2)), pow(vec3(1.0, 0.93, 0.9), vec3(2.2)), edge);
+        nailC *= 0.9 + 0.2 * nailTex;
+        nailC = mix(nailC, pow(vec3(0.98, 0.86, 0.88), vec3(2.2)), lunula * (0.42 + 0.58 * nailPorcelain));
         c = mix(c, nailC, nail);
+        skLunula = lunula;
+        skNailTint = nailTex;
         // pores
         h += (skN(p * 2600.0) - 0.5) * 0.00008 * (1.0 - nail);
         skNail = nail; skH0 = h;
         diffuseColor.rgb = c;
       }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      normal = skPerturb(-vViewPosition, normal, skH0 * 1.0);`)
+      normal = skPerturb(-vViewPosition, normal, skH0 + (dot(skNailTint, vec3(0.299, 0.587, 0.114)) - 0.5) * skNail * 0.00014);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor = mix(0.46 + 0.12 * skN(vBind * 900.0), 0.18, skNail);`)
+      roughnessFactor = mix(0.44 + 0.1 * skN(vBind * 900.0), mix(0.16, 0.1, skLunula * 0.75 + dot(skNailTint, vec3(0.299, 0.587, 0.114)) * 0.25), skNail);`)
       .replace('#include <opaque_fragment>', `${SKIN_SSS}
       #include <opaque_fragment>`);
   };

@@ -11,7 +11,7 @@ import {
 import { createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 import { rockMass, cliffMaterial, groundMaterial, farRidges, terrainFn } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -20,6 +20,16 @@ import { riverRockMaterial } from './spots2_slimshi.js';
 import { scanRocks, scanProp } from './scan_slimshi.js';
 
 const zc = (x) => 6 + 7 * Math.sin(x * 0.021) + 3.5 * Math.sin(x * 0.067 + 1.2);
+
+function applyCoastBarnacleNormal(mat, repeat = [1.8, 1.8], scale = 0.92) {
+  const nm = customNormalTex('rock_coastal_barnacle_normal_map', { repeat });
+  if (!nm || !mat) return mat;
+  mat.normalMap = nm;
+  if (mat.normalScale) mat.normalScale.set(scale, scale);
+  else mat.normalScale = new THREE.Vector2(scale, scale);
+  mat.needsUpdate = true;
+  return mat;
+}
 
 /* a five-armed starfish */
 function starfish(color = 0xd8642a) {
@@ -113,6 +123,7 @@ export function buildCoast(ctx) {
   if (coastTerrainMat.userData && coastTerrainMat.userData.u && coastTerrainMat.userData.u.tGRock) {
     applyCustomMap(coastTerrainMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
   }
+  applyCoastBarnacleNormal(coastTerrainMat, [2.6, 2.6], 0.78);
   const terrain = buildTerrain(h, { x0: -200, z0: -140, w: 400, h: 260, res: 1.1, material: coastTerrainMat });
   root.add(terrain);
   root.add(farRidges({ radius: 1500, height: 190, color: 0x53655a, fogColor: 0xc8d4dc, seed: 71, center: [0, 520], layers: 3, jag: 0.8 }));
@@ -125,6 +136,7 @@ export function buildCoast(ctx) {
   // Nearshore wet-moss tidal reef rocks right along the surge belt (preserving waterY wet gloss + WET_GLSL)
   {
     const tidalMossMat = riverRockMaterial(0x9e9a8e, 0.32, { moss: 0.55, wet: 1.05, stem: 'rock_coastal_wet_basalt_barnacles' });
+    applyCoastBarnacleNormal(tidalMossMat, [2.2, 2.2], 0.96);
     const nearReefPts = boulders.slice(0, 14).map((b, idx) => ({
       x: b.x, y: h(b.x, b.z) - b.r * 0.35, z: b.z,
       ry: idx * 1.61, s: b.r * 0.92, sy: 0.72
@@ -142,6 +154,7 @@ export function buildCoast(ctx) {
   if (cliffMat.userData && cliffMat.userData.u && cliffMat.userData.u.tGRock) {
     applyCustomMap(cliffMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
   }
+  applyCoastBarnacleNormal(cliffMat, [2.4, 2.4], 1.05);
   const footPts = [];
   stacks.forEach(([sx, sz, r, hh], i) => {
     const g = rockMass(701 + i * 7, { R: r, H: hh, cols: 34, rows: 16, taper: 0.45 + rng() * 0.25, batter: (rng() - 0.5) * 0.22, base: -8 });
