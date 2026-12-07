@@ -99,8 +99,11 @@ export function buildCoast(ctx) {
       const cliff = smooth(6, 14, d) * (16 + fbm(x * 0.03, z * 0.03, 4) * 10);
       y = shelf + cliff + Math.max(0, d - 14) * 0.15;
     } else {
-      y = 0.9 + d * 0.55 - Math.pow(Math.max(0, -d - 4), 1.15) * 0.35 + fbm(x * 0.08, z * 0.08, 3) * 1.2;
-      y = Math.max(y, -32);
+      y = 0.82 + d * 0.72
+        - Math.pow(Math.max(0, -d - 2.4), 1.18) * 0.66
+        - Math.pow(Math.max(0, -d - 8.0), 1.10) * 0.20
+        + fbm(x * 0.08, z * 0.08, 3) * 1.0;
+      y = Math.max(y, -42);
     }
     for (const [sx, sz, r, hh] of stacks) {
       const dd = Math.hypot(x - sx, z - sz);
@@ -128,10 +131,10 @@ export function buildCoast(ctx) {
   root.add(terrain);
   root.add(farRidges({ radius: 1500, height: 190, color: 0x53655a, fogColor: 0xc8d4dc, seed: 71, center: [0, 520], layers: 3, jag: 0.8 }));
   root.add(createVistaHorizon('coast', { center: [0, 60], innerRadius: 1080, outerRadius: 1360, innerHeight: 340, outerHeight: 470, yOffset: -28 }));
-  const bed = bakeBed(h, { x: -160, z: -120, w: 320, h: 200 }, 384, 0, 12);
+  const bed = bakeBed(h, { x: -160, z: -120, w: 320, h: 200 }, 384, 0, 18);
   // shoalJS: heightAt shoals from the same baked bed the shader reads, so the JS surface and the
   // drawn one are one function (no crest stands over dry rock, nothing floats off the surface)
-  const water = createOcean({ deep: 0x0a3046, shallow: 0x2ba096, amp: 0.7, bed, shoreDir: [0, 1], shoalJS: true });
+  const water = createOcean({ deep: 0x041c34, shallow: 0x1e6f78, amp: 0.68, bed, shoreDir: [0, 1], shoalJS: true });
   root.add(water.mesh);
   // Nearshore wet-moss tidal reef rocks right along the surge belt (preserving waterY wet gloss + WET_GLSL)
   {

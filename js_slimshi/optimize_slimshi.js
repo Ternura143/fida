@@ -32,13 +32,39 @@ const _OPT_MAT4 = new THREE.Matrix4();
 const _OPT_COL = new THREE.Color();
 
 /* the world's quality knobs, set from the engine preset before a swim is built */
-export const WORLDQ = { treeNear: 70, grassNear: 13, rockNear: 24, name: 'medium' };
+export const WORLDQ = { treeNear: 70, grassNear: 13, rockNear: 24, name: 'medium', grassKeep: 1, treeKeep: 1, rockKeep: 1, farKeep: 1 };
 export function setWorldQuality(q) {
   const n = (q && q.name) || 'medium';
+  const fast = !!(q && q.fastPath);
+  const software = !!(q && q.gpuProfile && q.gpuProfile.isSoftware);
   WORLDQ.name = n;
   WORLDQ.treeNear = n === 'low' ? 45 : n === 'high' ? 110 : 70;
   WORLDQ.grassNear = n === 'low' ? 9 : n === 'high' ? 20 : 13;
   WORLDQ.rockNear = n === 'low' ? 16 : n === 'high' ? 40 : 24;
+  WORLDQ.grassKeep = software ? 0.46 : fast ? 0.62 : n === 'low' ? 0.78 : 1;
+  WORLDQ.treeKeep = software ? 0.68 : fast ? 0.82 : n === 'low' ? 0.90 : 1;
+  WORLDQ.rockKeep = software ? 0.72 : fast ? 0.86 : n === 'low' ? 0.94 : 1;
+  WORLDQ.farKeep = software ? 0.40 : fast ? 0.52 : n === 'low' ? 0.68 : 1;
+}
+
+function stableScatter01(i) {
+  const x = Math.imul((i + 1) ^ 0x9e3779b9, 0x85ebca6b);
+  return ((x >>> 0) & 0xffff) / 0xffff;
+}
+
+function scatterKeepRatio(im, kind, isFar) {
+  let keep = kind === 'blades' ? WORLDQ.grassKeep : kind === 'rock' ? WORLDQ.rockKeep : WORLDQ.treeKeep;
+  if (im.userData.smallScatter) keep = Math.min(keep, isFar ? WORLDQ.farKeep : 0.86 + keep * 0.14);
+  if (isFar) keep = Math.min(keep, WORLDQ.farKeep);
+  return keep < 0 ? 0 : keep > 1 ? 1 : keep;
+}
+
+function keepScatterInstance(im, kind, i, dist, nearR, isFar) {
+  const keep = scatterKeepRatio(im, kind, isFar);
+  if (keep >= 0.999) return true;
+  const protectR = kind === 'blades' ? 5 : kind === 'rock' ? 7 : 9;
+  if (dist < Math.max(protectR, nearR > 0 ? nearR * 0.55 : 10)) return true;
+  return stableScatter01(i) <= keep;
 }
 
 /* ---------- light models for far instances ---------- */
@@ -324,20 +350,24 @@ function mergeStatic(spot, pinned, moving) {
 }
 
 /* split one instanced mesh into sectors round the eye, near and far (far on the light model) */
-function splitInstanced(im, eye, nearR, sectors) {
+function splitInstanced(im, eye, nearR, sectors, kind) {
   const n = im.count;
   const lod = nearR > 0 ? lodFor(im.geometry) : null;
   const bins = new Map();
+  let kept = 0;
   for (let i = 0; i < n; i++) {
     im.getMatrixAt(i, _OPT_MAT4); _OPT_V.setFromMatrixPosition(_OPT_MAT4);
     const dx = _OPT_V.x - eye.x, dz = _OPT_V.z - eye.z, d = Math.hypot(dx, dz);
     const far = lod && d > nearR ? 1 : 0;
+    if (!keepScatterInstance(im, kind, i, d, nearR, !!far)) continue;
     const sec = sectors > 1 && d > 10 ? Math.floor(((Math.atan2(dz, dx) + Math.PI) / (Math.PI * 2)) * sectors) % sectors : -1;
     const k = `${far}|${sec}`;
     if (!bins.has(k)) bins.set(k, { far, list: [] });
     bins.get(k).list.push(i);
+    kept++;
   }
-  if (bins.size < 2) return null;
+  if (!kept) return null;
+  if (bins.size < 2 && kept === n) return null;
   const out = [];
   for (const b of bins.values()) {
     if (!b.list.length) continue;
@@ -373,12 +403,13 @@ function splitScatters(spot, pinned, moving) {
     const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
     const kind = g.userData.lodKind;
     const nearR = !kind || tris < 120 ? 0 : kind === 'blades' ? WORLDQ.grassNear * (g.boundingSphere && g.boundingSphere.radius > 0.8 ? 1.7 : 1) : kind === 'rock' ? WORLDQ.rockNear : 30;
+    const thinScatter = scatterKeepRatio(im, kind, false) < 0.999 || scatterKeepRatio(im, kind, true) < 0.999;
     // sectors only pay for themselves on very large sets (the whole-valley impostor woods):
     // each one is a draw call, and only the one behind the camera is culled
     const sectors = im.count * tris >= 120000 && im.count >= 3000 ? 4 : 1;
-    if (!nearR && sectors === 1) continue;
+    if (!nearR && sectors === 1 && !thinScatter) continue;
     // a far model is worth its draw call only if it saves real triangles
-    if (nearR && sectors === 1) {
+    if (nearR && sectors === 1 && !thinScatter) {
       const lod = lodFor(g);
       if (!lod) continue;
       let nFar = 0;
@@ -389,7 +420,7 @@ function splitScatters(spot, pinned, moving) {
       }
       if (nFar * (tris - lod.index.count / 3) < 20000) continue;
     }
-    const parts = splitInstanced(im, eye, nearR, sectors);
+    const parts = splitInstanced(im, eye, nearR, sectors, kind);
     if (!parts) continue;
     const parent = im.parent;
     for (const m of parts) parent.add(m);

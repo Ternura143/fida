@@ -9,7 +9,7 @@
    instead of shouting or vanishing; claimable quests light a soft golden dot.
 
    createRail(h, { id, axis: 'col' | 'row', onAction, lang }) -> dock
-   dock.add({ id, group, order, icon, label, run, count, showZero, muted, hot, goldDot, when, key }) */
+   dock.add({ id, group, order, icon, label, run, count, showZero, muted, hot, goldDot, alertDot, when, key }) */
 
 export const RAIL_GROUPS = ['sys', 'fish', 'grow', 'desk', 'bag'];
 
@@ -38,6 +38,7 @@ export function createRail(h, { id = 'rail', axis = 'col', onAction, lang }) {
     const muted = s.muted ? !!s.muted() : (s.showZero && countNum === 0);
     const hot = s.hot ? !!s.hot() : false;
     const gold = hot && !!s.goldDot;
+    const alert = s.alertDot ? !!s.alertDot() : false;
     const cls = [
       'act',
       hot ? 'hot' : '',
@@ -56,7 +57,8 @@ export function createRail(h, { id = 'rail', axis = 'col', onAction, lang }) {
     h('span', { class: 'lbl' },
       label,
       hasCount ? h('b', { class: `n${countNum === 0 ? ' n-zero' : ''}` }, countNum > 99 ? '99+' : String(countNum)) : null),
-    gold ? h('i', { class: 'gdot', 'aria-hidden': 'true' }) : null);
+    gold ? h('i', { class: 'gdot', 'aria-hidden': 'true' }) : null,
+    alert ? h('i', { class: 'gdot alert', 'aria-hidden': 'true' }) : null);
   }
 
   R.render = () => {
@@ -67,7 +69,8 @@ export function createRail(h, { id = 'rail', axis = 'col', onAction, lang }) {
         const c = s.count ? s.count() : '';
         const m = s.muted ? (s.muted() ? 1 : 0) : '';
         const ht = s.hot ? (s.hot() ? 1 : 0) : '';
-        return `${s.id},${s.label()},${c},${m},${ht}`;
+        const ad = s.alertDot ? (s.alertDot() ? 1 : 0) : '';
+        return `${s.id},${s.label()},${c},${m},${ht},${ad}`;
       }).join(';')).join('/');
     if (s2 === sig && el.childElementCount) return;
     sig = s2;

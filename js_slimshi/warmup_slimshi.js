@@ -22,6 +22,10 @@ const BIG_FIRST = new Set([
   'blackcarp', 'bighead', 'grasscarp', 'pike', 'catfish', 'salmon',
   'mandarin', 'bass', 'seabass', 'seabream', 'skipjack', 'hairtail'
 ]);
+const DOUBLE_POOL_LOOKS = new Set([
+  'bluefin', 'giant', 'marlin', 'yellowtail',
+  'blackcarp', 'pike', 'grouper', 'catfish'
+]);
 
 const ALL_JUNK_KINDS = Object.keys(JUNK);
 
@@ -177,6 +181,20 @@ export function createWarmup(game, engine) {
   const pooledFish = new Map();
   let waitCustomT = 0;
 
+  function warmupProfile() {
+    const q = engine.quality || {};
+    const gpu = engine.gpuProfile || {};
+    return {
+      fast: !!q.fastPath,
+      includeSpecialPool: true,
+      includePoolWarmups: true,
+      texUploadsPerTick: gpu.isSoftware ? 1 : q.fastPath ? 3 : 4,
+      mainChunk: q.fastPath ? 12 : 6,
+      revealBatch: q.fastPath ? 4 : 2,
+      settleFrames: q.fastPath ? 1 : 3
+    };
+  }
+
   function customTexReady() {
     try {
       if (!customTex.customTexStatus) return true;
@@ -189,13 +207,16 @@ export function createWarmup(game, engine) {
 
   function activePoolLookIds() {
     const ids = new Set(spotLooks);
-    ids.add('bluefin');
-    ids.add('giant');
+    const profile = warmupProfile();
+    if (profile.includeSpecialPool) {
+      ids.add('bluefin');
+      ids.add('giant');
+    }
     return [...ids];
   }
 
   function poolTargetForLook(lookId) {
-    return lookId === 'bluefin' || lookId === 'giant' ? 2 : 1;
+    return DOUBLE_POOL_LOOKS.has(lookId) ? 2 : 1;
   }
 
   function pooledCountForLook(lookId) {
@@ -499,7 +520,7 @@ export function createWarmup(game, engine) {
     gen++;
     closeDrawSession();
     activeSpotKey = spotKey;
-    waitFrames = 3;
+    waitFrames = warmupProfile().settleFrames;
     spotLooks = looksForSpot(spotId);
     lookQueue = spotLooks.filter((l) => !warmedLooks.has(l));
     texQueue = [];
@@ -508,6 +529,8 @@ export function createWarmup(game, engine) {
 
     const extra = [];
     if (game.net && game.net.group) collectTexturesFromObject(game.net.group, extra);
+    if (game.gaff && game.gaff.group) collectTexturesFromObject(game.gaff.group, extra);
+    if (game.harpoon && game.harpoon.group) collectTexturesFromObject(game.harpoon.group, extra);
     if (game.reveal && game.reveal.scene) collectTexturesFromObject(game.reveal.scene, extra);
     for (const t of extra) enqueueTex(t);
 
@@ -526,9 +549,10 @@ export function createWarmup(game, engine) {
   function compileMainAsync(myGen) {
     ensureHelpers();
     if (engine.noTransmissionAll) engine.noTransmissionAll(game.scene);
+    const warmProfile = warmupProfile();
     const pooledLookIds = activePoolLookIds();
     ensurePoolForLooks(pooledLookIds);
-    const pooledRoots = pooledFishForLooks(pooledLookIds);
+    const pooledRoots = warmProfile.includePoolWarmups ? pooledFishForLooks(pooledLookIds) : [];
 
     const warmScene = new THREE.Scene();
     const ownedRoots = [];
@@ -558,6 +582,18 @@ export function createWarmup(game, engine) {
       if (proxies.length > 0) {
         warmScene.add(g);
         poolWarmGroups.push(g);
+      }
+    }
+    const landingGearGroups = [];
+    for (const root of [game.net && game.net.group, game.gaff && game.gaff.group, game.harpoon && game.harpoon.group]) {
+      if (!root) continue;
+      const g = new THREE.Group();
+      const proxies = addBorrowedProxies(g, root, {
+        allowTransmission: !!(engine.quality && engine.quality.transmission)
+      });
+      if (proxies.length > 0) {
+        warmScene.add(g);
+        landingGearGroups.push(g);
       }
     }
 
@@ -606,8 +642,8 @@ export function createWarmup(game, engine) {
       purgeStaleFreeFish();
 
       // Build small chunked draw items for 1x1 VBO + MSAA PSO warmup
-      pendingMainDrawItems = [...ownedRoots, ...poolWarmGroups];
-      const CHUNK = 6;
+      pendingMainDrawItems = [...ownedRoots, ...poolWarmGroups, ...landingGearGroups];
+      const CHUNK = warmProfile.mainChunk;
       for (let i = 0; i < borrowedMain.length; i += CHUNK) {
         const g = new THREE.Group();
         for (const p of borrowedMain.slice(i, i + CHUNK)) g.add(p);
@@ -635,7 +671,9 @@ export function createWarmup(game, engine) {
       return;
     }
 
-    game.reveal.scene.environment = game.scene.environment;
+    if (game.reveal.warmSpotLooks) game.reveal.warmSpotLooks(spotLooks, { includeShiba: true, junkKinds: ALL_JUNK_KINDS });
+    const revealEnv = game.reveal.studioEnv || game.reveal.scene.environment || game.scene.environment || null;
+    game.reveal.scene.environment = revealEnv;
     const warmReveal = new THREE.Scene();
     const ownedRoots = [];
 
@@ -689,10 +727,17 @@ export function createWarmup(game, engine) {
 
     stage = 'waiting-reveal';
     status.stage = stage;
-    Promise.all([
+    const revealCompileTasks = [
       compileAsyncWithRT(warmReveal, game.reveal.camera, game.reveal.scene, rtMsaa, myGen),
       compileAsyncWithRT(postBlurScene, microCam, postBlurScene, rtFlat, myGen),
       compileAsyncWithRT(postMixScene, microCam, postMixScene, rtMsaa, myGen)
+    ];
+    if (rtMsaa !== rtFlat) {
+      revealCompileTasks.push(compileAsyncWithRT(warmReveal, game.reveal.camera, game.reveal.scene, rtFlat, myGen));
+      revealCompileTasks.push(compileAsyncWithRT(postMixScene, microCam, postMixScene, rtFlat, myGen));
+    }
+    Promise.all([
+      ...revealCompileTasks
     ]).then(() => {
       if (myGen !== gen) {
         releaseAnchor({ roots: ownedRoots, mats: [] });
@@ -744,11 +789,12 @@ export function createWarmup(game, engine) {
     ];
     if (scClean) cleanups.push(scClean);
     if (game.reveal && game.reveal.scene) {
-      game.reveal.scene.environment = game.scene.environment;
+      game.reveal.scene.environment = game.reveal.studioEnv || game.reveal.scene.environment || game.scene.environment || null;
       cleanups.push(mirrorSceneEnvAndLights(stageRev, game.reveal.scene, game.reveal.camera));
     }
 
     const mainTargets = rtMsaa !== rtFlat ? [rtMsaa, rtPip, rtFlat] : [rtFlat];
+    const revealTargets = rtMsaa !== rtFlat ? [rtMsaa, rtFlat] : [rtFlat];
     const tasks = [];
 
     if (sc) {
@@ -760,7 +806,7 @@ export function createWarmup(game, engine) {
     if (postBlurScene) {
       tasks.push(() => {
         microRender(postBlurScene, [rtFlat]);
-        if (postMixScene) microRender(postMixScene, [rtMsaa]);
+        if (postMixScene) microRender(postMixScene, revealTargets);
       });
     }
     for (const item of pendingMainDrawItems) {
@@ -772,12 +818,12 @@ export function createWarmup(game, engine) {
     }
     pendingMainDrawItems = [];
 
-    const REV_BATCH = 2;
+    const REV_BATCH = warmupProfile().revealBatch;
     for (let i = 0; i < revealItems.length; i += REV_BATCH) {
       const slice = revealItems.slice(i, i + REV_BATCH);
       tasks.push(() => {
         for (const it of slice) stageRev.add(it);
-        microRender(stageRev, [rtMsaa]);
+        microRender(stageRev, revealTargets);
         for (const it of slice) stageRev.remove(it);
       });
     }
@@ -888,7 +934,7 @@ export function createWarmup(game, engine) {
 
       if (stage === 'looks') {
         if (texQueue.length > 0) {
-          for (let i = 0; i < 3 && texQueue.length > 0; i++) {
+          for (let i = 0; i < warmupProfile().texUploadsPerTick && texQueue.length > 0; i++) {
             const t = texQueue.shift();
             if (t && !uploadedTex.has(t)) {
               renderer.initTexture(t);

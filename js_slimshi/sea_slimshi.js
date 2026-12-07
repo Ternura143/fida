@@ -612,9 +612,8 @@ export function createSea(game) {
   }
   function setBait(c) {
     if (R.bait) dropBait();
-    const model = buildFish(SPECIES[c.id].look);
+    const model = hookedModel(game, c, { preferPool: true });
     const s = c.lengthCm / 100;
-    model.group.scale.setScalar(s);
     const L = LOOKS[SPECIES[c.id].look] || { h: 0.1 };
     // through the back, ahead of the dorsal fin: the hook rides on top, point up
     hookHolder.position.set(0, (L.h || 0.1) * 0.98, 0.12);
@@ -630,21 +629,18 @@ export function createSea(game) {
   function dropBait() {
     if (!R.bait) return;
     hookHolder.removeFromParent();
-    scene.remove(R.bait.model.group);
-    disposeTree(R.bait.model.group);
+    releaseHookedFish(game, R.bait.model);
     const i = R.parts.indexOf(R.bait.model.group); if (i >= 0) R.parts.splice(i, 1);
     R.bait = null;
   }
   function dropPendingModel() {
     if (!R.pendingModel) return;
-    if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group);
-    disposeTree(R.pendingModel.group);
+    releaseHookedFish(game, R.pendingModel);
     R.pendingModel = null;
   }
   function dropStrikeModel() {
     if (!R.strikeModel) return;
-    scene.remove(R.strikeModel.group);
-    disposeTree(R.strikeModel.group);
+    releaseHookedFish(game, R.strikeModel);
     R.strikeModel = null;
   }
 
@@ -1037,7 +1033,7 @@ export function createSea(game) {
       water.addRipple(entB.x, entB.z, 0.26);
       R.pendingBite = biteFor('jig', R.depthM, l);
       dropPendingModel();
-      R.pendingModel = hookedModel(game, R.pendingBite);
+      R.pendingModel = hookedModel(game, R.pendingBite, { preferPool: true });
       sfx.tick(); bus.emit('signal', 'bite'); bus.emit('hint', 'lureBite');
     }
   }
@@ -1047,7 +1043,7 @@ export function createSea(game) {
   function clearPredator(keepModel) {
     const P = R.pred;
     if (!P) return;
-    if (!keepModel && P.model) { scene.remove(P.model.group); disposeTree(P.model.group); }
+    if (!keepModel && P.model) releaseHookedFish(game, P.model);
     R.pred = null;
   }
   function spawnPredator() {
@@ -1084,8 +1080,7 @@ export function createSea(game) {
     if (start.x * SIDE < HULL_HALF + 1) start.x = SIDE * (HULL_HALF + 1);
     let model = null;
     if (c.kind === 'fish' || c.kind === 'shiba') {
-      model = c.kind === 'fish' ? buildFish(SPECIES[c.id].look) : buildFish('bluefin');
-      model.group.scale.setScalar(c.kind === 'fish' ? c.lengthCm / 100 : 1.6);
+      model = hookedModel(game, c, { preferPool: true });
       model.group.position.copy(start);
       scene.add(model.group);
     }
@@ -1604,8 +1599,7 @@ export function createSea(game) {
     }
     R.state = 'strike'; R.strikeT = 0; R.pendingBite = c;
     if (c.kind === 'fish') {
-      const m = buildFish(SPECIES[c.id].look);
-      m.group.scale.setScalar(c.lengthCm / 100);
+      const m = hookedModel(game, c, { preferPool: true });
       scene.add(m.group);
       R.strikeModel = m;
       R.strikeDir = W[13].subVectors(R.lurePos, popRod.tipPos).setY(0).normalize().clone();

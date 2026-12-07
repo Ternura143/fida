@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { bus, clamp, lerp } from './core_slimshi.js';
-import { tackleFor, REEL_KINDS, TEXT, SPOTS, MODES, SPECIES, JUNK, SPECIALS, RARITY, LINES, BAITS, LURES, FLIES, RANKS, IDENTITIES, TOPUPS, ACHIEVEMENTS, REVIEWS } from './content_slimshi.js';
+import { tackleFor, REEL_KINDS, TEXT, SPOTS, MODES, SPECIES, JUNK, SPECIALS, RARITY, LINES, BAITS, BAITFISH, LURES, FLIES, RANKS, IDENTITIES, TOPUPS, ACHIEVEMENTS, REVIEWS } from './content_slimshi.js';
 import { env } from './profile_slimshi.js';
 import { conditions, spotHydrology } from './conditions_slimshi.js';
 import { GEAR, setGear, hookFor, lineDiameter, liftKgFor, ownsRod } from './gear_slimshi.js';
@@ -23,7 +23,6 @@ import {
   hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch
 } from './profile_slimshi.js';
 import { sfx, setSound, initAudio } from './audio_slimshi.js';
-import { buildFish } from './fish_slimshi.js';
 import { baitBucket, openBucket, openBaitShop, openRodShop, dexBaits } from './bait_slimshi.js';
 import { HINTS, URGENT, hintSteps, keyCaps } from './hints_slimshi.js';
 import { createFightHud } from './fighthud_slimshi.js';
@@ -31,6 +30,7 @@ import { createCoach, COACH } from './coach_slimshi.js';
 import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred } from './layout_slimshi.js';
 import { createMobileRig } from './mobile_slimshi.js';
+import { createIzakaya } from './izakaya_slimshi.js';
 import {
   spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl,
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
@@ -63,6 +63,7 @@ const ICON = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 8.5h3l1.5-2h7l1.5 2h3v10H4z"/><circle cx="12" cy="13" r="3.4"/></svg>',
   tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6v2H9z"/><path d="M8.5 11l1.5 1.5 3-3M8.5 16.5l1.5 1.5 3-3"/><path d="M15 11h1.5M15 16.5h1.5"/></svg>',
   trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7.5 4h9v5a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 6H5a2.5 2.5 0 0 0 2.8 3M16.5 6H19a2.5 2.5 0 0 1-2.8 3"/><path d="M12 13.5V17M8.5 20h7M9.5 17h5v3h-5z"/></svg>',
+  lantern: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h6"/><path d="M10 5.5h4"/><path d="M8.2 7.5c0-1.1.9-2 2-2h3.6c1.1 0 2 .9 2 2v7.4c0 1.1-.9 2-2 2h-3.6c-1.1 0-2-.9-2-2z"/><path d="M8.6 9.5h6.8M8.6 12.2h6.8M8.6 14.9h6.8"/><path d="M12 17.1v3.4"/><path d="M10.2 20.5h3.6"/></svg>',
   float: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2.5v6"/><path d="M12 8.5c2 0 2.6 3 2.6 5.5S13.5 19 12 19s-2.6-2.5-2.6-5S10 8.5 12 8.5z"/><path d="M12 19v3"/><path d="M3 12.5c2 1 4 1 6 0M15 12.5c2 1 4 1 6 0"/></svg>',
   map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 6.5l5-2 7 2 5-2v13l-5 2-7-2-5 2z"/><path d="M8.5 4.5v13M15.5 6.5v13"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>',
@@ -88,49 +89,122 @@ export function createUI(game, engine) {
   const fmt = (n) => Math.round(n).toLocaleString(profile.settings.lang === 'en' ? 'en-US' : 'zh-CN');
   const ui = { screen: null, modalOpen: false };
 
-  /* ---------- fish thumbnails, rendered once with the real models ---------- */
+  /* ---------- fish thumbnails: static artwork or lightweight SVG fallback ---------- */
   const thumbs = new Map();
-  const thumbScene = new THREE.Scene();
-  thumbScene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 1.4));
-  const thumbKey = new THREE.DirectionalLight(0xffffff, 2.2); thumbKey.position.set(1, 2, 3); thumbScene.add(thumbKey);
-  const thumbCam = new THREE.PerspectiveCamera(20, 2.2, 0.1, 20);
-  thumbCam.position.set(0, 0, 3.1);
-  const thumbRT = new THREE.WebGLRenderTarget(264, 120);
-  function thumb(look) {
+  const thumbLoads = new Map();
+  const lookToSpecies = new Map();
+  const thumbWarmState = { key: '', total: 0, done: 0, ready: true };
+  for (const [id, sp] of Object.entries(SPECIES)) if (sp && sp.look && !lookToSpecies.has(sp.look)) lookToSpecies.set(sp.look, id);
+
+  function thumbHue(look) {
+    let h = 0;
+    for (let i = 0; i < look.length; i++) h = ((h * 33) ^ look.charCodeAt(i)) >>> 0;
+    return h % 360;
+  }
+
+  function fallbackThumbUrl(look, speciesId) {
+    const hue = thumbHue(look || 'fish');
+    const label = String(speciesId || look || 'fish').replace(/[^a-z0-9_-]/gi, ' ').trim().toUpperCase() || 'FISH';
+    const svg = `
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 120">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="hsla(${hue},72%,18%,0.16)"/>
+      <stop offset="100%" stop-color="hsla(${(hue + 36) % 360},82%,56%,0.10)"/>
+    </linearGradient>
+    <linearGradient id="fish" x1="0" x2="1" y1="0.5" y2="0.5">
+      <stop offset="0%" stop-color="hsl(${(hue + 12) % 360},78%,72%)"/>
+      <stop offset="100%" stop-color="hsl(${(hue + 74) % 360},88%,60%)"/>
+    </linearGradient>
+  </defs>
+  <rect width="264" height="120" rx="18" fill="url(#bg)"/>
+  <g transform="translate(0 60)">
+    <path d="M37 0c17-17 37-27 70-32 31-4 82 0 118 16l25-19 0 70-25-18c-35 16-87 20-118 16-33-5-53-15-70-33z"
+      fill="url(#fish)" stroke="rgba(255,255,255,0.26)" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M86-10c28-11 60-13 90-7" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M104 0c34 8 61 11 92 8" fill="none" stroke="rgba(12,28,44,0.16)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M123-30l18 13-27 8z" fill="rgba(255,255,255,0.24)"/>
+    <path d="M117 28l20-13-29-8z" fill="rgba(12,28,44,0.16)"/>
+    <circle cx="87" cy="-7" r="5.6" fill="#162233"/>
+    <circle cx="89" cy="-9" r="1.8" fill="#f3f6fb"/>
+  </g>
+  <text x="132" y="106" text-anchor="middle" fill="rgba(245,242,234,0.86)" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">${escSvg(label)}</text>
+</svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+  }
+
+  function thumbUrl(look) {
     if (thumbs.has(look)) return thumbs.get(look);
-    const f = buildFish(look);
-    f.group.rotation.y = Math.PI / 2;
-    f.animate(0.5, { speed: 0.2 });
-    thumbScene.add(f.group);
-    thumbScene.environment = game.scene.environment;
-    const r = engine.renderer;
-    const prevT = r.getRenderTarget();
-    const prevTone = r.toneMapping;
-    r.setRenderTarget(thumbRT);
-    r.setClearColor(0x000000, 0); r.clear();
-    r.render(thumbScene, thumbCam);
-    const px = new Uint8Array(264 * 120 * 4);
-    r.readRenderTargetPixels(thumbRT, 0, 0, 264, 120, px);
-    r.setRenderTarget(prevT);
-    r.setClearColor(0x000000, 1);
-    r.toneMapping = prevTone;
-    thumbScene.remove(f.group); f.dispose();
-    const c = document.createElement('canvas'); c.width = 264; c.height = 120;
-    const g = c.getContext('2d');
-    const img = g.createImageData(264, 120);
-    for (let y = 0; y < 120; y++) {
-      for (let x = 0; x < 264; x++) {
-        const s = ((119 - y) * 264 + x) * 4, d = (y * 264 + x) * 4;
-        // linear to display, roughly
-        for (let k = 0; k < 3; k++) img.data[d + k] = Math.min(255, Math.pow(px[s + k] / 255, 1 / 2.2) * 255 * 1.05);
-        img.data[d + 3] = px[s + 3];
-      }
-    }
-    g.putImageData(img, 0, 0);
-    const url = c.toDataURL();
+    const speciesId = lookToSpecies.get(look) || null;
+    const art = speciesId ? dexCardUrl(speciesId) : '';
+    const url = art || fallbackThumbUrl(look, speciesId);
     thumbs.set(look, url);
     return url;
   }
+
+  function preloadThumb(url) {
+    if (thumbLoads.has(url)) return thumbLoads.get(url);
+    const p = new Promise((resolve) => {
+      const img = new Image();
+      let done = false;
+      const finish = () => { if (done) return; done = true; resolve(url); };
+      img.onload = finish;
+      img.onerror = finish;
+      img.src = url;
+      if (img.decode) img.decode().then(finish).catch(() => {});
+    });
+    thumbLoads.set(url, p);
+    return p;
+  }
+
+  function thumbLooksForSpot(spotId) {
+    const looks = new Set();
+    for (const sp of Object.values(SPECIES)) if (sp && sp.look && sp.where && (sp.where[spotId] || 0) > 0) looks.add(sp.look);
+    if (SPECIALS.shiba && SPECIALS.shiba.where && SPECIALS.shiba.where[spotId]) looks.add('bluefin');
+    if (SPECIALS.lurker && SPECIALS.lurker.where && SPECIALS.lurker.where[spotId]) looks.add('giant');
+    if (spotId === 'harbor' || spotId === 'coast') {
+      for (const [id, bf] of Object.entries(BAITFISH)) {
+        if ((bf.water === 'sea' || bf.water === 'both') && SPECIES[id] && SPECIES[id].look) looks.add(SPECIES[id].look);
+      }
+      for (const c of profile.aquarium || []) {
+        const sp = c && SPECIES[c.id];
+        if (sp && sp.where && (sp.where.harbor || sp.where.coast)) looks.add(sp.look);
+      }
+    }
+    if (spotId === 'neighbor') {
+      const aq = (game.spot && game.spot.fishes) || profile.aquarium || [];
+      for (const c of aq) if (c && SPECIES[c.id]) looks.add(SPECIES[c.id].look);
+      looks.add('crucian');
+      looks.add('carp');
+    }
+    if (profile.liveBait && SPECIES[profile.liveBait]) looks.add(SPECIES[profile.liveBait].look);
+    if (profile.devTarget && SPECIES[profile.devTarget.id]) looks.add(SPECIES[profile.devTarget.id].look);
+    return [...looks];
+  }
+
+  function primeThumbs(looks, key = '') {
+    const uniq = [...new Set((looks || []).filter(Boolean))];
+    thumbWarmState.key = key || uniq.join('|');
+    thumbWarmState.total = uniq.length;
+    thumbWarmState.done = 0;
+    thumbWarmState.ready = uniq.length === 0;
+    if (!uniq.length) return;
+    const token = thumbWarmState.key;
+    uniq.forEach((look) => {
+      preloadThumb(thumbUrl(look)).finally(() => {
+        if (thumbWarmState.key !== token) return;
+        thumbWarmState.done = Math.min(thumbWarmState.total, thumbWarmState.done + 1);
+        thumbWarmState.ready = thumbWarmState.done >= thumbWarmState.total;
+      });
+    });
+  }
+
+  function thumb(look) {
+    return thumbUrl(look);
+  }
+  ui.primeSpotThumbs = (spotId) => primeThumbs(thumbLooksForSpot(spotId), `spot:${spotId}`);
+  ui.thumbsReady = () => !!thumbWarmState.ready;
+  ui.thumbWarmState = thumbWarmState;
 
   /* ---------- boot ----------
      The bar is real: the first 70 % is the textures and scanned models arriving (three's
@@ -217,6 +291,8 @@ export function createUI(game, engine) {
 
     const el = h('div', { class: 'screen', id: 'title' },
       h('div', { class: 'lang title-topbar' },
+        h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.closeModals && ui.closeModals(); ui.izakaya && ui.izakaya.openTrial(); } },
+          h('span', { class: 'ico', html: ICON.lantern }), zh ? '🏮 深夜渔庄' : '🏮 Night Bistro'),
         h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.settings(); } },
           h('span', { class: 'ico', html: ICON.gear }), t.actions.settings),
         h('button', { class: 'btn ghost top-pill', onclick: () => { sfx.click(); profile.settings.lang = zh ? 'en' : 'zh'; save(); renderAll(); ui.title(); } }, zh ? 'English' : '中文')),
@@ -355,6 +431,7 @@ export function createUI(game, engine) {
     coach.start(game.modeId);
   };
   ui.go = (spotId, mode) => {
+    if (ui.primeSpotThumbs) ui.primeSpotThumbs(spotId);
     if (manual) return arrive(spotId, mode);
     const sp = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
     const zh = profile.settings.lang !== 'en';
@@ -380,36 +457,43 @@ export function createUI(game, engine) {
         const now = performance.now();
         const frameDt = now - lastFrameAt;
         lastFrameAt = now;
-        flushCustomTexGPU(engine.renderer);
+        flushCustomTexGPU(engine.renderer, 24);
+        if (game.warmup && !game.warmup.status.ready) {
+          for (let i = 0; i < 10 && !game.warmup.status.ready; i++) game.warmup.update(0.0065);
+        }
         const ct = customTexStatus();
         const st = game.warmup && game.warmup.status;
+        const tw = ui.thumbWarmState || { ready: true, total: 0, done: 0 };
         const ctFrac = ct.total > 0 ? ct.done / ct.total : 1;
         const lkFrac = st && st.looksTotal > 0 ? st.looksDone / st.looksTotal : 1;
+        const thFrac = tw.total > 0 ? tw.done / tw.total : 1;
         const shaderReady = !st || !!st.ready;
+        const thumbReady = !!tw.ready;
         if (ct.ready && shaderReady && sweepIdx < YAW_SWEEP.length) {
           game.preBakeYaw = YAW_SWEEP[sweepIdx++];
           engine.renderer.shadowMap.needsUpdate = true;
         } else {
           game.preBakeYaw = null;
         }
-        const allCompiled = ct.ready && shaderReady && sweepIdx >= YAW_SWEEP.length;
+        const allCompiled = ct.ready && shaderReady && thumbReady && sweepIdx >= YAW_SWEEP.length;
         if (allCompiled && frameDt < 26) smoothStreak++;
         else if (allCompiled) smoothStreak = Math.max(0, smoothStreak - 1);
 
         const pct = Math.min(99, Math.round(
-          10 + ctFrac * 28 + lkFrac * 30 + (shaderReady ? 14 : 0) + (sweepIdx / YAW_SWEEP.length) * 10 + Math.min(1, smoothStreak / 4) * 7
+          8 + ctFrac * 24 + lkFrac * 27 + thFrac * 12 + (shaderReady ? 10 : 0) + (sweepIdx / YAW_SWEEP.length) * 10 + Math.min(1, smoothStreak / 4) * 8
         ));
         barFill.style.width = `${pct}%`;
         if (!ct.ready) {
           subTxt.textContent = zh ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})…` : `Decoding PBR textures (${ct.done}/${Math.max(1, ct.total)})…`;
+        } else if (!thumbReady) {
+          subTxt.textContent = zh ? `正在预载鱼类缩略图 (${tw.done}/${Math.max(1, tw.total)})…` : `Preloading fish thumbnails (${tw.done}/${Math.max(1, tw.total)})…`;
         } else if (!shaderReady) {
           subTxt.textContent = zh ? `正在预编译水体光影与本水域鱼群 (${st ? st.looksDone : 0}/${st ? Math.max(1, st.looksTotal) : 1})…` : 'Pre-compiling water shaders & spot species…';
         } else {
           subTxt.textContent = zh ? '正在执行环视帧缓冲稳帧预热…' : 'Warming 360° viewport framebuffers…';
         }
 
-        const elapsed = now - tStart;
-        if ((allCompiled && smoothStreak >= 4) || elapsed > 14000) {
+        if (allCompiled && smoothStreak >= 4) {
           barFill.style.width = '100%';
           subTxt.textContent = zh ? '满帧就绪 · 步入钓位' : 'Ready · Stepping up to the water';
           game.warmingCurtain = false;
@@ -679,7 +763,28 @@ export function createUI(game, engine) {
   rail.add({ id: 'chum', group: 'fish', order: 25, icon: ICON.chum, label: () => T().actions.chum, count: () => profile.chum || 0, showZero: true, run: () => { game.doChum(); renderLedger(); renderRail(); }, when: fishingNow });
   rail.add({ id: 'blast', group: 'fish', order: 30, icon: ICON.boom, label: () => T().actions.dynamite, count: () => profile.dynamite || 0, showZero: true, muted: () => !(profile.dynamite > 0), run: () => { if (game.blast()) { renderRail(); renderLedger(); } } });
 
-  rail.add({ id: 'aquarium', group: 'grow', order: 10, icon: ICON.tank, label: () => (zhNow() ? '鱼塘/缸' : 'Pond/Tank'), count: () => (profile.dead && profile.dead.length) || 0, run: () => ui.aquarium() });
+  rail.add({
+    id: 'aquarium',
+    group: 'grow',
+    order: 10,
+    icon: ICON.tank,
+    label: () => (zhNow() ? '鱼塘/缸' : 'Pond/Tank'),
+    count: () => (profile.dead && profile.dead.length) || 0,
+    hot: () => !!(game.social && game.social.ownerAlertCount && game.social.ownerAlertCount() > 0),
+    alertDot: () => !!(game.social && game.social.ownerAlertCount && game.social.ownerAlertCount() > 0),
+    run: () => ui.aquarium()
+  });
+  rail.add({
+    id: 'izakaya',
+    group: 'grow',
+    order: 15,
+    icon: ICON.lantern,
+    label: () => (zhNow() ? '深夜渔庄' : 'Night Bistro'),
+    count: () => (ui.izakaya && ui.izakaya.pendingRewards ? ui.izakaya.pendingRewards() : 0) || null,
+    hot: () => !!(ui.izakaya && ui.izakaya.pendingRewards && ui.izakaya.pendingRewards()),
+    goldDot: true,
+    run: () => { ui.closeModals && ui.closeModals(); ui.izakaya && ui.izakaya.open(); }
+  });
   rail.add({ id: 'dex', group: 'grow', order: 20, icon: ICON.book, label: () => T().actions.dex, run: () => ui.dex() });
   rail.add({ id: 'tasks', group: 'grow', order: 40, icon: ICON.tasks, label: () => (zhNow() ? '任务/赛' : 'Quests'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), goldDot: true, run: () => meta('open') });
   rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
@@ -1122,6 +1227,11 @@ export function createUI(game, engine) {
   ui.openBucket = () => ui.armory('mine', 'baits');
   ui.tune = () => ui.armory('mine', 'hooks');
   ui.closeModals = () => { for (const m of [...root.querySelectorAll('.modal')]) { const x = m.querySelector(':scope > .paper > .x'); if (x) x.click(); else m.remove(); } };
+  ui.izakaya = createIzakaya(ui);
+  ui.openIzakaya = (trial = false) => {
+    ui.closeModals();
+    if (ui.izakaya) (trial ? ui.izakaya.openTrial() : ui.izakaya.open());
+  };
 
   /* review desk: pass or send back, one card at a time */
   ui.review = (prefer = null, after = null, opts = {}) => {
@@ -1210,22 +1320,88 @@ export function createUI(game, engine) {
   /* Private Courtyard Pond (unprotected fish) & Indoor Ecological Giant Tank (protected trophy fish!):
      - Moving a fish to protection ("移入巨缸保护") physically houses it indoors in the Ecological Giant Tank (safe from theft & blasts).
      - All other unprotected fish swim outside in the Private Courtyard Pond (separated by Freshwater / Saltwater). */
+  function bindAquariumPanelShield(panel, onRelease = null) {
+    let hover = false;
+    const activePointers = new Set();
+    const syncBlock = () => {
+      game.uiBlockAq = !!(hover || activePointers.size);
+      if (!game.uiBlockAq && typeof onRelease === 'function') onRelease();
+    };
+    const pointerDown = (e) => {
+      hover = true;
+      if (e.pointerId != null) activePointers.add(e.pointerId);
+      syncBlock();
+    };
+    const pointerUp = (e) => {
+      if (e.pointerId != null) activePointers.delete(e.pointerId);
+      syncBlock();
+    };
+    const pointerEnter = () => { hover = true; syncBlock(); };
+    const pointerLeave = () => { hover = false; syncBlock(); };
+    const blockWheel = (e) => {
+      hover = true;
+      game.uiBlockAq = true;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    panel.addEventListener('pointerenter', pointerEnter);
+    panel.addEventListener('pointerleave', pointerLeave);
+    panel.addEventListener('pointerdown', pointerDown);
+    panel.addEventListener('pointerup', pointerUp);
+    panel.addEventListener('pointercancel', pointerUp);
+    panel.addEventListener('wheel', blockWheel, { passive: false });
+    return () => {
+      panel.removeEventListener('pointerenter', pointerEnter);
+      panel.removeEventListener('pointerleave', pointerLeave);
+      panel.removeEventListener('pointerdown', pointerDown);
+      panel.removeEventListener('pointerup', pointerUp);
+      panel.removeEventListener('pointercancel', pointerUp);
+      panel.removeEventListener('wheel', blockWheel);
+      hover = false;
+      activePointers.clear();
+      game.uiBlockAq = false;
+      if (typeof onRelease === 'function') onRelease();
+    };
+  }
+
   ui.aquarium = () => {
     const t = T(), at = t.aquarium;
     const zh = zhNow();
     const hasPondFish = profile.aquarium.some((c) => !c.guarded);
     const hasTankFish = profile.aquarium.some((c) => !!c.guarded);
     const startMode = (!hasPondFish && hasTankFish) ? 'tank' : (profile.settings.aqMode || 'pond');
+    if (game.social && game.social.closeTank) game.social.closeTank();
+    if (ui.closeAquariumScreen) ui.closeAquariumScreen();
+    else if (ui.screen) ui.screen.remove();
     game.openAquarium(startMode);
     game.paused = true;
     const panel = h('div', { class: 'paper aq-panel', role: 'dialog', 'aria-label': at.title });
     const el = h('div', { class: 'screen', id: 'aquarium', style: { pointerEvents: 'none' } }, panel);
     hud.classList.add('dim');
-    ui.screen && ui.screen.remove();
     ui.screen = el;
     root.append(el);
     game.uiBlock = false;
-    const close = () => { el.remove(); ui.screen = null; game.closeAquarium(); game.paused = false; hud.classList.remove('dim'); renderLedger(); renderRail(); window.removeEventListener('keydown', onKey); };
+    const releaseShield = bindAquariumPanelShield(panel);
+    const offPondChanged = bus.on('social-pond-changed', () => {
+      if (ui.screen !== el) return;
+      if (game.aq) game.aq.fill(profile.aquarium);
+      paint();
+      renderRail();
+    });
+    const close = () => {
+      releaseShield();
+      offPondChanged();
+      el.remove();
+      ui.screen = null;
+      if (ui.closeAquariumScreen === close) ui.closeAquariumScreen = null;
+      game.closeAquarium();
+      game.paused = false;
+      hud.classList.remove('dim');
+      renderLedger();
+      renderRail();
+      window.removeEventListener('keydown', onKey);
+    };
+    ui.closeAquariumScreen = close;
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
 
@@ -1283,7 +1459,14 @@ export function createUI(game, engine) {
       const topCtl = h('div', { class: 'aq-topbar' },
         roomSeg,
         waterSeg,
-        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Feed'));
+        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Feed'),
+        h('button', {
+          class: 'btn sm seal',
+          onclick: () => {
+            sfx.click && sfx.click();
+            ui.openIzakaya(!pondAll.length);
+          }
+        }, zh ? '🏮 深夜渔庄' : '🏮 Night Bistro'));
 
       const list = h('div', { class: 'aq-list' });
       for (const [i, c] of visibleEntries) {
@@ -1317,7 +1500,7 @@ export function createUI(game, engine) {
                   ui.toast(zh ? `室内生态巨缸保护位已满（${tankAll.length}/${maxSlots}），多解锁图鉴可扩容，或先将缸内其他鱼移回私家鱼塘。` : `Indoor Giant Tank slots full (${tankAll.length}/${maxSlots}).`);
                   return;
                 }
-                if (game.social && game.social.toggleGuard && c.pondId > 0) {
+                if (game.social && game.social.toggleGuard) {
                   const ok = await game.social.toggleGuard(c, wantOn);
                   if (!ok) return;
                 }
@@ -1387,6 +1570,14 @@ export function createUI(game, engine) {
           h('button', { class: 'btn seal', onclick: close }, t.reviewDesk.close)));
     }
     paint();
+    if (game.social && game.social.refreshOwnerPond) {
+      Promise.resolve(game.social.refreshOwnerPond({ alert: true })).then(() => {
+        if (ui.screen !== el) return;
+        if (game.aq) game.aq.fill(profile.aquarium);
+        paint();
+        renderRail();
+      }).catch(() => {});
+    }
   };
 
   ui.dex = () => {

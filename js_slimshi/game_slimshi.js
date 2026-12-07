@@ -30,6 +30,7 @@ import { createWarmup } from './warmup_slimshi.js';
 import { createSightFishing } from './sightfish_slimshi.js';
 import { flushCustomTexGPU } from './customtex_slimshi.js';
 import { enforceCameraSafeShell, obstacleRodLift, resolveFishRestHeight } from './contact_slimshi.js';
+import { createWalkShoreSystem } from './walkshore_slimshi.js';
 
 /* the day of the year a season stands for; the frozen lake is always winter */
 export function seasonDayOf(season, spotId) {
@@ -84,6 +85,7 @@ export function createGame(engine, input) {
     floaters: [],         // blasted fish floating belly up
     view: 'swim', aq: null
   };
+  game.walkshore = createWalkShoreSystem(game);
 
   game.lookSens = () => clamp(Number(profile.settings && profile.settings.lookSens) || 1.15, 0.4, 2.2);
   game.obstacleRodLift = (base, yaw, pitch, len, maxLift = 0.92) => obstacleRodLift(game, base, yaw, pitch, len, maxLift);
@@ -154,10 +156,11 @@ export function createGame(engine, input) {
       game.aq.setDishes(dishes);
     }
     if (game.aq.setOwner) game.aq.setOwner(null);
+    game.uiBlockAq = false;
     game.view = 'aquarium';
     game.aq.scene.environment = scene.environment;
   };
-  game.closeAquarium = () => { game.view = 'swim'; };
+  game.closeAquarium = () => { game.uiBlockAq = false; game.view = 'swim'; };
 
   /* ---------- loading ---------- */
 
@@ -210,6 +213,7 @@ export function createGame(engine, input) {
     game.camPitch = Math.asin(spot.look.y);
     game.lookYaw = 0; game.lookPitch = 0;
     game.mode = MODE_BUILDERS[game.modeId](game);
+    if (game.walkshore && game.walkshore.onSpotLoaded) game.walkshore.onSpotLoaded();
     game.chum.until = 0; game.chum.balls = [];
     for (const f of game.chum.flights || []) scene.remove(f.ball); game.chum.flights = [];
     game.scared = false;
@@ -1547,6 +1551,7 @@ export function createGame(engine, input) {
     }
     const quickRight = (!fightingNow && inp.rightReleased && rightMoved <= 6 && game.time - rightDownAt < 0.4) || game.injectTwitch;
     game.injectTwitch = false;
+    if (game.walkshore && game.walkshore.update) game.walkshore.update(dt, inp, typing);
     // reel speed: wheel or 1-5; drag: Q/E or Shift + wheel (or mobile pinch / +/- during fight)
     const shift = inp.keys.has('ShiftLeft') || inp.keys.has('ShiftRight');
     let dragDelta = (inp.hit('KeyE') ? 1 : 0) - (inp.hit('KeyQ') ? 1 : 0) + (game.mobileDragDelta || 0);
@@ -1630,6 +1635,7 @@ export function createGame(engine, input) {
     // (placed BEFORE the method updates, so the rod is posed from this frame's eye; what it frames
     //  (fish, tip, lean) is last frame's and eased anyway: the rod no longer lags the boat's heave)
     const spot = game.spot;
+    const shoreWalk = game.walkshore && game.walkshore.motion ? game.walkshore.motion() : null;
     let pos = V[2].copy(spot.angler);
     let roll = 0;
     if (spot.boat) {
@@ -1637,7 +1643,7 @@ export function createGame(engine, input) {
       pos.add(b.offset); roll = b.roll;
       game.camPitchBoat = b.pitch;
     }
-    pos.y += Math.sin(game.time * 0.9) * 0.004;
+    pos.y += Math.sin(game.time * 0.9) * 0.004 + (shoreWalk ? shoreWalk.y : 0);
     const m = game.mode;
     if (m && m.camOffset) pos.add(m.camOffset);
     let fightYaw = 0, fightPitch = 0, fovT = 50;
@@ -1725,7 +1731,9 @@ export function createGame(engine, input) {
     game.shake = damp(game.shake, 0, 3, dt);
     const sh = game.shake * 0.01;
     const fo = game.feel.offset;
-    let walkPitch = 0, walkRoll = 0, walkFov = 0;
+    let walkPitch = shoreWalk ? shoreWalk.pitch : 0;
+    let walkRoll = shoreWalk ? shoreWalk.roll : 0;
+    let walkFov = shoreWalk ? shoreWalk.fov : 0;
     if (game.walkIn && !game.warmingCurtain && game.state === 'play') {
       const w = game.walkIn;
       w.t += dt;
@@ -1865,6 +1873,7 @@ export function createGame(engine, input) {
     if (game.water) game.water.update(dt, game.time, { sky, scene, camera });
     for (const w of spot.extraWater || []) { w.update(dt, game.time, { sky, scene, camera }); if (w.noMirror) w.uniforms.uUseRefl.value = 0; }
     spot.update(dt, game.time);
+    if (game.walkshore && game.walkshore.refreshAfterSpotUpdate) game.walkshore.refreshAfterSpotUpdate();
     if (spot.setNight) spot.setNight(sky.current.night);
     if (game.life) game.life.update(dt, game.time, { night: sky.current.night });
     if (game.sightFish && game.state === 'play' && !game.paused) game.sightFish.update(dt);

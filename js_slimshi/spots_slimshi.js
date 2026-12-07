@@ -499,7 +499,12 @@ function reservoirBase(x, z) {
   const r = Math.hypot(dx, dz) / wob;
   if (r < 1) {
     const t = 1 - r;
-    return { y: -7.0 * smooth(0, 0.5, t) - Math.abs(fbm(x * 0.025, z * 0.025, 3)) * 1.2 * smooth(0, 0.25, t) - t * 0.6, relief: 0, rough: 0 };
+    const shelf = 0.28 + 1.10 * smooth(0.02, 0.12, t);
+    const midBasin = 2.20 * smooth(0.10, 0.42, t);
+    const farPocket = 3.20 * smooth(0.28, 0.92, t);
+    const trench = 0.90 * Math.exp(-Math.pow((x + 18) / 82, 2)) * Math.exp(-Math.pow((z + 104) / 36, 2));
+    const floorBreak = Math.abs(fbm(x * 0.025, z * 0.025, 3)) * 1.60 * smooth(0.04, 0.28, t);
+    return { y: -(shelf + midBasin + farPocket + trench + floorBreak), relief: 0, rough: 0 };
   }
   const t = r - 1;
   const near = dz > 0.35;                       // the angler's side of the lake
@@ -538,8 +543,8 @@ export function buildReservoir(ctx) {
   });
   root.add(ground);
 
-  const bed = bakeBed(h, { x: -260, z: -230, w: 520, h: 260 }, 256, 0, 7);
-  const water = createPond({ size: 900, deep: 0x092829, shallow: 0x5c8462, clarity: 1.32, murk: 0.08, bed });
+  const bed = bakeBed(h, { x: -260, z: -230, w: 520, h: 260 }, 256, 0, 9.5);
+  const water = createPond({ size: 900, deep: 0x071c20, shallow: 0x426b56, clarity: 0.74, murk: 0.24, bed });
   water.mesh.position.z = -100;
   root.add(water.mesh);
 
@@ -911,7 +916,7 @@ function scumTexture() {
 export function buildDitch(ctx) {
   const root = new THREE.Group();
   const rng = seeded(11);
-  const W = 3.6, TOP = 1.5, BED = -1.1, LEN = 260;
+  const W = 3.6, TOP = 1.5, BED = -1.55, LEN = 260;
   const Z_CENTER = -LEN / 2 + 10;
   const h = (x, z) => (Math.abs(x) < W && z <= 10 && z >= -LEN + 10 ? BED : TOP);
   const wallMat = new THREE.MeshStandardMaterial({
@@ -1078,8 +1083,8 @@ export function buildDitch(ctx) {
   warn.position.set(W + 0.55, TOP, -7.5); warn.rotation.y = -0.35;
   root.add(warn);
   // water: exact channel width (W * 2 + 0.12) and length (LEN), aligned to Z_CENTER so zero overflow past walls
-  const bedMap = bakeBed(h, { x: -10, z: -LEN + 10, w: 20, h: LEN + 20 }, 128, 0, 3);
-  const water = createPond({ w: W * 2 + 0.12, h: LEN, seg: 128, deep: 0x1d2614, shallow: 0x3b4622, scum: 0x4a5a20, clarity: 0.35, murk: 0.85, wave: 0.5, bed: bedMap });
+  const bedMap = bakeBed(h, { x: -10, z: -LEN + 10, w: 20, h: LEN + 20 }, 128, 0, 4.2);
+  const water = createPond({ w: W * 2 + 0.12, h: LEN, seg: 128, deep: 0x142114, shallow: 0x344126, scum: 0x4a5a20, clarity: 0.28, murk: 0.92, wave: 0.5, bed: bedMap });
   water.mesh.position.z = Z_CENTER;
   root.add(water.mesh);
   // Floating scum patches strictly clamped inside [-(W - rPlane - 0.08), +(W - rPlane - 0.08)]
@@ -1334,7 +1339,13 @@ export function buildVilla(ctx) {
     const dx = (x - cx) / rx, dz = (z - cz) / rz;
     const a = Math.atan2(dz, dx);
     const r = Math.hypot(dx, dz) / (1 + Math.sin(a * 3 + 1) * 0.08 + Math.sin(a * 5) * 0.04);
-    if (r < 1) return -0.25 - 1.7 * smooth(0, 0.35, 1 - r);
+    if (r < 1) {
+      const t = 1 - r;
+      const shelf = 0.24 + 0.90 * smooth(0.03, 0.14, t);
+      const bowl = 1.35 * smooth(0.10, 0.40, t);
+      const pit = 0.82 * smooth(0.32, 0.90, t);
+      return -(shelf + bowl + pit);
+    }
     return 0.35 + smooth(0, 0.05, r - 1) * 0.15 + Math.max(0, fbm(x * 0.03, z * 0.03, 3)) * 2 * smooth(0.6, 1.6, r - 1);
   };
   const VX = 96, VZ0 = -124, VZ1 = 46;         // the detailed garden patch
@@ -1378,8 +1389,8 @@ export function buildVilla(ctx) {
   }
   root.add(farRidges({ radius: 1700, height: 235, color: 0x47594f, fogColor: 0xd0cdc0, seed: 9, center: [0, -60], layers: 3, jag: 0.85 }));
   root.add(createVistaHorizon('villa', { center: [0, -55], innerRadius: 1060, outerRadius: 1350, innerHeight: 370, outerHeight: 490, yOffset: -22 }));
-  const bed = bakeBed(h, { x: -40, z: -50, w: 80, h: 64 }, 192, 0, 2.2);
-  const water = createPond({ size: 300, deep: 0x0e322a, shallow: 0x45846c, clarity: 1.75, murk: 0.04, wave: 0.45, bed });
+  const bed = bakeBed(h, { x: -40, z: -50, w: 80, h: 64 }, 192, 0, 3.8);
+  const water = createPond({ size: 300, deep: 0x0a241f, shallow: 0x3d6753, clarity: 0.70, murk: 0.22, wave: 0.45, bed });
   root.add(water.mesh);
   // stone edging around the pond
   const edge = [];
@@ -1550,7 +1561,10 @@ export function buildSurge(ctx) {
   const base = (x, z) => {
     const dx = (x - cx) / rx, dz = (z - cz) / rz;
     const r = Math.hypot(dx, dz) / (1 + fbm(Math.atan2(dz, dx) * 1.5, 2, 2) * 0.1);
-    if (r < 1) return { y: -0.4 - 7.5 * smooth(0, 0.3, 1 - r), relief: 0, rough: 0 };
+    if (r < 1) {
+      const t = 1 - r;
+      return { y: -0.5 - 8.1 * smooth(0.0, 0.28, t) - 1.25 * smooth(0.22, 0.90, t), relief: 0, rough: 0 };
+    }
     const t = r - 1;
     const near = dz > 0.25;
     const lip = 1.4 * smooth(0, 0.03, t);
@@ -1571,8 +1585,8 @@ export function buildSurge(ctx) {
   }));
   root.add(farRidges({ radius: 1700, height: 220, color: 0x45544e, fogColor: 0xbfc8cc, seed: 13, center: [0, shoreZ0], layers: 2, jag: 0.92 }));
   root.add(createVistaHorizon('surge', { center: [0, shoreZ0], innerRadius: 1120, outerRadius: 1370, innerHeight: 370, outerHeight: 490, yOffset: -22 }));
-  const bed = bakeBed(h, { x: -100, z: -125, w: 200, h: 135 }, 256, 0, 8);
-  const water = createPond({ size: 700, deep: 0x0a1c20, shallow: 0x425c50, clarity: 0.95, murk: 0.24, wave: 1.0, bed });
+  const bed = bakeBed(h, { x: -100, z: -125, w: 200, h: 135 }, 256, 0, 10.0);
+  const water = createPond({ size: 700, deep: 0x08181d, shallow: 0x35524a, clarity: 0.72, murk: 0.30, wave: 1.0, bed });
   root.add(water.mesh);
   const shoreZ = findShore(h, 0, -30, 20);
   weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93 });
@@ -2149,7 +2163,14 @@ export function buildNeighbor(ctx) {
   const RZ = R / 1.25; // 5.2 m
   const h = (x, z) => {
     const r = Math.hypot(x - cx, (z - cz) * 1.25) / R;
-    if (r < 1) return -0.2 - 1.1 * smooth(0, 0.4, 1 - r);
+    if (r < 1) {
+      const t = 1 - r;
+      const shoreLip = 0.10 + 0.28 * smooth(0.00, 0.05, t);
+      const plunge = 1.55 * smooth(0.04, 0.24, t);
+      const basin = 1.15 * smooth(0.18, 0.74, t);
+      const centerPocket = 0.36 * Math.exp(-Math.pow((x - cx) / 1.9, 2) - Math.pow((z - (cz + 0.8)) / 1.25, 2));
+      return -(shoreLip + plunge + basin + centerPocket);
+    }
     return 0.3 + Math.max(0, fbm(x * 0.05, z * 0.05, 2)) * 0.4;
   };
   root.add(buildTerrain(h, { x0: -40, z0: -40, w: 80, h: 60, res: 0.5, material: bindRiverbedMap(groundMaterial({
@@ -2188,8 +2209,8 @@ export function buildNeighbor(ctx) {
   }
   root.add(farRidges({ radius: 1500, height: 195, color: 0x51645a, fogColor: 0xc9d9e6, seed: 21, center: [0, -6], layers: 3, jag: 0.85 }));
   root.add(createVistaHorizon('neighbor', { center: [0, -6], innerRadius: 1020, outerRadius: 1340, innerHeight: 340, outerHeight: 450, yOffset: -20 }));
-  const bed = bakeBed(h, { x: -10, z: -16, w: 20, h: 20 }, 128, 0, 1.4);
-  const water = createPond({ size: 200, deep: 0x103c34, shallow: 0x4b9478, clarity: 2.25, murk: 0.02, wave: 0.35, bed });
+  const bed = bakeBed(h, { x: -10, z: -16, w: 20, h: 20 }, 128, 0, 4.4);
+  const water = createPond({ size: 200, deep: 0x0b3028, shallow: 0x3f745e, clarity: 0.68, murk: 0.30, wave: 0.33, bed });
   root.add(water.mesh);
   const stones = [];
   for (let i = 0; i < 70; i++) {
@@ -2452,10 +2473,10 @@ export function buildNeighbor(ctx) {
       id: 'fresh',
       zh: '淡水锦鲤塘',
       en: 'Freshwater Koi Pond',
-      deep: 0x103c34,
-      shallow: 0x4b9478,
-      clarity: 2.25,
-      murk: 0.025,
+      deep: 0x0b3028,
+      shallow: 0x3f745e,
+      clarity: 0.68,
+      murk: 0.30,
       anglerPos: new THREE.Vector3(-0.25, 1.65, 1.2),
       look: new THREE.Vector3(0.03, -0.42, -1).normalize()
     },
@@ -2463,10 +2484,10 @@ export function buildNeighbor(ctx) {
       id: 'salt',
       zh: '海水海鲜池',
       en: 'Saltwater Seafood Pool',
-      deep: 0x073b5c,
-      shallow: 0x26a8b8,
-      clarity: 2.65,
-      murk: 0.012,
+      deep: 0x052f48,
+      shallow: 0x1d7d90,
+      clarity: 0.56,
+      murk: 0.38,
       anglerPos: new THREE.Vector3(0.35, 1.65, 1.2),
       look: new THREE.Vector3(-0.04, -0.42, -1).normalize()
     }

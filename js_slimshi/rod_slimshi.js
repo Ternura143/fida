@@ -796,6 +796,7 @@ export function createRod(spec) {
   }
   const decalT = new THREE.CanvasTexture(decalC); decalT.colorSpace = THREE.SRGBColorSpace; decalT.anisotropy = 8;
   const decal = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true), new THREE.MeshStandardMaterial({ map: decalT, roughness: 0.62, metalness: 0, envMapIntensity: 0.35 }));
+  decal.scale.set(1e-4, 1e-4, 1e-4);
   group.add(decal);
   const decalS = foreEnd + 0.1, decalLen = Math.min(0.07, spec.decalLen || 0.05);
 
@@ -1146,5 +1147,11 @@ export function createRod(spec) {
   jointParts.forEach((jp) => { toDetail(jp.group); jp.group.traverse((x) => { if (x.isMesh) x.castShadow = false; }); });
   toDetail(tipTop); toDetail(decal); toDetail(guideLine);
   if (reel) { toDetail(reel.group); let n = 0; reel.group.traverse((x) => { if (x.isMesh && n++ > 6) x.castShadow = false; }); }
+  rod.update(0);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  lineGeo.computeBoundingBox();
+  lineGeo.computeBoundingSphere();
+  group.updateMatrixWorld(true);
   return rod;
 }

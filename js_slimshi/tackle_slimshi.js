@@ -133,6 +133,7 @@ export function createRod(spec) {
   const decalT = rodDecalTex(spec.decalBg || '#141a1e', spec.decal || 'FIDA', spec.decalSub || '');
   const decal = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 18, 1, true), new THREE.MeshPhysicalMaterial({ map: decalT, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 }));
   decal.rotation.order = 'XYZ';
+  decal.scale.set(1e-4, 1e-4, 1e-4);
   group.add(decal);
   // reel seat with two locking nuts (reel rods), gold ring at the butt
   let seat = null;
@@ -272,6 +273,10 @@ export function createRod(spec) {
     }
   };
   if (reel) group.add(reel.group);
+  rod.update(0);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  group.updateMatrixWorld(true);
   return rod;
 }
 

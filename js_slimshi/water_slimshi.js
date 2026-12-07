@@ -224,6 +224,24 @@ vec3 rippleSlope(vec2 p) {
   return vec3(s.x, 0.0, s.y);
 }
 
+vec3 featherSkyReflection(vec3 R, float NdV, float viewDist, vec3 skyRefl) {
+  float night = clamp(uNight, 0.0, 1.0);
+  float horizon = pow(1.0 - clamp(abs(R.y), 0.0, 1.0), 1.35);
+  float zenith = smoothstep(-0.18, 0.46, R.y);
+  vec3 dayZen = mix(uDeep * 0.75 + vec3(0.06, 0.12, 0.20), vec3(0.32, 0.58, 0.92), 0.72);
+  vec3 dayHorizon = mix(uShallow * 1.08 + vec3(0.09, 0.12, 0.10), vec3(0.86, 0.91, 0.96), 0.58);
+  vec3 nightZen = vec3(0.04, 0.08, 0.16);
+  vec3 nightHorizon = vec3(0.11, 0.14, 0.18);
+  vec3 band = mix(mix(dayHorizon, nightHorizon, night), mix(dayZen, nightZen, night), zenith);
+  float mountainBand = horizon * (1.0 - smoothstep(-0.10, 0.18, R.y));
+  vec3 mountain = mix(uDeep * 1.18, uShallow * 0.85 + vec3(0.08, 0.10, 0.09), 0.45);
+  band = mix(band, mountain, mountainBand * 0.65);
+  float sunSpark = pow(max(dot(normalize(vec3(uSunDir.x, abs(uSunDir.y) + 0.04, uSunDir.z)), R), 0.0), mix(120.0, 42.0, 1.0 - NdV));
+  band += uSunColor * sunSpark * (0.10 + 0.20 * (1.0 - night)) * (0.65 + horizon * 0.55);
+  vec3 feather = mix(band, skyRefl, 0.38 + 0.34 * (1.0 - horizon));
+  return mix(feather, skyRefl, smoothstep(24.0, 160.0, viewDist) * 0.18);
+}
+
 void main(){
   vec3 V = normalize(cameraPosition - vWorld);
   float t = uTime;
@@ -264,7 +282,8 @@ void main(){
   // a rough reflection: the further and the flatter the angle, the more the facets scatter it
   float rough = clamp(0.02 + viewDist * 0.0035 + (1.0 - NdV) * 0.06, 0.02, 0.22);
   vec3 skyRefl = textureCubeUV(envMap, R, rough).rgb * uEnvI;
-  vec3 refl = skyRefl;
+  vec3 featherRefl = featherSkyReflection(R, NdV, viewDist, skyRefl);
+  vec3 refl = featherRefl;
   if (uUseRefl > 0.5) {
     vec4 ru = vRefl;
     ru.xy += N.xz * 0.9 * ru.w * 0.06;
@@ -276,14 +295,14 @@ void main(){
     planar += texture2DProj(uRefl, ru + vec4(-sm * 1.4, -sm * 0.5, 0.0, 0.0)).rgb * 0.16;
     planar += texture2DProj(uRefl, ru + vec4( sm * 0.6, sm * 2.2, 0.0, 0.0)).rgb * 0.16;
     planar += texture2DProj(uRefl, ru + vec4(-sm * 0.6, -sm * 2.2, 0.0, 0.0)).rgb * 0.16;
-    refl = mix(planar, skyRefl, smoothstep(90.0, 260.0, viewDist));
+    refl = mix(planar, featherRefl, smoothstep(90.0, 260.0, viewDist));
   }
   // past the edge of the reflection buffer the projected lookup would clamp to its border
   if (uUseRefl > 0.5) {
     vec2 rq = vRefl.xy / max(vRefl.w, 1e-4);
     float inside = smoothstep(0.0, 0.06, rq.x) * smoothstep(1.0, 0.94, rq.x)
                  * smoothstep(0.0, 0.06, rq.y) * smoothstep(1.0, 0.94, rq.y);
-    refl = mix(mix(skyRefl, uDeep * 1.6, 0.55), refl, inside);
+    refl = mix(mix(featherRefl, uDeep * 1.6, 0.55), refl, inside);
   }
 
   // Depth of water under this point from the baked bed map, feathered smoothly across uBedRect
@@ -374,10 +393,19 @@ void main(){
     col = mix(col, vec3(0.92, 0.95, 0.95) * (0.12 + 0.88 * sunUp) * (1.0 - uNight * 0.6), foamA * 0.88);
   }
 
-  // Continuous exponential transmittance from crystal-clear shallows to deep pool opacity
-  float clearTrans = clamp(trans * mix(0.93, 0.97, polShallow), 0.0, 0.96);
-  float baseAlpha = clamp(1.0 - clearTrans, 0.05, 0.985);
+  // Keep only a thin wet shoreline reveal; once depth exceeds ~0.22 m the water body should
+  // very quickly become optically dense so float bodies and sinkers do not ghost through the
+  // surface around the bite line.
+  float clearTrans = clamp(trans * mix(0.90, 0.95, polShallow), 0.0, 0.94);
+  float baseAlpha = clamp(1.0 - clearTrans, 0.08, 0.992);
+  float shoreAlpha = mix(0.12, 0.92, smoothstep(0.22, 0.45, depth));
+  float fishingAlpha = mix(shoreAlpha, 0.965, smoothstep(0.45, 0.55, depth));
+  float abyssAlpha = mix(fishingAlpha, 0.992, smoothstep(0.55, 1.8, depth));
+  float polarizedFloor = mix(0.18, 0.94, smoothstep(0.55, 1.10, depth));
+  float depthAlphaFloor = max(abyssAlpha, polarizedFloor * uPolarized);
+  baseAlpha = max(baseAlpha, depthAlphaFloor);
   float alpha = mix(baseAlpha, 1.0, shallowF);
+  alpha = max(alpha, depthAlphaFloor * (0.96 + 0.04 * shallowF));
   alpha = max(alpha, clamp(spec * sunUp * 0.28, 0.0, 0.95));
   alpha = max(alpha, foamA * 0.88);
   if (uHasBed > 0.5) {

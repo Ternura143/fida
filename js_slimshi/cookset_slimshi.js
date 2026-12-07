@@ -244,6 +244,23 @@ export function scanInBox(name, w, h, d) {
   return g;
 }
 
+/* Attach a scanned prop into `holder` as soon as it is ready. This lets a safe procedural
+   placeholder exist for frame 0, while the real scan silently takes over once the GLB lands. */
+export function attachScanInBox(holder, name, w, h, d, { onAttach = null } = {}) {
+  if (!holder) return null;
+  const tryAttach = () => {
+    if (holder.userData.scanAttached) return true;
+    const scan = scanInBox(name, w, h, d);
+    if (!scan) return false;
+    holder.userData.scanAttached = true;
+    holder.add(scan);
+    if (onAttach) onAttach(scan);
+    return true;
+  };
+  if (!tryAttach()) loadGLB(name).then(() => { tryAttach(); });
+  return holder;
+}
+
 /* ------------------------------------------------------------------ materials of the room */
 
 const M = {};

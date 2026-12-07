@@ -236,6 +236,12 @@ def main():
     st, out = a.post('notices', {})
     kinds = [n['kind'] for n in out.get('notices', [])]
     check('the owner is told about the raid', 'stolen' in kinds or not stolen, str(kinds))
+    if stolen:
+        stolen_notice = next((n for n in out.get('notices', []) if n.get('kind') == 'stolen'), None)
+        sdata = stolen_notice.get('data', {}) if isinstance(stolen_notice, dict) else {}
+        check('the stolen notice keeps raider id, species and kg',
+              bool(stolen_notice) and sdata.get('byId') and sdata.get('species') and sdata.get('kg') and not stolen_notice.get('seen'),
+              str(stolen_notice)[:220])
 
     # a race: two raiders press on the same fish at the same instant; it can change hands once
     c = register(name('carl'))

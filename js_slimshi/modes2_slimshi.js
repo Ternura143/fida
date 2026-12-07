@@ -1004,7 +1004,7 @@ export function createFlyMode(game) {
       R.nextRise = clamp(-Math.log(1 - Math.random()) * 60 / Math.max(0.05, rate), 2, 20);
       const c = rollBite({ spotId: spot.id, mode: 'fly', lure: profile.fly || 'dry' });
       if (c.kind !== 'fish') return;
-      const model = hookedModel(game, c);
+      const model = hookedModel(game, c, { preferPool: true });
       const start = R.flyPos.clone().add(W[1].set(rand(-0.6, 0.6), -0.9, rand(-0.6, 0.6)));
       model.group.position.copy(start);
       scene.add(model.group);
@@ -1053,7 +1053,7 @@ export function createFlyMode(game) {
   function removeRise(swimAway) {
     if (!R.rise) return;
     if (swimAway) { R.rise.phase = 'leave'; R.rise.t = 0; return; }
-    scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null;
+    releaseHookedFish(game, R.rise.model); R.rise = null;
   }
 
   R.hook = (c, model = null) => {
@@ -1111,7 +1111,7 @@ export function createFlyMode(game) {
     tipHalo.geometry.dispose(); tipHaloMat.dispose();
     flyMeniscus.geometry.dispose(); meniscusMat.dispose();
     if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
-    if (R.rise) { scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null; }
+    if (R.rise) { releaseHookedFish(game, R.rise.model); R.rise = null; }
     bus.emit('fly-meter', null);
   };
   R.reset();
@@ -1442,7 +1442,7 @@ export function createIceMode(game) {
     bus.emit('hint', 'iceReady');
   };
 
-  function clearFishers() { R.fishers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); }); R.fishers = []; }
+  function clearFishers() { R.fishers.forEach((f) => releaseHookedFish(game, f.model)); R.fishers = []; }
 
   /* ---------- per frame ---------- */
   let crunchT = 0, breathT = 2;
@@ -1763,7 +1763,7 @@ export function createIceMode(game) {
       R.nextFish = clamp(-Math.log(1 - Math.random()) * 45 / Math.max(0.05, rate), 4, 30);
       const c = rollBite({ spotId: spot.id, mode: 'ice', depth: R.jigDepth + ICE, chum: ch });
       if (c.kind === 'fish') {
-        const model = hookedModel(game, c);
+        const model = hookedModel(game, c, { preferPool: true });
         const a = Math.random() * 6.28;
         const pos = new THREE.Vector3(R.holePos.x + Math.cos(a) * 4, -ICE - clamp(R.jigDepth + rand(-1.5, 2.5), 0.5, R.bottom - 0.2), R.holePos.z + Math.sin(a) * 4);
         model.group.position.copy(pos);

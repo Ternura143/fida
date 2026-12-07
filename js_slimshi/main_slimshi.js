@@ -65,6 +65,7 @@ THREE.DefaultLoadingManager.onLoad = () => { loadedOnce = true; };
 await scansIn;
 game.load(params.get('spot') || profile.lastSpot || 'reservoir', params.get('mode') || profile.lastMode || 'tai');
 game.state = 'idle';
+if (ui.primeSpotThumbs) ui.primeSpotThumbs(params.get('spot') || profile.lastSpot || 'reservoir');
 
 const firstGesture = () => { initAudio(); window.removeEventListener('pointerdown', firstGesture); window.removeEventListener('keydown', firstGesture); };
 window.addEventListener('pointerdown', firstGesture);
@@ -75,29 +76,25 @@ let last = performance.now();
 const bootStartAt = performance.now();
 let frames = 0, bootShown = true, bootSmoothStreak = 0, bootSweepIdx = 0;
 const BOOT_YAW_SWEEP = [-0.68, 0.68, -0.28, 0.28, 0];
-const BOOT_CUSTOM_TARGET = 40;
 const BOOT_MIN_MS = 1500;
 const BOOT_SOFT_MS = 2600;
 const BOOT_HARD_MS = 3000;
-const BOOT_FAILSAFE_MS = 14000;
 let autoT = 0, autoN = 0, autoSum = 0, autoWorkSum = 0, autoCooldown = 0;
 const isAutoQuality = () => profile.settings.quality === 'auto' && !params.has('q');
 bus.on('quality', () => { autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0; });
 
 function customReadyForBoot(ct, bootElapsed) {
-  if (!ct || ct.ready) return true;
-  const total = Math.max(0, ct.total || 0);
-  if (total <= 0) return bootElapsed >= 600;
-  const target = Math.min(BOOT_CUSTOM_TARGET, total);
-  const softTarget = Math.min(total, Math.max(8, Math.ceil(target * 0.5)));
-  return ct.done >= target || (bootElapsed >= BOOT_SOFT_MS && ct.done >= softTarget);
+  void bootElapsed;
+  return !ct || !!ct.ready;
 }
 
 function warmupReadyForBoot(wst, bootElapsed) {
-  if (!wst || wst.ready) return true;
-  const total = Math.max(0, wst.looksTotal || 0);
-  if (total <= 0) return bootElapsed >= BOOT_SOFT_MS;
-  return (wst.looksDone || 0) >= Math.min(4, total) || bootElapsed >= BOOT_SOFT_MS;
+  void bootElapsed;
+  return !wst || !!wst.ready;
+}
+
+function thumbsReadyForBoot() {
+  return !ui.thumbsReady || ui.thumbsReady();
 }
 
 function frame(now, fixedDt = null, draw = true) {
@@ -107,10 +104,11 @@ function frame(now, fixedDt = null, draw = true) {
   const t0 = performance.now();
   const bootElapsed = now - bootStartAt;
 
-  flushCustomTexGPU(engine.renderer, bootShown ? 14 : 4);
+  const warmGate = bootShown || game.warmingCurtain;
+  flushCustomTexGPU(engine.renderer, warmGate ? 24 : 4);
   if (game.warmup && !game.warmup.status.ready) {
-    const passes = bootShown ? 5 : 1;
-    const stepDt = bootShown ? 0.005 : 0.003;
+    const passes = warmGate ? 12 : 1;
+    const stepDt = warmGate ? 0.0065 : 0.003;
     for (let i = 0; i < passes && !game.warmup.status.ready; i++) game.warmup.update(stepDt);
   }
 
@@ -118,27 +116,27 @@ function frame(now, fixedDt = null, draw = true) {
     game.warmingCurtain = true;
     const ct = customTexStatus();
     const wst = game.warmup && game.warmup.status;
+    const tw = ui.thumbWarmState || { total: 0, done: 0, ready: true };
     const customBootReady = customReadyForBoot(ct, bootElapsed);
     const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
-    const customTarget = ct.total > 0 ? Math.min(BOOT_CUSTOM_TARGET, ct.total) : 0;
-    const customBootFrac = ct.ready ? 1 : customTarget > 0 ? clamp(ct.done / customTarget, 0, 0.96) : clamp(bootElapsed / BOOT_SOFT_MS, 0.45, 1);
-    const warmBootTarget = wst && wst.looksTotal > 0 ? Math.min(4, wst.looksTotal) : 0;
-    const warmBootFrac = !wst ? 1 : wst.ready ? 1 : warmBootTarget > 0 ? clamp(wst.looksDone / warmBootTarget, 0, 0.92) : clamp(bootElapsed / BOOT_SOFT_MS, 0.5, 1);
-    const warmLabelTotal = Math.max(1, warmBootTarget || (wst && wst.looksTotal) || 1);
+    const thumbBootReady = thumbsReadyForBoot();
+    const customBootFrac = ct.ready ? 1 : (ct.total > 0 ? clamp(ct.done / ct.total, 0, 0.98) : clamp(bootElapsed / BOOT_SOFT_MS, 0.25, 0.9));
+    const warmBootFrac = !wst ? 1 : wst.ready ? 1 : (wst.looksTotal > 0 ? clamp(wst.looksDone / wst.looksTotal, 0, 0.96) : clamp(bootElapsed / BOOT_SOFT_MS, 0.2, 0.9));
+    const thumbBootFrac = tw.ready ? 1 : (tw.total > 0 ? clamp(tw.done / tw.total, 0, 0.98) : 1);
     const baseDone = loadedOnce ? 1 : 0.45;
-    if (loadedOnce && customBootReady && warmBootReady && bootSweepIdx < BOOT_YAW_SWEEP.length) {
+    if (loadedOnce && customBootReady && warmBootReady && thumbBootReady && bootSweepIdx < BOOT_YAW_SWEEP.length) {
       game.preBakeYaw = BOOT_YAW_SWEEP[bootSweepIdx++];
       engine.renderer.shadowMap.needsUpdate = true;
     } else {
       game.preBakeYaw = null;
     }
     const sweepFrac = bootSweepIdx / BOOT_YAW_SWEEP.length;
-    const overall = clamp(baseDone * 0.25 + customBootFrac * 0.30 + warmBootFrac * 0.30 + sweepFrac * 0.15, 0.05, 0.99);
+    const overall = clamp(baseDone * 0.22 + customBootFrac * 0.24 + warmBootFrac * 0.28 + thumbBootFrac * 0.11 + sweepFrac * 0.15, 0.05, 0.99);
     if (ui.bootDetail) {
       if (!loadedOnce) ui.bootDetail(overall, '正在载入核心场景资源…', 'Loading core scene assets…');
-      else if (!customBootReady) ui.bootDetail(overall, `正在预热首屏高清材质 (${ct.done}/${Math.max(1, customTarget || ct.total)})…`, `Warming launch textures (${ct.done}/${Math.max(1, customTarget || ct.total)})…`);
-      else if (wst && !warmBootReady) ui.bootDetail(overall, `正在预编译首屏鱼群与水体管线 (${wst.looksDone}/${warmLabelTotal})…`, `Compiling launch shaders & fish (${wst.looksDone}/${warmLabelTotal})…`);
-      else if (!ct.ready) ui.bootDetail(overall, `核心已就绪，剩余高清贴图后台流式上传 (${ct.done}/${Math.max(1, ct.total)})…`, `Core ready; streaming optional HD textures in background (${ct.done}/${Math.max(1, ct.total)})…`);
+      else if (!customBootReady) ui.bootDetail(overall, `正在预热首屏高清材质 (${ct.done}/${Math.max(1, ct.total)})…`, `Warming launch textures (${ct.done}/${Math.max(1, ct.total)})…`);
+      else if (wst && !warmBootReady) ui.bootDetail(overall, `正在预编译首屏鱼池与展台管线 (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`, `Compiling launch fish pools & reveal shaders (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`);
+      else if (!thumbBootReady) ui.bootDetail(overall, `正在预载鱼类缩略图 (${tw.done}/${Math.max(1, tw.total)})…`, `Preloading fish thumbnails (${tw.done}/${Math.max(1, tw.total)})…`);
       else ui.bootDetail(overall, '正在执行全视角帧缓冲稳帧校验…', 'Stabilizing full-viewport framebuffers…');
     }
   }
@@ -160,10 +158,11 @@ function frame(now, fixedDt = null, draw = true) {
     const wst = game.warmup && game.warmup.status;
     const customBootReady = customReadyForBoot(ct, bootElapsed);
     const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
-    const bootCanExit = loadedOnce && customBootReady && warmBootReady && (bootSweepIdx >= BOOT_YAW_SWEEP.length || bootElapsed >= BOOT_SOFT_MS);
+    const thumbBootReady = thumbsReadyForBoot();
+    const bootCanExit = loadedOnce && customBootReady && warmBootReady && thumbBootReady && bootSweepIdx >= BOOT_YAW_SWEEP.length;
     if (bootCanExit && workMs < 25) bootSmoothStreak++;
     else if (bootCanExit) bootSmoothStreak = Math.max(0, bootSmoothStreak - 1);
-    if ((bootCanExit && bootElapsed >= BOOT_MIN_MS && bootSmoothStreak >= 3) || (loadedOnce && bootElapsed >= BOOT_HARD_MS) || bootElapsed > BOOT_FAILSAFE_MS || manual) {
+    if ((bootCanExit && bootElapsed >= BOOT_MIN_MS && bootSmoothStreak >= 3) || (bootCanExit && bootElapsed >= BOOT_HARD_MS) || manual) {
       bootShown = false;
       game.warmingCurtain = false;
       game.preBakeYaw = null;

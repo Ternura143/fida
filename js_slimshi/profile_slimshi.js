@@ -128,15 +128,22 @@ function flushSave(emitCloud = true) {
   try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch (_) { /* storage full */ }
   if (emitCloud) bus.emit('profile-saved', profile);
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => flushSave(true));
-export function save() {
+function scheduleSave(delayMs = 240) {
   saveDirty = true;
   clearTimeout(saveTimer);
   if (saveIdle && typeof cancelIdleCallback === 'function') { cancelIdleCallback(saveIdle); saveIdle = 0; }
   saveTimer = setTimeout(() => {
     if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(true); }, { timeout: 800 });
     else flushSave(true);
-  }, 240);
+  }, Math.max(0, delayMs | 0));
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => flushSave(true));
+  window.addEventListener('beforeunload', () => flushSave(true));
+}
+export function save(opts = {}) {
+  const delayMs = typeof opts === 'number' ? opts : (opts && Number.isFinite(opts.delayMs) ? opts.delayMs : 240);
+  scheduleSave(delayMs);
 }
 
 export function setPlayMode(wantDev, { live = false } = {}) {
@@ -296,7 +303,7 @@ export function rankOf(xp) {
   RANKS.forEach((k, i) => { if (xp >= k.xp) r = i; });
   return r;
 }
-export function addXp(n) {
+export function addXp(n, { saveDelayMs = 240 } = {}) {
   const mb = n > 0 ? activeMealBuff() : null;
   const xpBoost = (mb && mb.bonuses && mb.bonuses.xpRate) || 0;
   profile.xp += Math.round(n * (1 + xpBoost));
@@ -309,7 +316,7 @@ export function addXp(n) {
     if (r >= 1) profile.spots.harbor = true;
   }
   checkAchievements();
-  save();
+  save({ delayMs: saveDelayMs });
 }
 
 export function spotOpen(spot) {
@@ -885,7 +892,7 @@ export function recordCatch(c) {
     const d = profile.dex[c.id] || { n: 0, best: 0 };
     d.n += 1; profile.dex[c.id] = d;
   }
-  addXp(catchXp(c));
+  addXp(catchXp(c), { saveDelayMs: 80 });
 }
 
 export function applyChoice(c, choice) {

@@ -298,7 +298,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   const capD = new THREE.Mesh(markSharedGeo(new THREE.SphereGeometry(0.0208, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2)), mats.yoke);
   capD.rotation.x = Math.PI / 2; root.add(capD);
 
-  function setLength(L) {
+  function applyLength(L) {
     L = clamp(L, 0.9, net.maxReach);
     const j1 = Math.min(0.028 + (L - 0.075) * 0.30, L - 0.62);
     const j2 = Math.min(0.028 + (L - 0.075) * 0.64, L - 0.47);
@@ -361,6 +361,11 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     scale: 1,
     centre,
     maxReach: baseMaxReach,
+    setLength(L) {
+      applyLength(L);
+      net.update(0, 0, { sway: 0 });
+      return net;
+    },
 
     /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.90..1.68],
        up to ~1.0 m hoop span — giants >= 16 kg use heavy gaff / bronze harpoon). */
@@ -389,7 +394,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.85;
       // Scale mesh UV repeat proportionally so single mesh cell stays ~2.0–2.4 cm physically
       bagMap.repeat.set(BASE_REP_U * s, BASE_REP_V * depthScale);
-      setLength(net.length);
+      applyLength(net.length);
       net.update(0, 0, { sway: 0 });
       return s;
     },
@@ -540,7 +545,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       if (!isFiniteVec3(p)) p.copy(hoopWp);
       root.position.copy(p); root.updateMatrixWorld(true);
       const span = gripW.distanceTo(p);
-      setLength((Number.isFinite(span) ? span : 1.5) + 0.18);
+      applyLength((Number.isFinite(span) ? span : 1.5) + 0.18);
     },
 
     /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], [arcS], r } in world space or null */
@@ -716,6 +721,10 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       }
       bagGeo.attributes.position.needsUpdate = true;
       bagGeo.computeVertexNormals();
+      if (dt <= 0 || !bagGeo.boundingBox || !bagGeo.boundingSphere) {
+        bagGeo.computeBoundingBox();
+        bagGeo.computeBoundingSphere();
+      }
     },
 
     /* the lowest point of the bag in world space (drips, the fish's resting place) */
@@ -744,8 +753,8 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     axis(out = new THREE.Vector3()) { return out.set(0, 0, -1).transformDirection(head.matrixWorld); }
   };
 
-  setLength(2);
-  net.update(0, 0);
+  applyLength(2);
+  net.update(0, 0, { sway: 0 });
   return net;
 }
 

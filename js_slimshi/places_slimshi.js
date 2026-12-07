@@ -1192,11 +1192,50 @@ export function drainPipe() {
 export function shoppingCart() {
   const g = new THREE.Group();
   const m = metal(0xa8acae, 0.45);
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.85), new THREE.MeshStandardMaterial({ color: 0xa8acae, metalness: 0.8, roughness: 0.4, wireframe: true }));
-  frame.position.y = 0.55;
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6), m);
-  handle.rotation.z = Math.PI / 2; handle.position.set(0, 0.9, -0.45);
-  g.add(frame, handle);
+  const rail = (w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const o = shadowed(new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.45), m));
+    o.position.set(x, y, z);
+    o.rotation.set(rx, ry, rz);
+    g.add(o);
+    return o;
+  };
+  const basketY = 0.55, basketW = 0.55, basketH = 0.45, basketD = 0.85;
+  const rimT = 0.018, wireT = 0.012, postT = 0.016;
+  const topY = basketY + basketH / 2, botY = basketY - basketH / 2;
+  const halfW = basketW / 2, halfD = basketD / 2;
+  const insetW = basketW * 0.82 * 0.5, insetD = basketD * 0.82 * 0.5;
+
+  // top rim
+  rail(basketW, rimT, rimT, 0, topY, -halfD);
+  rail(basketW, rimT, rimT, 0, topY, halfD);
+  rail(rimT, rimT, basketD, -halfW, topY, 0);
+  rail(rimT, rimT, basketD, halfW, topY, 0);
+  // base frame
+  rail(basketW * 0.82, wireT, wireT, 0, botY, -insetD);
+  rail(basketW * 0.82, wireT, wireT, 0, botY, insetD);
+  rail(wireT, wireT, basketD * 0.82, -insetW, botY, 0);
+  rail(wireT, wireT, basketD * 0.82, insetW, botY, 0);
+  // posts
+  for (const x of [-halfW, halfW]) for (const z of [-halfD, halfD]) rail(postT, basketH, postT, x, basketY, z);
+  // side lattice
+  for (const y of [basketY - 0.08, basketY + 0.04]) {
+    rail(basketW * 0.86, wireT, wireT, 0, y, -halfD + 0.02);
+    rail(basketW * 0.86, wireT, wireT, 0, y, halfD - 0.02);
+  }
+  for (const z of [-0.26, 0, 0.26]) {
+    rail(wireT, basketH * 0.62, wireT, -halfW + 0.02, basketY - 0.01, z);
+    rail(wireT, basketH * 0.62, wireT, halfW - 0.02, basketY - 0.01, z);
+  }
+  for (const x of [-0.16, 0, 0.16]) {
+    rail(wireT, basketH * 0.72, wireT, x, basketY - 0.02, -halfD + 0.02);
+    rail(wireT, basketH * 0.72, wireT, x, basketY - 0.02, halfD - 0.02);
+  }
+  for (const z of [-0.24, 0, 0.24]) rail(basketW * 0.74, wireT, wireT, 0, botY + 0.05, z);
+  const handle = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 10), m));
+  handle.rotation.z = Math.PI / 2; handle.position.set(0, topY + 0.12, -0.45);
+  g.add(handle);
+  for (const sx of [-1, 1]) rail(0.018, 0.17, 0.018, sx * 0.17, topY + 0.04, -0.42, 0.25, 0, 0);
+  for (const x of [-0.20, 0.20]) rail(0.02, 0.48, 0.02, x, 0.29, -0.20);
   for (const x of [-0.24, 0.24]) for (const z of [-0.35, 0.35]) {
     const w = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 6, 12), new THREE.MeshStandardMaterial({ color: 0x222222 }));
     w.position.set(x, 0.06, z); w.rotation.y = Math.PI / 2; g.add(w);

@@ -125,7 +125,44 @@ PG_SCHEMA = [
       user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL)""",
 ]
 
+PG_EVOLUTIONS = [
+    "ALTER TABLE saves ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE saves ADD COLUMN IF NOT EXISTS saved_at DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE presence ADD COLUMN IF NOT EXISTS spot TEXT",
+    "ALTER TABLE presence ADD COLUMN IF NOT EXISTS mode TEXT",
+    "ALTER TABLE presence ADD COLUMN IF NOT EXISTS report_json TEXT",
+    "ALTER TABLE presence ADD COLUMN IF NOT EXISTS report_at DOUBLE PRECISION NOT NULL DEFAULT 0",
+]
+
+SQLITE_EVOLUTIONS = [
+    "ALTER TABLE saves ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE saves ADD COLUMN saved_at REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE presence ADD COLUMN spot TEXT",
+    "ALTER TABLE presence ADD COLUMN mode TEXT",
+    "ALTER TABLE presence ADD COLUMN report_json TEXT",
+    "ALTER TABLE presence ADD COLUMN report_at REAL NOT NULL DEFAULT 0",
+]
+
 _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', 'meals', 'notices'}
+
+
+def _run_best_effort_schema(session, statements):
+    for stmt in statements:
+        try:
+            session.execute(stmt)
+        except Exception:
+            pass
+
+
+def _evolve_store(store):
+    mode = str(getattr(store, 'storage_mode', '') or '')
+    stmts = PG_EVOLUTIONS if mode in ('postgres', 'neon-http') else SQLITE_EVOLUTIONS
+    try:
+        with store.tx() as db:
+            _run_best_effort_schema(db, stmts)
+    except Exception:
+        pass
+    return store
 
 
 def _sqlite_to_pg(sql):
@@ -170,13 +207,27 @@ def _neon_encode_arg(v):
     return v
 
 
-def _neon_decode_val(v, oid=None):
+def _neon_decode_val(v, oid=None, field=None):
     if v is None:
         return None
-    if oid == 17 or (isinstance(v, str) and v.startswith('\\x') and len(v) >= 2):
+    if oid == 17 or field in ('salt', 'hash'):
+        if isinstance(v, bytes):
+            return v
+        if isinstance(v, (bytearray, memoryview)):
+            return bytes(v)
+        if isinstance(v, dict) and v.get('type') == 'Buffer' and isinstance(v.get('data'), list):
+            try:
+                return bytes(int(x) & 255 for x in v['data'])
+            except (TypeError, ValueError):
+                return v
         if isinstance(v, str) and v.startswith('\\x'):
             try:
                 return bytes.fromhex(v[2:])
+            except ValueError:
+                return v
+        if isinstance(v, str) and len(v) % 2 == 0 and re.fullmatch(r'[0-9a-fA-F]+', v):
+            try:
+                return bytes.fromhex(v)
             except ValueError:
                 return v
     if oid in (20, 21, 23):
@@ -227,7 +278,10 @@ class _NeonHttpTx:
             lid = int(raw_rows[0][0]) if raw_rows and raw_rows[0] and raw_rows[0][0] is not None else None
             return ExecResult((), lastrowid=lid, rowcount=rowcount)
         rows = [
-            FlexRow(fields, [_neon_decode_val(cell, oids[i] if i < len(oids) else None) for i, cell in enumerate(rr)])
+            FlexRow(fields, [
+                _neon_decode_val(cell, oids[i] if i < len(oids) else None, fields[i] if i < len(fields) else None)
+                for i, cell in enumerate(rr)
+            ])
             for rr in raw_rows
         ]
         return ExecResult(rows, rowcount=rowcount)
@@ -254,6 +308,7 @@ class NeonHttpStore:
         tx = _NeonHttpTx(self.endpoint, self.dsn)
         for stmt in PG_SCHEMA:
             tx.execute(stmt)
+        _run_best_effort_schema(tx, PG_EVOLUTIONS)
         self._inited = True
 
     @contextmanager
@@ -319,6 +374,8 @@ class PgStore:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 for stmt in PG_SCHEMA:
+                    cur.execute(stmt)
+                for stmt in PG_EVOLUTIONS:
                     cur.execute(stmt)
             conn.commit()
         self._inited = True
@@ -448,8 +505,12 @@ class TursoStore:
         stmts = [s.strip() for s in re.sub(r'--[^\n]*', '', SCHEMA).split(';') if s.strip()]
         sess = _TursoSession(self.endpoint, self.token)
         reqs = [{'type': 'execute', 'stmt': {'sql': st}} for st in stmts]
-        reqs.append({'type': 'close'})
         sess.send(reqs)
+        _run_best_effort_schema(sess, SQLITE_EVOLUTIONS)
+        try:
+            sess.send([{'type': 'close'}])
+        except Exception:
+            pass
         self._inited = True
 
     @contextmanager
@@ -490,7 +551,7 @@ class TursoStore:
 
 class BlobSqliteStore:
     """Persists the SQLite database file in Vercel Blob Storage across serverless cold starts."""
-    storage_mode = 'vercel-blob'
+    storage_mode = 'blob-sqlite'
     BLOB_KEY = 'fida_state_slimshi/social_slimshi.sqlite3'
 
     def __init__(self, token, folder='/tmp/fida_blob_slimshi'):
@@ -509,6 +570,11 @@ class BlobSqliteStore:
         self.db.execute('PRAGMA journal_mode=DELETE')
         self.db.execute('PRAGMA synchronous=NORMAL')
         self.db.executescript(SCHEMA)
+        for stmt in SQLITE_EVOLUTIONS:
+            try:
+                self.db.execute(stmt)
+            except Exception:
+                pass
 
     def _pull_from_blob(self, force=False):
         now_t = time.time()
@@ -618,22 +684,22 @@ def create_store(default_dir=None):
     if pg_url:
         try:
             import psycopg  # noqa: F401
-            return PgStore(pg_url)
+            return _evolve_store(PgStore(pg_url))
         except ImportError:
             if _is_neon_http_compatible(pg_url):
-                return NeonHttpStore(pg_url)
+                return _evolve_store(NeonHttpStore(pg_url))
             sys.stderr.write(
                 '[fida-cloud] Postgres URL found without psycopg and non-Neon host; falling back.\n'
             )
 
     turso_url = os.environ.get('TURSO_DATABASE_URL')
     if turso_url:
-        return TursoStore(turso_url, os.environ.get('TURSO_AUTH_TOKEN', ''))
+        return _evolve_store(TursoStore(turso_url, os.environ.get('TURSO_AUTH_TOKEN', '')))
 
     blob_token = os.environ.get('BLOB_READ_WRITE_TOKEN')
     if blob_token:
-        return BlobSqliteStore(blob_token)
+        return _evolve_store(BlobSqliteStore(blob_token))
 
     is_vercel = bool(os.environ.get('VERCEL'))
     target = default_dir or os.environ.get('FIDA_DATA_DIR_SLIMSHI') or '/tmp/fida_social_slimshi'
-    return Store(target, mode='sqlite-ephemeral' if is_vercel else 'sqlite-local')
+    return _evolve_store(Store(target, mode='sqlite-ephemeral' if is_vercel else 'sqlite-local'))

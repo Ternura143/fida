@@ -38,6 +38,7 @@ const MIX = {
       gl_FragColor = c;
     }`
 };
+const DIAL_CAPS = [1, 2, 5, 10, 20, 50, 100, 200];
 
 class RevealPass extends Pass {
   constructor(scene, camera) {
@@ -124,12 +125,10 @@ function dialScale() {
 
   const A0 = Math.PI * 0.75, SPAN = Math.PI * 1.5;          // 270° of scale, zero at lower left
   const CAPS = [1, 2, 5, 10, 20, 50, 100, 200];
-  const bg = document.createElement('canvas'); bg.width = bg.height = 512;
-  const bgCtx = bg.getContext('2d');
-  let cap = 0, bgCap = -1, drawn = '', lastPaintAt = -1;
-  function paintBg() {
-    if (bgCap === cap) return;
-    bgCap = cap;
+  const bgCache = new Map();
+  function makeBg(cap) {
+    const bg = document.createElement('canvas'); bg.width = bg.height = 512;
+    const bgCtx = bg.getContext('2d');
     const S = 512, cx = S / 2, cy = S / 2;
     bgCtx.clearRect(0, 0, S, S);
     const grd = bgCtx.createRadialGradient(cx, cy - 60, 40, cx, cy, S / 2);
@@ -155,7 +154,10 @@ function dialScale() {
     bgCtx.fillText('Opus 标准秤', cx, cy - 92);
     bgCtx.fillStyle = '#5a564a'; bgCtx.font = '500 26px "Inter", Arial, sans-serif';
     bgCtx.fillText('kg', cx, cy + 160);
+    return bg;
   }
+  for (const dialCap of DIAL_CAPS) bgCache.set(dialCap, makeBg(dialCap));
+  let cap = 0, drawn = '', lastPaintAt = -1;
   function paint(text, force = false) {
     const key = cap + '|' + text;
     if (key === drawn) return;
@@ -163,10 +165,9 @@ function dialScale() {
     if (!force && lastPaintAt > 0 && now - lastPaintAt < 75) return;
     lastPaintAt = now;
     drawn = key;
-    paintBg();
     const S = 512, cx = S / 2, cy = S / 2;
     ctx.clearRect(0, 0, S, S);
-    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(bgCache.get(cap) || bgCache.get(1), 0, 0);
     ctx.fillStyle = '#1f201b'; ctx.font = '700 64px "Inter", "Helvetica Neue", Arial, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(text, cx, cy + 112);
     tx.needsUpdate = true;
@@ -174,7 +175,7 @@ function dialScale() {
   const scale = {
     group: g, hookTip: new THREE.Vector3(0.016, -0.1, 0),
     // pick the dial for a catch of this weight, with a little headroom
-    setCapacity(kg) { cap = CAPS.find((c) => c >= kg * 1.15) || CAPS[CAPS.length - 1]; drawn = ''; lastPaintAt = -1; },
+    setCapacity(kg) { cap = DIAL_CAPS.find((c) => c >= kg * 1.15) || DIAL_CAPS[DIAL_CAPS.length - 1]; drawn = ''; lastPaintAt = -1; },
     setKg(kg) { needle.rotation.z = -(A0 + Math.min(1.02, Math.max(0, kg / (cap || 1))) * SPAN) - Math.PI / 2; },
     show(text, force = false) { paint(text, force); }
   };
@@ -357,7 +358,131 @@ export function createReveal(engine, mainScene) {
     hoverYaw: 0, hoverPitch: 0, zoom: 1, zoomTarget: 1, idleT: 0,
     baseDist: 1.6, baseCy: 0, baseShiftX: 0, baseShiftY: 0,
     prevNx: null, prevNy: null,
-    size: 1, shownKg: 0, targetKg: 0, done: false, onReady: null
+    size: 1, shownKg: 0, targetKg: 0, done: false, onReady: null,
+    studioEnv, scale
+  };
+  const poolRoot = new THREE.Group();
+  poolRoot.visible = false;
+  poolRoot.userData.keepHidden = true;
+  scene.add(poolRoot);
+  R.poolRoot = poolRoot;
+  const fishPool = new Map();
+  const junkPool = new Map();
+  const shibaPool = [];
+
+  function tuneRevealFish(fish, isDead = false) {
+    if (!fish || !fish.group) return fish;
+    fish.group.traverse((o) => {
+      if (!o.isMesh || !o.material || o.material.clearcoat === undefined) return;
+      if (isDead) {
+        o.material.clearcoat = Math.min(o.material.clearcoat, 0.55);
+        o.material.clearcoatRoughness = Math.max(o.material.clearcoatRoughness, 0.24);
+      } else {
+        o.material.clearcoat = Math.max(o.material.clearcoat, 0.94);
+        o.material.clearcoatRoughness = Math.min(o.material.clearcoatRoughness, 0.088);
+        o.material.envMapIntensity = Math.max(o.material.envMapIntensity || 0, 1.05);
+      }
+    });
+    return fish;
+  }
+
+  function resetPooledHolder(holder) {
+    if (!holder) return;
+    holder.visible = false;
+    holder.position.set(0, -999, 0);
+    holder.rotation.set(0, 0, 0);
+    holder.scale.setScalar(1);
+    holder.updateMatrixWorld(true);
+  }
+
+  function stashPooledItem(item, list) {
+    if (!item || !item.holder || !list) return;
+    resetPooledHolder(item.holder);
+    if (item.holder.parent !== poolRoot) poolRoot.add(item.holder);
+    if (!list.includes(item)) list.push(item);
+  }
+
+  function createFishItem(lookId) {
+    const fish = buildFish(lookId);
+    fish.group.rotation.x = -Math.PI / 2;
+    fish.group.position.set(0, -0.5, 0);
+    const holder = new THREE.Group();
+    holder.userData.look = lookId;
+    holder.add(fish.group);
+    const item = { holder, fish, pooled: true, poolType: 'fish', poolKey: lookId };
+    tuneRevealFish(fish, false);
+    stashPooledItem(item, fishPool.get(lookId) || fishPool.set(lookId, []).get(lookId));
+    return item;
+  }
+
+  function createShibaItem() {
+    const shiba = buildShiba();
+    const holder = new THREE.Group();
+    holder.userData.look = 'shiba';
+    holder.add(shiba.group);
+    const item = { holder, shiba, pooled: true, poolType: 'shiba', poolKey: 'shiba' };
+    stashPooledItem(item, shibaPool);
+    return item;
+  }
+
+  function createJunkItem(junkId) {
+    const junk = buildJunk(junkId);
+    const holder = new THREE.Group();
+    holder.userData.look = `junk:${junkId}`;
+    holder.add(junk);
+    junk.position.y = -0.02;
+    const item = { holder, junk, pooled: true, poolType: 'junk', poolKey: junkId };
+    stashPooledItem(item, junkPool.get(junkId) || junkPool.set(junkId, []).get(junkId));
+    return item;
+  }
+
+  function ensureFishItem(lookId) {
+    const list = fishPool.get(lookId);
+    return list && list.length ? list[0] : createFishItem(lookId);
+  }
+
+  function ensureShibaItem() {
+    return shibaPool.length ? shibaPool[0] : createShibaItem();
+  }
+
+  function ensureJunkItem(junkId) {
+    const list = junkPool.get(junkId);
+    return list && list.length ? list[0] : createJunkItem(junkId);
+  }
+
+  function acquirePooledItem(c) {
+    if (!c) return null;
+    if (c.kind === 'fish' || c.kind === 'dead') {
+      const lookId = SPECIES[c.id] && SPECIES[c.id].look;
+      if (!lookId) return null;
+      const list = fishPool.get(lookId) || fishPool.set(lookId, []).get(lookId);
+      const item = list.length ? list.pop() : createFishItem(lookId) && (fishPool.get(lookId).pop());
+      if (item && item.fish) tuneRevealFish(item.fish, c.kind === 'dead');
+      return item || null;
+    }
+    if (c.kind === 'shiba') {
+      return shibaPool.length ? shibaPool.pop() : createShibaItem() && shibaPool.pop();
+    }
+    if (c.kind === 'junk') {
+      const list = junkPool.get(c.junk) || junkPool.set(c.junk, []).get(c.junk);
+      return list.length ? list.pop() : createJunkItem(c.junk) && junkPool.get(c.junk).pop();
+    }
+    return null;
+  }
+
+  function releasePooledItem(item) {
+    if (!item || !item.pooled) return false;
+    if (item.holder.parent) item.holder.parent.remove(item.holder);
+    if (item.poolType === 'fish') stashPooledItem(item, fishPool.get(item.poolKey) || fishPool.set(item.poolKey, []).get(item.poolKey));
+    else if (item.poolType === 'junk') stashPooledItem(item, junkPool.get(item.poolKey) || junkPool.set(item.poolKey, []).get(item.poolKey));
+    else if (item.poolType === 'shiba') stashPooledItem(item, shibaPool);
+    return true;
+  }
+
+  R.warmSpotLooks = (looks = [], { includeShiba = true, junkKinds = [] } = {}) => {
+    for (const lookId of [...new Set((looks || []).filter(Boolean))]) ensureFishItem(lookId);
+    if (includeShiba) ensureShibaItem();
+    for (const junkId of [...new Set((junkKinds || []).filter(Boolean))]) ensureJunkItem(junkId);
   };
 
   function spawnDropXYZ(x, y, z, n = 1, spread = 0.02, burst = 0, baseSize = 0.011) {
@@ -438,44 +563,32 @@ export function createReveal(engine, mainScene) {
     scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0);
     scene.environment = studioEnv;
     pass.enabled = true; pass.amount = 0; R.active = true;
-    if (c.kind === 'fish' || c.kind === 'dead') {
-      const f = buildFish(SPECIES[c.id].look);
-      const isDead = c.kind === 'dead';
-      // Preserve & enrich the freshly-landed wet mucus clearcoat and lateral-line iridescence
-      f.group.traverse((o) => {
-        if (!o.isMesh || !o.material || o.material.clearcoat === undefined) return;
-        if (isDead) {
-          o.material.clearcoat = Math.min(o.material.clearcoat, 0.55);
-          o.material.clearcoatRoughness = Math.max(o.material.clearcoatRoughness, 0.24);
-        } else {
-          o.material.clearcoat = Math.max(o.material.clearcoat, 0.94);
-          o.material.clearcoatRoughness = Math.min(o.material.clearcoatRoughness, 0.088);
-          o.material.envMapIntensity = 1.05;
-        }
-      });
-      // fish hang head up from the hook in the lower lip
-      const L = 1;      // model is unit length; the camera frames it
-      f.group.rotation.x = -Math.PI / 2;
-      const holder = new THREE.Group();
-      holder.add(f.group);
-      f.group.position.set(0, -0.5 * L, 0);
-      R.item = { holder, fish: f };
-      R.size = Math.max(0.08, c.lengthCm / 100);
-      scene.add(holder);
-    } else if (c.kind === 'shiba') {
-      const s = buildShiba();
-      const holder = new THREE.Group(); holder.add(s.group);
-      R.item = { holder, shiba: s };
-      R.size = 0.7;
-      scene.add(holder);
-    } else {
-      const j = buildJunk(c.junk);
-      const holder = new THREE.Group(); holder.add(j);
-      j.position.y = -0.02;
-      R.item = { holder, junk: j };
-      R.size = 0.32;
-      scene.add(holder);
+    R.item = acquirePooledItem(c);
+    if (!R.item) {
+      if (c.kind === 'fish' || c.kind === 'dead') {
+        const f = tuneRevealFish(buildFish(SPECIES[c.id].look), c.kind === 'dead');
+        f.group.rotation.x = -Math.PI / 2;
+        const holder = new THREE.Group();
+        holder.add(f.group);
+        f.group.position.set(0, -0.5, 0);
+        R.item = { holder, fish: f, pooled: false };
+      } else if (c.kind === 'shiba') {
+        const s = buildShiba();
+        const holder = new THREE.Group(); holder.add(s.group);
+        R.item = { holder, shiba: s, pooled: false };
+      } else {
+        const j = buildJunk(c.junk);
+        const holder = new THREE.Group(); holder.add(j);
+        j.position.y = -0.02;
+        R.item = { holder, junk: j, pooled: false };
+      }
     }
+    R.item.holder.visible = true;
+    R.item.holder.position.set(0, 0, 0);
+    R.item.holder.rotation.set(0, 0, 0);
+    R.item.holder.scale.setScalar(1);
+    R.size = c.kind === 'shiba' ? 0.7 : (c.kind === 'junk' ? 0.32 : Math.max(0.08, c.lengthCm / 100));
+    scene.add(R.item.holder);
     R.layout();
   };
 
@@ -521,7 +634,13 @@ export function createReveal(engine, mainScene) {
 
   R.clear = () => {
     grip.visible = false;
-    if (R.item) { scene.remove(R.item.holder); disposeTree(R.item.holder); R.item = null; }
+    if (R.item) {
+      if (!releasePooledItem(R.item)) {
+        scene.remove(R.item.holder);
+        disposeTree(R.item.holder);
+      }
+      R.item = null;
+    }
     for (let i = 0; i < DN; i++) {
       D[i].active = false; D[i].y = -99;
       dpos[i * 3 + 1] = -99; dmeta[i * 3 + 1] = 0;

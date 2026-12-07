@@ -131,10 +131,83 @@ export function makeFog(color, density, falloff) {
 /* ---------- quality ---------- */
 
 export const QUALITY = {
-  low:    { name: 'low',    pixelRatio: 0.75, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false },
-  medium: { name: 'medium', pixelRatio: 1.0,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0.4,  transmission: false },
-  high:   { name: 'high',   pixelRatio: 1.25, msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.5,  transmission: false }
+  low:    { name: 'low',    pixelRatio: 1.0,  swiftPixelRatio: 0.85, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false, fastPath: true },
+  medium: { name: 'medium', pixelRatio: 1.0,  swiftPixelRatio: 0.9,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0.4,  transmission: false, fastPath: false },
+  high:   { name: 'high',   pixelRatio: 1.25, swiftPixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.5,  transmission: false, fastPath: false }
 };
+
+const LOW_END_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic|Intel\(R\) HD Graphics|Intel\(R\) UHD Graphics 6|Mali-G5|Adreno \(TM\) [345]/i;
+const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic/i;
+const STRONG_RENDERER_RE = /Apple M\d|Apple M[1-9] (?:Pro|Max|Ultra)|GeForce|RTX|GTX|Radeon|RX \d|Arc|Iris Xe|Iris\(R\) Xe|Iris Plus|Discrete/i;
+
+let textureBudget = { anisoCap: 8, disableMipmaps: false };
+
+function safeGlString(gl, pname) {
+  try {
+    const v = gl.getParameter(pname);
+    return typeof v === 'string' ? v : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function detectGpuProfile(renderer) {
+  const gl = renderer.getContext();
+  let debugExt = null;
+  try {
+    debugExt = gl.getExtension('WEBGL_debug_renderer_info');
+  } catch (_) {}
+  const unmaskedRenderer = debugExt ? safeGlString(gl, debugExt.UNMASKED_RENDERER_WEBGL) : '';
+  const unmaskedVendor = debugExt ? safeGlString(gl, debugExt.UNMASKED_VENDOR_WEBGL) : '';
+  const maskedRenderer = safeGlString(gl, gl.RENDERER);
+  const rendererName = unmaskedRenderer || maskedRenderer || '';
+  const fingerprint = `${rendererName} ${unmaskedVendor}`.trim();
+  const cores = typeof navigator !== 'undefined' && Number.isFinite(navigator.hardwareConcurrency)
+    ? navigator.hardwareConcurrency
+    : 8;
+  const isSoftware = SOFTWARE_RENDERER_RE.test(fingerprint) || SOFTWARE_RENDERER_RE.test(maskedRenderer);
+  const isWeakIntegrated = LOW_END_RENDERER_RE.test(fingerprint);
+  const weakCpu = cores > 0 && cores <= 4;
+  const forceFastPath = isSoftware || isWeakIntegrated || weakCpu;
+  const strongGpu = !forceFastPath && STRONG_RENDERER_RE.test(fingerprint) && cores >= 8;
+  return {
+    renderer: rendererName,
+    vendor: unmaskedVendor,
+    maskedRenderer,
+    hardwareConcurrency: cores,
+    isSoftware,
+    isWeakIntegrated,
+    weakCpu,
+    forceFastPath,
+    strongGpu
+  };
+}
+
+function resolveQualityName(name, gpuProfile) {
+  if (name === 'auto') {
+    if (gpuProfile && gpuProfile.forceFastPath) return 'low';
+    if (gpuProfile && gpuProfile.strongGpu) return 'high';
+    return 'medium';
+  }
+  return QUALITY[name] ? name : 'medium';
+}
+
+function updateTextureBudget(gpuProfile, quality) {
+  const fast = !!(quality && quality.fastPath);
+  const software = !!(gpuProfile && gpuProfile.isSoftware);
+  textureBudget = {
+    anisoCap: software ? 1 : fast ? 2 : quality && quality.name === 'medium' ? 4 : 8,
+    disableMipmaps: software
+  };
+  for (const t of texCache.values()) {
+    if (!t || !t.isTexture || t.isRenderTargetTexture) continue;
+    const requestedAniso = (t.userData && t.userData.requestedAniso) || t.anisotropy || 1;
+    t.anisotropy = Math.min(requestedAniso, textureBudget.anisoCap);
+    t.generateMipmaps = !textureBudget.disableMipmaps;
+    t.minFilter = textureBudget.disableMipmaps ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+    t.needsUpdate = true;
+  }
+}
 
 /* ---------- post shaders ---------- */
 
@@ -452,31 +525,62 @@ export function createEngine(canvas, qualityName = 'medium') {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const gpuProfile = detectGpuProfile(renderer);
+  const initialQualityName = resolveQualityName(qualityName, gpuProfile);
 
   const engine = {
     renderer,
-    quality: QUALITY[qualityName] || QUALITY.medium,
+    quality: { ...(QUALITY[initialQualityName] || QUALITY.medium), gpuProfile },
+    requestedQuality: qualityName,
+    gpuProfile,
     width: 1, height: 1,
     composer: null, bloom: null, composite: null, grade: null, renderPass: null,
     pipTarget: null,
     time: 0,
     beforeRender: [],   // hooks: (renderer, scene, camera) => void
     extraPasses: [],    // passes that sit right after the scene render (the catch reveal)
-    stats: { frames: 0, ms: 0, slow: 0, last: [] }
+    stats: { frames: 0, ms: 0, slow: 0, last: [] },
+    staticShadowUpdatesLeft: 0
   };
+  if (typeof window !== 'undefined') {
+    window.__fida = window.__fida || {};
+    window.__fida.gpuProfile = gpuProfile;
+  }
 
   function buildComposer() {
     const q = engine.quality;
+    updateTextureBudget(engine.gpuProfile, q);
     const coarseMobile = typeof window !== 'undefined'
       && !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
       && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900;
     const rawDpr = window.devicePixelRatio || 1;
-    const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.75) : rawDpr, q.pixelRatio);
+    const dprCap = q.name === 'low'
+      ? (engine.gpuProfile && engine.gpuProfile.isSoftware ? (q.swiftPixelRatio || 0.85) : 1.0)
+      : q.pixelRatio;
+    const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.75) : rawDpr, dprCap);
     renderer.setPixelRatio(dpr);
     const w = Math.max(2, Math.floor(engine.width * dpr));
     const h = Math.max(2, Math.floor(engine.height * dpr));
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: q.msaa });
     if (engine.composer) engine.composer.dispose();
+    engine.composer = null;
+    engine.renderPass = null;
+    engine.bloom = null;
+    engine.composite = null;
+    engine.grade = null;
+    engine.atmos = null;
+    renderer.shadowMap.enabled = q.shadows > 0;
+    renderer.shadowMap.type = q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
+    engine.staticShadowUpdatesLeft = q.fastPath && renderer.shadowMap.enabled ? 1 : Number.POSITIVE_INFINITY;
+    if (engine.pipTarget) {
+      engine.pipTarget.dispose();
+      engine.pipTarget = null;
+    }
+    if (q.fastPath) {
+      if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
+      return;
+    }
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: q.msaa });
     const composer = new EffectComposer(renderer, rt);
     composer.setPixelRatio(1);
     composer.setSize(w, h);
@@ -550,10 +654,8 @@ export function createEngine(canvas, qualityName = 'medium') {
     grade.uniforms.uRes.value.set(w, h);
     grade.uniforms.uFilm.value = isHigh ? 1.0 : q.name === 'medium' ? 0.35 : 0.0;
     composite.uniforms.uAspect.value = w / h;
-    if (engine.pipTarget) engine.pipTarget.dispose();
     engine.pipTarget = new THREE.WebGLRenderTarget(q.pip, q.pip, { type: THREE.HalfFloatType, samples: 0 });
     composite.uniforms.tPip.value = engine.pipTarget.texture;
-    renderer.shadowMap.type = q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   }
 
   engine.resize = () => {
@@ -565,7 +667,8 @@ export function createEngine(canvas, qualityName = 'medium') {
   };
 
   engine.setQuality = (name) => {
-    engine.quality = QUALITY[name] || QUALITY.medium;
+    engine.requestedQuality = name;
+    engine.quality = { ...(QUALITY[resolveQualityName(name, engine.gpuProfile)] || QUALITY.medium), gpuProfile: engine.gpuProfile };
     engine.resize();
     bus.emit('quality', engine.quality);
   };
@@ -606,12 +709,15 @@ export function createEngine(canvas, qualityName = 'medium') {
       lastTransScene = scene;
       noTransmission(scene);
     }
-    const wantShadow = renderer.shadowMap.needsUpdate;
+    const fastPath = !!(engine.quality && engine.quality.fastPath);
+    const wantShadow = !!(renderer.shadowMap.enabled
+      && renderer.shadowMap.needsUpdate
+      && (!fastPath || engine.staticShadowUpdatesLeft > 0));
     // before the hooks: run hooks & PIP with shadowMap.needsUpdate held off so only the main pass draws shadows once
     renderer.shadowMap.needsUpdate = false;
     for (const hook of engine.beforeRender) hook(renderer, scene, camera);
-    const comp = engine.composite.uniforms;
-    if (pip) {
+    const comp = engine.composite ? engine.composite.uniforms : null;
+    if (pip && comp && engine.pipTarget) {
       if (pip.prepare) pip.prepare();
       renderer.setRenderTarget(engine.pipTarget);
       renderer.clear();
@@ -626,9 +732,12 @@ export function createEngine(canvas, qualityName = 'medium') {
       if (!scene.userData.sun || scene.userData.sun.parent !== scene) scene.userData.sun = scene.children.find((o) => o.isDirectionalLight && o.castShadow) || null;
       trimCasters(scene, scene.userData.sun);
       renderer.shadowMap.needsUpdate = true;
+      if (fastPath && Number.isFinite(engine.staticShadowUpdatesLeft)) engine.staticShadowUpdatesLeft = Math.max(0, engine.staticShadowUpdatesLeft - 1);
     }
-    engine.renderPass.scene = scene;
-    engine.renderPass.camera = camera;
+    if (engine.renderPass) {
+      engine.renderPass.scene = scene;
+      engine.renderPass.camera = camera;
+    }
     if (engine.ao) {
       if (engine.ao.camera !== camera || engine.ao.scene !== scene) engine.ao.bind(scene, camera);
     }
@@ -636,8 +745,9 @@ export function createEngine(canvas, qualityName = 'medium') {
       const au = engine.atmos.uniforms;
       engine.atmos.enabled = (au.uSunOn.value > 0.002 || au.uFlare.value > 0.002 || au.uRain.value > 0.002);
     }
-    engine.grade.uniforms.uTime.value = engine.time;
-    engine.composer.render();
+    if (engine.grade) engine.grade.uniforms.uTime.value = engine.time;
+    if (engine.composer) engine.composer.render();
+    else renderer.render(scene, camera);
     if (wantShadow) restoreCasters();
   };
 
@@ -793,7 +903,10 @@ export function tex(name, { repeat = 1, srgb = true, aniso = 8 } = {}) {
   const t = baseCache.get(name).clone();
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
-  t.anisotropy = aniso;
+  t.userData.requestedAniso = aniso;
+  t.anisotropy = Math.min(aniso, textureBudget.anisoCap);
+  t.generateMipmaps = !textureBudget.disableMipmaps;
+  t.minFilter = textureBudget.disableMipmaps ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   // Texture.copy() marks a clone for upload; until the shared image arrives, don't
   if (!(t.image && t.image.width)) t.version = 0;

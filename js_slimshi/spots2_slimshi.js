@@ -182,8 +182,11 @@ export function buildStream(ctx) {
     const a = Math.abs(dz);
     let y;
     if (a < w) {
-      const maxD = 1.1 + 0.6 * Math.sin(x * 0.07) + 1.3 * Math.exp(-Math.pow((x - 8) / 10, 2)) - 0.8 * Math.exp(-Math.pow((x + 22) / 7, 2));
-      y = -Math.max(0.12, maxD) * Math.pow(1 - Math.pow(a / w, 2), 0.7);
+      const maxD = 1.85 + 0.95 * Math.sin(x * 0.07)
+        + 1.60 * Math.exp(-Math.pow((x - 8) / 10, 2))
+        - 0.25 * Math.exp(-Math.pow((x + 22) / 7, 2))
+        + 0.38 * Math.exp(-Math.pow((x + 34) / 14, 2));
+      y = -Math.max(0.24, maxD) * Math.pow(1 - Math.pow(a / w, 2), 0.68);
     } else {
       const bank = a - w;
       const near = dz > 0;
@@ -242,11 +245,11 @@ export function buildStream(ctx) {
   root.add(farRidges({ radius: 1500, height: 340, color: 0x3c4e46, fogColor: 0xc8d4d8, seed: 31, center: [0, -10], layers: 3, jag: 0.95 }));
   root.add(createVistaHorizon('stream', { center: [0, -10], innerRadius: 1100, outerRadius: 1380, innerHeight: 450, outerHeight: 600, yOffset: -24 }));
 
-  const bed = bakeBed((x, z) => h(x, z) - (x < FALLS_X ? FALLS_H : 0), { x: -160, z: -40, w: 320, h: 64 }, 384, 0, 3);
-  const water = createPond({ w: 260, h: 120, seg: 140, deep: 0x103c3a, shallow: 0x5d907c, clarity: 2.5, murk: 0.03, wave: 1.5, bed, river: 1, flow: [0.9, 0.05] });
+  const bed = bakeBed((x, z) => h(x, z) - (x < FALLS_X ? FALLS_H : 0), { x: -160, z: -40, w: 320, h: 64 }, 384, 0, 4.4);
+  const water = createPond({ w: 260, h: 120, seg: 140, deep: 0x082b2e, shallow: 0x4f7a68, clarity: 0.82, murk: 0.18, wave: 1.5, bed, river: 1, flow: [0.9, 0.05] });
   water.mesh.position.set(FALLS_X + 130, 0, -10);
   root.add(water.mesh);
-  const upper = createPond({ w: 100, h: 120, seg: 50, deep: 0x103c3a, shallow: 0x5d907c, clarity: 2.5, murk: 0.03, wave: 1.3, river: 1, flow: [0.8, 0] });
+  const upper = createPond({ w: 100, h: 120, seg: 50, deep: 0x082b2e, shallow: 0x4f7a68, clarity: 0.82, murk: 0.18, wave: 1.3, river: 1, flow: [0.8, 0] });
   upper.mesh.position.set(FALLS_X - 50 + 1.5, FALLS_H - 0.05, -10);
   upper.mesh.renderOrder = 6.5;
   upper.uniforms.uUseRefl.value = 0;

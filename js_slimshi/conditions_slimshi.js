@@ -58,6 +58,150 @@ export const SEASON_NAMES = { spring: ['春', 'Spring'], summer: ['夏', 'Summer
 const WATER_T = { spring: 15, summer: 27, autumn: 19, winter: 6 };
 const SEA_T = { spring: 17, summer: 26, autumn: 22, winter: 13 };
 const STREAM_T = { spring: 11, summer: 16, autumn: 12, winter: 5 };
+const WEATHER_ALIAS = { overcast: 'cloudy', drizzle: 'rain', fog: 'mist', haze: 'mist', thunder: 'storm', thunderstorm: 'storm' };
+
+function weatherKey(weather) {
+  if (typeof weather === 'string') return WEATHER_ALIAS[weather] || weather;
+  if (weather && typeof weather === 'object') {
+    const raw = weather.type || weather.id || weather.kind || weather.name || weather.key || weather.weather;
+    if (typeof raw === 'string') return WEATHER_ALIAS[raw] || raw;
+  }
+  return 'clear';
+}
+
+function pressurePhaseForSpot(spotId) {
+  switch (spotId) {
+    case 'harbor': return 0.9;
+    case 'coast': return 1.25;
+    case 'stream': return -0.55;
+    case 'reservoir': return 0.45;
+    case 'villa': return -0.9;
+    case 'ditch': return 1.6;
+    case 'surge': return 0.15;
+    case 'ice': return -1.35;
+    default: return 0;
+  }
+}
+
+function makePressureSlot() {
+  return {
+    state: 'neutral',
+    weather: 'clear',
+    hPa: 1013,
+    trendPerHour: 0,
+    trendGlyph: '→',
+    labelZh: '',
+    labelEn: '',
+    shortZh: '',
+    shortEn: '',
+    biteMul: 1,
+    trophyMul: 1,
+    feedMul: 1,
+    bottomMul: 1,
+    midMul: 1,
+    topMul: 1,
+    frenzyWindow: false,
+    lowOxygen: false,
+    stableHigh: false
+  };
+}
+
+/* Continuous barometric evolution (996–1025 hPa):
+   blends synoptic front waves, local weather mass, season, and spot exposure into one smooth curve.
+   `time` is the live game clock (seconds), so pressure fronts evolve continuously with no step-changes. */
+export function pressureNow({ spotId = 'villa', weather = 'clear', season = 'summer', hour = 12, time = 0, out = null } = {}) {
+  const p = out || makePressureSlot();
+  const w = weatherKey(weather);
+  const phase = pressurePhaseForSpot(spotId);
+  const t = Number.isFinite(time) ? time : 0;
+  const h = Number.isFinite(hour) ? hour : 12;
+
+  const seasonBias = { spring: 0.5, summer: -0.8, autumn: 0.2, winter: 1.5 }[season] ?? 0;
+  const weatherBias = { clear: 3.2, cloudy: 0.9, mist: 1.7, rain: -1.8, snow: 0.6, storm: -5.8 }[w] ?? 0;
+  const spotBias = { harbor: -0.7, coast: -0.5, stream: 0.5, reservoir: 0.2, villa: 0.6, ditch: -0.4, surge: 0.1, ice: 0.9 }[spotId] ?? 0;
+  const diurnal = 0.9 * Math.sin(((h - 15) / 24) * Math.PI * 2 + phase * 0.35);
+
+  // Multi-scale moving front: a strong long wave carries the system, shorter ripples sharpen the falling edge.
+  const frontA = Math.sin(t * 0.00042 + phase);
+  const frontB = Math.sin(t * 0.00112 + phase * 1.7 + 0.8);
+  const frontC = Math.sin(t * 0.00017 + phase * 0.55 - 1.1);
+  let hPa = 1013.4 + seasonBias + weatherBias + spotBias + diurnal + frontA * 8.2 + frontB * 2.9 + frontC * 1.1;
+  hPa = 996 + clamp((hPa - 996) / 29, 0, 1) * 29;
+
+  const trendPerSec =
+    Math.cos(t * 0.00042 + phase) * 8.2 * 0.00042 +
+    Math.cos(t * 0.00112 + phase * 1.7 + 0.8) * 2.9 * 0.00112 +
+    Math.cos(t * 0.00017 + phase * 0.55 - 1.1) * 1.1 * 0.00017;
+  let trendPerHour = trendPerSec * 3600;
+  if (w === 'storm') trendPerHour -= 1.1;
+  else if (w === 'rain') trendPerHour -= 0.35;
+  else if (w === 'clear') trendPerHour += 0.16;
+
+  const trendGlyph = trendPerHour > 0.18 ? '↗' : trendPerHour < -0.18 ? '↘' : '→';
+  const rounded = Math.round(hPa);
+
+  p.state = 'neutral';
+  p.weather = w;
+  p.hPa = hPa;
+  p.trendPerHour = trendPerHour;
+  p.trendGlyph = trendGlyph;
+  p.biteMul = 1;
+  p.trophyMul = 1;
+  p.feedMul = 1;
+  p.bottomMul = 1;
+  p.midMul = 1;
+  p.topMul = 1;
+  p.frenzyWindow = false;
+  p.lowOxygen = false;
+  p.stableHigh = false;
+
+  if (rounded >= 1021 && trendPerHour > -0.22 && (w === 'clear' || w === 'mist' || w === 'cloudy')) {
+    p.state = 'highstable';
+    p.biteMul = 1.08;
+    p.trophyMul = 1.05;
+    p.feedMul = 1.05;
+    p.bottomMul = 1.03;
+    p.midMul = 1.06;
+    p.topMul = 1.04;
+    p.stableHigh = true;
+    p.labelZh = `📈 高压稳晴 (${rounded} hPa)`;
+    p.labelEn = `📈 Stable High Pressure (${rounded} hPa)`;
+    p.shortZh = `📈 高压稳晴 ${rounded}hPa · 全水层稳口`;
+    p.shortEn = `📈 High ${rounded}hPa · Stable all layers`;
+  } else if (rounded >= 1001 && rounded <= 1008 && trendPerHour <= -0.75 && w !== 'storm') {
+    p.state = 'frontdrop';
+    p.biteMul = 1.55;
+    p.trophyMul = 1.35;
+    p.feedMul = 1.22;
+    p.bottomMul = 1.18;
+    p.midMul = 1.22;
+    p.topMul = 1.16;
+    p.frenzyWindow = true;
+    p.labelZh = `⚡ 锋面过境·气压骤降前夕 (${rounded}${trendGlyph} hPa)`;
+    p.labelEn = `⚡ Pre-Front Pressure Crash (${rounded}${trendGlyph} hPa)`;
+    p.shortZh = `⚡ 变天狂口窗 ${rounded}${trendGlyph}hPa · 咬口×1.55`;
+    p.shortEn = `⚡ Frenzy window ${rounded}${trendGlyph}hPa · Bite ×1.55`;
+  } else if (rounded <= 999 || (w === 'storm' && rounded <= 1004)) {
+    p.state = 'low';
+    p.biteMul = 0.84;
+    p.trophyMul = 0.94;
+    p.feedMul = 0.90;
+    p.bottomMul = 0.72;
+    p.midMul = 1.22;
+    p.topMul = 1.28;
+    p.lowOxygen = true;
+    p.labelZh = `📉 低压闷水 (${rounded} hPa)`;
+    p.labelEn = `📉 Low-Pressure Sultry Water (${rounded} hPa)`;
+    p.shortZh = `📉 低压闷水 ${rounded}hPa · 离底/中上层更优`;
+    p.shortEn = `📉 Low ${rounded}hPa · Off-bottom wins`;
+  } else {
+    p.labelZh = `〰️ 气压缓变 (${rounded}${trendGlyph} hPa)`;
+    p.labelEn = `〰️ Transitional Pressure (${rounded}${trendGlyph} hPa)`;
+    p.shortZh = `〰️ 气压缓变 ${rounded}${trendGlyph}hPa`;
+    p.shortEn = `〰️ Transitional ${rounded}${trendGlyph}hPa`;
+  }
+  return p;
+}
 
 /* Pre-allocated default hydrology return slot for zero-GC hot-loop queries when `out` is passed */
 function makeHydroSlot() {
@@ -348,27 +492,43 @@ function windowBoost(id, sunElev, weather) {
 /* Full condition card for HUD & gameplay: activity, layer, hydrology, recommended method/bait/lure, top species, veteran advice */
 export function conditions({ spotId, modes = [], season, weather, hour, sunElev, bottom = 3, zoneIdx = 0, time = 0 }) {
   const temp = waterTemp(spotId, season, hour);
-  const layer = layerNow({ spotId, season, weather, hour, sunElev, bottom });
+  let layer = layerNow({ spotId, season, weather, hour, sunElev, bottom });
   const hydro = spotHydrology(spotId, zoneIdx, time);
+  const pressure = pressureNow({ spotId, weather, season, hour, time });
   const light = lightNow(sunElev, weather);
   const isDawnDusk = sunElev > -6 && sunElev < 14;
   const dawnDusk = isDawnDusk ? 1.32 : 1;
   const noonLull = light > 0.72 && temp > 23 ? 0.74 : 1;
   const night = sunElev <= -6 ? 0.88 : 1;
 
+  if (pressure.lowOxygen || pressure.frenzyWindow) {
+    const kShift = pressure.lowOxygen ? -0.24 : -0.05;
+    const nextK = clamp(layer.k + kShift, 0.12, 0.92);
+    layer = {
+      k: nextK,
+      name: nextK < 0.34 ? 'top' : nextK < 0.67 ? 'mid' : 'bottom',
+      from: bottom * Math.max(0, nextK - 0.22),
+      to: bottom * Math.min(1, nextK + 0.22)
+    };
+  }
+
   const pool = Object.entries(SPECIES).filter(([, s]) => (s.where[spotId] || 0) > 0 && !s.boss);
   const ranked = pool.map(([id, s]) => {
-    const act = clamp(activityOf(id, temp) * windowBoost(id, sunElev, weather), 0.1, 1);
+    const bandMul = layer.name === 'top' ? pressure.topMul : layer.name === 'mid' ? pressure.midMul : pressure.bottomMul;
+    const act = clamp(activityOf(id, temp) * windowBoost(id, sunElev, weather) * pressure.feedMul * bandMul, 0.1, 1);
     const dMid = (layer.from + layer.to) / 2;
     const overlap = dMid >= s.depth[0] - 0.6 && dMid <= s.depth[1] + 0.6 ? 1 : 0.62;
-    return { id, zh: s.zh, en: s.en, score: (s.where[spotId] || 0) * act * overlap, act };
+    const trophyBias = pressure.frenzyWindow && s.rarity >= 2 ? pressure.trophyMul : 1;
+    return { id, zh: s.zh, en: s.en, score: (s.where[spotId] || 0) * act * overlap * trophyBias, act };
   }).sort((a, b) => b.score - a.score);
 
   const meanAct = ranked.length ? ranked.slice(0, 4).reduce((a, r) => a + r.act, 0) / Math.min(4, ranked.length) : 1;
-  const activity = clamp(meanAct * (WEATHER_K[weather] ?? 1) * dawnDusk * noonLull * night / 1.32);
+  const activity = clamp(meanAct * (WEATHER_K[weather] ?? 1) * dawnDusk * noonLull * night * pressure.feedMul / 1.32);
 
   let method = modes[0];
-  if (modes.includes('lure') && (layer.name === 'top' || isDawnDusk) && temp > 13) method = 'lure';
+  if (pressure.lowOxygen && modes.includes('fly') && spotId === 'stream') method = 'fly';
+  else if (pressure.lowOxygen && modes.includes('lure') && temp > 10) method = 'lure';
+  else if (modes.includes('lure') && (layer.name === 'top' || isDawnDusk) && temp > 13) method = 'lure';
   else if (modes.includes('fly') && spotId === 'stream' && light < 0.75) method = 'fly';
   else if (modes.includes('tai') && (layer.name !== 'top' || temp <= 13)) method = 'tai';
 
@@ -382,6 +542,14 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
     if (spotId === 'ice') return [
       '冰封湖底恒温约 3–4°C（水密度最大层），鱼贴底慢游；用细线小铁板轻挑飘落后多停顿，等声呐回波重合再抓轻点口。',
       'Under ice the densest 3–4 °C water hugs the bottom; use light line and a tiny jig—lift, flutter, then hold still until flasher marks merge.'
+    ];
+    if (pressure.frenzyWindow) return [
+      `锋面正在压境、气压急坠到 ${Math.round(pressure.hPa)} hPa：鱼类会在变天前本能“抢最后一顿”，这就是变天狂口黄金窗！全泳层追口明显加快，巨物截口率额外抬升 35%。`,
+      `A sharp pre-front pressure crash has dropped the barometer to ${Math.round(pressure.hPa)} hPa: fish instinctively binge before the weather breaks, opening a true frenzy window with 1.55× bites and a 35% trophy boost.`
+    ];
+    if (pressure.lowOxygen) return [
+      `低压闷水仅 ${Math.round(pressure.hPa)} hPa，底层溶氧被闷住，死守到底会显得发木发慢；把浮漂调灵钓离底，或改打中上层米诺/波爬/飞蝇，反而能接住上浮巡食口。`,
+      `Low sultry pressure at ${Math.round(pressure.hPa)} hPa squeezes oxygen out of the lower layer, so bottom-locking turns dull and slow; fish off-bottom, or shift minnows/topwaters/flies into mid-high water to intercept rising fish.`
     ];
     if (weather === 'storm') return [
       '雷暴低压闷热导致水体溶氧骤降，草鱼鲢鳙浮头闭口，唯黑鱼、鲶鱼、泥鳅耐低氧偶有咬口，安全第一宜先避雨。',
@@ -436,10 +604,11 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
   })();
 
   return {
-    temp, light, activity, layer, hydro, method, bait, lure,
+    temp, light, activity, layer, hydro, pressure, method, bait, lure,
     species: ranked.slice(0, 3),
     sayingZh: sz[0], sayingEn: sz[1],
     layerZh: LAYER_ZH[layer.name], layerEn: LAYER_EN[layer.name],
+    pressureZh: pressure.labelZh, pressureEn: pressure.labelEn,
     whyZh: why[0], whyEn: why[1]
   };
 }
@@ -462,6 +631,6 @@ export function biteFactors({ spotId, season, weather, hour, sunElev, depth = nu
   rate *= rigFit(spotId, inferredMode);
   return {
     rate,
-    weight: (id) => activityOf(id, temp) * windowBoost(id, sunElev, weather)
+    weight: (id) => activityOf(id, temp) * windowBoost(id, sunElev, weather) * (c.pressure ? c.pressure.feedMul : 1)
   };
 }

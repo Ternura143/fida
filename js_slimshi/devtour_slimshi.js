@@ -1399,6 +1399,14 @@ export function createDevTour(game, ui, engine) {
             game.startCook(prizeMandarin);
             ui.toast && ui.toast(tr('👨‍🍳 极品鲜活鳜鱼已送达案台！请任选主厨名菜观看 3D 刀工与领取 20 分钟食补 Buff！', '👨‍🍳 Trophy Mandarin ready! Pick a dish to watch 3D knife work & earn a 20m buff!'));
           })
+        },
+        {
+          zh: '🏮 打开庭院深夜渔庄试营业', en: '🏮 Open Night Bistro Trial', tone: 'soft',
+          run: () => {
+            seedAquariumShowcase();
+            cleanOverlays();
+            if (ui.izakaya && ui.izakaya.openTrial) ui.izakaya.openTrial();
+          }
         }
       ]
     },
@@ -1447,6 +1455,14 @@ export function createDevTour(game, ui, engine) {
             profile.settings.aqWater = 'salt';
             save();
             ui.aquarium();
+          }
+        },
+        {
+          zh: '🏮 打开庭院深夜渔庄试营业', en: '🏮 Open Night Bistro Trial', tone: 'amber',
+          run: () => {
+            seedAquariumShowcase();
+            cleanOverlays();
+            if (ui.izakaya && ui.izakaya.openTrial) ui.izakaya.openTrial();
           }
         }
       ]

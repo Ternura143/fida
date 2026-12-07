@@ -9,8 +9,10 @@ SHA-256. A POST that carries an Origin header from another host is refused, and 
 headers are ever sent, so another site cannot drive a signed-in player's account.
 """
 import json
+import io
 import os
 import sys
+import tempfile
 from http import cookies
 
 from api_slimshi import Api, Bad
@@ -159,3 +161,137 @@ class Social:
                 h.send_header('Set-Cookie', f'{COOKIE}=; Path=/api/; HttpOnly; SameSite=Lax{sec}; Max-Age=0')
         h.end_headers()
         h.wfile.write(data)
+
+
+class _TestHandler:
+    def __init__(self, path, method='POST', body=None, token=None):
+        raw = dumps(body or {}).encode('utf-8') if method == 'POST' else b''
+        self.path = path
+        self.headers = {}
+        if method == 'POST':
+            self.headers['Content-Type'] = 'application/json'
+            self.headers['Content-Length'] = str(len(raw))
+        if token:
+            self.headers['Authorization'] = f'Bearer {token}'
+        self.client_address = ('127.0.0.1', 43123)
+        self.rfile = io.BytesIO(raw)
+        self.wfile = io.BytesIO()
+        self.status = None
+        self.sent_headers = []
+
+    def send_response(self, status):
+        self.status = status
+
+    def send_header(self, key, value):
+        self.sent_headers.append((key, value))
+
+    def end_headers(self):
+        return None
+
+
+def _call_social(social, name, body=None, token=None, method='POST'):
+    path = name if name.startswith('/') else f'/api/{name}'
+    h = _TestHandler(path, method=method, body=body, token=token)
+    social.handle(h, method)
+    payload = json.loads(h.wfile.getvalue().decode('utf-8'))
+    return {'status': h.status, 'data': payload, 'headers': h.sent_headers}
+
+
+def run_slimshi_regression_test():
+    with tempfile.TemporaryDirectory(prefix='fida_social_reg_') as tmp:
+        social_a = Social(tmp)
+        alpha = _call_social(social_a, 'register', {'account': 'RiverAlpha', 'password': '1234'})
+        bravo = _call_social(social_a, 'register', {'account': 'RiverBravo', 'password': '1234'})
+        assert alpha['status'] == 200 and bravo['status'] == 200, 'register failed'
+        alpha_tok = alpha['data']['token']
+        bravo_tok = bravo['data']['token']
+        alpha_uid = alpha['data']['user']['id']
+        missing_login = _call_social(social_a, 'login', {'account': 'MissingRiver', 'password': '1234'})
+        wrong_login = _call_social(social_a, 'login', {'account': 'RiverAlpha', 'password': '9999'})
+        good_login = _call_social(social_a, 'login', {'account': 'RiverAlpha', 'password': '1234'})
+        assert missing_login['status'] == 404 and missing_login['data']['error'] == 'no_account', 'no_account login branch failed'
+        assert wrong_login['status'] == 401 and wrong_login['data']['error'] == 'wrong_password', 'wrong_password login branch failed'
+        assert good_login['status'] == 200 and good_login['data']['user']['name'] == 'RiverAlpha', 'good login failed'
+
+        base_save = {
+            'xp': 5,
+            'achievements': ['starter'],
+            'rods': {'reed': True},
+            'spots': {'wild_reservoir': True},
+            'dex': {'carp': {'count': 1, 'bestKg': 1.2, 'bestCm': 42.0}},
+            'saveRev': 1,
+            'savedAt': 100.0,
+        }
+        newest_save = {
+            'xp': 12,
+            'achievements': ['starter', 'silver_badge'],
+            'rods': {'reed': True, 'bamboo': True},
+            'spots': {'wild_reservoir': True, 'far_sea': True},
+            'lures': {'spinner': True},
+            'dex': {'carp': {'count': 2, 'bestKg': 2.4, 'bestCm': 55.0}},
+            'saveRev': 2,
+            'savedAt': 120.0,
+        }
+        stale_late_save = {
+            'xp': 4,
+            'achievements': ['night_owl'],
+            'rods': {'reed': True},
+            'flies': {'mayfly': True},
+            'dex': {
+                'carp': {'count': 1, 'bestKg': 1.8, 'bestCm': 49.0},
+                'catfish': {'count': 3, 'bestKg': 6.7, 'bestCm': 91.0},
+            },
+            'saveRev': 1,
+            'savedAt': 90.0,
+        }
+
+        first_push = _call_social(social_a, 'save_push', {'save': base_save}, alpha_tok)
+        second_push = _call_social(social_a, 'save_push', {'save': newest_save}, alpha_tok)
+        late_push = _call_social(social_a, 'save_push', {'save': stale_late_save}, alpha_tok)
+        assert first_push['status'] == 200 and second_push['status'] == 200 and late_push['status'] == 200, 'save_push failed'
+
+        pulled = _call_social(social_a, 'save_pull', {}, alpha_tok)
+        assert pulled['status'] == 200 and pulled['data']['save'], 'save_pull failed'
+        merged = pulled['data']['save']
+        assert merged['xp'] == 12, 'xp regressed'
+        assert set(merged['achievements']) >= {'starter', 'silver_badge', 'night_owl'}, 'achievements did not union'
+        assert merged['rods'].get('reed') and merged['rods'].get('bamboo'), 'rod unlocks regressed'
+        assert merged['spots'].get('far_sea') and merged['spots'].get('wild_reservoir'), 'spot unlocks regressed'
+        assert merged['lures'].get('spinner') and merged['flies'].get('mayfly'), 'lure/fly unlocks regressed'
+        assert merged['dex']['carp']['count'] == 2, 'dex count regressed'
+        assert abs(float(merged['dex']['carp']['bestKg']) - 2.4) < 0.001, 'dex bestKg regressed'
+        assert 'catfish' in merged['dex'], 'late species union missing'
+        assert pulled['data']['rev'] >= second_push['data']['rev'], 'save revision did not advance'
+
+        social_b = Social(tmp)
+        pinged = _call_social(social_b, '/api/ping', token=alpha_tok, method='GET')
+        assert pinged['status'] == 200 and pinged['data']['user']['id'] == alpha_uid, 'session did not survive restart'
+        assert pinged['data']['storage'] == 'sqlite-local', 'storage mode did not surface through ping'
+
+        alpha_me = _call_social(
+            social_b, 'me', {'presence': {'spot': 'wild_reservoir', 'mode': 'float'}}, alpha_tok
+        )
+        bravo_heartbeat = _call_social(
+            social_b,
+            'notices',
+            {'presence': {'spot': 'wild_reservoir', 'mode': 'bottom', 'report': {'species': 'catfish', 'kg': 12.4}}},
+            bravo_tok,
+        )
+        alpha_live = _call_social(
+            social_b, 'notices', {'presence': {'spot': 'wild_reservoir', 'mode': 'float'}}, alpha_tok
+        )
+        assert alpha_me['status'] == 200 and bravo_heartbeat['status'] == 200 and alpha_live['status'] == 200, 'presence heartbeat failed'
+        live = alpha_live['data']['live']
+        assert live['spot'] == 'wild_reservoir', 'same-spot marker missing'
+        assert live['count'] >= 2, 'same-spot anglers not counted'
+        assert any(a['name'] == 'RiverBravo' and a['mode'] == 'bottom' for a in live['others']), 'same-spot angler missing'
+        assert live['recent'] and live['recent']['name'] == 'RiverBravo', 'recent catch broadcast missing'
+        assert abs(float(live['recent']['kg']) - 12.4) < 0.001, 'recent catch weight missing'
+
+        return {
+            'ok': True,
+            'saveRev': pulled['data']['rev'],
+            'sameSpotCount': live['count'],
+            'recentBroadcaster': live['recent']['name'],
+            'loginCodes': [missing_login['data']['error'], wrong_login['data']['error']],
+        }

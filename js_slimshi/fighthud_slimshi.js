@@ -440,6 +440,7 @@ export function createFightHud(h, game) {
       #fight .pump-badge.wind { background: rgba(96,210,152,.28); border-color: rgba(144,240,186,.90); color: #eafff2; box-shadow: 0 0 12px rgba(110,225,165,.26); }
       #fight .pump-badge.calm-jade { background: rgba(68,176,134,.20); border-color: rgba(132,226,184,.58); color: #dcfaec; }
       #fight .pump-badge.ice-near { background: rgba(88,198,232,.24); border-color: rgba(164,238,255,.82); color: #ebfbff; box-shadow: 0 0 12px rgba(108,214,248,.24); }
+      #fight .pump-badge.lip-amber { background: rgba(214,154,58,.24); border-color: rgba(255,214,132,.78); color: #ffe8b6; box-shadow: 0 0 10px rgba(240,176,82,.18); }
       #fight .pump-badge.grind { background: rgba(228,84,62,.30); border-color: rgba(255,126,96,.90); color: #ffd8cc; animation: dialShake .16s linear infinite; }
 
       /* ---------- Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
@@ -495,6 +496,31 @@ export function createFightHud(h, game) {
       #fishbar .dist-pill.ready {
         background: rgba(74, 198, 136, 0.30); border-color: rgba(144, 244, 190, 0.88); color: #e6fff2;
         box-shadow: 0 0 10px rgba(102, 226, 162, 0.32);
+      }
+      #fishbar .hook-badge {
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 2px 9px; border-radius: 999px;
+        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .03em;
+        white-space: nowrap; border: 1px solid rgba(245, 242, 234, 0.24);
+        background: rgba(245, 242, 234, 0.08); color: rgba(245, 242, 234, 0.76);
+        text-shadow: 0 1px 3px rgba(0,0,0,.62);
+      }
+      #fishbar .hook-badge.solid {
+        color: #eafff2;
+        background: linear-gradient(90deg, rgba(38, 134, 96, 0.46), rgba(92, 206, 154, 0.34));
+        border-color: rgba(148, 246, 194, 0.92);
+        box-shadow: 0 0 12px rgba(92, 222, 164, 0.24);
+      }
+      #fishbar .hook-badge.standard {
+        color: #fff3d4;
+        background: linear-gradient(90deg, rgba(112, 108, 104, 0.34), rgba(164, 146, 104, 0.28));
+        border-color: rgba(232, 210, 156, 0.56);
+      }
+      #fishbar .hook-badge.shallow {
+        color: #ffe8b8;
+        background: linear-gradient(90deg, rgba(176, 112, 42, 0.42), rgba(220, 158, 58, 0.32));
+        border-color: rgba(255, 214, 138, 0.88);
+        box-shadow: 0 0 10px rgba(236, 176, 74, 0.18);
       }
 
       /* 3-stage fight progression strip + stamina bar with 28% landing line */
@@ -872,8 +898,9 @@ export function createFightHud(h, game) {
   const nmTextEl = h('span');
   const nmWtEl = h('em', { class: 'wt' });
   const nmEl = h('div', { class: 'nm' }, nmBadgeEl, nmTextEl, nmWtEl);
+  const hookBadgeEl = h('span', { class: 'hook-badge' });
   const distPillEl = h('span', { class: 'dist-pill' });
-  const fbHead = h('div', { class: 'fb-head' }, modeSealEl, nmEl, distPillEl);
+  const fbHead = h('div', { class: 'fb-head' }, modeSealEl, nmEl, hookBadgeEl, distPillEl);
 
   const stg1El = h('span', { class: 's1' });
   const stg2El = h('span', { class: 's2' });
@@ -915,6 +942,7 @@ export function createFightHud(h, game) {
     fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'kick');
     coverAlert.classList.remove('on');
     abrasionRow.classList.add('hidden');
+    setTxt(hookBadgeEl, ''); setCls(hookBadgeEl, 'hook-badge');
     setTxt(pumpBadge, ''); setCls(pumpBadge, 'pump-badge');
     pumpHoldT = 0; heldPumpTxt = ''; tagHoldT = 0; heldTagTxt = ''; heldArrowTxt = '';
     if (game && game._snagRing) game._snagRing.group.visible = false;
@@ -1245,6 +1273,17 @@ export function createFightHud(h, game) {
       }
     }
 
+    if (f.hooksetTier === 'shallow' && !f.canLand) {
+      if (v > 0.80 || (f.lipTear || 0) > 0.72) {
+        wantPumpCls = 'pump-badge lip-amber grind';
+        wantPumpTxt = Z ? '【唇皮浅挂 · 已进红区】立刻松手降张力，柔竿控在绿区慢溜！' : '[Shallow Lip Skin] Too hot! Ease off and play it in the green.';
+        urgentPump = true;
+      } else if (!urgentPump) {
+        wantPumpCls = 'pump-badge lip-amber';
+        wantPumpTxt = Z ? '【唇皮浅挂 · 柔竿控在绿区慢溜】别红区硬拔，顺鱼势温柔控线也能稳稳上岸。' : '[Shallow Lip Skin] Stay green and guide gently for a safe landing.';
+      }
+    }
+
     /* Dwell-locked rhythm pill update (>= 2.0s calm dwell unless urgent) */
     pumpHoldT = Math.max(0, pumpHoldT - dt);
     if (wantPumpTxt) {
@@ -1309,6 +1348,16 @@ export function createFightHud(h, game) {
     /* ---------- 5. Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
     const sealObj = MODE_SEALS[isIceHand ? 'hand' : modeId] || MODE_SEALS.lure;
     setTxt(modeSealEl, Z ? sealObj.zh : sealObj.en);
+    if (f.hooksetTier === 'solid') {
+      setCls(hookBadgeEl, 'hook-badge solid');
+      setTxt(hookBadgeEl, Z ? '【正口稳锁】' : '[Solid Jaw Corner]');
+    } else if (f.hooksetTier === 'shallow') {
+      setCls(hookBadgeEl, 'hook-badge shallow');
+      setTxt(hookBadgeEl, Z ? '【唇皮浅挂 · 柔竿慢溜】' : '[Shallow Lip Skin]');
+    } else {
+      setCls(hookBadgeEl, 'hook-badge standard');
+      setTxt(hookBadgeEl, Z ? '【常规挂颌】' : '[Standard Hookset]');
+    }
 
     const big = c.kind === 'shiba' ? true : c.weightKg >= 2.5 || (c.rarity || 0) >= 3;
     if (!seen && f.dist < 6 && f.depthFrac < 0.5) seen = true;

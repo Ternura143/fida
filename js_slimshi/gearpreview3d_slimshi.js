@@ -528,10 +528,12 @@ function makeLandingAutoRack() {
   const g = new THREE.Group();
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.58, 0.10, 28), new THREE.MeshPhysicalMaterial({ color: 0x27323c, roughness: 0.56, clearcoat: 0.18 }));
   base.position.y = -0.28;
-  const net = createLandingNet().root;
-  net.scale.setScalar(0.54);
-  net.rotation.set(0.26, 0.86, 0.06);
-  net.position.set(-0.42, -0.04, 0.08);
+  const net = createLandingNet();
+  net.setLength(1.58);
+  net.update(0, 0, { sway: 0.12, wet: 0 });
+  net.root.scale.setScalar(0.54);
+  net.root.rotation.set(0.26, 0.86, 0.06);
+  net.root.position.set(-0.42, -0.04, 0.08);
   const gaff = createSeaGaff().root;
   gaff.scale.setScalar(0.58);
   gaff.rotation.set(0.22, 0.82, -0.08);
@@ -540,7 +542,7 @@ function makeLandingAutoRack() {
   harpoon.scale.setScalar(0.56);
   harpoon.rotation.set(0.16, 0.72, -0.12);
   harpoon.position.set(0.42, 0.01, -0.04);
-  g.add(base, net, gaff, harpoon);
+  g.add(base, net.root, gaff, harpoon);
   return g;
 }
 
@@ -1006,6 +1008,8 @@ function makeLanding(kind) {
   if (kind === 'auto') return makeLandingAutoRack();
   if (kind === 'net') {
     const net = createLandingNet();
+    net.setLength(1.64);
+    net.update(0, 0, { sway: 0.14, wet: 0 });
     net.root.rotation.set(0.2, 0.88, 0.08);
     return net.root;
   }
@@ -1040,7 +1044,10 @@ function buildDescriptorObject(desc = {}) {
       handle: meta.handle != null ? meta.handle : (meta.reelKind === 'conv' ? 0.34 : meta.reelKind === 'fly' ? 0.17 : 0.26),
       lineColor: meta.lineColor || lineColorForStrength(meta.lineStrength || 20)
     });
-    rod.group.rotation.set(0.3, 0.94, -0.06);
+    rod.bend = rod.target = 0.08;
+    rod.bendVel = 0;
+    rod.update(0);
+    rod.group.rotation.set(0.24, 0.92, -0.10);
     return {
       object: rod.group,
       baseRotation: [0.26, -0.78, 0.14],

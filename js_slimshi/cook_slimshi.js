@@ -14,7 +14,7 @@ import { buildFish } from './fish_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, handSamples, POSES as HP, preloadChefHands } from './cookhands_slimshi.js';
-import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, scanInBox } from './cookset_slimshi.js';
+import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, attachScanInBox } from './cookset_slimshi.js';
 import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf } from './dishes_slimshi.js';
 import { applyCustomMap } from './customtex_slimshi.js';
 import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
@@ -624,6 +624,27 @@ class KitchenAO extends GTAOPass {
   }
 }
 
+function shouldHideCookPrepassMesh(o) {
+  if (!o || !o.isMesh || !o.visible || !o.material) return false;
+  const mats = Array.isArray(o.material) ? o.material : [o.material];
+  if (!mats.length) return false;
+  return mats.every((m) => m && (m.colorWrite === false || (m.transparent && (m.opacity ?? 1) <= 0.01)));
+}
+
+function hideCookPrepassMeshes(scene) {
+  const hidden = [];
+  scene.traverse((o) => {
+    if (!shouldHideCookPrepassMesh(o)) return;
+    hidden.push(o);
+    o.visible = false;
+  });
+  return hidden;
+}
+
+function restoreCookPrepassMeshes(hidden) {
+  hidden.forEach((o) => { o.visible = true; });
+}
+
 const _clearC = new THREE.Color();
 class CookPass extends Pass {
   constructor(scene, camera) {
@@ -712,12 +733,14 @@ class CookPass extends Pass {
     if (this.softObjects.length) {
       const vis = this.softObjects.map((o) => o.visible);
       this.softObjects.forEach((o) => { o.visible = false; });
+      const hidden = hideCookPrepassMeshes(this.scene);
       const prevOverride = this.scene.overrideMaterial;
       this.scene.overrideMaterial = this.depthMat;
       renderer.setRenderTarget(this.rtDepth);
       renderer.clear();
       renderer.render(this.scene, this.camera);
       this.scene.overrideMaterial = prevOverride;
+      restoreCookPrepassMeshes(hidden);
       this.softObjects.forEach((o, i) => { o.visible = vis[i]; });
       renderer.setRenderTarget(this.rtScene);
     }
@@ -727,7 +750,9 @@ class CookPass extends Pass {
     let sharp = this.rtScene;
     if (this.ao && this.aoScale > 0) {
       renderer.localClippingEnabled = true;
+      const hidden = hideCookPrepassMeshes(this.scene);
       this.ao.render(renderer, this.rtAO, this.rtScene);
+      restoreCookPrepassMeshes(hidden);
       renderer.localClippingEnabled = clipPrev;
       sharp = this.rtAO;
     }
@@ -807,12 +832,18 @@ function cuttingBoard(L) {
   g.add(slab);
   /* the scanned board (a worn wooden block) when it has loaded; the slab stays as the solid the
      clip check measures, hidden under it */
-  const scan = scanInBox('wooden_cutting_board', w, 0.045, d);
-  if (scan) { slab.material = slab.material.clone(); slab.material.colorWrite = false; slab.material.depthWrite = false; slab.castShadow = false; slab.userData.noAO = true; g.add(scan); }
-  else {
-    // the end grain stripes on the rim: a second thin material at the cut ends
-    for (const s of [-1, 1]) add(g, new THREE.BoxGeometry(0.004, 0.043, d * 0.985), mat('boardEdge'), s * w * 0.5, 0.0225, 0);
-  }
+  const scanHolder = new THREE.Group();
+  const fallbackRims = [];
+  g.add(scanHolder);
+  const takeOverWithScan = () => {
+    slab.visible = false;
+    slab.castShadow = false;
+    slab.receiveShadow = false;
+    fallbackRims.forEach((o) => { if (o.parent) o.parent.remove(o); });
+  };
+  // the end grain stripes on the rim: a second thin material at the cut ends
+  for (const s of [-1, 1]) fallbackRims.push(add(g, new THREE.BoxGeometry(0.004, 0.043, d * 0.985), mat('boardEdge'), s * w * 0.5, 0.0225, 0));
+  attachScanInBox(scanHolder, 'wooden_cutting_board', w, 0.045, d, { onAttach: takeOverWithScan });
   g.userData.top = 0.045;
   g.userData.w = w; g.userData.d = d;
   return g;
@@ -1507,12 +1538,26 @@ function makeFish(c, { lookOverride = null } = {}) {
       m.clearcoatRoughness = Math.max(m.clearcoatRoughness, 0.1);
     }
     m.envMapIntensity = 1.0;
+    const cornea = m.blending === THREE.AdditiveBlending;
+    if (cornea) {
+      // The game fish uses an additive highlight shell; in the cook pass that blooms into a
+      // detached white orb, so treat it as a faint normal-blended cornea cap instead.
+      m.blending = THREE.NormalBlending;
+      m.transparent = true;
+      m.depthWrite = false;
+      m.opacity = Math.min(m.opacity ?? 1, 0.16);
+      if (m.color) m.color.setRGB(0.92, 0.90, 0.86);
+      if (m.roughness !== undefined) m.roughness = Math.max(m.roughness, 0.12);
+      if (m.clearcoat !== undefined) m.clearcoat = Math.max(m.clearcoat, 0.18);
+      if (m.clearcoatRoughness !== undefined) m.clearcoatRoughness = Math.max(m.clearcoatRoughness, 0.18);
+      m.envMapIntensity = Math.min(m.envMapIntensity ?? 1, 0.42);
+    }
     // keep the game's own bend shader (clone() drops it), then add the cook tint
     const swim = o.material.onBeforeCompile;
-    const fin = !!m.transparent;
+    const fin = !!m.transparent && !cornea;
     const isBody = o === bodyMesh && !sea;
     // the eye: the dark ball and the painted iris; cooked, a fish's eye turns opaque white
-    const eye = !fin && !isBody && ((m.color && m.color.getHex() === 0x0a0c0b) || (m.map && m.map.image && m.map.image.width <= 256 && !m.transmission));
+    const eye = !cornea && !fin && !isBody && ((m.color && m.color.getHex() === 0x0a0c0b) || (m.map && m.map.image && m.map.image.width <= 256 && !m.transmission));
     m.onBeforeCompile = (sh, r) => {
       if (swim) swim(sh, r);
       sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uWet = CU.wet;
@@ -1570,7 +1615,7 @@ function makeFish(c, { lookOverride = null } = {}) {
             c *= 0.72 + 0.5 * n;
           #endif
           ${eye ? 'c = mix(vec3(0.86, 0.84, 0.78), c, 0.25) * (0.9 + 0.1 * l);' : ''}
-          diffuseColor.rgb = mix(diffuseColor.rgb, c, ${eye ? 'max(uCook, uSteam)' : 'uCook'});
+          diffuseColor.rgb = mix(diffuseColor.rgb, c, ${cornea ? 'min(0.22, uCook * 0.10 + uSteam * 0.14 + uCrust * 0.08 + uFried * 0.06)' : eye ? 'max(uCook, uSteam)' : 'uCook'});
           ${fin ? `
           /* A fin laid on the flank is a thin, wet, almost transparent membrane, and it takes
              the colour of whatever it lies on: a shade darker and browner than the skin, with
@@ -1770,10 +1815,11 @@ function makeFish(c, { lookOverride = null } = {}) {
             #endif
           }`);
     };
-    m.customProgramCacheKey = () => (fin ? 'cook-fin5' : isBody ? 'cook-body5' : eye ? 'cook-eye5' : 'cook-fish5');
-    m.userData.base = { cc: m.clearcoat || 0, ccr: m.clearcoatRoughness || 0, r: m.roughness, ir: m.iridescence || 0 };
+    m.customProgramCacheKey = () => (cornea ? 'cook-cornea1' : fin ? 'cook-fin5' : isBody ? 'cook-body5' : eye ? 'cook-eye5' : 'cook-fish5');
+    m.userData.base = { cc: m.clearcoat || 0, ccr: m.clearcoatRoughness || 0, r: m.roughness, ir: m.iridescence || 0, op: m.opacity ?? 1, col: m.color ? m.color.clone() : null };
     // fins are marked so the cook tint can keep their membrane matte and dull while the skin glistens
     if (fin) m.userData.fin = true;
+    if (cornea) m.userData.cornea = true;
     o.material = m;
     o.castShadow = true; o.receiveShadow = true;
     mats.push(m);
@@ -1943,6 +1989,7 @@ function buildTopGrid(F) {
 /* Height of the fish's upper flank above the pivot, at pivot-local (x, z); null off the body.
    Cuts and garnish sit on the real surface, not on a guessed plane. */
 const _ray = new THREE.Raycaster();
+const COOK_CORNEA_DONE = new THREE.Color(0x9f978c);
 function flankY(F, x, z) {
   if (!F.body) return null;
   F.pivot.updateMatrixWorld(true);
@@ -1964,6 +2011,14 @@ function cookFish(F, k, col, gloss = 0, crust = 0) {
   for (const m of F.mats) {
     const b = m.userData.base;
     const finMat = m.userData.fin;
+    if (m.userData.cornea) {
+      const cooked = Math.max(k, crust, F.CU.steam.value, F.CU.fried.value, F.CU.sear.value);
+      m.opacity = lerp(b.op ?? 0.16, 0.05, cooked);
+      if (m.color && b.col) m.color.copy(b.col).lerp(COOK_CORNEA_DONE, cooked * 0.55);
+      m.roughness = lerp(b.r, 0.28, cooked * 0.8);
+      m.envMapIntensity = lerp(0.42, 0.12, cooked);
+      continue;
+    }
     if (m.clearcoat !== undefined) {
       // a fin's membrane carries no lacquer: the clearcoat is what turned it into a gloss sheet
       m.clearcoat = finMat ? 0.12 : Math.max(0.05, lerp(lerp(b.cc, 0.72, gloss), 0.8, crust));
@@ -2925,11 +2980,12 @@ function foldFins(F, fold = 0.45) {
        painted for a fin in water, so it is swapped for a near-neutral one at the same uv and
        the colour that shows is the flank under it, seen through a wet glaze. */
     if (o.isMesh && o.material.transparent && o.material.map) {
-      o.material.map = finFilmTex();
-      o.material.opacity = 0.42;
+      // Keep the species-authored fin silhouette map; only soften the finish so it lies back
+      // against the flank instead of turning into detached translucent strips.
+      o.material.opacity = Math.min(o.material.opacity ?? 1, 0.52);
       o.material.depthWrite = false;
-      o.material.clearcoat = 0;
-      o.material.roughness = 0.6;
+      if (o.material.clearcoat !== undefined) o.material.clearcoat = Math.min(o.material.clearcoat, 0.1);
+      o.material.roughness = Math.max(o.material.roughness ?? 0.55, 0.55);
       o.material.envMapIntensity = 0.25;
       o.material.color.setRGB(0.28, 0.27, 0.25);
     }

@@ -19,7 +19,10 @@ import { SPECIES } from './content_slimshi.js';
 import { woodMat, disposeTree } from './props_slimshi.js';
 
 const TANK = { w: 2.5, h: 0.98, d: 0.96, y: 0.85 };
-const POND = { rx: 2.05, rz: 1.38, yTop: 0.76, depth: 0.92 };
+const POND = { rx: 2.05, rz: 1.38, yTop: 0.76, depth: 2.35 };
+const pondFishYLo = () => Math.max(POND.yTop - 0.85, POND.yTop - POND.depth + 0.25);
+const pondFishYHi = () => POND.yTop - 0.18;
+const pondFeedFloorY = () => Math.max(POND.yTop - 0.96, POND.yTop - POND.depth + 0.14);
 const MAX_SHOWN = 16;
 const V0 = new THREE.Vector3(), V1 = new THREE.Vector3();
 const LAP_TANK = 0.28, LAP_POND = 0.22;
@@ -307,7 +310,7 @@ export function createAquarium(engine) {
 
   // Beveled low-iron ultra-clear glass + silicone corner seams
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe8f8f5, roughness: 0.025, metalness: 0, transparent: true, opacity: 0.11,
+    color: 0xe4f0ee, roughness: 0.035, metalness: 0, transparent: true, opacity: 0.08,
     clearcoat: 1, side: THREE.DoubleSide, depthWrite: false
   });
   const panes = new THREE.Group();
@@ -343,7 +346,7 @@ export function createAquarium(engine) {
 
   const tankSurface = new THREE.Mesh(
     new THREE.PlaneGeometry(TANK.w - 0.012, TANK.d - 0.012, 32, 14),
-    new THREE.MeshPhysicalMaterial({ color: 0xc2ece8, roughness: 0.04, transparent: true, opacity: 0.32, normalMap: tex('water_normal_slimshi.jpg', { srgb: false }), side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshPhysicalMaterial({ color: 0xc2ece8, roughness: 0.05, transparent: true, opacity: 0.26, normalMap: tex('water_normal_slimshi.jpg', { srgb: false }), side: THREE.DoubleSide, depthWrite: false })
   );
   tankSurface.rotation.x = -Math.PI / 2;
   tankSurface.position.y = TANK.y + TANK.h - 0.07;
@@ -679,6 +682,37 @@ export function createAquarium(engine) {
   pondBed.position.y = POND.yTop - POND.depth;
   pondBed.receiveShadow = true;
   pondGroup.add(pondBed);
+  const pondWallLinerMat = new THREE.MeshStandardMaterial({
+    color: 0x233d34,
+    roughness: 0.52,
+    metalness: 0.02,
+    side: THREE.DoubleSide
+  });
+  applyCustomMap(pondWallLinerMat, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [2.4, 1.4], srgb: true });
+  const pondWallLinerGeo = new THREE.CylinderGeometry(POND.rx + 0.14, POND.rx + 0.18, POND.depth + 0.22, 56, 1, true);
+  pondWallLinerGeo.scale(1, 1, (POND.rz + 0.16) / (POND.rx + 0.16));
+  const pondWallLiner = new THREE.Mesh(pondWallLinerGeo, pondWallLinerMat);
+  pondWallLiner.position.y = POND.yTop - POND.depth * 0.5 + 0.04;
+  pondWallLiner.receiveShadow = true;
+  pondGroup.add(pondWallLiner);
+  const pondDepthLayers = [];
+  for (const [idx, radius, zScale, drop, opacity, color] of [
+    [0, POND.rx + 0.02, (POND.rz + 0.02) / (POND.rx + 0.02), 0.30, 0.14, 0x2a5b4e],
+    [1, POND.rx + 0.00, POND.rz / POND.rx, 0.64, 0.23, 0x21453c],
+    [2, POND.rx - 0.10, (POND.rz - 0.06) / (POND.rx - 0.10), 1.02, 0.34, 0x16332c],
+    [3, POND.rx - 0.22, (POND.rz - 0.14) / (POND.rx - 0.22), 1.46, 0.50, 0x0d1d1b],
+    [4, POND.rx - 0.34, (POND.rz - 0.24) / (POND.rx - 0.34), 1.88, 0.68, 0x071312]
+  ]) {
+    const geo = new THREE.CircleGeometry(radius, 48);
+    geo.rotateX(-Math.PI / 2);
+    geo.scale(1, 1, zScale);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+    const layer = new THREE.Mesh(geo, mat);
+    layer.position.y = POND.yTop - drop;
+    layer.renderOrder = 7.2 + idx * 0.02;
+    pondGroup.add(layer);
+    pondDepthLayers.push(layer);
+  }
 
   // Courtyard perimeter stone / basalt ring with elliptical pond basin opening
   const rimShape = new THREE.Shape();
@@ -734,8 +768,9 @@ export function createAquarium(engine) {
   const pondSurface = new THREE.Mesh(
     pondWaterGeo,
     new THREE.MeshPhysicalMaterial({
-      color: 0x367a6c, roughness: 0.06, transmission: 0, transparent: true, opacity: 0.42,
-      clearcoat: 1, normalMap: tex('water_normal_slimshi.jpg', { srgb: false, repeat: 3 }), depthWrite: false
+      color: 0x2f6659, roughness: 0.10, transmission: 0, transparent: true, opacity: 0.84,
+      clearcoat: 1, clearcoatRoughness: 0.08, metalness: 0.02,
+      normalMap: tex('water_normal_slimshi.jpg', { srgb: false, repeat: 3 }), depthWrite: false
     })
   );
   pondSurface.position.y = POND.yTop - 0.02;
@@ -1013,8 +1048,18 @@ export function createAquarium(engine) {
     sand.material = isSalt ? coralSandMat : sandMat;
 
     // Water colors
-    pondSurface.material.color.setHex(isSalt ? 0x166fa8 : 0x367a6c);
-    pondSurface.material.opacity = isSalt ? 0.38 : 0.42;
+    pondSurface.material.color.setHex(isSalt ? 0x165f89 : 0x2f6659);
+    pondSurface.material.opacity = isSalt ? 0.80 : 0.84;
+    pondSurface.material.roughness = isSalt ? 0.08 : 0.10;
+    pondWallLiner.material.color.setHex(isSalt ? 0x182b3c : 0x233d34);
+    const pondDepthCols = isSalt
+      ? [0x1d5777, 0x143e5f, 0x0d2946, 0x08192f, 0x040d18]
+      : [0x2a5b4e, 0x21453c, 0x16332c, 0x0d1d1b, 0x071312];
+    const pondDepthOps = isSalt ? [0.12, 0.20, 0.30, 0.46, 0.64] : [0.14, 0.23, 0.34, 0.50, 0.68];
+    pondDepthLayers.forEach((layer, idx) => {
+      layer.material.color.setHex(pondDepthCols[idx]);
+      layer.material.opacity = pondDepthOps[idx];
+    });
     waterBox.material.color.setHex(isSalt ? 0x2886d2 : 0x6ec4bc);
     tankSurface.material.color.setHex(isSalt ? 0x9ed8ff : 0xc2ece8);
     bgMuralMat.color.setHex(muralLoaded ? (isSalt ? 0x7cb8ee : 0xd8ece8) : (isSalt ? 0x16385c : 0x264844));
@@ -1076,6 +1121,27 @@ export function createAquarium(engine) {
     };
   };
 
+  function autoWaterFallback({ force = false } = {}) {
+    const counts = aq.countsByWater(aq.allItems);
+    if (aq.waterType === 'fresh' && counts.fresh === 0 && counts.salt > 0) {
+      aq.waterType = 'salt';
+      return true;
+    }
+    if (aq.waterType === 'salt' && counts.salt === 0 && counts.fresh > 0) {
+      aq.waterType = 'fresh';
+      return true;
+    }
+    if (force && counts.fresh > 0 && counts.salt === 0 && aq.waterType !== 'fresh') {
+      aq.waterType = 'fresh';
+      return true;
+    }
+    if (force && counts.salt > 0 && counts.fresh === 0 && aq.waterType !== 'salt') {
+      aq.waterType = 'salt';
+      return true;
+    }
+    return false;
+  }
+
   aq.setSceneMode = (mode) => {
     const next = mode === 'pond' ? 'pond' : 'tank';
     const changed = next !== aq.sceneMode;
@@ -1083,17 +1149,8 @@ export function createAquarium(engine) {
     aq.focused = null;
     if (next === 'pond') { aq.yaw = 0.22; aq.pitch = 0.52; aq.dist = 4.55; }
     else { aq.yaw = 0.12; aq.pitch = 0.12; aq.dist = 3.9; }
-    // Smart salinity auto-match: if the newly entered room (pond vs indoor tank) only has fish in the other salinity, show them!
-    const zc = aq.countsByZone();
-    const curHas = next === 'tank'
-      ? (aq.waterType === 'salt' ? zc.tankSalt : zc.tankFresh)
-      : (aq.waterType === 'salt' ? zc.pondSalt : zc.pondFresh);
-    const otherHas = next === 'tank'
-      ? (aq.waterType === 'salt' ? zc.tankFresh : zc.tankSalt)
-      : (aq.waterType === 'salt' ? zc.pondFresh : zc.pondSalt);
-    if (curHas === 0 && otherHas > 0) {
-      aq.waterType = aq.waterType === 'salt' ? 'fresh' : 'salt';
-    }
+    // A manual salinity pick should never strand the viewer in an empty room after switching pond/tank.
+    autoWaterFallback({ force: true });
     applyEnvironment();
     rebuildFishModels();
     if (changed && _active) aq.playWalkIn(1.0);
@@ -1179,6 +1236,7 @@ export function createAquarium(engine) {
     aq._waterLocked = true;
     const changed = next !== aq.waterType;
     aq.waterType = next;
+    autoWaterFallback({ force: false });
     applyEnvironment();
     if (changed || opts.rebuild) rebuildFishModels();
     if (opts.walkIn !== false) aq.playWalkIn(1.0);
@@ -1268,11 +1326,8 @@ export function createAquarium(engine) {
     const grewWhileOpen = _active && nextList.length > _prevItemCount;
     _prevItemCount = nextList.length;
     aq.allItems = nextList;
-    if (!aq._waterLocked) {
-      const counts = aq.countsByWater(aq.allItems);
-      if (aq.waterType === 'fresh' && counts.fresh === 0 && counts.salt > 0) aq.waterType = 'salt';
-      else if (aq.waterType === 'salt' && counts.salt === 0 && counts.fresh > 0) aq.waterType = 'fresh';
-    }
+    if (!aq._waterLocked) autoWaterFallback({ force: false });
+    else autoWaterFallback({ force: true });
     applyEnvironment();
     rebuildFishModels();
     if (grewWhileOpen) aq.exciteShiba(0, 0);
@@ -1281,14 +1336,16 @@ export function createAquarium(engine) {
   function spread() {
     const n = aq.fish.length;
     const isPond = aq.sceneMode === 'pond';
-    const yLo = isPond ? POND.yTop - POND.depth + 0.22 : TANK.y + 0.24;
-    const yHi = isPond ? POND.yTop - 0.13 : TANK.y + TANK.h - 0.13;
+    const yLo = isPond ? pondFishYLo() : TANK.y + 0.24;
+    const yHi = isPond ? pondFishYHi() : TANK.y + TANK.h - 0.13;
     const wallRx = isPond ? POND.rx - 0.14 : TANK.w / 2 - 0.06;
     const wallRz = isPond ? POND.rz - 0.14 : TANK.d / 2 - 0.06;
     const base = Math.random() * 6.28;
     aq.fish.forEach((f, i) => {
       const band = n > 1 ? ((i * 3) % n) / (n - 1) : 0.5;
-      f.yb = f.benthic ? 0.10 + band * 0.34 : 0.32 + band * 0.58;
+      f.yb = f.benthic
+        ? (isPond ? 0.06 + band * 0.18 : 0.10 + band * 0.34)
+        : (isPond ? 0.42 + band * 0.40 : 0.32 + band * 0.58);
       f.lane = (i % 2 ? 0.035 : -0.035);
       f.phase = base + (i / Math.max(1, n)) * Math.PI * 2;
       f.dy = 0; f.dz = 0;
@@ -1466,7 +1523,7 @@ export function createAquarium(engine) {
     }
 
     // Step food pellets & compute live centroid for zero-GC Shiba gaze tracking
-    const floorY = isPond ? POND.yTop - POND.depth + 0.14 : TANK.y + 0.18;
+    const floorY = isPond ? pondFeedFloorY() : TANK.y + 0.18;
     let livePellets = 0, pelSumX = 0, pelSumZ = 0;
     for (const p of pellets) {
       if (!p.active) continue;
@@ -1485,8 +1542,8 @@ export function createAquarium(engine) {
     const pelCz = livePellets > 0 ? pelSumZ / livePellets : 0;
 
     // Tightened inner stone/glass & vertical depth bounds so fish snouts/tails never clip walls or coral/stone!
-    const yLo = isPond ? POND.yTop - POND.depth + 0.21 : TANK.y + 0.23;
-    const yHi = isPond ? POND.yTop - 0.12 : TANK.y + TANK.h - 0.13;
+    const yLo = isPond ? pondFishYLo() : TANK.y + 0.23;
+    const yHi = isPond ? pondFishYHi() : TANK.y + TANK.h - 0.13;
     const wallRx = isPond ? POND.rx - 0.14 : TANK.w / 2 - 0.06;
     const wallRz = isPond ? POND.rz - 0.14 : TANK.d / 2 - 0.06;
     const lapRate = isPond ? LAP_POND : LAP_TANK;
