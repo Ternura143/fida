@@ -27,6 +27,7 @@ import { createAquarium } from './aquarium_slimshi.js';
 import { createFeel } from './feel_slimshi.js';
 import { createBody, holdsFor, createLowerBody } from './body_slimshi.js';
 import { createWarmup } from './warmup_slimshi.js';
+import { flushCustomTexGPU } from './customtex_slimshi.js';
 
 /* the day of the year a season stands for; the frozen lake is always winter */
 export function seasonDayOf(season, spotId) {
@@ -74,10 +75,21 @@ export function createGame(engine, input) {
     camYaw: 0, camPitch: -0.1, lookYaw: 0, lookPitch: 0, fov: 50, shake: 0,
     chum: { until: 0, strength: 0, at: new THREE.Vector3() }, scared: false, scaredUntil: 0,
     state: 'idle',        // idle (menus over a live scene) | play | reveal
-    catch: null, pipOn: profile.settings.pipOn !== false, paused: false,
-    warmingCurtain: false,
+    catch: null, pipOn: profile.settings.pipOn !== false, polarized: !!profile.settings.polarized, paused: false,
+    warmingCurtain: false, preBakeYaw: null, walkIn: null,
     floaters: [],         // blasted fish floating belly up
     view: 'swim', aq: null
+  };
+
+  game.setPolarized = (on) => {
+    game.polarized = !!on;
+    profile.settings.polarized = game.polarized;
+    save();
+    bus.emit('polarized-toggled', game.polarized);
+  };
+
+  game.startWalkIn = (dur = 1.28) => {
+    game.walkIn = { t: 0, dur, steps: 0 };
   };
 
   /* ---------- the home aquarium & dynamic first-person hands ---------- */
@@ -1043,11 +1055,14 @@ export function createGame(engine, input) {
     SHARED.uWind.value = sky.weather.wind;
     if (game.scared && game.time > game.scaredUntil) game.scared = false;
 
-    // right button: a quick click is a twitch for the method; a drag looks around
+    // right button: outside a fight, a quick click twitches the lure/fly and a drag looks around.
+    // DURING a fight, Right-Hold is 100% dedicated to Pumping/Lifting the rod (zero camera-spin conflict!; hold Alt + drag if peeking around).
     const inp = input;
+    const fightingNow = !!(game.mode && game.mode.state === 'fight');
+    const altHeld = inp.keys.has('AltLeft') || inp.keys.has('AltRight');
     if (inp.rightPressed) { rightDownAt = game.time; rightMoved = 0; }
     if (inp.right) rightMoved += Math.abs(inp.dx) + Math.abs(inp.dy);
-    const looking = inp.right && rightMoved > 6;
+    const looking = inp.right && rightMoved > 6 && (!fightingNow || altHeld);
     if (looking) {
       game.lookYaw = clamp(game.lookYaw - inp.dx * 0.0035, -1.6, 1.6);
       game.lookPitch = clamp(game.lookPitch - inp.dy * 0.0035, -1.05, 0.6);
@@ -1055,11 +1070,11 @@ export function createGame(engine, input) {
       // behind the title and the map, the view drifts slowly along the shore
       game.lookYaw = damp(game.lookYaw, Math.sin(game.time * 0.045) * 0.35, 0.6, dt);
       game.lookPitch = damp(game.lookPitch, 0.05, 0.6, dt);
-    } else if (!inp.right) {
-      game.lookYaw = damp(game.lookYaw, 0, 0.9, dt);
-      game.lookPitch = damp(game.lookPitch, 0, 0.9, dt);
+    } else if (!inp.right || fightingNow) {
+      game.lookYaw = damp(game.lookYaw, 0, fightingNow ? 2.2 : 0.9, dt);
+      game.lookPitch = damp(game.lookPitch, 0, fightingNow ? 2.2 : 0.9, dt);
     }
-    const quickRight = (inp.rightReleased && rightMoved <= 6 && game.time - rightDownAt < 0.4) || game.injectTwitch;
+    const quickRight = (!fightingNow && inp.rightReleased && rightMoved <= 6 && game.time - rightDownAt < 0.4) || game.injectTwitch;
     game.injectTwitch = false;
     // reel speed: wheel or 1-5; drag: Q/E or Shift + wheel
     const shift = inp.keys.has('ShiftLeft') || inp.keys.has('ShiftRight');
@@ -1076,6 +1091,9 @@ export function createGame(engine, input) {
         profile.settings.pipOn = game.pipOn;
         save();
         bus.emit('pip-toggled', game.pipOn);
+      }
+      if (!typing && !game.paused && inp.hit('KeyG')) {
+        game.setPolarized(!game.polarized);
       }
     }
     // the drag can be set at any time, not only with a fish on: it is the reel's setting, and a
@@ -1190,11 +1208,44 @@ export function createGame(engine, input) {
     game.shake = damp(game.shake, 0, 3, dt);
     const sh = game.shake * 0.01;
     const fo = game.feel.offset;
+    let walkPitch = 0, walkRoll = 0, walkFov = 0;
+    if (game.walkIn && !game.warmingCurtain && game.state === 'play') {
+      const w = game.walkIn;
+      w.t += dt;
+      const u = clamp(w.t / w.dur, 0, 1);
+      const ease = 1 - Math.pow(1 - u, 2.75);
+      const rem = 1 - ease;
+      const distBack = spot.boat ? 0.72 : 1.95;
+      const fwdX = -Math.sin(game.camYaw), fwdZ = -Math.cos(game.camYaw);
+      const rightX = Math.cos(game.camYaw), rightZ = -Math.sin(game.camYaw);
+      const stride = Math.sin(u * Math.PI * 3.0);
+      const bobY = Math.abs(stride) * 0.036 * rem;
+      const swayLat = stride * 0.022 * rem;
+      pos.x += fwdX * (-distBack * rem) + rightX * swayLat;
+      pos.z += fwdZ * (-distBack * rem) + rightZ * swayLat;
+      pos.y += bobY;
+      walkPitch = 0.085 * rem - Math.abs(stride) * 0.012 * rem;
+      walkRoll = stride * 0.011 * rem;
+      walkFov = 4.5 * rem;
+      const stepPhase = Math.floor(u * 3);
+      if (stepPhase > w.steps && stepPhase <= 3) {
+        w.steps = stepPhase;
+        if (sfx.thud) sfx.thud(0.08);
+      }
+      if (u >= 1) game.walkIn = null;
+    }
+
     if (game.photo) game.photo.update(dt, input);
     else {
+      const preBakeOff = game.preBakeYaw != null ? game.preBakeYaw : 0;
       camera.position.copy(pos).add(V[4].set(rand(-sh, sh) + fo.x, rand(-sh, sh) + fo.y, 0));
-      camera.rotation.set(game.camPitch + game.lookPitch + game.fp + game.framePitch + (game.camPitchBoat || 0) + fo.pitch, game.camYaw + game.lookYaw + game.fy + game.frameYaw + fo.yaw, roll + fo.roll, 'YXZ');
-      camera.fov = game.fov + game.feel.punch;
+      camera.rotation.set(
+        game.camPitch + game.lookPitch + game.fp + game.framePitch + (game.camPitchBoat || 0) + fo.pitch + walkPitch,
+        game.camYaw + game.lookYaw + game.fy + game.frameYaw + fo.yaw + preBakeOff,
+        roll + fo.roll + walkRoll,
+        'YXZ'
+      );
+      camera.fov = game.fov + game.feel.punch + walkFov;
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
     }
@@ -1315,10 +1366,9 @@ export function createGame(engine, input) {
     reveal.update(dt, game.state === 'reveal' ? inp : null);
     cook.update(dt, game.state === 'cook' ? inp : null);
     if (game.warmup && game.state !== 'cook') {
-      if (game.warmingCurtain === true && !game.warmup.status.ready) {
-        game.warmup.update(0.010);
-        game.warmup.update(0.010);
-        game.warmup.update(0.010);
+      if (game.warmingCurtain === true) {
+        flushCustomTexGPU(renderer);
+        for (let i = 0; i < 6 && !game.warmup.status.ready; i++) game.warmup.update(0.005);
       } else {
         game.warmup.update(dt);
       }

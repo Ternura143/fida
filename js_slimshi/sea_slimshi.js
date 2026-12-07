@@ -57,6 +57,99 @@ const POP_TK = {
 const seaPool = () => Object.entries(SPECIES).filter(([, s]) => (s.where.harbor || 0) > 0);
 const depthFit = (s, d) => (d >= s.depth[0] && d <= s.depth[1] ? 1 : Math.max(0.05, 1 - Math.min(Math.abs(d - s.depth[0]), Math.abs(d - s.depth[1])) / 12));
 
+/* 18-segment flexible fluid catenary fluorocarbon leader (S -> live-bait hook eye / predator jaw).
+   Gently bows with undercurrent and bait wake at rest; snaps taut with micro-tremor when
+   bt.nervous > 0.3 or during a predator run ('take'). */
+function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
+  const N = segs + 1;
+  const arr = new Float32Array(N * 3);
+  const geo = new THREE.BufferGeometry();
+  const attr = new THREE.BufferAttribute(arr, 3).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', attr);
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+  const mesh = new THREE.Line(geo, mat);
+  mesh.frustumCulled = false;
+  const pts = Array.from({ length: N }, () => new THREE.Vector3());
+  const chord = new THREE.Vector3();
+  const perp = new THREE.Vector3();
+  const goal = new THREE.Vector3();
+  let inited = false;
+
+  function writeAttr() {
+    for (let i = 0; i < N; i++) {
+      const p = pts[i];
+      arr[i * 3] = p.x;
+      arr[i * 3 + 1] = p.y;
+      arr[i * 3 + 2] = p.z;
+    }
+    attr.needsUpdate = true;
+  }
+
+  return {
+    mesh,
+    segs,
+    reset() { inited = false; },
+    set(a, b) { this.step(a, b, 1 / 60, {}); },
+    step(a, b, dt = 1 / 60, opts = {}) {
+      const t = opts.time || 0;
+      const nervous = opts.nervous || 0;
+      const vigor = opts.vigor != null ? opts.vigor : 0.6;
+      const taking = !!opts.taking;
+      const dropping = !!opts.dropping;
+      const totalLen = opts.totalLen || LEADER;
+      const drift = opts.drift || null;
+
+      chord.subVectors(b, a);
+      const span = chord.length();
+      // Horizontal perpendicular to the leader chord for swimming wake wave
+      perp.set(-chord.z, 0, chord.x);
+      if (perp.lengthSq() < 1e-6) perp.set(0, 0, 1);
+      else perp.normalize();
+
+      const panicK = nervous > 0.3 ? smooth(0.3, 0.70, nervous) : 0;
+      const geomK = smooth(totalLen * 0.76, totalLen * 0.99, span);
+      const taut = clamp(Math.max(geomK, panicK, taking ? 1 : 0), 0, 1);
+      const relax = 1 - taut * 0.94;
+      const slackRatio = clamp((totalLen - Math.min(totalLen, span)) / totalLen, 0.04, 1);
+
+      const sagY = dropping
+        ? (0.13 * Math.min(1, span / totalLen)) * (1 - panicK * 0.8)
+        : -(0.055 + 0.16 * slackRatio) * relax;
+      const driftBow = (0.065 + 0.14 * slackRatio) * relax;
+      const waveAmp = (0.024 + 0.042 * slackRatio) * relax;
+      const vibAmp = taking ? 0.0055 : (nervous > 0.3 ? 0.0038 * panicK : 0);
+
+      const kDamp = !inited ? 1 : (1 - Math.exp(-lerp(8.0, 36.0, Math.max(panicK, taking ? 1 : 0)) * Math.max(1e-3, dt)));
+
+      pts[0].copy(a);
+      pts[N - 1].copy(b);
+      for (let i = 1; i < N - 1; i++) {
+        const u = i / segs;
+        const arch = Math.sin(Math.PI * u);
+        goal.lerpVectors(a, b, u);
+        goal.y += sagY * arch;
+        if (drift) goal.addScaledVector(drift, driftBow * arch);
+        const sWave = Math.sin(u * Math.PI * 2.1 - t * (2.2 + vigor * 1.5)) * waveAmp * arch;
+        goal.addScaledVector(perp, sWave);
+        if (vibAmp > 0) {
+          const tremor = Math.sin(u * Math.PI * 3.0 + t * 46.0) * Math.cos(t * 31.0 + i * 1.7) * vibAmp * arch;
+          goal.addScaledVector(perp, tremor);
+          goal.y += tremor * 0.55;
+        }
+        if (!inited) pts[i].copy(goal);
+        else pts[i].lerp(goal, kDamp);
+      }
+      inited = true;
+      mat.opacity = opacity + 0.22 * Math.max(panicK, taking ? 1 : 0);
+      writeAttr();
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
+    }
+  };
+}
+
 export function createSea(game) {
   registerSeaText();
   const R = baseRig(game);
@@ -164,7 +257,7 @@ export function createSea(game) {
   const jig = createLure('jig');
   jig.group.scale.setScalar(1.6);                      // a 200 g slow-pitch jig is ~16 cm
   const rig = liveRig();
-  const leaderLine = createLeader(0xdfe8e2, 0.5);
+  const leaderLine = createFlexLeader(0xdfe8e2, 0.58, 18);
   const popper = seaPopper();
   const pencil = pencilLure();
   scene.add(jigRod.group, popRod.group, line.mesh, subLine.mesh, jig.group, rig.sinker, rig.bead, rig.swivel, leaderLine.mesh, popper.group, pencil.group);
@@ -392,7 +485,7 @@ export function createSea(game) {
     R.lure = r === 'topwater' ? (R.topLure === 'pencil' ? pencil : popper) : null;
     // another rod in the hands: the line takes its new shape at once, not dragged from the old,
     // and the new rig hangs under the new tip from the first frame
-    line.snap(); endEase.reset(); R.snapHang = 2;
+    line.snap(); leaderLine.reset(); endEase.reset(); R.snapHang = 2;
   }
   R.setRig = (name) => {
     if (!SEA_RIGS.includes(name)) return false;
@@ -626,6 +719,7 @@ export function createSea(game) {
     if (!R.layers.length || Math.random() < 0.35 || !R.layers.some((l) => l.fish.length)) rollLayers();
     if (R.rig === 'live' && !R.bait && !loadBait()) { R.rig = 'jig'; applyRig(); bus.emit('toast', 'noLive'); }
     if (R.bait) { R.bait.eaten = false; R.bait.model.group.visible = R.rig === 'live' && game.state !== 'idle'; R.bait.placed = false; }
+    leaderLine.reset();
     bus.emit('hint', R.rig === 'jig' ? 'seaReady' : R.rig === 'live' ? 'liveReady' : 'topReady');
   };
 
@@ -891,6 +985,7 @@ export function createSea(game) {
     P.pos.addScaledVector(P.vel, dt);
     const wy = water.heightAt(P.pos.x, P.pos.z, game.time);
     P.pos.y = Math.min(P.pos.y, wy - 1.2);
+    keepFishOffHull(P.pos, (P.L || 120) / 100, P.vel);
     if (P.model) {
       P.model.group.position.copy(P.pos);
       P.model.group.lookAt(W[8].copy(P.pos).add(P.vel));
@@ -1461,7 +1556,8 @@ export function createSea(game) {
       R.depthCap = damp(R.depthCap == null ? 4 + f.depthFrac * 10 : R.depthCap, 4 + f.depthFrac * 10, 0.5, dt);
       fp.y = wy - (vertical ? Math.min(R.depthM, R.depthCap) : 0.3 + Math.min(R.depthM, 2 + f.depthFrac * 8));
       close = seaClose(f, Math.max(0, wy - fp.y), dt);
-      const rail = W[18].set(SIDE * (HULL_HALF + 0.95 + size * 0.4), 0, cam.position.z + out.z * 0.9 + f.lateral * 0.35);
+      const hullSafe = HULL_HALF + size * 0.22 + 0.25;
+      const rail = W[18].set(SIDE * Math.max(HULL_HALF + 0.95 + size * 0.4, hullSafe + 0.35), 0, cam.position.z + out.z * 0.9 + f.lateral * 0.35);
       const bk = smooth(0.35, 0.9, close);
       fp.x = lerp(fp.x, rail.x, bk); fp.z = lerp(fp.z, rail.z, bk);
       wy = water.heightAt(fp.x, fp.z, game.time);
@@ -1477,20 +1573,29 @@ export function createSea(game) {
         if (f.jumpT < 0.035) { fx.splash(fp.x, fp.z, 1.1); sfx.splash(0.9); }
         if (u > 0.96) { fx.splash(fp.x, fp.z, 1.3); sfx.splash(1.0); }
       }
-      // the dive: down and along the hull, toward the keel
+      // the dive: down and along the hull, toward the keel (kept outside hullSafe)
       if (R.dive) {
         const D = R.dive;
         fp.y -= 4.5 * D.k;
-        fp.x = lerp(fp.x, SIDE * (HULL_HALF + 0.35 + size * 0.3), D.k * 0.8);
+        fp.x = lerp(fp.x, SIDE * (hullSafe + 0.12), D.k * 0.8);
         fp.z += D.side * 2.6 * D.k;
       }
-      keepOffHull(fp, size * 0.3);
+      if (R.state !== 'landing') keepFishOffHull(fp, size, R.headDir);
       if (R.endK > 0.55 && !R.surfaced) { R.surfaced = true; fx.splash(fp.x, fp.z, 0.6 + Math.min(1, size)); sfx.splash(0.6 + Math.min(0.6, kg / 15)); water.addRipple(fp.x, fp.z, 0.9); }
       if (R.endK < 0.2) R.surfaced = false;
       if (R.state === 'landing') { fp.copy(game.netPose ? game.netPose.pos : R.landPos); R.depthM = Math.max(0.15, R.depthM - 8 * dt); }
       R.fishPos = (R.fishPos || fp.clone()).lerp(fp, 1 - Math.exp(-(R.state === 'landing' ? 16 : 3) * dt));
+      if (R.state !== 'landing') keepFishOffHull(R.fishPos, size, R.headDir);
       R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[16].subVectors(cam.position, R.fishPos), f, dt, game.time, { jump: jumping }));
-      if (R.hookAt) { const d = W[16].subVectors(R.hookAt, R.mouthPos); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); R.mouthPos.add(d); R.hookAt = null; }
+      if (R.hookAt) {
+        const d = W[16].subVectors(R.hookAt, R.mouthPos);
+        R.fishPos.add(d);
+        if (R.state !== 'landing') keepFishOffHull(R.fishPos, size, R.headDir);
+        R.fish.group.position.copy(R.fishPos);
+        R.fish.group.updateMatrixWorld(true);
+        R.mouthPos.copy(R.fish.mouthLocal || W[16].set(0, 0, 0.47)).applyMatrix4(R.fish.group.matrixWorld);
+        R.hookAt = null;
+      }
       R.fish.animate(game.time, { speed: R.dive ? 3 : 2, struggle: jumping ? 1 : f.stamina < 0.3 ? 0.4 : 0.15, bend: f.lateral * 0.3 });
       R.fish.group.visible = R.fishPos.y > wy - 12 || jumping;
       const deep = wy - R.fishPos.y;
@@ -1642,11 +1747,25 @@ export function createSea(game) {
         bt.model.group.updateMatrixWorld(true);
         rig.hook.updateMatrixWorld(true);
         const eye = rig.hook.localToWorld(W[42].set(0, 0.0242 * 1.3, 0));
-        leaderLine.set(S, eye);
+        leaderLine.step(S, eye, dt, {
+          time: game.time,
+          drift: R.drift,
+          nervous: bt.nervous || 0,
+          vigor: bt.vigor != null ? bt.vigor : 0.7,
+          dropping: R.state === 'drop',
+          taking: false
+        });
         leaderLine.mesh.visible = game.state !== 'idle';
       } else if (R.state === 'take' && R.pred && R.pred.model) {
+        R.pred.model.group.updateMatrixWorld(true);
         const mouth = W[42].copy(R.pred.model.mouthLocal || W[42].set(0, 0, 0.47)).applyMatrix4(R.pred.model.group.matrixWorld);
-        leaderLine.set(S, mouth);
+        leaderLine.step(S, mouth, dt, {
+          time: game.time,
+          drift: R.drift,
+          nervous: 1,
+          taking: true
+        });
+        leaderLine.mesh.visible = game.state !== 'idle';
       } else leaderLine.mesh.visible = false;
       for (const o of [rig.sinker, rig.bead, rig.swivel]) o.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
       end.copy(entry);
@@ -1833,7 +1952,13 @@ export function createSea(game) {
       const dots = bt ? '●'.repeat(Math.max(1, Math.round(bt.vigor * 4))) + '○'.repeat(4 - Math.max(1, Math.round(bt.vigor * 4))) : '';
       rigLabel = bt ? `${zhs ? '活饵' : 'Live'} ${zhs ? SPECIES[bt.c.id].zh : SPECIES[bt.c.id].en} ${Math.round(bt.c.lengthCm)}cm ${dots}` : (zhs ? '活饵 —' : 'Live —');
     } else rigLabel = zhs ? (R.topLure === 'pencil' ? '水面 铅笔' : '水面 波爬') : (R.topLure === 'pencil' ? 'Top · pencil' : 'Top · popper');
-    return { bottom: R.bottomM, groundId: R.groundId, hard: R.hard, thermo: R.thermo, layers: R.layers, lure, targets, alert, flag: R.flag ? { ...R.flag, k: clamp((R.flag.until - game.time) / 0.6) } : null, rigLabel };
+    return {
+      bottom: R.bottomM, groundId: R.groundId, hard: R.hard, thermo: R.thermo, layers: R.layers, lure, targets, alert,
+      modeState: R.state, rigKind: R.rig,
+      takeProg: R.state === 'take' ? clamp((R.takeT || 0) / 0.85, 0, 1) : null,
+      flag: R.flag ? { ...R.flag, k: clamp((R.flag.until - game.time) / 0.6) } : null,
+      rigLabel
+    };
   };
 
   /* ---------- the underwater inset ---------- */
@@ -1871,6 +1996,25 @@ export function createSea(game) {
     abyssMat.uniforms.uBot.value.copy(tintC).multiplyScalar(0.12 * Math.exp(-depth / 30));
   }
   const keepOffHull = (p, pad = 0) => { if (p.x * SIDE < HULL_HALF + 0.45 + pad) p.x = SIDE * (HULL_HALF + 0.45 + pad); return p; };
+  function keepFishOffHull(p, size = 0.5, headDir = null) {
+    const safeX = HULL_HALF + size * 0.22 + 0.25;
+    const hz = hull ? hull.position.z : 0;
+    const hy = hull ? hull.position.y : 0;
+    const hz0 = hz + HULL.Z0 - size * 0.55 - 0.35;
+    const hz1 = hz + HULL.Z0 + HULL.L + size * 0.55 + 0.35;
+    const inHullSpan = p.z > hz0 && p.z < hz1 && p.y > hy - 3.4;
+    let reqX = safeX;
+    if (inHullSpan) {
+      let noseX = size * 0.28;
+      if (headDir) {
+        const hl = Math.hypot(headDir.x, headDir.z);
+        if (hl > 1e-4) noseX = Math.max(size * 0.22, Math.abs(headDir.x / hl) * size * 0.50);
+      }
+      reqX = Math.max(safeX, HULL_HALF + 0.25 + noseX);
+    }
+    if (p.x * SIDE < reqX) p.x = SIDE * reqX;
+    return p;
+  }
   R.pipInfo = () => {
     if (game.photo) return null;
     if (R.rig === 'live' && R.bait && ['soak', 'drop', 'take', 'bottom'].includes(R.state)) {
@@ -1978,6 +2122,7 @@ export function createSea(game) {
     dropPendingModel();
     dropStrikeModel();
     R.parts.forEach((p) => scene.remove(p));
+    leaderLine.dispose();
     if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
     clearPredator(false);
     scene.remove(abyss); abyss.geometry.dispose(); abyssMat.dispose();

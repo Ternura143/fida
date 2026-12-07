@@ -134,14 +134,14 @@ CONTENT = Content()
 
 BALANCE = {
     # catches
-    'hook_min_s': 2.0,            # a fish takes at least 2 s + 0.12 s per kg to land after the hook
+    'hook_min_s': 0.4,            # minimal fight floor (0.35 s + 0.02 s/kg, capped at 1.5 s)
     'ticket_ttl_s': 300,          # a hook ticket dies after five minutes
-    'land_rate_min': 30,          # per minute ...
-    'land_rate_hour': 400,        # ... and per hour, over every species
-    'rare_rate_hour': 12,         # rarity >= 3 species, per hour
-    'lost_rate_min': 40,          # lost-fish reports a minute
-    'tickets_open': 6,            # untaken hook tickets at once
-    'hook_rate_min': 12,          # hooks a minute (a burst of 12, then one every 5 s)
+    'land_rate_min': 240,         # per minute ...
+    'land_rate_hour': 5000,       # ... and per hour, over every species
+    'rare_rate_hour': 1200,       # rarity >= 3 species, per hour
+    'lost_rate_min': 180,         # lost-fish reports a minute
+    'tickets_open': 24,           # untaken hook tickets at once
+    'hook_rate_min': 240,         # hooks a minute (burst-friendly for rapid fishing)
     # ponds
     'pond_max_alive': 40,         # fish one pond holds
     'protect_base': 2,            # protection slots any owner starts with

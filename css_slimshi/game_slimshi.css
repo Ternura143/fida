@@ -948,7 +948,7 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
 #rail .act .ic svg { width: 19px; height: 19px; }
 #rail::-webkit-scrollbar { display: none; }
 #hud.calm-wait #rail:not(:hover) { opacity: .66; }
-#hud.fighting #rail { opacity: 0; pointer-events: none; }
+#hud.fighting #rail, #hud.fighting #hint { opacity: 0; pointer-events: none; }
 .act.muted { opacity: .48; }
 .act .lbl .n.n-zero { opacity: .55; background: rgba(245,242,234,.08); }
 .act .gdot { width: 7px; height: 7px; border-radius: 50%; background: #f5ca64; box-shadow: 0 0 8px #f5ca64; margin-left: 2px; flex: none; }
@@ -985,5 +985,17 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
 .dex-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
 .dex-card-bg + .dex-3d-thumb { opacity: 0; }
 .dex-tip { font-size: 11.5px; line-height: 1.4; color: var(--ink-3); margin-top: 3px; }
+
+/* Live 4-state Neighbor Pond bamboo-net targeting pill & polarized chip */
+#where .chip.pol-toggle.on { background: rgba(45,107,92,.85); border-color: rgba(136,232,196,.72); color: #eafff5; }
+#raidhud { padding: 6px 16px; border-radius: 999px; font-family: var(--serif); font-size: 14px; font-weight: 600;
+  backdrop-filter: blur(6px); border: 1.5px solid rgba(245,242,234,.25); background: rgba(10,18,20,.78); color: #f5f2ea;
+  box-shadow: 0 6px 20px rgba(0,0,0,.38); transition: background .14s ease, border-color .14s ease, color .14s ease; }
+#raidhud.hidden { display: none; }
+#raidhud.lock { background: rgba(18,74,52,.88); border-color: #5ef2a8; color: #dcffec; box-shadow: 0 0 18px rgba(78,242,160,.34); }
+#raidhud.water { background: rgba(14,42,56,.82); border-color: rgba(122,216,245,.72); color: #daf4ff; }
+#raidhud.guarded { background: rgba(78,52,14,.86); border-color: #ffb848; color: #ffebc2; }
+#raidhud.blocked { background: rgba(78,24,18,.86); border-color: #ff6e56; color: #ffd9d0; }
+
 
 

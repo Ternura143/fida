@@ -16,11 +16,11 @@ import { SPECIES, RARITY, RANKS, SPOTS } from './content_slimshi.js';
 import { COOKS } from './cook_slimshi.js';
 import * as P from './profile_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
+import { isSaltwaterFish } from './aquarium_slimshi.js';
 import { sign } from './props_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 
 const { profile, save, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
-const qs = new URLSearchParams(location.search);
 const zh = () => profile.settings.lang !== 'en';
 const tr = (a, b) => (zh() ? a : b);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,10 +84,11 @@ function npcWeightKg(species, cm) {
 const NPC_NEIGHBORS = [
   {
     id: -101,
+    waterType: 'fresh',
     zh: '老张的江南锦鲤院',
     en: "Old Zhang's Jiangnan Koi Courtyard",
-    bioZh: '青石曲水养着大锦鲤、团头鲂与黄金鲫，岸边木桌刚出锅【清蒸鲈鱼】与【奶白鱼汤】可供品尝！',
-    bioEn: 'Courtyard pond with grand koi, Wuchang bream & golden crucian; steaming Sea Perch & Milky Fish Soup on the table!',
+    bioZh: '纯淡水曲水池养着大锦鲤、团头鲂与黄金鲫，岸边木桌刚出锅【清蒸鲈鱼】与【奶白鱼汤】可供品尝！',
+    bioEn: 'Pure freshwater courtyard pond with grand koi, Wuchang bream & golden crucian; steaming dishes on the table!',
     stats: { landed: 428, species: 24 },
     baseKin: 12,
     fish: [
@@ -100,16 +101,17 @@ const NPC_NEIGHBORS = [
       { id: -10107, species: 'crucian', cm: 30, q: 82, guarded: false }
     ],
     dishes: [
-      { id: -1011, dishId: 'qingzheng', kitchen: 'siji', species: 'bass', titleZh: '清蒸鲈鱼', titleEn: 'Steamed Sea Perch', kg: 1.52, q: 85, stars: 4, ageSec: 720 },
+      { id: -1011, dishId: 'qingzheng', kitchen: 'siji', species: 'crucian', titleZh: '清蒸黄金鲫', titleEn: 'Steamed Golden Crucian', kg: 0.88, q: 90, stars: 4, ageSec: 720 },
       { id: -1012, dishId: 'yutang', kitchen: 'niuti', species: 'crucian', titleZh: '奶白鱼汤', titleEn: 'Milky Fish Soup', kg: 0.72, q: 88, stars: 4, ageSec: 480 }
     ]
   },
   {
     id: -102,
+    waterType: 'fresh',
     zh: '富姐的深水巨物苑',
     en: "Lady Fu's Deep-Water Trophy Estate",
-    bioZh: '大青鱼、桃花鳜、翘嘴巡游深池，镇苑巨物挂着护鱼金罩，可挑战顺手牵羊与塘主警戒！',
-    bioEn: 'Giant black carp, mandarin fish & culter—some under golden shields, ready for daring pond raids!',
+    bioZh: '纯淡水深池巡游大青鱼、桃花鳜与翘嘴巨物，镇苑大鱼挂着护鱼金罩，可挑战顺手牵羊与塘主警戒！',
+    bioEn: 'Pure freshwater deep pond with giant black carp, mandarin fish & culter—some under golden shields!',
     stats: { landed: 615, species: 29 },
     baseKin: 8,
     fish: [
@@ -127,10 +129,11 @@ const NPC_NEIGHBORS = [
   },
   {
     id: -103,
-    zh: '阿杰的海鲜私房塘',
-    en: "Ah Jie's Private Seafood Pond",
-    bioZh: '引海水入庭院，混养深海真鲷、黄条鰤与肥美梭子蟹，桌上热腾腾摆着【蒜蓉蒸扇贝】！',
-    bioEn: 'Seawater courtyard pond with red sea bream, yellowtail & swimming crabs; Garlic Steamed Scallops on the table!',
+    waterType: 'salt',
+    zh: '阿杰的海水潮汐院',
+    en: "Ah Jie's Saltwater Tidal Courtyard",
+    bioZh: '引清澈海潮入玄武岩礁石池（纯海水潮池），专养深海真鲷、黄条鰤与肥美梭子蟹，桌上热腾腾摆着【蒜蓉蒸扇贝】！',
+    bioEn: 'Pure saltwater basalt reef tidal pool with red sea bream, yellowtail & swimming crabs; Garlic Steamed Scallops on the table!',
     stats: { landed: 512, species: 27 },
     baseKin: 10,
     fish: [
@@ -262,8 +265,8 @@ export function createSocial(game, ui, engine) {
     return S.online;
   }
 
-  // catches made in developer mode do not go to the boards (everything is unlocked there)
-  const reporting = () => S.online && S.user && (!P.isDev || qs.has('socialdev'));
+  // Shared account across Player & Developer modes: any signed-in catch syncs live to boards & pond
+  const reporting = () => Boolean(S.online && S.user);
 
   async function refreshMe() {
     if (!S.online) return null;
@@ -338,9 +341,11 @@ export function createSocial(game, ui, engine) {
 
   bus.on('profile-saved', () => {
     if (S.online && S.user && !P.isDev) pushCloudSave(false);
+    if (reporting()) syncKept();
   });
-  bus.on('play-mode-changed', (devNow) => {
-    if (!devNow && S.online && S.user) syncAccountSave('boot');
+  bus.on('play-mode-changed', async (devNow) => {
+    if (!devNow && S.online && S.user) await syncAccountSave('boot');
+    if (S.online && S.user) syncPond();
     paintChip();
     renderTitleAuth();
   });
@@ -393,8 +398,9 @@ export function createSocial(game, ui, engine) {
     const rec = all[String(def.id)] || {};
     const stolenSet = new Set(rec.stolenDay === day && Array.isArray(rec.stolenIds) ? rec.stolenIds : []);
     const nowSec = Math.floor(Date.now() / 1000);
+    const wantSalt = (def.waterType || 'fresh') === 'salt';
     const fish = def.fish
-      .filter((f) => SPECIES[f.species] && !stolenSet.has(f.id))
+      .filter((f) => SPECIES[f.species] && isSaltwaterFish(f.species) === wantSalt && !stolenSet.has(f.id))
       .map((f) => ({
         id: f.id,
         species: f.species,
@@ -411,6 +417,7 @@ export function createSocial(game, ui, engine) {
     return {
       mine: false,
       npc: true,
+      waterType: def.waterType || 'fresh',
       owner: { id: def.id, name: zh() ? def.zh : def.en },
       bio: zh() ? def.bioZh : def.bioEn,
       fish,
@@ -704,17 +711,27 @@ export function createSocial(game, ui, engine) {
     if (!p || p.stolen || p.id !== c.id) return;
     S.pending = null;
     if (!p.hook) return;
-    const fight = (2 + 0.12 * p.kg) * 1000 + 600;
+    const fight = Math.min(600, Math.round((0.38 + 0.02 * p.kg) * 1000));
     p.land = p.hook.then(async (hk) => {
       if (!hk) return null;
-      // the server will not believe a fish landed faster than it can be fought
       const need = fight - (performance.now() - hk.at);
-      if (need > 0) await sleep(Math.min(need, 15000));
-      const r = await api('land', { ticket: hk.ticket, species: hk.f.id, cm: hk.f.cm, kg: hk.f.kg, q: hk.f.q });
+      if (need > 0) await sleep(Math.min(need, 600));
+      let r = await api('land', { ticket: hk.ticket, species: hk.f.id, cm: hk.f.cm, kg: hk.f.kg, q: hk.f.q });
+      for (let retry = 0; !r.ok && r.code === 'quick' && retry < 2; retry++) {
+        await sleep(480);
+        r = await api('land', { ticket: hk.ticket, species: hk.f.id, cm: hk.f.cm, kg: hk.f.kg, q: hk.f.q });
+      }
       if (!r.ok) { if (r.status !== 401) ui.toast(tr(`这条没算进榜单：${errText(r)}`, `Not counted: ${errText(r)}`)); return null; }
       c.serverCatch = r.data.catch;
       save();
+      if (r.data.newBest) {
+        ui.toast(tr(
+          `🏆 已实时荣登全服排行榜！刷新个人最大纪录：${spName(hk.f.id)} ${fmtKg(hk.f.kg)} kg`,
+          `🏆 Live on Global Leaderboard! New personal best: ${spName(hk.f.id)} ${fmtKg(hk.f.kg)} kg`
+        ));
+      }
       refreshMe();
+      syncKept();
       return r.data.catch;
     });
     S.lastCatch = { c, p };
@@ -931,7 +948,7 @@ export function createSocial(game, ui, engine) {
     put(body,
       h('div', { class: 'so-who' }, h('span', { class: 'so-name' }, me.user.name),
         h('button', { class: 'btn', onclick: async () => { await pushCloudSave(true); await api('logout'); S.user = null; S.me = null; writeCachedUser(null); setLuck(null); paintChip(); renderTitleAuth(); close(); ui.toast(tr('已保存云端并退出', 'Saved to cloud & signed out')); } }, tr('退出', 'Sign out'))),
-      P.isDev && !qs.has('socialdev') && h('p', { class: 'note so-warn' }, tr('开发者模式：钓到的鱼不上榜，开发档也不会覆盖你的正式云端存档。切回玩家模式即自动恢复正式养成档。', 'Developer mode: catches here do not go on boards or overwrite your player cloud save.')),
+      P.isDev && h('p', { class: 'note' }, tr('全模式实时上榜已开启：钓获的大鱼与放入鱼塘的鱼均实时同步全服鱼王榜与庭院鱼塘（测试无限金币不会覆盖你的正式养成金币档）。', 'Real-time global sync active: catches & kept pond fish sync live to global leaderboards & courtyard pond (infinite test coins never overwrite your formal cloud save).')),
       !P.isDev && h('div', { class: 'sec' }, tr('云端玩家档案', 'Cloud player save')),
       !P.isDev && h('div', { class: 'so-luck' },
         h('p', {}, tr(
@@ -1015,6 +1032,7 @@ export function createSocial(game, ui, engine) {
       return {
         id: npc.id,
         npc: true,
+        waterType: npc.waterType || 'fresh',
         name: d.owner.name,
         bio: d.bio,
         alive: d.fish.length,
@@ -1025,6 +1043,29 @@ export function createSocial(game, ui, engine) {
         tastedToday: d.tastedToday
       };
     });
+  }
+
+  function mergeLocalUnsyncedIntoMyPond(serverPond) {
+    if (!serverPond || !serverPond.mine) return serverPond;
+    const serverIds = new Set((serverPond.fish || []).map((f) => f.id));
+    const extras = [];
+    for (const c of (profile.aquarium || [])) {
+      if (!c || c.kind !== 'fish' || !SPECIES[c.id]) continue;
+      if (c.pondId > 0 && serverIds.has(c.pondId)) continue;
+      if (!c.pondId) {
+        extras.push({
+          id: -(extras.length + 1),
+          species: c.id,
+          cm: c.lengthCm,
+          kg: c.weightKg,
+          q: c.q,
+          guarded: false,
+          localItem: true,
+          stolenFrom: c.from || null
+        });
+      }
+    }
+    return extras.length ? { ...serverPond, fish: [...serverPond.fish, ...extras] } : serverPond;
   }
 
   function buildLocalMyPond() {
@@ -1056,35 +1097,101 @@ export function createSocial(game, ui, engine) {
 
   async function paintPonds(body, close) {
     let realPonds = [];
+    let totalUsers = 0;
     if (S.online) {
-      const r = await api('ponds');
-      if (r.ok && Array.isArray(r.data.ponds)) realPonds = r.data.ponds;
+      const r = await api('ponds', { includeSelf: true });
+      if (r.ok && Array.isArray(r.data.ponds)) {
+        realPonds = r.data.ponds;
+        totalUsers = r.data.totalUsers != null ? r.data.totalUsers : realPonds.length;
+      }
     }
-    body.append(h('p', { class: 'note' }, tr('每个人钓上来放进水族馆的鱼，就住在他家的露天庭院鱼塘里。去看看真鱼、撒把食，尝一口岸边刚出锅的热菜，或者趁塘主不备顺手牵羊！',
-      "Each angler's kept fish swim in their courtyard pond. Stroll in, scatter feed, taste hot dishes on the waterside table, or sneak a catch while the owner isn't looking!")));
+    body.append(h('p', { class: 'note' }, tr('每个人钓上来放进水族馆的鱼，按咸淡水生态分别住进他家的「淡水鱼塘」与「海水潮池」。随时去全服真实钓友或邻家小院看真鱼、撒把食、尝热菜或顺手牵羊！',
+      "Every angler's kept fish live in separate Freshwater Koi Ponds and Saltwater Tidal Pools. Stroll into real players' or neighbor courtyards to feed fish, taste dishes, or raid a catch!")));
+
+    /* ---- Top Section: Global Real Registered Anglers Directory ---- */
+    body.append(h('div', { class: 'sec so-sec-row' },
+      h('span', {}, tr(`🌐 全服真实钓友（${totalUsers} 人已入驻）`, `🌐 Global Real Anglers (${totalUsers} Joined)`)),
+      S.online ? h('small', { class: 'so-focus-hint' }, tr('全服实时名录', 'Live Server Directory')) : null));
+
     if (!S.online) {
-      body.append(h('p', { class: 'note so-npc-banner' }, tr('当前为单机模式：三位常驻邻家钓友的小院随时敞开迎客！', 'Offline mode: three resident neighbor courtyards are always open for visits, banquets, and raids!')));
-    } else if (!S.user && !realPonds.length) {
-      body.append(h('p', { class: 'note so-npc-banner' }, tr('已为你敞开三位常驻邻家小院；登录账号后还能串门全服真实玩家的鱼塘。', 'Resident neighbor courtyards are open; sign in to also visit real players across the server.')));
+      body.append(h('p', { class: 'note so-npc-banner' },
+        tr('当前为单机离线模式，联网后即可实时查看全服所有真实注册钓友的鱼塘与代表大鱼。', 'Currently offline—connect to the server to browse all real registered anglers and visit their live ponds.'),
+        ' ',
+        h('button', { class: 'so-link', onclick: async () => { S.online = null; await ping(); if (S.online && S.user) await refreshMe(); S.open('ponds'); } }, tr('重试联网', 'Reconnect'))));
+    } else if (!realPonds.length) {
+      body.append(h('div', { class: 'cell', style: { marginBottom: '12px' } },
+        h('div', { class: 's' }, tr('本服虚位以待，还没有玩家注册账号！立即注册成为全服第一位入驻钓友吧。', 'No registered anglers on this server yet—be the very first to claim your courtyard pond!')),
+        h('div', { class: 'row', style: { marginTop: '8px' } },
+          h('button', { class: 'btn seal', onclick: () => { sfx.click(); tab = 'me'; S.open('me'); } }, tr('立即注册入驻', 'Register Now')))));
+    } else {
+      const otherRealCount = realPonds.filter((p) => !p.isMe).length;
+      if (otherRealCount === 0 && realPonds[0] && realPonds[0].isMe) {
+        body.append(h('p', { class: 'note so-npc-banner' },
+          tr('💡 当前本服仅有你 1 位真实钓友入驻！快把游戏地址发给好友注册账号，就能在此实时互看代表大鱼、同服冲榜、去对方鱼塘串门蹭饭与偷鱼竞技！',
+            '💡 You are currently the first angler on this server! Invite friends to register on the same server to compete on live boards, visit ponds, share dishes & raid fish!')));
+      } else if (!S.user) {
+        body.append(h('p', { class: 'note' },
+          tr('免登录即可直接进真实钓友家参观鱼塘；登录自己的账号后还能品尝热菜涨亲密度或潜入偷鱼！',
+            'You can preview any real player pond right away; sign in to taste banquet dishes or raid fish!')));
+      }
+      const realGrid = h('div', { class: 'so-ponds' });
+      const nowSec = Date.now() / 1000;
+      for (const p of realPonds) {
+        const ageSec = p.lastAt ? Math.max(0, nowSec - p.lastAt) : 999999;
+        const activeNow = p.isMe || ageSec < 300;
+        const activeRecent = p.isMe || ageSec < 3600;
+        const statusText = p.isMe || ageSec < 120
+          ? tr('刚刚在线', 'Online now')
+          : (p.lastAt ? tr(`${ago(p.lastAt)}活跃`, `Active ${ago(p.lastAt)}`) : tr('已入驻', 'Registered'));
+        const bestText = p.bestKg > 0 && p.bestSpecies
+          ? tr(`🏆 代表作：${spName(p.bestSpecies)} ${fmtKg(p.bestKg)} kg`, `🏆 Best: ${spName(p.bestSpecies)} ${fmtKg(p.bestKg)} kg`)
+          : tr('🏆 代表作：暂未开竿上鱼', '🏆 Best: No catches logged yet');
+        realGrid.append(h('div', { class: `cell so-pond ${p.isMe ? 'me' : ''}`.trim() },
+          h('div', { class: 't so-pond-head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+            h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+              h('i', {
+                class: `dot ${activeRecent ? 'on' : 'idle'}`,
+                style: activeNow ? { background: '#35d07f', boxShadow: '0 0 6px rgba(53,208,127,0.75)' } : {}
+              }),
+              h('b', {}, p.name),
+              p.isMe ? h('span', { class: 'so-npc-tag' }, tr('我', 'Me')) : null),
+            h('small', { class: 's', style: { fontWeight: 'normal' } }, statusText)),
+          h('div', { class: 's', style: { marginTop: '3px', fontWeight: '500' } }, bestText),
+          h('div', { class: 's' },
+            tr(`总钓获 ${p.landed || 0} 尾 · 图鉴 ${p.speciesCount || 0} 种 · 塘内 ${p.alive || 0} 尾（${p.guarded || 0} 护）`,
+              `${p.landed || 0} landed · ${p.speciesCount || 0} species · ${p.alive || 0} in pond (${p.guarded || 0} guarded)`),
+            p.dishes ? h('span', { class: 'so-dish-tag' }, tr(`🍲 热菜 ${p.dishes} 道`, `🍲 ${p.dishes} hot ${p.dishes > 1 ? 'dishes' : 'dish'}`)) : null),
+          !p.isMe ? h('div', { class: 's' }, p.kin > 0
+            ? tr(`亲密度 ${p.kin} · 大鱼加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`)
+            : tr('尚未结交 · 去尝桌菜可涨亲密度', 'Not acquainted yet · taste dishes for kinship')) : null,
+          h('div', { class: 'row', style: { marginTop: '6px' } },
+            p.isMe
+              ? h('button', { class: 'btn', onclick: () => { close(); S.openTank(null); } }, tr('回自家鱼塘', 'My Pond'))
+              : h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, tr('去他家串门', 'Visit Home')))));
+      }
+      body.append(realGrid);
     }
-    const list = [...realPonds];
-    if (!S.online || realPonds.length < 3) {
-      list.push(...npcPondSummaries());
-    }
-    const grid = h('div', { class: 'so-ponds' });
-    for (const p of list) {
-      grid.append(h('div', { class: `cell so-pond ${p.npc ? 'npc' : ''}` },
-        h('div', { class: 't so-pond-head' },
+
+    /* ---- Bottom Section: Curated Resident Neighbor Courtyards (Strict Fresh vs Salt) ---- */
+    body.append(h('div', { class: 'sec so-sec-row', style: { marginTop: '16px' } },
+      h('span', {}, tr('🏡 常驻邻家小院', '🏡 Resident Neighbor Courtyards')),
+      h('small', { class: 'so-focus-hint' }, tr('淡海分院 · 每日免费品菜', 'Pure Fresh & Salt Yards'))));
+    const npcGrid = h('div', { class: 'so-ponds' });
+    for (const p of npcPondSummaries()) {
+      const isSaltNpc = p.waterType === 'salt';
+      npcGrid.append(h('div', { class: 'cell so-pond npc' },
+        h('div', { class: 't so-pond-head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
           h('span', {}, p.name),
-          p.npc ? h('span', { class: 'so-npc-tag' }, tr('邻家常驻', 'Neighbor')) : null),
+          h('span', { class: 'so-npc-tag' }, isSaltNpc ? tr('🌊 纯海水潮池', '🌊 Saltwater Pool') : tr('🌿 纯淡水小院', '🌿 Freshwater Pond'))),
         p.bio ? h('div', { class: 's so-pond-bio' }, p.bio) : null,
         h('div', { class: 's' },
-          tr(`${p.alive} 条鱼 · ${p.guarded} 条有保护`, `${p.alive} fish · ${p.guarded} protected`),
+          tr(`${p.alive} 尾在塘 · ${p.guarded} 尾保护中`, `${p.alive} fish · ${p.guarded} protected`),
           p.dishes ? h('span', { class: 'so-dish-tag' }, tr(`桌上 ${p.dishes} 道热菜`, `${p.dishes} hot ${p.dishes > 1 ? 'dishes' : 'dish'}`)) : null),
-        h('div', { class: 's' }, p.kin > 0 ? tr(`友好度 ${p.kin} · 加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`) : tr('还不熟', 'Strangers')),
-        h('div', { class: 'row' }, h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, p.npc ? tr('进院串门', 'Visit Yard') : tr('去他家', 'Visit')))));
+        h('div', { class: 's' }, p.kin > 0 ? tr(`邻里友好度 ${p.kin} · 加成 +${pct(p.bonus)}`, `Kinship ${p.kin} · bonus +${pct(p.bonus)}`) : tr('还不熟', 'Strangers')),
+        h('div', { class: 'row', style: { marginTop: '6px' } },
+          h('button', { class: 'btn jade', onclick: () => { close(); S.openTank(p.id); } }, tr('进院串门', 'Visit Yard')))));
     }
-    body.append(grid);
+    body.append(npcGrid);
   }
 
   async function paintNews(body) {
@@ -1109,10 +1216,24 @@ export function createSocial(game, ui, engine) {
     const hud = document.getElementById('hud'); if (hud) hud.classList.remove('dim');
   };
 
+  function countPondWater(fishList = []) {
+    let fresh = 0, salt = 0;
+    for (const f of (fishList || [])) {
+      if (!f || !SPECIES[f.species]) continue;
+      if (isSaltwaterFish(f.species)) salt++;
+      else fresh++;
+    }
+    return { fresh, salt };
+  }
+
   function syncAquariumWithData(d) {
-    const items = (d.fish || []).map((f) => ({
-      kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id
-    }));
+    const items = (d.fish || []).map((f) => {
+      const item = {
+        kind: 'fish', id: f.species, lengthCm: f.cm, weightKg: f.kg, q: f.q, guarded: f.guarded, pondId: f.id
+      };
+      f._aqItem = item;
+      return item;
+    });
     d._aqItems = items;
     if (game.aq) {
       game.aq.fill(items);
@@ -1129,25 +1250,36 @@ export function createSocial(game, ui, engine) {
       if (!d) return;
     } else if (!ownerId) {
       if (S.online && S.user) {
+        await syncKept();
         const synced = await syncPond();
-        if (synced) d = synced;
+        if (synced) d = mergeLocalUnsyncedIntoMyPond(synced);
       }
       if (!d) d = buildLocalMyPond();
     } else {
       if (!S.online) return S.open('ponds');
-      if (!S.user) return S.open('me');
       const r = await api('pond', { user: ownerId });
-      if (!r.ok) { ui.toast(errText(r)); return; }
+      if (!r.ok) {
+        if (r.status === 401) return S.open('me');
+        ui.toast(errText(r));
+        return;
+      }
       d = r.data;
     }
     S.tank = d;
     if (panelClose) panelClose();          // the panel goes; the tank takes the screen
     S.closeTank();
     if (ui.screen) { ui.screen.remove(); ui.screen = null; }
+
+    // Auto-select water type: respect curated NPC yard type, otherwise pick whichever pool has more fish!
+    const wc = countPondWater(d.fish);
+    const defaultWater = (d.npc && d.waterType) ? d.waterType : (wc.salt > wc.fresh ? 'salt' : 'fresh');
+
     game.openAquarium('pond');
     if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode('pond');
+    if (game.aq && game.aq.setWaterType) game.aq.setWaterType(defaultWater, { walkIn: false });
     game.paused = true;
     syncAquariumWithData(d);
+    if (game.aq && game.aq.playWalkIn) game.aq.playWalkIn(1.0);
     const panel = h('div', { class: 'paper so-tankp' });
     tankEl = h('div', { class: 'screen so-tank', id: 'so-tank' }, panel);
     ui.screen = tankEl;
@@ -1166,8 +1298,15 @@ export function createSocial(game, ui, engine) {
     const reload = async () => {
       let next = null;
       if (d.npc) next = buildNpcPondData(d.owner.id);
-      else if (mine) next = (S.online && S.user) ? (await syncPond()) || buildLocalMyPond() : buildLocalMyPond();
-      else {
+      else if (mine) {
+        if (S.online && S.user) {
+          await syncKept();
+          const synced = await syncPond();
+          next = synced ? mergeLocalUnsyncedIntoMyPond(synced) : buildLocalMyPond();
+        } else {
+          next = buildLocalMyPond();
+        }
+      } else {
         const res = await api('pond', { user: d.owner.id });
         next = res.ok ? res.data : null;
       }
@@ -1178,11 +1317,39 @@ export function createSocial(game, ui, engine) {
       }
     };
 
+    const wc = (game.aq && game.aq.countsByWater) ? game.aq.countsByWater() : countPondWater(d.fish);
+    const curWater = (game.aq && game.aq.getWaterType) ? game.aq.getWaterType() : 'fresh';
+    const isSalt = curWater === 'salt';
     const curMode = (game.aq && game.aq.getSceneMode) ? game.aq.getSceneMode() : 'pond';
     const isPond = curMode === 'pond';
+
+    const waterToggle = h('div', { class: 'seg', style: { display: 'flex', width: '100%', marginBottom: '8px' } },
+      h('button', {
+        class: !isSalt ? 'on' : '',
+        style: { flex: '1', justifyContent: 'center' },
+        title: tr('江南青石曲水 · 荷叶翠竹 · 专养内陆溪湖淡水鱼', 'Jiangnan bluestone koi pond · lotus & bamboo · freshwater fish only'),
+        onclick: () => {
+          if (!isSalt) return;
+          sfx.click();
+          if (game.aq && game.aq.setWaterType) game.aq.setWaterType('fresh');
+          paintTank(panel, d);
+        }
+      }, tr(`🌿 淡水鱼塘 (${wc.fresh})`, `🌿 Freshwater (${wc.fresh})`)),
+      h('button', {
+        class: isSalt ? 'on' : '',
+        style: { flex: '1', justifyContent: 'center' },
+        title: tr('玄武海蚀礁岸 · 珊瑚海带 · 专养近海港湾海鱼海鲜', 'Basalt coastal tidal pool · coral reef & kelp · marine species only'),
+        onclick: () => {
+          if (isSalt) return;
+          sfx.click();
+          if (game.aq && game.aq.setWaterType) game.aq.setWaterType('salt');
+          paintTank(panel, d);
+        }
+      }, tr(`🌊 海水潮池 (${wc.salt})`, `🌊 Saltwater (${wc.salt})`)));
+
     const sceneBtn = h('button', {
       class: 'btn so-scene-btn',
-      title: tr('在江南露天庭院鱼塘与室内造景巨缸之间切换', 'Switch between Outdoor Courtyard Pond and Indoor Gallery Tank'),
+      title: tr('在露天庭院鱼塘与室内造景巨缸之间切换', 'Switch between Outdoor Courtyard Pond and Indoor Gallery Tank'),
       onclick: () => {
         sfx.click();
         const nextMode = isPond ? 'tank' : 'pond';
@@ -1204,11 +1371,18 @@ export function createSocial(game, ui, engine) {
       }
     }, tr('🌾 撒食逗鱼', '🌾 Feed Fish'));
 
+    const poolTitleZh = isSalt ? '海水潮汐池' : '淡水生态塘';
+    const poolTitleEn = isSalt ? 'Saltwater Tidal Pool' : 'Freshwater Koi Pond';
+
     put(panel,
       h('button', { class: 'x so-x', 'aria-label': 'close', onclick: () => { sfx.click(); S.closeTank(); } }, '×'),
-      h('h2', {}, mine ? tr('我的鱼塘', 'My pond') : (d.npc ? d.owner.name : tr(`${d.owner.name} 家`, `${d.owner.name}'s`))),
+      h('h2', {}, mine ? tr(`我的鱼塘 · ${poolTitleZh}`, `My ${poolTitleEn}`) : (d.npc ? d.owner.name : tr(`${d.owner.name} 家 · ${poolTitleZh}`, `${d.owner.name}'s ${poolTitleEn}`))),
+      waterToggle,
       d.bio ? h('p', { class: 'note so-tank-bio' }, d.bio) : null,
-      h('p', { class: 'note' }, tr(`${d.fish.length} 条鱼 · 总共钓过 ${d.stats.landed} 尾 · 图鉴 ${d.stats.species} 种`, `${d.fish.length} fish · ${d.stats.landed} landed · ${d.stats.species} species logged`)),
+      h('p', { class: 'note' }, tr(
+        `共留养 ${d.fish.length} 尾（淡水 ${wc.fresh} / 海水 ${wc.salt}） · 总钓获 ${d.stats.landed} 尾 · 图鉴 ${d.stats.species} 种`,
+        `${d.fish.length} kept (${wc.fresh} fresh / ${wc.salt} salt) · ${d.stats.landed} landed · ${d.stats.species} species logged`
+      )),
       h('div', { class: 'so-tank-tools' }, sceneBtn, feedBtn));
 
     if (mine) {
@@ -1224,14 +1398,30 @@ export function createSocial(game, ui, engine) {
         h('small', {}, tr(`钓大鱼和稀有鱼 +${pct(d.bonus || 0)}`, `big and rare fish +${pct(d.bonus || 0)}`))));
     }
 
-    // the fish (click any row to zoom camera onto that swimming fish!)
-    const aqItems = d._aqItems || [];
+    // Filtered fish for the active water ecosystem (click any row to zoom camera onto that swimming fish!)
+    const shownFish = (d.fish || []).filter((f) => SPECIES[f.species] && isSaltwaterFish(f.species) === isSalt);
+    const otherCount = isSalt ? wc.fresh : wc.salt;
+
     panel.append(h('div', { class: 'sec so-sec-row' },
-      h('span', {}, tr('塘里的鱼', 'In the pond')),
-      d.fish.length ? h('small', { class: 'so-focus-hint' }, tr('点鱼拉近细看', 'Click fish to zoom')) : null));
-    if (!d.fish.length) panel.append(h('p', { class: 'note' }, mine ? tr('还没有鱼。钓到好鱼时点“放进水族馆”，它就住进这里。', 'No fish yet. Choose "Keep in aquarium" after a catch and it lives here.') : tr('塘里空空的。', 'The pond is empty.')));
-    panel.append(h('div', { class: 'so-fish' }, d.fish.map((f, idx) => {
-      const itemRef = aqItems[idx] || null;
+      h('span', {}, isSalt ? tr(`🌊 海水潮池里的鱼（${shownFish.length}）`, `🌊 In Saltwater Pool (${shownFish.length})`) : tr(`🌿 淡水鱼塘里的鱼（${shownFish.length}）`, `🌿 In Freshwater Pond (${shownFish.length})`)),
+      shownFish.length ? h('small', { class: 'so-focus-hint' }, tr('点鱼拉近细看', 'Click fish to zoom')) : null));
+
+    if (!shownFish.length) {
+      panel.append(h('p', { class: 'note' },
+        otherCount > 0
+          ? tr(
+            isSalt ? `当前海水潮池暂无海鱼（另一侧淡水鱼塘有 ${otherCount} 尾淡水鱼正在游弋）。去海湾/港口钓到海鱼留养即可入池！`
+              : `当前淡水鱼塘暂无淡水鱼（另一侧海水潮池有 ${otherCount} 尾海鱼海鲜正在游弋）。`,
+            isSalt ? `No marine fish in this tidal pool yet (${otherCount} freshwater fish are swimming in the Freshwater Pond).`
+              : `No freshwater fish in this pond yet (${otherCount} marine species are in the Saltwater Pool).`
+          )
+          : (mine
+            ? tr('还没有留养的鱼。钓到好鱼时点“放进水族馆”，淡水鱼会住进青石荷花塘，海鱼海鲜会住进礁石海水池！', 'No fish yet. Keep a catch and freshwater fish enter the Koi Pond while marine species enter the Tidal Pool!')
+            : tr('这处池塘目前空空的。', 'This pond is currently empty.'))));
+    }
+
+    panel.append(h('div', { class: 'so-fish' }, shownFish.map((f, idx) => {
+      const itemRef = f._aqItem || null;
       const isFocused = !!(game.aq && game.aq.focused && itemRef && game.aq.focused.c === itemRef);
       return h('div', {
         class: `so-f ${f.guarded ? 'guarded' : ''} ${isFocused ? 'focused' : ''}`.trim(),
@@ -1249,7 +1439,7 @@ export function createSocial(game, ui, engine) {
         h('div', { class: 'so-fm' }, h('div', { class: 't' }, spName(f.species), f.guarded ? h('span', { class: 'so-shield', title: tr('有保护', 'Protected') }, tr('保护中', 'Protected')) : null),
           h('div', { class: 's num' }, `${fmtKg(f.kg)} kg · ${f.cm} cm · Fida ${f.q}`,
             f.stolenFrom ? h('span', { class: 'so-from' }, tr(` · 从 ${f.stolenFrom} 家来的`, ` · from ${f.stolenFrom}'s`)) : null)),
-        mine && !d.localOnly && h('div', { class: 'so-fa' },
+        mine && !d.localOnly && !f.localItem && f.id > 0 && h('div', { class: 'so-fa' },
           h('button', { class: `btn ${f.guarded ? '' : 'jade'}`, onclick: async (e) => {
             e.stopPropagation();
             e.currentTarget.disabled = true;
@@ -1350,6 +1540,7 @@ export function createSocial(game, ui, engine) {
     panel.append(h('div', { class: 'sec' }, tr('饭桌上', 'On the table')));
     if (!d.dishes.length) panel.append(h('p', { class: 'note' }, tr('今天没做菜。', 'Nothing cooked today.')));
     else panel.append(h('div', { class: 'so-dishes' }, d.dishes.map((x) => dishCard(x, async (e) => {
+      if (!S.user) { S.closeTank(); S.open('me'); return; }
       e.currentTarget.disabled = true;
       const r = await api('eat', { dish: x.id });
       if (!r.ok) { ui.toast(errText(r)); reload(); return; }
@@ -1360,23 +1551,38 @@ export function createSocial(game, ui, engine) {
       ui.toast(tr(`吃好了。亲密度 +${r.data.hearts}，现在 ${r.data.kinship}；钓大鱼和稀有鱼 +${pct(r.data.bonus)}`,
         `Lovely. Kinship +${r.data.hearts}, now ${r.data.kinship}; big and rare fish +${pct(r.data.bonus)}`));
       reload();
-    }))), h('p', { class: 'note' }, tr(`同一家一天最多吃 ${S.me ? S.me.rules.meals_pair_day : 3} 顿，越吃涨得越少。今天在这儿吃了 ${d.mealsHere || 0} 顿。`,
-      `At most ${S.me ? S.me.rules.meals_pair_day : 3} meals a day at one home, each worth less. Eaten here today: ${d.mealsHere || 0}.`)));
+    }, { label: !S.user ? tr('登录品尝', 'Sign in to eat') : tr('吃', 'Eat') }))), h('p', { class: 'note' }, !S.user
+      ? tr('登录自己的账号后即可品尝主人招待的热菜，涨亲密度获大鱼加成！', 'Sign in to taste dishes on the table and earn kinship luck bonuses!')
+      : tr(`同一家一天最多吃 ${S.me ? S.me.rules.meals_pair_day : 3} 顿，越吃涨得越少。今天在这儿吃了 ${d.mealsHere || 0} 顿。`,
+        `At most ${S.me ? S.me.rules.meals_pair_day : 3} meals a day at one home, each worth less. Eaten here today: ${d.mealsHere || 0}.`)));
     // and the pond
-    const blocked = ra.needCatches > 0 ? tr(`先自己钓上 ${ra.needCatches} 条鱼才能去塘边。`, `Land ${ra.needCatches} more fish of your own first.`)
-      : ra.ownerLossesLeft <= 0 ? tr('这家今天丢得够多了。', 'This pond has lost enough today.') : null;
+    const blocked = !S.user ? tr('请先登录账号并钓上 3 条鱼，即可潜入塘边偷鱼互动。', 'Sign in and land 3 fish of your own to raid this pond.')
+      : ra.needCatches > 0 ? tr(`先自己钓上 ${ra.needCatches} 条鱼才能去塘边。`, `Land ${ra.needCatches} more fish of your own first.`)
+        : ra.ownerLossesLeft <= 0 ? tr('这家今天丢得够多了。', 'This pond has lost enough today.') : null;
     panel.append(h('div', { class: 'sec' }, tr('塘边', 'At the pond')),
       h('p', { class: 'note' }, blocked || tr(`今天还能偷 ${ra.stealsLeft} 条${ra.stealWait ? `（${wait(ra.stealWait)}后）` : ''}；雷管${ra.blastWait ? `要等 ${wait(ra.blastWait)}` : '现在能扔'}，一次最多炸死 ${S.me ? S.me.rules.blast_max_fish : 3} 条没保护的，炸死的鱼你能半价卖掉。`,
         `${ra.stealsLeft} steals left today${ra.stealWait ? ` (in ${wait(ra.stealWait)})` : ''}; dynamite ${ra.blastWait ? `in ${wait(ra.blastWait)}` : 'ready'}, up to ${S.me ? S.me.rules.blast_max_fish : 3} unprotected fish per charge, and you can sell what it kills at under half price.`)),
       h('div', { class: 'so-acts' },
-        h('button', { class: 'btn seal', disabled: !!blocked, onclick: () => { sfx.click(); S.visitPond(d); } }, tr('去塘边', 'Go to the pond'))));
+        !S.user
+          ? h('button', { class: 'btn seal', onclick: () => { sfx.click(); S.closeTank(); S.open('me'); } }, tr('登录账号参与互动', 'Sign in to raid'))
+          : h('button', { class: 'btn seal', disabled: !!blocked, onclick: () => { sfx.click(); S.visitPond(d); } }, tr('去塘边', 'Go to the pond'))));
   }
 
   /* ---------- the raid, played out at the neighbour swim with the owner's real fish ---------- */
 
   S.visitPond = (d) => {
+    const curWater = (game.aq && game.aq.getWaterType) ? game.aq.getWaterType() : 'fresh';
+    const wantSalt = curWater === 'salt';
+    const poolFish = (d.fish || []).filter((f) => SPECIES[f.species] && isSaltwaterFish(f.species) === wantSalt);
     S.closeTank();
-    S.raid = { owner: d.owner.id, npc: !!d.npc || d.owner.id < 0, name: d.owner.name, fish: d.fish, raid: d.raid };
+    S.raid = {
+      owner: d.owner.id,
+      npc: !!d.npc || d.owner.id < 0,
+      name: d.owner.name,
+      waterType: curWater,
+      fish: poolFish.length ? poolFish : d.fish,
+      raid: d.raid
+    };
     S.blast = null;
     ui.go('neighbor', 'raid');
   };

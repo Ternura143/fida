@@ -86,24 +86,27 @@ function vesselInnerProfile(dish) {
   const inner = raw[0][0] > 1e-4 ? [[0, raw[0][1]], ...raw] : raw.slice();
   // Ensure monotonic non-decreasing radius for clean interpolation
   for (let i = 1; i < inner.length; i++) if (inner[i][0] < inner[i - 1][0]) inner[i] = [inner[i - 1][0], Math.max(inner[i - 1][1], inner[i][1])];
-  const info = { mesh, inner };
+  let rOuter = inner[inner.length - 1][0];
+  const yRim = inner[inner.length - 1][1];
+  for (let i = 0; i < prof.length; i++) if (prof[i][0] > rOuter) rOuter = prof[i][0];
+  const info = { mesh, inner, rOuter, yRim };
   dish.userData._innerProf = info;
   return info;
 }
 
-/* World height of a lathed vessel's inner well/wall at world (wx, wz), or null outside its rim. */
+/* World height of a lathed vessel's inner well/wall (and rolled rim crest) at world (wx, wz), or null outside its outer rim. */
 export function vesselInnerY(dish, wx, wz) {
   const info = vesselInnerProfile(dish);
   if (!info) return null;
-  const { mesh, inner } = info;
+  const { mesh, inner, rOuter, yRim } = info;
   mesh.updateWorldMatrix(true, false);
   _vinv.copy(mesh.matrixWorld).invert();
   _vp.set(wx, dish.position.y, wz).applyMatrix4(_vinv);
   const r = Math.hypot(_vp.x, _vp.z);
   const rMax = inner[inner.length - 1][0];
-  if (r > rMax * 1.005) return null;
+  if (r > Math.max(rMax * 1.005, rOuter * 1.01)) return null;
   let ly = inner[0][1];
-  if (r >= rMax) ly = inner[inner.length - 1][1];
+  if (r >= rMax) ly = yRim;
   else {
     for (let i = 1; i < inner.length; i++) {
       if (r <= inner[i][0]) {
@@ -140,34 +143,125 @@ export function vesselInnerRXZ(dish, wy) {
   return { rx: Math.abs(lr * _vs.x), rz: Math.abs(lr * _vs.z) };
 }
 
-/* Seat posed food F on lathed vessel `dish` centered at (x, z) so no opaque kept vertex goes below
-   the vessel's curved inner surface (minimum vertical clearance = `clearance` metres). */
-export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
+/* Full kept visual extent of F in its pivot frame (including fin membranes so tail/dorsal tips fit inside vessels). */
+export function fullFishBox(F, includeFins = true) {
+  F.pivot.updateWorldMatrix(true, true);
+  const inv = F.pivot.matrixWorld.clone().invert();
+  const box = new THREE.Box3(), v = V3(), m = new THREE.Matrix4();
+  const keep = (p) => { if (!F.clipLocal) return true; for (const q of F.clipLocal) if (q.distanceToPoint(p) < -0.0005) return false; return true; };
+  F.fish.group.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || !o.geometry || !o.geometry.attributes.position) return;
+    if (!includeFins && o.material && o.material.transparent) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    if (!vis) return;
+    m.multiplyMatrices(inv, o.matrixWorld);
+    const p = o.geometry.attributes.position;
+    const st = Math.max(1, Math.floor(p.count / 1600));
+    for (let i = 0; i < p.count; i += st) {
+      v.fromBufferAttribute(p, i).applyMatrix4(m);
+      if (keep(v)) box.expandByPoint(v);
+    }
+  });
+  return box;
+}
+
+/* Adaptively scale F.pivot down only when an oversized catch (e.g. giant grass carp, hairtail, tuna, high-backed seabream)
+   would poke its snout, caudal lobes or spiny dorsal fin outside the vessel's inner span. */
+export function fitFishInSpan(F, maxLen, maxWid = Infinity, maxH = Infinity) {
+  if (!F || !F.pivot) return 1;
+  F.pivot.scale.setScalar(1);
+  const fb = fullFishBox(F, true);
+  if (fb.isEmpty()) return 1;
+  const sx = fb.max.x - fb.min.x, sz = fb.max.z - fb.min.z, sy = fb.max.y - fb.min.y;
+  const s = Math.min(
+    1,
+    maxLen / Math.max(1e-4, sx),
+    maxWid / Math.max(1e-4, sz),
+    maxH / Math.max(1e-4, sy)
+  );
+  if (s < 0.999) {
+    F.pivot.scale.setScalar(s);
+    F.pivot.updateWorldMatrix(true, true);
+    syncClip(F);
+  }
+  F._fitScale = s;
+  return s;
+}
+
+/* Exact pivot position to rest F cleanly on a flat cutting board at world (x, bt, z) without sinking or hovering. */
+export function boardRestPos(F, x, bt, z, clearance = 0.0006) {
+  const keepPos = F.pivot.position.clone(), keepRot = F.pivot.rotation.clone();
+  F.pivot.rotation.set(0, 0, 0, 'ZYX');
+  F.pivot.position.set(x, bt, z);
   syncClip(F);
   F.pivot.updateWorldMatrix(true, true);
-  const box = new THREE.Box3(), v = V3();
+  const opaqueBox = new THREE.Box3(), fullBox = new THREE.Box3(), v = V3();
   const keepW = (pw) => {
     if (!F.clipWorld) return true;
     for (const q of F.clipWorld) if (q.distanceToPoint(pw) < -0.0005) return false;
     return true;
   };
-  const pts = [];
   F.fish.group.traverse((o) => {
-    if (!o.isMesh || !o.visible || o.isInstancedMesh || (o.material && o.material.transparent)) return;
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || !o.geometry || !o.geometry.attributes.position) return;
     let vis = true;
     for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
     if (!vis) return;
+    const isFin = !!(o.material && o.material.transparent);
     const p = o.geometry.attributes.position;
-    const st = Math.max(1, Math.floor(p.count / 1200));
+    const st = Math.max(1, Math.floor(p.count / 1500));
     for (let i = 0; i < p.count; i += st) {
       v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
       if (!keepW(v)) continue;
-      box.expandByPoint(v);
-      pts.push(v.clone());
+      fullBox.expandByPoint(v);
+      if (!isFin) opaqueBox.expandByPoint(v);
     }
   });
-  if (!pts.length) return;
-  const c = box.getCenter(V3());
+  const refBox = opaqueBox.isEmpty() ? fullBox : opaqueBox;
+  const fc = fullBox.isEmpty() ? V3(x, bt, z) : fullBox.getCenter(V3());
+  const minY = refBox.isEmpty() ? bt : refBox.min.y;
+  const res = V3(x + (x - fc.x), bt + (bt + clearance - minY), z + (z - fc.z));
+  F.pivot.position.copy(keepPos);
+  F.pivot.rotation.copy(keepRot);
+  F.pivot.updateWorldMatrix(true, true);
+  syncClip(F);
+  return res;
+}
+
+/* Seat posed food F on lathed vessel `dish` centered at (x, z) so no opaque/fin kept vertex goes below
+   the vessel's curved inner surface (minimum vertical clearance = `clearance` metres). */
+export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
+  syncClip(F);
+  F.pivot.updateWorldMatrix(true, true);
+  const opaqueBox = new THREE.Box3(), fullBox = new THREE.Box3(), v = V3();
+  const keepW = (pw) => {
+    if (!F.clipWorld) return true;
+    for (const q of F.clipWorld) if (q.distanceToPoint(pw) < -0.0005) return false;
+    return true;
+  };
+  const pts = [], finPts = [];
+  F.fish.group.traverse((o) => {
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || !o.geometry || !o.geometry.attributes.position) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    if (!vis) return;
+    const isFin = !!(o.material && o.material.transparent);
+    const p = o.geometry.attributes.position;
+    const st = Math.max(1, Math.floor(p.count / (isFin ? 600 : 1200)));
+    for (let i = 0; i < p.count; i += st) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      if (!keepW(v)) continue;
+      fullBox.expandByPoint(v);
+      if (isFin) finPts.push(v.clone());
+      else {
+        opaqueBox.expandByPoint(v);
+        pts.push(v.clone());
+      }
+    }
+  });
+  if (!pts.length && !finPts.length) return;
+  // Center by full visual extent (snout to tail fin, dorsal to belly) so caudal lobes stay inside the rim
+  const c = (fullBox.isEmpty() ? opaqueBox : fullBox).getCenter(V3());
   const dx = x - c.x, dz = z - c.z;
   const floorFallback = dish ? (vesselInnerY(dish, x, z) ?? (dish.position.y + (dish.userData.floor || 0.01))) : 0;
   let dyNeed = -1e9;
@@ -175,7 +269,11 @@ export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
     const sy = dish ? vesselInnerY(dish, p.x + dx, p.z + dz) : floorFallback;
     if (sy != null) dyNeed = Math.max(dyNeed, sy + clearance - p.y);
   }
-  if (dyNeed < -1e8) dyNeed = floorFallback + clearance - box.min.y;
+  for (const p of finPts) {
+    const sy = dish ? vesselInnerY(dish, p.x + dx, p.z + dz) : null;
+    if (sy != null) dyNeed = Math.max(dyNeed, sy + Math.min(0.0004, clearance * 0.5) - p.y);
+  }
+  if (dyNeed < -1e8) dyNeed = floorFallback + clearance - (opaqueBox.isEmpty() ? fullBox : opaqueBox).min.y;
   F.pivot.position.add(V3(dx, dyNeed, dz));
   F.pivot.updateWorldMatrix(true, true);
   syncClip(F);

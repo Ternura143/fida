@@ -61,8 +61,8 @@ class Api:
             'register': (self.register, False), 'login': (self.login, False),
             'me': (self.me, True), 'save_pull': (self.save_pull, True), 'save_push': (self.save_push, True),
             'hook': (self.hook, True), 'land': (self.land, True), 'lost': (self.lost, True),
-            'pond': (self.pond, True), 'keep': (self.keep, True), 'guard': (self.guard, True),
-            'release': (self.release, True), 'board': (self.board, False), 'ponds': (self.ponds, True),
+            'pond': (self.pond, False), 'keep': (self.keep, True), 'guard': (self.guard, True),
+            'release': (self.release, True), 'board': (self.board, False), 'ponds': (self.ponds, False),
             'steal': (self.steal, True), 'blast': (self.blast, True), 'carcasses': (self.carcasses, True),
             'sell': (self.sell, True), 'cook': (self.cook, True), 'eat': (self.eat, True),
             'notices': (self.notices, True), 'seen': (self.seen, True),
@@ -282,7 +282,7 @@ class Api:
         with self.store.tx() as db:
             if db.execute("SELECT state FROM tickets WHERE id=?", (tid,)).fetchone()[0] != 'open':
                 raise Bad(409, 'used', 'That fish was already settled.')
-            fight = min(10.0, B['hook_min_s'] + 0.12 * tk['kg'])
+            fight = min(1.5, 0.35 + 0.02 * tk['kg'])
             if t - tk['created'] < fight:
                 raise Bad(422, 'quick', 'Landed faster than that fish can be fought.')
             sp = R.CONTENT.species[species]
@@ -297,11 +297,20 @@ class Api:
                                   (uid, t - 3600, *rare_ids)).fetchone()[0]
                 if rare >= B['rare_rate_hour']:
                     raise Bad(429, 'rare', 'More rare fish than the water holds in an hour.')
+            prev_best = float(db.execute(
+                "SELECT COALESCE(MAX(kg), 0) FROM catches WHERE user_id=? AND state='landed'",
+                (uid,)
+            ).fetchone()[0] or 0.0)
             db.execute("UPDATE tickets SET state='landed' WHERE id=? AND state='open'", (tid,))
             cid = db.execute('''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
                                 VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
                              (uid, tid, species, tk['kg'], tk['cm'], q, tk['spot'], tk['mode'], t)).lastrowid
-        return {'catch': cid, 'value': R.sell_value('fish', sp['rarity'], tk['kg'], q)}
+        return {
+            'catch': cid,
+            'value': R.sell_value('fish', sp['rarity'], tk['kg'], q),
+            'newBest': float(tk['kg']) > prev_best,
+            'prevBest': round(prev_best, 2),
+        }
 
     def lost(self, ctx, body):
         uid = ctx['uid']
@@ -334,14 +343,16 @@ class Api:
 
     def pond(self, ctx, body):
         """A tank: your own when no user is given, otherwise someone's to visit."""
-        uid = ctx['uid']
-        owner = uid if body.get('user') in (None, uid) else _id(body.get('user'))
+        uid = ctx.get('uid') or 0
+        if not uid and body.get('user') is None:
+            raise Bad(401, 'login', 'Sign in first.')
+        owner = uid if body.get('user') in (None, uid) and uid else _id(body.get('user'))
         if owner is None:
             raise Bad(400, 'bad', 'Whose pond?')
         u = self.user(owner)
         if not u:
             raise Bad(404, 'none', 'No such player.')
-        mine = owner == uid
+        mine = bool(uid and owner == uid)
         rows = self.store.all("SELECT * FROM pond WHERE owner_id=? AND state='alive' ORDER BY kept", (owner,))
         dishes = self.store.all('''SELECT id,kitchen,stars,species,kg,at FROM dishes
                                    WHERE host_id=? AND eaten_by IS NULL AND at>? ORDER BY at DESC''',
@@ -351,12 +362,21 @@ class Api:
                'slots': self.slots(owner), 'guarded': sum(1 for r in rows if r['guarded']),
                'stats': self.counts(owner)}
         if not mine:
-            k = self.kinship(uid, owner)
-            out['kinship'] = round(k, 1)
-            out['bonus'] = R.kin_bonus(k)
-            out['raid'] = self.raid_state(uid, owner)
-            out['mealsHere'] = self.store.val('SELECT COUNT(*) FROM meals WHERE eater_id=? AND host_id=? AND at>=?',
-                                              (uid, owner, R.day_start()))
+            if uid:
+                k = self.kinship(uid, owner)
+                out['kinship'] = round(k, 1)
+                out['bonus'] = R.kin_bonus(k)
+                out['raid'] = self.raid_state(uid, owner)
+                out['mealsHere'] = self.store.val('SELECT COUNT(*) FROM meals WHERE eater_id=? AND host_id=? AND at>=?',
+                                                  (uid, owner, R.day_start()))
+            else:
+                out['kinship'] = 0.0
+                out['bonus'] = 0.0
+                out['raid'] = {
+                    'stealsLeft': 0, 'ownerLossesLeft': B['owner_losses_day'],
+                    'stealWait': 0, 'blastWait': 0, 'needCatches': B['raider_min_catches'],
+                }
+                out['mealsHere'] = 0
         return out
 
     def raid_state(self, uid, owner):
@@ -435,20 +455,41 @@ class Api:
         return {'ok': True}
 
     def ponds(self, ctx, body):
-        """Everyone else, closest friends first, then the fullest ponds."""
-        uid = ctx['uid']
+        """Real registered players directory, closest friends & active anglers first."""
+        uid = ctx.get('uid') or 0
+        include_self = 1 if (isinstance(body, dict) and (body.get('includeSelf') or body.get('all'))) else 0
         rows = self.store.all(
-            '''SELECT u.id,u.name,
+            '''SELECT u.id, u.name, u.created,
                  (SELECT COUNT(*) FROM pond p WHERE p.owner_id=u.id AND p.state='alive') alive,
                  (SELECT COUNT(*) FROM pond p WHERE p.owner_id=u.id AND p.state='alive' AND p.guarded=1) guarded,
                  (SELECT COUNT(*) FROM dishes d WHERE d.host_id=u.id AND d.eaten_by IS NULL AND d.at>?) dishes,
-                 COALESCE((SELECT points FROM kin k WHERE (k.a=u.id AND k.b=?) OR (k.b=u.id AND k.a=?)),0) kin
-               FROM users u WHERE u.id<>? ORDER BY kin DESC, alive DESC, u.id LIMIT 50''',
-            (now() - B['dish_life_s'], uid, uid, uid))
+                 COALESCE((SELECT points FROM kin k WHERE (k.a=u.id AND k.b=?) OR (k.b=u.id AND k.a=?)), 0) kin,
+                 (SELECT COUNT(*) FROM catches c WHERE c.user_id=u.id AND c.state='landed') landed,
+                 COALESCE((SELECT MAX(c.kg) FROM catches c WHERE c.user_id=u.id AND c.state='landed'), 0) bestKg,
+                 (SELECT c.species FROM catches c WHERE c.user_id=u.id AND c.state='landed' ORDER BY c.kg DESC, c.id DESC LIMIT 1) bestSpecies,
+                 (SELECT COUNT(DISTINCT c.species) FROM catches c WHERE c.user_id=u.id AND c.state='landed') speciesCount,
+                 COALESCE((SELECT MAX(c.at) FROM catches c WHERE c.user_id=u.id), 0) lastCatchAt,
+                 COALESCE((SELECT MAX(s.updated) FROM saves s WHERE s.user_id=u.id), 0) lastSaveAt
+               FROM users u
+               WHERE (? = 1 OR (? = 0 OR u.id <> ?))
+               ORDER BY CASE WHEN u.id = ? THEN 0 ELSE 1 END, kin DESC, alive DESC, landed DESC, u.id
+               LIMIT 100''',
+            (now() - B['dish_life_s'], uid, uid, include_self, uid, uid, uid))
         for r in rows:
-            r['kin'] = round(r['kin'], 1)
+            last_at = max(float(r.pop('created', 0) or 0), float(r.pop('lastCatchAt', 0) or 0), float(r.pop('lastSaveAt', 0) or 0))
+            r['isMe'] = bool(uid and r['id'] == uid)
+            r['kin'] = round(float(r['kin'] or 0), 1)
             r['bonus'] = R.kin_bonus(r['kin'])
-        return {'ponds': rows}
+            r['alive'] = int(r['alive'] or 0)
+            r['guarded'] = int(r['guarded'] or 0)
+            r['dishes'] = int(r['dishes'] or 0)
+            r['landed'] = int(r['landed'] or 0)
+            r['bestKg'] = round(float(r['bestKg'] or 0), 2)
+            r['bestSpecies'] = r['bestSpecies'] or None
+            r['speciesCount'] = int(r['speciesCount'] or 0)
+            r['lastAt'] = round(last_at, 1)
+        total_users = int(self.store.val('SELECT COUNT(*) FROM users', (), 0) or 0)
+        return {'ponds': rows, 'totalUsers': total_users}
 
     # ------------------------------------------------------------ boards
 

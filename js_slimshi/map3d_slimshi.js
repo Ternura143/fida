@@ -1,9 +1,10 @@
-/* map3d_slimshi.js — 3D relief sand-table chart & cinematic depth-of-field dive transition.
-   Renders the 16 x 9 Qingxi catchment relief inside a burl-rosewood & engraved-brass diorama
-   frame using a dedicated lightweight WebGLRenderer, paired 2K albedo + 16-bit-style heightmap
-   displacement, real-time animated water normals & coastal surf foam, drifting mountain mist
-   billboards, a bobbing offshore cruiser at Harbor, 9 projected Xuan-paper & gilt landmark
-   plaques with 3D light beacons, spring-damped orbit/parallax camera, and zero-VRAM cleanup.
+/* map3d_slimshi.js — Song-scroll ink & blue-green landscape × antique pelagic nautical chart
+   low-relief 3D diorama with low-angle panoramic vista & first-person walk-in transition.
+   Renders the 16 x 9 Qingxi basin inside a matte dark-ebony & muted-gold gallery plinth
+   using a dedicated lightweight WebGLRenderer, 5-tap smoothed low-relief elevation,
+   shader-regraded Xuan-paper / malachite-azurite / pale-ink inland scroll + ultramarine
+   gilt-contour & compass-rhumb nautical chart, valley mist ribbons, offshore cruiser,
+   9 Xuan-paper landmark plaques, and a 0.82s eye-level walk-into-mist depart(id).
 
    createMap3D({ SPOTS, spotOpen, lang, initialId, onPick })
      -> { el, svg: el, select(id), refresh(), depart(id), dispose() }
@@ -24,17 +25,17 @@ const SEG_X = 192;
 const SEG_Z = 108;
 
 /* Pixel-verified geographic coordinates (u: West->East 0..1, v: North->South 0..1)
-   matching map_3d_relief_albedo_slimshi.jpg & map_3d_height_bump_slimshi.jpg 1:1. */
+   with low-angle panoramic scroll camera presets (camPitch ~ 0.43..0.49 rad). */
 const SPOT_GEO = {
-  ice:       { u: 0.102, v: 0.089, elevHint: 0.47, tagZh: '雪峰冰口', tagEn: 'Caldera Ice',   camYaw:  0.09, camPitch: 0.72, camDist: 13.4 },
-  stream:    { u: 0.223, v: 0.289, elevHint: 0.36, tagZh: '林涧飞湍', tagEn: 'Alpine Creek',  camYaw:  0.06, camPitch: 0.73, camDist: 13.6 },
-  surge:     { u: 0.336, v: 0.328, elevHint: 0.27, tagZh: '幽峡深潭', tagEn: 'Canyon Pool',   camYaw:  0.03, camPitch: 0.71, camDist: 13.3 },
-  reservoir: { u: 0.375, v: 0.502, elevHint: 0.28, tagZh: '翠坝平湖', tagEn: 'Emerald Dam',   camYaw:  0.02, camPitch: 0.74, camDist: 13.8 },
-  ditch:     { u: 0.482, v: 0.602, elevHint: 0.37, tagZh: '田畴水渠', tagEn: 'Paddy Canal',   camYaw:  0.00, camPitch: 0.75, camDist: 13.8 },
-  villa:     { u: 0.624, v: 0.580, elevHint: 0.36, tagZh: '圆苑锦池', tagEn: 'Courtyard Koi', camYaw: -0.03, camPitch: 0.73, camDist: 13.4 },
-  neighbor:  { u: 0.592, v: 0.748, elevHint: 0.34, tagZh: '竹院私塘', tagEn: 'Bamboo Pond',   camYaw: -0.02, camPitch: 0.77, camDist: 13.5 },
-  coast:     { u: 0.784, v: 0.415, elevHint: 0.44, tagZh: '玄武惊涛', tagEn: 'Basalt Surf',   camYaw: -0.07, camPitch: 0.72, camDist: 13.6 },
-  harbor:    { u: 0.908, v: 0.545, elevHint: 0.05, tagZh: '群青远洋', tagEn: 'Pelagic Blue',  camYaw: -0.10, camPitch: 0.71, camDist: 13.8 }
+  ice:       { u: 0.102, v: 0.089, elevHint: 0.47, tagZh: '雪峰冰口', tagEn: 'Caldera Ice',   camYaw: -0.06, camPitch: 0.44, camDist: 14.4 },
+  stream:    { u: 0.223, v: 0.289, elevHint: 0.36, tagZh: '林涧飞湍', tagEn: 'Alpine Creek',  camYaw: -0.08, camPitch: 0.45, camDist: 14.5 },
+  surge:     { u: 0.336, v: 0.328, elevHint: 0.27, tagZh: '幽峡深潭', tagEn: 'Canyon Pool',   camYaw: -0.10, camPitch: 0.44, camDist: 14.2 },
+  reservoir: { u: 0.375, v: 0.502, elevHint: 0.28, tagZh: '翠坝平湖', tagEn: 'Emerald Dam',   camYaw: -0.12, camPitch: 0.46, camDist: 14.8 },
+  ditch:     { u: 0.482, v: 0.602, elevHint: 0.37, tagZh: '田畴水渠', tagEn: 'Paddy Canal',   camYaw: -0.11, camPitch: 0.47, camDist: 14.8 },
+  villa:     { u: 0.624, v: 0.580, elevHint: 0.36, tagZh: '圆苑锦池', tagEn: 'Courtyard Koi', camYaw: -0.13, camPitch: 0.46, camDist: 14.4 },
+  neighbor:  { u: 0.592, v: 0.748, elevHint: 0.34, tagZh: '竹院私塘', tagEn: 'Bamboo Pond',   camYaw: -0.10, camPitch: 0.49, camDist: 14.6 },
+  coast:     { u: 0.784, v: 0.415, elevHint: 0.44, tagZh: '玄武惊涛', tagEn: 'Basalt Surf',   camYaw: -0.15, camPitch: 0.45, camDist: 14.6 },
+  harbor:    { u: 0.908, v: 0.545, elevHint: 0.05, tagZh: '群青远洋', tagEn: 'Pelagic Blue',  camYaw: -0.18, camPitch: 0.43, camDist: 14.8 }
 };
 
 /* ---------- pure math helpers ---------- */
@@ -46,10 +47,9 @@ const mSmooth = (e0, e1, x) => {
   return t * t * (3 - 2 * t);
 };
 const mDamp = (cur, dst, lambda, dt) => cur + (dst - cur) * (1 - Math.exp(-lambda * dt));
-const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /* Analytic fallback heightfield (0..1) used during the initial ~0.08s before the heightmap
-   finishes decoding, and smoothly cross-faded into the real 1024x512 heightmap. */
+   finishes decoding, and smoothly cross-faded into the 5-tap filtered heightmap. */
 function procHeightJS(u, v) {
   const g1 = 0.54 * Math.exp(-(((u - 0.10) * (u - 0.10)) / 0.032 + ((v - 0.14) * (v - 0.14)) / 0.058));
   const g2 = 0.30 * Math.exp(-(((u - 0.08) * (u - 0.08)) / 0.024 + ((v - 0.46) * (v - 0.46)) / 0.085));
@@ -59,15 +59,15 @@ function procHeightJS(u, v) {
   return mClamp(0.03 + plain + g1 + g2 + caldera + basin, 0, 1);
 }
 
-/* Shared relief transfer curve (kept 1:1 identical with vertex shader worldYFromH):
-   - Deep ocean (h < 0.22): recessed -0.22 .. -0.02
-   - Jiangnan plains, canals & Villa courtyard (0.26..0.46): crisp gentle architectural relief
-   - Alpine ridges & snow peaks (h > 0.44): dramatic sculptural elevation up to +1.76 units */
+/* Shared low-relief transfer curve (~60% gentler vertical amplitude, kept 1:1 with vertex shader):
+   - Deep ocean (h < 0.24): gently recessed -0.16 .. -0.02
+   - Inland Xuan plains & courtyards (0.24..0.42): subtle poised micro-relief
+   - Song-scroll peaks & ridges (h > 0.42): supple rolling relief up to ~ +0.76 units (zero spiky cones) */
 function worldYFromHJS(h, u) {
-  const seaSink = -0.22 * (1 - mSmooth(0.03, 0.24, h));
-  const baseTable = (h - 0.24) * 0.62;
-  const mountain = Math.pow(Math.max(0, h - 0.43) / 0.57, 1.32) * 1.54;
-  const coastShelf = -0.05 * mSmooth(0.76, 0.90, u);
+  const seaSink = -0.09 * (1 - mSmooth(0.03, 0.24, h));
+  const baseTable = (h - 0.24) * 0.24;
+  const mountain = Math.pow(Math.max(0, h - 0.42) / 0.58, 1.18) * 0.58;
+  const coastShelf = -0.025 * mSmooth(0.72, 0.88, u);
   return seaSink + baseTable + mountain + coastShelf;
 }
 
@@ -104,10 +104,10 @@ function ensureMap3DStyles() {
     min-width: 0;
     border-radius: 3px;
     overflow: hidden;
-    background: radial-gradient(ellipse at 50% 44%, #1a292d 0%, #0d1619 72%, #080e10 100%);
+    background: radial-gradient(ellipse at 50% 42%, #141b1e 0%, #0b1013 70%, #070a0c 100%);
     box-shadow:
-      0 0 0 1px rgba(185, 138, 60, .34) inset,
-      0 14px 40px rgba(0, 0, 0, .42);
+      0 0 0 1px rgba(158, 126, 68, .26) inset,
+      0 14px 40px rgba(0, 0, 0, .48);
     user-select: none;
     -webkit-user-select: none;
     touch-action: none;
@@ -125,20 +125,20 @@ function ensureMap3DStyles() {
   .m3d-root.is-dragging .m3d-canvas { cursor: grabbing; }
   .m3d-root.is-hover-spot .m3d-canvas { cursor: pointer; }
 
-  /* Subtle museum vignette & gilt inner hairline */
+  /* Subtle ebony gallery vignette & muted dark-gold inner hairline */
   .m3d-vignette {
     position: absolute;
     inset: 0;
     pointer-events: none;
     box-shadow:
-      0 0 0 1px rgba(236, 205, 140, .20) inset,
-      0 0 68px rgba(4, 9, 11, .56) inset;
+      0 0 0 1px rgba(186, 152, 92, .16) inset,
+      0 0 72px rgba(4, 7, 9, .62) inset;
   }
   .m3d-vignette::before {
     content: '';
     position: absolute;
     inset: 8px;
-    border: 1px solid rgba(212, 175, 102, .16);
+    border: 1px solid rgba(176, 142, 82, .13);
     border-radius: 2px;
     pointer-events: none;
   }
@@ -447,7 +447,7 @@ function ensureMap3DStyles() {
   }
   .m3d-pin.is-sel .m3d-pin-tag { display: block; }
 
-  /* Morning mist & depth-of-field veil during 0.78s depart() dive */
+  /* Flowing valley / sea-dawn mist veil during 0.82s first-person depart() walk-in */
   .m3d-veil {
     position: absolute;
     inset: 0;
@@ -456,9 +456,9 @@ function ensureMap3DStyles() {
     opacity: 0;
     background:
       radial-gradient(circle at var(--m3d-fx, 50%) var(--m3d-fy, 50%),
-        rgba(252, 246, 232, .92) 0%,
-        rgba(238, 231, 214, .95) 42%,
-        rgba(214, 216, 208, .98) 100%);
+        var(--m3d-v0, rgba(246, 239, 224, .94)) 0%,
+        var(--m3d-v1, rgba(235, 228, 211, .96)) 45%,
+        var(--m3d-v2, rgba(214, 214, 204, .99)) 100%);
     will-change: opacity;
   }
 
@@ -520,7 +520,7 @@ function buildMistTexture() {
   return tex;
 }
 
-/* ---------- GLSL shaders: terrain relief + animated water + surf foam ---------- */
+/* ---------- GLSL shaders: 5-tap low-relief + Song ink scroll × antique nautical chart ---------- */
 
 const GLSL_HEIGHT_COMMON = /* glsl */`
 float procHeightGL(float u, float vTop) {
@@ -532,26 +532,28 @@ float procHeightGL(float u, float vTop) {
   return clamp(0.03 + plain + g1 + g2 + caldera + basin, 0.0, 1.0);
 }
 
+/* 5-point isotropic neighborhood low-pass filter to eliminate spiky AI bump artifacts */
 float sampleSmoothH(sampler2D hMap, vec2 uv, float ready) {
   float u = clamp(uv.x, 0.0, 1.0);
   float vTop = clamp(1.0 - uv.y, 0.0, 1.0);
   float ph = procHeightGL(u, vTop);
   if (ready <= 0.001) return ph;
-  vec2 tx = vec2(1.0 / 1024.0, 1.0 / 512.0) * 1.45;
+  vec2 tx = vec2(0.0058, 0.0103);
   float c = texture2D(hMap, uv).r;
   float n = texture2D(hMap, clamp(uv + vec2(0.0, tx.y), 0.001, 0.999)).r;
   float s = texture2D(hMap, clamp(uv - vec2(0.0, tx.y), 0.001, 0.999)).r;
   float e = texture2D(hMap, clamp(uv + vec2(tx.x, 0.0), 0.001, 0.999)).r;
   float w = texture2D(hMap, clamp(uv - vec2(tx.x, 0.0), 0.001, 0.999)).r;
-  float mh = c * 0.40 + (n + s + e + w) * 0.15;
+  float mh = c * 0.36 + (n + s + e + w) * 0.16;
   return mix(ph, mh, ready);
 }
 
+/* ~60% gentler low-relief elevation matching worldYFromHJS 1:1 */
 float worldYFromH(float h, float u) {
-  float seaSink = -0.22 * (1.0 - smoothstep(0.03, 0.24, h));
-  float baseTable = (h - 0.24) * 0.62;
-  float mountain = pow(max(0.0, h - 0.43) / 0.57, 1.32) * 1.54;
-  float coastShelf = -0.05 * smoothstep(0.76, 0.90, u);
+  float seaSink = -0.09 * (1.0 - smoothstep(0.03, 0.24, h));
+  float baseTable = (h - 0.24) * 0.24;
+  float mountain = pow(max(0.0, h - 0.42) / 0.58, 1.18) * 0.58;
+  float coastShelf = -0.025 * smoothstep(0.72, 0.88, u);
   return seaSink + baseTable + mountain + coastShelf;
 }
 `;
@@ -614,105 +616,209 @@ void main() {
   float vTop = 1.0 - vUv.y;
   float h = vRawH;
 
-  /* Fallback mineral-pigment cartographic tint before 2K albedo finishes loading */
-  vec3 fallbackCol = mix(vec3(0.04, 0.16, 0.34), vec3(0.24, 0.38, 0.24), smoothstep(0.08, 0.34, h));
-  fallbackCol = mix(fallbackCol, vec3(0.36, 0.34, 0.28), smoothstep(0.45, 0.68, h));
-  fallbackCol = mix(fallbackCol, vec3(0.88, 0.91, 0.94), smoothstep(0.70, 0.88, h));
-  vec3 alb = uAlbedoReady > 0.001
-    ? mix(fallbackCol, texture2D(tAlbedo, vUv).rgb, uAlbedoReady)
-    : fallbackCol;
+  /* Analytic fallback structure before 2K albedo finishes decoding */
+  vec3 fallbackAlb = mix(vec3(0.05, 0.14, 0.30), vec3(0.46, 0.48, 0.42), smoothstep(0.12, 0.30, h));
+  fallbackAlb = mix(fallbackAlb, vec3(0.56, 0.56, 0.52), smoothstep(0.48, 0.78, h));
+  vec3 rawAlb = uAlbedoReady > 0.001
+    ? mix(fallbackAlb, texture2D(tAlbedo, vUv).rgb, uAlbedoReady)
+    : fallbackAlb;
 
-  /* Fine relief normal from heightmap finite differences */
-  vec2 eps = vec2(1.0 / 768.0, 1.0 / 384.0);
+  /* Smooth low-relief normal from 5-tap filtered heightfield */
+  vec2 eps = vec2(0.0032, 0.0057);
   float hL = worldYFromH(sampleSmoothH(tHeight, clamp(vUv - vec2(eps.x, 0.0), 0.001, 0.999), uHeightReady), max(0.0, u - eps.x));
   float hR = worldYFromH(sampleSmoothH(tHeight, clamp(vUv + vec2(eps.x, 0.0), 0.001, 0.999), uHeightReady), min(1.0, u + eps.x));
   float hD = worldYFromH(sampleSmoothH(tHeight, clamp(vUv - vec2(0.0, eps.y), 0.001, 0.999), uHeightReady), u);
   float hU = worldYFromH(sampleSmoothH(tHeight, clamp(vUv + vec2(0.0, eps.y), 0.001, 0.999), uHeightReady), u);
   float dx = (hR - hL) / (2.0 * eps.x * 16.0);
   float dz = (hD - hU) / (2.0 * eps.y * 9.0);
-  vec3 N = normalize(vec3(-dx * 1.18, 1.0, -dz * 1.18));
+  vec3 N = normalize(vec3(-dx * 1.35, 1.0, -dz * 1.35));
 
-  /* Detect liquid water vs frozen caldera ice vs dry land */
-  float lum = dot(alb, vec3(0.299, 0.587, 0.114));
-  float snow = smoothstep(0.60, 0.82, lum) * smoothstep(0.48, 0.68, h);
+  /* Extract de-noised water/land silhouette & architectural line structure from tAlbedo */
+  float rawLum = dot(rawAlb, vec3(0.299, 0.587, 0.114));
+  float structTone = smoothstep(0.10, 0.84, rawLum);
+  float snow = smoothstep(0.64, 0.86, rawLum) * smoothstep(0.54, 0.72, h);
   float iceCaldera = exp(-(((u - 0.102) * (u - 0.102)) / 0.0022 + ((vTop - 0.089) * (vTop - 0.089)) / 0.0022))
-                     * smoothstep(0.04, 0.14, alb.b - alb.r);
+                     * smoothstep(0.03, 0.13, rawAlb.b - rawAlb.r);
 
-  float blueGreenDom = max(alb.b - alb.r, (alb.g - alb.r) * 0.72 + (alb.b - alb.r) * 0.55);
-  float seaWater = smoothstep(0.72, 0.80, u) * (1.0 - smoothstep(0.20, 0.44, h) * (1.0 - smoothstep(0.05, 0.18, alb.b - alb.r)));
-  float inlandWater = smoothstep(0.032, 0.115, blueGreenDom) * (1.0 - smoothstep(0.37, 0.49, h)) * (1.0 - snow) * (1.0 - iceCaldera * 0.85);
-  float waterMask = clamp(max(seaWater, inlandWater), 0.0, 1.0);
+  float blueGreenDom = max(rawAlb.b - rawAlb.r, (rawAlb.g - rawAlb.r) * 0.68 + (rawAlb.b - rawAlb.r) * 0.58);
+  float eastChart = smoothstep(0.685, 0.755, u);
+  float seaWater = smoothstep(0.705, 0.765, u)
+                   * (1.0 - smoothstep(0.22, 0.41, h) * (1.0 - smoothstep(0.04, 0.16, rawAlb.b - rawAlb.r)));
+  float inlandWater = smoothstep(0.028, 0.108, blueGreenDom)
+                      * (1.0 - smoothstep(0.38, 0.49, h))
+                      * (1.0 - snow)
+                      * (1.0 - eastChart * 0.92);
+  float waterMask = clamp(max(seaWater, max(inlandWater, iceCaldera * 0.65)), 0.0, 1.0);
 
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 sunDir = normalize(uSunDir);
 
-  /* Animated multi-ripple water normal & shoreline surf foam */
+  /* Gently animated silk ripples on inland streams/lakes & slow pelagic swell on eastern sea */
   if (waterMask > 0.01) {
     vec2 wp = vWorldPos.xz;
-    float w1 = vnoise2(wp * 3.6 + vec2(uTime * 0.42, -uTime * 0.28));
-    float w2 = vnoise2(wp * 7.8 + vec2(-uTime * 0.34, uTime * 0.51));
-    float w3 = sin(wp.x * 5.2 - uTime * 1.65 + w1 * 2.4) * 0.5 + 0.5;
-    vec3 wN = normalize(vec3(
-      (w1 - 0.5) * 0.16 + (w2 - 0.5) * 0.10 + (w3 - 0.5) * 0.06,
-      1.0,
-      (w2 - 0.5) * 0.16 - (w1 - 0.5) * 0.10
-    ));
-    N = normalize(mix(N, wN, waterMask * 0.86));
-
-    /* Subtle aquatic depth enrichment */
-    vec3 deepTint = mix(vec3(0.03, 0.20, 0.19), vec3(0.02, 0.11, 0.28), smoothstep(0.66, 0.86, u));
-    alb = mix(alb, mix(alb, deepTint, 0.22), waterMask);
+    float w1 = vnoise2(wp * 3.1 + vec2(uTime * 0.28, -uTime * 0.19));
+    float w2 = vnoise2(wp * 6.4 + vec2(-uTime * 0.22, uTime * 0.34));
+    float amp = mix(0.085, 0.12, eastChart);
+    vec3 wN = normalize(vec3((w1 - 0.5) * amp + (w2 - 0.5) * 0.05, 1.0, (w2 - 0.5) * amp - (w1 - 0.5) * 0.05));
+    N = normalize(mix(N, wN, waterMask * 0.84));
   }
 
-  /* Breathing coastal surf foam along the eastern volcanic reef & shallow turquoise shelf */
-  float surfZone = smoothstep(0.71, 0.76, u) * (1.0 - smoothstep(0.87, 0.93, u))
-                   * smoothstep(0.04, 0.14, h) * (1.0 - smoothstep(0.30, 0.46, h));
-  if (surfZone > 0.005) {
-    float nFoam = vnoise2(vWorldPos.xz * 4.2 + vec2(0.0, uTime * 0.22));
-    float wavePhase = sin(h * 52.0 + uTime * 2.35 + nFoam * 3.4);
-    float pulse = 0.55 + 0.45 * sin(uTime * 1.55 + vWorldPos.z * 0.9);
-    float foam = surfZone * smoothstep(0.32, 0.92, wavePhase) * pulse * waterMask;
-    alb = mix(alb, vec3(0.93, 0.97, 0.99), clamp(foam * 0.58, 0.0, 0.65));
-  }
-
-  /* Warm golden morning-dusk directional sun + cool mountain sky hemisphere + ridge rim */
   float ndl = max(dot(N, sunDir), 0.0);
-  float hemi = 0.5 + 0.5 * N.y;
-  float valleyCavity = smoothstep(0.10, 0.52, N.y);
+  float slope = clamp(length(vec2(dx, dz)) * 2.35, 0.0, 1.0);
+  float paperGrain = vnoise2(vWorldPos.xz * 16.0) - 0.5;
 
-  vec3 skyAmb = mix(vec3(0.30, 0.37, 0.44), vec3(0.56, 0.57, 0.54), hemi) * mix(0.78, 1.0, valleyCavity);
-  vec3 sunLight = vec3(1.08, 0.93, 0.74) * (0.34 + 0.82 * ndl);
+  /* ============================================================================
+     1. WESTERN & CENTRAL INLAND (u < 0.72): Song Dynasty Ink & Blue-Green Scroll
+        - Warm Xuan rice paper (#efe6d2)
+        - Pale-to-medium ink ridge cun-shading (#2a3538)
+        - Restrained mineral malachite (#5c7b68) & azurite (#3c6862)
+        - Flowing Xuan-white valley mist + silver-celadon ink streams & lakes
+     ============================================================================ */
+  vec3 cXuan     = vec3(0.465, 0.398, 0.285); /* aged Song silk scroll warm ivory-ochre */
+  vec3 cXuanSilk = vec3(0.335, 0.282, 0.198); /* warm antique silk undertone */
+  vec3 cShiLv    = vec3(0.072, 0.225, 0.148); /* rich Song mineral malachite (石绿) */
+  vec3 cShiQing  = vec3(0.028, 0.148, 0.168); /* rich Song mineral azurite (石青) */
+  vec3 cDanMo    = vec3(0.018, 0.030, 0.036); /* Song sumi-ink ridge cun-shade (淡墨) */
 
-  /* Golden grazing ridge highlight on elevated slopes */
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * smoothstep(0.34, 0.78, h);
-  vec3 rimCol = vec3(1.0, 0.80, 0.48) * rim * 0.24;
+  /* Warm antique silk lowland & architectural courtyard relief */
+  vec3 inlandCol = mix(cXuanSilk, cXuan, clamp(0.54 + (structTone - 0.48) * 0.56 + paperGrain * 0.07, 0.0, 1.0));
 
-  vec3 col = alb * (skyAmb * 0.62 + sunLight * 0.72) + rimCol;
+  /* Layered Song mineral blue-green washes on rolling hills & alpine peaks */
+  float malachiteW = smoothstep(0.21, 0.44, h) * (0.58 + 0.34 * structTone);
+  float azuriteW   = smoothstep(0.36, 0.64, h) * (0.62 + 0.30 * (1.0 - structTone));
+  inlandCol = mix(inlandCol, cShiLv, clamp(malachiteW * 0.82, 0.0, 0.78));
+  inlandCol = mix(inlandCol, cShiQing, clamp(azuriteW * 0.76, 0.0, 0.72));
 
-  /* Specular sun glint on water & crystalline sheen on frozen caldera lake */
+  /* Unpainted silk snow-white留白 on high NW peaks */
+  float summitSilk = smoothstep(0.66, 0.86, h) * (0.45 + 0.55 * structTone);
+  inlandCol = mix(inlandCol, vec3(0.68, 0.65, 0.58), clamp(summitSilk * 0.72, 0.0, 0.74));
+
+  /* Song Dynasty cun-ran (淡墨皴染) ridge & gorge brushwork instead of muddy black shadows */
+  float cunTex = vnoise2(vWorldPos.xz * 9.2 + vec2(h * 7.5, 0.0));
+  float shadeSide = clamp(1.0 - ndl * 0.86, 0.0, 1.0);
+  float inkWash = smoothstep(0.06, 0.55, slope) * (0.32 + 0.56 * shadeSide) * (0.76 + 0.34 * cunTex);
+  inlandCol = mix(inlandCol, cDanMo, clamp(inkWash * 0.74, 0.0, 0.68));
+  inlandCol *= (0.88 + 0.22 * ndl);
+
+  /* Clear silver-celadon ink sheen on inland streams, canyon pools, reservoir & ponds */
+  float wDepthInland = smoothstep(0.024, 0.130, blueGreenDom) * (1.0 - structTone * 0.30);
+  vec3 cCeladonShallow = vec3(0.16, 0.28, 0.27);
+  vec3 cCeladonDeep    = vec3(0.038, 0.115, 0.135);
+  vec3 inlandWaterCol  = mix(cCeladonShallow, cCeladonDeep, clamp(wDepthInland, 0.0, 1.0));
+  inlandWaterCol *= (0.86 + 0.20 * ndl);
+  inlandCol = mix(inlandCol, inlandWaterCol, clamp(inlandWater * 1.15, 0.0, 1.0));
+
+  /* Crystalline pale-jade ice in the NW caldera tarn */
+  if (iceCaldera > 0.01) {
+    vec3 cCalderaIce = mix(vec3(0.46, 0.62, 0.64), vec3(0.84, 0.88, 0.86), structTone * 0.65);
+    inlandCol = mix(inlandCol, cCalderaIce, clamp(iceCaldera * 0.88, 0.0, 0.88));
+  }
+
+  /* Soft Xuan-white cloud mist pooling & drifting in mountain valleys (宣纸留白云雾) */
+  float mistDrift = vnoise2(vWorldPos.xz * 0.58 + vec2(-uTime * 0.026, uTime * 0.014)) * 0.62
+                  + vnoise2(vWorldPos.xz * 1.28 - vec2(uTime * 0.038, 0.0)) * 0.38;
+  float valleyBasin = (1.0 - smoothstep(0.58, 0.72, u))
+                    * smoothstep(0.47, 0.22, h)
+                    * (0.34 + 0.66 * smoothstep(0.56, 0.10, u))
+                    * (1.0 - slope * 0.55)
+                    * smoothstep(0.28, 0.76, mistDrift)
+                    * (1.0 - inlandWater * 0.52);
+  inlandCol = mix(inlandCol, vec3(0.895, 0.835, 0.705), clamp(valleyBasin * 0.60, 0.0, 0.55));
+
+  /* ============================================================================
+     2. EASTERN COAST & PELAGIC SEA (u >= 0.72): Antique Deep-Sea Nautical Chart
+        - Ultramarine to deep-indigo sea (#0d263a -> #071624)
+        - Hair-thin shimmering gilt bathymetric contours (鎏金等深线)
+        - Compass rose & 16-wind rhumb lines (罗盘方位辐射细线)
+        - Soft delicate reef surf foam (礁岸柔和细浪)
+     ============================================================================ */
+  /* Coastal basalt cliffs & headlands bridging Song ink-slate to chart parchment */
+  vec3 cCliffDark = vec3(0.028, 0.042, 0.052);
+  vec3 cCliffTop  = vec3(0.320, 0.295, 0.240);
+  vec3 coastLand  = mix(cCliffDark, cCliffTop, clamp(smoothstep(0.20, 0.52, h) * 0.65 + structTone * 0.35, 0.0, 1.0));
+  coastLand = mix(coastLand, cShiQing, smoothstep(0.32, 0.54, h) * 0.32);
+  coastLand *= (0.80 + 0.30 * ndl);
+
+  /* Deep nautical chart ultramarine (#0d263a) -> abyssal pelagic indigo (#071624) */
+  vec3 cSeaReef  = vec3(0.0085, 0.0420, 0.0720);
+  vec3 cSeaShelf = vec3(0.0022, 0.0195, 0.0465); /* #0d263a post-ACES/sRGB */
+  vec3 cSeaAbyss = vec3(0.0007, 0.0062, 0.0175); /* #071624 post-ACES/sRGB */
+  float pelagDepth = clamp(smoothstep(0.73, 0.95, u) * 0.72 + (1.0 - smoothstep(0.02, 0.22, h)) * 0.28, 0.0, 1.0);
+  vec3 seaCol = mix(cSeaShelf, cSeaAbyss, pelagDepth);
+  seaCol = mix(cSeaReef, seaCol, smoothstep(0.705, 0.795, u));
+  /* Subtle antique chart depth mottling */
+  float chartGrain = vnoise2(vWorldPos.xz * 2.4);
+  seaCol *= (0.92 + 0.16 * chartGrain);
+
+  /* Whisper-subtle antique bathymetric contours (克制淡金等深暗纹，绝不喧宾夺主) */
+  float bathy = (1.0 - smoothstep(0.0, 0.25, h)) * 0.52
+              + smoothstep(0.71, 0.99, u) * 0.68
+              + vnoise2(vWorldPos.xz * 0.82) * 0.075;
+  float bMin = bathy * 5.0;
+  float fwMin = max(fwidth(bMin), 0.0025);
+  float contourMin = 1.0 - smoothstep(0.0, 1.25, abs(fract(bMin - 0.5) - 0.5) / fwMin);
+
+  float bMaj = bathy * 2.2;
+  float fwMaj = max(fwidth(bMaj), 0.0012);
+  float contourMaj = 1.0 - smoothstep(0.0, 1.40, abs(fract(bMaj - 0.5) - 0.5) / fwMaj);
+
+  /* Subtle compass rose & 8-wind rhumb lines */
+  vec2 chartOrigin = vec2((0.888 - 0.5) * 16.0, (0.485 - 0.5) * 9.0);
+  vec2 relC = vWorldPos.xz - chartOrigin;
+  float rChart = length(relC);
+  float angC = atan(relC.y, relC.x);
+  float fwR = max(fwidth(rChart), 0.004);
+
+  float dRhumb8  = rChart * abs(sin(angC * 4.0)) * 0.250;
+  float rhumb8  = 1.0 - smoothstep(0.0, fwR * 1.35, dRhumb8);
+
+  float ring1 = 1.0 - smoothstep(0.0, fwR * 1.35, abs(rChart - 0.85));
+  float compassMask = smoothstep(0.18, 0.38, rChart) * (1.0 - smoothstep(2.6, 4.8, rChart));
+  float rhumbLine = (rhumb8 * 0.12 + ring1 * 0.16) * compassMask;
+
+  float openSeaMask = smoothstep(0.35, 0.88, seaWater) * smoothstep(0.725, 0.785, u);
+  float giltInk = clamp((contourMin * 0.06 + contourMaj * 0.13 + rhumbLine * 0.55) * openSeaMask, 0.0, 0.18);
+  vec3 cGiltLine = vec3(0.34, 0.27, 0.16);
+  seaCol = mix(seaCol, cGiltLine, giltInk);
+
+  /* Soft delicate reef surf foam along the eastern rocky shore (礁岸柔和细浪) */
+  float surfZone = smoothstep(0.705, 0.755, u) * (1.0 - smoothstep(0.84, 0.90, u))
+                 * smoothstep(0.05, 0.15, h) * (1.0 - smoothstep(0.25, 0.38, h));
+  if (surfZone > 0.004) {
+    float nFoam = vnoise2(vWorldPos.xz * 4.4 + vec2(0.0, uTime * 0.18));
+    float wavePhase = sin(h * 46.0 + uTime * 1.85 + nFoam * 3.0);
+    float pulse = 0.58 + 0.42 * sin(uTime * 1.25 + vWorldPos.z * 0.85);
+    float foam = surfZone * smoothstep(0.40, 0.94, wavePhase) * pulse * seaWater;
+    seaCol = mix(seaCol, vec3(0.72, 0.76, 0.77), clamp(foam * 0.38, 0.0, 0.42));
+  }
+
+  vec3 eastCol = mix(coastLand, seaCol, seaWater);
+
+  /* Seamless West-to-East scroll -> nautical chart fusion around u = 0.72 */
+  vec3 col = mix(inlandCol, eastCol, eastChart);
+
+  /* Restrained water surface specular glint & grazing sky sheen */
   vec3 H = normalize(sunDir + V);
   if (waterMask > 0.01) {
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    float specTight = pow(max(dot(N, H), 0.0), 92.0);
-    float specSoft = pow(max(dot(N, H), 0.0), 20.0);
-    col += vec3(1.0, 0.92, 0.74) * (specTight * 0.72 + specSoft * 0.15) * waterMask;
-    col = mix(col, vec3(0.58, 0.74, 0.82), fres * 0.24 * waterMask);
-  }
-  if (iceCaldera > 0.02) {
-    float iceSpec = pow(max(dot(N, H), 0.0), 56.0);
-    float sparkle = pow(vnoise2(vWorldPos.xz * 26.0 + uTime * 0.15), 7.0);
-    col += vec3(0.78, 0.94, 1.0) * (iceSpec * 0.45 + sparkle * 0.35) * iceCaldera;
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 4.2);
+    float specTight = pow(max(dot(N, H), 0.0), 110.0);
+    float specSoft  = pow(max(dot(N, H), 0.0), 24.0);
+    vec3 glintTint = mix(vec3(0.88, 0.82, 0.68), vec3(0.68, 0.54, 0.28), eastChart);
+    vec3 fresTint  = mix(vec3(0.66, 0.70, 0.66), vec3(0.04, 0.11, 0.20), eastChart);
+    col += glintTint * (specTight * 0.42 + specSoft * 0.08) * waterMask;
+    col = mix(col, fresTint, fres * 0.22 * waterMask);
   }
 
-  /* Subtle warm lantern/seal illumination around the currently selected fishing spot */
+  /* Subtle warm lantern illumination around the currently selected fishing spot */
   float dFocus = length(vWorldPos.xz - uFocusXZ);
-  float focusHalo = exp(-(dFocus * dFocus) / 1.45) * uFocusBoost;
-  col += vec3(0.24, 0.17, 0.07) * focusHalo;
+  float focusHalo = exp(-(dFocus * dFocus) / 1.35) * uFocusBoost;
+  col += mix(vec3(0.11, 0.08, 0.03), vec3(0.09, 0.065, 0.025), eastChart) * focusHalo;
 
-  /* Delicate aerial mountain mist in high valleys & far horizon */
+  /* Horizon atmospheric perspective: Xuan mist inland, deep indigo mist at sea */
   float distCam = length(cameraPosition - vWorldPos);
-  float mist = smoothstep(14.5, 29.0, distCam) * 0.22;
-  col = mix(col, vec3(0.76, 0.80, 0.79), mist);
+  float farMist = smoothstep(15.5, 30.0, distCam) * 0.24;
+  vec3 horizonTint = mix(vec3(0.84, 0.79, 0.68), vec3(0.006, 0.020, 0.044), eastChart);
+  col = mix(col, horizonTint, farMist);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -720,8 +826,8 @@ void main() {
 }
 `;
 
-/* Geological cross-section skirt shader so elevated NW peaks & eastern ocean meet the
-   rosewood tray cleanly with zero gaps from any orbit angle. */
+/* Geological cross-section skirt shader so low-relief scroll & eastern ocean meet the
+   matte dark-ebony plinth cleanly with zero gaps from any low-angle vista. */
 const SKIRT_VERT = /* glsl */`
 uniform sampler2D tHeight;
 uniform float uHeightReady;
@@ -740,9 +846,9 @@ void main() {
   vRawH = h;
   vec3 pos = position;
   if (aTop > 0.5) {
-    pos.y = worldYFromH(h, uv.x) + 0.004;
+    pos.y = worldYFromH(h, uv.x) + 0.003;
   } else {
-    pos.y = -0.42;
+    pos.y = -0.36;
   }
   vNormalW = normalize(mat3(modelMatrix) * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -756,13 +862,14 @@ varying float vRawH;
 varying vec3 vNormalW;
 
 void main() {
-  float shade = 0.62 + 0.38 * abs(dot(vNormalW, normalize(vec3(-0.55, 0.5, 0.65))));
-  float strata = 0.90 + 0.10 * sin(vTop * 22.0 + vUv.x * 9.0);
-  vec3 rock = mix(vec3(0.11, 0.10, 0.09), vec3(0.24, 0.21, 0.18), vTop) * strata;
-  /* Eastern ocean cross-section gets a deep sapphire water-table slice */
-  float isSeaEdge = smoothstep(0.76, 0.88, vUv.x) * (1.0 - smoothstep(0.08, 0.28, vRawH));
-  vec3 seaSlice = mix(vec3(0.02, 0.08, 0.18), vec3(0.05, 0.24, 0.38), vTop);
-  vec3 col = mix(rock, seaSlice, isSeaEdge) * shade;
+  float shade = 0.68 + 0.32 * abs(dot(vNormalW, normalize(vec3(-0.55, 0.5, 0.65))));
+  float strata = 0.93 + 0.07 * sin(vTop * 18.0 + vUv.x * 8.0);
+  /* Duan-inkstone matte slate cross-section on West/Central scroll edges */
+  vec3 inkStone = mix(vec3(0.018, 0.020, 0.022), vec3(0.048, 0.052, 0.050), vTop) * strata;
+  /* Deep pelagic indigo water-table slice on the East nautical chart edge */
+  float isSeaEdge = smoothstep(0.72, 0.84, vUv.x) * (1.0 - smoothstep(0.10, 0.28, vRawH));
+  vec3 seaSlice = mix(vec3(0.0008, 0.006, 0.016), vec3(0.003, 0.022, 0.050), vTop);
+  vec3 col = mix(inkStone, seaSlice, isSeaEdge) * shade;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -819,7 +926,7 @@ function buildSkirtGeometry() {
       const [x, z, u, v] = sampleFn(t);
       for (let row = 0; row < 2; row++) {
         positions[vi * 3] = x;
-        positions[vi * 3 + 1] = row === 0 ? 0 : -0.42;
+        positions[vi * 3 + 1] = row === 0 ? 0 : -0.36;
         positions[vi * 3 + 2] = z;
         normals[vi * 3] = nx;
         normals[vi * 3 + 1] = 0;
@@ -858,73 +965,73 @@ function buildSkirtGeometry() {
   return geo;
 }
 
-/* Build the burl-rosewood & vintage-brass museum sand-table frame */
+/* Build the understated matte dark-ebony & muted dark-gold scroll plinth
+   (recessed cleanly below the low-relief horizon so all focus stays on the scroll) */
 function buildSandboxFrame(woodBurlTex, woodBaseTex, brassTex) {
   const group = new THREE.Group();
 
-  const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x6b3a24,
+  const ebonyMat = new THREE.MeshStandardMaterial({
+    color: 0x171a1c,
     map: woodBurlTex,
-    roughness: 0.36,
-    metalness: 0.06
+    roughness: 0.78,
+    metalness: 0.04
   });
   const plinthMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2115,
+    color: 0x0f1214,
     map: woodBaseTex,
-    roughness: 0.52,
-    metalness: 0.05
+    roughness: 0.86,
+    metalness: 0.03
   });
-  const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xd9ad5b,
+  const darkGoldMat = new THREE.MeshStandardMaterial({
+    color: 0x9c7b42,
     map: brassTex,
-    roughness: 0.28,
-    metalness: 0.84
+    roughness: 0.44,
+    metalness: 0.74
   });
 
-  const rimW = 0.52;
-  const rimH = 0.64;
-  const rimY = -0.10;
+  const rimW = 0.40;
+  const rimH = 0.24;
+  const rimY = -0.25; // top sits at -0.13, flush beneath the scroll & ocean skirt
   const hw = BOARD_W * 0.5;
   const hd = BOARD_D * 0.5;
 
-  // 4 outer rosewood rails
+  // 4 matte dark-ebony perimeter rails
   const nsGeo = new THREE.BoxGeometry(BOARD_W + rimW * 2, rimH, rimW);
   const ewGeo = new THREE.BoxGeometry(rimW, rimH, BOARD_D);
 
-  const northRail = new THREE.Mesh(nsGeo, woodMat);
+  const northRail = new THREE.Mesh(nsGeo, ebonyMat);
   northRail.position.set(0, rimY, -(hd + rimW * 0.5));
-  const southRail = new THREE.Mesh(nsGeo, woodMat);
+  const southRail = new THREE.Mesh(nsGeo, ebonyMat);
   southRail.position.set(0, rimY, hd + rimW * 0.5);
-  const westRail = new THREE.Mesh(ewGeo, woodMat);
+  const westRail = new THREE.Mesh(ewGeo, ebonyMat);
   westRail.position.set(-(hw + rimW * 0.5), rimY, 0);
-  const eastRail = new THREE.Mesh(ewGeo, woodMat);
+  const eastRail = new THREE.Mesh(ewGeo, ebonyMat);
   eastRail.position.set(hw + rimW * 0.5, rimY, 0);
   group.add(northRail, southRail, westRail, eastRail);
 
-  // Stepped dark walnut base plinth + floor tray
+  // Stepped deep ink-ebony base plinth
   const baseSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(BOARD_W + rimW * 2 + 0.36, 0.28, BOARD_D + rimW * 2 + 0.36),
+    new THREE.BoxGeometry(BOARD_W + rimW * 2 + 0.30, 0.18, BOARD_D + rimW * 2 + 0.30),
     plinthMat
   );
-  baseSlab.position.set(0, -0.52, 0);
+  baseSlab.position.set(0, -0.44, 0);
   group.add(baseSlab);
 
-  // Thin inner inlaid brass fillet framing the 16 x 9 terrain opening
-  const trimT = 0.055, trimH = 0.06, trimY = 0.225;
+  // Delicate muted dark-gold hairline inlay framing the 16 x 9 scroll plinth
+  const trimT = 0.028, trimH = 0.022, trimY = -0.126;
   const trimNS = new THREE.BoxGeometry(BOARD_W + trimT * 2, trimH, trimT);
   const trimEW = new THREE.BoxGeometry(trimT, trimH, BOARD_D);
-  const tN = new THREE.Mesh(trimNS, brassMat); tN.position.set(0, trimY, -(hd + trimT * 0.5));
-  const tS = new THREE.Mesh(trimNS, brassMat); tS.position.set(0, trimY, hd + trimT * 0.5);
-  const tW = new THREE.Mesh(trimEW, brassMat); tW.position.set(-(hw + trimT * 0.5), trimY, 0);
-  const tE = new THREE.Mesh(trimEW, brassMat); tE.position.set(hw + trimT * 0.5, trimY, 0);
+  const tN = new THREE.Mesh(trimNS, darkGoldMat); tN.position.set(0, trimY, -(hd + trimT * 0.5));
+  const tS = new THREE.Mesh(trimNS, darkGoldMat); tS.position.set(0, trimY, hd + trimT * 0.5);
+  const tW = new THREE.Mesh(trimEW, darkGoldMat); tW.position.set(-(hw + trimT * 0.5), trimY, 0);
+  const tE = new THREE.Mesh(trimEW, darkGoldMat); tE.position.set(hw + trimT * 0.5, trimY, 0);
   group.add(tN, tS, tW, tE);
 
-  // 4 engraved L-shaped vintage brass corner brackets + decorative rivets
-  const armLen = 1.28, armThick = 0.58, armCapH = 0.065;
+  // Low-profile dark-gold corner inlays
+  const armLen = 0.88, armThick = 0.32, armCapH = 0.024;
   const armXGeo = new THREE.BoxGeometry(armLen, armCapH, armThick);
   const armZGeo = new THREE.BoxGeometry(armThick, armCapH, armLen);
-  const cornerPostGeo = new THREE.BoxGeometry(0.12, rimH + 0.05, 0.12);
-  const rivetGeo = new THREE.SphereGeometry(0.032, 8, 6);
+  const cornerPostGeo = new THREE.BoxGeometry(0.08, rimH + 0.02, 0.08);
 
   const corners = [
     [-1, -1], [1, -1], [-1, 1], [1, 1]
@@ -933,26 +1040,21 @@ function buildSandboxFrame(woodBurlTex, woodBaseTex, brassTex) {
     const cx = sx * (hw + rimW);
     const cz = sz * (hd + rimW);
 
-    const ax = new THREE.Mesh(armXGeo, brassMat);
-    ax.position.set(cx - sx * (armLen * 0.5 - 0.03), 0.232, cz - sz * (armThick * 0.5 - 0.03));
+    const ax = new THREE.Mesh(armXGeo, darkGoldMat);
+    ax.position.set(cx - sx * (armLen * 0.5 - 0.02), -0.125, cz - sz * (armThick * 0.5 - 0.02));
 
-    const az = new THREE.Mesh(armZGeo, brassMat);
-    az.position.set(cx - sx * (armThick * 0.5 - 0.03), 0.232, cz - sz * (armLen * 0.5 - 0.03));
+    const az = new THREE.Mesh(armZGeo, darkGoldMat);
+    az.position.set(cx - sx * (armThick * 0.5 - 0.02), -0.125, cz - sz * (armLen * 0.5 - 0.02));
 
-    const post = new THREE.Mesh(cornerPostGeo, brassMat);
-    post.position.set(cx, rimY + 0.01, cz);
+    const post = new THREE.Mesh(cornerPostGeo, darkGoldMat);
+    post.position.set(cx, rimY, cz);
 
-    const rv1 = new THREE.Mesh(rivetGeo, brassMat);
-    rv1.position.set(cx - sx * (armLen - 0.18), 0.265, cz - sz * 0.26);
-    const rv2 = new THREE.Mesh(rivetGeo, brassMat);
-    rv2.position.set(cx - sx * 0.26, 0.265, cz - sz * (armLen - 0.18));
-
-    group.add(ax, az, post, rv1, rv2);
+    group.add(ax, az, post);
   }
 
-  // Front brass nameplate centered on the South rail
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.20, 0.06), brassMat);
-  plate.position.set(0, -0.06, hd + rimW + 0.02);
+  // Subtle dark-gold seal bar centered on the South ebony rail
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.11, 0.035), darkGoldMat);
+  plate.position.set(0, -0.25, hd + rimW + 0.012);
   group.add(plate);
 
   return group;
@@ -1061,8 +1163,8 @@ export function createMap3D({
   head.innerHTML = `
     <div class="m3d-seal" aria-hidden="true">山</div>
     <div class="m3d-head-txt">
-      <div class="m3d-head-title">${isZh ? '青溪山海 · 立体沙盘' : 'QINGXI 3D RELIEF DIORAMA'}</div>
-      <div class="m3d-head-sub">${isZh ? '九大水域实测高程模型' : 'SURVEYED HYPSOMETRIC BASIN'}</div>
+      <div class="m3d-head-title">${isZh ? '青溪山海 · 千里长卷' : 'QINGXI SCROLL & NAUTICAL CHART'}</div>
+      <div class="m3d-head-sub">${isZh ? '水墨青绿 · 远洋海图' : 'SONG INK RELIEF · PELAGIC SOUNDINGS'}</div>
     </div>`;
 
   const compass = document.createElement('div');
@@ -1115,22 +1217,22 @@ export function createMap3D({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    renderer.setClearColor(0x0f181b, 1);
+    renderer.toneMappingExposure = 1.04;
+    renderer.setClearColor(0x0b1013, 1);
   } catch (_) {
     renderer = null;
   }
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(34, 16 / 10, 0.25, 80);
+  const camera = new THREE.PerspectiveCamera(34, 16 / 10, 0.12, 80);
 
-  // Warm museum gallery lighting for the rosewood frame, brass brackets, 3D markers & boat
-  const hemiLight = new THREE.HemisphereLight(0xfaf0dc, 0x263438, 1.35);
+  // Poised museum gallery lighting for the matte ebony plinth, muted-gold inlay, markers & boat
+  const hemiLight = new THREE.HemisphereLight(0xf6ecda, 0x1e282c, 1.28);
   scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffe7bd, 2.25);
+  const sunLight = new THREE.DirectionalLight(0xffe7bd, 2.05);
   sunLight.position.set(-7.8, 10.2, 7.6);
   scene.add(sunLight);
-  const rimLight = new THREE.DirectionalLight(0x8ec4d8, 0.72);
+  const rimLight = new THREE.DirectionalLight(0x8ec4d8, 0.62);
   rimLight.position.set(8.5, 5.5, -7.0);
   scene.add(rimLight);
 
@@ -1159,8 +1261,8 @@ export function createMap3D({
     return tex;
   }
 
-  /* CPU heightmap sampler (256 x 128 Float32Array extracted once when heightmap arrives)
-     so 3D spot anchors, ripples, beacons, and boat track true displaced terrain height. */
+  /* CPU heightmap sampler (256 x 128 Float32Array extracted & pre-smoothed when heightmap arrives)
+     so 3D spot anchors, ripples, beacons, boat & first-person eye-level track true terrain height. */
   const H_GW = 256, H_GH = 128;
   let cpuHeightGrid = null;
   let albedoFadeTarget = 0;
@@ -1182,10 +1284,23 @@ export function createMap3D({
           const cv = document.createElement('canvas');
           cv.width = H_GW; cv.height = H_GH;
           const g = cv.getContext('2d', { willReadFrequently: true });
+          g.imageSmoothingEnabled = true;
           g.drawImage(img, 0, 0, H_GW, H_GH);
           const data = g.getImageData(0, 0, H_GW, H_GH).data;
+          const raw = new Float32Array(H_GW * H_GH);
+          for (let i = 0; i < H_GW * H_GH; i++) raw[i] = data[i * 4] / 255;
+          // 5-point neighborhood low-pass filter on decoded height grid to suppress sharp noise
           const grid = new Float32Array(H_GW * H_GH);
-          for (let i = 0; i < H_GW * H_GH; i++) grid[i] = data[i * 4] / 255;
+          for (let y = 0; y < H_GH; y++) {
+            const yn = Math.max(0, y - 1) * H_GW;
+            const yc = y * H_GW;
+            const ys = Math.min(H_GH - 1, y + 1) * H_GW;
+            for (let x = 0; x < H_GW; x++) {
+              const xw = Math.max(0, x - 1);
+              const xe = Math.min(H_GW - 1, x + 1);
+              grid[yc + x] = raw[yc + x] * 0.44 + (raw[yn + x] + raw[ys + x] + raw[yc + xw] + raw[yc + xe]) * 0.14;
+            }
+          }
           cpuHeightGrid = grid;
           cv.width = cv.height = 1;
         }
@@ -1217,17 +1332,17 @@ export function createMap3D({
   }
 
   function sampleWorldYCPU(u, vTop) {
-    // 5-tap smooth matching vertex shader kernel
-    const du = 1.45 / 1024, dv = 1.45 / 512;
+    // 5-tap isotropic neighborhood filter matching vertex shader sampleSmoothH 1:1
+    const du = 0.0058, dv = 0.0103;
     const c = sampleHeightCPU(u, vTop);
     const n = sampleHeightCPU(u, vTop - dv);
     const s = sampleHeightCPU(u, vTop + dv);
     const e = sampleHeightCPU(u + du, vTop);
     const w = sampleHeightCPU(u - du, vTop);
-    return worldYFromHJS(c * 0.4 + (n + s + e + w) * 0.15, u);
+    return worldYFromHJS(c * 0.36 + (n + s + e + w) * 0.16, u);
   }
 
-  /* ---------- 16 x 9 Relief Mesh (192 x 108 subdivisions) + Strata Skirt + Frame ---------- */
+  /* ---------- 16 x 9 Low-Relief Mesh (192 x 108 subdivisions) + Skirt + Ebony Plinth ---------- */
   const dioramaGroup = new THREE.Group();
   scene.add(dioramaGroup);
 
@@ -1247,7 +1362,8 @@ export function createMap3D({
   const terrainMat = new THREE.ShaderMaterial({
     uniforms: terrainUniforms,
     vertexShader: TERRAIN_VERT,
-    fragmentShader: TERRAIN_FRAG
+    fragmentShader: TERRAIN_FRAG,
+    extensions: { derivatives: true }
   });
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   dioramaGroup.add(terrainMesh);
@@ -1268,28 +1384,28 @@ export function createMap3D({
   const frameGroup = buildSandboxFrame(woodBurlTex, woodBaseTex, brassTex);
   dioramaGroup.add(frameGroup);
 
-  /* Soft dark contact shadow plane underneath the plinth */
+  /* Matte ink-black gallery floor beneath the ebony plinth */
   const tableFloorMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1214,
-    roughness: 0.92,
-    metalness: 0.05
+    color: 0x080c0e,
+    roughness: 0.94,
+    metalness: 0.03
   });
   const tableFloor = new THREE.Mesh(new THREE.PlaneGeometry(42, 30), tableFloorMat);
   tableFloor.rotation.x = -Math.PI * 0.5;
-  tableFloor.position.y = -0.68;
+  tableFloor.position.y = -0.54;
   scene.add(tableFloor);
 
-  /* ---------- Drifting Mountain Mist Billboards ---------- */
+  /* ---------- Drifting Valley Mist Ribbons (hugging low-relief gorges & basins) ---------- */
   const mistClouds = [];
   const mistConfigs = [
-    { x: -6.1, y: 1.72, z: -3.2, sx: 3.4, sy: 1.25, spd: 0.14, op: 0.44, ph: 0.2 },
-    { x: -4.2, y: 1.48, z: -1.6, sx: 3.1, sy: 1.15, spd: 0.18, op: 0.38, ph: 1.5 },
-    { x: -2.4, y: 1.22, z: -0.2, sx: 3.6, sy: 1.30, spd: 0.15, op: 0.34, ph: 2.8 },
-    { x: -5.4, y: 1.56, z:  0.9, sx: 2.8, sy: 1.05, spd: 0.12, op: 0.32, ph: 4.1 },
-    { x:  0.8, y: 1.16, z: -2.2, sx: 3.2, sy: 1.12, spd: 0.19, op: 0.26, ph: 5.0 },
-    { x:  3.6, y: 1.24, z: -1.1, sx: 2.9, sy: 1.04, spd: 0.16, op: 0.28, ph: 3.4 },
-    { x: -1.2, y: 1.36, z: -2.9, sx: 3.3, sy: 1.18, spd: 0.13, op: 0.35, ph: 0.9 },
-    { x:  5.2, y: 1.12, z:  1.4, sx: 2.7, sy: 0.96, spd: 0.17, op: 0.22, ph: 2.1 }
+    { x: -6.0, y: 0.52, z: -3.1, sx: 3.8, sy: 0.78, spd: 0.12, op: 0.36, ph: 0.2 },
+    { x: -4.1, y: 0.42, z: -1.5, sx: 3.5, sy: 0.72, spd: 0.15, op: 0.32, ph: 1.5 },
+    { x: -2.3, y: 0.32, z: -0.2, sx: 4.0, sy: 0.80, spd: 0.13, op: 0.29, ph: 2.8 },
+    { x: -5.3, y: 0.46, z:  0.9, sx: 3.2, sy: 0.68, spd: 0.10, op: 0.26, ph: 4.1 },
+    { x:  0.6, y: 0.28, z: -2.1, sx: 3.5, sy: 0.66, spd: 0.16, op: 0.22, ph: 5.0 },
+    { x:  2.6, y: 0.26, z: -0.9, sx: 3.1, sy: 0.62, spd: 0.14, op: 0.20, ph: 3.4 },
+    { x: -1.3, y: 0.36, z: -2.8, sx: 3.6, sy: 0.74, spd: 0.11, op: 0.28, ph: 0.9 },
+    { x: -3.2, y: 0.28, z:  1.6, sx: 3.3, sy: 0.64, spd: 0.14, op: 0.22, ph: 2.1 }
   ];
   const mistPlaneGeo = new THREE.PlaneGeometry(1, 1);
   for (const cfg of mistConfigs) {
@@ -1308,6 +1424,20 @@ export function createMap3D({
     mistClouds.push({ mesh, mat, ...cfg });
   }
 
+  /* Dedicated foreground mist curtain traversed during first-person depart(id) walk-in */
+  const departMistMat = new THREE.MeshBasicMaterial({
+    map: mistTex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.NormalBlending
+  });
+  const departMistMesh = new THREE.Mesh(mistPlaneGeo, departMistMat);
+  departMistMesh.scale.set(2.8, 1.15, 1);
+  departMistMesh.renderOrder = 5;
+  departMistMesh.visible = false;
+  dioramaGroup.add(departMistMesh);
+
   /* ---------- Miniature Bobbing Boat at Harbor ---------- */
   const harborGeo = SPOT_GEO.harbor;
   const harborBoat = buildHarborBoat();
@@ -1315,7 +1445,7 @@ export function createMap3D({
   const boatV = harborGeo.v - 0.045;
   const boatWX = (boatU - 0.5) * BOARD_W;
   const boatWZ = (boatV - 0.5) * BOARD_D;
-  harborBoat.root.position.set(boatWX, -0.18, boatWZ);
+  harborBoat.root.position.set(boatWX, -0.14, boatWZ);
   dioramaGroup.add(harborBoat.root);
 
   /* ---------- 9 Fishing Spot 3D Beacons & Projected DOM Plaques ---------- */
@@ -1326,14 +1456,14 @@ export function createMap3D({
       <circle cx="8" cy="10.6" r=".9" fill="currentColor" stroke="none"/>
     </svg>`;
 
-  const baseDiscGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.045, 24);
-  const coreOrbGeo = new THREE.OctahedronGeometry(0.085, 0);
-  const rippleGeo = new THREE.RingGeometry(0.20, 0.265, 32);
+  const baseDiscGeo = new THREE.CylinderGeometry(0.16, 0.20, 0.038, 24);
+  const coreOrbGeo = new THREE.OctahedronGeometry(0.075, 0);
+  const rippleGeo = new THREE.RingGeometry(0.18, 0.245, 32);
   rippleGeo.rotateX(-Math.PI * 0.5);
-  const pillarGeo = new THREE.CylinderGeometry(0.055, 0.145, 1.55, 20, 1, true);
-  pillarGeo.translate(0, 0.775, 0);
-  const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.45, 12);
-  hitGeo.translate(0, 0.55, 0);
+  const pillarGeo = new THREE.CylinderGeometry(0.045, 0.125, 1.05, 20, 1, true);
+  pillarGeo.translate(0, 0.525, 0);
+  const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.35, 12);
+  hitGeo.translate(0, 0.50, 0);
   const hitInvisibleMat = new THREE.MeshBasicMaterial({ visible: false });
 
   const hitMeshes = [];
@@ -1341,7 +1471,7 @@ export function createMap3D({
 
   // Also allow clicking the boat to select harbor
   const boatHit = new THREE.Mesh(hitGeo, hitInvisibleMat);
-  boatHit.position.set(boatWX, -0.18, boatWZ);
+  boatHit.position.set(boatWX, -0.14, boatWZ);
   boatHit.userData.spotId = 'harbor';
   dioramaGroup.add(boatHit);
   hitMeshes.push(boatHit);
@@ -1353,9 +1483,9 @@ export function createMap3D({
       elevHint: 0.34,
       tagZh: '垂钓水域',
       tagEn: 'Angling Swim',
-      camYaw: 0,
-      camPitch: 0.74,
-      camDist: 13.8
+      camYaw: -0.10,
+      camPitch: 0.46,
+      camDist: 14.6
     };
     const wx = (geoInfo.u - 0.5) * BOARD_W;
     const wz = (geoInfo.v - 0.5) * BOARD_D;
@@ -1523,16 +1653,16 @@ export function createMap3D({
   let aspectScale = 1.0;
 
   const camCtrl = {
-    // Current smoothed state
-    fx: 0, fy: 0.15, fz: 0.15,
-    yaw: 0,
-    pitch: 0.78,
+    // Current smoothed low-angle scroll vista state
+    fx: 0, fy: 0.08, fz: 0.10,
+    yaw: -0.10,
+    pitch: 0.48,
     dist: 15.2,
-    // Target from selected spot
-    tfx: 0, tfy: 0.15, tfz: 0.15,
-    tyaw: 0,
-    tpitch: 0.74,
-    tdist: 13.8,
+    // Target from selected spot (camPitch ~ 0.43..0.49 rad)
+    tfx: 0, tfy: 0.08, tfz: 0.10,
+    tyaw: -0.10,
+    tpitch: 0.46,
+    tdist: 14.6,
     // User interactive offsets (drag orbit + wheel zoom + hover parallax)
     userYaw: 0,
     userPitch: 0,
@@ -1607,10 +1737,10 @@ export function createMap3D({
     if (!spotRecords.has(id)) return;
     selectedId = id;
     const rec = spotRecords.get(id);
-    // Gently pull focus & angle toward target swim while keeping entire basin readable
-    camCtrl.tfx = rec.wx * 0.36;
-    camCtrl.tfy = rec.wy * 0.55 + 0.10;
-    camCtrl.tfz = rec.wz * 0.34 + 0.20;
+    // Low-angle panoramic scroll focus gazing across valleys & mist toward the sea
+    camCtrl.tfx = rec.wx * 0.34;
+    camCtrl.tfy = rec.wy * 0.55 + 0.06;
+    camCtrl.tfz = rec.wz * 0.32 + 0.12;
     camCtrl.tyaw = rec.geoInfo.camYaw;
     camCtrl.tpitch = rec.geoInfo.camPitch;
     camCtrl.tdist = rec.geoInfo.camDist;
@@ -1626,7 +1756,7 @@ export function createMap3D({
   /* ---------- Pointer orbit, parallax, wheel zoom & 3D base raycast ---------- */
   const raycaster = new THREE.Raycaster();
   const pointerNDC = new THREE.Vector2();
-  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.15);
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
   const hitPoint3D = new THREE.Vector3();
 
   let dragging = false;
@@ -1646,7 +1776,7 @@ export function createMap3D({
       return hits[0].object.userData.spotId;
     }
     if (raycaster.ray.intersectPlane(groundPlane, hitPoint3D)) {
-      let bestId = null, bestD = 0.72;
+      let bestId = null, bestD = 0.76;
       for (const rec of spotRecords.values()) {
         const d = Math.hypot(hitPoint3D.x - rec.wx, hitPoint3D.z - rec.wz);
         if (d < bestD) { bestD = d; bestId = rec.id; }
@@ -1683,7 +1813,7 @@ export function createMap3D({
       if (dragMoved > 4) el.classList.add('is-dragging');
 
       camCtrl.userYaw = mClamp(camCtrl.userYaw - dx * 0.0042, -0.58, 0.58);
-      camCtrl.userPitch = mClamp(camCtrl.userPitch + dy * 0.0034, -0.28, 0.36);
+      camCtrl.userPitch = mClamp(camCtrl.userPitch + dy * 0.0032, -0.20, 0.42);
       syncResetVisibility();
       return;
     }
@@ -1768,7 +1898,7 @@ export function createMap3D({
 
   function projectPlaques() {
     for (const rec of orderedRecs) {
-      const lift = rec.id === selectedId ? 0.44 : 0.34;
+      const lift = rec.id === selectedId ? 0.34 : 0.26;
       projVec.set(rec.wx, rec.wy + lift, rec.wz);
       projVec.project(camera);
       rec.sx = (projVec.x * 0.5 + 0.5) * viewW;
@@ -1776,10 +1906,10 @@ export function createMap3D({
       rec.ndcZ = projVec.z;
     }
 
-    // Gentle screen-space separation pass so plaques stay legible even at low orbit angles
-    const minDx = viewW < 640 ? 74 : 96;
-    const minDy = viewW < 640 ? 28 : 34;
-    for (let pass = 0; pass < 2; pass++) {
+    // 3-pass gentle screen-space separation so plaques stay legible at low panoramic pitch
+    const minDx = viewW < 640 ? 76 : 98;
+    const minDy = viewW < 640 ? 29 : 35;
+    for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < orderedRecs.length; i++) {
         for (let j = i + 1; j < orderedRecs.length; j++) {
           const a = orderedRecs[i], b = orderedRecs[j];
@@ -1787,7 +1917,7 @@ export function createMap3D({
           const dy = b.sy - a.sy;
           if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
             const pushY = (minDy - Math.abs(dy)) * 0.48 * (dy >= 0 ? 1 : -1);
-            const pushX = (minDx - Math.abs(dx)) * 0.14 * (dx >= 0 ? 1 : -1);
+            const pushX = (minDx - Math.abs(dx)) * 0.15 * (dx >= 0 ? 1 : -1);
             if (a.id === selectedId) { b.sy += pushY * 1.6; b.sx += pushX * 1.4; }
             else if (b.id === selectedId) { a.sy -= pushY * 1.6; a.sx -= pushX * 1.4; }
             else {
@@ -1811,19 +1941,23 @@ export function createMap3D({
     }
   }
 
-  /* ---------- Cinematic 0.78s depart(id) dive & DoF blur transition ---------- */
+  /* ---------- First-person 0.82s depart(id) walk-into-painting transition ---------- */
   const diveState = {
     active: false,
     t0: 0,
-    dur: 780,
+    dur: 820,
     targetId: null,
+    fwdX: 0,
+    fwdZ: -1,
+    startFov: 34,
     startPos: new THREE.Vector3(),
+    entryPos: new THREE.Vector3(),
     endPos: new THREE.Vector3(),
     startLook: new THREE.Vector3(),
     endLook: new THREE.Vector3(),
     resolve: null
   };
-  const curLookAt = new THREE.Vector3(0, 0.15, 0.15);
+  const curLookAt = new THREE.Vector3(0, 0.08, 0.10);
 
   function depart(id) {
     const targetId = spotRecords.has(id) ? id : selectedId;
@@ -1838,18 +1972,29 @@ export function createMap3D({
     select(targetId);
     departing = true;
     syncResetVisibility();
-    head.style.transition = 'opacity .28s ease';
-    foot.style.transition = 'opacity .28s ease';
-    compass.style.transition = 'opacity .28s ease';
+    head.style.transition = 'opacity .26s ease';
+    foot.style.transition = 'opacity .26s ease';
+    compass.style.transition = 'opacity .26s ease';
     head.style.opacity = '0';
     foot.style.opacity = '0';
     compass.style.opacity = '0';
 
     const rec = spotRecords.get(targetId);
+    const isMarine = !!(rec && rec.geoInfo.u >= 0.72);
+    if (isMarine) {
+      veil.style.setProperty('--m3d-v0', 'rgba(228, 236, 242, .94)');
+      veil.style.setProperty('--m3d-v1', 'rgba(204, 218, 228, .96)');
+      veil.style.setProperty('--m3d-v2', 'rgba(176, 196, 210, .99)');
+    } else {
+      veil.style.setProperty('--m3d-v0', 'rgba(247, 240, 225, .94)');
+      veil.style.setProperty('--m3d-v1', 'rgba(236, 229, 212, .96)');
+      veil.style.setProperty('--m3d-v2', 'rgba(216, 215, 204, .99)');
+    }
+
     if (rec) {
       rec.departPing = 0.001;
-      const fxPct = viewW > 0 ? mClamp((rec.sx / viewW) * 100, 15, 85) : 50;
-      const fyPct = viewH > 0 ? mClamp((rec.sy / viewH) * 100, 15, 85) : 50;
+      const fxPct = viewW > 0 ? mClamp((rec.sx / viewW) * 100, 20, 80) : 50;
+      const fyPct = viewH > 0 ? mClamp((rec.sy / viewH) * 100, 22, 78) : 50;
       veil.style.setProperty('--m3d-fx', `${fxPct.toFixed(1)}%`);
       veil.style.setProperty('--m3d-fy', `${fyPct.toFixed(1)}%`);
     }
@@ -1865,24 +2010,59 @@ export function createMap3D({
       });
     }
 
-    const yawNow = camCtrl.yaw;
     diveState.active = true;
     diveState.t0 = performance.now();
-    diveState.dur = 780;
+    diveState.dur = 820;
     diveState.targetId = targetId;
+    diveState.startFov = camera.fov;
     diveState.startPos.copy(camera.position);
     diveState.startLook.copy(curLookAt);
 
     if (rec) {
-      diveState.endLook.set(rec.wx, rec.wy + 0.04, rec.wz);
-      diveState.endPos.set(
-        rec.wx + Math.sin(yawNow) * 1.42,
-        rec.wy + 0.78,
-        rec.wz + Math.cos(yawNow) * 1.62
-      );
+      // Align walk-in vector smoothly with current gaze: into misty valleys inland, or toward open horizon at sea
+      let dx = rec.wx - camera.position.x;
+      let dz = rec.wz - camera.position.z;
+      if (isMarine) {
+        dx = dx * 0.52 + 3.4;
+        dz = dz * 0.62 - 1.5;
+      } else {
+        dx = dx * 0.74 + 0.65;
+        dz = dz * 0.84 - 1.75;
+      }
+      const dLen = Math.hypot(dx, dz) || 1;
+      const fwdX = dx / dLen;
+      const fwdZ = dz / dLen;
+      diveState.fwdX = fwdX;
+      diveState.fwdZ = fwdZ;
+
+      // Swoop down to first-person eye-level just behind the spot, then stride forward across the shore into mist
+      const entryX = mClamp(rec.wx - fwdX * 1.48, -7.6, 7.6);
+      const entryZ = mClamp(rec.wz - fwdZ * 1.48, -4.2, 4.2);
+      const entrySurfY = sampleWorldYCPU(entryX / BOARD_W + 0.5, entryZ / BOARD_D + 0.5);
+
+      const endX = mClamp(rec.wx + fwdX * 0.52, -7.8, 7.8);
+      const endZ = mClamp(rec.wz + fwdZ * 0.52, -4.3, 4.3);
+      const endSurfY = sampleWorldYCPU(endX / BOARD_W + 0.5, endZ / BOARD_D + 0.5);
+
+      const eyeEntryY = entrySurfY + 0.16;
+      const eyeEndY = endSurfY + 0.14;
+
+      diveState.entryPos.set(entryX, eyeEntryY, entryZ);
+      diveState.endPos.set(endX, eyeEndY, endZ);
+      // Level first-person horizon gaze straight into the distant peaks / open sea
+      diveState.endLook.set(endX + fwdX * 4.4, eyeEndY + 0.04, endZ + fwdZ * 4.4);
+
+      // Position billowing foreground mist curtain right ahead of the walk-in path
+      departMistMesh.position.set(rec.wx + fwdX * 0.92, eyeEndY + 0.16, rec.wz + fwdZ * 0.92);
+      departMistMesh.scale.set(2.9, 1.15, 1);
+      departMistMat.opacity = 0.02;
+      departMistMesh.visible = true;
     } else {
-      diveState.endLook.set(0, 0, 0);
-      diveState.endPos.set(0, 1.2, 2.0);
+      diveState.fwdX = 0;
+      diveState.fwdZ = -1;
+      diveState.entryPos.set(0, 0.24, 1.8);
+      diveState.endPos.set(0, 0.18, 0.2);
+      diveState.endLook.set(0, 0.22, -4.0);
     }
 
     return new Promise((resolve) => {
@@ -1920,12 +2100,12 @@ export function createMap3D({
 
     // Sync 3D spot anchors & Harbor boat with displaced terrain elevation
     const boatSurfY = sampleWorldYCPU(boatU, boatV);
-    harborBoat.root.position.y = boatSurfY + 0.015 + Math.sin(elapsed * 2.1) * 0.014;
-    harborBoat.ship.rotation.z = Math.sin(elapsed * 1.85 + 0.6) * 0.065;
-    harborBoat.ship.rotation.x = Math.cos(elapsed * 1.45) * 0.042;
+    harborBoat.root.position.y = boatSurfY + 0.012 + Math.sin(elapsed * 2.0) * 0.010;
+    harborBoat.ship.rotation.z = Math.sin(elapsed * 1.85 + 0.6) * 0.055;
+    harborBoat.ship.rotation.x = Math.cos(elapsed * 1.45) * 0.036;
     const wakePulse = 0.92 + 0.14 * Math.sin(elapsed * 2.4);
     harborBoat.wake.scale.set(1.55 * wakePulse, 0.72 * wakePulse, 1);
-    harborBoat.wakeMat.opacity = 0.26 + 0.10 * Math.cos(elapsed * 2.4);
+    harborBoat.wakeMat.opacity = 0.24 + 0.09 * Math.cos(elapsed * 2.4);
     boatHit.position.y = harborBoat.root.position.y;
 
     for (const rec of orderedRecs) {
@@ -1934,15 +2114,15 @@ export function createMap3D({
 
       const isSel = rec.id === selectedId;
       const isHov = rec.id === hoveredId;
-      const targetPillar = isSel ? 1.0 : (rec.open ? (isHov ? 0.56 : 0.30) : 0.08);
+      const targetPillar = isSel ? 0.95 : (rec.open ? (isHov ? 0.52 : 0.28) : 0.08);
       rec.pillarScale = mDamp(rec.pillarScale, targetPillar, 9.5, dt);
-      rec.pillar.scale.set(isSel ? 1.08 : 0.72, Math.max(0.02, rec.pillarScale), isSel ? 1.08 : 0.72);
+      rec.pillar.scale.set(isSel ? 1.04 : 0.70, Math.max(0.02, rec.pillarScale), isSel ? 1.04 : 0.70);
       rec.beaconMat.uniforms.uTime.value = elapsed;
-      rec.beaconMat.uniforms.uAlpha.value = isSel ? 0.76 : (rec.open ? (isHov ? 0.42 : 0.22) : 0.06);
+      rec.beaconMat.uniforms.uAlpha.value = isSel ? 0.70 : (rec.open ? (isHov ? 0.38 : 0.20) : 0.05);
 
       if (rec.finial.visible) {
-        rec.finial.rotation.y = elapsed * (isSel ? 1.8 : 0.9);
-        rec.finial.position.y = (isSel ? 0.28 : 0.20) + Math.sin(elapsed * 2.6 + rec.wx) * 0.025;
+        rec.finial.rotation.y = elapsed * (isSel ? 1.7 : 0.85);
+        rec.finial.position.y = (isSel ? 0.23 : 0.17) + Math.sin(elapsed * 2.5 + rec.wx) * 0.020;
       }
 
       // Expanding water surface ripple rings
@@ -1950,18 +2130,18 @@ export function createMap3D({
         const cyc1 = (elapsed * 0.68) % 1;
         const cyc2 = (elapsed * 0.68 + 0.5) % 1;
         const boost = rec.departPing > 0 ? 1.65 : 1.0;
-        rec.rip1.scale.setScalar((0.85 + cyc1 * 1.95) * boost);
-        rec.rip2.scale.setScalar((0.85 + cyc2 * 1.95) * boost);
+        rec.rip1.scale.setScalar((0.85 + cyc1 * 1.85) * boost);
+        rec.rip2.scale.setScalar((0.85 + cyc2 * 1.85) * boost);
         rec.ripMat1.color.setHex(0xf6c464);
         rec.ripMat2.color.setHex(0xd84632);
-        rec.ripMat1.opacity = (1 - cyc1) * 0.72;
-        rec.ripMat2.opacity = (1 - cyc2) * 0.58;
+        rec.ripMat1.opacity = (1 - cyc1) * 0.68;
+        rec.ripMat2.opacity = (1 - cyc2) * 0.54;
         if (rec.departPing > 0) rec.departPing += dt;
       } else if (rec.open) {
         const cyc = (elapsed * 0.42 + (rec.wx + 8) * 0.13) % 1;
-        rec.rip1.scale.setScalar(0.8 + cyc * 1.25);
+        rec.rip1.scale.setScalar(0.8 + cyc * 1.20);
         rec.ripMat1.color.setHex(0x5ed2b0);
-        rec.ripMat1.opacity = (1 - cyc) * 0.36;
+        rec.ripMat1.opacity = (1 - cyc) * 0.34;
         rec.ripMat2.opacity = 0;
       } else {
         rec.ripMat1.opacity = 0;
@@ -1969,36 +2149,59 @@ export function createMap3D({
       }
     }
 
-    // Update camera pose: either spring-damped sand-table orbit OR 0.78s cinematic dive
+    // Update camera pose: low-angle panoramic scroll vista OR 0.82s first-person walk-in
     if (diveState.active) {
       const rawT = mClamp((now - diveState.t0) / diveState.dur, 0, 1);
-      const k = easeInOutCubic(rawT);
-      const kLook = mSmooth(0.0, 0.82, rawT);
+      // Rapid swoop down to first-person ground/sea height + continuous forward stride momentum
+      const kDrop = 1 - Math.pow(1 - rawT, 3.1);
+      const kMove = rawT * rawT * (2.2 - 1.2 * rawT);
+      const u1 = 1 - kMove;
 
-      camera.position.lerpVectors(diveState.startPos, diveState.endPos, k);
-      // Slight graceful arc before plunging toward the water surface
-      camera.position.y += Math.sin(rawT * Math.PI) * 0.65;
+      const bx = u1 * u1 * diveState.startPos.x
+               + 2 * u1 * kMove * diveState.entryPos.x
+               + kMove * kMove * diveState.endPos.x;
+      const bz = u1 * u1 * diveState.startPos.z
+               + 2 * u1 * kMove * diveState.entryPos.z
+               + kMove * kMove * diveState.endPos.z;
+
+      const eyeTargetY = mLerp(diveState.entryPos.y, diveState.endPos.y, mSmooth(0.24, 1.0, rawT));
+      const strideBob = Math.sin(rawT * Math.PI * 3.2) * 0.011 * mSmooth(0.32, 0.88, rawT);
+      const rawY = mLerp(diveState.startPos.y, eyeTargetY, kDrop) + strideBob;
+      const surfHere = sampleWorldYCPU(bx / BOARD_W + 0.5, bz / BOARD_D + 0.5);
+      const camY = Math.max(rawY, surfHere + 0.12);
+
+      camera.position.set(bx, camY, bz);
+
+      // Lift gaze smoothly to level first-person horizon across peaks / sea
+      const kLook = 1 - Math.pow(1 - rawT, 2.6);
       curLookAt.lerpVectors(diveState.startLook, diveState.endLook, kLook);
-      camera.fov = mLerp(34, 28.5, k);
+      curLookAt.y = mLerp(curLookAt.y, camY + 0.03, mSmooth(0.40, 0.95, rawT));
+
+      // Gently open FOV (34 -> 41 deg) for immersive first-person walk-in presence
+      camera.fov = mLerp(diveState.startFov, 41.0, mSmooth(0.10, 0.96, rawT));
       camera.updateProjectionMatrix();
       camera.lookAt(curLookAt);
 
-      terrainUniforms.uFocusBoost.value = 1.0 + k * 0.9;
+      terrainUniforms.uFocusBoost.value = 1.0 + mSmooth(0.0, 0.85, rawT) * 0.65;
 
-      // Progressive DoF blur up to 14px + warm morning-mist veil
-      const blurPx = mSmooth(0.08, 0.96, rawT) * 14.0;
-      const bright = 1.0 + mSmooth(0.2, 1.0, rawT) * 0.08;
+      // Walk straight through billowing 3D foreground mist + progressive DoF blur & veil fade
+      if (departMistMesh.visible) {
+        departMistMesh.quaternion.copy(camera.quaternion);
+        departMistMat.opacity = Math.sin(mSmooth(0.16, 0.98, rawT) * Math.PI * 0.78) * 0.72;
+      }
+
+      const blurPx = mSmooth(0.30, 0.98, rawT) * 11.5;
+      const bright = 1.0 + mSmooth(0.35, 1.0, rawT) * 0.06;
       canvas.style.filter = `blur(${blurPx.toFixed(2)}px) brightness(${bright.toFixed(3)})`;
-      veil.style.opacity = mSmooth(0.22, 0.97, rawT).toFixed(3);
+      veil.style.opacity = mSmooth(0.40, 0.98, rawT).toFixed(3);
 
       for (const rec of orderedRecs) {
         const fade = rec.id === diveState.targetId
-          ? Math.max(0, 1 - rawT * 2.1)
-          : Math.max(0, 1 - rawT * 3.6);
+          ? Math.max(0, 1 - rawT * 2.4)
+          : Math.max(0, 1 - rawT * 3.8);
         rec.btn.style.opacity = fade.toFixed(3);
       }
 
-      // Update drifting clouds billboarded toward camera
       updateMist(dt);
       if (renderer) renderer.render(scene, camera);
 
@@ -2017,7 +2220,7 @@ export function createMap3D({
       camCtrl.parY = mDamp(camCtrl.parY, camCtrl.parTY, 5.5, dt);
 
       const goalYaw = mClamp(camCtrl.tyaw + camCtrl.userYaw + camCtrl.parX * 0.045, -0.72, 0.72);
-      const goalPitch = mClamp(camCtrl.tpitch + camCtrl.userPitch + camCtrl.parY * 0.032, 0.42, 1.18);
+      const goalPitch = mClamp(camCtrl.tpitch + camCtrl.userPitch + camCtrl.parY * 0.028, 0.26, 0.92);
       const goalDist = camCtrl.tdist * camCtrl.userZoom * aspectScale;
 
       camCtrl.fx = mDamp(camCtrl.fx, camCtrl.tfx, 6.2, dt);
@@ -2056,7 +2259,7 @@ export function createMap3D({
       }
       const edgeFade = mSmooth(-8.2, -6.4, c.x) * (1 - mSmooth(6.4, 8.2, c.x));
       c.mesh.position.x = c.x;
-      c.mesh.position.y = c.y + Math.sin(elapsed * 0.55 + c.ph) * 0.05;
+      c.mesh.position.y = c.y + Math.sin(elapsed * 0.55 + c.ph) * 0.03;
       c.mat.opacity = c.op * edgeFade;
       c.mesh.quaternion.copy(camera.quaternion);
     }

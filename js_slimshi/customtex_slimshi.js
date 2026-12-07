@@ -9,21 +9,50 @@ const DIR = './assets_slimshi/custom_slimshi/';
 const mgr = new THREE.LoadingManager();
 const loader = new THREE.TextureLoader(mgr);
 const CACHE = new Map();
+const gpuUploadQueue = [];
+const gpuUploaded = new WeakSet();
+let totalCustomReq = 0, doneCustomReq = 0;
+
+export function customTexStatus() {
+  return {
+    total: totalCustomReq,
+    done: doneCustomReq,
+    pending: Math.max(0, totalCustomReq - doneCustomReq),
+    ready: doneCustomReq >= totalCustomReq
+  };
+}
+
+export function flushCustomTexGPU(renderer) {
+  if (!renderer || !gpuUploadQueue.length) return 0;
+  let n = 0;
+  while (gpuUploadQueue.length > 0) {
+    const t = gpuUploadQueue.shift();
+    if (t && !gpuUploaded.has(t)) {
+      try { renderer.initTexture(t); } catch (_) { /* ignore */ }
+      gpuUploaded.add(t);
+      n++;
+    }
+  }
+  return n;
+}
 
 export function customTexRecord(filename, { srgb = true, clampEdge = false } = {}) {
   const key = `${filename}|${srgb ? 1 : 0}|${clampEdge ? 1 : 0}`;
   if (CACHE.has(key)) return CACHE.get(key);
+  totalCustomReq++;
   const rec = { tex: null, clones: [], loaded: false, failed: false };
   const tex = loader.load(
     DIR + filename,
     () => {
       rec.loaded = true;
+      doneCustomReq++;
       tex.needsUpdate = true;
+      gpuUploadQueue.push(tex);
       for (const fn of rec.clones) fn(tex);
       rec.clones.length = 0;
     },
     undefined,
-    () => { rec.failed = true; rec.clones.length = 0; }
+    () => { rec.failed = true; doneCustomReq++; rec.clones.length = 0; }
   );
   tex.wrapS = tex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -46,6 +75,7 @@ export function applyCustomMap(mat, prop, filename, { repeat = [1, 1], srgb = tr
     t.anisotropy = 8;
     t.userData.shared = true;
     t.needsUpdate = true;
+    gpuUploadQueue.push(t);
     mat[prop] = t;
     mat.needsUpdate = true;
     if (onApply) onApply(mat, t);

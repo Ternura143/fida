@@ -1235,10 +1235,92 @@ export function buildHarbor(ctx) {
 
 /* ---------- someone else's pond (D0 raids) ---------- */
 
+let SHARED_GUARD_HALO_TEX = null;
+function getGuardHaloTex() {
+  if (SHARED_GUARD_HALO_TEX) return SHARED_GUARD_HALO_TEX;
+  SHARED_GUARD_HALO_TEX = PL.canvasTex(128, 128, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5;
+    const gr = g.createRadialGradient(cx, cy, 14, cx, cy, 62);
+    gr.addColorStop(0.0, 'rgba(255, 224, 120, 0.04)');
+    gr.addColorStop(0.48, 'rgba(255, 210, 92, 0.20)');
+    gr.addColorStop(0.72, 'rgba(255, 232, 148, 0.78)');
+    gr.addColorStop(0.84, 'rgba(255, 196, 72, 0.42)');
+    gr.addColorStop(1.0, 'rgba(255, 176, 48, 0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(255, 244, 186, 0.85)';
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.arc(cx, cy, 46, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = 'rgba(255, 214, 102, 0.45)';
+    g.lineWidth = 1.4;
+    g.setLineDash([7, 5]);
+    g.beginPath();
+    g.arc(cx, cy, 54, 0, Math.PI * 2);
+    g.stroke();
+  });
+  return SHARED_GUARD_HALO_TEX;
+}
+
+function makeGuardHalo(lenM) {
+  const grp = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({
+    map: getGuardHaloTex(),
+    color: 0xffdf88,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  disc.rotation.x = -Math.PI / 2;
+  disc.scale.set(Math.max(0.58, lenM * 1.18), Math.max(0.76, lenM * 1.52), 1);
+  disc.renderOrder = 6.5;
+  disc.userData.keep = true;
+  grp.add(disc);
+  grp.userData.keep = true;
+  grp.userData.disc = disc;
+  return grp;
+}
+
+function isSaltwaterSpecies(id) {
+  const sp = SPECIES_REF[id];
+  if (!sp || !sp.where) return false;
+  const hasSea = !!(sp.where.harbor || sp.where.coast);
+  const hasFresh = !!(sp.where.reservoir || sp.where.villa || sp.where.stream || sp.where.surge || sp.where.ditch);
+  return hasSea && !hasFresh;
+}
+
+function pickNeighborPool(preferredIds, zhHints, wantSalt) {
+  const out = [];
+  const add = (id) => {
+    if (!id || !SPECIES_REF[id] || out.includes(id)) return;
+    if (isSaltwaterSpecies(id) !== wantSalt) return;
+    out.push(id);
+  };
+  for (const id of preferredIds) add(id);
+  for (const hint of zhHints) {
+    for (const [id, sp] of Object.entries(SPECIES_REF)) {
+      if (sp && sp.zh && sp.zh.includes(hint)) add(id);
+    }
+  }
+  if (out.length < 4) {
+    for (const [id] of Object.entries(SPECIES_REF)) {
+      add(id);
+      if (out.length >= 6) break;
+    }
+  }
+  return out;
+}
+
 export function buildNeighbor(ctx) {
   const root = new THREE.Group();
   const rng = seeded((Date.now() / 1000) | 0);
   const cx = 0, cz = -6.5, R = 6.5;
+  const RZ = R / 1.25; // 5.2 m
   const h = (x, z) => {
     const r = Math.hypot(x - cx, (z - cz) * 1.25) / R;
     if (r < 1) return -0.2 - 1.1 * smooth(0, 0.4, 1 - r);
@@ -1281,12 +1363,12 @@ export function buildNeighbor(ctx) {
   root.add(farRidges({ radius: 1500, height: 195, color: 0x51645a, fogColor: 0xc9d9e6, seed: 21, center: [0, -6], layers: 3, jag: 0.85 }));
   root.add(createVistaHorizon('neighbor', { center: [0, -6], innerRadius: 1020, outerRadius: 1340, innerHeight: 340, outerHeight: 450, yOffset: -20 }));
   const bed = bakeBed(h, { x: -10, z: -16, w: 20, h: 20 }, 128, 0, 1.4);
-  const water = createPond({ size: 200, deep: 0x123a36, shallow: 0x4a8a76, clarity: 2.2, murk: 0.02, wave: 0.35, bed });
+  const water = createPond({ size: 200, deep: 0x103c34, shallow: 0x4b9478, clarity: 2.25, murk: 0.02, wave: 0.35, bed });
   root.add(water.mesh);
   const stones = [];
   for (let i = 0; i < 70; i++) {
     const a = (i / 70) * Math.PI * 2;
-    stones.push({ x: cx + Math.cos(a) * R * 1.02, y: 0.12, z: cz + Math.sin(a) * R / 1.25 * 1.02, ry: rng() * 6, s: 0.25 + rng() * 0.15 });
+    stones.push({ x: cx + Math.cos(a) * R * 1.02, y: 0.12, z: cz + Math.sin(a) * RZ * 1.02, ry: rng() * 6, s: 0.25 + rng() * 0.15 });
   }
   root.add(scanRocks(stones.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.2 }));
   // the owner's house, its back door onto the pond; set on the lowest ground under it
@@ -1314,49 +1396,437 @@ export function buildNeighbor(ctx) {
   const grassBlade = foliageMaterial(null, { sway: 0.15, translucency: 0.3, vertexColors: true, roughness: 0.8 });
   const gc = bladeClump({ seed: 71, blades: 30, radius: 0.22, hMin: 0.1, hMax: 0.3, wBase: 0.006, lean: 0.4, segs: 3 });
   root.add(scatterInstances(gc, grassBlade.mat, grassBlade.depth, samplePoints(1600, { x: -20, z: -16, w: 40, h: 22 }, (x, z, r) => { const y = h(x, z); return y > 0.28 ? { y: y - 0.02, ry: r() * 6, s: 0.8 + r() * 0.5 } : null; }, rng), { castShadow: false }));
-  // the owner's fish, all visible from the edge; online, the owner's real kept fish
-  const ids = ['koi', 'carp', 'crucian', 'grasscarp', 'goldenkoi', 'koi', 'bream', 'carp', 'koi', 'crucian'];
-  const fishes = (soc && soc.fish && soc.fish.length ? soc.fish.slice(0, 12) : ids.map((id) => {
-    const q0 = Math.round(40 + rng() * 55);
+
+  /* ---------- Zone 1: Freshwater Koi Pond ('fresh') Decor ---------- */
+  const freshDecor = new THREE.Group();
+  {
+    // Lush lily pads & lotus blossoms nestled along the back-left & right shelves, leaving center open for netting
+    const padPts = [];
+    for (let i = 0; i < 38; i++) {
+      const cluster = i < 24 ? -1 : 1;
+      const ang = cluster < 0 ? (-2.35 + rng() * 1.15) : (-0.75 + rng() * 0.95);
+      const rad = 0.56 + rng() * 0.26;
+      const px = cx + Math.cos(ang) * R * rad;
+      const pz = cz + Math.sin(ang) * RZ * rad;
+      if (h(px, pz) < -0.28) {
+        padPts.push({ x: px, z: pz, y: 0.012 + rng() * 0.006, ry: rng() * 6.28, s: 0.52 + rng() * 0.52 });
+      }
+    }
+    if (padPts.length) {
+      freshDecor.add(lilyPads(padPts));
+      for (let i = 0; i < Math.min(6, padPts.length); i++) {
+        const p = padPts[(i * 5) % padPts.length];
+        const fl = P.bakeStatic(lotusFlower(i % 2 ? 0xf3b4c4 : 0xf8eef0));
+        fl.position.set(p.x + 0.08, 0.038, p.z - 0.05);
+        fl.scale.setScalar(0.82 + rng() * 0.32);
+        freshDecor.add(fl);
+      }
+    }
+    // Submerged soft pondweed tufts on the freshwater silt bed
+    const fwMat = foliageMaterial(null, { sway: 0.42, translucency: 0.25, vertexColors: true, roughness: 0.65 });
+    const fwGeo = bladeClump({
+      seed: 73, blades: 14, radius: 0.22, hMin: 0.32, hMax: 0.72, wBase: 0.016, lean: 0.38, segs: 4,
+      green: [0.16, 0.34, 0.16], tip: [0.34, 0.52, 0.22], dry: [0.28, 0.32, 0.15], dryShare: 0.12
+    });
+    const fwPts = samplePoints(64, { x: cx - R, z: cz - RZ, w: R * 2, h: RZ * 2 }, (x, z, r) => {
+      const y = h(x, z);
+      if (y > -0.45 || y < -1.25) return null;
+      return { y, ry: r() * 6.28, s: 0.65 + r() * 0.45 };
+    }, rng);
+    if (fwPts.length) freshDecor.add(scatterInstances(fwGeo, fwMat.mat, fwMat.depth, fwPts, { castShadow: false }));
+    const fSign = P.sign('淡水锦鲤塘\nFRESHWATER KOI', { w: 1.05, h: 0.42, post: 0.72, bg: '#e8f2e6', fg: '#1d3b2c', border: '#4e7a5e' });
+    fSign.position.set(-3.8, 0.3, -0.65); fSign.rotation.y = 0.38;
+    freshDecor.add(fSign);
+  }
+  freshDecor.traverse((o) => { o.userData.keep = true; });
+  root.add(freshDecor);
+
+  /* ---------- Zone 2: Saltwater Seafood Pool ('salt') Decor & Coral-Sand Bed ---------- */
+  const saltDecor = new THREE.Group();
+  {
+    // Contoured coral-sand & shell-gravel pool liner switching the pond bed to marine reef style
+    const sandTex = PL.canvasTex(256, 256, (g, w, h2) => {
+      g.fillStyle = '#d7d1be';
+      g.fillRect(0, 0, w, h2);
+      for (let i = 0; i < 900; i++) {
+        const shade = 185 + ((Math.random() * 60) | 0);
+        g.fillStyle = `rgba(${shade},${shade - 4},${shade - 16},${0.22 + Math.random() * 0.35})`;
+        g.beginPath();
+        g.arc(Math.random() * w, Math.random() * h2, 0.8 + Math.random() * 2.8, 0, Math.PI * 2);
+        g.fill();
+      }
+      for (let i = 0; i < 45; i++) {
+        g.fillStyle = `rgba(92, 128, 132, ${0.12 + Math.random() * 0.16})`;
+        g.beginPath();
+        g.ellipse(Math.random() * w, Math.random() * h2, 6 + Math.random() * 14, 4 + Math.random() * 10, Math.random() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+    });
+    sandTex.wrapS = sandTex.wrapT = THREE.RepeatWrapping;
+    sandTex.repeat.set(5, 5);
+    const bedGeo = new THREE.PlaneGeometry(R * 2.06, RZ * 2.06, 44, 36);
+    bedGeo.rotateX(-Math.PI / 2);
+    const bPos = bedGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const vx = bPos.getX(i) + cx, vz = bPos.getZ(i) + cz;
+      const rr = Math.hypot((vx - cx) / R, (vz - cz) / RZ);
+      const sinkEdge = smooth(0.88, 1.04, rr) * 0.32;
+      bPos.setXYZ(i, vx, h(vx, vz) + 0.03 - sinkEdge, vz);
+    }
+    bedGeo.computeVertexNormals();
+    const sandMat = new THREE.MeshStandardMaterial({
+      map: sandTex,
+      normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 5, srgb: false }),
+      color: 0xdce4de,
+      roughness: 0.88
+    });
+    const saltBedMesh = new THREE.Mesh(bedGeo, sandMat);
+    saltBedMesh.receiveShadow = true;
+    saltDecor.add(saltBedMesh);
+
+    // Submerged reef outcrops & coastal tide-rocks inside the marine pool
+    const reefPts = [];
+    for (const [ang, rad, sc] of [[-2.4, 0.66, 0.55], [-0.65, 0.68, 0.50], [2.25, 0.62, 0.44], [-1.55, 0.72, 0.48]]) {
+      const rx = cx + Math.cos(ang) * R * rad, rz = cz + Math.sin(ang) * RZ * rad;
+      reefPts.push({ x: rx, y: h(rx, rz) + 0.08, z: rz, ry: rng() * 6.28, s: sc * 2.2, sy: 0.75 });
+    }
+    saltDecor.add(scanRocks(reefPts, { kit: 'boulders', waterY: 0, wet: 1.4, moss: 0.32, tint: 0x7c8a8e, sink: 0.25, shadow: false }));
+
+    // Swaying marine kelp & wakame ribbons rooted around the reef rocks
+    const kelpMat = foliageMaterial(null, { sway: 0.65, translucency: 0.36, vertexColors: true, roughness: 0.48 });
+    const kelpGeo = bladeClump({
+      seed: 83, blades: 16, radius: 0.26, hMin: 0.42, hMax: 0.96, wBase: 0.032, lean: 0.45, segs: 6,
+      green: [0.12, 0.29, 0.24], tip: [0.34, 0.46, 0.20], dry: [0.40, 0.26, 0.16], dryShare: 0.28
+    });
+    const kelpPts = samplePoints(78, { x: cx - R, z: cz - RZ, w: R * 2, h: RZ * 2 }, (x, z, r) => {
+      const y = h(x, z);
+      if (y > -0.42 || y < -1.28) return null;
+      const rr = Math.hypot((x - cx) / R, (z - cz) / RZ);
+      if (rr < 0.36 && r() < 0.75) return null;
+      return { y: y + 0.02, ry: r() * 6.28, s: 0.72 + r() * 0.52 };
+    }, rng);
+    if (kelpPts.length) saltDecor.add(scatterInstances(kelpGeo, kelpMat.mat, kelpMat.depth, kelpPts, { castShadow: false }));
+
+    const sSign = P.sign('海水海鲜池\nSALTWATER POOL', { w: 1.05, h: 0.42, post: 0.72, bg: '#e2f1f6', fg: '#12364a', border: '#3c7c96' });
+    sSign.position.set(-3.8, 0.3, -0.65); sSign.rotation.y = 0.38;
+    saltDecor.add(sSign);
+  }
+  saltDecor.traverse((o) => { o.userData.keep = true; });
+  saltDecor.visible = false;
+  root.add(saltDecor);
+
+  /* ---------- Dual Pond Fish Populations ('fresh' vs 'salt') ---------- */
+  const freshPoolIds = pickNeighborPool(
+    ['koi', 'goldenkoi', 'blackcarp', 'mandarin', 'bream', 'goldencrucian', 'culter', 'topmouth', 'crucian'],
+    ['锦鲤', '黄金锦鲤', '青鱼', '鳜', '团头鲂', '黄金鲫', '翘嘴'],
+    false
+  );
+  const saltPoolIds = pickNeighborPool(
+    ['seabream', 'grouper', 'yellowtail', 'seabass', 'flounder', 'oliveflounder', 'halibut', 'mahimahi', 'dorado'],
+    ['真鲷', '龙趸', '石斑', '黄条鰤', '海鲈', '牙鲆', '鬼头刀', '鲯鳅'],
+    true
+  );
+
+  function buildZoneFishList(zoneId, rawEntries) {
+    const list = rawEntries.map((f0, idx) => {
+      const id = SPECIES_REF[f0.id] ? f0.id : (zoneId === 'salt' ? saltPoolIds[0] : freshPoolIds[0]);
+      const sp = SPECIES_REF[id];
+      const q = clamp(Math.round(f0.q != null ? f0.q : 48 + rng() * 48), 25, 100);
+      const L = f0.cm || (sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(q / 100, 0.9));
+      const sc = clamp(L / 100, 0.28, 0.74);
+      const f = buildFish(sp.look, { detail: 0.5 });
+      f.group.scale.setScalar(sc);
+      f.group.userData.keep = true;
+      root.add(f.group);
+      return {
+        id,
+        q,
+        cm: L,
+        len: sc,
+        zoneId,
+        f,
+        pondId: f0.pondId || null,
+        guarded: !!f0.guarded,
+        guardHalo: null,
+        guardPulse: 0,
+        phase: rng() * Math.PI * 2 + idx * 0.55,
+        r: 0.26 + rng() * 0.54,
+        speed: 0.58 + rng() * 0.46,
+        depth: 0.22 + rng() * 0.28,
+        wob: rng() * 9,
+        dart: 0,
+        offX: 0,
+        offZ: 0,
+        fleeVx: 0,
+        fleeVz: 0,
+        alive: true
+      };
+    });
+    // Ensure 1~2 prized guardian trophy fish carry a golden protective halo (s.guarded = true)
+    const guardedNow = list.filter((s) => s.guarded);
+    if (guardedNow.length === 0 && list.length > 0) {
+      const ranked = list.slice().sort((a, b) => (b.len * 100 + b.q) - (a.len * 100 + a.q));
+      const guardCount = Math.min(ranked.length, rng() < 0.35 ? 1 : 2);
+      for (let i = 0; i < guardCount; i++) {
+        ranked[i].guarded = true;
+        ranked[i].q = Math.max(ranked[i].q, 88);
+      }
+    }
+    for (const s of list) {
+      if (s.guarded) {
+        s.guardHalo = makeGuardHalo(s.len);
+        root.add(s.guardHalo);
+      }
+    }
+    return list;
+  }
+
+  const socFish = soc && Array.isArray(soc.fish) ? soc.fish.filter((x) => x && SPECIES_REF[x.id]) : [];
+  const socFresh = socFish.filter((x) => !isSaltwaterSpecies(x.id)).slice(0, 12);
+  const socSalt = socFish.filter((x) => isSaltwaterSpecies(x.id)).slice(0, 12);
+
+  const defaultFreshEntries = Array.from({ length: 10 }, (_, i) => {
+    const id = freshPoolIds[i % freshPoolIds.length];
+    const q0 = i < 2 ? Math.round(85 + rng() * 14) : Math.round(45 + rng() * 46);
     const sp0 = SPECIES_REF[id];
-    return { id, q: q0, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
-  })).map((f0, i) => {
-    const id = f0.id, q = f0.q;
-    const sp = SPECIES_REF[id];
-    const L = f0.cm || sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(q / 100, 0.9);
-    const f = buildFish(sp.look, { detail: 0.5 });
-    f.group.scale.setScalar(Math.min(L / 100, 0.7));
-    root.add(f.group);
-    return { id, q, f, pondId: f0.pondId || null, guarded: !!f0.guarded,
-      phase: rng() * 6, r: 0.25 + rng() * 0.6, speed: 0.6 + rng() * 0.5, depth: 0.25 + rng() * 0.35, wob: rng() * 9, dart: 0, alive: true };
+    return { id, q: q0, guarded: i < 2, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
   });
-  const angler = new THREE.Vector3(0, 1.65, 1.2);
+  const defaultSaltEntries = Array.from({ length: 10 }, (_, i) => {
+    const id = saltPoolIds[i % saltPoolIds.length];
+    const q0 = i < 2 ? Math.round(85 + rng() * 14) : Math.round(46 + rng() * 46);
+    const sp0 = SPECIES_REF[id];
+    return { id, q: q0, guarded: i < 2, cm: sp0.len[0] + (sp0.len[1] - sp0.len[0]) * Math.pow(q0 / 100, 0.9) };
+  });
+
+  const zoneFishes = {
+    fresh: buildZoneFishList('fresh', socFresh.length ? socFresh : defaultFreshEntries),
+    salt: buildZoneFishList('salt', socSalt.length ? socSalt : defaultSaltEntries)
+  };
+  const fishes = [];
+
+  const pondZones = [
+    {
+      id: 'fresh',
+      zh: '淡水锦鲤塘',
+      en: 'Freshwater Koi Pond',
+      deep: 0x103c34,
+      shallow: 0x4b9478,
+      clarity: 2.25,
+      murk: 0.025,
+      anglerPos: new THREE.Vector3(-0.25, 1.65, 1.2),
+      look: new THREE.Vector3(0.03, -0.42, -1).normalize()
+    },
+    {
+      id: 'salt',
+      zh: '海水海鲜池',
+      en: 'Saltwater Seafood Pool',
+      deep: 0x073b5c,
+      shallow: 0x26a8b8,
+      clarity: 2.65,
+      murk: 0.012,
+      anglerPos: new THREE.Vector3(0.35, 1.65, 1.2),
+      look: new THREE.Vector3(-0.04, -0.42, -1).normalize()
+    }
+  ];
+  for (const pz of pondZones) Object.defineProperty(pondZones, pz.id, { value: pz, enumerable: false });
+
+  const goalDeep = new THREE.Color(pondZones[0].deep);
+  const goalShallow = new THREE.Color(pondZones[0].shallow);
+  let goalMurk = pondZones[0].murk;
+  let goalClarity = pondZones[0].clarity;
+  let walkAnim = null;
+
+  const angler = pondZones[0].anglerPos.clone();
+  const lookVec = pondZones[0].look.clone();
+
+  function syncZoneVisibility(activeId) {
+    const isFresh = activeId === 'fresh';
+    freshDecor.visible = isFresh;
+    freshDecor.userData.keepHidden = !isFresh;
+    saltDecor.visible = !isFresh;
+    saltDecor.userData.keepHidden = isFresh;
+    for (const zid of ['fresh', 'salt']) {
+      const on = zid === activeId;
+      for (const s of zoneFishes[zid]) {
+        const vis = on && s.alive;
+        s.f.group.visible = vis;
+        s.f.group.userData.keepHidden = !vis;
+        if (s.guardHalo) {
+          s.guardHalo.visible = vis && !!s.guarded;
+          s.guardHalo.userData.keepHidden = !(vis && !!s.guarded);
+        }
+      }
+    }
+    fishes.length = 0;
+    fishes.push(...zoneFishes[activeId]);
+  }
+
+  // Clamp fish center & nose/tail (accounting for half-length s.len * 0.55) strictly inside stone wall
+  const STONE_WALL_INSET = 0.62;
+  function constrainInPond(s, x, z, dirX, dirZ) {
+    const halfLen = (s.len || 0.45) * 0.55;
+    const limRx = Math.max(1.2, R - STONE_WALL_INSET - halfLen);
+    const limRz = Math.max(1.0, RZ - STONE_WALL_INSET - halfLen);
+    const dx = x - cx, dz = z - cz;
+    const norm = Math.hypot(dx / limRx, dz / limRz);
+    if (norm > 1) {
+      x = cx + dx / norm;
+      z = cz + dz / norm;
+    }
+    // Also verify nose & tail tips along swimming heading cannot poke into sloped stone bank
+    const wallRx = R - STONE_WALL_INSET + 0.04;
+    const wallRz = RZ - STONE_WALL_INSET + 0.04;
+    for (const sgn of [1, -1]) {
+      const tx = x + dirX * halfLen * sgn;
+      const tz = z + dirZ * halfLen * sgn;
+      const tn = Math.hypot((tx - cx) / wallRx, (tz - cz) / wallRz);
+      if (tn > 1) {
+        const pullBack = (tn - 1) * Math.min(wallRx, wallRz) + 0.03;
+        x -= (tx - cx) / Math.max(1e-3, Math.hypot(tx - cx, tz - cz)) * pullBack;
+        z -= (tz - cz) / Math.max(1e-3, Math.hypot(tx - cx, tz - cz)) * pullBack;
+      }
+    }
+    return [x, z];
+  }
+
   const spot = {
-    id: 'neighbor', root, water, heightFn: h, angler, look: new THREE.Vector3(0, -0.42, -1).normalize(), shoreZ: 0, owner,
+    id: 'neighbor', root, water, heightFn: h, angler, look: lookVec, shoreZ: 0, owner,
     cast: { minDist: 0, maxDist: 0 }, fishZone: (x, z) => h(x, z) < -0.4, depthAt: (x, z) => Math.max(0, -h(x, z)),
     defaults: { time: 'noon', weather: 'clear' }, fog: makeFog(0xc9d9e6, 0.0015, 0.05),
+    pondZones,
+    pondZoneId: 'fresh',
     fishes,
+    zoneFishes,
+    setPondZone(zid, opts = {}) {
+      const zn = pondZones.find((z) => z.id === zid) || pondZones[0];
+      const changed = spot.pondZoneId !== zn.id;
+      spot.pondZoneId = zn.id;
+      syncZoneVisibility(zn.id);
+      spot.fishes = fishes;
+      goalDeep.set(zn.deep);
+      goalShallow.set(zn.shallow);
+      goalMurk = zn.murk;
+      goalClarity = zn.clarity;
+      const gm = (opts && opts.game) || spot.game || (ctx && ctx.game);
+      if (opts.instant) {
+        spot.angler.copy(zn.anglerPos);
+        spot.look.copy(zn.look);
+        water.uniforms.uDeep.value.copy(goalDeep);
+        water.uniforms.uShallow.value.copy(goalShallow);
+        water.uniforms.uMurk.value = goalMurk;
+        if (water.uniforms.uClarity) water.uniforms.uClarity.value = goalClarity;
+        walkAnim = null;
+      } else {
+        if (gm && typeof gm.startWalkIn === 'function') gm.startWalkIn(0.85);
+        walkAnim = {
+          t: 0,
+          dur: 0.85,
+          fromPos: spot.angler.clone(),
+          toPos: zn.anglerPos.clone(),
+          fromLook: spot.look.clone(),
+          toLook: zn.look.clone()
+        };
+      }
+      if (!opts.silent && (changed || !spot._zoneEmitted)) {
+        spot._zoneEmitted = true;
+        bus.emit('neighbor-zone', zn.id);
+      }
+      return zn;
+    },
     update(dt, t) {
+      // Smooth first-person walk-over step & water optical transition when switching pond zones
+      if (walkAnim) {
+        walkAnim.t += dt;
+        const u = clamp(walkAnim.t / walkAnim.dur, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        spot.angler.lerpVectors(walkAnim.fromPos, walkAnim.toPos, e);
+        spot.angler.y = walkAnim.toPos.y + Math.sin(u * Math.PI * 2) * 0.032 * (1 - u);
+        spot.look.lerpVectors(walkAnim.fromLook, walkAnim.toLook, e).normalize();
+        if (u >= 1) {
+          spot.angler.copy(walkAnim.toPos);
+          spot.look.copy(walkAnim.toLook);
+          walkAnim = null;
+        }
+      }
+      const kw = 1 - Math.exp(-6.0 * Math.max(0, dt));
+      water.uniforms.uDeep.value.lerp(goalDeep, kw);
+      water.uniforms.uShallow.value.lerp(goalShallow, kw);
+      water.uniforms.uMurk.value = lerp(water.uniforms.uMurk.value, goalMurk, kw);
+      if (water.uniforms.uClarity) water.uniforms.uClarity.value = lerp(water.uniforms.uClarity.value, goalClarity, kw);
+
+      // Gently bubble the marine pool's submerged reef rocks
+      if (spot.pondZoneId === 'salt' && ctx && ctx.fx && ctx.fx.bubbles && Math.random() < dt * 2.5) {
+        ctx.fx.bubbles(cx - 2.6, -0.75, cz - 1.8, 2);
+      }
+
       for (const s of fishes) {
-        if (!s.alive) continue;
+        if (!s.alive) {
+          if (s.guardHalo) s.guardHalo.visible = false;
+          continue;
+        }
         s.dart = Math.max(0, s.dart - dt);
-        s.phase += dt * s.speed * 0.15 * (1 + s.dart * 3);
-        const x = cx + Math.cos(s.phase + s.wob) * R * 0.75 * s.r, z = cz + Math.sin(s.phase * 1.2 + s.wob) * R * 0.6 * s.r;
-        const nx = cx + Math.cos(s.phase + 0.01 + s.wob) * R * 0.75 * s.r, nz = cz + Math.sin((s.phase + 0.01) * 1.2 + s.wob) * R * 0.6 * s.r;
-        s.f.group.position.set(x, -s.depth, z);
-        s.f.group.lookAt(nx, -s.depth, nz);
+        s.guardPulse = Math.max(0, (s.guardPulse || 0) - dt * 2.2);
+        // Flee offset decay when startled by an empty net splash
+        s.offX += (s.fleeVx || 0) * dt;
+        s.offZ += (s.fleeVz || 0) * dt;
+        const dampV = Math.exp(-3.4 * dt);
+        s.fleeVx = (s.fleeVx || 0) * dampV;
+        s.fleeVz = (s.fleeVz || 0) * dampV;
+        const dampOff = Math.exp(-1.2 * dt);
+        s.offX *= dampOff;
+        s.offZ *= dampOff;
+
+        s.phase += dt * s.speed * 0.15 * (1 + s.dart * 2.6);
+        const halfLen = (s.len || 0.45) * 0.55;
+        const orbitRx = Math.max(1.1, R - STONE_WALL_INSET - halfLen - 0.12) * s.r;
+        const orbitRz = Math.max(0.95, RZ - STONE_WALL_INSET - halfLen - 0.12) * s.r;
+        const rawX = cx + Math.cos(s.phase + s.wob) * orbitRx + s.offX;
+        const rawZ = cz + Math.sin(s.phase * 1.2 + s.wob) * orbitRz + s.offZ;
+        const rawNx = cx + Math.cos(s.phase + 0.02 + s.wob) * orbitRx + s.offX + (s.fleeVx || 0) * 0.08;
+        const rawNz = cz + Math.sin((s.phase + 0.02) * 1.2 + s.wob) * orbitRz + s.offZ + (s.fleeVz || 0) * 0.08;
+        let dirX = rawNx - rawX, dirZ = rawNz - rawZ;
+        const dl = Math.hypot(dirX, dirZ) || 1;
+        dirX /= dl; dirZ /= dl;
+
+        const [x, z] = constrainInPond(s, rawX, rawZ, dirX, dirZ);
+        s.offX = clamp(s.offX - (rawX - x), -2.2, 2.2);
+        s.offZ = clamp(s.offZ - (rawZ - z), -2.2, 2.2);
+        const bedY = h(x, z);
+        const safeY = clamp(-s.depth, bedY + 0.12 + (s.len || 0.4) * 0.14, -0.14 - (s.len || 0.4) * 0.07);
+
+        s.f.group.position.set(x, safeY, z);
+        s.f.group.lookAt(x + dirX, safeY, z + dirZ);
         s.f.animate(t + s.wob, { speed: s.speed + s.dart * 2, bend: 0.2 });
+
+        if (s.guardHalo && s.guarded) {
+          s.guardHalo.visible = true;
+          s.guardHalo.position.set(x, Math.min(-0.03, safeY + (s.len || 0.4) * 0.12), z);
+          s.guardHalo.rotation.y = Math.atan2(dirX, dirZ);
+          const pulse = 1 + Math.sin(t * 3.2 + s.wob) * 0.05 + (s.guardPulse || 0) * 0.18;
+          s.guardHalo.scale.setScalar(pulse);
+          s.guardHalo.userData.disc.material.opacity = clamp(0.76 + Math.sin(t * 4.1 + s.wob) * 0.12 + (s.guardPulse || 0) * 0.22, 0.5, 1.0);
+        }
       }
     },
-    /* dynamite here kills the fish you can see */
+    /* dynamite here kills the fish you can see in the active pond */
     blastFish() {
       const out = [];
-      for (const s of fishes) if (s.alive) { s.alive = false; out.push(s); }
-      water.uniforms.uDeep.value.set(0x3a2c1c); water.uniforms.uShallow.value.set(0x6a5434); water.uniforms.uMurk.value = 0.9;
+      for (const s of fishes) {
+        if (s.alive) {
+          s.alive = false;
+          if (s.guardHalo) s.guardHalo.visible = false;
+          out.push(s);
+        }
+      }
+      goalDeep.set(0x3a2c1c); goalShallow.set(0x6a5434); goalMurk = 0.9;
+      water.uniforms.uDeep.value.set(0x3a2c1c);
+      water.uniforms.uShallow.value.set(0x6a5434);
+      water.uniforms.uMurk.value = 0.9;
       return out;
     },
     dispose() {}
   };
+  spot.setPondZone('fresh', { instant: true, silent: true });
   populateSpotStructures(spot, {
     water,
     seed: 61,

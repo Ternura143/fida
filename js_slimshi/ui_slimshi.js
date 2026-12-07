@@ -14,6 +14,7 @@ import { createMap3D, warmMap3D } from './map3d_slimshi.js';
 import { COOKS } from './cook_slimshi.js';
 import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
+import { isSaltwaterFish } from './aquarium_slimshi.js';
 import {
   addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
   lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
@@ -28,7 +29,7 @@ import { createFightHud } from './fighthud_slimshi.js';
 import { createCoach, COACH } from './coach_slimshi.js';
 import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred } from './layout_slimshi.js';
-import { spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl } from './customtex_slimshi.js';
+import { spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl, customTexStatus, flushCustomTexGPU } from './customtex_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -151,10 +152,11 @@ export function createUI(game, engine) {
     if (zh) bootSub.textContent = bootZh ? zh : en;
   };
   ui.bootProgress = (v) => {
-    if (v >= 1) bootSet(0.72, '搭建钓场', 'Building the swim');
-    else bootSet(v * 0.7, '下载贴图和模型', 'Fetching textures and models');
+    if (v >= 1) bootSet(0.32, '基础场景模型已就绪，正在解码高清贴图…', 'Base models in, decoding PBR maps…');
+    else bootSet(v * 0.28, '正在加载基础贴图与扫描场景…', 'Fetching base textures and models…');
   };
-  ui.hideBoot = () => { bootSet(1, '好了', 'Ready'); boot.classList.add('gone'); setTimeout(() => boot.remove(), 1000); };
+  ui.bootDetail = (v, zh, en) => bootSet(v, zh, en);
+  ui.hideBoot = () => { bootSet(1, '满帧稳态校验通过，欢迎垂钓！', 'Pipeline warm & ready!'); boot.classList.add('gone'); setTimeout(() => boot.remove(), 900); };
   // the first frame: the swim is built and the shaders are compiling
   let bootFramed = false;
   const bootFrame = () => { if (bootFramed || !boot.isConnected || boot.classList.contains('gone')) return; bootFramed = true; bootSet(0.9, '点亮水面', 'Lighting the water'); };
@@ -350,8 +352,8 @@ export function createUI(game, engine) {
     if (manual) return arrive(spotId, mode);
     const sp = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
     const zh = profile.settings.lang !== 'en';
-    const barFill = h('i', { style: { width: '18%' } });
-    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与预加载本水域鱼群…' : 'Preparing water & warming spot species…');
+    const barFill = h('i', { style: { width: '10%' } });
+    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与解码高清贴图…' : 'Preparing water & decoding high-res maps…');
     curtain.innerHTML = '';
     curtain.append(h('div', { class: 'cn' },
       h('b', {}, zh ? sp.zh : sp.en),
@@ -365,26 +367,55 @@ export function createUI(game, engine) {
       game.warmingCurtain = true;
       arrive(spotId, mode);
       const tStart = performance.now();
-      let frames = 0;
+      let lastFrameAt = tStart;
+      let sweepIdx = 0, smoothStreak = 0;
+      const YAW_SWEEP = [-0.72, 0.72, -0.32, 0.32, 0];
       const wait = () => {
-        frames++;
+        const now = performance.now();
+        const frameDt = now - lastFrameAt;
+        lastFrameAt = now;
+        flushCustomTexGPU(engine.renderer);
+        const ct = customTexStatus();
         const st = game.warmup && game.warmup.status;
-        const pct = st && st.looksTotal > 0
-          ? Math.min(98, Math.round(25 + (st.looksDone / st.looksTotal) * 55 + (st.ready ? 20 : (st.stage === 'waiting-main' || st.stage === 'compile-reveal' || st.stage === 'waiting-reveal' ? 14 : 0))))
-          : Math.min(95, 25 + frames * 12);
-        barFill.style.width = `${st && st.ready ? 100 : pct}%`;
-        const elapsed = performance.now() - tStart;
-        if ((frames >= 4 && (!st || st.ready)) || elapsed > 1850) {
+        const ctFrac = ct.total > 0 ? ct.done / ct.total : 1;
+        const lkFrac = st && st.looksTotal > 0 ? st.looksDone / st.looksTotal : 1;
+        const shaderReady = !st || !!st.ready;
+        if (ct.ready && shaderReady && sweepIdx < YAW_SWEEP.length) {
+          game.preBakeYaw = YAW_SWEEP[sweepIdx++];
+          engine.renderer.shadowMap.needsUpdate = true;
+        } else {
+          game.preBakeYaw = null;
+        }
+        const allCompiled = ct.ready && shaderReady && sweepIdx >= YAW_SWEEP.length;
+        if (allCompiled && frameDt < 26) smoothStreak++;
+        else if (allCompiled) smoothStreak = Math.max(0, smoothStreak - 1);
+
+        const pct = Math.min(99, Math.round(
+          10 + ctFrac * 28 + lkFrac * 30 + (shaderReady ? 14 : 0) + (sweepIdx / YAW_SWEEP.length) * 10 + Math.min(1, smoothStreak / 4) * 7
+        ));
+        barFill.style.width = `${pct}%`;
+        if (!ct.ready) {
+          subTxt.textContent = zh ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})…` : `Decoding PBR textures (${ct.done}/${Math.max(1, ct.total)})…`;
+        } else if (!shaderReady) {
+          subTxt.textContent = zh ? `正在预编译水体光影与本水域鱼群 (${st ? st.looksDone : 0}/${st ? Math.max(1, st.looksTotal) : 1})…` : 'Pre-compiling water shaders & spot species…';
+        } else {
+          subTxt.textContent = zh ? '正在执行环视帧缓冲稳帧预热…' : 'Warming 360° viewport framebuffers…';
+        }
+
+        const elapsed = now - tStart;
+        if ((allCompiled && smoothStreak >= 4) || elapsed > 14000) {
           barFill.style.width = '100%';
-          subTxt.textContent = zh ? '钓位就绪' : 'Swim ready';
+          subTxt.textContent = zh ? '满帧就绪 · 步入钓位' : 'Ready · Stepping up to the water';
           game.warmingCurtain = false;
-          setTimeout(() => curtain.classList.remove('on'), 180);
+          game.preBakeYaw = null;
+          if (game.startWalkIn) game.startWalkIn(1.28);
+          setTimeout(() => curtain.classList.remove('on'), 120);
         } else {
           requestAnimationFrame(wait);
         }
       };
       requestAnimationFrame(wait);
-    }, 280);
+    }, 260);
   };
 
   /* ---------- HUD ----------
@@ -451,8 +482,9 @@ export function createUI(game, engine) {
   /* fly-cast timing: the loop unrolling behind you, shown as a bar with a release band */
   const flyMeter = h('div', { id: 'flymeter' },
     h('span', { class: 'lab' }), h('div', { class: 'track' }, h('i', { class: 'band' }), h('i', { class: 'fill' }), h('i', { class: 'mark' })));
+  const raidHud = h('div', { id: 'raidhud', class: 'hidden' });
   // the bottom-centre stack: what the hands are doing now, then the hint under it
-  const bc = h('div', { id: 'bc' }, flyMeter, reelbox, hint);
+  const bc = h('div', { id: 'bc' }, flyMeter, raidHud, reelbox, hint);
   put(tl, where, cond, chumChip);
   hud.append(tl, ledger, rail.el, rail.more, metabar.el, metabar.more, fishbar, F.edge, signal, pipLabel, fight, sonar, flasher, card, br, bc);
   root.append(hud, toasts);
@@ -542,19 +574,43 @@ export function createUI(game, engine) {
         }, (ZN_LABELS[zid] || [zid, zid])[zh ? 0 : 1])));
     }
 
+    let neighborZoneChip = null;
+    if (game.spot && game.spot.pondZones && game.spot.setPondZone) {
+      const curPz = game.spot.pondZoneId || 'fresh';
+      neighborZoneChip = h('span', { class: 'chip seg2', role: 'group', title: zh ? '切换淡水锦鲤塘与海水海鲜池' : 'Switch between Freshwater Pond and Saltwater Pool' },
+        ...game.spot.pondZones.map((pz) => h('button', {
+          class: pz.id === curPz ? 'on' : '',
+          onclick: () => {
+            if (pz.id === curPz) return;
+            sfx.click();
+            game.spot.setPondZone(pz.id);
+            if (game.mode && game.mode.reset) game.mode.reset();
+            renderWhere();
+          }
+        }, zh ? pz.zh : pz.en)));
+    }
+
     const pipChip = fishing
       ? h('button', {
         class: `chip pip-toggle ${game.pipOn ? 'on' : ''}`,
         title: zh ? '开关水下/漂相特写窗（快捷键 P，关闭可体验纯拟真盲钓）' : 'Toggle close-up inset camera (Key P)',
         onclick: () => { sfx.click(); game.pipOn = !game.pipOn; renderWhere(); }
-      }, zh ? (game.pipOn ? '特写窗:开' : '盲钓:无窗') : (game.pipOn ? 'Inset:On' : 'Inset:Off'))
+      }, zh ? (game.pipOn ? '特写:开' : '盲钓') : (game.pipOn ? 'PiP' : 'Blind'))
+      : null;
+
+    const polarizedChip = (fishing || game.modeId === 'raid')
+      ? h('button', {
+        class: `chip pol-toggle ${game.polarized ? 'on' : ''}`,
+        title: zh ? '路亚偏振墨镜（快捷键 G）：消除水面刺眼反光，看穿浅滩水草与追饵真鱼' : 'Polarized Sunglasses (Key G): cut surface glare to spot shallow fish & cover',
+        onclick: () => { sfx.click(); if (game.setPolarized) game.setPolarized(!game.polarized); renderWhere(); }
+      }, zh ? (game.polarized ? '偏振:开' : '偏振镜') : (game.polarized ? 'Polar:On' : 'Polar'))
       : null;
 
     put(where,
       h('div', { class: 'name' }, L(def)),
       h('div', { class: 'chips' },
         h('span', { class: 'chip clockchip', title: zh ? '钓场时刻（设置里可调一天时长）' : 'Time at the swim (day length in Settings)' }, clockText()),
-        methods, rig, seaStationChip, seaZoneChip, tackleChip, pipChip));
+        methods, rig, neighborZoneChip, seaStationChip, seaZoneChip, tackleChip, pipChip, polarizedChip));
   }
 
   /* ---------- top right: the purse & active meal buff ---------- */
@@ -1248,18 +1304,39 @@ export function createUI(game, engine) {
     const close = () => { el.remove(); ui.screen = null; game.closeAquarium(); game.paused = false; hud.classList.remove('dim'); renderLedger(); renderRail(); window.removeEventListener('keydown', onKey); };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
+    // Auto-select the pond (fresh vs salt) that actually holds more fish on open
+    if (game.aq && game.aq.setWaterType) {
+      const saltCnt = profile.aquarium.filter((c) => c.kind === 'fish' && isSaltwaterFish(c.id)).length;
+      const freshCnt = profile.aquarium.length - saltCnt;
+      const initW = profile.settings.aqWater || (saltCnt > freshCnt ? 'salt' : 'fresh');
+      game.aq.setWaterType(initW);
+    }
     function paint() {
       panel.innerHTML = '';
-      const n = profile.aquarium.length;
       const curMode = (game.aq && game.aq.getSceneMode && game.aq.getSceneMode()) || 'pond';
+      const curWater = (game.aq && game.aq.getWaterType && game.aq.getWaterType()) || 'fresh';
+      const saltCount = profile.aquarium.filter((c) => c.kind === 'fish' && isSaltwaterFish(c.id)).length;
+      const freshCount = profile.aquarium.length - saltCount;
+      const visibleEntries = profile.aquarium
+        .map((c, idx) => [idx, c])
+        .filter(([, c]) => (c.kind === 'fish' ? (isSaltwaterFish(c.id) ? curWater === 'salt' : curWater === 'fresh') : curWater === 'fresh'));
+      const n = visibleEntries.length;
+
+      const waterSeg = h('div', { class: 'seg aq-waterseg' },
+        h('button', { class: curWater === 'fresh' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqWater = 'fresh'; save(); game.aq && game.aq.setWaterType && game.aq.setWaterType('fresh'); paint(); } },
+          zh ? `🌿 淡水鱼塘 (${freshCount})` : `🌿 Freshwater (${freshCount})`),
+        h('button', { class: curWater === 'salt' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqWater = 'salt'; save(); game.aq && game.aq.setWaterType && game.aq.setWaterType('salt'); paint(); } },
+          zh ? `🌊 海水潮池 (${saltCount})` : `🌊 Saltwater (${saltCount})`));
+
       const topCtl = h('div', { class: 'aq-topbar' },
+        waterSeg,
         h('div', { class: 'seg' },
-          h('button', { class: curMode === 'pond' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'pond'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('pond'); paint(); } }, zh ? '后院私家鱼塘' : 'Courtyard Pond'),
-          h('button', { class: curMode === 'tank' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'tank'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('tank'); paint(); } }, zh ? '室内生态巨缸' : 'Indoor Tank')),
-        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Sprinkle Food'));
+          h('button', { class: curMode === 'pond' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'pond'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('pond'); paint(); } }, zh ? '露天池塘' : 'Outdoor'),
+          h('button', { class: curMode === 'tank' ? 'on' : '', onclick: () => { sfx.click(); profile.settings.aqMode = 'tank'; save(); game.aq && game.aq.setSceneMode && game.aq.setSceneMode('tank'); paint(); } }, zh ? '室内巨缸' : 'Indoor')),
+        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Feed'));
 
       const list = h('div', { class: 'aq-list' });
-      for (const [i, c] of profile.aquarium.entries()) {
+      for (const [i, c] of visibleEntries) {
         const isFish = c.kind === 'fish';
         const sp = SPECIES[c.id] || SPECIES.crucian;
         const nm = isFish ? L(sp) : L(SPECIALS.shiba);
@@ -1393,6 +1470,7 @@ export function createUI(game, engine) {
           row(Z('海钓防晕', 'Boat Stability'), seg([['comfort', Z('双膝缓冲稳定', 'Knee Damped')], ['steady', Z('超稳防晕', 'Ultra Steady')], ['realistic', Z('写实涌浪', 'Raw Swell')]], profile.settings.seaMotion || 'comfort', (v) => { profile.settings.seaMotion = v; save(); })),
           row(Z('镜头反馈', 'Camera Feel'), seg([['natural', Z('自然重量', 'Natural')], ['calm', Z('静谧护眼', 'Calm')], ['intense', Z('强烈反馈', 'Intense')]], profile.settings.camShake || 'natural', (v) => { profile.settings.camShake = v; save(); })),
           row(Z('特写画中画', 'Close-up Inset'), seg([[true, Z('开启 (P)', 'On (P)')], [false, Z('关闭(纯盲钓)', 'Off (Purist)')]], !!game.pipOn, (v) => { game.pipOn = v; renderWhere(); })),
+          row(Z('路亚偏振墨镜', 'Polarized Lens'), seg([[true, Z('戴上透水视鱼 (G)', 'On (Key G)')], [false, Z('摘下自然反光', 'Off (Natural)')]], !!game.polarized, (v) => { if (game.setPolarized) game.setPolarized(v); renderWhere(); })),
           row(Z('第一人称手部', '1st-Person Hands'), seg([[false, Z('关闭(清爽默认)', 'Off (Clean)')], [true, Z('开启(实验手部)', 'On (Biomech)')]], !!profile.settings.showHands, (v) => { if (game.setHandsVisible) game.setHandsVisible(v); else { profile.settings.showHands = v; save(); } })),
 
           swim && h('div', { class: 'set-sec' }, Z('钓场环境', 'Swim Environment')),
@@ -1441,7 +1519,9 @@ export function createUI(game, engine) {
   bus.on('sea-rig', () => renderWhere());
   bus.on('sea-station', () => renderWhere());
   bus.on('sea-zone', () => { renderWhere(); paintCond(true); });
+  bus.on('neighbor-zone', () => { renderWhere(); paintCond(true); });
   bus.on('pip-toggled', (on) => { renderWhere(); ui.toast(zhNow() ? (on ? '已开启水下/漂相特写窗' : '已关闭特写窗：进入纯享拟真盲钓视角') : (on ? 'Inset camera On' : 'Inset camera Off (Purist mode)')); });
+  bus.on('polarized-toggled', (on) => { renderWhere(); ui.toast(zhNow() ? (on ? '已戴上路亚偏振墨镜：水面眩光压暗，浅滩鱼影更清晰' : '已摘下偏振墨镜：恢复自然水面反光') : (on ? 'Polarized sunglasses On: surface glare cut' : 'Polarized sunglasses Off')); });
   bus.on('meal-buff-changed', () => renderLedger());
   bus.on('profile-restored', () => { renderWhere(); renderLedger(); renderRail(); });
   bus.on('season', () => { renderWhere(); paintCond(true); });
@@ -1776,6 +1856,34 @@ export function createUI(game, engine) {
     }
     // the flasher is how you find the fish; once one is on the line a small screen needs the
     // room for the fight instead
+    // Live 4-state bamboo-net targeting pill at Neighbor's Pond ('raid' mode)
+    const raidOn = game.modeId === 'raid' && playing && m && m.raidStatus;
+    raidHud.classList.toggle('hidden', !raidOn);
+    if (raidOn) {
+      const rs = m.raidStatus;
+      const spObj = rs.fishId && SPECIES[rs.fishId];
+      const fName = spObj ? L(spObj) : '';
+      let rCls = 'raid-pill ', rTxt = '';
+      if (rs.kind === 'lock') {
+        rCls += 'lock';
+        rTxt = zh ? `● 已套准【${fName}】(${rs.dist.toFixed(1)}m) · 立刻点左键下抄网！` : `● Locked [${fName}] (${rs.dist.toFixed(1)}m) · Click to scoop!`;
+      } else if (rs.kind === 'guarded') {
+        rCls += 'guarded';
+        rTxt = zh ? `◈ 镇塘【${fName}】有防盗金罩 · 移向旁边无光圈的鱼` : `◈ [${fName}] has anti-theft shield · Aim at unguarded fish`;
+      } else if (rs.kind === 'ready' || rs.kind === 'water') {
+        rCls += 'water';
+        rTxt = zh ? `○ 水面够得着 (${rs.dist.toFixed(1)}m / 8.8m) · 等鱼游进网圈再点左键` : `○ In reach (${rs.dist.toFixed(1)}m / 8.8m) · Wait for fish to enter hoop`;
+      } else if (rs.reason === 'far' || rs.kind === 'far') {
+        rCls += 'blocked';
+        rTxt = zh ? `✕ 超出 8.8m 竹竿极限 · 往近处水面收一点` : `✕ Beyond 8.8m bamboo pole reach · Aim closer`;
+      } else {
+        rCls += 'blocked';
+        rTxt = zh ? `✕ 网圈在岸边石板上 · 移进水面才能下抄网` : `✕ Over stone bank · Move reticle onto water`;
+      }
+      if (raidHud.className !== rCls) raidHud.className = rCls;
+      if (raidHud.textContent !== rTxt) raidHud.textContent = rTxt;
+    }
+
     const ice = game.modeId === 'ice' && playing && m && m.flasher && !['drill', 'augerOut', 'hand', 'tipland'].includes(m.state)
       && !(narrow && m.state === 'fight');
     flasher.classList.toggle('hidden', !ice);

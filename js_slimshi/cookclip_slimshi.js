@@ -113,9 +113,22 @@ function partGrids(F) {
   for (const o of parts) { _mk.copy(_pinv).multiply(o.matrixWorld); const e = _mk.elements; key += e[12] * 7.1 + e[13] * 3.3 + e[14] * 5.7 + e[0] + e[5] * 2 + e[10] * 3 + e[1] * 11 + e[6] * 13; }
   key = key.toFixed(6);
   if (F._partGrids && F._partGrids.key === key) return F._partGrids;
-  const NX = 72, NZ = 24, L = F.len, x0 = -0.62 * L, x1 = 0.62 * L, z0 = -F.w * 0.8, z1 = F.w * 0.8;
-  const keep = (x, z) => { if (!F.clipLocal) return true; for (const q of F.clipLocal) if (Math.abs(q.normal.y) < 0.5 && q.normal.x * x + q.normal.z * z + q.constant < -0.001) return false; return true; };
+  const NX = 72, NZ = 24;
+  let x0 = -0.62 * F.len, x1 = 0.62 * F.len, z0 = -F.w * 0.8, z1 = F.w * 0.8;
   const v = new THREE.Vector3();
+  for (const o of parts) {
+    _mk.copy(_pinv).multiply(o.matrixWorld);
+    const p = o.geometry.attributes.position;
+    const st = Math.max(1, Math.floor(p.count / 2400));
+    for (let n = 0; n < p.count; n += st) {
+      v.fromBufferAttribute(p, n).applyMatrix4(_mk);
+      if (v.x < x0) x0 = v.x - 0.004;
+      if (v.x > x1) x1 = v.x + 0.004;
+      if (v.z < z0) z0 = v.z - 0.004;
+      if (v.z > z1) z1 = v.z + 0.004;
+    }
+  }
+  const keep = (x, z) => { if (!F.clipLocal) return true; for (const q of F.clipLocal) if (Math.abs(q.normal.y) < 0.5 && q.normal.x * x + q.normal.z * z + q.constant < -0.001) return false; return true; };
   const grids = [];
   for (const o of parts) {
     const top = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN), bot = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN);
@@ -189,13 +202,15 @@ function partGrids(F) {
 function foodSolid(F) {
   if (!F || !F.fish) return null;
   F.pivot.updateMatrixWorld(true);
+  F.pivot.matrixWorld.decompose(_v, new THREE.Quaternion(), _s);
+  const k = Math.min(Math.abs(_s.x), Math.abs(_s.y), Math.abs(_s.z)) || 1;
   const inv = F.pivot.matrixWorld.clone().invert();
   const box = new THREE.Box3().setFromObject(F.pivot);
   const g = partGrids(F);
   if (!g) return null;
   return {
     name: 'food', food: true, box,
-    sd: (p) => { const q = _w.copy(p).applyMatrix4(inv); return g.sd(q.x, q.y, q.z); }
+    sd: (p) => { const q = _w.copy(p).applyMatrix4(inv); return g.sd(q.x, q.y, q.z) * k; }
   };
 }
 

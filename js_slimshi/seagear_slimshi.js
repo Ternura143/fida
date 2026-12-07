@@ -220,46 +220,288 @@ export function seaPopper() {
 }
 
 /* ---------- the live-bait rig ---------- */
-/* a circle hook: the point turns back in toward the shank, so it slides out of the throat and
-   catches in the corner of the jaw */
+const seaRigGeoCache = new Map();
+function seaCachedGeo(key, build) {
+  if (seaRigGeoCache.has(key)) return seaRigGeoCache.get(key);
+  const g = build();
+  g.userData.shared = true;
+  seaRigGeoCache.set(key, g);
+  return g;
+}
+
+/* Offshore forged tournament circle hook (管付锻造内弯鹰嘴圆钩):
+   - High-gloss platinum black-nickel / marine stainless finish (clearly visible in deep blue water)
+   - Flattened forged bend (扁平锻打钩弯防拉直) + in-turned eagle-claw needle point (内弯鹰嘴针尖) + crisp micro-barb (微倒刺)
+   - Canted ringed hook eye + glossy crimson epoxy snell whipping (朱红绑钩线结)
+   - Luminous chartreuse-green soft knot-protector bead (荧光绿夜光护结软珠)
+   - Waxed Dacron live-bait bridle loop (穿背活饵蜡线扣环) */
 export function circleHook(size = 1) {
   const g = new THREE.Group();
-  const pts = [];
-  // the shank, then a near-circular bend whose point comes back round toward the shank
-  const rr = 0.0085;
-  for (let i = 0; i <= 30; i++) {
-    const u = i / 30;
-    if (u < 0.2) pts.push(new THREE.Vector3(0, 0.022 - (u / 0.2) * 0.018, 0));
-    else {
-      const th = Math.PI + ((u - 0.2) / 0.8) * Math.PI * 1.42;
-      pts.push(new THREE.Vector3(0.0009 * (u - 0.2), 0.004 + rr * Math.sin(th), rr + rr * Math.cos(th)));
+  const unit = new THREE.Group();
+
+  const nickelMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd4dce4,
+    metalness: 0.96,
+    roughness: 0.13,
+    clearcoat: 0.60,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.5
+  });
+  const crimsonSnellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd81e18,
+    metalness: 0.06,
+    roughness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04
+  });
+  const lumeBeadMat = new THREE.MeshPhysicalMaterial({
+    color: 0x6aff7c,
+    emissive: 0x2ce850,
+    emissiveIntensity: 0.62,
+    roughness: 0.16,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.05,
+    transmission: 0.24,
+    thickness: 0.004
+  });
+  const bridleWaxMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe8d9be,
+    roughness: 0.64,
+    sheen: 0.38,
+    sheenColor: new THREE.Color(0xfff6e4)
+  });
+
+  // 1. Forged wide-gape circle hook body with flattened bend & in-turned eagle-claw needle tip
+  const hookGeo = seaCachedGeo('circle_hook_body', () => {
+    const pts = [
+      new THREE.Vector3(0, 0.0226, -0.0002),
+      new THREE.Vector3(0, 0.0135, 0.0),
+      new THREE.Vector3(0, 0.0038, 0.0004),
+      new THREE.Vector3(0.0002, -0.0032, 0.0036),
+      new THREE.Vector3(0.00045, -0.0056, 0.0092),
+      new THREE.Vector3(0.00065, -0.0022, 0.0154),
+      new THREE.Vector3(0.00075, 0.0048, 0.0176),
+      new THREE.Vector3(0.00070, 0.0106, 0.0154),
+      // Eagle-claw point sweeping >95° back inward toward the upper shank
+      new THREE.Vector3(0.00058, 0.0128, 0.0120),
+      new THREE.Vector3(0.00048, 0.0124, 0.0096)
+    ];
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const segs = 52, rad = 8;
+    const tb = new THREE.TubeGeometry(curve, segs, 0.00096, rad, false);
+    const pp = tb.attributes.position;
+    const rings = segs + 1;
+    const c = new THREE.Vector3();
+    for (let i = 0; i < rings; i++) {
+      const u = i / (rings - 1);
+      curve.getPointAt(Math.min(1, u), c);
+      // Forged flat-sided bend (u = 0.24..0.78) resists opening; needle taper over eagle-claw tip (u > 0.80)
+      const forge = Math.sin(clamp((u - 0.22) / 0.56, 0, 1) * Math.PI);
+      const needle = u > 0.80 ? Math.max(0.06, 1 - Math.pow((u - 0.80) / 0.20, 0.92) * 0.94) : 1;
+      const sx = (1 - 0.34 * forge) * needle;
+      const syz = (1 + 0.26 * forge) * needle;
+      for (let j = 0; j <= rad; j++) {
+        const idx = i * (rad + 1) + j;
+        if (idx >= pp.count) continue;
+        pp.setXYZ(
+          idx,
+          c.x + (pp.getX(idx) - c.x) * sx,
+          c.y + (pp.getY(idx) - c.y) * syz,
+          c.z + (pp.getZ(idx) - c.z) * syz
+        );
+      }
     }
-  }
-  pts.forEach((p) => p.multiplyScalar(size));
-  const curve = new THREE.CatmullRomCurve3(pts);
-  const tube = new THREE.TubeGeometry(curve, 40, 0.00085 * size, 7);
-  const m = new THREE.Mesh(tube, new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.85, roughness: 0.35 }));
-  const eye = new THREE.Mesh(new THREE.TorusGeometry(0.0021 * size, 0.0006 * size, 6, 14), m.material);
-  eye.position.y = 0.0242 * size; eye.rotation.y = Math.PI / 2;
-  g.add(m, eye);
+    tb.computeVertexNormals();
+    return tb;
+  });
+  unit.add(new THREE.Mesh(hookGeo, nickelMat));
+
+  // 2. Crisp backward micro-barb (微倒刺) on the inner throat behind the eagle-claw needle point
+  const barbGeo = seaCachedGeo('circle_hook_barb', () => {
+    const bg = new THREE.ConeGeometry(0.00048, 0.0026, 6);
+    bg.translate(0, 0.0011, 0);
+    return bg;
+  });
+  const barb = new THREE.Mesh(barbGeo, nickelMat);
+  barb.position.set(0.00060, 0.0119, 0.0118);
+  // Point backward/outward opposite the inward-sweeping eagle-claw tip
+  barb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.04, -0.36, 0.93).normalize());
+  unit.add(barb);
+
+  // 3. Heavy canted ringed hook eye (管付钩眼)
+  const eyeGeo = seaCachedGeo('circle_hook_eye', () => new THREE.TorusGeometry(0.0023, 0.00068, 8, 20));
+  const eye = new THREE.Mesh(eyeGeo, nickelMat);
+  eye.position.set(0, 0.0245, -0.0005);
+  eye.rotation.set(0, Math.PI / 2, -0.20);
+  unit.add(eye);
+
+  // 4. Crimson Snell Whipping (管付朱红绑钩线结: 9 ribbed epoxy-coated coils along upper shank)
+  const snellGeo = seaCachedGeo('circle_snell_whip', () => {
+    const prof = [];
+    const N = 36, y0 = 0.0132, y1 = 0.0218;
+    prof.push(new THREE.Vector2(0.00095, y0));
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const rib = Math.abs(Math.sin(t * Math.PI * 9)) * 0.00022;
+      const env = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
+      prof.push(new THREE.Vector2(0.00102 + (0.00046 + rib) * env, y0 + (y1 - y0) * t));
+    }
+    prof.push(new THREE.Vector2(0.00095, y1));
+    return new THREE.LatheGeometry(prof, 18);
+  });
+  const snell = new THREE.Mesh(snellGeo, crimsonSnellMat);
+  snell.position.z = -0.0001;
+  // Fluorocarbon snell leader pass-through exiting through the ringed eye
+  const fcStubGeo = seaCachedGeo('circle_fc_stub', () => {
+    const c = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.0216, 0.0007),
+      new THREE.Vector3(0, 0.0245, 0.0002),
+      new THREE.Vector3(0, 0.0315, 0.0)
+    ]);
+    return new THREE.TubeGeometry(c, 10, 0.00042, 6, false);
+  });
+  const fcStub = new THREE.Mesh(fcStubGeo, new THREE.MeshPhysicalMaterial({ color: 0xeef6fa, transparent: true, opacity: 0.72, roughness: 0.08, clearcoat: 1 }));
+  unit.add(snell, fcStub);
+
+  // 5. Luminous chartreuse-green soft knot-protector bead (荧光绿夜光护结软珠)
+  const lumeGeo = seaCachedGeo('circle_lume_bead', () => {
+    const sg = new THREE.SphereGeometry(0.0025, 16, 12);
+    sg.scale(1, 1.28, 1);
+    return sg;
+  });
+  const lumeBead = new THREE.Mesh(lumeGeo, lumeBeadMat);
+  lumeBead.position.set(0, 0.0286, -0.0001);
+  const lumeBoreGeo = seaCachedGeo('circle_lume_bore', () => new THREE.CylinderGeometry(0.00058, 0.00058, 0.0066, 8));
+  const lumeBore = new THREE.Mesh(lumeBoreGeo, new THREE.MeshBasicMaterial({ color: 0x102414 }));
+  lumeBore.position.copy(lumeBead.position);
+  unit.add(lumeBead, lumeBore);
+
+  // 6. Waxed Dacron live-bait bridle loop & cat's-paw hitch (穿背活饵蜡线扣环)
+  const bridleLoopGeo = seaCachedGeo('circle_bridle_loop', () => {
+    const loopCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.0230, 0.0012),
+      new THREE.Vector3(-0.0011, 0.0208, 0.0034),
+      new THREE.Vector3(-0.0025, 0.0168, 0.0072),
+      new THREE.Vector3(0, 0.0136, 0.0098),
+      new THREE.Vector3(0.0025, 0.0168, 0.0072),
+      new THREE.Vector3(0.0011, 0.0208, 0.0034),
+      new THREE.Vector3(0, 0.0230, 0.0012)
+    ], true);
+    return new THREE.TubeGeometry(loopCurve, 32, 0.00038, 6, true);
+  });
+  const bridleKnotGeo = seaCachedGeo('circle_bridle_knot', () => {
+    const kg = new THREE.CylinderGeometry(0.00095, 0.00105, 0.0032, 10);
+    kg.rotateX(0.68);
+    return kg;
+  });
+  const bridleLoop = new THREE.Mesh(bridleLoopGeo, bridleWaxMat);
+  const bridleKnot = new THREE.Mesh(bridleKnotGeo, bridleWaxMat);
+  bridleKnot.position.set(0, 0.0218, 0.0022);
+  unit.add(bridleLoop, bridleKnot);
+
+  unit.scale.setScalar(size);
+  g.add(unit);
   return g;
 }
 
 export function liveRig() {
-  const lead = new THREE.MeshStandardMaterial({ color: 0x6f7378, roughness: 0.55, metalness: 0.35 });
-  // a 120 g egg sinker: 52 mm long, bored through
+  // 1. 120 g streamlined through-bored olive sinker (通心流线橄榄铅 + 黄铜护线内管)
   const sinker = new THREE.Group();
-  const egg = new THREE.Mesh(new THREE.SphereGeometry(0.0145, 24, 16), lead); egg.scale.set(1, 1.8, 1);
-  const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.054, 10), new THREE.MeshBasicMaterial({ color: 0x15171a }));
-  sinker.add(egg, bore);
-  // a bead to protect the knot and a barrel swivel
-  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.0035, 12, 10), new THREE.MeshPhysicalMaterial({ color: 0xe8402a, roughness: 0.2, clearcoat: 1 }));
+  const leadMat = new THREE.MeshPhysicalMaterial({
+    color: 0x929aa4,
+    metalness: 0.80,
+    roughness: 0.28,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.32
+  });
+  const brassInsertMat = new THREE.MeshStandardMaterial({
+    color: 0xd8b24c,
+    metalness: 0.94,
+    roughness: 0.20
+  });
+  const oliveGeo = seaCachedGeo('olive_sinker_body', () => {
+    const prof = [];
+    const N = 28, hHalf = 0.026;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, y = -hHalf + u * hHalf * 2;
+      const t = Math.abs(y) / hHalf;
+      // Hydrodynamic olive contour with flat chamfered nose/tail lands + subtle central waist band
+      const r = t > 0.94
+        ? 0.0024 + (1 - t) / 0.06 * 0.0016
+        : 0.0036 + Math.pow(Math.cos(t * Math.PI * 0.5), 0.78) * 0.0108 + (Math.abs(t) < 0.05 ? 0.00025 : 0);
+      prof.push(new THREE.Vector2(r, y));
+    }
+    return new THREE.LatheGeometry(prof, 28);
+  });
+  const grommetGeo = seaCachedGeo('olive_grommet', () => new THREE.TorusGeometry(0.0023, 0.00062, 8, 18));
+  const boreGeo = seaCachedGeo('olive_bore', () => new THREE.CylinderGeometry(0.00185, 0.00185, 0.0535, 12));
+  const egg = new THREE.Mesh(oliveGeo, leadMat);
+  const bore = new THREE.Mesh(boreGeo, new THREE.MeshBasicMaterial({ color: 0x121518 }));
+  const gTop = new THREE.Mesh(grommetGeo, brassInsertMat); gTop.rotation.x = Math.PI / 2; gTop.position.y = 0.0261;
+  const gBot = new THREE.Mesh(grommetGeo, brassInsertMat); gBot.rotation.x = Math.PI / 2; gBot.position.y = -0.0261;
+  sinker.add(egg, bore, gTop, gBot);
+
+  // 2. Shock-absorbing luminous cushion bead (防撞夜光护结豆)
+  const bead = new THREE.Group();
+  const cushionGeo = seaCachedGeo('rig_lume_bead', () => {
+    const sg = new THREE.SphereGeometry(0.0038, 18, 14);
+    sg.scale(1, 1.22, 1);
+    return sg;
+  });
+  const cushionMat = new THREE.MeshPhysicalMaterial({
+    color: 0x62ff82,
+    emissive: 0x2ae052,
+    emissiveIntensity: 0.52,
+    roughness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transmission: 0.24,
+    thickness: 0.005
+  });
+  const beadCore = new THREE.Mesh(cushionGeo, cushionMat);
+  const beadBore = new THREE.Mesh(
+    seaCachedGeo('rig_bead_bore', () => new THREE.CylinderGeometry(0.0009, 0.0009, 0.0094, 10)),
+    new THREE.MeshBasicMaterial({ color: 0x102214 })
+  );
+  bead.add(beadCore, beadBore);
+
+  // 3. Heavy-duty offshore stainless rolling barrel swivel (高强不锈钢美式滚珠转环)
   const swivel = new THREE.Group();
-  const brass = new THREE.MeshStandardMaterial({ color: 0x3a3a3c, metalness: 0.9, roughness: 0.3 });
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0024, 0.011, 12), brass);
-  const e1 = new THREE.Mesh(new THREE.TorusGeometry(0.0022, 0.0007, 6, 12), brass); e1.position.y = 0.0075;
-  const e2 = e1.clone(); e2.position.y = -0.0075;
-  swivel.add(barrel, e1, e2);
+  const swivelBarrelMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb8c2cc,
+    metalness: 0.96,
+    roughness: 0.16,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.1
+  });
+  const swivelRingMat = MAT.chrome();
+  const barrelGeo = seaCachedGeo('barrel_swivel_body', () => {
+    const prof = [
+      new THREE.Vector2(0.0009, -0.0062),
+      new THREE.Vector2(0.0022, -0.0055),
+      new THREE.Vector2(0.00265, -0.0042),
+      new THREE.Vector2(0.00265, -0.0012),
+      new THREE.Vector2(0.00215, -0.0006),
+      new THREE.Vector2(0.00215, 0.0006),
+      new THREE.Vector2(0.00265, 0.0012),
+      new THREE.Vector2(0.00265, 0.0042),
+      new THREE.Vector2(0.0022, 0.0055),
+      new THREE.Vector2(0.0009, 0.0062)
+    ];
+    return new THREE.LatheGeometry(prof, 18);
+  });
+  const stemGeo = seaCachedGeo('barrel_swivel_stem', () => new THREE.CylinderGeometry(0.00072, 0.00072, 0.0155, 8));
+  const sEyeGeo = seaCachedGeo('barrel_swivel_eye', () => {
+    const tg = new THREE.TorusGeometry(0.0023, 0.00068, 8, 18);
+    tg.scale(0.88, 1.12, 1);
+    return tg;
+  });
+  const barrel = new THREE.Mesh(barrelGeo, swivelBarrelMat);
+  const stem = new THREE.Mesh(stemGeo, swivelRingMat);
+  const e1 = new THREE.Mesh(sEyeGeo, swivelRingMat); e1.position.y = 0.0086;
+  const e2 = new THREE.Mesh(sEyeGeo, swivelRingMat); e2.position.y = -0.0086; e2.rotation.y = Math.PI / 2;
+  swivel.add(barrel, stem, e1, e2);
+
   const hook = circleHook(1.3);
   for (const o of [sinker, bead, swivel, hook]) o.traverse((x) => { if (x.isMesh) x.castShadow = true; });
   return { sinker, bead, swivel, hook };

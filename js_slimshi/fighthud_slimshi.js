@@ -118,6 +118,8 @@ export function createFightHud(h, game) {
   const edge = h('div', { id: 'dangeredge' });
 
   let ghost = 1, seen = false, runT = 0, landed0 = false, tired0 = false, sx = null, vx = 0, feelKg = 0, onBeat = null;
+  let pumpHoldT = 0, heldPumpCls = 'pump-badge', heldPumpTxt = '';
+  let tagHoldT = 0, heldTagTxt = '', heldArrowTxt = '';
   const F = { card, fishbar, edge };
   // the beats of a fight, each said once: 'tiring' when its strength first runs low, 'land' when it can be landed
   F.onBeat = (fn) => { onBeat = fn; };
@@ -128,6 +130,8 @@ export function createFightHud(h, game) {
     coverAlert.classList.remove('on');
     abrasionRow.classList.add('hidden');
     pumpBadge.textContent = ''; pumpBadge.className = 'pump-badge';
+    pumpHoldT = 0; heldPumpTxt = ''; tagHoldT = 0; heldTagTxt = ''; heldArrowTxt = '';
+    if (game && game._snagRing) game._snagRing.group.visible = false;
     edge.style.opacity = 0; ghost = 1; seen = false; runT = 0; landed0 = false; tired0 = false; sx = null, vx = 0;
   };
 
@@ -193,45 +197,58 @@ export function createFightHud(h, game) {
       abrasionRow.querySelector('.spool i').style.width = `${abrPct}%`;
     }
 
-    /* Pump + Wind live rhythm badge (shown for reel fights on fish >= 2.0 kg or whenever pumping) */
-    const showPump = !tai && !!f.usePump && !f.canLand && (c.weightKg >= 2.0 || f.pumpLift || f.windWindow || f.grinding || (f.pumpSlack || 0) > 0.03);
+    /* Calm, non-flickering Pump + Wind rhythm pill (>= 2.0s dwell lock unless urgent overload) */
+    pumpHoldT = Math.max(0, pumpHoldT - dt);
+    const showPump = !tai && !!f.usePump && !f.canLand && (c.weightKg >= 1.8 || f.pumpLift || f.dualCoop || f.windWindow || f.grinding);
     if (showPump) {
-      let pCls = 'pump-badge', pTxt = '';
+      let wantCls = 'pump-badge', wantTxt = '';
+      let urgentPump = false;
       if (f.grinding) {
-        pCls += ' grind';
-        pTxt = Z ? '⚠️ 顶牛硬摇 0.22×！松左键，改按 右键/W 扬竿 ▲' : '⚠️ Grinding 0.22×! Release LMB, hold RMB/W ▲';
+        wantCls += ' grind';
+        wantTxt = Z ? '⚠ 红区过载 · 松开左键' : '⚠ Red Zone · Release LMB';
+        urgentPump = true;
+      } else if (f.dualCoop) {
+        wantCls += ' wind';
+        wantTxt = Z ? '⚡ 双键连携 · 自动抽收中' : '⚡ Dual-Hold · Auto Pump & Wind';
       } else if (f.windWindow && game.input && game.input.down) {
-        pCls += ' wind';
-        pTxt = Z ? '⚡ 压竿快收 2.0× 收虚线中 ▼' : '⚡ Wind on Drop 2.0× Recovering slack ▼';
+        wantCls += ' wind';
+        wantTxt = Z ? '↻ 压竿快收 2×' : '↻ Fast Wind 2×';
       } else if (f.pumpTopped || (!f.pumpLift && (f.windWindow || (f.pumpSlack || 0) > 0.025))) {
-        pCls += ' drop';
-        pTxt = Z ? '松右键 + 左键压竿快收 ▼' : 'Release RMB + Hold LMB Wind ▼';
+        wantCls += ' drop';
+        wantTxt = Z ? '▼ 松右键 · 按左键快收' : '▼ Drop & Hold LMB';
       } else if (f.pumpLift) {
-        pCls += ' lifting';
-        pTxt = Z ? '▲ 正在高扬拔鱼… 到顶松手快收' : '▲ Pumping fish in… Release at top';
-      } else if (!f.paying) {
-        pCls += ' up';
-        pTxt = Z ? '右键/W 扬竿拔鱼 ▲' : 'Hold RMB/W · Pump Up ▲';
+        wantCls += ' lifting';
+        wantTxt = Z ? '▲ 扬竿拔鱼中' : '▲ Pumping Up';
+      } else {
+        wantCls += ' up';
+        wantTxt = Z ? '▲ 右键拔鱼 · 左键收线' : '▲ RMB Pump · LMB Reel';
       }
-      if (pumpBadge.className !== pCls) pumpBadge.className = pCls;
-      if (pumpBadge.textContent !== pTxt) pumpBadge.textContent = pTxt;
+      if (!heldPumpTxt || urgentPump || pumpHoldT <= 0) {
+        if (wantTxt !== heldPumpTxt) {
+          heldPumpCls = wantCls;
+          heldPumpTxt = wantTxt;
+          pumpHoldT = urgentPump ? 1.4 : 2.1;
+        }
+      }
+      if (pumpBadge.className !== heldPumpCls) pumpBadge.className = heldPumpCls;
+      if (pumpBadge.textContent !== heldPumpTxt) pumpBadge.textContent = heldPumpTxt;
     } else if (pumpBadge.textContent) {
       pumpBadge.textContent = '';
       pumpBadge.className = 'pump-badge';
+      heldPumpTxt = '';
     }
 
-    /* fish bar */
+    /* fish bar (calm >= 2.2s dwell lock so text never flashes unreadably fast) */
     const big = c.kind === 'shiba' ? true : c.weightKg >= 2.5 || (c.rarity || 0) >= 3;
     if (!seen && f.dist < 6 && f.depthFrac < 0.5) seen = true;
-    const name = c.kind === 'fish' && seen ? L(SPECIES[c.id]) : c.kind === 'shiba' && seen ? L(SPECIALS.shiba) : (Z ? '看不清的鱼' : 'Something heavy');
+    const name = c.kind === 'fish' && seen ? L(SPECIES[c.id]) : c.kind === 'shiba' && seen ? L(SPECIALS.shiba) : (Z ? '水下有货' : 'Fish on');
     const nm = fishbar.querySelector('.nm');
-    const nmHtml = `${big ? `<b>${Z ? '大鱼' : 'Big fish'}</b>` : ''}<span>${name}</span>`;
+    const nmHtml = `${big ? `<b>${Z ? '大鱼' : 'Big'}</b>` : ''}<span>${name}</span>`;
     if (nm._h !== nmHtml) { nm.innerHTML = nmHtml; nm._h = nmHtml; }
     const st = clamp(f.stamina, 0, 1);
-    ghost = Math.max(st, ghost - 0.22 * dt);       // the lost strength drains away behind the bar
+    ghost = Math.max(st, ghost - 0.22 * dt);
     fishbar.querySelector('.fill').style.width = `${(st * 100).toFixed(1)}%`;
     fishbar.querySelector('.ghost').style.width = `${(ghost * 100).toFixed(1)}%`;
-    // which way it is going on screen, from where the fish projects, smoothed
     if (m.fishPos && game.camera) {
       const q = m.fishPos.clone().project(game.camera);
       const x = q.x * W * 0.5;
@@ -239,48 +256,56 @@ export function createFightHud(h, game) {
       sx = x;
     }
     runT = Math.max(0, runT - dt);
+    tagHoldT = Math.max(0, tagHoldT - dt);
     const tiring = !f.canLand && (st < 0.32);
     const running = runT > 0 || (f.behaviour === 'run' && st > 0.25);
     const swing = f.canLand && game.canSwing && game.canSwing(c);
     const tag = fishbar.querySelector('.txt'), arrow = fishbar.querySelector('.arrow'), key = fishbar.querySelector('.cap.land');
-    // a phone has room for a few words only: the same thing, said shorter
-    const sm = W < 520;
-    if (f.canLand) {
-      tag.textContent = swing ? (Z ? (sm ? '没劲了 · 飞鱼' : '没劲了 · 直接飞鱼上岸') : (sm ? 'Spent · swing' : 'Spent · swing it in'))
-        : Z ? (sm ? '没劲了 · 抄网' : `没劲了 · 超过 ${game.liftKg ? game.liftKg().toFixed(1) : ''} kg 飞鱼上限，抄网`)
-          : (sm ? 'Spent · net it' : `Spent · over the ${game.liftKg ? game.liftKg().toFixed(1) : ''} kg lift, net it`);
-      key.textContent = game.input.touch ? (Z ? (swing ? '点“飞鱼”' : '点“抄网”') : (swing ? 'Tap Swing' : 'Tap Net')) : (Z ? '空格' : 'Space');
-      arrow.textContent = '';
-    } else if (tiring) {
-      tag.textContent = f.dist > f.landDist + 2 ? (Z ? (sm ? '它累了 · 往脚下带' : '它累了 · 稳住，往脚下带') : (sm ? 'Tiring · lead it in' : 'It is tiring · steady, lead it in'))
-        : (Z ? (sm ? '快没劲了' : '快没劲了 · 再收一点') : (sm ? 'Nearly spent' : 'Nearly spent · a little more'));
-      key.textContent = ''; arrow.textContent = '';
-    } else if (f.behaviour === 'jump') {
-      tag.textContent = Z ? '跳了！松一松' : 'It jumped! Ease off'; key.textContent = ''; arrow.textContent = '';
-    } else if (f.behaviour === 'headshake') {
-      tag.textContent = Z ? '深水猛摆头洗鳃 · 稳住竿角！' : 'Deep head-shake · keep steady pressure!'; key.textContent = ''; arrow.textContent = '';
-    } else if (running) {
-      const side = Math.abs(vx) > W * 0.02 ? (vx > 0 ? '→' : '←') : '';
-      arrow.textContent = side;
-      tag.textContent = f.paying ? (Z ? '在冲 · 让它拉走线' : 'Running · let it take line') : (Z ? '在冲 · 别硬顶' : 'Running · do not lock up');
-      key.textContent = '';
-    } else {
-      arrow.textContent = '';
-      tag.textContent = f.behaviour === 'dig' ? (Z ? '往底下钻' : 'Diving') : f.behaviour === 'rise' ? (Z ? '在往上走' : 'Coming up') : (Z ? '在和你较劲' : 'Holding');
-      key.textContent = '';
-    }
 
-    /* Structure Rush & Cover Scraping urgent alert banner */
+    let nextTag = '', nextArrow = '', nextKey = '', urgentTag = false;
+    if (f.canLand) {
+      nextTag = swing ? (Z ? '乏了 · 飞鱼上岸' : 'Spent · Swing in') : (Z ? '翻白了 · 下抄网' : 'Spent · Net it');
+      nextKey = game.input.touch ? (Z ? (swing ? '点飞鱼' : '点抄网') : (swing ? 'Swing' : 'Net')) : (Z ? '空格' : 'Space');
+      urgentTag = true;
+    } else if (v > 0.92) {
+      nextTag = Z ? '⚠ 红区！松手放线' : '⚠ Red zone! Ease off';
+      urgentTag = true;
+    } else if (f.behaviour === 'jump') {
+      nextTag = Z ? '跃出水面 · 松手护线' : 'Jumping · Ease off';
+      urgentTag = true;
+    } else if (tiring) {
+      nextTag = Z ? '体力见底 · 往近处收' : 'Tiring · Lead it close';
+    } else if (running) {
+      nextArrow = Math.abs(vx) > W * 0.02 ? (vx > 0 ? '→' : '←') : '';
+      nextTag = Z ? '发力冲刺 · 顺势卸力' : 'Running · Let drag work';
+    } else {
+      nextTag = Z ? '稳住竿角 · 消耗体力' : 'Steady rod · Tire it out';
+    }
+    if (!heldTagTxt || urgentTag || tagHoldT <= 0) {
+      if (nextTag !== heldTagTxt || urgentTag) {
+        heldTagTxt = nextTag;
+        heldArrowTxt = nextArrow;
+        tagHoldT = urgentTag ? 1.2 : 2.4;
+      }
+    }
+    if (tag.textContent !== heldTagTxt) tag.textContent = heldTagTxt;
+    if (arrow.textContent !== heldArrowTxt) arrow.textContent = heldArrowTxt;
+    if (key.textContent !== nextKey) key.textContent = nextKey;
+
+    /* Clear, Directional Structure Escape Banner (4x slower chafe + explicit left/right arrow) */
     const covActive = !f.canLand && (!!f.coverTarget || !!f.inCover);
     coverAlert.classList.toggle('on', covActive);
     if (covActive) {
-      const liftKey = tai ? (Z ? '左键' : 'LMB') : (Z ? '右键/W' : 'RMB/W');
+      const dirWord = (f.coverSide || 1) < 0 ? (Z ? '⬅ 鼠标往左带' : '⬅ Pull Left') : (Z ? '➡ 鼠标往右带' : '➡ Pull Right');
+      const liftWord = tai ? (Z ? '按住左键抬竿' : 'Hold LMB') : (Z ? '按住右键扬竿' : 'Hold RMB');
       const alertMsg = f.inCover
-        ? (Z ? `⚠️ 子线正在蹭障碍（磨线 ${Math.round(abr * 100)}%）！快按住 ${liftKey} 高扬拔出来！` : `⚠️ Scraping cover (${Math.round(abr * 100)}% chafe)! Hold ${liftKey} to pull clear!`)
-        : (Z ? `⚠️ 鱼冲向障碍！快按住 ${liftKey} 高扬顶住！` : `⚠️ Rushing for cover! Hold ${liftKey} high to turn it!`);
+        ? (Z ? `${dirWord} + ${liftWord} · 拔出障碍区！` : `${dirWord} + ${liftWord} · Pull clear!`)
+        : (Z ? `鱼窜向障碍 · ${dirWord} + ${liftWord}！` : `Bolting to snag · ${dirWord} + ${liftWord}!`);
       if (coverTxt.textContent !== alertMsg) coverTxt.textContent = alertMsg;
-      const turnProg = f.coverTarget ? clamp((f.coverTarget.turnT || 0) / Math.max(0.2, f.coverTarget.turnNeed || 1.2), 0, 1) : (f.inCover ? 0 : 1);
-      coverTurnFill.style.width = `${(turnProg * 100).toFixed(1)}%`;
+      const turnProg = f.coverTarget ? clamp((f.coverTarget.turnT || 0) / Math.max(0.2, f.coverTarget.turnNeed || 1.0), 0, 1) : 0;
+      const escProg = clamp(f.escapeProg || 0, 0, 1);
+      const prog = Math.max(turnProg, escProg);
+      coverTurnFill.style.width = `${(prog * 100).toFixed(1)}%`;
     }
     fishbar.classList.toggle('big', big);
     fishbar.classList.toggle('tiring', tiring);

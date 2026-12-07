@@ -96,7 +96,7 @@ void main(){
 }`;
 
 const POND_FRAG = /* glsl */`
-uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver;
+uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed;
 uniform vec2 uFlow;
 uniform sampler2D uNormal, uRefl, uBed, uFoam;
 uniform vec4 uBedRect;     // minX, minZ, sizeX, sizeZ
@@ -146,7 +146,6 @@ void main(){
   if (below) {
     // Looking up from under the surface: Snell's window, then total internal reflection.
     vec3 Nd = -N;
-    float c = dot(V, Nd);
     float win = smoothstep(0.62, 0.72, -dot(-V, vec3(0.0, 1.0, 0.0)) );
     vec3 skyc = textureCubeUV(envMap, refract(-V, Nd, 1.33), 0.05).rgb * uEnvI;
     vec3 col = mix(uUnderFog * 0.6, skyc * 0.9 + uUnderFog * 0.3, win);
@@ -160,8 +159,10 @@ void main(){
 
   float NdV = max(dot(N, V), 0.0);
   // a real surface is never a perfect mirror at the horizon: the chop tilts facets toward the
-  // eye, so cap the Fresnel and keep some of the water's own colour in the far band
+  // eye, so cap the Fresnel and keep some of the water's own colour in the far band.
+  // Polarized sunglasses cut S-polarized sky glare right off the water surface.
   float fres = min(0.02 + 0.98 * pow(1.0 - NdV, 5.0), 0.88);
+  fres *= mix(1.0, 0.28, uPolarized);
 
   vec3 R = reflect(-V, N);
   R.y = abs(R.y);
@@ -175,112 +176,120 @@ void main(){
     ru.xy += N.xz * 0.9 * ru.w * 0.06;
     // five taps smeared along the wave slope: water breaks a reflection into streaks rather
     // than mirroring it, and the smear grows with distance
-    // the smear is in projected coordinates: a few pixels' worth, growing a little with
-    // distance. (Scaling it with the full view distance washes the mirror out to sky.)
     float sm = (0.0012 + min(viewDist, 50.0) * 0.00010) * ru.w;
     vec3 planar = texture2DProj(uRefl, ru).rgb * 0.36;
     planar += texture2DProj(uRefl, ru + vec4( sm * 1.4, sm * 0.5, 0.0, 0.0)).rgb * 0.16;
     planar += texture2DProj(uRefl, ru + vec4(-sm * 1.4, -sm * 0.5, 0.0, 0.0)).rgb * 0.16;
     planar += texture2DProj(uRefl, ru + vec4( sm * 0.6, sm * 2.2, 0.0, 0.0)).rgb * 0.16;
     planar += texture2DProj(uRefl, ru + vec4(-sm * 0.6, -sm * 2.2, 0.0, 0.0)).rgb * 0.16;
-    // the mirror keeps the far bank in it (that is what makes distant water dark); only the
-    // very far field, past the reflected geometry, gives way to the sky
     refl = mix(planar, skyRefl, smoothstep(90.0, 260.0, viewDist));
   }
   // past the edge of the reflection buffer the projected lookup would clamp to its border
-  // (a bright smear right at the far shore). Fade the planar term out before it gets there.
   if (uUseRefl > 0.5) {
     vec2 rq = vRefl.xy / max(vRefl.w, 1e-4);
     float inside = smoothstep(0.0, 0.06, rq.x) * smoothstep(1.0, 0.94, rq.x)
                  * smoothstep(0.0, 0.06, rq.y) * smoothstep(1.0, 0.94, rq.y);
-    // and the water seen at a grazing angle is mostly its own colour, not the air above it
     refl = mix(mix(skyRefl, uDeep * 1.6, 0.55), refl, inside);
   }
 
-  // Depth of water under this point, from the baked bed map (with gentle ripple refraction).
-  vec2 buv0 = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+  // Depth of water under this point from the baked bed map, feathered smoothly across uBedRect
+  // boundaries into uBedMax so no rectangular seam ever appears.
   float depth = uBedMax;
-  if (buv0.x > 0.0 && buv0.x < 1.0 && buv0.y > 0.0 && buv0.y < 1.0) {
-    depth = texture2D(uBed, buv0).r * uBedMax;
-    vec2 buvR = (vWorld.xz + N.xz * clamp(depth * 0.16, 0.0, 0.28) - uBedRect.xy) / uBedRect.zw;
-    if (buvR.x > 0.002 && buvR.x < 0.998 && buvR.y > 0.002 && buvR.y < 0.998) {
-      depth = mix(depth, texture2D(uBed, buvR).r * uBedMax, 0.65);
+  if (uHasBed > 0.5) {
+    vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+    float edgeFade = smoothstep(0.0, 0.14, buv.x) * smoothstep(1.0, 0.86, buv.x)
+                   * smoothstep(0.0, 0.14, buv.y) * smoothstep(1.0, 0.86, buv.y);
+    if (edgeFade > 0.0001) {
+      vec2 buvC = clamp(buv, 0.001, 0.999);
+      float sampledDepth = texture2D(uBed, buvC).r * uBedMax;
+      vec2 buvR = clamp((vWorld.xz + N.xz * clamp(sampledDepth * 0.16, 0.0, 0.28) - uBedRect.xy) / uBedRect.zw, 0.001, 0.999);
+      sampledDepth = mix(sampledDepth, texture2D(uBed, buvR).r * uBedMax, 0.65);
+      depth = mix(uBedMax, sampledDepth, edgeFade);
     }
   }
-  // Snell's law underwater optical path: refracted ray into water (n = 1.333) has cos(theta_w) >= 0.661,
-  // preventing grazing-angle shallow shoals (0 ~ 1.2 m) from turning artificially opaque!
+
+  // Snell's law underwater optical path: refracted ray into water (n = 1.333) has cosSub >= 0.661
   float sin2Air = clamp(1.0 - V.y * V.y, 0.0, 1.0);
-  float cosSub = sqrt(max(0.437, 1.0 - sin2Air * 0.5625));
-  float path = depth / cosSub;
-  float absorbK = (0.34 + uMurk * 2.15) / max(uClarity, 0.08);
-  // Multi-channel Beer-Lambert extinction: red absorbs fastest, shifting clear water from
-  // warm sandy-jade shallows (0 ~ 1.2 m) into deep emerald/teal pools (2.5 m+).
-  vec3 beerRGB = exp(-path * absorbK * vec3(1.45, 0.78, 0.92));
-  float trans = dot(beerRGB, vec3(0.22, 0.56, 0.22));
-  float shallowWindow = (1.0 - smoothstep(0.18, 1.35, depth)) * clamp(uClarity * (1.0 - uMurk * 0.9), 0.0, 1.25);
-  float deepGrad = smoothstep(0.75, 2.75, depth);
-  vec3 midEmerald = mix(uShallow, uDeep * 1.45 + vec3(0.0, 0.035, 0.028), 0.52);
-  vec3 body = mix(mix(uShallow, midEmerald, smoothstep(0.12, 1.3, depth)), uDeep, deepGrad);
-  body = mix(body, uShallow * beerRGB, trans * 0.35);
-  // the season in the water: a summer bloom turns still water greener and murkier, autumn a
-  // little tea-brown from leaf litter, winter water clears and goes cold blue-grey
+  float cosSub = sqrt(max(0.4375, 1.0 - sin2Air * 0.5625));
+  float optPath = depth / cosSub;
+
+  // Polarized lenses enhance subsurface clarity across shallow-to-mid water (< 5 m) while keeping deep pools rich
+  float polShallow = uPolarized * exp(-depth * 0.34);
+  float absorbK = ((0.38 + uMurk * 2.10) / max(uClarity, 0.08)) * mix(1.0, 0.72, polShallow);
+  // Continuous multi-spectral Beer-Lambert extinction (red fastest, green second, blue-cyan furthest)
+  vec3 sigmaRGB = absorbK * vec3(1.52, 0.80, 0.62);
+  vec3 beer = exp(-optPath * sigmaRGB);
+  float trans = dot(beer, vec3(0.22, 0.50, 0.28));
+
+  // Pure exponential spectral progression: clear pebbles (0~0.8 m) -> jade/emerald (0.8~4 m) -> deep pool (6 m+)
+  float midEmeraldW = clamp((beer.g * 0.54 + beer.b * 0.46) - beer.r * 0.92, 0.0, 1.0);
+  vec3 midEmerald = mix(uShallow, uDeep * 1.48 + vec3(0.0, 0.038, 0.032), 0.54);
+  vec3 body = mix(uDeep, uShallow, beer);
+  body = mix(body, midEmerald, midEmeraldW * 0.82);
+
+  // the season in the water: summer greener, autumn tea-tinted, winter cold blue-grey
   body = mix(body, body * vec3(0.86, 1.12, 0.84) + vec3(0.0, 0.012, 0.0), uSeasonW.y * 0.8);
   body = mix(body, body * vec3(1.08, 1.0, 0.82), uSeasonW.z * 0.6);
   body = mix(body, body * vec3(0.9, 0.98, 1.12), uSeasonW.w * 0.7);
-  // light that scatters back out of the water body
   float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
   body *= 0.35 + 0.65 * sunUp + uNight * 0.2;
   body += uScum * uMurk * 0.35 * (0.6 + 0.4 * sin(uv.x * 0.7 + uv.y * 0.5));
 
   vec3 H = normalize(uSunDir + V);
   float nh = max(dot(N, H), 0.0);
-  // sun glitter: a tight core plus a broad field of sparks broken up by the fine chop, so the
-  // sun path is a scatter of points rather than one smooth lobe
+  // sun glitter broken up by fine chop; polarized lenses tame harsh sun sparkles
   float grain = texture2D(uNormal, uv * 2.3 + vec2(t * 0.05, -t * 0.04)).r
               * texture2D(uNormal, uv * 5.1 - vec2(t * 0.07, t * 0.06)).g;
   float spec = pow(nh, 900.0) * 9.0 + pow(nh, 120.0) * 1.6 * smoothstep(0.25, 0.75, grain) + pow(nh, 30.0) * 0.1;
-  // Slightly soften planar mirror weight in crystal-clear <1.0 m shallows so riverbed pebbles & cover read clearly
-  float shallowF = clamp(fres * mix(1.0, 0.76, clamp(shallowWindow * 0.65, 0.0, 0.65)), 0.02, 0.88);
+  spec *= mix(1.0, 0.45, uPolarized);
+
+  float shallowF = clamp(fres * mix(1.0, 0.76, trans * 0.45), 0.005, 0.88);
   vec3 col = mix(body, refl, shallowF) + uSunColor * spec * sunUp;
 
-  // the shoreline: a still lake has no foam collar — it has a dark wet line where the water
-  // thins over the bed and takes the bank's colour. (Foam belongs to the river and the sea.)
-  float edge = 1.0 - smoothstep(0.0, 0.07, depth);
-  if (edge > 0.001) {
-    col = mix(col, uDeep * 0.5 * (0.5 + 0.5 * uNight), edge * edge * 0.42);
+  // Shoreline (< 0.35 m): wet capillary darkening margin where thin water meets bank & stones
+  float wetBand = (1.0 - smoothstep(0.0, 0.35, depth)) * uHasBed;
+  float meniscus = (1.0 - smoothstep(0.0, 0.09, depth)) * uHasBed;
+  if (wetBand > 0.001) {
+    vec3 wetCol = mix(uDeep * 0.48, uShallow * 0.36, 0.32) * (0.45 + 0.55 * sunUp + uNight * 0.35);
+    col = mix(col, wetCol, wetBand * 0.20 + meniscus * 0.26);
   }
 
-  // White water. A riffle is not a texture laid on the surface: it is where the flow is fast
-  // and shallow, so the water breaks into small standing waves and lace. Draw two stretched
-  // noise fields scrolled at the current's speed, weight them by shallowness AND by the
-  // surface slope (a standing wave has a steep face), and keep the lace broken.
+  // White water & delicate < 0.35 m shoreline micro-foam lace
   float foamA = 0.0;
   if (uRiver > 0.0) {
-    // streaks run downstream: stretch the lookup along the flow, scroll it fast
     vec2 dir = normalize(uFlow + 1e-4);
     vec2 su = vec2(dot(uv, dir), dot(uv, vec2(-dir.y, dir.x)));
     float f1 = texture2D(uFoam, su * vec2(0.16, 0.55) - vec2(t * 0.30, 0.0)).r;
     float f2 = texture2D(uFoam, su * vec2(0.42, 1.20) + vec2(0.37 - t * 0.45, 0.0)).r;
-    float shallowRiff = 1.0 - smoothstep(0.10, 0.75, depth);
+    float shallowRiff = exp(-depth * 2.4);
     float steep = smoothstep(0.02, 0.30, length(N.xz));
     float lace = f1 * 0.62 + f2 * 0.55;
-    // a standing wave's crest is a thin bright line; between them the water is clear
-    foamA = clamp(smoothstep(0.62, 0.9, lace) * (0.4 + 0.6 * shallowRiff) * uRiver
+    foamA = clamp(smoothstep(0.62, 0.9, lace) * (0.38 + 0.62 * shallowRiff) * uRiver
                 + shallowRiff * steep * smoothstep(0.45, 0.8, f2) * 1.1, 0.0, 1.0);
-    col = mix(col, vec3(0.92, 0.95, 0.95) * (0.1 + 0.9 * sunUp) * (1.0 - uNight * 0.6), foamA * 0.9);
+  }
+  if (wetBand > 0.001) {
+    float sf1 = texture2D(uFoam, uv * 0.52 + vec2(t * 0.022, -t * 0.016) - fl * 0.16).r;
+    float sf2 = texture2D(uFoam, uv * 1.25 - vec2(t * 0.031, t * 0.021) - fl * 0.26).r;
+    float fineFoam = smoothstep(0.60, 0.88, sf1 * 0.56 + sf2 * 0.52);
+    float lap = 0.55 + 0.45 * sin(depth * 24.0 - t * (1.35 + uRiver * 1.6) + sf1 * 2.4);
+    float shoreLace = wetBand * smoothstep(0.006, 0.055, depth) * fineFoam * lap
+                    * (0.13 * clamp(uWave, 0.0, 1.5) + 0.38 * uRiver);
+    foamA = clamp(max(foamA, shoreLace), 0.0, 1.0);
+  }
+  if (foamA > 0.001) {
+    col = mix(col, vec3(0.92, 0.95, 0.95) * (0.12 + 0.88 * sunUp) * (1.0 - uNight * 0.6), foamA * 0.88);
   }
 
-  // Clear shallow transmission (0 ~ 1.2 m) transitioning smoothly to rich opacity in deep pools (2.5 m+)
-  float clearTrans = clamp(trans * (0.94 + shallowWindow * 0.16), 0.0, 0.96);
-  float baseAlpha = clamp(1.0 - clearTrans, 0.08, 0.97);
+  // Continuous exponential transmittance from crystal-clear shallows to deep pool opacity
+  float clearTrans = clamp(trans * mix(0.93, 0.97, polShallow), 0.0, 0.96);
+  float baseAlpha = clamp(1.0 - clearTrans, 0.05, 0.985);
   float alpha = mix(baseAlpha, 1.0, shallowF);
   alpha = max(alpha, clamp(spec * sunUp * 0.28, 0.0, 0.95));
-  alpha = max(alpha, foamA * 0.9);
-  alpha *= smoothstep(0.0, 0.055, depth);         // soft contact with the shore
-  // Height fog pools low. A flat sheet of water at y = 0 therefore takes far more of it than
-  // the hills standing behind it, and a full mix turns the far surface into a pale band that
-  // sits *in front of* the darker land. Water goes to its own deep colour with distance, and
-  // only takes a capped share of the haze.
+  alpha = max(alpha, foamA * 0.88);
+  if (uHasBed > 0.5) {
+    alpha *= smoothstep(0.0, 0.075, depth);
+  }
+
   float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
   vec3 waterHaze = mix(uDeep * (0.9 + 0.5 * uNight), fogColor, 0.42);
   float fogF = (1.0 - exp(-fogAmt * 1.6)) * 0.62;
@@ -304,6 +313,7 @@ export function createPond(opts = {}) {
   const uniforms = {
     uTime: { value: 0 }, uWave: { value: wave }, uLevel: { value: level },
     uUseRefl: { value: 1 }, uClarity: { value: clarity }, uMurk: { value: murk }, uEnvI: { value: 1 }, uNight: { value: 0 },
+    uPolarized: { value: 0 }, uHasBed: { value: bed ? 1 : 0 },
     uRiver: { value: opts.river || 0 }, uFlow: { value: new THREE.Vector2(...(opts.flow || [0, 0])) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
@@ -347,13 +357,18 @@ export function createPond(opts = {}) {
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;
-      if (ctx.sky) {
+      uniforms.uHasBed.value = uniforms.uBed.value ? 1 : 0;
+      const polTarget = ctx && ctx.polarized != null
+        ? (ctx.polarized ? 1 : 0)
+        : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
+      uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
+      if (ctx && ctx.sky) {
         uniforms.uSunDir.value.copy(ctx.sky.sunDir);
         uniforms.uSunColor.value.copy(ctx.sky.sun.color).multiplyScalar(ctx.sky.sun.intensity * 0.6);
         uniforms.uEnvI.value = ctx.sky.envIntensity;
         uniforms.uNight.value = ctx.sky.current.night;
       }
-      if (ctx.scene) {
+      if (ctx && ctx.scene) {
         uniforms.envMap.value = ctx.scene.environment;
         const f = ctx.scene.fog;
         if (f) { uniforms.fogColor.value.copy(f.color); uniforms.fogNear.value = f.near; uniforms.fogFar.value = f.far; }
@@ -407,14 +422,17 @@ void main(){
   // fade the swell out far away so the horizon stays calm
   float fade = 1.0 - smoothstep(250.0, 900.0, length(p.xz - cameraPosition.xz));
   if (uShore > 0.5) {
-    // waves shoal: they shrink as the water shallows and die at the waterline, so a crest never
-    // stands over dry rock. (The same curve is in heightAt, read from these texels, so floats,
-    // lures, line and spray meet the surface that is drawn.)
+    // waves shoal: they shrink as the water shallows and die at the waterline, feathered smoothly
+    // to uBedMax across uBedRect borders so wave amplitude & normals never tear at the boundary
     vec2 buv = (p.xz - uBedRect.xy) / uBedRect.zw;
-    if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
-      float dep = texture2D(uBed, buv).r * uBedMax;
-      fade *= smoothstep(0.0, 4.0, dep) * smoothstep(0.0, 0.35, dep);
+    float edgeFade = smoothstep(0.0, 0.14, buv.x) * smoothstep(1.0, 0.86, buv.x)
+                   * smoothstep(0.0, 0.14, buv.y) * smoothstep(1.0, 0.86, buv.y);
+    float dep = uBedMax;
+    if (edgeFade > 0.0001) {
+      float sampledDep = texture2D(uBed, clamp(buv, 0.001, 0.999)).r * uBedMax;
+      dep = mix(uBedMax, sampledDep, edgeFade);
     }
+    fade *= smoothstep(0.0, 4.0, dep) * smoothstep(0.0, 0.35, dep);
   }
   p += disp * fade;
   vWorld = p;
@@ -424,7 +442,7 @@ void main(){
 }`;
 
 const OCEAN_FRAG = /* glsl */`
-uniform float uTime, uEnvI, uNight;
+uniform float uTime, uEnvI, uNight, uPolarized;
 uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore; uniform vec2 uShoreDir;
 uniform sampler2D uNormal, uFoam;
 uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uUnderFog;
@@ -475,77 +493,120 @@ void main(){
     vec3 skyc = textureCubeUV(envMap, refract(-V, Nd, 1.33), 0.06).rgb * uEnvI;
     vec3 col = mix(uUnderFog * 0.55, skyc * 0.85 + uUnderFog * 0.25, win);
     col += uSunColor * pow(max(dot(refract(-V, Nd, 1.33), uSunDir), 0.0), 60.0) * 2.0 * win;
-    float dist = length(cameraPosition - vWorld);
     col = mix(col, uUnderFog, 1.0 - exp(-dist * 0.06));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     return;
   }
+
   float NdV = max(dot(N, V), 0.0);
-  // water's Fresnel (F0 = 0.02); far out the facets tilt toward the eye, so cap the mirror
-  // at midday the open sea is deep blue with silver only near the horizon; a high Fresnel cap
-  // turns the whole sheet into pale sky
-  float fres = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
-  fres = min(fres, 0.62);
+  // water's Fresnel (F0 = 0.02), capped for open-sea facet tilt; polarized lenses suppress sky glare
+  float fres = min(0.02 + 0.98 * pow(1.0 - NdV, 5.0), 0.62);
+  fres *= mix(1.0, 0.28, uPolarized);
+
   vec3 R = reflect(-V, N); R.y = abs(R.y);
-  // a slightly rough reflection: the sea never mirrors the sky sharply
   vec3 refl = textureCubeUV(envMap, R, 0.09).rgb * uEnvI * 0.78;
-  // the horizon reflects the brighter sky low down; the sky straight up reflects deep blue
   float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
   // light scattered through the thin backs of the waves: green-blue, toward the sun
   float back = pow(max(dot(V, -uSunDir), 0.0), 4.0);
   float thin = clamp(vCrest * 1.6, 0.0, 1.0);
   vec3 sss = vec3(0.05, 0.32, 0.3) * (back * 1.4 + 0.25) * thin * sunUp;
-  // body colour: a deep, saturated blue that darkens when looking straight down
-  vec3 body = uDeep * (0.35 + 0.65 * sunUp + uNight * 0.15) * (0.7 + 0.3 * NdV) + sss + uShallow * max(vCrest, 0.0) * 0.12 * sunUp;
+  vec3 deepBody = uDeep * (0.35 + 0.65 * sunUp + uNight * 0.15) * (0.7 + 0.3 * NdV)
+                + sss + uShallow * max(vCrest, 0.0) * 0.12 * sunUp;
+
   vec3 H = normalize(uSunDir + V);
   float nh = max(dot(N, H), 0.0);
-  // sun glitter: a tight core and a broad sparkle field from the fine facets
-  float spark = pow(nh, 2200.0) * 14.0 * near + pow(nh, 400.0) * 3.5 + pow(nh, 40.0) * 0.12;
-  vec3 col = mix(body, refl, fres) + uSunColor * spark * sunUp;
-  // foam only where a crest is steep enough to break, torn into streaks downwind
+  // sun glitter: tight core + broad facet sparkles, damped when wearing polarized sunglasses
+  float spec = pow(nh, 2200.0) * 14.0 * near + pow(nh, 400.0) * 3.5 + pow(nh, 40.0) * 0.12;
+  spec *= mix(1.0, 0.45, uPolarized);
+
+  // Snell's law underwater refracted optical path cosine (n = 1.333)
+  float sin2Air = clamp(1.0 - V.y * V.y, 0.0, 1.0);
+  float cosSub = sqrt(max(0.4375, 1.0 - sin2Air * 0.5625));
+
+  // Continuous seabed sampling with uBedRect edge feathering into uBedMax & abyssal sea
+  float edgeFade = 0.0;
+  float depth = 48.0;
+  float optDepth = 48.0;
+  if (uShore > 0.5) {
+    vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
+    edgeFade = smoothstep(0.0, 0.14, buv.x) * smoothstep(1.0, 0.86, buv.x)
+             * smoothstep(0.0, 0.14, buv.y) * smoothstep(1.0, 0.86, buv.y);
+    float sampledDepth = uBedMax;
+    if (edgeFade > 0.0001) {
+      vec2 buvC = clamp(buv, 0.001, 0.999);
+      sampledDepth = texture2D(uBed, buvC).r * uBedMax;
+      vec2 buvR = clamp((vWorld.xz + N.xz * clamp(sampledDepth * 0.14, 0.0, 0.26) - uBedRect.xy) / uBedRect.zw, 0.001, 0.999);
+      sampledDepth = mix(sampledDepth, texture2D(uBed, buvR).r * uBedMax, 0.55);
+    }
+    depth = mix(uBedMax, sampledDepth, edgeFade);
+    optDepth = depth + (1.0 - edgeFade) * 32.0;
+  }
+
+  // Continuous multi-spectral Beer-Lambert extinction (red fastest, green second, blue-cyan deepest)
+  float polShallowO = uPolarized * exp(-optDepth * 0.30);
+  float optPath = optDepth / cosSub;
+  vec3 sigmaRGB = vec3(1.28, 0.46, 0.30) * mix(1.0, 0.72, polShallowO);
+  vec3 beer = exp(-optPath * sigmaRGB);
+  float transSea = dot(beer, vec3(0.20, 0.48, 0.32));
+
+  // Seamless optical progression: clear reef (0~0.8 m) -> turquoise/emerald shelf (0.8~4 m) -> abyssal cobalt (6~40 m+)
+  vec3 shallowLit = uShallow * (0.28 + 0.82 * sunUp + uNight * 0.12);
+  vec3 turquoiseShelf = mix(shallowLit, deepBody * 1.45 + vec3(0.0, 0.055, 0.065) * (0.3 + 0.7 * sunUp), 0.42);
+  float midTurq = clamp((beer.g * 0.52 + beer.b * 0.48) - beer.r * 0.88, 0.0, 1.0);
+  vec3 body = mix(deepBody, shallowLit, beer);
+  body = mix(body, turquoiseShelf, midTurq * 0.85);
+
+  float shallowFres = clamp(fres * mix(1.0, 0.75, transSea * 0.5), 0.005, 0.62);
+  vec3 col = mix(body, refl, shallowFres) + uSunColor * spec * sunUp;
+
+  // foam on steep open crests, torn into streaks downwind
   float streak = texture2D(uFoam, vec2(uv.x * 0.05 + uv.y * 0.02, uv.y * 0.18) + vec2(t * 0.012, t * 0.004)).r;
   float foam = smoothstep(0.62, 0.92, vCrest + (streak - 0.5) * 0.25) * smoothstep(0.35, 0.8, texture2D(uFoam, uv * 0.08 + vec2(t * 0.01)).r);
   float seaAlpha = 1.0;
-  float cosSubO = sqrt(max(0.437, 1.0 - clamp(1.0 - V.y * V.y, 0.0, 1.0) * 0.5625));
+
   if (uShore > 0.5) {
-    vec2 buv = (vWorld.xz - uBedRect.xy) / uBedRect.zw;
-    if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
-      float dep = texture2D(uBed, buv).r * uBedMax;
-      vec2 buvR = (vWorld.xz + N.xz * clamp(dep * 0.14, 0.0, 0.26) - uBedRect.xy) / uBedRect.zw;
-      if (buvR.x > 0.002 && buvR.x < 0.998 && buvR.y > 0.002 && buvR.y < 0.998) {
-        dep = mix(dep, texture2D(uBed, buvR).r * uBedMax, 0.55);
-      }
-      // Beer-Lambert coastal gradient: crystal-clear shallow reef (0 ~ 1.2 m) -> turquoise shelf -> Kuroshio cobalt (2.5 m+)
-      float optD = dep / cosSubO;
-      float transO = exp(-optD * 0.42);
-      float shallowBand = 1.0 - smoothstep(0.25, 3.2, dep);
-      col = mix(col, uShallow * (0.14 + 0.92 * sunUp) + refl * fres * 0.82, shallowBand * 0.62);
-      // surf: bands of foam running shoreward, thick where it breaks, lace as it drains back
+    if (edgeFade > 0.0001) {
+      // Wet swash darkening band (< 0.35 m) along tidal rock & sand
+      float wetShore = (1.0 - smoothstep(0.0, 0.35, depth)) * edgeFade;
+      float wetLip = (1.0 - smoothstep(0.0, 0.09, depth)) * edgeFade;
+      vec3 wetSeaCol = mix(uDeep * 0.45, uShallow * 0.32, 0.34) * (0.42 + 0.58 * sunUp + uNight * 0.22);
+      col = mix(col, wetSeaCol, wetShore * 0.18 + wetLip * 0.22);
+
+      // Surf rollers & fine fizzing < 0.35 m shoreline foam lace
       float along = dot(vWorld.xz, uShoreDir);
       float wave = sin(along * 0.42 - t * 1.25) * 0.5 + 0.5;
-      float breakZone = 1.0 - smoothstep(0.2, 2.6, dep);
+      float breakZone = exp(-depth * 0.85) * edgeFade;
       float lace = texture2D(uFoam, uv * 0.22 + vec2(t * 0.02, -t * 0.015)).r;
       float lace2 = texture2D(uFoam, uv * 0.07 - vec2(t * 0.01, t * 0.02)).r;
-      float blot = smoothstep(0.45, 0.75, lace * 0.6 + lace2 * 0.6);
-      float surf = breakZone * smoothstep(0.55, 0.95, wave) * (0.35 + 0.65 * blot);
-      surf += (1.0 - smoothstep(0.05, 0.5, dep)) * blot * 0.7;
+      float laceFine = texture2D(uFoam, uv * 0.92 + vec2(-t * 0.032, t * 0.024)).r;
+      float blot = smoothstep(0.45, 0.76, lace * 0.55 + lace2 * 0.55);
+      float fineFizz = smoothstep(0.48, 0.84, lace * 0.42 + laceFine * 0.68);
+      float surf = breakZone * smoothstep(0.54, 0.94, wave) * (0.32 + 0.68 * blot);
+      float swashWave = 0.55 + 0.45 * sin(along * 1.15 - t * 2.1 + lace * 2.2);
+      surf += wetShore * smoothstep(0.006, 0.065, depth) * fineFizz * swashWave * 0.72;
       foam = max(foam, clamp(surf, 0.0, 1.0));
-      seaAlpha = mix(clamp(1.0 - transO * 0.90, 0.10, 1.0), 1.0, fres);
-      seaAlpha *= smoothstep(0.0, 0.05, dep);
     }
+    float clearSea = clamp(transSea * edgeFade * mix(0.91, 0.96, polShallowO), 0.0, 0.95);
+    seaAlpha = mix(clamp(1.0 - clearSea, 0.06, 1.0), 1.0, shallowFres);
+    seaAlpha *= mix(1.0, smoothstep(0.0, 0.07, depth), edgeFade);
   } else {
-    // Open pelagic sea: near the hull (< 24 m), looking down into the water column stays
-    // semi-translucent so planing fish, gaff/net bags, chum & submerged PE braid show beneath
-    // the surface waves & specular sparkles (backed by the hull's bathypelagic volume floor).
-    float nearHull = 1.0 - smoothstep(9.0, 24.0, dist);
-    seaAlpha = mix(1.0, mix(0.58, 0.94, fres), nearHull);
+    // Open pelagic sea (40~160 m+): only the top 1.5~4 m surface layer right beside the hull has
+    // exponential subsurface transmittance (for hooked fish, gaff/net, chum & PE braid), decaying
+    // smoothly with optical slant & distance inside the bathypelagic floor cone with zero ring seam!
+    float pelPath = (1.35 + dist * 0.36) / cosSub;
+    float pelSigma = 0.28 * mix(1.0, 0.74, uPolarized);
+    float pelTrans = exp(-pelPath * pelSigma);
+    vec2 abyssHit = vWorld.xz + (vWorld.xz - cameraPosition.xz) * (18.0 / max(cameraPosition.y - vWorld.y, 0.35));
+    float abyssSafe = 1.0 - smoothstep(48.0, 78.0, length(abyssHit));
+    float surfWin = pelTrans * abyssSafe * mix(0.74, 0.88, uPolarized);
+    seaAlpha = mix(clamp(1.0 - surfWin, 0.38, 1.0), 1.0, shallowFres);
   }
+
   col = mix(col, vec3(0.9, 0.93, 0.95) * (0.3 + 0.7 * sunUp + uNight * 0.1), foam * 0.85);
-  seaAlpha = max(seaAlpha, clamp(foam * 0.92 + spark * sunUp * 0.25, 0.0, 1.0));
-  // the sea keeps its colour into the distance and only washes toward the sky at the horizon;
-  // a full fog mix turns an offshore view into a pale sheet
+  seaAlpha = max(seaAlpha, clamp(foam * 0.92 + spec * sunUp * 0.25, 0.0, 1.0));
+  // the sea keeps its colour into the distance and only washes toward the sky at the horizon
   float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
   vec3 seaHaze = mix(uDeep * 1.5 + uShallow * 0.18, fogColor, 0.5);
   float fogF = (1.0 - exp(-fogAmt * 1.25)) * 0.62;
@@ -597,7 +658,7 @@ export function createOcean(opts = {}) {
   const { deep = 0x07243a, shallow = 0x2a8a8a, amp = 1.0, bed = null, shoreDir = [0, 1], shoalJS = false } = opts;
   const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
   const uniforms = {
-    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 },
+    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 }, uPolarized: { value: 0 },
     uW: { value: WAVES.map((w) => new THREE.Vector4(...w)) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
@@ -623,18 +684,23 @@ export function createOcean(opts = {}) {
   mesh.userData.water = true;
 
   const tmp = { x: 0, y: 0, z: 0 };
-  // the bed's depth as the shader's linear filter reads it (texel centres at (i + 0.5) / res)
+  // the bed's depth as the shader's linear filter reads it (texel centres at (i + 0.5) / res),
+  // feathered across uBedRect boundaries with the same edgeFade curve as OCEAN_VERT
   const bedData = bed && bed.texture.image ? bed.texture.image : null;
   function bedDepth(x, z) {
     const r = bed.rect, W = bedData.width, H = bedData.height, d = bedData.data;
     const u = (x - r.x) / r.z, v = (z - r.y) / r.w;
-    if (!(u > 0 && u < 1 && v > 0 && v < 1)) return null;
-    const fx = clamp(u * W - 0.5, 0, W - 1), fy = clamp(v * H - 0.5, 0, H - 1);
+    const edgeFade = smoothstep(0, 0.14, u) * smoothstep(1, 0.86, u)
+                   * smoothstep(0, 0.14, v) * smoothstep(1, 0.86, v);
+    if (edgeFade <= 0.0001) return bed.max;
+    const uc = clamp(u, 0.001, 0.999), vc = clamp(v, 0.001, 0.999);
+    const fx = clamp(uc * W - 0.5, 0, W - 1), fy = clamp(vc * H - 0.5, 0, H - 1);
     const i0 = Math.floor(fx), j0 = Math.floor(fy), i1 = Math.min(W - 1, i0 + 1), j1 = Math.min(H - 1, j0 + 1);
     const tx = fx - i0, ty = fy - j0;
     const at = (i, j) => d[(j * W + i) * 4] / 255;
     const top = at(i0, j0) * (1 - tx) + at(i1, j0) * tx, bot = at(i0, j1) * (1 - tx) + at(i1, j1) * tx;
-    return (top * (1 - ty) + bot * ty) * bed.max;
+    const sampled = (top * (1 - ty) + bot * ty) * bed.max;
+    return bed.max + (sampled - bed.max) * edgeFade;
   }
   function gerstner(x, z, t) {
     let dx = 0, dy = 0, dz = 0;
@@ -695,8 +761,12 @@ export function createOcean(opts = {}) {
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;
-      if (ctx.camera) mesh.position.set(Math.round(ctx.camera.position.x / 4) * 4, 0, Math.round(ctx.camera.position.z / 4) * 4);
-      if (ctx.sky) {
+      const polTarget = ctx && ctx.polarized != null
+        ? (ctx.polarized ? 1 : 0)
+        : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
+      uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
+      if (ctx && ctx.camera) mesh.position.set(Math.round(ctx.camera.position.x / 4) * 4, 0, Math.round(ctx.camera.position.z / 4) * 4);
+      if (ctx && ctx.sky) {
         uniforms.uSunDir.value.copy(ctx.sky.sunDir);
         uniforms.uSunColor.value.copy(ctx.sky.sun.color).multiplyScalar(ctx.sky.sun.intensity * 0.6);
         uniforms.uEnvI.value = ctx.sky.envIntensity;
@@ -709,7 +779,7 @@ export function createOcean(opts = {}) {
         const want = baseAmp * breeze * clamp(ctx.sky.weather.wave || 1, 0.6, 1.8);
         uniforms.uAmp.value += (want - uniforms.uAmp.value) * Math.min(1, dt * 0.15);
       }
-      if (ctx.scene) {
+      if (ctx && ctx.scene) {
         uniforms.envMap.value = ctx.scene.environment;
         const f = ctx.scene.fog;
         if (f) { uniforms.fogColor.value.copy(f.color); uniforms.fogNear.value = f.near; uniforms.fogFar.value = f.far; }

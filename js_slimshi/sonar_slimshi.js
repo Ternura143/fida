@@ -254,6 +254,59 @@ export function createSonar(canvas) {
         ctx.fillStyle = ic.B >= 90 ? '#ffb08a' : '#e8f4ee'; ctx.fillText(label, x, ic.y - 10);
       }
     }
+    // Visual Target Fish-Zone Bracket & Self-Explanatory Drop/Strike Cue right on the Sonar!
+    const activeLayers = (F.layers || []).filter((l) => l && l.fish && l.fish.length);
+    const bestLayer = activeLayers.sort((a, b) => (b.big || 0) + b.fish.length * 0.1 - ((a.big || 0) + a.fish.length * 0.1))[0] || null;
+    if (bestLayer && F.rigKind !== 'topwater' && F.modeState !== 'fight' && F.modeState !== 'landing') {
+      const topD = Math.max(2, bestLayer.depth - bestLayer.spread * 0.9);
+      const botD = Math.min(bottom - 1, bestLayer.depth + bestLayer.spread * 0.9);
+      const y0 = Math.round((topD / maxD) * H), y1 = Math.round((botD / maxD) * H);
+      const ldNow = F.lure ? F.lure.d : -99;
+      const inZone = ldNow >= topD - 1.5 && ldNow <= botD + 1.5;
+      ctx.save();
+      ctx.fillStyle = inZone ? 'rgba(96,232,168,.13)' : 'rgba(255,212,92,.08)';
+      ctx.fillRect(AX, y0, TW, Math.max(8, y1 - y0));
+      ctx.strokeStyle = inZone ? 'rgba(116,245,180,.92)' : 'rgba(255,212,92,.58)';
+      ctx.lineWidth = inZone ? 2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(AX + 6, y0); ctx.lineTo(AX + 1, y0); ctx.lineTo(AX + 1, y1); ctx.lineTo(AX + 6, y1);
+      ctx.stroke();
+      if (F.modeState === 'drop' && inZone && !compact) {
+        const msg = zh ? '● 到鱼层 · 点左键' : '● In Zone · Click!';
+        ctx.font = '700 11px var(--sans, sans-serif)';
+        const bw = ctx.measureText(msg).width + 12;
+        const by = clamp((y0 + y1) * 0.5 - 9, 20, H - 68);
+        ctx.fillStyle = 'rgba(10,36,28,.92)';
+        ctx.fillRect(W - bw - 6, by, bw, 18);
+        ctx.strokeStyle = 'rgba(116,245,180,.9)';
+        ctx.strokeRect(W - bw - 6, by, bw, 18);
+        ctx.fillStyle = '#baffdc';
+        ctx.textAlign = 'right';
+        ctx.fillText(msg, W - 12, by + 13);
+      }
+      ctx.restore();
+    }
+
+    // Visual Circle-Hook Strike Bar on Live-Bait Run ('take' state)
+    if (F.takeProg != null) {
+      const p = clamp(F.takeProg, 0, 1);
+      const ready = p >= 0.65;
+      const bx = AX + 6, by = 22, bw = TW - 12, bh = 18;
+      ctx.save();
+      ctx.fillStyle = 'rgba(6,16,22,.92)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = ready ? 'rgba(92,228,156,.85)' : 'rgba(245,186,72,.75)';
+      ctx.fillRect(bx + 2, by + 2, (bw - 4) * p, bh - 4);
+      ctx.strokeStyle = ready ? '#9ef5c8' : '#ffd478';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.fillStyle = '#fff';
+      ctx.font = '700 10.5px var(--sans, sans-serif)';
+      ctx.textAlign = 'center';
+      ctx.fillText(ready ? (zh ? '✓ 按空格刺鱼！' : '✓ Press Space!') : (zh ? '吞饵中…等绿满' : 'Swallowing…'), bx + bw * 0.5, by + 13);
+      ctx.restore();
+    }
+
     if (F.alert) {
       const y = (F.alert.d / maxD) * H, k = 0.5 + 0.5 * Math.sin(performance.now() / 120);
       ctx.strokeStyle = `rgba(255,90,60,${0.5 + 0.5 * k})`; ctx.lineWidth = 1.5;

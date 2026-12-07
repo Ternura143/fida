@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, ladle, Stream, room, scallionRings, roundBox, addM, latheM, tubeM, Flame } from './recipekit_slimshi.js';
-import { cutParts, sectionCap, capCook, bloomFillet, scatter, gm, partBox, splitCap, pasteOn, vesselInnerY } from './cookfood_slimshi.js';
+import { cutParts, sectionCap, capCook, bloomFillet, scatter, gm, partBox, splitCap, pasteOn, vesselInnerY, vesselInnerRXZ, restVesselPos, boardRestPos, fitFishInSpan } from './cookfood_slimshi.js';
 
 /* ------------------------------------------------------------------ shared */
 
@@ -43,24 +43,27 @@ function spineBone(len, depth) {
    oil until the cut flesh opens; set up like a squirrel and covered in hot sweet-and-sour tomato
    sauce, pine nuts and peas on top. */
 RECIPES.songshu = (L, FI, K, kitchen) => {
-  const h = FI.h, Wd = FI.w;
+  const sFit = Math.min(1, 0.54 / Math.max(0.18, L), 0.20 / Math.max(0.06, FI.w || L * 0.26));
+  const effL = L * sFit, h = FI.h * sFit, Wd = FI.w * sFit;
   const root = room(K, kitchen);
-  const BOARD = V3(-0.42, 0, 0.14);
-  const board = K.cuttingBoard(L * 1.15); board.position.copy(BOARD); root.add(board);
+  const BOARD = V3(-0.44, 0, 0.14);
+  const board = K.cuttingBoard(Math.min(effL * 1.12, 0.56)); board.position.copy(BOARD); root.add(board);
   const bt = board.userData.top;
+  const bHalfW = (board.userData.w || 0.44) * 0.5, bHalfD = (board.userData.d || 0.28) * 0.5;
   const FISH = V3(BOARD.x, bt + h / 2, BOARD.z);
-  // where the cuts go along the body (pivot x, head at -x): behind the gill cover, and at the
-  // root of the tail
-  const headCut = -0.5 * L + 0.27 * L, tailCut = 0.5 * L - 0.24 * L;
+  // where the cuts go along the body: raw pivot coords for cutParts/sectionCap, scaled world coords for layout
+  const headCutRaw = -0.5 * L + 0.27 * L, tailCutRaw = 0.5 * L - 0.24 * L;
+  const headCut = headCutRaw * sFit, tailCut = tailCutRaw * sFit;
   const Lf = tailCut - headCut, Wf = Wd * 0.46, T = h * 0.36;
   // the body: a second copy of the catch, cut away from the head; later only its tail is kept
   const Fb = K.makeFish(FI.c);
-  cutParts(Fb, [{ n: V3(1, 0, 0), d: -headCut }]);
+  Fb.pivot.scale.setScalar(sFit);
+  cutParts(Fb, [{ n: V3(1, 0, 0), d: -headCutRaw }]);
   const bodyG = new THREE.Group(); root.add(bodyG);
   const tailJ = new THREE.Group(); bodyG.add(tailJ);
   tailJ.add(Fb.pivot); Fb.pivot.position.set(-tailCut, 0, 0);
-  const bodyCap = sectionCap(Fb, headCut + 0.0005, -1);
-  const tailCap = sectionCap(Fb, tailCut + 0.0005, -1);
+  const bodyCap = sectionCap(Fb, headCutRaw + 0.0005, -1);
+  const tailCap = sectionCap(Fb, tailCutRaw + 0.0005, -1);
   if (tailCap) tailCap.visible = false;
   // the two fillets, joined at the tail; the upper one opens over its back edge like a book
   const cells = { rows: Math.max(10, Math.round(Lf / 0.0085)), cols: Math.max(5, Math.round(Wf / 0.0085)) };
@@ -69,21 +72,29 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
   const fl1 = bloomFillet(Lf, Wf, T, cells);
   bodyG.add(fl2); hinge.add(fl1);
   fl1.visible = fl2.visible = false;
-  const bone = spineBone(Lf * 0.95, Wd * 0.8); root.add(bone); bone.visible = false;
+  const boneLen = Lf * 0.95;
+  const bone = spineBone(boneLen, Wd * 0.8); root.add(bone); bone.visible = false;
   // gear
   const knife = K.chefKnife(); knife.scale.setScalar(1.15); root.add(knife);
   knife.userData.cut = 0.08;              // this knife is meant to go through the fish
-  const KN_REST = V3(-0.78, 0.0088, 0.32);
-  const STARCH = V3(-0.1, 0, -0.3);
+  const KN_REST = V3(BOARD.x - 0.14, 0.0108, BOARD.z + bHalfD + 0.135);
+  const KN_REST_Q = K.qOf(-Math.PI / 2, 0.05, 0);
+  const STARCH = V3(-0.1, 0, -0.32);
   const starchBowl = K.deepBowl(0.07); starchBowl.position.copy(STARCH); root.add(starchBowl);
   starchBowl.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); });
   const powderM = new THREE.MeshPhysicalMaterial({ color: 0xf6f4ee, roughness: 0.95, sheen: 0.4, sheenColor: new THREE.Color(0xffffff) });
   const powder = latheM([[0, 0.05], [0.03, 0.046], [0.055, 0.036], [0.062, 0.03], [0, 0.03]], powderM, 32);
   powder.userData.noClip = true; starchBowl.add(powder);
   const dust = new K.Drips(root, 200, { color: 0xf4f2ec, size: 0.0028, opacity: 0.9, grav: 2.2 });
-  const BONEPLATE = V3(-0.62, 0, -0.28);
-  const bonePlate = K.plate(0.09); bonePlate.position.copy(BONEPLATE); root.add(bonePlate);
-  const wr = cl(Lf * 1.25, 0.22, 0.32);
+  const BONEPLATE = V3(-0.64, 0, -0.30);
+  const bonePlate = K.plate(0.095); bonePlate.position.copy(BONEPLATE); root.add(bonePlate);
+  let boneRestY = (vesselInnerY(bonePlate, BONEPLATE.x, BONEPLATE.z) ?? 0.006) + 0.005;
+  for (let bi = -4; bi <= 4; bi++) {
+    const d = (bi / 4) * boneLen * 0.48;
+    const wy = vesselInnerY(bonePlate, BONEPLATE.x + d * Math.cos(0.6), BONEPLATE.z - d * Math.sin(0.6));
+    if (wy != null) boneRestY = Math.max(boneRestY, wy + 0.0045);
+  }
+  const wr = cl(Lf * 1.28, 0.22, 0.32);
   const W = V3(0.2, 0, -0.1);
   const ring = K.gasRing(0.26); ring.position.set(W.x, 0.004, W.z); root.add(ring);
   const fl = flames(root, W.x, W.z);
@@ -108,19 +119,19 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
   const sauceStream = new Stream(root, new THREE.MeshPhysicalMaterial({ color: 0xb02810, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, transmission: 0.15, thickness: 0.004 }), 0.0065);
   // the oval plate, and the pool of sauce that spreads on it
   const PLATE = V3(0.3, 0, 0.32);
-  const prx = cl(L * 0.68, 0.2, 0.42), prz = cl(Wd * 2.6, 0.12, 0.24);
+  const prx = cl(effL * 0.76, 0.22, 0.40), prz = cl(Wd * 2.6, 0.135, 0.24);
   const platter = K.fishPlatter(prx, prz); platter.position.copy(PLATE); root.add(platter);
   const pf = platter.userData.floor;
-  // the sauce pools in the flat of the well, where the glaze is level
-  const pool = K.liquid(prz * 0.62, { color: 0x9a200c, opacity: 0.93, rough: 0.025, ripple: 0.08, env: 0.8, depth: 0.004, meniscus: 0.0015 });
-  pool.scale.set(prx / prz, 1, 1); pool.position.set(PLATE.x, pf + 0.0016, PLATE.z); pool.visible = false; pool.userData.noClip = true; root.add(pool);
+  const poolY = PLATE.y + pf + 0.0016;
+  const { rx: poolRx0, rz: poolRz0 } = vesselInnerRXZ(platter, poolY);
+  const pool = K.liquid(poolRz0 * 0.97, { color: 0x9a200c, opacity: 0.93, rough: 0.025, ripple: 0.08, env: 0.8, depth: 0.004, meniscus: 0.0015 });
+  pool.scale.set(poolRx0 / Math.max(1e-4, poolRz0), 1, 1); pool.position.set(PLATE.x, poolY, PLATE.z); pool.visible = false; pool.userData.noClip = true; root.add(pool);
   const D = 23.5;
   // where things land on the plate
-  const plateBody = V3(PLATE.x + L * 0.07, 0, PLATE.z);
-  // the head: its pivot is the whole fish's middle, so place it by where the head itself is
-  const headMid = (-0.5 * L + headCut) / 2;
-  // a finger's width from the body, where the spider that sets the body down does not reach
-  const plateHead = V3(plateBody.x - Lf / 2 - headCut - 0.03, pf + h / 2, PLATE.z - Wf * 0.5 + 0.005);
+  const plateBody = V3(PLATE.x + effL * 0.055, 0, PLATE.z);
+  const headMid = (-0.5 * effL + headCut) / 2;
+  const plateHeadDefault = V3(plateBody.x - Lf / 2 - headCut - 0.026, pf + h / 2 + 0.004, PLATE.z - Wf * 0.42);
+  void bHalfD;
 
   const st = {
     look: kitchen, group: root, duration: D, extraFx: [dust, spit], tickers: [fry], parts: [Fb],
@@ -141,31 +152,41 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
     ],
     focus(t) { return t < 11.0 ? V3(FISH.x, bt + 0.02, FISH.z) : t < 16.2 ? V3(W.x, oilY, W.z) : V3(PLATE.x, 0.05, PLATE.z); },
     init(F) {
-      F.pivot.position.copy(FISH);
-      bodyG.position.copy(FISH).add(V3(tailCut, 0, 0));
-      knife.position.copy(KN_REST); knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0));
+      F.pivot.scale.setScalar(sFit);
+      st.fishBoardP = boardRestPos(F, BOARD.x, bt, BOARD.z, 0.0006);
+      F.pivot.position.copy(st.fishBoardP);
+      Fb.pivot.position.set(-tailCut, st.fishBoardP.y - (bt + h / 2), 0);
+      bodyG.position.copy(st.fishBoardP).add(V3(tailCut, 0, 0));
+      knife.position.copy(KN_REST); knife.quaternion.copy(KN_REST_Q);
       sp.position.copy(SP_REST); ld.position.copy(LD_REST); ld.rotation.set(0, -0.6, 0);
       st.headCap = null;
+      st.plateHeadP = null;
+      st.plateBodyY = null;
     },
     anim(t, dt, X) {
       const F = X.F;
+      const fishBase = st.fishBoardP || FISH;
       /* ---------------- the head comes off ---------------- */
       const chopped = t >= 2.3;
       if (chopped && !st.headCut) {
         st.headCut = true;
-        cutParts(F, [{ n: V3(-1, 0, 0), d: headCut }]);
-        st.headCap = sectionCap(F, headCut - 0.0005, 1);
+        cutParts(F, [{ n: V3(-1, 0, 0), d: headCutRaw }]);
+        st.headCap = sectionCap(F, headCutRaw - 0.0005, 1);
+        const keepRot = F.pivot.rotation.clone();
+        F.pivot.rotation.set(0, 0, 0.12);
+        const headCenterX = plateBody.x - Lf / 2 - (headCut - headMid) - 0.024;
+        st.plateHeadP = restVesselPos(F, platter, headCenterX, PLATE.z - Wf * 0.35, 0.0014);
+        F.pivot.rotation.copy(keepRot);
       }
       if (!chopped && st.headCut) { /* the clock only runs forward in play; the scan rebuilds */ }
       Fb.pivot.visible = chopped;
       if (bodyCap) bodyCap.visible = t < 5.3;
-      // the whole fish until the chop: the body copy takes over behind the cut
       const headSlide = K.smooth(2.3, 2.6, t) * 0.018;
       /* ---------------- the backbone out, the sides opened ---------------- */
       const opened = t >= 5.3;
       if (opened && !st.boned) {
         st.boned = true;
-        cutParts(Fb, [{ n: V3(1, 0, 0), d: -tailCut }]);
+        cutParts(Fb, [{ n: V3(1, 0, 0), d: -tailCutRaw }]);
         if (tailCap) tailCap.visible = true;
       }
       fl1.visible = fl2.visible = opened;
@@ -180,7 +201,7 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
       bone.visible = opened;
       {
         const on = bodyG.localToWorld(V3(-Lf / 2, -h / 2 + T + 0.004, -Wf / 2 + 0.008));
-        const off = V3(BONEPLATE.x, 0.016, BONEPLATE.z);
+        const off = V3(BONEPLATE.x, boneRestY, BONEPLATE.z);
         bone.position.lerpVectors(on, off, boneOff); bone.position.y += bumpf(boneOff) * 0.1;
         bone.rotation.set(0, boneOff * 0.6, 0);
       }
@@ -197,35 +218,47 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
       const bloomK = K.kf(t, [[0, 0], [12.5, 0], [13.4, 0.85], [15.3, 1]]);
       fl1.userData.bloom(bloomK); fl2.userData.bloom(bloomK);
       fl1.userData.colour(fryK > 0 ? fryK : -starch); fl2.userData.colour(fryK > 0 ? fryK : -starch);
-      const boardTail = FISH.clone().add(V3(tailCut, 0, 0));
+      const boardTail = fishBase.clone().add(V3(tailCut, 0, 0));
       const overWok = V3(W.x + Lf * 0.1, oilY + Lf + 0.12, W.z);
-      // lowered until the flesh is under: never down onto the bottom of the wok
       const depthOil = oilY - (wok.position.y + wok.userData.bottom(0));
       const inOil = V3(W.x + Lf * 0.2, oilY + Lf - Math.min(Lf * 0.55, depthOil * 0.7), W.z);
       const flat = V3(W.x + Lf / 2, oilY + 0.004 + (fl2.userData.sag || 0) + h / 2 - T * 0.4, W.z + Wf * 0.5);
       const bp = V3().lerpVectors(boardTail, overWok, lift).lerp(inOil, dip).lerp(flat, layDown);
       bp.y += bumpf(lift) * 0.06;
-      // on the plate: the fillets resting on their ends, the tail raised
-      const onPlate = V3(plateBody.x + Lf / 2, pf + (fl2.userData.sag || 0) + h / 2 - 0.0005, plateBody.z + Wf * 0.5);
+      // Measure curved platter seating across both fanned bloomed fillets & raised tail joint so ends never dip into platter
+      if (st.plateBodyY == null && bloomK > 0.98) {
+        const Rcurl = Lf / (Math.PI * 0.75);
+        const sagEnd = fl2.userData.sag || (Rcurl - Rcurl * Math.cos(Lf / 2 / Rcurl));
+        const tiltDrop = Math.sin(0.22) * Wf * 0.56;
+        let wyNeed = pf + sagEnd + tiltDrop + h / 2 + 0.0012;
+        for (const uS of [-0.5, -0.25, 0, 0.25, 0.5]) {
+          const a = (uS * Lf) / Rcurl;
+          const wx = plateBody.x + Math.sin(a) * Rcurl;
+          const dropY = -h / 2 + 0.0006 - (Rcurl - Rcurl * Math.cos(a)) - tiltDrop - 0.0008;
+          for (const wz of [plateBody.z - Wf * 0.9, plateBody.z, plateBody.z + Wf * 0.95]) {
+            const wy = vesselInnerY(platter, wx, wz);
+            if (wy != null) wyNeed = Math.max(wyNeed, wy + 0.0014 - dropY);
+          }
+        }
+        st.plateBodyY = wyNeed;
+      }
+      const fallbackBodyY = (vesselInnerY(platter, plateBody.x + Lf * 0.4, plateBody.z) ?? pf) + (fl2.userData.sag || 0) + Math.sin(0.22) * Wf * 0.56 + h / 2 + 0.0016;
+      const onPlate = V3(plateBody.x + Lf / 2, st.plateBodyY ?? fallbackBodyY, plateBody.z + Wf * 0.5);
       bp.lerp(onPlate, toPlate); bp.y += bumpf(toPlate) * 0.12;
       if (t > 12.9 && t < 13.9) bp.y += Math.sin(t * 9) * 0.004;
       bodyG.position.copy(bp);
       const hang = (lift - layDown * 1) * Math.PI / 2 * (1 - toPlate);
       bodyG.rotation.set(0, 0, Math.max(0, hang));
       tailJ.rotation.set(0, 0, K.smooth(16.0, 16.8, t) * 0.7);
-      // fanned apart on the plate, each side leaning out
       hinge.rotation.x += 0;
       fl2.rotation.x = toPlate * -0.22; fl1.rotation.x = toPlate * 0.22;
       bodyG.updateMatrixWorld(true);
       // the head: into the oil first, then out to the plate
       const headIn = K.kf(t, [[0, 0], [11.1, 0], [11.7, 1]]);
-      // out to the plate before the spider goes in for the body, so the two never meet in the oil
       const headOut = K.kf(t, [[0, 0], [14.3, 0], [14.9, 1]]);
-      const hBoard = FISH.clone().add(V3(-headSlide, 0, 0));
-      // it fries at the back of the wok, out of the way of the spider that lifts the body out
+      const hBoard = fishBase.clone().add(V3(-headSlide, 0, 0));
       const hOil = V3(W.x - wr * 0.45 - headMid, oilY + h * 0.1, W.z - wr * 0.3);
-      /* in and out of the wok over its rim: across above the rim, and straight down into the
-         oil (or straight up out of it), never through the iron */
+      const plateHead = st.plateHeadP || plateHeadDefault;
       const yRim = wok.position.y + wok.userData.rimY + h / 2 + 0.045;
       const hp = V3().lerpVectors(hBoard, hOil, ss(0, 0.7, headIn));
       hp.y = headIn < 0.7 ? mix(hBoard.y, yRim, ss(0, 0.35, headIn)) : mix(yRim, hOil.y, ss(0.7, 1, headIn));
@@ -247,50 +280,39 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
       const kw = K.kf(t, [[0, 0], [1.2, 0], [1.6, 1], [5.3, 1], [5.65, 0], [6.65, 0], [7.0, 1], [9.4, 1], [9.7, 0]]);
       let kp = null, kq = null;
       if (t < 3.0) {
-        // the chop: across the fish behind the gill cover, edge down to the board
         const down = K.kf(t, [[0, 0], [1.9, 0], [2.3, 1], [2.5, 1], [2.8, 0]]);
-        const edgeY = mix(FISH.y + h / 2 + 0.03, bt + 0.0006, down);
+        const edgeY = mix(fishBase.y + h / 2 + 0.03, bt + 0.0006, down);
         kq = K.qOf(0, Math.PI / 2, 0);
-        // the edge point at the blade's middle (local x 0.11, y 0.003) over the cut line
-        kp = V3(FISH.x + headCut - 0.002, edgeY - 0.003, FISH.z + Wd * 0.05 + 0.11 * 1.15);
+        kp = V3(fishBase.x + headCut - 0.002, edgeY - 0.003, fishBase.z + Wd * 0.05 + 0.11 * 1.15);
       } else if (t < 5.6) {
-        // filleting: the blade flat, edge leading toward the tail, along the spine, twice
         const pass = t < 4.3 ? 0 : 1;
         const u = pass === 0 ? K.smooth(3.2, 4.2, t) : K.smooth(4.4, 5.3, t);
-        const y = FISH.y + (pass === 0 ? 0.12 : -0.12) * h;
-        const x = FISH.x + mix(headCut, tailCut, u);
+        const y = fishBase.y + (pass === 0 ? 0.12 : -0.12) * h;
+        const x = fishBase.x + mix(headCut, tailCut, u);
         const M = new THREE.Matrix4().makeBasis(V3(0, 0, -1), V3(-1, 0, 0), V3(0, 1, 0));
         kq = new THREE.Quaternion().setFromRotationMatrix(M);
-        // the blade's middle on the spine line: tip away from the cook
-        kp = V3(x, y, FISH.z - 0.1 * 1.15 + 0.02);
-        kp.sub(V3(0, 0, 0)).add(V3(0.0, 0, 0));
-        // the knife's origin is its heel; put the edge middle at (x, y, z)
         const off = V3(0.1, 0.0, 0).multiplyScalar(1.15).applyQuaternion(kq);
-        kp = V3(x, y, FISH.z).sub(off).add(V3(0, 0, 0));
+        kp = V3(x, y, fishBase.z).sub(off);
         kp.y = y;
       } else if (t < 6.2) {
-        // back from the filleting to the rest, from where the last pass ended
         const M = new THREE.Matrix4().makeBasis(V3(0, 0, -1), V3(-1, 0, 0), V3(0, 1, 0));
         kq = new THREE.Quaternion().setFromRotationMatrix(M);
-        kp = V3(FISH.x + tailCut, FISH.y - 0.12 * h, FISH.z).sub(V3(0.1, 0, 0).multiplyScalar(1.15).applyQuaternion(kq));
+        kp = V3(fishBase.x + tailCut, fishBase.y - 0.12 * h, fishBase.z).sub(V3(0.1, 0, 0).multiplyScalar(1.15).applyQuaternion(kq));
       } else {
-        // the crosshatch: diagonal strokes, then the other way, the edge stopping at the skin
         const n = 12, u = cl((t - 7.0) / 2.3), i = Math.min(n - 1, Math.floor(u * n)), f = u * n - i;
         const dirA = i < n / 2 ? 0.7 : -0.7;
         const down = Math.sin(Math.PI * cl(f * 1.25));
-        const cx = FISH.x + tailCut - Lf + ((i % (n / 2)) + 0.5) / (n / 2) * Lf;
-        const cz = FISH.z - Wf / 2;
+        const cx = fishBase.x + tailCut - Lf + ((i % (n / 2)) + 0.5) / (n / 2) * Lf;
+        const cz = fishBase.z - Wf / 2;
         kq = K.qOf(0, Math.PI / 2 + dirA, 0);
         const off = V3(0.1, 0.0, 0).multiplyScalar(1.15).applyQuaternion(kq);
-        // the skin sits on the board: the edge goes down to just above it
         kp = V3(cx, mix(bt + T + 0.02, bt + 0.0025, down), cz).sub(off);
       }
       if (kw > 0.001 && kp) {
-        const rest = K.qOf(-Math.PI / 2, 0.3, 0);
         knife.position.lerpVectors(KN_REST, kp, cl(kw / 0.999));
         knife.position.y += bumpf(kw) * 0.05 * (kw < 0.999 ? 1 : 0);
-        knife.quaternion.copy(rest).slerp(kq, cl(kw));
-      } else { knife.position.copy(KN_REST); knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0)); }
+        knife.quaternion.copy(KN_REST_Q).slerp(kq, cl(kw));
+      } else { knife.position.copy(KN_REST); knife.quaternion.copy(KN_REST_Q); }
       /* ---------------- the oil, the spider, the ladle, the sauce ---------------- */
       oil.userData.flow(dt, t > 11.7 && t < 15.5 ? 3 : 1);
       fry.active = t < 11.6 ? 0.1 : t < 15.5 ? (t < 13 ? 1 : 0.75) : 0.2;
@@ -315,18 +337,13 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
       if (lw > 0.001) {
         let p, tip = 0;
         if (t < 15) {
-          // scoop at the near edge, lift, pour over the opened flesh
-          const c = cl((t - 13.0) / 0.4) % 1;
           const scoop = V3(W.x - oilR * 0.5, oilY - 0.01, W.z + oilR * 0.5);
-          // over the flesh side of the hanging body, clear of the opened pieces
           const pour = bodyG.localToWorld(V3(-Lf * 0.3, 0.095, 0));
           const u = Math.sin(Math.PI * cl((t - 13.0) / 0.8));
           p = V3().lerpVectors(scoop, pour, u); tip = u > 0.7 ? (u - 0.7) / 0.3 : 0;
-          void c;
           ld.userData.fill.material.color.setHex(0xd8a040);
           ld.userData.fill.visible = u > 0.1 && tip < 0.8;
         } else {
-          // the sauce: a scoop from the pan, then poured from head to tail
           const scoop = V3(SAUCE.x, 0.03, SAUCE.z);
           const u = K.kf(t, [[18.7, 0], [19.0, 1]]);
           const along = K.smooth(19.0, 20.3, t);
@@ -343,54 +360,51 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
         ld.position.lerpVectors(LD_REST, p, lw); ld.position.y += bumpf(lw) * 0.05 * (lw < 1 ? 1 : 0);
         ld.rotation.set(0, -0.6 * (1 - lw), tip * 1.1);
       } else { ld.position.copy(LD_REST); ld.rotation.set(0, -0.6, 0); }
-      // the pool on the plate spreads from under the fish
+      // the pool on the plate spreads from under the fish within the inner porcelain contour
       pool.visible = t > 19.1;
-      { const k = Math.max(0.001, K.smooth(19.1, 20.6, t)); pool.scale.set(k * prx / prz * 0.95, 1, k); }
+      { const k = Math.max(0.001, K.smooth(19.1, 20.6, t)); pool.scale.set(k * (poolRx0 / Math.max(1e-4, poolRz0)), 1, k); }
       pool.userData.flow(dt, 0.3);
       if (t > 19.0 && t < 21 && Math.random() < dt * 22) X.steam.emit(plateBody.x + (Math.random() - 0.5) * Lf, pf + 0.06, PLATE.z + (Math.random() - 0.5) * Wf * 2, { size: 0.04, life: 2.2, drift: 0.03, alpha: 0.3, rise: 1.1 });
       if (t > 16.4 && Math.random() < dt * 5) X.steam.emit(plateBody.x + (Math.random() - 0.5) * Lf, pf + 0.06, PLATE.z, { size: 0.035, life: 2.6, drift: 0.02, alpha: 0.16 });
-      // pine nuts and peas, last
+      // pine nuts and peas, last: seated on the fried squirrel fillets or inner sauce pool
       if (!st.garnish && t > 20.2) {
         st.garnish = [];
         const topOf = (x, z) => {
-          // the top of the fillets there: a ray down onto the blocks
           const rc = new THREE.Raycaster(V3(x, 1, z), V3(0, -1, 0));
           const hit = rc.intersectObjects([fl1, fl2, F.pivot, Fb.pivot], true)[0];
-          return hit ? hit.point.y : pf;
+          if (hit) return hit.point.y;
+          return Math.max(poolY, vesselInnerY(platter, x, z) ?? poolY);
         };
-        const at = (spread) => (i) => {
-          const x = plateBody.x - Lf * 0.5 + Math.random() * Lf * 1.05, z = PLATE.z + (Math.random() - 0.5) * Wf * spread;
-          return { p: V3(x, topOf(x, z) + 0.001, z), t0: 20.5 + Math.random() * 0.5 };
+        const at = (spread) => () => {
+          let x = plateBody.x - Lf * 0.48 + Math.random() * Lf * 0.98;
+          let z = PLATE.z + (Math.random() - 0.5) * Wf * spread;
+          const uE = Math.hypot((x - PLATE.x) / Math.max(0.04, poolRx0 * 0.88), (z - PLATE.z) / Math.max(0.03, poolRz0 * 0.88));
+          if (uE > 1) { x = PLATE.x + (x - PLATE.x) / uE; z = PLATE.z + (z - PLATE.z) / uE; }
+          return { p: V3(x, topOf(x, z) + 0.0012, z), t0: 20.5 + Math.random() * 0.5 };
         };
-        st.garnish.push(scatter(root, 'pineNut', 'pineNut', 30, at(2.2), { fall: 0.12 }));
-        st.garnish.push(scatter(root, 'pea', 'pea', 16, at(2.6), { fall: 0.12 }));
+        st.garnish.push(scatter(root, 'pineNut', 'pineNut', 30, at(2.1), { fall: 0.12 }));
+        st.garnish.push(scatter(root, 'pea', 'pea', 16, at(2.4), { fall: 0.12 }));
       }
       if (st.garnish) for (const g of st.garnish) g.userData.update(t);
       /* ---------------- starch dusting ---------------- */
       if (t > 9.9 && t < 10.9) for (let n2 = 0; n2 < 4; n2++) if (Math.random() < dt * 60) {
-        const x = FISH.x + tailCut - Lf + Math.random() * Lf, z = FISH.z - Wf + Math.random() * Wf * 2;
+        const x = fishBase.x + tailCut - Lf + Math.random() * Lf, z = fishBase.z - Wf + Math.random() * Wf * 2;
         dust.spawn(x, bt + 0.14, z, 0.01, { vy: -0.05, floor: bt + T });
       }
       /* ---------------- the cook's hands ---------------- */
       X.hands.tool('R', knife, kw);
-      // the off hand steadies the fish for the chop and the filleting: on the body, behind the cut
       if (t > 1.3 && t < 5.4) {
         const w = K.kf(t, [[1.3, 0], [1.7, 1], [5.0, 1], [5.4, 0]]);
         X.hands.onFish('L', t < 2.3 ? F : Fb, 0.12, 0.05, Math.PI - 0.2, w, bt);
       }
-      // the bone, lifted between finger and thumb from above so fingers clear the fillet and spine
       const bw = K.kf(t, [[0, 0], [5.9, 0], [6.2, 1], [6.9, 1], [7.1, 0]]);
       if (bw > 0.01) X.hands.pinch('L', bone.position.clone().add(V3(0, 0.016, 0)), Math.PI - 0.4, bw, V3(-0.32, 0.15, 0.93).normalize());
-      // the starch, two pinches over the fillets
       const s1 = K.kf(t, [[0, 0], [9.6, 0], [9.9, 1], [10.9, 1], [11.1, 0]]);
-      if (s1 > 0.01) X.hands.pinch('R', V3(FISH.x + tailCut - Lf * (0.3 + 0.4 * K.smooth(9.9, 10.9, t)), bt + 0.15, FISH.z - Wf * 0.3), Math.PI - 0.3, s1);
-      // the head into the oil by the gill
+      if (s1 > 0.01) X.hands.pinch('R', V3(fishBase.x + tailCut - Lf * (0.3 + 0.4 * K.smooth(9.9, 10.9, t)), bt + 0.15, fishBase.z - Wf * 0.3), Math.PI - 0.3, s1);
       const hw = K.kf(t, [[0, 0], [10.9, 0], [11.15, 1], [11.65, 1], [11.9, 0]]);
-      if (hw > 0.01) X.hands.pinch('R', F.pivot.localToWorld(V3(headCut - 0.02, h * 0.5 + 0.008, -Wd * 0.2)), Math.PI - 0.2, hw, V3(-0.3, 0.15, 0.94).normalize());
-      // and out of it the same way, to the plate (it does not fly there by itself)
+      if (hw > 0.01) X.hands.pinch('R', F.pivot.localToWorld(V3(headCutRaw - 0.02 / sFit, FI.h * 0.5 + 0.008 / sFit, -FI.w * 0.2)), Math.PI - 0.2, hw, V3(-0.3, 0.15, 0.94).normalize());
       const hw2 = K.kf(t, [[0, 0], [14.1, 0], [14.32, 1], [14.88, 1], [15.0, 0]]);
-      if (hw2 > 0.01) X.hands.pinch('R', F.pivot.localToWorld(V3(headCut - 0.02, h * 0.5 + 0.008, -Wd * 0.2)), Math.PI - 0.2, hw2, V3(-0.3, 0.15, 0.94).normalize());
-      // the tail, held while the fish fries upright, until it is laid down
+      if (hw2 > 0.01) X.hands.pinch('R', F.pivot.localToWorld(V3(headCutRaw - 0.02 / sFit, FI.h * 0.5 + 0.008 / sFit, -FI.w * 0.2)), Math.PI - 0.2, hw2, V3(-0.3, 0.15, 0.94).normalize());
       const tw = K.kf(t, [[0, 0], [11.4, 0], [11.7, 1], [14.2, 1], [14.5, 0]]);
       if (tw > 0.01) X.hands.pinch('L', bodyG.localToWorld(V3(0.035, h * 0.2, 0)), Math.PI - 0.5, tw);
       X.hands.tool('R', sp, sw);
@@ -540,20 +554,21 @@ export function lemonSlice(r = 0.022) {
 }
 
 RECIPES.sashimi = (L, FI, K, kitchen) => {
-  const h = FI.h, Wd = FI.w;
+  const sRatio = Math.min(1, 0.54 / Math.max(0.2, L), 0.22 / Math.max(0.06, FI.w || L * 0.26));
+  const effL = L * sRatio, h = FI.h * sRatio, Wd = FI.w * sRatio;
   const id = FI.c && FI.c.id;
   const root = room(K, kitchen);
-  const BOARD = V3(-0.3, 0, 0.12);
-  const board = K.cuttingBoard(Math.max(L, 0.5)); board.position.copy(BOARD); root.add(board);
+  const BOARD = V3(-0.36, 0, 0.11);
+  const board = K.cuttingBoard(Math.max(effL, 0.48)); board.position.copy(BOARD); root.add(board);
   const bt = board.userData.top;
+  const bHalfW = (board.userData.w || 0.48) * 0.5, bHalfD = (board.userData.d || 0.30) * 0.5;
   // the whole fish lies at the back of the board while a block is taken from its loin
-  const fishAt = V3(BOARD.x - 0.02, bt + h / 2, BOARD.z - Math.min(0.08, board.userData.d * 0.2));
+  const fishAt = V3(BOARD.x - 0.015, bt + h / 2, BOARD.z - Math.min(0.075, bHalfD * 0.24));
   // the block (saku): a clean rectangle of loin; its size from the fish, as a cook would cut it
-  const sakuL = cl(L * 0.32, 0.1, 0.24), sakuH = cl(h * 0.5, 0.016, 0.034), sakuW = cl(Wd * 0.34, 0.035, 0.07);
+  const sakuL = cl(effL * 0.34, 0.1, 0.21), sakuH = cl(h * 0.52, 0.016, 0.032), sakuW = cl(Wd * 0.36, 0.035, 0.066);
   const nS = Math.max(6, Math.min(10, Math.floor(sakuL / 0.011)));
   const sT = sakuL / nS;
   const tex = rawTex(RAW[id] ? id : (FI.look === 'salmon' ? 'salmon' : FI.look));
-  // raw flesh: wet and a little glassy at the surface, its colour all the way through
   const fleshM = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.28, clearcoat: 0.88, clearcoatRoughness: 0.08 });
   const slices = [];
   for (let i = 0; i < nS; i++) {
@@ -563,11 +578,14 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
     const g = new THREE.Group(); g.add(m); m.position.y = sakuH / 2;
     g.name = 'slice'; root.add(g); slices.push(g);
   }
-  const SAKU = V3(BOARD.x + 0.08, bt, BOARD.z + 0.06);
-  const knife = yanagiba(cl(L * 0.6, 0.24, 0.3)); root.add(knife);
-  const KN_REST = V3(BOARD.x - 0.2, bt + 0.0014, BOARD.z + 0.14);
+  const SAKU = V3(BOARD.x + 0.06, bt, BOARD.z + 0.055);
+  const knife = yanagiba(cl(effL * 0.6, 0.24, 0.29)); root.add(knife);
+  // Rest yanagiba cleanly on the counter in front of the hinoki board so its 11.5mm horn ferrule & blade never touch wood or stone
+  const KN_REST = V3(BOARD.x - 0.12, 0.0125, BOARD.z + bHalfD + 0.135);
+  const KN_REST_Q = K.qOf(-Math.PI / 2, 0.05, 0);
+  void bHalfW;
   // the plate: slate at the five-star pass, blue-and-white porcelain elsewhere
-  const PLATE = V3(0.34, 0, 0.28);
+  const PLATE = V3(0.36, 0, 0.28);
   let plateTop, plateSurf;
   if (kitchen === 'taomilao') {
     const sl = K.slateTile(0.34, 0.22); sl.position.copy(PLATE); root.add(sl);
@@ -605,7 +623,7 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
   // Lemon slice seated on the front-right border so handR sets it down without crossing over sashimi slices
   const lemX = PLATE.x + 0.112, lemZ = PLATE.z + 0.012, lemTilt = 0.8;
   const lemon = lemonSlice(0.02);
-  lemon.position.set(lemX, plateSurf(lemX, lemZ) + Math.sin(lemTilt) * 0.02 + 0.0006, lemZ);
+  lemon.position.set(lemX, plateSurf(lemX, lemZ) + Math.sin(lemTilt) * 0.02 + 0.0008, lemZ);
   lemon.rotation.set(lemTilt, 0.35, 0); lemon.userData.noClip = true; root.add(lemon);
   const soyDish = K.deepBowl(0.035); soyDish.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); }); soyDish.position.set(PLATE.x + 0.2, 0, PLATE.z + 0.06); root.add(soyDish);
   const soy = K.liquid(0.028, { color: 0x1a0804, opacity: 0.95, rough: 0.02, env: 0.8, depth: 0.01 }); soy.position.set(PLATE.x + 0.2, 0.022, PLATE.z + 0.06); soy.userData.noClip = true; root.add(soy);
@@ -613,7 +631,8 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
   const onPlate = (i) => {
     const u = i / Math.max(1, nS - 1);
     const x = PLATE.x - 0.04 + u * 0.088, z = PLATE.z + 0.02 - u * 0.024;
-    return { p: V3(x, iceTop(x, z) + 0.0018, z), lean: 0.95 };
+    const yIce = Math.max(iceTop(x, z), iceTop(x, z - sakuW * 0.36), iceTop(x, z + sakuW * 0.36));
+    return { p: V3(x, yIce + 0.0022, z), lean: 0.95 };
   };
   const st = {
     look: kitchen, group: root, duration: D,
@@ -621,7 +640,6 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
       { t: 0.0, at: [0.0, 0.12, 0.0], az: -18, el: 42, d: 1.9, fov: 40 },
       { t: 1.4, at: [fishAt.x, 0.05, fishAt.z], az: -6, el: 44, d: 0.58, fov: 31 },
       { t: 4.0, at: [SAKU.x, 0.04, SAKU.z], az: 4, el: 44, d: 0.46, fov: 30 },
-      // high and to the left of the knife: the drawing arm stays at the edge of the frame
       { t: 6.0, at: [SAKU.x + 0.03, 0.02, SAKU.z - 0.02], az: -24, el: 52, d: 0.36, fov: 29 },
       { t: 10.5, at: [SAKU.x + 0.05, 0.02, SAKU.z - 0.02], az: -32, el: 46, d: 0.34, fov: 29 },
       { t: 12.6, at: [(SAKU.x + PLATE.x) / 2, 0.06, (SAKU.z + PLATE.z) / 2], az: 6, el: 40, d: 0.7, fov: 31 },
@@ -631,28 +649,32 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
     ],
     focus(t) { return t < 3.6 ? V3(fishAt.x, bt + 0.02, fishAt.z) : t < 12.0 ? V3(SAKU.x, bt + 0.015, SAKU.z) : V3(PLATE.x, plateTop + 0.02, PLATE.z); },
     init(F) {
-      F.pivot.position.copy(fishAt);
-      knife.position.copy(KN_REST); knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0));
+      fitFishInSpan(F, (board.userData.w || 0.48) * 0.86, bHalfD * 1.12);
+      st.fishAt = boardRestPos(F, fishAt.x, bt, fishAt.z, 0.0006);
+      F.pivot.position.copy(st.fishAt);
+      knife.position.copy(KN_REST); knife.quaternion.copy(KN_REST_Q);
       F.CU.carve.value = 0;
     },
     anim(t, dt, X) {
-      const F = X.F;
+      const F = X.F, fs = F._fitScale || F.pivot.scale.x || 1;
+      const fBase = st.fishAt || fishAt;
       // ---- the loin comes off the fish: the knife along the back, the block lifted out
       F.CU.carve.value = K.kf(t, [[0, 0], [1.8, 0], [3.4, 0.7]]);
       const out = K.kf(t, [[0, 0], [3.4, 0], [4.2, 1]]);
-      const fromFish = V3(fishAt.x - L * 0.05, fishAt.y + h * 0.34, fishAt.z + Wd * 0.16);
+      const fromFish = V3(fBase.x - F.len * fs * 0.05, fBase.y + F.h * fs * 0.34, fBase.z + F.w * fs * 0.16);
       const cutT = (i) => 5.2 + (nS - 1 - i) * 0.62;
       for (let i = 0; i < nS; i++) {
         const s = slices[i];
         s.visible = t > 3.68;
-        const home = SAKU.clone().add(V3(-sakuL / 2 + (i + 0.5) * sT, 0, 0));
+        const home = SAKU.clone().add(V3(-sakuL / 2 + (i + 0.5) * sT, 0.0004, 0));
         const p = V3().lerpVectors(fromFish.clone().add(V3(-sakuL / 2 + (i + 0.5) * sT, 0, 0)), home, out);
         p.y += bumpf(out) * 0.065;
         let rz = 0;
         const c0 = cutT(i);
         const fall = K.smooth(c0 + 0.38, c0 + 0.56, t);
         const slide = K.smooth(c0 + 0.5, c0 + 0.62, t);
-        const row = V3(SAKU.x + sakuL / 2 + 0.058 + (nS - 1 - i) * sT * 0.44, bt, SAKU.z);
+        const rowX = Math.min(BOARD.x + bHalfW - sakuH - 0.012, SAKU.x + sakuL / 2 + 0.052 + (nS - 1 - i) * sT * 0.42);
+        const row = V3(rowX, bt + 0.0004, SAKU.z);
         p.lerp(row, slide);
         rz = -fall * 1.2;
         const tr = K.kf(t, [[0, 0], [12.4, 0], [13.6, 1]]);
@@ -668,7 +690,7 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
         kw = K.kf(t, [[1.5, 0], [1.8, 1], [3.3, 1], [3.6, 0]]);
         const u = K.smooth(1.8, 3.3, t);
         kq.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, -1), V3(-1, 0, 0), V3(0, 1, 0)));
-        kp = V3(fishAt.x + mix(-0.3, 0.25, u) * L, fishAt.y + h * 0.05, fishAt.z).sub(V3(0.12, 0, 0).applyQuaternion(kq));
+        kp = V3(fBase.x + mix(-0.3, 0.25, u) * F.len * fs, fBase.y + F.h * fs * 0.05, fBase.z).sub(V3(0.12, 0, 0).applyQuaternion(kq));
       } else if (t > 4.9 && t < 12.0) {
         kw = K.kf(t, [[4.9, 0], [5.2, 1], [11.6, 1], [12.0, 0]]);
         const i = cl(Math.floor((t - 5.2) / 0.62), 0, nS - 1), f = cl((t - 5.2 - i * 0.62) / 0.62);
@@ -681,15 +703,14 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
         kp = V3(cx, edgeY, SAKU.z - sakuW / 2 + along);
       }
       if (kw > 0.001) {
-        const rest = K.qOf(-Math.PI / 2, 0.3, 0);
         knife.position.lerpVectors(KN_REST, kp, kw); knife.position.y += bumpf(kw) * 0.045 * (kw < 1 ? 1 : 0);
-        knife.quaternion.copy(rest).slerp(kq, kw);
-      } else { knife.position.copy(KN_REST); knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0)); }
+        knife.quaternion.copy(KN_REST_Q).slerp(kq, kw);
+      } else { knife.position.copy(KN_REST); knife.quaternion.copy(KN_REST_Q); }
       // the transfer on the knife's flat, riding cleanly beneath the shingled slices without dipping into plate/hand
       const tk = K.kf(t, [[0, 0], [12.0, 0], [12.4, 1], [13.6, 1], [14.0, 0]]);
       if (tk > 0.001) {
         const tr = K.kf(t, [[0, 0], [12.4, 0], [13.6, 1]]);
-        const row0 = V3(SAKU.x + sakuL / 2 + 0.058 + nS * sT * 0.3, bt + 0.008, SAKU.z + 0.025);
+        const row0 = V3(SAKU.x + sakuL / 2 + 0.052 + nS * sT * 0.28, bt + 0.008, SAKU.z + 0.025);
         const row1 = V3(PLATE.x + 0.02, plateTop + 0.048, PLATE.z + 0.032);
         const p = V3().lerpVectors(row0, row1, tr); p.y += bumpf(tr) * 0.095;
         const q = K.qOf(-Math.PI / 2, 0, 0);
@@ -710,18 +731,20 @@ RECIPES.sashimi = (L, FI, K, kitchen) => {
         X.hands.flat('L', surf, Math.max(SAKU.x - sakuL * 0.42, s0.position.x - 0.016), SAKU.z + 0.022, Math.PI - 0.35, hw);
       }
       if (t < 3.8) { const w = K.kf(t, [[1.4, 0], [1.8, 1], [3.3, 1], [3.7, 0]]); X.hands.onFish('L', F, 0.15, 0.1, Math.PI - 0.2, w, bt); }
-      // the loin block lifted cleanly from above so fingers clear the slices
       const lw = K.kf(t, [[0, 0], [3.68, 0], [3.85, 1], [4.16, 1], [4.35, 0]]);
       if (lw > 0.01) X.hands.pinch('L', slices[Math.floor(nS / 2)].position.clone().add(V3(0, sakuH + 0.022, 0)), Math.PI - 0.3, lw, V3(-0.32, 0.18, 0.92).normalize());
-      // lemon set by hand from the right, completely clear of the sashimi slices
       const gw = K.kf(t, [[0, 0], [14.7, 0], [14.95, 1], [15.3, 1], [15.55, 0]]);
       if (gw > 0.01) X.hands.pinch('R', lemon.position.clone().add(V3(0.018, 0.024, 0.01)), Math.PI - 0.85, gw, V3(-0.35, 0.2, 0.91).normalize());
       lemon.visible = t > 14.9; wasabi.visible = t > 15.3;
       if (!st.sesame && t > 15.5) {
+        slices.forEach((s) => s.updateMatrixWorld(true));
         st.sesame = scatter(root, 'sesame', 'sesame', 18, (idx) => {
-          const sl = onPlate(idx % nS);
-          return { p: V3(sl.p.x + (Math.random() - 0.5) * 0.014, sl.p.y + sakuH * 0.62, sl.p.z + (Math.random() - 0.5) * 0.018), t0: 15.6 + Math.random() * 0.35 };
-        }, { fall: 0.06, lift: 0.0006 });
+          const slMesh = slices[idx % nS];
+          const uFace = 0.28 + Math.random() * 0.48;
+          const wFace = (Math.random() - 0.5) * 0.55;
+          const facePt = slMesh.localToWorld(V3(sT * 0.495, sakuH * uFace, sakuW * wFace));
+          return { p: facePt, t0: 15.6 + Math.random() * 0.35 };
+        }, { fall: 0.06, lift: 0.0005 });
       }
       if (st.sesame) st.sesame.userData.update(t);
       soy.userData.flow(dt, 0.2);
@@ -835,29 +858,36 @@ function trayStand(len, wid, h = 0.07) {
 }
 
 RECIPES.kaoyu = (L, FI, K, kitchen) => {
-  const h = FI.h, Wd = FI.w;
+  const sRatio = Math.min(1, 0.50 / Math.max(0.18, L), 0.19 / Math.max(0.06, FI.w || L * 0.26));
+  const effL = L * sRatio, h = FI.h * sRatio, Wd = FI.w * sRatio;
   const root = room(K, kitchen);
   const BOARD = V3(-0.48, 0, 0.16);
-  const board = K.cuttingBoard(L); board.position.copy(BOARD); root.add(board);
+  const board = K.cuttingBoard(Math.min(effL * 1.1, 0.52)); board.position.copy(BOARD); root.add(board);
   const bt = board.userData.top;
-  const TR = V3(0.18, 0, -0.14);
-  const trough = charcoalTrough(Math.max(0.46, L * 1.15), 0.22); trough.position.copy(TR); root.add(trough);
+  const bHalfW = (board.userData.w || 0.44) * 0.5, bHalfD = (board.userData.d || 0.28) * 0.5;
+  const TR = V3(0.15, 0, -0.15);
+  const trough = charcoalTrough(cl(effL * 1.20, 0.46, 0.58), 0.22); trough.position.copy(TR); root.add(trough);
   const grillY = TR.y + trough.userData.top + 0.014;
+  // the tray and what lies in it: potato, lotus root, bean sprouts under the fish
+  const tl = cl(effL * 1.24, 0.36, 0.60), tw = cl(Wd * 2.1, 0.21, 0.32);
   const bkGap = h + 0.016;
-  const bk = fishBasket(L * 1.08, Wd * 1.25, bkGap); root.add(bk);
-  const BK_REST = V3(BOARD.x + 0.02, bt + 0.002, BOARD.z);
+  const bkLen = Math.min(tl * 0.90, Math.max(0.28, effL * 1.14));
+  const bkWid = Math.min(tw * 0.86, Math.max(0.14, Wd * 1.38));
+  const bk = fishBasket(bkLen, bkWid, bkGap); root.add(bk);
+  // Steel perimeter rod has radius 0.0028: bt + 0.0034 keeps bottom wire cleanly on top of the cutting board
+  const BK_REST = V3(BOARD.x + 0.015, bt + 0.0034, BOARD.z);
   const br = brush(); root.add(br);
   const BR_REST = V3(-0.2, 0.012, -0.32);
   const oilBowl = K.deepBowl(0.045); oilBowl.position.set(-0.2, 0, -0.24); oilBowl.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); }); root.add(oilBowl);
   const knife = K.chefKnife(); knife.userData.cut = 0.03; root.add(knife);
-  const KN_REST = V3(BOARD.x - 0.08, 0.0088, BOARD.z + 0.3);
-  // the tray and what lies in it: potato, lotus root, bean sprouts under the fish
-  const tl = Math.max(0.36, L * 1.18), tw = Math.max(0.2, Wd * 2.0);
+  const KN_REST = V3(BOARD.x - bHalfW - 0.075, 0.0102, BOARD.z + 0.04);
+  const KN_REST_Q = K.qOf(-Math.PI / 2, -Math.PI / 2, 0);
+  void bHalfD;
   const TRAY = V3(0.34, 0, 0.32);
   const stand = trayStand(tl, tw); stand.position.copy(TRAY); root.add(stand);
   const flameT = flames(root, TRAY.x, TRAY.z, 0.02); flameT.position.y = 0.036; flameT.scale.setScalar(0.6);
-  // deep enough that the broth comes well up the fish
-  const tray = ironTray(tl, tw, cl(h * 0.85, 0.05, 0.1)); tray.position.set(TRAY.x, 0.074, TRAY.z); root.add(tray);
+  // deep enough that the broth comes well up the fish and the walls contain every fin
+  const tray = ironTray(tl, tw, cl(h * 0.95 + 0.018, 0.052, 0.105)); tray.position.set(TRAY.x, 0.074, TRAY.z); root.add(tray);
   const floorY = tray.position.y + tray.userData.floor;
   const veg = new THREE.Group(); root.add(veg);
   const potM = new THREE.MeshPhysicalMaterial({ color: 0xe8c878, roughness: 0.45, clearcoat: 0.6 });
@@ -865,14 +895,14 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
   for (let i = 0; i < 26; i++) {
     const lotus = i % 3 === 0;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(lotus ? 0.026 : 0.022, lotus ? 0.026 : 0.022, 0.004, lotus ? 18 : 14), lotus ? lotusM : potM);
-    m.position.set(TRAY.x + (Math.random() - 0.5) * tl * 0.85, floorY + 0.003 + Math.random() * 0.006, TRAY.z + (Math.random() - 0.5) * tw * 0.8);
-    m.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * TAU, (Math.random() - 0.5) * 0.4);
+    m.position.set(TRAY.x + (Math.random() - 0.5) * (tl - 0.065), floorY + 0.0038 + Math.random() * 0.005, TRAY.z + (Math.random() - 0.5) * (tw - 0.065));
+    m.rotation.set((Math.random() - 0.5) * 0.22, Math.random() * TAU, (Math.random() - 0.5) * 0.22);
     m.castShadow = true; m.receiveShadow = true; veg.add(m);
     if (lotus) for (let k = 0; k < 7; k++) { const a = (k / 7) * TAU; const hole = new THREE.Mesh(new THREE.CircleGeometry(0.004, 10), new THREE.MeshBasicMaterial({ color: 0x3a2a1a })); hole.rotation.x = -Math.PI / 2; hole.position.set(Math.cos(a) * 0.014, 0.0021, Math.sin(a) * 0.014); m.add(hole); }
   }
   const sproutM = new THREE.MeshPhysicalMaterial({ color: 0xf2eed8, roughness: 0.4, clearcoat: 0.5, transmission: 0.1, thickness: 0.002 });
   for (let i = 0; i < 50; i++) {
-    const a = Math.random() * TAU, p0 = V3(TRAY.x + (Math.random() - 0.5) * tl * 0.8, floorY + 0.012, TRAY.z + (Math.random() - 0.5) * tw * 0.7);
+    const a = Math.random() * TAU, p0 = V3(TRAY.x + (Math.random() - 0.5) * (tl - 0.08), floorY + 0.011, TRAY.z + (Math.random() - 0.5) * (tw - 0.08));
     const sp = tubeM([p0, p0.clone().add(V3(Math.cos(a) * 0.02, 0.004, Math.sin(a) * 0.02)), p0.clone().add(V3(Math.cos(a) * 0.04, 0.0, Math.sin(a) * 0.04 + 0.006))], 0.0013, sproutM, 6, 5);
     veg.add(sp);
   }
@@ -881,18 +911,17 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
   // the red oil broth that fills the tray
   const broth = K.liquid(1, { color: 0xb02810, opacity: 0.9, rough: 0.02, ripple: 0.14, env: 0.8, depth: 0.02, meniscus: 0.002 });
   broth.userData.noClip = true; root.add(broth); broth.visible = false;
-  // a liquid() is round; a tray is not: square it off by scaling a disc much larger and clipping
   const bClip = [new THREE.Plane(V3(1, 0, 0), -(TRAY.x - tl / 2 + 0.003)), new THREE.Plane(V3(-1, 0, 0), TRAY.x + tl / 2 - 0.003), new THREE.Plane(V3(0, 0, 1), -(TRAY.z - tw / 2 + 0.003)), new THREE.Plane(V3(0, 0, -1), TRAY.z + tw / 2 - 0.003)];
   broth.material.clippingPlanes = bClip;
   const boil = new K.Bubbles(root, 90, { r: Math.min(tl, tw) * 0.45, x: TRAY.x, y: floorY, z: TRAY.z, color: 0xe85a20, size: 0.003, opacity: 0.85 });
   boil.mesh.userData.noClip = true;
-  const potW = longWok(0.16); potW.position.set(0.66, 0.0, -0.06); root.add(potW);
+  const POTW_REST = V3(0.70, 0.0, -0.08);
+  const potW = longWok(0.16); potW.position.copy(POTW_REST); root.add(potW);
   const potBroth = K.liquid(0.1, { color: 0xb02810, opacity: 0.95, rough: 0.03, env: 0.7, depth: 0.02 }); potBroth.userData.noClip = true; potW.add(potBroth); potBroth.position.y = 0.03;
   const pourB = new Stream(root, new THREE.MeshPhysicalMaterial({ color: 0xb02810, roughness: 0.05, clearcoat: 1, transmission: 0.15, thickness: 0.004 }), 0.009);
   const pourHotOil = new Stream(root, new THREE.MeshPhysicalMaterial({ color: 0xe0a840, roughness: 0.03, clearcoat: 1, transmission: 0.4, thickness: 0.003, transparent: true, opacity: 0.85 }), 0.004);
   const ld = ladle(0.042); root.add(ld);
   const LD_REST = V3(0.78, 0.05, 0.18);
-  // a flare-up: oil dripping on the coals catches and licks up round the fish
   const flare = new Flame(root, 140);
   const spice = new K.Drips(root, 160, { color: 0xa0301a, size: 0.003, opacity: 1, grav: 4 });
   const drip = new K.Drips(root, 100, { color: 0xffc060, size: 0.003, opacity: 0.9 });
@@ -913,21 +942,25 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
     ],
     focus(t) { return t < 5.6 ? V3(BOARD.x, bt + 0.02, BOARD.z) : t < 13.0 ? V3(TR.x, grillY, TR.z) : V3(TRAY.x, restY, TRAY.z); },
     init(F) {
-      F.pivot.position.set(BOARD.x, bt + h / 2, BOARD.z);
+      fitFishInSpan(F, bkLen * 0.90, bkWid * 0.86, bkGap * 0.82);
+      st.boardP = boardRestPos(F, BK_REST.x, BK_REST.y + 0.0022, BK_REST.z, 0.0006);
+      st.trayOff = st.boardP.clone().sub(V3(BK_REST.x, st.boardP.y, BK_REST.z));
+      F.pivot.position.copy(st.boardP);
       bk.position.copy(BK_REST); br.position.copy(BR_REST); ld.position.copy(LD_REST);
-      knife.position.copy(KN_REST); knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0));
+      knife.position.copy(KN_REST); knife.quaternion.copy(KN_REST_Q);
       // the scores, as in the steamed fish: five down each side
       st.cuts = [];
       for (let k = 0; k < 5; k++) {
-        const x0 = (-0.26 + k * 0.12) * L, pts = [];
-        for (let j = 0; j <= 12; j++) { const v = (j / 12 - 0.5) * 0.6 * Wd; const x = x0 + v * 0.45; const y = K.flankY(F, x, v); if (y != null) pts.push(V3(x, y - 0.0005, v)); }
+        const x0 = (-0.26 + k * 0.12) * F.len, pts = [];
+        for (let j = 0; j <= 12; j++) { const v = (j / 12 - 0.5) * 0.6 * F.w; const x = x0 + v * 0.45; const y = K.flankY(F, x, v); if (y != null) pts.push(V3(x, y - 0.0005, v)); }
         const g2 = new THREE.Group();
         if (pts.length > 3) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.0016, 6), new THREE.MeshStandardMaterial({ color: 0x40140c, roughness: 0.5, transparent: true, opacity: 0, depthWrite: false })); m.renderOrder = 3; g2.add(m); }
         F.pivot.add(g2); st.cuts.push({ g: g2, x0 });
       }
     },
     anim(t, dt, X) {
-      const F = X.F;
+      const F = X.F, fs = F._fitScale || F.pivot.scale.x || 1;
+      const fh = F.h * fs, fw = F.w * fs, fl = F.len * fs;
       // ---- scoring
       const kw = K.kf(t, [[0, 0], [1.4, 0], [1.8, 1], [3.6, 1], [3.95, 0]]);
       const ci = cl(Math.floor((t - 1.8) / 0.36), 0, 4), cu = cl((t - 1.8 - ci * 0.36) / 0.36);
@@ -936,21 +969,19 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
         const down = Math.sin(Math.PI * cl(cu * 1.15));
         const c = st.cuts[ci];
         const yaw = Math.PI / 2 + 0.42, Dd = V3(Math.cos(yaw), 0, -Math.sin(yaw));
-        const contact = F.pivot.localToWorld(V3(c.x0, h / 2 + 0.03 * (1 - down) - 0.008 * down, 0));
+        const contact = F.pivot.localToWorld(V3(c.x0, F.h / 2 + (0.03 * (1 - down) - 0.008 * down) / fs, 0));
         const kp = contact.clone().sub(Dd.clone().multiplyScalar(0.06 + 0.08 * cu));
         knife.position.lerpVectors(KN_REST, kp, kw); knife.position.y += bumpf(kw) * 0.05 * (kw < 1 ? 1 : 0);
-        knife.quaternion.copy(K.qOf(-Math.PI / 2, 0.3, 0)).slerp(K.qOf(0, yaw, -0.08 - 0.12 * down), kw);
+        knife.quaternion.copy(KN_REST_Q).slerp(K.qOf(0, yaw, -0.08 - 0.12 * down), kw);
       }
       // ---- the rub: chilli and salt over the flank
-      if (t > 4.0 && t < 5.0) for (let n = 0; n < 3; n++) if (Math.random() < dt * 50) { const x = F.pivot.position.x + (Math.random() - 0.5) * L * 0.8; spice.spawn(x, bt + h + 0.1, F.pivot.position.z + (Math.random() - 0.5) * Wd * 0.4, 0.01, { floor: bt + h * 0.9 }); }
+      if (t > 4.0 && t < 5.0) for (let n = 0; n < 3; n++) if (Math.random() < dt * 50) { const x = F.pivot.position.x + (Math.random() - 0.5) * fl * 0.8; spice.spawn(x, bt + fh + 0.1, F.pivot.position.z + (Math.random() - 0.5) * fw * 0.4, 0.01, { floor: bt + fh * 0.9 }); }
       // ---- into the basket, closed, carried to the coals, turned, carried to the tray
       const close = K.kf(t, [[0, 0], [5.1, 0], [5.6, 1], [12.9, 1], [13.4, 0]]);
       const toGrill = K.kf(t, [[0, 0], [5.7, 0], [6.6, 1]]);
-      // turned about the handle twice: one side, the other, and back
       const flip = K.kf(t, [[0, 0], [9.0, 0], [9.6, 1], [11.2, 1], [11.8, 2]]);
       const toTray = K.kf(t, [[0, 0], [12.0, 0], [12.9, 1]]);
       const overTray = V3(TRAY.x, restY + 0.07, TRAY.z);
-      // emptied, the basket goes back to its place on the counter's right
       const away = K.kf(t, [[0, 0], [13.7, 0], [14.5, 1]]);
       const BK_AWAY = V3(0.86, 0.004, 0.08);
       const onGrill = V3(TR.x, grillY, TR.z);
@@ -959,18 +990,16 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
       bp.y += bumpf(flip % 1) * 0.1;
       bp.lerp(BK_AWAY, away); bp.y += bumpf(away) * 0.1;
       bk.position.copy(bp);
-      // turned over about the handle's axis: the handle stays toward the cook
       bk.rotation.set(0, 0, flip * Math.PI);
-      // the top frame closes over the fish (hinged at the far edge)
       bk.userData.hinge.rotation.x = -(1 - close) * 1.9;
-      // the fish lies in the basket, between its frames, and turns with it
       const open = K.kf(t, [[0, 0], [13.2, 0], [13.6, 1]]);
       bk.updateMatrixWorld(true);
-      const inBk = bk.localToWorld(V3(0, bkGap * 0.5, 0));
+      const offX = st.trayOff ? st.trayOff.x : 0, offZ = st.trayOff ? st.trayOff.z : 0;
+      const inBk = bk.localToWorld(V3(offX, bkGap * 0.5, offZ));
       const laid = K.kf(t, [[0, 0], [4.6, 0], [5.1, 1]]);
-      const boardP = V3(BOARD.x, bt + h / 2, BOARD.z);
+      const boardP = st.boardP || V3(BOARD.x, bt + fh / 2 + 0.004, BOARD.z);
       const fp = laid < 1 ? V3().lerpVectors(boardP, inBk, laid).add(V3(0, bumpf(laid) * 0.05, 0)) : inBk;
-      const intoTray = V3(TRAY.x, restY, TRAY.z);
+      const intoTray = V3(TRAY.x + offX, floorY + 0.016 + fh / 2, TRAY.z + offZ);
       if (open > 0) fp.lerp(intoTray, open);
       F.pivot.position.copy(fp);
       F.pivot.rotation.set(0, 0, laid >= 1 ? flip * Math.PI : 0);
@@ -980,19 +1009,19 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
       K.cookFish(F, Math.min(1, g1 * 1.1), 0x9a5a22, 0.28 + K.smooth(13.6, 16.8, t) * 0.54, g1 * 0.9);
       trough.userData.coal.emissiveIntensity = 2.0 + 0.6 * Math.sin(t * 3.1) * Math.sin(t * 1.7);
       trough.userData.glow.intensity = 1.0 + 0.3 * Math.sin(t * 5.3);
-      if (grilling && Math.random() < dt * 18) X.steam.emit(TR.x + (Math.random() - 0.5) * L * 0.8, grillY + 0.03, TR.z + (Math.random() - 0.5) * 0.08, { size: 0.05, life: 2.6, drift: 0.04, alpha: 0.32, rise: 1.4, tint: 0x9a948c });
+      if (grilling && Math.random() < dt * 18) X.steam.emit(TR.x + (Math.random() - 0.5) * fl * 0.8, grillY + 0.03, TR.z + (Math.random() - 0.5) * 0.08, { size: 0.05, life: 2.6, drift: 0.04, alpha: 0.32, rise: 1.4, tint: 0x9a948c });
       const bw = K.kf(t, [[0, 0], [7.4, 0], [7.8, 1], [8.65, 1], [8.95, 0], [9.8, 0], [10.1, 1], [10.9, 1], [11.15, 0]]);
       const flareK = (t > 7.8 && t < 8.8) || (t > 10.1 && t < 11.0) ? 1 : 0;
-      flare.update(dt, V3(TR.x + Math.sin(t * 2.3) * L * 0.3, grillY - 0.02, TR.z), flareK, L * 0.35);
-      if (flareK && Math.random() < dt * 30) drip.spawn(TR.x + (Math.random() - 0.5) * L * 0.7, grillY, TR.z + (Math.random() - 0.5) * 0.05, 0.004, { floor: grillY - 0.06 });
+      flare.update(dt, V3(TR.x + Math.sin(t * 2.3) * fl * 0.3, grillY - 0.02, TR.z), flareK, fl * 0.35);
+      if (flareK && Math.random() < dt * 30) drip.spawn(TR.x + (Math.random() - 0.5) * fl * 0.7, grillY, TR.z + (Math.random() - 0.5) * 0.05, 0.004, { floor: grillY - 0.06 });
       {
         const strokeU = ((t - 7.8) % 0.9) / 0.9;
-        const top = V3(bk.position.x + mix(-0.38, 0.38, Math.sin(strokeU * Math.PI)) * L, F.pivot.position.y + h / 2 + 0.022, bk.position.z);
+        const top = V3(bk.position.x + mix(-0.38, 0.38, Math.sin(strokeU * Math.PI)) * fl, F.pivot.position.y + fh / 2 + 0.022, bk.position.z);
         const dipP = oilBowl.position.clone().add(V3(0, 0.05, 0));
         const p = bw > 0.99 ? top : V3().lerpVectors(BR_REST, top, bw);
         if (bw > 0.001 && bw < 0.99) {
           p.lerp(dipP, bumpf(bw) * 0.35);
-          p.y = Math.max(p.y, F.pivot.position.y + h / 2 + 0.055) + 0.06 * bumpf(bw);
+          p.y = Math.max(p.y, F.pivot.position.y + fh / 2 + 0.055) + 0.06 * bumpf(bw);
         }
         br.position.copy(bw > 0.001 ? p : BR_REST);
         br.rotation.set(bw > 0.001 ? -0.62 : 0, 0.32, 0);
@@ -1000,7 +1029,7 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
       // ---- into the tray: the broth poured over from the pot, the tray comes to the boil
       const pourK = K.kf(t, [[0, 0], [14.0, 0], [14.4, 1], [15.8, 1], [16.2, 0]]);
       const liftP = K.kf(t, [[0, 0], [13.7, 0], [14.2, 1], [15.9, 1], [16.4, 0]]);
-      potW.position.lerpVectors(V3(0.66, 0, -0.06), V3(TRAY.x + tl / 2 + 0.17, 0.2, TRAY.z - 0.02), liftP);
+      potW.position.lerpVectors(POTW_REST, V3(TRAY.x + tl / 2 + 0.17, 0.2, TRAY.z - 0.02), liftP);
       potW.rotation.set(0, Math.PI, 0);
       potW.rotation.z = pourK * 0.7;
       potW.updateMatrixWorld(true);
@@ -1009,7 +1038,7 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
       potBroth.visible = t < 16.0;
       const fill = K.kf(t, [[0, 0], [14.3, 0], [16.0, 1]]);
       broth.visible = fill > 0.01;
-      const lvl = floorY + 0.004 + fill * Math.min(tray.userData.dep * 0.78, 0.016 + h * 0.42);
+      const lvl = floorY + 0.004 + fill * Math.min(tray.userData.dep * 0.78, 0.016 + fh * 0.42);
       broth.position.set(TRAY.x, lvl, TRAY.z);
       broth.scale.set(Math.hypot(tl, tw) * 0.6, 1, Math.hypot(tl, tw) * 0.6);
       broth.userData.flow(dt, 1.5);
@@ -1020,22 +1049,22 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
       if (!st.garnish && t > 16.3) {
         st.garnish = [];
         const surf = (i, sp2) => {
-          const x = TRAY.x + (Math.random() - 0.5) * tl * sp2, z = TRAY.z + (Math.random() - 0.5) * tw * sp2 * 0.8;
-          let y = lvl + 0.0008;
+          const x = TRAY.x + (Math.random() - 0.5) * (tl - 0.03) * sp2, z = TRAY.z + (Math.random() - 0.5) * (tw - 0.03) * sp2 * 0.85;
+          let y = lvl + 0.001;
           const ty = F.topWorld(x, z);
-          if (ty != null) y = Math.max(y, ty + 0.0008);
+          if (ty != null) y = Math.max(y, ty + 0.001);
           return { p: V3(x, y, z), t0: 16.4 + Math.random() * 0.8 };
         };
-        st.garnish.push(scatter(root, 'seg', 'dryChilli', 46, (i) => surf(i, 0.75), { fall: 0.14, lift: 0.001 }));
-        st.garnish.push(scatter(root, 'pepper', 'pepper', 70, (i) => surf(i, 0.85), { fall: 0.14, lift: 0.001 }));
-        st.garnish.push(scatter(root, 'leaf', 'cilantro', 36, (i) => surf(i, 0.6), { fall: 0.1, lift: 0.001, tilt: 0.35 }));
-        st.garnish.push(scatter(root, 'sesame', 'sesame', 96, (i) => surf(i, 0.7), { fall: 0.1, lift: 0.0007 }));
-        st.garnish.push(scatter(root, 'mince', 'garlic', 50, (i) => surf(i, 0.5), { fall: 0.1, lift: 0.0009 }));
+        st.garnish.push(scatter(root, 'seg', 'dryChilli', 46, (i) => surf(i, 0.75), { fall: 0.14, lift: 0.0012 }));
+        st.garnish.push(scatter(root, 'pepper', 'pepper', 70, (i) => surf(i, 0.85), { fall: 0.14, lift: 0.0012 }));
+        st.garnish.push(scatter(root, 'leaf', 'cilantro', 36, (i) => surf(i, 0.6), { fall: 0.1, lift: 0.0012, tilt: 0.35 }));
+        st.garnish.push(scatter(root, 'sesame', 'sesame', 96, (i) => surf(i, 0.7), { fall: 0.1, lift: 0.0008 }));
+        st.garnish.push(scatter(root, 'mince', 'garlic', 50, (i) => surf(i, 0.5), { fall: 0.1, lift: 0.001 }));
       }
       if (st.garnish) for (const gg of st.garnish) gg.userData.update(t);
       const lw = K.kf(t, [[0, 0], [17.4, 0], [17.85, 1], [18.8, 1], [19.1, 0]]);
       if (lw > 0.001) {
-        const over = V3(TRAY.x - L * 0.2 + K.smooth(18.0, 18.8, t) * L * 0.4, restY + h * 0.5 + 0.135, TRAY.z);
+        const over = V3(TRAY.x - fl * 0.2 + K.smooth(18.0, 18.8, t) * fl * 0.4, restY + fh * 0.5 + 0.135, TRAY.z);
         ld.position.lerpVectors(LD_REST, over, lw);
         ld.position.y += bumpf(lw) * 0.06 * (lw < 1 ? 1 : 0);
         const tp = t > 18.0 && t < 18.75 ? 1 : 0;
@@ -1048,18 +1077,15 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
         ld.position.copy(LD_REST); ld.rotation.set(0, 0, 0); ld.userData.fill.visible = false;
         pourHotOil.set(V3(), V3(), 0, 0, dt);
       }
-      if (t > 18.0 && t < 19.0) { for (let n = 0; n < 2; n++) if (Math.random() < dt * 40) X.steam.emit(TRAY.x + (Math.random() - 0.5) * L * 0.6, restY + 0.02, TRAY.z + (Math.random() - 0.5) * 0.05, { size: 0.05, life: 2.0, drift: 0.05, alpha: 0.4, rise: 1.4 }); if (Math.random() < dt * 30) drip.spawn(TRAY.x + (Math.random() - 0.5) * L * 0.5, restY + 0.01, TRAY.z, 0.01, { burst: 0.6, floor: lvl }); }
+      if (t > 18.0 && t < 19.0) { for (let n = 0; n < 2; n++) if (Math.random() < dt * 40) X.steam.emit(TRAY.x + (Math.random() - 0.5) * fl * 0.6, restY + 0.02, TRAY.z + (Math.random() - 0.5) * 0.05, { size: 0.05, life: 2.0, drift: 0.05, alpha: 0.4, rise: 1.4 }); if (Math.random() < dt * 30) drip.spawn(TRAY.x + (Math.random() - 0.5) * fl * 0.5, restY + 0.01, TRAY.z, 0.01, { burst: 0.6, floor: lvl }); }
       if (t > 16 && Math.random() < dt * 6) X.steam.emit(TRAY.x + (Math.random() - 0.5) * tl * 0.8, lvl + 0.02, TRAY.z + (Math.random() - 0.5) * tw * 0.6, { size: 0.045, life: 3, drift: 0.03, alpha: 0.2 });
       /* ---------------- the cook's hands ---------------- */
       X.hands.tool('R', knife, kw);
       if (kw > 0.05) X.hands.onFish('L', F, -0.3, 0.1, Math.PI - 0.15, kw, bt);
-      // the rub, a pinch rubbed over the fish
       const rw = K.kf(t, [[0, 0], [3.8, 0], [4.05, 1], [4.95, 1], [5.2, 0]]);
-      if (rw > 0.01) X.hands.pinch('R', V3(F.pivot.position.x + Math.sin(t * 4) * L * 0.3, bt + h + 0.11, F.pivot.position.z), Math.PI - 0.3, rw);
-      // laying the fish in: by the tail
+      if (rw > 0.01) X.hands.pinch('R', V3(F.pivot.position.x + Math.sin(t * 4) * fl * 0.3, bt + fh + 0.11, F.pivot.position.z), Math.PI - 0.3, rw);
       const lay = K.kf(t, [[0, 0], [4.4, 0], [4.6, 1], [5.1, 1], [5.3, 0]]);
-      if (lay > 0.01) X.hands.pinch('L', F.pivot.localToWorld(V3(L * 0.38, h * 0.3, 0)), Math.PI - 0.3, lay);
-      // the basket by its handle from closing to opening over the tray
+      if (lay > 0.01) X.hands.pinch('L', F.pivot.localToWorld(V3(F.len * 0.38, F.h * 0.3, 0)), Math.PI - 0.3, lay);
       const hold = K.kf(t, [[0, 0], [5.3, 0], [5.6, 1], [14.5, 1], [14.8, 0]]);
       X.hands.tool('R', bk, hold);
       X.hands.tool('L', br, bw);
@@ -1076,57 +1102,72 @@ RECIPES.kaoyu = (L, FI, K, kitchen) => {
    cleaver's flat; ginger on, three spoonfuls of chopped red chilli heaped over; ten minutes in
    the steamer; scallion and a ladle of smoking oil over the top. */
 RECIPES.duojiao = (L, FI, K, kitchen) => {
-  const h = FI.h, Wd = FI.w;
+  const sFit = cl(Math.min(0.58 / Math.max(0.2, L), 0.18 / Math.max(0.06, FI.w || L * 0.26)), 0.42, 1.0);
+  const h = FI.h * sFit, Wd = FI.w * sFit;
   const root = room(K, kitchen);
-  const BOARD = V3(-0.44, 0, 0.14);
-  const board = K.cuttingBoard(L * 1.1); board.position.copy(BOARD); root.add(board);
+  const BOARD = V3(-0.46, 0, 0.14);
+  const board = K.cuttingBoard(Math.min(L * sFit * 1.1, 0.54)); board.position.copy(BOARD); root.add(board);
   const bt = board.userData.top;
+  const bHalfW = (board.userData.w || 0.44) * 0.5, bHalfD = (board.userData.d || 0.28) * 0.5;
   // where the body really is, snout to the root of the tail: a bighead's head is a third of it
   const whole = partBox(FI);
   const xs = whole.min.x, xe = whole.max.x;
-  const headCut = xs + 0.34 * (xe - xs);
-  const headMid = (xs + headCut) / 2, headLen = headCut - xs;
-  const FISH = V3(BOARD.x + 0.04, bt - whole.min.y, BOARD.z);
+  const headCutRaw = xs + 0.34 * (xe - xs);
+  const headCut = headCutRaw * sFit;
+  const headMid = ((xs + headCutRaw) / 2) * sFit, headLen = (headCutRaw - xs) * sFit;
+  const FISH = V3(BOARD.x + 0.03, bt - whole.min.y * sFit + 0.0006, BOARD.z);
   // the lower half of the head and the body: two more copies of the catch
   const F2 = K.makeFish(FI.c), Fb = K.makeFish(FI.c);
-  cutParts(Fb, [{ n: V3(1, 0, 0), d: -headCut }]);
+  F2.pivot.scale.setScalar(sFit); Fb.pivot.scale.setScalar(sFit);
+  cutParts(Fb, [{ n: V3(1, 0, 0), d: -headCutRaw }]);
   root.add(Fb.pivot); Fb.pivot.visible = false;
-  const bodyCap = sectionCap(Fb, headCut + 0.0005, -1);
+  const bodyCap = sectionCap(Fb, headCutRaw + 0.0005, -1);
   // the head assembly: the lower half, and the upper half on a hinge along the top of the skull
   const headG = new THREE.Group(); root.add(headG);
   headG.add(F2.pivot); F2.pivot.visible = false;
-  const zBack = whole.min.z + 0.002;
+  const zBack = (whole.min.z + 0.002) * sFit;
   const hinge = new THREE.Group(); headG.add(hinge);
   const cl0 = cleaver(); root.add(cl0);
-  const CL_REST = V3(BOARD.x - 0.2, 0.0014, BOARD.z + 0.3);
-  // the plate: an oval of white porcelain for the opened head and its chilli
+  // Cleaver ferrule radius is 0.0138m & blade width is 0.095m: rest at y = 0.0146m well in front of the board
+  const CL_REST = V3(BOARD.x - 0.14, 0.0146, BOARD.z + bHalfD + 0.148);
+  const CL_REST_Q = K.qOf(-Math.PI / 2, 0.04, 0);
+  // the plate: an oval of white porcelain wide enough across Z to cradle both opened halves (~2 * Wd)
   const PLATE = V3(0.16, 0, 0.34);
-  const prx = cl(headLen * 0.95, 0.13, 0.28), prz = cl(Wd * 1.05, 0.12, 0.24);
+  const prx = cl(headLen * 1.18, 0.15, 0.26), prz = cl(Wd * 1.38, 0.145, 0.235);
   const platter = K.fishPlatter(prx, prz); platter.position.copy(PLATE); root.add(platter);
   const pf = platter.userData.floor;
-  const BOWL = V3(-0.08, 0, -0.3);
+  const { rx: plInRx, rz: plInRz } = vesselInnerRXZ(platter, PLATE.y + pf + 0.01);
+  const BOWL = V3(-0.08, 0, -0.32);
   const cb = K.deepBowl(0.065); cb.position.copy(BOWL); cb.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); }); root.add(cb);
   const heapInBowl = latheM([[0, 0.052], [0.035, 0.048], [0.055, 0.04], [0.058, 0.034], [0, 0.034]], gm('chopChilli'), 24); heapInBowl.userData.noClip = true; cb.add(heapInBowl);
   const spn = K.spoon(0.2); root.add(spn);
   const SP_REST = V3(0.05, 0.012, -0.26);
-  const ST = V3(0.5, 0, -0.18);
+  const ST = V3(0.52, 0, -0.18);
   const ring = K.gasRing(0.24); ring.position.set(ST.x, 0.004, ST.z); root.add(ring);
   const fl = flames(root, ST.x, ST.z);
-  const sr = Math.max(0.19, prx * 1.06);
-  const wk = longWok(sr * 1.2); wk.position.set(ST.x, 0.06, ST.z); root.add(wk);
-  // deep enough for the opened head and its heap of chilli under the lid
-  const sdep = Math.max(0.075, h * 0.5 + 0.06);
+  // Circular bamboo steamer sized to clear both oval semi-axes (prx, prz) with ample inner wall margin
+  const sr = Math.max(0.205, Math.max(prx, prz, Math.hypot(prx * 0.85, prz * 0.65)) * 1.10 + 0.016);
+  const wk = longWok(sr * 1.18); wk.position.set(ST.x, 0.06, ST.z); root.add(wk);
+  const sdep = Math.max(0.075, h * 0.55 + 0.06);
   const stm = K.steamer(sr, sdep); stm.position.set(ST.x, 0.06 + wk.userData.bottom(sr * 0.97) + 0.002, ST.z); root.add(stm);
   const stFloor = stm.position.y + 0.016;
   const lid = K.steamerLid(sr + 0.005); root.add(lid);
-  const LID_ON = V3(ST.x, stm.position.y + sdep + 0.001, ST.z), LID_OFF = V3(0.88, 0.0, 0.12);
-  const OILP = V3(0.78, 0, -0.34);
+  const LID_ON = V3(ST.x, stm.position.y + sdep + 0.001, ST.z), LID_OFF = V3(0.90, 0.0, 0.14);
+  const OILP = V3(0.80, 0, -0.36);
   const op = K.fryingPan(0.07); op.position.copy(OILP); op.rotation.y = Math.PI * 0.8; root.add(op);
   const oilTop = K.liquid(0.06, { color: 0xd8a040, opacity: 0.55, rough: 0.02, env: 0.8, depth: 0.004 }); oilTop.position.set(OILP.x, 0.016, OILP.z); oilTop.userData.noClip = true; root.add(oilTop);
   const ld = ladle(0.035); root.add(ld);
   const LD_REST = V3(0.74, 0.05, 0.2);
   const pourO = new Stream(root, new THREE.MeshPhysicalMaterial({ color: 0xe0a840, roughness: 0.03, clearcoat: 1, transmission: 0.4, thickness: 0.003, transparent: true, opacity: 0.85 }), 0.004);
-  const ginger = []; for (let i = 0; i < 6; i++) { const g = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.002, 12), gm('ginger')); g.castShadow = true; root.add(g); ginger.push(g); }
+  const ginger = [];
+  for (let i = 0; i < 6; i++) {
+    const g = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.002, 12), gm('ginger'));
+    g.castShadow = true;
+    const gx = cl(BOARD.x + bHalfW * 0.48 + (i % 3) * 0.025, BOARD.x - bHalfW + 0.02, BOARD.x + bHalfW - 0.02);
+    const gz = cl(BOARD.z + bHalfD * 0.55 + Math.floor(i / 3) * 0.024, BOARD.z - bHalfD + 0.02, BOARD.z + bHalfD - 0.018);
+    g.userData.home = V3(gx, bt + 0.0014, gz);
+    root.add(g); ginger.push(g);
+  }
   const spit = new K.Drips(root, 120, { color: 0xffd080, size: 0.003, opacity: 0.9 });
   const D = 22;
   let restY = 0, spanZ = Wd;
@@ -1138,7 +1179,6 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       { t: 3.0, at: [FISH.x + headMid, 0.05, FISH.z], az: 6, el: 52, d: 0.5, fov: 30 },
       { t: 5.2, at: [FISH.x + headMid, 0.04, FISH.z], az: 2, el: 56, d: 0.48, fov: 30 },
       { t: 6.8, at: [(BOARD.x + PLATE.x) / 2, 0.08, (BOARD.z + PLATE.z) / 2], az: 4, el: 42, d: 0.8, fov: 32 },
-      // the spoon comes in from the right: frame the plate to the right of centre so the arm is short
       { t: 8.4, at: [PLATE.x - 0.07, 0.04, PLATE.z - 0.04], az: -16, el: 56, d: 0.52, fov: 31 },
       { t: 10.8, at: [PLATE.x - 0.07, 0.05, PLATE.z - 0.04], az: -8, el: 48, d: 0.5, fov: 30 },
       { t: 12.2, at: [ST.x, 0.16, ST.z], az: 10, el: 30, d: 0.8, fov: 32 },
@@ -1149,14 +1189,14 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
     ],
     focus(t) { return t < 6.2 ? V3(FISH.x + headMid, bt + 0.03, FISH.z) : t < 11.6 ? V3(PLATE.x, 0.05, PLATE.z) : t < 16.8 ? V3(ST.x, 0.12, ST.z) : V3(PLATE.x, 0.05, PLATE.z); },
     init(F) {
-      // the upper half (the catch itself) hangs on the hinge; until the cuts it is the whole fish
+      F.pivot.scale.setScalar(sFit);
       hinge.position.set(0, 0, zBack); hinge.add(F.pivot); F.pivot.position.set(0, 0, -zBack);
       headG.position.copy(FISH);
       Fb.pivot.position.copy(FISH);
-      cl0.position.copy(CL_REST); cl0.quaternion.copy(K.qOf(-Math.PI / 2, 0.2, 0));
+      cl0.position.copy(CL_REST); cl0.quaternion.copy(CL_REST_Q);
       spn.position.copy(SP_REST); spn.rotation.set(0, 0.5, 0);
       lid.position.copy(LID_ON); ld.position.copy(LD_REST);
-      ginger.forEach((g, i) => { g.position.set(BOARD.x + 0.22 + (i % 3) * 0.026, bt + 0.001, BOARD.z + 0.14 + Math.floor(i / 3) * 0.026); });
+      ginger.forEach((g) => { g.position.copy(g.userData.home); });
       st.phase = 0;
     },
     anim(t, dt, X) {
@@ -1164,25 +1204,24 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       // ---- the cuts, in order: behind the gills, then down the middle of the head
       if (t >= 2.4 && st.phase < 1) {
         st.phase = 1;
-        cutParts(F, [{ n: V3(-1, 0, 0), d: headCut }]);
-        st.capX = sectionCap(F, headCut - 0.0005, 1, { clip: true });
+        cutParts(F, [{ n: V3(-1, 0, 0), d: headCutRaw }]);
+        st.capX = sectionCap(F, headCutRaw - 0.0005, 1, { clip: true });
       }
       if (t >= 4.6 && st.phase < 2) {
         st.phase = 2;
-        cutParts(F, [{ n: V3(-1, 0, 0), d: headCut }, { n: V3(0, 1, 0), d: 0 }]);
-        cutParts(F2, [{ n: V3(-1, 0, 0), d: headCut }, { n: V3(0, -1, 0), d: 0 }]);
+        cutParts(F, [{ n: V3(-1, 0, 0), d: headCutRaw }, { n: V3(0, 1, 0), d: 0 }]);
+        cutParts(F2, [{ n: V3(-1, 0, 0), d: headCutRaw }, { n: V3(0, -1, 0), d: 0 }]);
         F2.pivot.visible = true;
         st.capX.material.clippingPlanes = F.clipWorld; st.capX.material.needsUpdate = true;
-        st.capX2 = sectionCap(F2, headCut - 0.0005, 1, { clip: true });
-        st.capF = splitCap(F, 0, xs - 0.01, headCut, -1);
-        st.capF2 = splitCap(F2, 0, xs - 0.01, headCut, 1);
-        // both halves now show their cut face on top: that is what the chilli lands on
-        // the chilli goes on as a wet heap over each face, the loose pieces on top of that
-        st.paste = [pasteOn(F, st.capF, Math.min(0.016, h * 0.18), 0xb81608), pasteOn(F2, st.capF2, Math.min(0.016, h * 0.18), 0xb01406)];
-        for (const [P, cap, pa] of [[F, st.capF, st.paste[0]], [F2, st.capF2, st.paste[1]]]) if (cap) P.top = (x, z) => (x <= headCut && cap.userData.inside(x, z) ? (pa && pa.visible ? pa.userData.height(x, z) * (pa.userData.k || 0) : 0) : null);
+        st.capX2 = sectionCap(F2, headCutRaw - 0.0005, 1, { clip: true });
+        st.capF = splitCap(F, 0, xs - 0.01, headCutRaw, -1);
+        st.capF2 = splitCap(F2, 0, xs - 0.01, headCutRaw, 1);
+        const pasteH = Math.min(0.016, FI.h * 0.18);
+        st.paste = [pasteOn(F, st.capF, pasteH, 0xb81608), pasteOn(F2, st.capF2, pasteH, 0xb01406)];
+        for (const [P, cap, pa] of [[F, st.capF, st.paste[0]], [F2, st.capF2, st.paste[1]]]) if (cap) P.top = (x, z) => (x <= headCutRaw && cap.userData.inside(x, z) ? (pa && pa.visible ? pa.userData.height(x, z) * (pa.userData.k || 0) : 0) : null);
         const b1 = partBox(F2);
-        restY = -b1.min.y;
-        spanZ = (b1.max.z - zBack) * 2;
+        restY = -b1.min.y * sFit + 0.0006;
+        spanZ = (b1.max.z * sFit - zBack) * 2;
         // Measure exact seating height on the curved oval platter across both opened halves
         const keepH = headG.position.clone(), keepRot = hinge.rotation.x, keepHY = hinge.position.y;
         hinge.rotation.x = Math.PI; hinge.position.y = 0;
@@ -1192,16 +1231,18 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
         const _v = V3();
         for (const P of [F, F2]) {
           P.fish.group.traverse((o) => {
-            if (!o.isMesh || (o.material && o.material.transparent)) return;
+            if (!o.isMesh || o.isInstancedMesh || !o.geometry || !o.geometry.attributes.position) return;
+            const isFin = !!(o.material && o.material.transparent);
             const pa2 = o.geometry.attributes.position;
-            for (let q = 0; q < pa2.count; q += 3) {
+            const stp = isFin ? 6 : 3;
+            for (let q = 0; q < pa2.count; q += stp) {
               _v.fromBufferAttribute(pa2, q);
               let kept = true;
               if (P.clipLocal) for (const pl2 of P.clipLocal) if (pl2.distanceToPoint(_v) < -0.0005) { kept = false; break; }
               if (!kept) continue;
               _v.applyMatrix4(o.matrixWorld);
               const sy = vesselInnerY(platter, _v.x, _v.z);
-              if (sy != null) needPl = Math.max(needPl, sy + 0.014 - _v.y);
+              if (sy != null) needPl = Math.max(needPl, sy + (isFin ? 0.002 : 0.012) - _v.y);
             }
           });
         }
@@ -1212,8 +1253,9 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       Fb.pivot.visible = t >= 2.4;
       if (bodyCap) bodyCap.visible = t >= 2.4;
       const aside = K.kf(t, [[0, 0], [2.7, 0], [3.3, 1]]);
-      Fb.pivot.position.copy(FISH).add(V3(0.04 * aside, 0, -0.1 * aside));
-      Fb.pivot.rotation.y = 0.15 * aside;
+      const maxBackZ = Math.min(0.09, Math.max(0.03, bHalfD - Wd * 0.55 - 0.01));
+      Fb.pivot.position.copy(FISH).add(V3(0.035 * aside, 0, -maxBackZ * aside));
+      Fb.pivot.rotation.y = 0.14 * aside;
       // ---- the halves open along the back
       const open = K.smooth(4.9, 5.3, t) * 0.5 + 0.5 * K.seg(t, 5.3, 5.52, 'in');
       hinge.rotation.x = open * Math.PI;
@@ -1263,18 +1305,19 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       if (cw > 0.001) {
         cl0.position.lerpVectors(CL_REST, cp, cw);
         cl0.position.y += bumpf(cw) * 0.06 * (cw < 1 ? 1 : 0);
-        cl0.quaternion.copy(K.qOf(-Math.PI / 2, 0.2, 0)).slerp(cq, cw);
+        cl0.quaternion.copy(CL_REST_Q).slerp(cq, cw);
         if (t > 6.4) K.placeToolOver(cl0, (x, z) => vesselInnerY(platter, x, z), 0.014);
-      } else { cl0.position.copy(CL_REST); cl0.quaternion.copy(K.qOf(-Math.PI / 2, 0.2, 0)); }
+      } else { cl0.position.copy(CL_REST); cl0.quaternion.copy(CL_REST_Q); }
       // ---- ginger slices on the cut faces
       const faceAt = (x, z) => { let y = null; for (const P of [F, F2]) { const v = P.topWorld ? P.topWorld(x, z) : null; if (v != null) y = Math.max(y ?? -1, v); } return y; };
       ginger.forEach((g, i) => {
         const e = K.smooth(7.4 + i * 0.1, 7.8 + i * 0.1, t);
-        const x = PLATE.x + mix(-0.32, 0.32, (i + 0.5) / 6) * headLen, z = PLATE.z + (i % 2 ? -1 : 1) * spanZ * 0.22;
+        const x = PLATE.x + mix(-0.32, 0.32, (i + 0.5) / 6) * headLen, z = PLATE.z + (i % 2 ? -1 : 1) * Math.min(spanZ * 0.22, plInRz * 0.65);
         const y = faceAt(x + dp.x, z + dp.z);
-        const to = V3(x, (y != null ? y - dp.y : pf) + 0.0012, z).add(carry >= 1 ? dp : V3());
-        const from = V3(BOARD.x + 0.22 + (i % 3) * 0.026, bt + 0.001, BOARD.z + 0.14 + Math.floor(i / 3) * 0.026);
-        g.position.lerpVectors(from, to, e); g.position.y += bumpf(e) * 0.08;
+        const wy = vesselInnerY(platter, x + dp.x, z + dp.z);
+        const baseLocal = y != null ? y - dp.y : (wy != null ? wy - dp.y : pf);
+        const to = V3(x, baseLocal + 0.0014, z).add(carry >= 1 ? dp : V3());
+        g.position.lerpVectors(g.userData.home, to, e); g.position.y += bumpf(e) * 0.08;
         g.rotation.set(0, i, 0);
       });
       // ---- three spoonfuls of chilli, heaped over the two halves
@@ -1285,15 +1328,24 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
         st.chilli = scatter(root, 'chop', 'chopChilli', items, (i) => {
           const k = Math.floor(i / (items / 3));
           const a = Math.random() * TAU, r = Math.pow(Math.random(), 0.8);
-          const x = PLATE.x + mix(-0.33, 0.33, (k + 0.5) / 3) * headLen + Math.cos(a) * r * headLen * 0.22;
-          const z = PLATE.z + Math.sin(a) * r * spanZ * 0.45;
+          let x = PLATE.x + mix(-0.33, 0.33, (k + 0.5) / 3) * headLen + Math.cos(a) * r * headLen * 0.22;
+          let z = PLATE.z + Math.sin(a) * r * Math.min(spanZ * 0.44, plInRz * 0.80);
+          const uE = Math.hypot((x - PLATE.x) / Math.max(0.04, plInRx * 0.88), (z - PLATE.z) / Math.max(0.04, plInRz * 0.86));
+          if (uE > 1) { x = PLATE.x + (x - PLATE.x) / uE; z = PLATE.z + (z - PLATE.z) / uE; }
           const y0 = faceAt(x, z);
           const key = `${Math.round(x / 0.007)},${Math.round(z / 0.007)}`;
           const n = grid.get(key) || 0; grid.set(key, n + 1);
-          // on the heap's final height: the face, plus the paste over it
           let top = y0;
-          if (top != null) for (const [P, pa] of [[F, st.paste && st.paste[0]], [F2, st.paste && st.paste[1]]]) { if (!pa) continue; const q = P.pivot.worldToLocal(V3(x, top, z)); const hh = pa.userData.height(q.x, q.z); if (hh > 0) top = Math.max(top, y0 + hh); }
-          return { p: V3(x, (top != null ? top : pf) + 0.002 + n * 0.0015, z), t0: 9.05 + k * 0.8 + Math.random() * 0.25, s: 0.8 + Math.random() * 0.6 };
+          if (top != null) {
+            for (const [P, pa] of [[F, st.paste && st.paste[0]], [F2, st.paste && st.paste[1]]]) {
+              if (!pa) continue;
+              const q = P.pivot.worldToLocal(V3(x, top, z));
+              const hh = pa.userData.height(q.x, q.z) * sFit;
+              if (hh > 0) top = Math.max(top, y0 + hh);
+            }
+          }
+          const wy = vesselInnerY(platter, x, z) ?? (PLATE.y + pf);
+          return { p: V3(x, (top != null ? top : wy) + 0.002 + Math.min(n, 3) * 0.0012, z), t0: 9.05 + k * 0.8 + Math.random() * 0.25, s: 0.8 + Math.random() * 0.55 };
         }, { fall: 0.07, dur: 0.25 });
       }
       if (st.chilli) { st.chilli.position.copy(dp); st.chilli.userData.update(t); }
@@ -1323,13 +1375,18 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       for (const P of [F, F2, Fb]) { P.CU.steam.value = steamed * 0.5; K.cookFish(P, 0, 0xffffff, K.smooth(18.4, 19.2, t)); }
       for (const c of [st.capX, st.capX2, st.capF, st.capF2]) if (c) c.material.color.setRGB(1, 1, 1).lerp(new THREE.Color(0xfff8f0), steamed).multiplyScalar(1 + steamed * 0.08);
       gm('chopChilli').roughness = mix(0.28, 0.12, steamed);
-      // ---- scallion, then hot oil
+      // ---- scallion seated flush on the chopped chilli mound & porcelain well (never hovering 12mm in air!), then hot oil
       if (!st.scallion && t > 17.4) {
         st.scallion = scatter(root, 'ring', 'scallion', 70, () => {
-          const x = PLATE.x + (Math.random() - 0.5) * headLen * 0.85, z = PLATE.z + (Math.random() - 0.5) * spanZ * 0.7;
-          let y = faceAt(x, z); y = (y != null ? y : pf) + 0.012;
+          let x = PLATE.x + (Math.random() - 0.5) * headLen * 0.85;
+          let z = PLATE.z + (Math.random() - 0.5) * Math.min(spanZ * 0.68, plInRz * 1.6);
+          const uE = Math.hypot((x - PLATE.x) / Math.max(0.04, plInRx * 0.86), (z - PLATE.z) / Math.max(0.04, plInRz * 0.84));
+          if (uE > 1) { x = PLATE.x + (x - PLATE.x) / uE; z = PLATE.z + (z - PLATE.z) / uE; }
+          const yf = faceAt(x, z);
+          const wy = vesselInnerY(platter, x, z) ?? (PLATE.y + pf);
+          const y = yf != null ? yf + 0.0028 : wy + 0.0008;
           return { p: V3(x, y, z), t0: 17.6 + Math.random() * 0.4 };
-        }, { fall: 0.08 });
+        }, { fall: 0.08, lift: 0.0014 });
       }
       if (st.scallion) st.scallion.userData.update(t);
       const lw2 = K.kf(t, [[0, 0], [18.0, 0], [18.4, 1], [19.4, 1], [19.7, 0]]);
@@ -1359,10 +1416,10 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       const hold = K.kf(t, [[0, 0], [1.45, 0], [1.75, 1], [2.6, 1], [3.0, 0]]);
       if (hold > 0.01) X.hands.onFish('L', t < 2.4 ? F : Fb, 0.28, 0.05, Math.PI - 0.2, hold, bt);
       const hw = K.kf(t, [[0, 0], [3.3, 0], [3.6, 1], [4.3, 1], [4.55, 0]]);
-      if (hw > 0.01) X.hands.onFish('L', F, (headMid - 0.0) / L, -0.05, Math.PI - 0.25, hw, bt);
+      if (hw > 0.01) X.hands.onFish('L', F, ((xs + headCutRaw) / 2) / L, -0.05, Math.PI - 0.25, hw, bt);
       const ow = K.kf(t, [[0, 0], [4.7, 0], [4.92, 1], [5.08, 1], [5.26, 0]]);
       if (ow > 0.01) {
-        let e = F.pivot.localToWorld(V3(headMid, h * 0.36, Wd * 0.5 + 0.018));
+        let e = F.pivot.localToWorld(V3((xs + headCutRaw) / 2, FI.h * 0.36, FI.w * 0.5 + 0.018 / sFit));
         if (t > 5.06) { e = (hinge.userData.eLet ||= e.clone()).clone(); e.y += K.smooth(5.06, 5.26, t) * 0.065; } else hinge.userData.eLet = null;
         X.hands.pinch('L', e, Math.PI - 0.3, ow, V3(0.15, 0.28, 1).normalize());
       }
@@ -1375,7 +1432,6 @@ RECIPES.duojiao = (L, FI, K, kitchen) => {
       }
       X.hands.tool('R', spn, sw);
       X.hands.tool('L', lid, moving ? 1 : 0);
-      // Carry platter by its front-side rim clear of both the opened fish head and the rolled lip
       const plMove = Math.max(K.kf(t, [[11.2, 0], [11.35, 1], [12.05, 1], [12.2, 0]]), K.kf(t, [[16.4, 0], [16.55, 1], [17.25, 1], [17.4, 0]]));
       if (plMove > 0.02) {
         const rimR = platter.localToWorld(V3(prx * 0.68, 0.062, prz + 0.022));

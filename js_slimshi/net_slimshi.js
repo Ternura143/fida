@@ -22,7 +22,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { clamp, smooth } from './core_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-const T = Array.from({ length: 20 }, () => new THREE.Vector3());
+const T = Array.from({ length: 34 }, () => new THREE.Vector3());
 const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
 const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
 
@@ -125,7 +125,7 @@ function fishArcUnit(s, kap, out) {
 }
 
 /* Push point (x, y, z) outside a tapered capsule segment A -> B (s0..s1 along fish length). */
-function pushOutSegment(px, py, pz, ax, ay, az, bx, by, bz, lr, s0, s1, out) {
+function pushOutSegment(px, py, pz, ax, ay, az, bx, by, bz, lr, s0, s1, margin, out) {
   const abx = bx - ax, aby = by - ay, abz = bz - az;
   const L2 = abx * abx + aby * aby + abz * abz || 1e-6;
   const t = clamp(((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / L2, 0, 1);
@@ -133,10 +133,12 @@ function pushOutSegment(px, py, pz, ax, ay, az, bx, by, bz, lr, s0, s1, out) {
   const dx = px - cx, dy = py - cy, dz = pz - cz;
   const d = Math.hypot(dx, dy, dz);
   const sBody = s0 + (s1 - s0) * t;
-  // Girth along body: fullest near s = 0.42, slender at peduncle, flaring slightly for caudal lobes
-  const bodyEnv = 1 - Math.pow(Math.abs(sBody * 2 - 0.92), 2.6) * 0.52;
-  const tailFlare = sBody > 0.84 ? (sBody - 0.84) / 0.16 * 0.34 : 0;
-  const rr = lr * Math.max(0.38, bodyEnv + tailFlare) + 0.013;
+  // Girth along body: generous over high dorsal & belly (s = 0.25..0.68) and flaring across caudal lobes (s > 0.82)
+  const uMid = clamp(sBody, 0, 1);
+  const bodyEnv = 1.08 - Math.pow(Math.abs(uMid * 2 - 0.90), 2.3) * 0.48;
+  const tailFlare = sBody > 0.80 ? clamp((sBody - 0.80) / 0.30, 0, 1) * 0.42 : 0;
+  const snoutGuard = sBody < 0.08 ? 0.56 : 0;
+  const rr = lr * Math.max(0.52, snoutGuard, bodyEnv + tailFlare) + margin;
   if (d < rr && d > 1e-5) {
     const k = rr / d;
     out.set(cx + dx * k, cy + dy * k, cz + dz * k);
@@ -318,17 +320,20 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     centre,
     maxReach: baseMaxReach,
 
-    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.85..2.35]).
-       Carbon handle & EVA grip keep realistic hand proportions; mesh repeat scales by s so
-       individual cells stay ~1.8–2.2 cm instead of turning into coarse rope netting. */
-    fitTo(lengthM = 0.45) {
-      const s = clamp((Number(lengthM) || 0.45) / 0.52, 0.85, 2.35);
+    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.94..2.68]).
+       Generous hoop diameter & bag depth margin accommodate both long slender predators
+       (hairtail, culter, pike) and deep high-backed species (red seabream, Wuchang bream). */
+    fitTo(lengthM = 0.45, opts = null) {
+      const rawL = Math.max(0.15, Number(lengthM) || 0.45);
+      const bodyD = opts && typeof opts === 'object' && opts.bodyDepth ? Number(opts.bodyDepth) : 0;
+      const effL = Math.max(rawL, bodyD * 2.85);
+      const s = clamp(effL / 0.44, 0.94, 2.65);
       curScale = s;
       net.scale = s;
       curHoopW = baseHoopW * s;
       curHoopL = baseHoopL * s;
-      // Deeper specimen cradle bag on large hoops so 1.2–1.6 m fish nestle well below the rim
-      const depthScale = s * (1 + Math.max(0, s - 1) * 0.14);
+      // Roomy but proportional cradle depth (scales gently by s^0.82 so giant hoops never drag on the ground)
+      const depthScale = Math.pow(s, 0.82) * 1.12;
       curDepth = baseDepth * depthScale;
       // Tube gauge thickens modestly (sqrt) on heavy specimen hoops without looking bloated
       const sTube = Math.pow(s, 0.52);
@@ -337,36 +342,42 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         rim[i].set(rimBase[i].x * s, 0, NOSE_Z + rimBase[i].z * s);
       }
       centre.set(0, 0, NOSE_Z - curHoopL / 2);
-      // Extend reach moderately so a 1.4 m hoop clears banks and boat gunwales cleanly
-      net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.85;
+      // Extend reach moderately so a large hoop clears banks and boat gunwales cleanly
+      net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.90;
       // Scale mesh UV repeat proportionally so single mesh cell stays ~1.8–2.2 cm physically
       bagMap.repeat.set(BASE_REP_U * s, BASE_REP_V * depthScale);
       setLength(net.length);
+      net.update(0, 0, { sway: 0 });
       return s;
     },
 
-    /* Compute a natural curled cradle pose for a fish of `fishLengthM` inside `head` local space
-       (and world space if `head` has been posed). Large fish curl tightly (bend 0.55..0.95) in a
-       tilted horizontal bowl so snout, dorsal and caudal lobes stay cleanly inside the bag. */
+    /* Compute a natural, gentle C-arc cradle pose for a fish of `fishLengthM` inside `head` local space
+       (and world space if `head` has been posed). Uses analytical unloaded bag geometry so repeated
+       per-frame calls never accumulate sag feedback or read stale buffers from a previous catch. */
     cradlePose(fishLengthM = 0.45, outObj = {}) {
       const L = Math.max(0.12, Number(fishLengthM) || 0.45);
       const side = outObj.side === -1 ? -1 : 1;
-      const hoopRadius = 0.25 * (curHoopW + curHoopL);
-      const ratio = L / Math.max(0.18, hoopRadius);
-      const bendMag = clamp(0.55 + (ratio - 1.0) * 0.28 + smooth(0.75, 1.45, L) * 0.16, 0.55, 0.95);
+      const wet = clamp(Number(outObj.wet) || 0, 0, 1);
+      const hoopSpan = 0.5 * (curHoopW + curHoopL);
+      const ratio = L / Math.max(0.28, hoopSpan);
+      // Smooth, organic C-arc curvature (never an abrupt kink on slender fish)
+      const bendMag = clamp(0.42 + smooth(0.45, 1.18, ratio) * 0.34 + smooth(0.85, 1.55, L) * 0.06, 0.42, 0.78);
       const bend = bendMag * side;
       const kap = 1.8 * bend;
 
-      // Exact deformed spine stations in fish unit space (matching FISH_GLSL)
-      const pSnout = fishArcUnit(0.05, kap, T[12]);
+      // Full anatomical spine stations in fish unit space (from jaw tip s=-0.03 to caudal lobe tip s=1.10)
+      const pJawTip = fishArcUnit(-0.03, kap, T[20]);
+      const pSnout = fishArcUnit(0.04, kap, T[12]);
+      const pQ1 = fishArcUnit(0.26, kap, T[21]);
       const pMid = fishArcUnit(0.50, kap, T[13]);
+      const pQ3 = fishArcUnit(0.78, kap, T[22]);
       const pTail = fishArcUnit(0.96, kap, T[14]);
-      const pChordMid = T[15].addVectors(pSnout, pTail).multiplyScalar(0.5);
-      // Equidistant cradle centroid between chord midpoint and curved mid-body apex
+      const pTailTip = fishArcUnit(1.10, kap, T[23]);
+
+      const pChordMid = T[15].addVectors(pJawTip, pTailTip).multiplyScalar(0.5);
       const pCenter = T[16].addVectors(pChordMid, pMid).multiplyScalar(0.5);
 
-      // Orthonormal frame in fish local space: uChord (tail->snout), uBulge (chord->belly/mid apex)
-      const uChord = T[17].subVectors(pSnout, pTail);
+      const uChord = T[17].subVectors(pJawTip, pTailTip);
       if (uChord.lengthSq() < 1e-8) uChord.set(0, 0, 1); else uChord.normalize();
       const uBulge = T[18].subVectors(pMid, pChordMid);
       uBulge.addScaledVector(uChord, -uBulge.dot(uChord));
@@ -374,15 +385,10 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const uNorm = T[19].crossVectors(uChord, uBulge).normalize();
       M2.makeBasis(uChord, uBulge, uNorm);
 
-      // Target orthonormal frame in net.head space:
-      // - Chord lies diagonally across the wide teardrop hoop;
-      // - Bulge points horizontally across the bag AND dips downward (-0.42) so the heavy mid-body
-      //   sits deepest on the bag floor while snout & tail curve gently up the mesh walls!
-      const sinDip = 0.42, cosDip = Math.sqrt(1 - sinDip * sinDip);
-      const cx = 0.82 * side, cz = -0.5727; // unit horizontal chord: 0.82^2 + 0.5727^2 ≈ 1
+      const sinDip = 0.52, cosDip = Math.sqrt(1 - sinDip * sinDip);
+      const cx = 0.938 * side, cz = -0.346;
       const tChord = T[0].set(cx, 0, cz).normalize();
       const tBulge = T[1].set(cz * side * cosDip, -sinDip, -cx * side * cosDip).normalize();
-      // Orthogonalize to machine precision
       tBulge.addScaledVector(tChord, -tBulge.dot(tChord)).normalize();
       const tNorm = T[2].crossVectors(tChord, tBulge).normalize();
       M3.makeBasis(tChord, tBulge, tNorm);
@@ -391,27 +397,52 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const localQuat = outObj.localQuat || (outObj.localQuat = new THREE.Quaternion());
       localQuat.setFromRotationMatrix(M3);
 
-      // Deeper resting pocket for heavier/longer fish, hugging the curved bag floor
-      const depthFrac = clamp(0.56 + 0.14 * smooth(0.45, 1.45, L), 0.55, 0.72);
-      const pocket = insideLocal(depthFrac, T[3]);
-      const botLocal = insideLocal(0.98, T[4]);
-      const girthR = L * 0.115;
-      // Blend toward bag bottom so the curved flank settles onto the mesh floor without slack air below
-      pocket.lerp(botLocal, 0.24);
-      pocket.y = Math.max(pocket.y, botLocal.y + girthR * 0.95);
+      // Generous protective radius covering high-backed seabream / bream dorsal fins & caudal lobes
+      const depthHint = outObj.bodyDepth ? Number(outObj.bodyDepth) : L * 0.32;
+      const girthR = Math.max(L * 0.165, depthHint * 0.52, 0.042);
+
+      // Analytical hang direction & unloaded bag pocket (matches net.update exactly, immune to sag feedback)
+      head.updateMatrixWorld(true);
+      Q.copy(head.getWorldQuaternion(Q)).invert();
+      const gDir = T[6].set(0, -1, 0).applyQuaternion(Q);
+      const backDir = T[7].set(0, 0.35, 1).normalize();
+      const hangDir = T[8].copy(gDir).multiplyScalar(1 - wet * 0.55).addScaledVector(backDir, wet * 0.55).normalize();
+      const effDep = curDepth * (1 - wet * 0.3);
+
+      const depthFrac = clamp(0.58 + 0.10 * smooth(0.40, 1.45, L), 0.58, 0.70);
+      const downPocket = Math.sin(depthFrac * Math.PI / 2) * effDep;
+      const pocket = T[3].copy(centre).addScaledVector(hangDir, downPocket);
+      const botLocal = T[4].copy(centre).addScaledVector(hangDir, effDep);
+      pocket.lerp(botLocal, 0.20);
+      pocket.z -= curHoopL * 0.065;
+      if (hangDir.y < -0.25) {
+        pocket.y = Math.max(pocket.y, botLocal.y + girthR * 0.85);
+      }
 
       const centerOff = T[5].copy(pCenter).multiplyScalar(L).applyQuaternion(localQuat);
       const localPos = outObj.localPos || (outObj.localPos = new THREE.Vector3());
       localPos.subVectors(pocket, centerOff);
 
-      // Guarantee snout & tail never rise above the hoop rim when the bag hangs down
-      const snoutHeadY = localPos.y + T[0].copy(pSnout).multiplyScalar(L).applyQuaternion(localQuat).y;
-      const tailHeadY = localPos.y + T[1].copy(pTail).multiplyScalar(L).applyQuaternion(localQuat).y;
-      const topLim = -0.045 * curScale - girthR * 0.5;
-      const overRim = Math.max(snoutHeadY, tailHeadY) - topLim;
-      if (overRim > 0 && botLocal.y < -0.1) localPos.y -= overRim;
+      // Keep jaw tip, mid dorsal back and caudal lobe tips strictly inside the teardrop horizontal span & well below the aluminum hoop
+      const jawHead = T[24].copy(pJawTip).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
+      const midHead = T[25].copy(pMid).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
+      const tailHead = T[26].copy(pTailTip).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
 
-      // World-space pose & 3-point curved spine capsule for net.update({ load })
+      const zSafeRear = NOSE_Z - curHoopL * 0.20 - girthR * 0.55;
+      const overRearZ = Math.max(jawHead.z, midHead.z, tailHead.z) - zSafeRear;
+      if (overRearZ > 0) {
+        const zSafeFront = NOSE_Z - curHoopL * 0.86 + girthR * 0.55;
+        const availFront = Math.max(0, Math.min(jawHead.z, midHead.z, tailHead.z) - zSafeFront);
+        localPos.z -= Math.min(overRearZ, availFront);
+      }
+
+      const topLim = -0.075 * curScale - girthR * 0.62;
+      const highestY = Math.max(jawHead.y, midHead.y, tailHead.y);
+      if (highestY > topLim && botLocal.y < -0.12) {
+        localPos.y -= (highestY - topLim);
+      }
+
+      // World-space pose & 5-station curved spine capsule for net.update({ load })
       head.updateMatrixWorld(true);
       head.getWorldQuaternion(Q2);
       const worldPos = outObj.pos || (outObj.pos = new THREE.Vector3());
@@ -423,9 +454,17 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         head: new THREE.Vector3(), mid: new THREE.Vector3(), tail: new THREE.Vector3(), r: girthR
       });
       if (!load.mid) load.mid = new THREE.Vector3();
+      if (!load.arc || load.arc.length !== 5) {
+        load.arc = Array.from({ length: 5 }, () => new THREE.Vector3());
+      }
       load.head.copy(pSnout).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
       load.mid.copy(pMid).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
       load.tail.copy(pTail).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
+      const arcLocal = [pJawTip, pQ1, pMid, pQ3, pTailTip];
+      for (let k = 0; k < 5; k++) {
+        load.arc[k].copy(arcLocal[k]).multiplyScalar(L).applyQuaternion(localQuat).add(localPos);
+        head.localToWorld(load.arc[k]);
+      }
       head.localToWorld(load.head);
       head.localToWorld(load.mid);
       head.localToWorld(load.tail);
@@ -457,7 +496,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       setLength(gripW.distanceTo(p) + 0.18);
     },
 
-    /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, r } in world space or null */
+    /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], r } in world space or null */
     update(dt, t, { wet = 0, load = null, sway = 1 } = {}) {
       head.updateMatrixWorld(true);
       Q.copy(head.getWorldQuaternion(Q)).invert();
@@ -465,29 +504,41 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const back = T[7].set(0, 0.35, 1).normalize();
       const dir = T[8].copy(g).multiplyScalar(1 - wet * 0.55).addScaledVector(back, wet * 0.55).normalize();
 
-      let la = null, lm = null, lb = null, lr = 0, sag = 1, lmid = null;
+      let la = null, lm = null, lb = null, lArc = null, lr = 0, sag = 1, lmid = null;
       if (load && load.head && load.tail) {
         la = head.worldToLocal(T[9].copy(load.head));
         lb = head.worldToLocal(T[10].copy(load.tail));
         lr = load.r || 0.05;
-        if (load.mid) {
+        if (load.arc && load.arc.length === 5) {
+          lArc = [
+            head.worldToLocal(T[27].copy(load.arc[0])),
+            head.worldToLocal(T[28].copy(load.arc[1])),
+            head.worldToLocal(T[29].copy(load.arc[2])),
+            head.worldToLocal(T[30].copy(load.arc[3])),
+            head.worldToLocal(T[31].copy(load.arc[4]))
+          ];
+          lm = lArc[2];
+          lmid = T[32].copy(lArc[0]).add(lArc[4]).multiplyScalar(0.25).addScaledVector(lm, 0.5);
+        } else if (load.mid) {
           lm = head.worldToLocal(T[11].copy(load.mid));
-          lmid = T[12].copy(la).add(lb).multiplyScalar(0.25).addScaledVector(lm, 0.5);
+          lmid = T[32].copy(la).add(lb).multiplyScalar(0.25).addScaledVector(lm, 0.5);
         } else {
-          lmid = T[12].copy(la).lerp(lb, 0.5);
+          lmid = T[32].copy(la).lerp(lb, 0.5);
         }
-        sag = 1 + Math.min(0.58, (lr / curScale) * 4.5) * (1 - wet * 0.5);
+        sag = 1 + Math.min(0.34, (lr / curScale) * 2.4) * (1 - wet * 0.48);
       }
 
       const dep = curDepth * (1 - wet * 0.3) * sag;
-      const pocketSigma2 = 0.024 * curScale * curScale;
-      const pushed = T[13];
+      const pocketSigma2 = 0.030 * curScale * curScale;
+      const skinMargin = 0.018 * Math.min(1.5, Math.max(0.9, curScale));
+      const pushed = T[33];
+      const arcSegS = [-0.03, 0.26, 0.50, 0.78, 1.10];
 
       for (let i = 0; i <= R; i++) {
         const v = i / R;
-        // Slightly broader rounded basket bottom on large specimen nets so curled fish nestle naturally
-        const bottomRound = curScale > 1.15 ? 0.91 : 0.965;
-        const rad = 1 - Math.pow(v, 2.05) * bottomRound;
+        // Wide U-shaped hammock basket bottom so curled slender & high-backed fish nestle with ample clearance
+        const bottomRound = curScale > 1.1 ? 0.83 : 0.88;
+        const rad = 1 - Math.pow(v, 2.28) * bottomRound;
         const down0 = Math.sin(v * Math.PI / 2) * dep;
         for (let j = 0; j <= S; j++) {
           const rp = rim[j % S];
@@ -495,7 +546,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           if (lmid) {
             const bx = centre.x + (rp.x - centre.x) * rad, bz = centre.z + (rp.z - centre.z) * rad;
             const d2 = (bx - lmid.x) ** 2 + (bz - lmid.z) ** 2;
-            down = down0 * (1 + 0.24 * Math.exp(-d2 / pocketSigma2) * v);
+            down = down0 * (1 + 0.26 * Math.exp(-d2 / pocketSigma2) * v);
           }
           let x = centre.x + (rp.x - centre.x) * rad + dir.x * down;
           let y = rp.y * rad + dir.y * down;
@@ -503,7 +554,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
           // Soft vertical fabric pleats + gentle drift sway
           const ph = j * Math.PI * 2 * 8 / S;
-          const pleat = Math.cos(ph) * 0.072 * Math.pow(v, 1.25) + Math.cos(ph * 2 + 1.1) * 0.02 * v;
+          const pleat = Math.cos(ph) * 0.068 * Math.pow(v, 1.25) + Math.cos(ph * 2 + 1.1) * 0.018 * v;
           const dx0 = x - centre.x, dz0 = z - centre.z;
           x = centre.x + dx0 * (1 + pleat);
           z = centre.z + dz0 * (1 + pleat);
@@ -512,17 +563,25 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           z += Math.cos(t * 1.3 + j * 0.15) * 0.008 * curScale * v * sway;
 
           if (la && i > 0) {
-            if (lm) {
-              // Two-segment curved fish spine push-out (snout->mid, mid->tail): keeps curved body & fins inside
-              if (pushOutSegment(x, y, z, la.x, la.y, la.z, lm.x, lm.y, lm.z, lr, 0.04, 0.50, pushed)) {
+            if (lArc) {
+              for (let segIdx = 0; segIdx < 4; segIdx++) {
+                const A = lArc[segIdx], B = lArc[segIdx + 1];
+                if (pushOutSegment(x, y, z, A.x, A.y, A.z, B.x, B.y, B.z, lr, arcSegS[segIdx], arcSegS[segIdx + 1], skinMargin, pushed)) {
+                  x = pushed.x; y = pushed.y; z = pushed.z;
+                }
+              }
+            } else if (lm) {
+              if (pushOutSegment(x, y, z, la.x, la.y, la.z, lm.x, lm.y, lm.z, lr, 0.02, 0.50, skinMargin, pushed)) {
                 x = pushed.x; y = pushed.y; z = pushed.z;
               }
-              if (pushOutSegment(x, y, z, lm.x, lm.y, lm.z, lb.x, lb.y, lb.z, lr, 0.50, 0.98, pushed)) {
+              if (pushOutSegment(x, y, z, lm.x, lm.y, lm.z, lb.x, lb.y, lb.z, lr, 0.50, 1.04, skinMargin, pushed)) {
                 x = pushed.x; y = pushed.y; z = pushed.z;
               }
-            } else if (pushOutSegment(x, y, z, la.x, la.y, la.z, lb.x, lb.y, lb.z, lr, 0.05, 0.95, pushed)) {
+            } else if (pushOutSegment(x, y, z, la.x, la.y, la.z, lb.x, lb.y, lb.z, lr, 0.02, 1.02, skinMargin, pushed)) {
               x = pushed.x; y = pushed.y; z = pushed.z;
             }
+            // Keep stretched mesh rings cleanly below the aluminum hoop tube plane when hanging down
+            if (dir.y < -0.3 && y > rp.y - 0.008 * v) y = rp.y - 0.008 * v;
           }
           const o = (i * (S + 1) + j) * 3;
           pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
