@@ -9,7 +9,7 @@ import {
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { groundMaterial, farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -301,6 +301,39 @@ export function buildStream(ctx) {
     if (a < 1.5 || a > 14) return null;
     return { y: h(x, z) - 0.02, ry: r() * 6, s: 0.7 + r() * 0.7 };
   }, rng), { castShadow: false }));
+  // Gravel-bar wetland reeds (`foliage_reed_plume_cutout`) & sheltered stream-bank Moso bamboo (`foliage_bamboo_leaves_cutout`)
+  {
+    const streamReedMap = customCutoutAlphaTex('foliage_reed_plume_cutout', { size: 512, low: 8, high: 36, chromaWeight: 0.55, clampEdge: true });
+    const streamReedMat = foliageMaterial(streamReedMap, { sway: 0.34, translucency: 0.44, color: 0xe2dec8 });
+    streamReedMat.mat.side = THREE.DoubleSide; streamReedMat.mat.alphaTest = 0.32;
+    if (streamReedMat.depth) { streamReedMat.depth.side = THREE.DoubleSide; streamReedMat.depth.alphaTest = 0.32; }
+    const streamReeds = samplePoints(Math.round(95 * q.grass), { x: -45, z: -32, w: 95, h: 52 }, (x, z, r) => {
+      const a = Math.abs(z - zc(x)) - wd(x);
+      if (a < -0.2 || a > 2.4) return null;
+      if (Math.hypot(x - 6, z - (zc(6) + wd(6) + 1.2)) < 4.5) return null;
+      return { y: h(x, z) - 0.05, ry: r() * 6, s: 0.65 + r() * 0.45, sy: 0.8 + r() * 0.35 };
+    }, rng);
+    if (streamReeds.length) root.add(scatterInstances(cardGeometry(1.2, 1.9, 3), streamReedMat.mat, streamReedMat.depth, streamReeds, { castShadow: false, tint: 0.25 }));
+
+    const bambooMap = customCutoutAlphaTex('foliage_bamboo_leaves_cutout', { size: 512, low: 8, high: 36, chromaWeight: 0.55, clampEdge: true });
+    const bambooMat = foliageMaterial(bambooMap, { sway: 0.24, translucency: 0.46, color: 0xd4e4c8 });
+    bambooMat.mat.side = THREE.DoubleSide; bambooMat.mat.alphaTest = 0.32;
+    if (bambooMat.depth) { bambooMat.depth.side = THREE.DoubleSide; bambooMat.depth.alphaTest = 0.32; }
+    const bCardGeo = cardGeometry(1.15, 1.25, 3);
+    for (const [bx, dz, sd] of [[20, 4.2, 11], [-14, -4.6, 12]]) {
+      const bz = zc(bx) + Math.sign(dz) * (wd(bx) + Math.abs(dz));
+      const bg = PL.bamboo(sd, 9);
+      const leafPts = Array.from({ length: 12 }, (_, k) => ({
+        x: Math.cos(k * 1.1) * (0.4 + (k % 3) * 0.32),
+        y: 2.1 + (k % 4) * 0.58,
+        z: Math.sin(k * 1.1) * (0.4 + (k % 3) * 0.32),
+        ry: k * 0.9, s: 0.8 + (k % 3) * 0.16
+      }));
+      bg.add(scatterInstances(bCardGeo, bambooMat.mat, bambooMat.depth, leafPts, { castShadow: false, tint: 0.2 }));
+      bg.position.set(bx, h(bx, bz) - 0.08, bz);
+      root.add(bg);
+    }
+  }
   // a dead trunk washed up on the far bank, stumps of trees that fell, real ferns near the water
   const lx = 24, lz = zc(24) - wd(24) - 2.2;
   const log = scanProp('dead_tree_trunk', { scale: 2.6, ry: 0.7 }); log.position.set(lx, h(lx, lz) - 0.12, lz); log.rotation.z = 0.04; root.add(log);

@@ -17,6 +17,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp } from './core_slimshi.js';
+import { profile } from './profile_slimshi.js';
 import { nearFade, clothMaterial, clothTube, makeVelcroCuff } from './cloth_slimshi.js';
 import { makeHand } from './arms_slimshi.js';
 import { POSE as LOWER } from './lowerbody_slimshi.js';
@@ -42,7 +43,7 @@ function sleeve(mat, side) {
     r0: 0.057, r1: 0.049, r2: 0.0352, corner: 0.095,
     joint: 0.0084, jointLen: 0.033, jointSpan: 0.084,
     stack: 0.0035, stackLen: 0.019, stackSpan: 0.095, bag: 0.0085, twist: 0.0024,
-    hem: [1.04, 0.99], lip: 0.029, endBack: 0.003, endLeg: 0.036, flat: 0.17, seamJ: 7,
+    hem: [1.04, 0.99], lip: 0.029, endBack: 0.002, endLeg: 0.036, flat: 0.17, seamJ: 7,
     patch: { at: 0.0, len: 0.068, wide: 0.048, round: 0.024 }
   });
   const cuff = makeVelcroCuff(side, mat);
@@ -127,10 +128,10 @@ const BW_Q0 = new THREE.Quaternion(), BW_QR = new THREE.Quaternion(), BW_QZ = ne
 const BW_QF = new THREE.Quaternion(), BW_QS = new THREE.Quaternion();
 const PRON_MAX = THREE.MathUtils.degToRad(85);
 const SUP_MAX = THREE.MathUtils.degToRad(80);
-const FLEX_MAX = THREE.MathUtils.degToRad(45);
-const EXT_MAX = THREE.MathUtils.degToRad(55);
-const ULNAR_MAX = THREE.MathUtils.degToRad(30);
-const RADIAL_MAX = THREE.MathUtils.degToRad(15);
+const FLEX_MAX = THREE.MathUtils.degToRad(48);
+const EXT_MAX = THREE.MathUtils.degToRad(56);
+const ULNAR_MAX = THREE.MathUtils.degToRad(38);
+const RADIAL_MAX = THREE.MathUtils.degToRad(18);
 
 function decomposeWristForearm(S, E, W, qWant, side, bodyRight, out = null) {
   const u1 = BW_V[0].subVectors(E, S);
@@ -358,8 +359,9 @@ function makeArm(side, mats) {
 
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), wrist = new THREE.Vector3();
   const eased = { on: false, id: '', t: null, p: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), wq: new THREE.Quaternion() };
-  // Cached pinch grip offset on crank knob (so fingers stay steady while wrist complies tangentially)
-  const crankCache = { id: null, n: 0, localOff: new THREE.Vector3() };
+  // Cached pinch grip offset on crank knob & axial stem-centering offset
+  const crankCache = { id: null, r: 0, n: 0, localOff: new THREE.Vector3() };
+  const stemOff = new Map();
   const EV = new THREE.Vector3(), EV2 = new THREE.Vector3(), EB1 = new THREE.Vector3(), EB2 = new THREE.Vector3(), EB3 = new THREE.Vector3();
   const EM = new THREE.Matrix4(), EQ = new THREE.Quaternion(), EQI = new THREE.Quaternion(), EQ2 = new THREE.Quaternion(), EA = new THREE.Vector3();
   const basis = new THREE.Matrix4(), qPreClamp = new THREE.Quaternion();
@@ -368,12 +370,12 @@ function makeArm(side, mats) {
 
   return {
     side, hand, group, shoulder, elbow, wrist,
-    resetEase() { eased.on = false; crankCache.id = null; },
+    resetEase() { eased.on = false; crankCache.id = null; stemOff.clear(); },
     reach(hold, body, avoid) {
       const H = hand;
       const tA = hold.thumb || hold.xAx || hold.rod, pA = hold.palm || hold.yAx || hold.back;
       if (!hold.at || !tA || !pA || !isFinite(hold.at.x + hold.at.y + hold.at.z + tA.x + pA.x)) {
-        if (window.__armNaN) window.__armNaN.push({ arm: side, at: hold.at && hold.at.toArray(), pose: hold.pose });
+        if (typeof window !== 'undefined' && window.__armNaN) window.__armNaN.push({ arm: side, at: hold.at && hold.at.toArray(), pose: hold.pose });
         return;
       }
       let x, y, z;
@@ -394,16 +396,17 @@ function makeArm(side, mats) {
         H.group.quaternion.setFromRotationMatrix(basis);
 
         const poseName = hold.pose || 'wrap';
+        const fitId = hold.id || (side > 0 ? 'R' : 'L') + ':rod';
         const c = H.contact(poseName, hold.r || 0.014);
         H.group.position.copy(hold.at).sub(S[6].copy(c).applyQuaternion(H.group.quaternion));
         if (hold.stem && hold.between) {
           const gp = H.gap(hold.between[0], hold.between[1]).sub(c);
           const along = gp.dot(dh);
           const stemS = S[7].subVectors(hold.stem, hold.at).dot(a);
-          H.group.position.addScaledVector(a, stemS - along);
+          H.group.position.addScaledVector(a, stemS - along + (stemOff.get(fitId) || 0));
         }
         H.group.updateMatrixWorld(true);
-        const fitOpts = { thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null, search: 'perp', axis: a, id: hold.id || (side > 0 ? 'R' : 'L') + ':rod' };
+        const fitOpts = { thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null, search: 'perp', axis: a, id: fitId };
         let sh = H.fit(poseName, hold.shapes, fitOpts);
         H.group.position.add(S[6].copy(sh).applyQuaternion(H.group.quaternion));
         H.group.updateMatrixWorld(true);
@@ -421,18 +424,16 @@ function makeArm(side, mats) {
             return bs;
           };
           const mid = (sAt(hold.between[0]) + sAt(hold.between[1])) / 2;
-          if (Math.abs(mid) > 0.0015) {
-            H.group.position.addScaledVector(a, -Math.max(-0.008, Math.min(0.008, mid)));
-            H.group.updateMatrixWorld(true);
-            sh = H.fit(poseName, hold.shapes, fitOpts);
-            H.group.position.add(S[6].copy(sh).applyQuaternion(H.group.quaternion));
-            H.group.updateMatrixWorld(true);
+          if (Math.abs(mid) > 0.0008) {
+            const prevOff = stemOff.get(fitId) || 0;
+            const step = clamp(-mid * 0.7, -0.008, 0.008);
+            stemOff.set(fitId, clamp(prevOff + step, -0.016, 0.016));
           }
         }
-      } else if (hold.crank && crankCache.id === hold.id && crankCache.n < 90 && H.loaded && hold.xAx && hold.yAx) {
-        /* Supple tangential crank pinch: the finger pinch pose solved on the knob is kept steady,
-           while the hand's wrist orientation gently follows the tangential orbital compliance
-           built into hold.xAx / hold.yAx, pivoting right at `hold.at` (the knob centre)! */
+      } else if (hold.crank && crankCache.id === hold.id && Math.abs((crankCache.r || 0) - (hold.r || 0)) < 0.001 && H.loaded && hold.xAx && hold.yAx) {
+        /* Supple tangential crank pinch: the finger pinch pose solved on the knob is kept steady
+           across continuous 360° revolutions (zero periodic refit pop), while the hand's wrist
+           orientation follows the tangential orbital compliance built into hold.xAx / hold.yAx! */
         crankCache.n++;
         y = S[1].copy(hold.yAx).normalize();
         x = S[0].copy(hold.xAx).addScaledVector(y, -hold.xAx.dot(y)).normalize();
@@ -483,6 +484,7 @@ function makeArm(side, mats) {
         }
         if (hold.crank && hold.id && H.loaded) {
           crankCache.id = hold.id;
+          crankCache.r = hold.r || 0;
           crankCache.n = 0;
           qPreClamp.copy(H.group.quaternion).invert();
           crankCache.localOff.subVectors(hold.at, H.group.position).applyQuaternion(qPreClamp);
@@ -562,8 +564,17 @@ function makeArm(side, mats) {
         S[9].subVectors(hold.at, H.group.position).applyQuaternion(qPreClamp);
         H.group.quaternion.copy(bioOut.qHand);
         H.group.position.copy(hold.at).sub(S[9].applyQuaternion(bioOut.qHand));
-        eased.w.copy(H.group.position); eased.wq.copy(H.group.quaternion);
         H.group.updateMatrixWorld(true);
+        if (hold.shapes && hold.shapes.length && H.loaded) {
+          const clampPose = hold.pose || (hold.rod ? 'wrap' : 'grip');
+          H.fit(clampPose, hold.shapes, {
+            thumb: hold.thumbT || null, roles: hold.roles || null, clear: hold.clear || null,
+            palmWant: hold.palmWant, mayCurl: hold.mayCurl,
+            search: null, force: true,
+            id: (hold.id || (side > 0 ? 'R' : 'L')) + ':clamp'
+          });
+        }
+        eased.w.copy(H.group.position); eased.wq.copy(H.group.quaternion);
         wrist.copy(H.wristLocal).applyMatrix4(H.group.matrixWorld);
         w2.copy(wrist);
         reachElbow(shoulder, w2, 0.30, 0.27, body, side, avoid, elbow, null, H.group.quaternion);
@@ -608,6 +619,11 @@ export function createBody(scene, { jacket = 0x3b4844 } = {}) {
   let yawS = null, crouchS = null;
   const B = {
     right, left, chest, visible: true, body,
+    setHandStyle(style) {
+      const v = style === 'bare' ? 0.0 : style === 'glove' ? 1.0 : null;
+      right.hand.setGlove(v);
+      left.hand.setGlove(v);
+    },
     /* Clean runtime visibility switch for settings panel ("第一人称拟真手部：关闭 / 开启") */
     setVisible(on) {
       const next = Boolean(on);
@@ -655,6 +671,10 @@ export function createBody(scene, { jacket = 0x3b4844 } = {}) {
     },
     solve(cam, yaw, holds, t = 0, opts = {}) {
       B.lastHolds = holds;
+      const handStyle = (opts && opts.handStyle) || (profile && profile.settings && profile.settings.handStyle) || 'glove';
+      const uGloveVal = handStyle === 'bare' ? 0.0 : 1.0;
+      right.hand.setGlove(uGloveVal);
+      left.hand.setGlove(uGloveVal);
       if (!B.visible) {
         right.group.visible = false;
         left.group.visible = false;
@@ -859,7 +879,7 @@ function wrapHold(rod, shapes, sAt, back, { theta = 0.90, tiltIn = 0.28, top = n
   if (thumbPoint) h.thumbT = { point: thumbPoint.clone(), press: true };
   else if (top) {
     const u = top.clone().addScaledVector(axis, -top.dot(axis)).normalize();
-    const rT = 0.0090;
+    const rT = 0.0096;
     const s0 = pose === 'sabre' ? 0.020 : 0.014;
     const s1 = pose === 'sabre' ? 0.064 : 0.056;
     const p = at.clone().addScaledVector(axis, s0), q = at.clone().addScaledVector(axis, s1);
@@ -924,12 +944,12 @@ function holdsFor0(rod, kind, body, opts = {}) {
     const zHand = new THREE.Vector3().subVectors(kC, elbNomL);
     if (zHand.lengthSq() < 1e-6) zHand.copy(axis);
     zHand.normalize();
-    // Supple tangential wrist compliance around the crank circle (~±6° flex/ext, ±4° ulnar/radial)
-    zHand.addScaledVector(rup, 0.10 * Math.cos(phi)).addScaledVector(axis, 0.07 * Math.sin(phi)).normalize();
+    // Supple tangential wrist compliance around the crank circle (~±5.5° flex/ext, ±3.8° ulnar/radial)
+    zHand.addScaledVector(rup, 0.085 * Math.cos(phi)).addScaledVector(axis, 0.060 * Math.sin(phi)).normalize();
 
     // Back of left hand (+Y) faces outward-left and slightly up; palm (-Y) faces inward toward knob
     const yHand = new THREE.Vector3().copy(br).multiplyScalar(-0.80)
-      .addScaledVector(rup, 0.56 + 0.08 * Math.sin(phi));
+      .addScaledVector(rup, 0.56 + 0.07 * Math.sin(phi));
     yHand.addScaledVector(zHand, -yHand.dot(zHand));
     if (yHand.lengthSq() < 1e-6) yHand.copy(rup);
     yHand.normalize();
@@ -957,13 +977,13 @@ function holdsFor0(rod, kind, body, opts = {}) {
       // Offshore sea barrel knob: compact pinch-wrap with index/middle/ring, pinky curled clear
       h.roles = ['pad', 'wrap', 'wrap', 'curl'];
       h.palmWant = 0.35;
-      const thumbTop = kC.clone().addScaledVector(xHand, -(kr + 0.005)).addScaledVector(yHand, 0.004);
+      const thumbTop = kC.clone().addScaledVector(xHand, -(kr + 0.0096)).addScaledVector(yHand, 0.003);
       h.thumbT = { oppose: thumbTop, press: true };
     } else {
       // Flat EVA paddle / T-knob / fly & inline knob: crisp thumb + index/middle lateral-pad pinch
       h.roles = ['pad', 'pad', 'curl', 'curl'];
       h.palmWant = 0;
-      const thumbFace = kC.clone().addScaledVector(xHand, -(kr + 0.004)).addScaledVector(yHand, -0.002);
+      const thumbFace = kC.clone().addScaledVector(xHand, -(kr + 0.0092)).addScaledVector(yHand, -0.001);
       h.thumbT = { oppose: thumbFace, press: true };
     }
     h.thumb = xHand.clone().negate();
@@ -1086,9 +1106,9 @@ function holdsFor0(rod, kind, body, opts = {}) {
       const sp = reel.spool.getWorldPosition(new THREE.Vector3());
       const rl = reel.lineOnSpool ? reel.lineOnSpool() : 0.0128;
       const press = (opts.thumbPress || 0) * 0.0055;
-      thumbP = sp.addScaledVector(rup, rl * 0.86 + 0.002 - press)
-        .addScaledVector(rright, 0.006)
-        .addScaledVector(axis, -0.005);
+      thumbP = sp.addScaledVector(rup, rl * 0.88 + 0.0055 - press)
+        .addScaledVector(rright, 0.005)
+        .addScaledVector(axis, -0.004);
     }
     const h = wrapHold(rod, shapes, tS - 0.003, side(0.92, 0.30), {
       theta: 0.90, hand: 1, id: 'R:palm',
@@ -1112,9 +1132,9 @@ function holdsFor0(rod, kind, body, opts = {}) {
     const rl = reel && reel.lineOnSpool ? reel.lineOnSpool() : 0.027;
     const press = (opts.thumbPress || 0) * 0.004;
     const thumbSpool = new THREE.Vector3().copy(rod.base)
-      .addScaledVector(axis, seatS - rl * 0.92)
-      .addScaledVector(rup, 0.048 + rl * 0.36 - press)
-      .addScaledVector(rright, 0.006);
+      .addScaledVector(axis, seatS - rl * 0.90)
+      .addScaledVector(rup, 0.049 + rl * 0.36 - press)
+      .addScaledVector(rright, 0.005);
     out.right = wrapHold(rod, shapes, -0.008, side(0.92, 0.28), {
       hand: 1, id: 'R:fore', theta: 0.90, top: side(0.08, 0.995),
       thumbPoint: thumbSpool, roles: ['wrap', 'wrap', 'wrap', 'wrap']

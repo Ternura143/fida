@@ -203,15 +203,15 @@ const logU = (rnd, lo, hi) => lo * Math.pow(hi / lo, rnd());
 
 /* ---------- Seamless Continuous Loops ---------- */
 
-/* Continuous broadband hydrodynamic & aerodynamic line-shear bed ("呼——呼——").
-   Name `ripBubbles` preserved for 100% module export compatibility, though it contains ZERO
-   bubbles and ZERO narrowband peaks — pure wide, velvety pink/velvet fluid boundary-layer flow
-   intended to be shaped in real time by low-Q (0.65-1.2) velocity-following filters. */
+/* Continuous broadband hydrodynamic & aerodynamic line-shear bed ("呼——呼—— / 嘶——").
+   Name `ripBubbles` preserved for 100% module export compatibility, containing smooth,
+   high-bandwidth velvety pink/velvet fluid boundary-layer flow up to 5.6 kHz so real-time
+   dual-formant meniscus cavitation filters (1.4k-5.2k Hz) have rich, silky harmonic energy. */
 const SHEAR_PROFILE = {
-  braid:  { hp: 95,  lp1: 3200, lp2: 4600, velvet: 0.34, airF: 1850, airQ: 0.72, airG: 0.16 },
-  fluoro: { hp: 90,  lp1: 2500, lp2: 3500, velvet: 0.26, airF: 1380, airQ: 0.75, airG: 0.12 },
-  mono:   { hp: 85,  lp1: 1950, lp2: 2800, velvet: 0.20, airF: 980,  airQ: 0.68, airG: 0.08 },
-  fly:    { hp: 75,  lp1: 1450, lp2: 2100, velvet: 0.16, airF: 680,  airQ: 0.65, airG: 0.06 }
+  braid:  { hp: 95,  lp1: 4200, lp2: 5800, velvet: 0.36, airF: 2150, airQ: 0.78, airG: 0.20 },
+  fluoro: { hp: 90,  lp1: 3600, lp2: 5200, velvet: 0.30, airF: 1750, airQ: 0.80, airG: 0.16 },
+  mono:   { hp: 85,  lp1: 3200, lp2: 4800, velvet: 0.25, airF: 1480, airQ: 0.74, airG: 0.14 },
+  fly:    { hp: 75,  lp1: 2100, lp2: 3200, velvet: 0.18, airF: 920,  airQ: 0.68, airG: 0.09 }
 };
 export function ripBubbles(sr, seconds = 3.2, seed = 11, kind = 'braid') {
   const P = SHEAR_PROFILE[kind] || SHEAR_PROFILE.braid;
@@ -222,27 +222,134 @@ export function ripBubbles(sr, seconds = 3.2, seed = 11, kind = 'braid') {
   circLP(x, sr, P.lp2);
 
   if (P.airG > 0) {
-    const sheen = seamlessPinkVelvet(n, sr, rnd, P.velvet * 0.8);
+    const sheen = seamlessPinkVelvet(n, sr, rnd, P.velvet * 0.85);
     circHP(sheen, sr, P.airF * 0.5);
-    circLP(sheen, sr, P.airF * 1.9);
+    circLP(sheen, sr, Math.min(sr * 0.45, P.airF * 2.35));
     addInto(x, circReson(sheen, sr, P.airF, P.airQ, 1), P.airG);
   }
   return normalise(softTame(noDC(x), 1.2), 0.78);
 }
 
-/* Silky continuous high-frequency airflow & taut-filament shear ("咻—— / 丝滑弦切声").
-   Used at high tension + fast lateral cutting and smooth ceramic-guide glide.
-   Zero discrete ticks, zero granular clumping, ultra-low crest factor. */
+/* Silky continuous high-frequency airflow & taut-filament meniscus shear ("呲——嘶——咻——").
+   Extended up to 6.0 kHz for crisp silk-ripping surface-tension film cleavage. */
 export function fizz(sr, seconds = 3.0, seed = 12) {
   const rnd = rng(seed), n = Math.floor(sr * seconds);
-  const x = seamlessPinkVelvet(n, sr, rnd, 0.38);
-  const fine = seamlessPinkVelvet(n, sr, rnd, 0.45);
-  circHP(x, sr, 780);
-  circLP(x, sr, 4900);
-  circHP(fine, sr, 1450);
-  circLP(fine, sr, 5600);
-  addInto(x, fine, 0.5);
-  return normalise(softTame(noDC(x), 1.25), 0.76);
+  const x = seamlessPinkVelvet(n, sr, rnd, 0.40);
+  const fine = seamlessPinkVelvet(n, sr, rnd, 0.48);
+  circHP(x, sr, 720);
+  circLP(x, sr, 5600);
+  circHP(fine, sr, 1550);
+  circLP(fine, sr, 6400);
+  addInto(x, fine, 0.58);
+  return normalise(softTame(noDC(x), 1.25), 0.78);
+}
+
+/* Meniscus cavitation micro-bubble zipper loop (650-1900 Hz "呲啦——嘶——" ventilated wake):
+   Models dense, fine air-entraining capillary pockets shed along the trailing edge of a taut
+   fishing line slicing laterally through the water surface film. Seamless circular loop. */
+function meniscusZip(sr, seconds = 2.6, seed = 18) {
+  const rnd = rng(seed), n = Math.floor(sr * seconds), x = new Float32Array(n);
+  // Dense Poisson-clustered micro-cavitation zipper grains (550-900 micro-events/s, fused into a zipper sheen)
+  const clusters = Math.floor(seconds * 68);
+  for (let c = 0; c < clusters; c++) {
+    const baseT = rnd() * seconds;
+    const subN = 6 + Math.floor(rnd() * 9);
+    const baseF = 680 + rnd() * 1120;
+    const ampC = 0.45 + rnd() * 0.55;
+    for (let k = 0; k < subN; k++) {
+      const tOff = baseT + k * (0.0014 + rnd() * 0.0024);
+      const i0 = Math.floor(tOff * sr) % n;
+      const f = Math.min(2100, baseF * (0.88 + 0.045 * k + (rnd() - 0.5) * 0.12));
+      const a = ampC * Math.sin(Math.PI * (k + 0.5) / subN) * (0.65 + rnd() * 0.35);
+      mode(x, sr, i0, f, a * 0.28, 0.0018 + rnd() * 0.0016, { loop: true, att: 0.00035, glide: 0.35 });
+      grain(x, sr, i0, 0.0012 + rnd() * 0.0014, a * 0.22, rnd, { loop: true, hp: 0.62 });
+    }
+  }
+  const silk = seamlessPinkVelvet(n, sr, rnd, 0.36);
+  circHP(silk, sr, 650);
+  circLP(silk, sr, 2100);
+  addInto(x, silk, 0.42);
+  circHP(x, sr, 580);
+  circLP(x, sr, 2450);
+  return normalise(softTame(noDC(x), 1.22), 0.78);
+}
+
+/* 8-Carrier PE braided line gliding over Fuji SiC / Torzite ceramic guide inserts:
+   Silky woven carrier micro-harmonics + ultra-smooth ceramic torus whisper (zero harsh buzz). */
+function sicBraidLoop(sr, seconds = 2.4, seed = 19) {
+  const rnd = rng(seed), n = Math.floor(sr * seconds);
+  const x = seamlessPinkVelvet(n, sr, rnd, 0.44);
+  circHP(x, sr, 1350);
+  circLP(x, sr, 5400);
+  const weave = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const ph = TAU * i / n;
+    const mod = 0.78 + 0.14 * Math.sin(ph * 43) + 0.08 * Math.sin(ph * 71 + 1.1);
+    weave[i] = x[i] * mod;
+  }
+  const sic1 = circReson(weave, sr, 2480, 2.2, 0.55);
+  const sic2 = circReson(weave, sr, 4150, 2.6, 0.34);
+  addInto(weave, sic1, 0.65);
+  addInto(weave, sic2, 0.45);
+  circLP(weave, sr, 5800);
+  return normalise(softTame(noDC(weave), 1.18), 0.76);
+}
+
+/* Organic bamboo & reed leaf rustle swish (zero white-noise static floor):
+   Multi-blade dry/green leaf friction micro-strokes with natural gust envelope. */
+function bambooLeafSwish(sr, seed = 26) {
+  const rnd = rng(seed), dur = 1.35, n = Math.floor(sr * dur), x = new Float32Array(n);
+  const blades = 18;
+  for (let b = 0; b < blades; b++) {
+    const u0 = 0.04 + Math.pow(rnd(), 0.9) * 0.72;
+    const lenS = 0.06 + rnd() * 0.16;
+    const N = Math.floor(lenS * sr), i0 = Math.floor(u0 * dur * sr);
+    const leaf = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const w = Math.sin(Math.PI * i / N);
+      leaf[i] = (rnd() * 2 - 1) * w * w;
+    }
+    const fBlade = 1650 + rnd() * 2250;
+    const res = reson(leaf, sr, fBlade, 1.5 + rnd() * 1.1, 0.55 + rnd() * 0.45);
+    onePoleHP(res, sr, 950);
+    onePoleLP(res, sr, 4900);
+    const gustEnv = Math.sin(Math.PI * Math.min(1, u0 * 1.15));
+    for (let i = 0; i < N && i0 + i < n; i++) x[i0 + i] += res[i] * gustEnv;
+  }
+  return edges(normalise(softTame(noDC(x), 1.15), 0.80), sr, 0.02, 0.08);
+}
+
+/* Shoreline stone/wooden-hull wavelet lap + cedar wood fiber whisper:
+   Replaces static bandpass noise with realistic liquid wavelet crest + wooden chine resonance. */
+function hullStoneLap(sr, hull = false, seed = 28) {
+  const rnd = rng(seed), dur = hull ? 0.92 : 0.78, n = Math.floor(sr * dur), x = new Float32Array(n);
+  // Liquid wavelet swell & wet stone/chine kiss
+  const wLen = Math.floor(sr * (hull ? 0.36 : 0.30));
+  const wave = new Float32Array(wLen);
+  for (let i = 0; i < wLen; i++) {
+    const u = i / wLen;
+    wave[i] = (rnd() * 2 - 1) * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.52)), 1.2) * Math.exp(-u * 2.1);
+  }
+  addInto(x, reson(wave, sr, hull ? 235 : 390, 1.05, 1), 0.95);
+  addInto(x.subarray(Math.floor(sr * 0.018)), reson(wave, sr, hull ? 520 : 780, 1.15, 1), 0.58);
+  if (hull) {
+    // Hollow cedar/fiberglass hull cavity & wood-plank fiber micro-groan
+    mode(x, sr, Math.floor(sr * 0.008), 118 + rnd() * 24, 0.42, 0.085, { att: 0.006, glide: -0.4 });
+    mode(x, sr, Math.floor(sr * 0.014), 268 + rnd() * 35, 0.24, 0.055, { att: 0.004 });
+    for (let k = 0; k < 5; k++) {
+      const tk = Math.floor(sr * (0.04 + k * (0.032 + rnd() * 0.025)));
+      mode(x, sr, tk, 420 + rnd() * 260, 0.075 * Math.pow(0.8, k), 0.018, { att: 0.001 });
+    }
+  } else {
+    // Receding pebble/reed trickle droplets
+    for (let k = 0; k < 9; k++) {
+      const tk = Math.floor(sr * (0.08 + Math.pow(rnd(), 1.3) * 0.48));
+      grain(x, sr, tk, 0.002 + rnd() * 0.003, 0.14 * (1 - tk / n), rnd, { hp: 0.42 });
+    }
+  }
+  onePoleLP(x, sr, hull ? 2400 : 3400);
+  onePoleHP(x, sr, hull ? 68 : 115);
+  return edges(normalise(softTame(noDC(x), 1.15), 0.84), sr, 0.004, 0.06);
 }
 
 /* Deep, full-bodied hydrodynamic water-film cleavage bed ("浑厚破水底层").
@@ -701,6 +808,67 @@ export function dragGroan(sr, seconds = 2, seed = 81) {
   return normalise(noDC(x), 0.78);
 }
 
+/* Topwater popper concave cup air-pocket collapse & forward spray ("啵——哗！"):
+   1) Hollow Helmholtz air-hemisphere pinch-off ("啵！" 195 -> 88 Hz damped bubble-pocket resonance)
+   2) Crisp rim water-film tear (420-1280 Hz)
+   3) Forward-thrown white-water spray curtain (1.8-4.8 kHz) */
+function popperCup(sr, seed = 65) {
+  const rnd = rng(seed), dur = 0.42, n = Math.floor(sr * dur), x = new Float32Array(n);
+  // 1. Concave cup trapped air-bubble cavity pinch-off ("啵！")
+  mode(x, sr, Math.floor(sr * 0.002), 188, 0.92, 0.026, { att: 0.0018, glide: -3.2 });
+  mode(x, sr, Math.floor(sr * 0.005), 315, 0.44, 0.016, { att: 0.0012, glide: -2.4 });
+  const pocket = new Float32Array(Math.floor(sr * 0.075));
+  for (let i = 0; i < pocket.length; i++) {
+    const u = i / pocket.length;
+    pocket[i] = (rnd() * 2 - 1) * Math.sin(Math.PI * Math.pow(u, 0.36)) * Math.exp(-u * 3.8);
+  }
+  addInto(x, reson(pocket, sr, 138, 1.55, 1), 1.15);
+  // 2. Wet surface-tension rim tear ("哗！")
+  const rim = new Float32Array(Math.floor(sr * 0.14));
+  for (let i = 0; i < rim.length; i++) {
+    const u = i / rim.length;
+    rim[i] = (rnd() * 2 - 1) * Math.min(1, i / Math.max(4, sr * 0.003)) * Math.exp(-u * 3.5);
+  }
+  addInto(x.subarray(Math.floor(sr * 0.012)), reson(rim, sr, 680, 0.92, 1), 0.78);
+  // 3. Forward fine spray droplet fan
+  const spray = new Float32Array(n);
+  for (let i = 0; i < 42; i++) {
+    const u = Math.pow(rnd(), 1.5);
+    const t = 0.022 + u * (dur - 0.05);
+    grain(spray, sr, Math.floor(t * sr), 0.0016 + rnd() * 0.0028, (0.15 + rnd() * 0.22) * Math.exp(-u * 3.1), rnd, { hp: 0.52 });
+  }
+  onePoleHP(spray, sr, 1600);
+  onePoleLP(spray, sr, 4800);
+  addInto(x, spray, 0.75);
+  return edges(normalise(softTame(noDC(x), 1.18), 0.88), sr, 0.0005, 0.035);
+}
+
+/* Pelagic tuna / marlin high-speed surface breach & violently rattling gill-plate wash ("哗啦——咕啦哗！"):
+   Models rapid 12-15 Hz operculum/head-shake aerated water cavitations + heavy tail spray. */
+function gillWashTex(sr, seed = 66) {
+  const rnd = rng(seed), dur = 0.86, n = Math.floor(sr * dur), x = new Float32Array(n);
+  const shakes = 5;
+  for (let s = 0; s < shakes; s++) {
+    const t0 = 0.018 + s * (0.072 + rnd() * 0.022);
+    const i0 = Math.floor(t0 * sr);
+    const amp = Math.sin(Math.PI * (s + 0.6) / (shakes + 0.4)) * (0.78 + rnd() * 0.26);
+    const bLen = Math.floor(sr * (0.068 + rnd() * 0.025));
+    const gBurst = new Float32Array(bLen);
+    for (let i = 0; i < bLen; i++) {
+      const u = i / bLen;
+      gBurst[i] = (rnd() * 2 - 1) * Math.sin(Math.PI * Math.pow(u, 0.45)) * Math.exp(-u * 2.4);
+    }
+    if (i0 < n) {
+      addInto(x.subarray(i0), reson(gBurst, sr, 165 + (s % 2) * 35, 1.25, 1), amp * 0.92);
+      addInto(x.subarray(i0), reson(gBurst, sr, 540 + rnd() * 240, 1.05, 1), amp * 0.85);
+      addInto(x.subarray(i0), reson(gBurst, sr, 1380 + rnd() * 420, 1.2, 1), amp * 0.52);
+    }
+  }
+  const mist = splash(sr, 0.65, seed + 4);
+  addInto(x.subarray(Math.floor(sr * 0.04)), mist, 0.62);
+  return edges(normalise(softTame(noDC(x), 1.2), 0.88), sr, 0.002, 0.06);
+}
+
 /* Shared texture lookup table (used by audio_slimshi.js and audiotexworker_slimshi.js) */
 export const TEXTURES = {
   rip: (sr) => ripBubbles(sr, 3.2, 11, 'braid'),
@@ -708,6 +876,16 @@ export const TEXTURES = {
   ripFluoro: (sr) => ripBubbles(sr, 3.2, 17, 'fluoro'),
   ripFly: (sr) => ripBubbles(sr, 3.2, 16, 'fly'),
   fizz: (sr) => fizz(sr, 3.0, 12),
+  meniscusZip: (sr) => meniscusZip(sr, 2.6, 18),
+  sicBraid: (sr) => sicBraidLoop(sr, 2.4, 19),
+  bambooRustle: (sr) => bambooLeafSwish(sr, 26),
+  bambooRustle2: (sr) => bambooLeafSwish(sr, 27),
+  stoneLap: (sr) => hullStoneLap(sr, false, 28),
+  stoneLap2: (sr) => hullStoneLap(sr, false, 29),
+  hullLap: (sr) => hullStoneLap(sr, true, 30),
+  hullLap2: (sr) => hullStoneLap(sr, true, 33),
+  popperCup: (sr) => popperCup(sr, 65),
+  gillWash: (sr) => gillWashTex(sr, 66),
   wash: (sr) => wash(sr, 3.2, 13),
   drops: (sr) => drops(sr, 3.0, 14),
   plopS: (sr) => plopEntry(sr, 0.18, 35),

@@ -220,14 +220,49 @@ const TITLE = {
   raid: ['偷鱼', 'The raid']
 };
 
+const ACADEMY_IMG = {
+  tai: './assets_slimshi/custom_slimshi/academy_tai_float_tuning_slimshi.jpg',
+  lure: './assets_slimshi/custom_slimshi/academy_lure_water_columns_slimshi.jpg',
+  sea: './assets_slimshi/custom_slimshi/academy_sea_sonar_layers_slimshi.jpg',
+  fly: './assets_slimshi/custom_slimshi/academy_fly_loop_cast_slimshi.jpg',
+  ice: './assets_slimshi/custom_slimshi/academy_ice_hole_underwater_slimshi.jpg',
+  fight: './assets_slimshi/custom_slimshi/academy_pump_and_wind_slimshi.jpg'
+};
+const ACADEMY_CAPTION = {
+  tai: ['调漂与双钩水下状态图解', 'Float tuning & twin-hook rig'],
+  lure: ['全水层掠食鱼种分布图解', 'Predator water-column zones'],
+  sea: ['深海声呐鱼弧与钓层图解', 'Offshore sonar arches & depths'],
+  fly: ['飞蝇空挥窄线环发力节拍', 'Fly-cast loop & release timing'],
+  ice: ['冰洞水下温跃层与闪光器回波', 'Under-ice hole & flasher marks'],
+  fight: ['扬竿泵鱼与收线搏鱼技法', 'Pump-and-wind fighting technique']
+};
+const failedImgs = new Set();
+
+function stepDiagramKey(mode, step) {
+  if (!step) return null;
+  if (step.target === '#fight') return 'fight';
+  return ACADEMY_IMG[mode] ? mode : null;
+}
+
 export function createCoach(h, { game, profile, persist, lang, touch, bus, onChange }) {
   const card = h('div', { id: 'tutor', class: 'paper hidden', role: 'dialog' });
   const ring = h('div', { id: 'coachring', class: 'hidden' });
   const zh = () => lang() !== 'en';
-  let mode = null, i = 0, t = 0, okT = 0, entered = false;
+  let mode = null, i = 0, t = 0, okT = 0, entered = false, preloaded = false;
   const ctx = { reel: 0, twitch: false, gearChanged: false, mend: false };
   bus.on('gear', () => { ctx.gearChanged = true; });
   bus.on('cast-grade', (k) => { if (k === 'mend') ctx.mend = true; });
+
+  function warmImages() {
+    if (preloaded || typeof Image === 'undefined') return;
+    preloaded = true;
+    for (const url of Object.values(ACADEMY_IMG)) {
+      const im = new Image();
+      im.decoding = 'async';
+      im.onerror = () => failedImgs.add(url);
+      im.src = url;
+    }
+  }
 
   const C = { card, ring, active: false };
   const steps = () => COACH[mode] || [];
@@ -242,12 +277,71 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
     if (!s) return end(true);
     const Z = zh();
     const why = Z ? s.whyZh : s.whyEn;
-    const showWhy = !!(why && (typeof window === 'undefined' || (window.innerWidth >= 460 && window.innerHeight >= 600)));
+    const winW = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const winH = typeof window === 'undefined' ? 800 : window.innerHeight;
+    const showWhy = !!(why && winW >= 460 && winH >= 600);
+    const diagKey = stepDiagramKey(mode, s);
+    const diagUrl = diagKey ? ACADEMY_IMG[diagKey] : null;
+    const showDiag = !!(diagUrl && !failedImgs.has(diagUrl) && winW >= 360 && winH >= 500);
+    let figEl = null;
+    if (showDiag) {
+      const cap = ACADEMY_CAPTION[diagKey];
+      const compactH = winH < 680;
+      const imgEl = h('img', {
+        src: diagUrl,
+        alt: cap ? cap[Z ? 0 : 1] : '',
+        decoding: 'async',
+        style: {
+          display: 'block',
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          borderRadius: '5px'
+        }
+      });
+      figEl = h('div', {
+        class: 'coach-academy-fig',
+        style: {
+          position: 'relative',
+          width: '100%',
+          maxWidth: compactH ? '236px' : '296px',
+          aspectRatio: '16 / 9',
+          margin: '2px auto 8px',
+          borderRadius: '6px',
+          overflow: 'hidden',
+          background: 'rgba(18, 28, 26, 0.08)',
+          border: '1px solid rgba(45, 72, 64, 0.22)',
+          boxShadow: '0 2px 8px rgba(12, 20, 18, 0.10)'
+        }
+      },
+      imgEl,
+      cap ? h('span', {
+        style: {
+          position: 'absolute',
+          right: '6px',
+          bottom: '5px',
+          padding: '1px 6px',
+          borderRadius: '4px',
+          fontSize: '10.5px',
+          lineHeight: '1.35',
+          letterSpacing: '0.02em',
+          color: 'rgba(248, 245, 236, 0.95)',
+          background: 'rgba(14, 24, 22, 0.62)',
+          backdropFilter: 'blur(3px)',
+          pointerEvents: 'none'
+        }
+      }, cap[Z ? 0 : 1]) : null);
+      imgEl.onerror = () => {
+        failedImgs.add(diagUrl);
+        if (figEl) figEl.style.display = 'none';
+      };
+    }
     card.innerHTML = '';
     card.append(
       h('div', { class: 'top' },
         h('b', {}, TITLE[mode][Z ? 0 : 1]),
         h('span', { class: 'dots' }, ...steps().map((_, k) => h('i', { class: k < i ? 'done' : k === i ? 'on' : '' })))),
+      figEl,
       h('p', {}, Z ? s.zh : s.en),
       showWhy ? h('p', { style: { fontSize: '12.5px', lineHeight: '1.48', color: 'var(--ink-3)', margin: '-4px 0 10px', paddingLeft: '8px', borderLeft: '2px solid rgba(45,107,92,.45)' } }, why) : null,
       s.keys ? h('div', { class: 'keys' }, keyCaps(h, s.keys, Z ? 'zh' : 'en', touch())) : null,
@@ -265,6 +359,7 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
   /* start the tutorial for the method in hand, if it has not been seen (or if forced) */
   C.start = (m, force = false) => {
     if (!COACH[m] || (profile.tutorial[m] && !force)) { if (C.active) end(false); return; }
+    warmImages();
     mode = m; i = 0; t = 0; okT = 0; entered = false; C.active = true;
     card.classList.remove('hidden', 'ok');
     paint();

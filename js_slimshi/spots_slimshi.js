@@ -13,7 +13,7 @@ import { scanRocks, scanProp, wetRock } from './scan_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, bus, FOG_GLSL } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -139,6 +139,183 @@ function pushOutCircleXZ(p, cx, cz, rad, fallbackDirX = 0, fallbackDirZ = -1) {
 
 function quality(ctx) { return ctx.quality || { grass: 0.7 }; }
 
+/* ---------- Vol.6 3D Cutout Foliage & Barnacle-Timber Piling Helpers ---------- */
+
+function cutoutFoliagePair(stem, opts = {}) {
+  const map = customCutoutAlphaTex(stem, {
+    size: 512,
+    low: 8,
+    high: 36,
+    chromaWeight: 0.55,
+    clampEdge: true
+  });
+  const pair = foliageMaterial(map, opts);
+  if (pair && pair.mat) {
+    pair.mat.side = THREE.DoubleSide;
+    pair.mat.alphaTest = 0.32;
+    pair.mat.needsUpdate = true;
+  }
+  if (pair && pair.depth) {
+    pair.depth.side = THREE.DoubleSide;
+    pair.depth.alphaTest = 0.32;
+    pair.depth.needsUpdate = true;
+  }
+  return { map, pair };
+}
+
+/* Mount `foliage_lotus_pad_veined_slimshi` cutout onto 3D lily/lotus pad disc meshes with
+   planar top-down UVs, decontaminated rim alphaTest: 0.32, DoubleSide, and natural daylight balance. */
+function mountLotusPadCutout(padObj) {
+  if (!padObj) return padObj;
+  const lotusMap = customCutoutAlphaTex('foliage_lotus_pad_veined', {
+    size: 512,
+    low: 8,
+    high: 34,
+    chromaWeight: 0.60,
+    clampEdge: true,
+    fallbackKind: 'lotus'
+  });
+  padObj.traverse((o) => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    let g = o.geometry;
+    if (!g.userData || !g.userData._lotusUvReady) {
+      g = g.clone();
+      const pos = g.attributes.position;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      const span = Math.max(1e-4, maxX - minX, maxZ - minZ);
+      const cx0 = (minX + maxX) * 0.5, cz0 = (minZ + maxZ) * 0.5;
+      const uvArr = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        // Map pad disc inside the 8% margin of foliage_lotus_pad_veined so veined rim & notch align cleanly
+        uvArr[i * 2] = clamp(0.5 + ((pos.getX(i) - cx0) / span) * 0.90, 0.01, 0.99);
+        uvArr[i * 2 + 1] = clamp(0.5 + ((pos.getZ(i) - cz0) / span) * 0.90, 0.01, 0.99);
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+      if (g.attributes.color) {
+        const col = g.attributes.color;
+        for (let i = 0; i < col.count; i++) col.setXYZ(i, 0.96, 0.98, 0.95);
+        col.needsUpdate = true;
+      }
+      g.userData = { ...g.userData, _lotusUvReady: true };
+      o.geometry = g;
+    }
+    const baseMat = o.material ? o.material.clone() : new THREE.MeshStandardMaterial();
+    baseMat.map = lotusMap;
+    baseMat.color.setHex(0xdce8d4);
+    baseMat.roughness = 0.46;
+    baseMat.metalness = 0.0;
+    baseMat.alphaTest = 0.32;
+    baseMat.side = THREE.DoubleSide;
+    baseMat.needsUpdate = true;
+    o.material = baseMat;
+  });
+  return padObj;
+}
+
+/* Enrich a 3D `PL.bamboo` grove with layered `foliage_bamboo_leaves_cutout` branchlet cards
+   (DoubleSide + alphaTest: 0.32 + natural wind sway) without altering its segmented bamboo culms. */
+let sharedBambooCardGeo = null;
+function upgradeBambooGroveCutout(bambooGroup, seed = 1) {
+  if (!bambooGroup) return bambooGroup;
+  const { map: bambooMap, pair: bambooLeaf } = cutoutFoliagePair('foliage_bamboo_leaves_cutout', {
+    sway: 0.24,
+    translucency: 0.46,
+    color: 0xd4e4c8
+  });
+  bambooGroup.traverse((o) => {
+    if (!o.isMesh || !o.geometry || !o.material) return;
+    o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    const hSpan = bb ? (bb.max.y - bb.min.y) : 99;
+    // Upgrade existing leaf-card meshes while keeping tall cylindrical culms intact
+    if (hSpan < 1.85 && o.material.side === THREE.DoubleSide && o.geometry.attributes.uv) {
+      const m = o.material.clone();
+      m.map = bambooMap;
+      m.color.setHex(0xd4e4c8);
+      m.alphaTest = 0.32;
+      m.side = THREE.DoubleSide;
+      m.needsUpdate = true;
+      o.material = m;
+    }
+  });
+  if (!sharedBambooCardGeo) {
+    sharedBambooCardGeo = cardGeometry(1.15, 1.25, 3);
+    sharedBambooCardGeo.userData = { ...sharedBambooCardGeo.userData, shared: true };
+  }
+  const r = seeded(900 + seed * 17);
+  const leafPts = [];
+  for (let i = 0; i < 14; i++) {
+    const ang = (i / 14) * Math.PI * 2 + r() * 0.4;
+    const rad = 0.35 + r() * 1.05;
+    leafPts.push({
+      x: Math.cos(ang) * rad,
+      y: 2.0 + r() * 2.6,
+      z: Math.sin(ang) * rad,
+      ry: r() * Math.PI * 2,
+      s: 0.78 + r() * 0.48
+    });
+  }
+  bambooGroup.add(scatterInstances(sharedBambooCardGeo, bambooLeaf.mat, bambooLeaf.depth, leafPts, { castShadow: false, tint: 0.22 }));
+  return bambooGroup;
+}
+
+function barnacleTimberPilingMaterial(repeatX = 1.4) {
+  const m = new THREE.MeshStandardMaterial({
+    map: tex('wood_albedo_slimshi.jpg'),
+    normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }),
+    color: 0xbca992,
+    roughness: 0.88
+  });
+  // `pier_pilings_barnacle_timber` has dry split cedar above (v -> 1) & wet barnacles/algae below (v -> 0)
+  applyCustomMap(m, 'map', 'pier_pilings_barnacle_timber_slimshi.jpg', {
+    repeat: [repeatX, 1], srgb: true, clampS: false, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xe8e2d8); }
+  });
+  applyCustomMap(m, 'bumpMap', 'pier_pilings_barnacle_timber_slimshi.jpg', {
+    repeat: [repeatX, 1], srgb: false, clampS: false, clampT: true,
+    onApply: (mt) => { mt.bumpScale = 0.016; }
+  });
+  return m;
+}
+
+function buildBarnaclePilingCluster(posts, { lashing = false } = {}) {
+  const grp = new THREE.Group();
+  const pileMat = barnacleTimberPilingMaterial(1.5);
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x8e7c66, roughness: 0.92 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0x6e5d46, roughness: 0.94 });
+  applyCustomMap(ropeMat, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+    repeat: [3, 2], srgb: true, onApply: (mt) => { mt.color.setHex(0xc8bca8); }
+  });
+  for (const p of posts) {
+    const r = p.r || 0.13;
+    const h = Math.max(0.6, p.topY - p.botY);
+    const cyl = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 1.05, h, 18), pileMat));
+    cyl.position.set(p.x, (p.topY + p.botY) * 0.5, p.z);
+    if (p.leanX) cyl.rotation.x = p.leanX;
+    if (p.leanZ) cyl.rotation.z = p.leanZ;
+    grp.add(cyl);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r * 0.94, 0.035, 16), capMat);
+    cap.position.set(p.x, p.topY + 0.016, p.z);
+    grp.add(cap);
+    if (lashing) {
+      for (let k = 0; k < 3; k++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.99, 0.014, 7, 18), ropeMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(p.x, p.topY - 0.18 - k * 0.032, p.z);
+        grp.add(ring);
+      }
+    }
+  }
+  return P.bakeStatic(grp);
+}
+
 /* ---------- reservoir (水库) ---------- */
 
 /* Lake shape in the middle of a drowned valley: the near bank is a low grassy shelf where
@@ -205,13 +382,14 @@ export function buildReservoir(ctx) {
      with shadows beside the swim, instanced trees out to eighty metres, and impostors of
      those same trees beyond. Species, size, lean and hue vary per tree. */
   const leafMap = tex('leaves_card_slimshi.png'); leafMap.wrapS = leafMap.wrapT = THREE.ClampToEdgeWrapping;
-  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
   const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
   const broadLeaf = foliageMaterial(leafMap, { sway: 0.18, translucency: 0.4 });
   const leafMid = foliageMaterial(leafMap, { sway: 0.15, translucency: 0.38, color: 0xa8b898 });
   const pineLeaf = foliageMaterial(pineMap, { sway: 0.1, translucency: 0.2, color: 0xb8c8b4 , leaf: 'evergreen' });
   const pineDeep = foliageMaterial(pineMap, { sway: 0.09, translucency: 0.18, color: 0x9aac9c , leaf: 'evergreen' });
-  const willowLeaf = foliageMaterial(willowMap, { sway: 0.55, translucency: 0.5, hang: true });
+  const { map: willowMap, pair: willowLeaf } = cutoutFoliagePair('foliage_willow_branch_cutout', {
+    sway: 0.55, translucency: 0.5, hang: true, color: 0xdce8c8
+  });
 
   // willows on the low bank just above the water, where the ground is soft
   const willowSpots = [{ x: -7.5, z: shoreZ + 3.5, y: h(-7.5, shoreZ + 3.5), ry: 0.6, s: 1.15 }];
@@ -313,9 +491,10 @@ export function buildReservoir(ctx) {
   }, rng);
   root.add(scatterInstances(grassGeo, grassMat.mat, grassMat.depth, grassP.filter((p) => Math.hypot(p.x, p.z - shoreZ) >= 14).concat(grassFar), { castShadow: false }));
 
-  // reeds along the shore, with a gap in front of the platform
-  const reedMap = tex('reed_card_slimshi.png'); reedMap.wrapS = reedMap.wrapT = THREE.ClampToEdgeWrapping;
-  const reedMat = foliageMaterial(reedMap, { sway: 0.35, translucency: 0.45 });
+  // reeds along the shore, with a gap in front of the platform (Vol.6 `foliage_reed_plume_cutout`)
+  const { pair: reedMat } = cutoutFoliagePair('foliage_reed_plume_cutout', {
+    sway: 0.35, translucency: 0.45, color: 0xe6e4d2
+  });
   const reedGeo = cardGeometry(1.4, 2.4, 3);
   const reedP = samplePoints(Math.round(3200 * Math.max(0.5, q.grass)), { x: -260, z: -230, w: 520, h: 245 }, (x, z, r) => {
     const y = h(x, z);
@@ -330,12 +509,12 @@ export function buildReservoir(ctx) {
     const x = side * (3.6 + rng() * 5), z = shoreZ - 1 - rng() * 4.5;
     reedP.push({ x, z, y: Math.min(h(x, z), 0) - 0.05, ry: rng() * 6, s: 0.7 + rng() * 0.5, sy: 0.9 + rng() * 0.5 });
   }
-  // up close, reeds and grass are real blades, in several clump variants
+  // up close, reeds combine 3D blades + feathered `foliage_reed_plume_cutout` seed-plume cards
   const reedBlade = foliageMaterial(null, { sway: 0.3, translucency: 0.25, vertexColors: true, roughness: 0.7 });
   const reedClumps = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => bladeClump({ seed: k * 7, blades: 20 + k * 3, radius: 0.3 + k * 0.03, hMin: 1.0 + (k % 3) * 0.3, hMax: 2.1 + (k % 4) * 0.35, wBase: 0.016 + (k % 3) * 0.004, plumes: k % 3, lean: 0.18 + (k % 3) * 0.12, dryShare: 0.18 + (k % 4) * 0.06 }));
   const nearReeds = reedP.filter((p) => Math.hypot(p.x, p.z - shoreZ) < 28);
   const farReeds = reedP.filter((p) => Math.hypot(p.x, p.z - shoreZ) >= 28);
-  root.add(scatterInstances(reedGeo, reedMat.mat, reedMat.depth, farReeds, { tint: 0.3 }));
+  root.add(scatterInstances(reedGeo, reedMat.mat, reedMat.depth, farReeds.concat(nearReeds.filter((_, i) => i % 2 === 0)), { tint: 0.26 }));
   reedClumps.forEach((g, k) => {
     const pts = nearReeds.filter((_, i) => i % reedClumps.length === k).map((p) => ({ ...p, s: p.s * 1.1 }));
     if (pts.length) root.add(scatterInstances(g, reedBlade.mat, reedBlade.depth, pts, { tint: 0.28 }));
@@ -380,7 +559,7 @@ export function buildReservoir(ctx) {
     if (fbm(x * 0.2, z * 0.2, 2) < -0.05) return null;
     return { y: 0.012 + r() * 0.01, ry: r() * 6, s: 0.6 + r() * 0.8 };
   }, rng);
-  root.add(lilyPads(pads));
+  root.add(mountLotusPadCutout(lilyPads(pads)));
   for (let i = 0; i < 7; i++) {
     const p = pads[(i * 13) % pads.length];
     const f = P.bakeStatic(lotusFlower(i % 3 ? 0xf3b4c4 : 0xf7e8ec));
@@ -407,6 +586,10 @@ export function buildReservoir(ctx) {
     const j = scanProp('modular_wooden_pier', { scale: k, ry: 0.35, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
     j.position.set(-24, 0.48 - 2.67 * k, pierShoreZ - 0.8);
     root.add(j);
+    root.add(buildBarnaclePilingCluster([
+      { x: -23.1, z: pierShoreZ - 2.4, botY: h(-23.1, pierShoreZ - 2.4) - 0.25, topY: 0.82, r: 0.11, leanX: 0.02 },
+      { x: -24.9, z: pierShoreZ - 1.9, botY: h(-24.9, pierShoreZ - 1.9) - 0.25, topY: 0.78, r: 0.11, leanZ: -0.02 }
+    ], { lashing: true }));
     // Weathered timber shore boardwalk leading onto the angler's platform
     const walkMat = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg'), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }), color: 0xc8baa0, roughness: 0.88 });
     applyCustomMap(walkMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
@@ -520,28 +703,39 @@ export function buildDitch(ctx) {
   const h = (x, z) => (Math.abs(x) < W && z <= 10 && z >= -LEN + 10 ? BED : TOP);
   const wallMat = new THREE.MeshStandardMaterial({
     map: tex('concrete_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 1, srgb: false }),
-    roughness: 0.92, color: 0xbab6ac
+    roughness: 0.90, color: 0xbab6ac
+  });
+  applyCustomMap(wallMat, 'map', 'concrete_canal_moss_waterline_slimshi.jpg', {
+    repeat: [1, 1], srgb: true, clampS: false, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xdad8d0); }
+  });
+  applyCustomMap(wallMat, 'bumpMap', 'concrete_canal_moss_waterline_slimshi.jpg', {
+    repeat: [1, 1], srgb: false, clampS: false, clampT: true,
+    onApply: (mt) => { mt.bumpScale = 0.018; }
   });
   wallMat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWy;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWy = (modelMatrix * vec4(transformed, 1.0)).y;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWy;').replace('#include <map_fragment>', `#include <map_fragment>
-      float algae = 1.0 - smoothstep(0.0, 0.45, vWy);
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.35, 0.42, 0.25), algae);
-      float stain = smoothstep(1.4, 0.6, vWy) * 0.25;
-      diffuseColor.rgb *= 1.0 - stain;`);
+      float algae = 1.0 - smoothstep(-0.05, 0.42, vWy);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.82, 0.68), algae);
+      float stain = smoothstep(1.4, 0.6, vWy) * 0.14;
+      diffuseColor.rgb *= 1.0 - stain;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.36, 1.0 - smoothstep(-0.05, 0.32, vWy));`);
   };
   const mk = (geo, mat, x, y, z) => { const m = P.shadowed(new THREE.Mesh(geo, mat)); m.position.set(x, y, z); root.add(m); return m; };
   const uvScale = (g, sx, sy) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy); return g; };
-  for (const sgn of [-1, 1]) {
-    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallMat, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, Z_CENTER);
-  }
-  // Upstream culvert headwall behind the angler so the channel ends cleanly at z = 10
-  mk(uvScale(new THREE.BoxGeometry(W * 2 + 0.6, TOP - BED + 0.5, 0.32), (W * 2 + 0.6) / 3, 1), wallMat, 0, (TOP + BED) / 2 - 0.25, 10.16);
-  const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, Z_CENTER);
-  bed.rotation.x = -Math.PI / 2;
   // ground both sides: concrete walkway, asphalt road on the right, rough verge on the left
   const asphalt = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 6 }), color: 0x4a4c4e, roughness: 0.85 });
   const walkway = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 4 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 4, srgb: false }), color: 0xa8a49a, roughness: 0.9 });
+  const wallBoxMats = [wallMat, wallMat, walkway, walkway, wallMat, wallMat];
+  for (const sgn of [-1, 1]) {
+    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallBoxMats, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, Z_CENTER);
+  }
+  // Upstream culvert headwall behind the angler so the channel ends cleanly at z = 10
+  mk(uvScale(new THREE.BoxGeometry(W * 2 + 0.6, TOP - BED + 0.5, 0.32), (W * 2 + 0.6) / 3, 1), wallBoxMats, 0, (TOP + BED) / 2 - 0.25, 10.16);
+  const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, Z_CENTER);
+  bed.rotation.x = -Math.PI / 2;
   mk(uvScale(new THREE.BoxGeometry(2.4, 0.3, LEN), 1, LEN / 2.4), walkway, W + 0.3 + 1.2, TOP - 0.15, Z_CENTER);
   mk(uvScale(new THREE.BoxGeometry(12, 0.3, LEN), 1, LEN / 12), asphalt, W + 2.7 + 6, TOP - 0.2, Z_CENTER);
   // the far bank is a leftover lot between the channel and the blocks: beaten earth, weedy
@@ -628,6 +822,18 @@ export function buildDitch(ctx) {
   // sparse aquatic sedges rooted in the silt well clear of both concrete canal walls
   for (let i = 0; i < 55; i++) weeds.push({ x: (rng() - 0.5) * (W - 1.25) * 2, y: BED, z: -12 - rng() * 98, ry: rng() * 6, s: 0.72 + rng() * 0.42, sy: 1.35 });
   root.add(scatterInstances(weed, weedMat.mat, weedMat.depth, weeds, { tint: 0.3 }));
+  // Wild wetland reeds (`foliage_reed_plume_cutout`) along the earthen left verge & silt pockets
+  {
+    const { pair: ditchReed } = cutoutFoliagePair('foliage_reed_plume_cutout', {
+      sway: 0.32, translucency: 0.42, color: 0xdcd8c0
+    });
+    const ditchReedPts = [];
+    for (let i = 0; i < 42; i++) {
+      const rx = -(W + 1.15 + rng() * 3.8), rz = 4 - rng() * 112;
+      ditchReedPts.push({ x: rx, y: vergeH(rx, rz) - 0.06, z: rz, ry: rng() * 6, s: 0.68 + rng() * 0.45, sy: 0.85 + rng() * 0.4 });
+    }
+    root.add(scatterInstances(cardGeometry(1.25, 2.0, 3), ditchReed.mat, ditchReed.depth, ditchReedPts, { castShadow: false, tint: 0.25 }));
+  }
   // drains protruding cleanly from the inner face of the left concrete wall (x = -W + 0.04, zero Z-fighting)
   const trickles = [];
   for (const z of [-14, -46, -88]) {
@@ -737,10 +943,10 @@ export function buildDitch(ctx) {
       strut.position.copy(pA).addScaledVector(bDir, 0.5);
       strut.quaternion.setFromUnitVectors(braceUp, bDir.normalize());
       stageGrp.add(strut);
-      // Weathered timber piling driven into the silt bed (BED - 0.08) supporting the outer end
+      // Weathered timber piling (`pier_pilings_barnacle_timber`) driven into the silt bed supporting the outer end
       const pileTop = STAGE_Y - 0.045;
       const pileBot = BED - 0.08;
-      const pile = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, pileTop - pileBot, 8), ditchBoardMat));
+      const pile = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.056, pileTop - pileBot, 14), barnacleTimberPilingMaterial(1.2)));
       pile.position.set(W - STAGE_W + 0.14, (pileTop + pileBot) * 0.5, bz);
       stageGrp.add(pile);
     }
@@ -982,22 +1188,35 @@ export function buildVilla(ctx) {
     }
     const w = PL.gardenWall(L, 2.8); w.position.set(x, lo - 0.25, z); w.rotation.y = r; root.add(w);
   }
-  for (const [x, z, sd] of [[-14, -40, 1], [24, -36, 2], [30, -6, 3], [-30, -6, 4], [-8, -44, 5]]) { const b = PL.bamboo(sd, 11); b.position.set(x, h(x, z), z); root.add(b); }
+  for (const [x, z, sd] of [[-14, -40, 1], [24, -36, 2], [30, -6, 3], [-30, -6, 4], [-8, -44, 5]]) {
+    const b = upgradeBambooGroveCutout(PL.bamboo(sd, 11), sd);
+    b.position.set(x, h(x, z), z);
+    root.add(b);
+  }
   for (const [x, z, sd, s] of [[18, -2, 1, 1.4], [-6, -36, 2, 1.1], [-20, -33, 3, 1.3]]) { const g = PL.gardenRock(sd, s); g.position.set(x, h(x, z), z); root.add(g); }
+  // Weathered timber bridge & pavilion pond pilings (`pier_pilings_barnacle_timber`)
+  root.add(buildBarnaclePilingCluster([
+    { x: -21.2, z: -16.4, botY: h(-21.2, -16.4) - 0.25, topY: 0.48, r: 0.10 },
+    { x: -21.2, z: -19.6, botY: h(-21.2, -19.6) - 0.25, topY: 0.48, r: 0.10 },
+    { x: 6.4, z: -35.8, botY: h(6.4, -35.8) - 0.25, topY: 0.44, r: 0.10 },
+    { x: 11.6, z: -35.8, botY: h(11.6, -35.8) - 0.25, topY: 0.44, r: 0.10 }
+  ], { lashing: true }));
   // maples in autumn colour and willows over the water
   const autumnMap = tex('leaves_autumn_card_slimshi.png'); autumnMap.wrapS = autumnMap.wrapT = THREE.ClampToEdgeWrapping;
   const maple = foliageMaterial(autumnMap, { sway: 0.15, translucency: 0.6 });
   root.add(forest(broadleafTemplate(7, { height: 6, crown: 2.6 }), maple, [
     { x: 20, y: h(20, -30), z: -30, ry: 1, s: 1 }, { x: -26, y: h(-26, -36), z: -36, ry: 2, s: 1.1 }, { x: 34, y: h(34, -20), z: -20, ry: 3, s: 0.9 }, { x: -40, y: h(-40, -12), z: -12, ry: 4, s: 1.2 }
   ]));
-  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
-  root.add(forest(willowTemplate(5), foliageMaterial(willowMap, { sway: 0.5, translucency: 0.5, hang: true }), [
+  const { pair: villaWillowLeaf } = cutoutFoliagePair('foliage_willow_branch_cutout', {
+    sway: 0.5, translucency: 0.5, hang: true, color: 0xdce8ca
+  });
+  root.add(forest(willowTemplate(5), villaWillowLeaf, [
     { x: -9, y: h(-9, -2.4), z: -2.4, ry: 0.5, s: 1.1 }, { x: 27, y: h(27, -14), z: -14, ry: 2, s: 1.0 }
   ]));
   weedBeds(root, h, { x: -24, z: -34, w: 48, h: 32 }, { count: 260, minDepth: 0.4, maxDepth: 2, seed: 95 });
   // lily pads and lotus on the east side
   const pads = samplePoints(90, { x: 8, z: -30, w: 14, h: 18 }, (x, z, r) => (h(x, z) < -0.5 ? { y: 0.012, ry: r() * 6, s: 0.6 + r() * 0.7 } : null), rng);
-  root.add(lilyPads(pads));
+  root.add(mountLotusPadCutout(lilyPads(pads)));
   for (let i = 0; i < 9; i++) { const p = pads[(i * 7) % pads.length]; const f = P.bakeStatic(lotusFlower(i % 2 ? 0xf3b4c4 : 0xf8eef0)); f.position.set(p.x, 0.04, p.z); root.add(f); }
   // stone lanterns-on-posts along the path, lit at dusk
   const lamps = [];
@@ -1143,15 +1362,22 @@ export function buildSurge(ctx) {
     return { y: y - 0.05, ry: r() * 6, s: 0.8 + r() * 0.5 };
   }, rng);
   root.add(scatterInstances(reedGeo, reedMat.mat, reedMat.depth, reeds, { tint: 0.3 }));
+  {
+    const { pair: surgeReedCard } = cutoutFoliagePair('foliage_reed_plume_cutout', {
+      sway: 0.34, translucency: 0.44, color: 0xe2dec8
+    });
+    root.add(scatterInstances(cardGeometry(1.4, 2.4, 3), surgeReedCard.mat, surgeReedCard.depth, reeds.filter((_, i) => i % 2 === 0), { tint: 0.26 }));
+  }
   /* Trees: a ring of them round the bank in clumps (a private pond is screened), then
      woodland over the hills behind — the same trees as impostors once they are far off. */
   const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
   const leafMap = tex('leaves_card_slimshi.png'); leafMap.wrapS = leafMap.wrapT = THREE.ClampToEdgeWrapping;
-  const willowMap = tex('willow_card_slimshi.png'); willowMap.wrapS = willowMap.wrapT = THREE.ClampToEdgeWrapping;
   const shoreLeaf = foliageMaterial(leafMap, { sway: 0.16, translucency: 0.42, color: 0xc0ccb0 });
   const leafDark = foliageMaterial(leafMap, { sway: 0.15, translucency: 0.38, color: 0x9fb092 });
   const pineMat = foliageMaterial(pineMap, { sway: 0.1, translucency: 0.2, color: 0xaebfae , leaf: 'evergreen' });
-  const willowMat = foliageMaterial(willowMap, { sway: 0.5, translucency: 0.45, hang: true });
+  const { map: willowMap, pair: willowMat } = cutoutFoliagePair('foliage_willow_branch_cutout', {
+    sway: 0.5, translucency: 0.45, hang: true, color: 0xdce8c8
+  });
   const eye = { x: 0, z: shoreZ };
   // the bank ring: clumped, with gaps at the platform and the path
   const ringD = (x, z) => {
@@ -1318,15 +1544,6 @@ export function buildHarbor(ctx) {
   root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 0.82, botFeather: 0.32, topFeather: 0.64 }));
 
   const b = sportBoat();
-  // Mount marine-weathered teak planking onto the yacht's cockpit sole & flush hatches
-  b.traverse((o) => {
-    if (o.isMesh && o.material && o.material.normalMap) {
-      applyCustomMap(o.material, 'map', 'weathered_dock_wood_slimshi.jpg', {
-        repeat: [0.68, 0.68],
-        onApply: (mat) => { mat.color.setHex(mat.vertexColors ? 0xdccbb0 : 0xcab89c); }
-      });
-    }
-  });
   root.add(b);
 
   /* Islands with real coastlines: a ridged heightfield each, rock at the waterline, scrub
@@ -1365,11 +1582,20 @@ export function buildHarbor(ctx) {
     }
   }
   const lh = PL.lighthouse(); lh.position.set(262, 8, -512); root.add(lh);
-  // Harbor timber mooring jetty at the foot of the lighthouse headland
+  // Harbor timber mooring jetty at the foot of the lighthouse headland + barnacle-encrusted channel piling dolphins
   {
     const pierJetty = scanProp('modular_wooden_pier', { scale: 1.15, ry: -0.75, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
     pierJetty.position.set(232, -2.4, -468);
     root.add(pierJetty);
+    // 3-pile lashed offshore channel-marker timber dolphins encrusted with barnacles & sea-lettuce at waterline
+    root.add(buildBarnaclePilingCluster([
+      { x: -35.8, z: -57.8, botY: -3.2, topY: 2.35, r: 0.16, leanX: 0.04, leanZ: 0.03 },
+      { x: -36.5, z: -58.3, botY: -3.2, topY: 2.28, r: 0.15, leanX: -0.03, leanZ: 0.04 },
+      { x: -36.1, z: -58.9, botY: -3.2, topY: 2.22, r: 0.15, leanX: 0.03, leanZ: -0.04 },
+      { x: 27.8, z: -92.4, botY: -3.4, topY: 2.40, r: 0.17, leanX: 0.04 },
+      { x: 28.5, z: -92.9, botY: -3.4, topY: 2.30, r: 0.16, leanZ: -0.04 },
+      { x: 28.1, z: -93.5, botY: -3.4, topY: 2.24, r: 0.15, leanX: -0.03, leanZ: 0.03 }
+    ], { lashing: true }));
   }
   const buoys = [];
   for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
@@ -1489,7 +1715,7 @@ export function buildHarbor(ctx) {
     heightFn: (x, z) => -activeZone.depthFn(x || 0, z || 0),
     depthAt: (x, z) => activeZone.depthFn(x || 0, z || 0),
     clampInWater(p, margin = 0.25) {
-      // Keep surface lures / near-surface fish outside the yacht's hull waterline
+      // Keep surface lures / near-surface fish outside the yacht's hull waterline & channel timber dolphins
       if (p.y == null || p.y > -1.15) {
         const m = clamp(margin, 0.08, 1.5);
         const rxH = 1.85 + m, rzH = 4.75 + m;
@@ -1503,6 +1729,8 @@ export function buildHarbor(ctx) {
             p.x = -rxH;
           }
         }
+        pushOutCircleXZ(p, -36.1, -58.3, 0.85 + m, 1, 0);
+        pushOutCircleXZ(p, 28.1, -92.9, 0.85 + m, -1, 0);
       }
       return p;
     },
@@ -1729,8 +1957,13 @@ export function buildNeighbor(ctx) {
   const house = PL.farmhouse({ w: 13, d: 8 });
   { let lo = 1e9; for (let x = -6.5; x <= 6.5; x += 1) for (let z = -21; z <= -13; z += 1) lo = Math.min(lo, h(x, z)); house.position.set(0, lo - 0.05, -19); }
   root.add(house);
-  // a low yard wall either side of the house, tying it to the garden
+  // a low yard wall either side of the house, tying it to the garden, framed by Jiangnan Moso bamboo
   for (const sx of [-1, 1]) { const yw = PL.gardenWall(9, 1.4); yw.position.set(sx * 11, 0.25, -16); root.add(yw); }
+  for (const [bx, bz, sd] of [[-9.6, -13.2, 6], [9.6, -12.8, 7], [-11.2, -4.8, 8]]) {
+    const bg = upgradeBambooGroveCutout(PL.bamboo(sd, 9), sd);
+    bg.position.set(bx, h(bx, bz), bz);
+    root.add(bg);
+  }
   const fence = [];
   for (let x = -18; x <= 18; x += 0.5) fence.push({ x, y: 0.3, z: 4, s: 1 });
   const picket = new THREE.BoxGeometry(0.09, 1.1, 0.03); picket.translate(0, 0.55, 0);
@@ -1767,7 +2000,7 @@ export function buildNeighbor(ctx) {
       }
     }
     if (padPts.length) {
-      freshDecor.add(lilyPads(padPts));
+      freshDecor.add(mountLotusPadCutout(lilyPads(padPts)));
       for (let i = 0; i < Math.min(6, padPts.length); i++) {
         const p = padPts[(i * 5) % padPts.length];
         const fl = P.bakeStatic(lotusFlower(i % 2 ? 0xf3b4c4 : 0xf8eef0));

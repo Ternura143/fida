@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, damp, V } from './core_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
@@ -16,6 +16,21 @@ const MAT = {
   carbonRed: () => new THREE.MeshPhysicalMaterial({ color: 0x4a1012, roughness: 0.3, metalness: 0.4, clearcoat: 1, clearcoatRoughness: 0.08 }),
   gold: () => new THREE.MeshStandardMaterial({ color: 0xc9a050, roughness: 0.28, metalness: 1 }),
   chrome: () => new THREE.MeshStandardMaterial({ color: 0xd8dde0, roughness: 0.15, metalness: 1 }),
+  hammeredBlade: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0xecd89c, metalness: 0.95, roughness: 0.14,
+      clearcoat: 0.68, clearcoatRoughness: 0.06, side: THREE.DoubleSide
+    });
+    applyCustomMap(m, 'map', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
+      repeat: [1, 1], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xfff7e6); }
+    });
+    applyCustomMap(m, 'bumpMap', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
+      repeat: [1, 1], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00085; }
+    });
+    return m;
+  },
   bloodRed: () => new THREE.MeshPhysicalMaterial({ color: 0xc8141a, roughness: 0.18, metalness: 0.82, clearcoat: 0.92, clearcoatRoughness: 0.06, emissive: 0x380406, emissiveIntensity: 0.18 }),
   gunmetal: () => new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.35, metalness: 0.85 }),
   eva: () => new THREE.MeshStandardMaterial({ color: 0x1b1d1e, roughness: 0.95 }),
@@ -267,28 +282,36 @@ export const FLOAT = { tail: 0.16, segs: 10, body: 0.075, foot: 0.07 };
 
 const SEP_MAT = new THREE.MeshStandardMaterial({ color: 0x0c0c0c, roughness: 0.42 });
 
-/* Nano jujube-pit (纳米枣核漂身) airbrushed lacquer gradient & gold graduation collar texture */
-let floatBodyTexCache = null, floatBodyGeoCache = null;
-function floatBodyTex() {
-  if (floatBodyTexCache) return floatBodyTexCache;
-  const W = 256, H = 512;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d');
-  // Vertical lacquer gradient: ebony neck & foot -> deep crimson-mahogany -> luminous amber-pearl waist
-  const gr = x.createLinearGradient(0, 0, 0, H);
-  gr.addColorStop(0.00, '#100b09');
-  gr.addColorStop(0.10, '#2a120d');
-  gr.addColorStop(0.26, '#6f2214');
-  gr.addColorStop(0.46, '#c85e24');
-  gr.addColorStop(0.55, '#e2883c');
-  gr.addColorStop(0.68, '#8a2f18');
-  gr.addColorStop(0.88, '#28110c');
-  gr.addColorStop(1.00, '#0f0a08');
-  x.fillStyle = gr; x.fillRect(0, 0, W, H);
-  // Subtle nano-foam micro-pearl shimmer
-  for (let i = 0; i < 1400; i++) {
-    x.fillStyle = `rgba(255,232,190,${Math.random() * 0.06})`;
-    x.fillRect(Math.random() * W, H * (0.18 + Math.random() * 0.64), 1.5, 1.5);
+/* Stripped peacock-quill jujube-pit (孔雀羽枣核漂身) urushi lacquer & 24K gold graduation collar texture */
+let floatBodyTexCache = null, floatBodyMatCache = null, floatBodyGeoCache = null;
+function paintFloatBodyCanvas(x, W, H, quillImg) {
+  if (quillImg && (quillImg.width || quillImg.naturalWidth)) {
+    x.drawImage(quillImg, 0, 0, W, H);
+    // Urushi dark-ebony lacquer taper at shoulder neck & lower foot over natural golden peacock quill fibers
+    const shade = x.createLinearGradient(0, 0, 0, H);
+    shade.addColorStop(0.00, 'rgba(14,9,7,0.92)');
+    shade.addColorStop(0.11, 'rgba(34,14,9,0.52)');
+    shade.addColorStop(0.24, 'rgba(60,22,10,0.08)');
+    shade.addColorStop(0.74, 'rgba(60,22,10,0.08)');
+    shade.addColorStop(0.89, 'rgba(32,13,9,0.58)');
+    shade.addColorStop(1.00, 'rgba(13,9,7,0.94)');
+    x.fillStyle = shade;
+    x.fillRect(0, 0, W, H);
+  } else {
+    const gr = x.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0.00, '#100b09');
+    gr.addColorStop(0.10, '#2a120d');
+    gr.addColorStop(0.26, '#6f2214');
+    gr.addColorStop(0.46, '#c85e24');
+    gr.addColorStop(0.55, '#e2883c');
+    gr.addColorStop(0.68, '#8a2f18');
+    gr.addColorStop(0.88, '#28110c');
+    gr.addColorStop(1.00, '#0f0a08');
+    x.fillStyle = gr; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 1400; i++) {
+      x.fillStyle = `rgba(255,232,190,${Math.random() * 0.06})`;
+      x.fillRect(Math.random() * W, H * (0.18 + Math.random() * 0.64), 1.5, 1.5);
+    }
   }
   // Fine 24K gold trim collars & precision millimetre graduation ticks (金箍刻度)
   const goldBand = (yFrac, hPx) => {
@@ -301,8 +324,7 @@ function floatBodyTex() {
   goldBand(0.36, 6);
   goldBand(0.39, 2);
   goldBand(0.90, 4);
-  // Precision graduation scale ticks along the mid-waist
-  x.fillStyle = 'rgba(238,202,110,0.88)';
+  x.fillStyle = 'rgba(238,202,110,0.90)';
   for (let k = 0; k <= 10; k++) {
     const y = Math.round((0.43 + k * 0.032) * H);
     const major = k % 5 === 0;
@@ -312,15 +334,42 @@ function floatBodyTex() {
     }
   }
   x.font = '600 18px Georgia, serif';
-  x.fillStyle = 'rgba(244,214,132,0.92)';
+  x.fillStyle = 'rgba(52,24,10,0.72)';
   x.textBaseline = 'middle';
-  x.fillText('FIDA · NANO 03', 38, Math.round(H * 0.56));
-  x.fillText('FIDA · NANO 03', 38 + W / 2, Math.round(H * 0.56));
+  x.fillText('FIDA · QUILL 03', 39, Math.round(H * 0.56) + 1);
+  x.fillText('FIDA · QUILL 03', 39 + W / 2, Math.round(H * 0.56) + 1);
+  x.fillStyle = 'rgba(248,220,142,0.95)';
+  x.fillText('FIDA · QUILL 03', 38, Math.round(H * 0.56));
+  x.fillText('FIDA · QUILL 03', 38 + W / 2, Math.round(H * 0.56));
+}
+function floatBodyMat() {
+  if (floatBodyMatCache) return floatBodyMatCache;
+  const W = 256, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  paintFloatBodyCanvas(x, W, H, null);
   floatBodyTexCache = new THREE.CanvasTexture(c);
   floatBodyTexCache.colorSpace = THREE.SRGBColorSpace;
   floatBodyTexCache.anisotropy = 8;
   floatBodyTexCache.userData.shared = true;
-  return floatBodyTexCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    map: floatBodyTexCache,
+    roughness: 0.14,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.025
+  });
+  m.userData.shared = true;
+  applyCustomMap(m, 'bumpMap', 'float_peacock_quill_body_slimshi.jpg', {
+    repeat: [2, 1], srgb: false,
+    onApply: (mat, quillTex) => {
+      mat.bumpScale = 0.00024;
+      paintFloatBodyCanvas(x, W, H, quillTex.image);
+      floatBodyTexCache.needsUpdate = true;
+    }
+  });
+  floatBodyMatCache = m;
+  return floatBodyMatCache;
 }
 function floatBodyGeo() {
   if (floatBodyGeoCache) return floatBodyGeoCache;
@@ -374,10 +423,7 @@ export function createFloat(skinId = 'ry') {
   { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.00188, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), SEP_MAT); cap.position.y = FLOAT.tail; g.add(cap); }
 
   const goldRingMat = new THREE.MeshPhysicalMaterial({ color: 0xe2b244, metalness: 1.0, roughness: 0.16, clearcoat: 0.7 });
-  const body = new THREE.Mesh(
-    floatBodyGeo(),
-    new THREE.MeshPhysicalMaterial({ map: floatBodyTex(), roughness: 0.16, metalness: 0.05, clearcoat: 1.0, clearcoatRoughness: 0.03 })
-  );
+  const body = new THREE.Mesh(floatBodyGeo(), floatBodyMat());
   // Precision 3D metallic 24K gold collars (肩部、腰部与漂脚三道立体金箍)
   const shoulderGold = new THREE.Mesh(new THREE.CylinderGeometry(0.00245, 0.00285, 0.0026, 20), goldRingMat);
   shoulderGold.position.y = -0.0018;
@@ -768,7 +814,7 @@ export function createLure(kind) {
     const bodyB = lureBody([[-0.012, 0.0008], [-0.009, 0.0038], [0.0, 0.0048], [0.004, 0.0038], [0.006, 0.0012]], 1, 1, brass);
     const bladeGeo = new THREE.SphereGeometry(0.014, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.32);
     bladeGeo.scale(0.55, 0.25, 1);
-    const blade = new THREE.Mesh(bladeGeo, MAT.chrome());
+    const blade = new THREE.Mesh(bladeGeo, MAT.hammeredBlade());
     blade.rotation.x = Math.PI / 2; blade.position.set(0, 0.006, 0.0);
     const bladeArm = new THREE.Group(); bladeArm.position.z = 0.02; const piv = new THREE.Group(); piv.position.z = -0.008; piv.add(blade); bladeArm.add(piv);
     // Articulated tail treble & crimson hackle skirt on a rear wire loop + split ring
@@ -947,7 +993,11 @@ export function hookBait(kind) {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    m = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.92, clearcoatRoughness: 0.12, sheen: 0.4, sheenColor: new THREE.Color(0xffb0a0) }));
+    const wormMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.92, clearcoatRoughness: 0.12, sheen: 0.4, sheenColor: new THREE.Color(0xffb0a0) });
+    applyCustomMap(wormMat, 'bumpMap', 'bait_earthworm_cuticle_slimshi.jpg', {
+      repeat: [6, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00038; }
+    });
+    m = new THREE.Mesh(geo, wormMat);
   } else if (kind === 'corn') {
     // Plump sweet-corn kernel (嫩甜玉米粒): golden crown + creamy-ivory germ tip, tightly encasing
     // the 0.9x bend & throat with zero gap while ~1.5mm of needle point pierces cleanly out the upper front
@@ -970,10 +1020,14 @@ export function hookBait(kind) {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    m = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({
+    const cornMat = new THREE.MeshPhysicalMaterial({
       vertexColors: true, roughness: 0.24, clearcoat: 0.88, clearcoatRoughness: 0.08,
       transmission: 0.12, thickness: 0.004
-    }));
+    });
+    applyCustomMap(cornMat, 'bumpMap', 'bait_sweetcorn_gloss_slimshi.jpg', {
+      repeat: [1, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00028; }
+    });
+    m = new THREE.Mesh(geo, cornMat);
     // Seated directly around the bend & throat so the point (-0.00144, 0.00927) emerges ~1.5mm at the top-front
     m.position.set(0.00036, -0.0073, 0.0052);
     m.rotation.set(-0.42, 0, 0.05);
@@ -1005,7 +1059,11 @@ export function hookBait(kind) {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93 }));
+    const doughMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93 });
+    applyCustomMap(doughMat, 'bumpMap', 'bait_dough_grain_slimshi.jpg', {
+      repeat: [2, 2], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00055; }
+    });
+    m = new THREE.Mesh(geo, doughMat);
     m.position.set(0.00035, -0.0072, 0.0049);
   }
   m.castShadow = true;
@@ -1023,16 +1081,16 @@ export function landingNet() {
   hoop.rotation.x = Math.PI / 2;
   const netGeo = new THREE.SphereGeometry(0.24, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
   netGeo.scale(1, 1.4, 1);
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const x = c.getContext('2d');
-  x.strokeStyle = 'rgba(30,40,36,1)'; x.lineWidth = 3;
-  for (let i = 0; i <= 256; i += 16) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 256); x.stroke(); x.beginPath(); x.moveTo(0, i); x.lineTo(256, i); x.stroke(); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 3);
-  const net = new THREE.Mesh(netGeo, new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, transparent: false }));
-  // alpha comes from the drawn lines only
-  t.format = THREE.RGBAFormat;
+  const t = customCutoutAlphaTex('net_rubber_mesh_closeup', {
+    size: 512, low: 10, high: 54, chromaWeight: 0.55, feather: 1, clampEdge: false, repeat: [10, 4]
+  });
+  const net = new THREE.Mesh(netGeo, new THREE.MeshStandardMaterial({
+    map: t, transparent: true, opacity: 0.88, alphaTest: 0.12, depthWrite: false, side: THREE.DoubleSide, roughness: 0.64
+  }));
   g.add(handle, hoop, net);
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  g.traverse((o) => { if (o.isMesh && o !== net) o.castShadow = true; });
+  net.castShadow = false;
+  net.receiveShadow = false;
   return { group: g, hoop, net };
 }
 

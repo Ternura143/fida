@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
+import { applyOptionalCustomStem, customTexRecord, OPTIONAL_CUSTOM_STEMS } from './customtex_slimshi.js';
 
 // h: half height (for the hook holder), w: half width; the colours are for anything that tints by look
 export const SEAFOOD_LOOKS = {
@@ -137,6 +138,42 @@ function grainTex(seed, dens = 1) {
 
 const shellMat = (o) => new THREE.MeshPhysicalMaterial({ roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.22, sheen: 0.2, sheenRoughness: 0.5, ...o });
 
+/* Fuse zero-mean, non-darkening micro-detail from an optional custom skin onto a procedural shell canvas. */
+function fuseSeafoodSkin(texObj, stem, strength = 0.28) {
+  if (!texObj || !stem || !OPTIONAL_CUSTOM_STEMS.has(stem) || texObj.userData.customFused) return;
+  const rec = customTexRecord(`${stem}_slimshi.jpg`, { srgb: true });
+  const apply = (baseTex) => {
+    if (texObj.userData.customFused || !baseTex || !baseTex.image || !texObj.image) return;
+    texObj.userData.customFused = true;
+    const dstC = texObj.image;
+    const W = dstC.width, H = dstC.height;
+    const g = dstC.getContext('2d', { willReadFrequently: true });
+    const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+    const sg = sc.getContext('2d', { willReadFrequently: true });
+    sg.drawImage(baseTex.image, 0, 0, W, H);
+    const sData = sg.getImageData(0, 0, W, H).data;
+    const dImg = g.getImageData(0, 0, W, H), dd = dImg.data;
+    let sum = 0;
+    const tot = W * H;
+    for (let i = 0; i < tot * 4; i += 4) sum += 0.299 * sData[i] + 0.587 * sData[i + 1] + 0.114 * sData[i + 2];
+    const mean = sum / tot;
+    for (let i = 0; i < tot * 4; i += 4) {
+      const sr = sData[i], sg2 = sData[i + 1], sb = sData[i + 2];
+      const sLum = 0.299 * sr + 0.587 * sg2 + 0.114 * sb;
+      const raw = sLum - mean;
+      const dLum = clamp(raw >= 0 ? raw * strength : raw * (strength * 0.68), -15, 24);
+      const cScale = strength * 0.55;
+      dd[i] = clamp(dd[i] + dLum + (sr - sLum) * cScale, 0, 255);
+      dd[i + 1] = clamp(dd[i + 1] + dLum + (sg2 - sLum) * cScale, 0, 255);
+      dd[i + 2] = clamp(dd[i + 2] + dLum + (sb - sLum) * cScale, 0, 255);
+    }
+    g.putImageData(dImg, 0, 0);
+    texObj.needsUpdate = true;
+  };
+  if (rec.loaded) apply(rec.tex);
+  else if (!rec.failed) rec.clones.push(apply);
+}
+
 /* Merge the static meshes under each joint into one mesh per material, so a shellfish costs a
    few dozen draw calls rather than hundreds. Meshes that animate on their own (vertex-animated
    antennae and fins, eyes that turn, a mantle that pulses) are flagged keep and left alone. */
@@ -228,7 +265,13 @@ function buildShrimp(detail) {
       g.beginPath(); g.moveTo(x + 5, H * 0.25); g.quadraticCurveTo(x + 15, H * 0.5, x + 5, H * 0.85); g.stroke();
     }
   }));
+  fuseSeafoodSkin(cellTex, 'skin_prawn_translucent_amber', 0.28);
   const shell = shellMat({ map: cellTex, bumpMap: grainTex(3, 0.6), bumpScale: 0.02, roughness: 0.34, clearcoat: 0.9, clearcoatRoughness: 0.12, iridescence: 0.18, iridescenceThicknessRange: [200, 500] });
+  applyOptionalCustomStem(shell, 'bumpMap', 'skin_prawn_translucent_amber', {
+    repeat: [1, 1],
+    srgb: false,
+    onApply: (m) => { m.bumpScale = 0.018; }
+  });
   const plain = shellMat({ color: new THREE.Color(C.shell), roughness: 0.4, clearcoat: 0.85, clearcoatRoughness: 0.15 });
   const legMat = shellMat({ color: new THREE.Color(C.leg), roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2 });
   const clawMat = shellMat({ color: new THREE.Color(C.claw), roughness: 0.3, clearcoat: 0.95, clearcoatRoughness: 0.1 });
@@ -925,7 +968,14 @@ function buildScallop(detail) {
       g.fillStyle = gr; g.fillRect(x - W / 52, 0, W / 26, H);
     }
   }, false));
+  fuseSeafoodSkin(shellTex, 'skin_scallop_ribbed_coral', 0.30);
   const outer = shellMat({ map: shellTex, bumpMap: ribTex, bumpScale: 0.008, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.22, side: THREE.DoubleSide });
+  applyOptionalCustomStem(outer, 'bumpMap', 'skin_scallop_ribbed_coral', {
+    repeat: [1, 1],
+    srgb: false,
+    clampEdge: true,
+    onApply: (m) => { m.bumpScale = 0.012; }
+  });
   const inner = shellMat({ color: new THREE.Color('#f4ebe2'), roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.7, sheenColor: new THREE.Color('#ffffff'), iridescence: 0.3, iridescenceThicknessRange: [180, 620], side: THREE.DoubleSide });
   const flesh = shellMat({ color: new THREE.Color('#e8a07c'), roughness: 0.5, clearcoat: 0.4, side: THREE.DoubleSide });
   const fringeM = shellMat({ color: new THREE.Color('#c8603a'), roughness: 0.55, clearcoat: 0.35, side: THREE.DoubleSide });

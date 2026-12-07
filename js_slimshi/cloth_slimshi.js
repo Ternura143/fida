@@ -9,6 +9,36 @@ import * as THREE from 'three';
 import { clamp, lerp } from './core_slimshi.js';
 import { applyOptionalCustomStem } from './customtex_slimshi.js';
 
+const customTexFallbackCache = new Map();
+function ensureCustomFileMap(mat, stem, url, { repeat = [1, 1], srgb = true, onApply = null } = {}) {
+  applyOptionalCustomStem(mat, 'map', stem, { repeat, srgb, onApply });
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return;
+  let entry = customTexFallbackCache.get(url);
+  if (!entry) {
+    entry = { tex: null, cbs: [] };
+    customTexFallbackCache.set(url, entry);
+    new THREE.TextureLoader().load(url, (tex) => {
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeat[0], repeat[1]);
+      tex.anisotropy = 8;
+      tex.userData.shared = true;
+      entry.tex = tex;
+      for (const cb of entry.cbs) cb(tex);
+      entry.cbs.length = 0;
+    }, undefined, () => {});
+  }
+  const applyTex = (tex) => {
+    if (!mat.map || mat.map.isCanvasTexture) {
+      mat.map = tex;
+      mat.needsUpdate = true;
+      if (onApply) onApply(mat, tex);
+    }
+  };
+  if (entry.tex) applyTex(entry.tex);
+  else entry.cbs.push(applyTex);
+}
+
 /* Cloth right against the lens dissolves with an ordered dither instead of filling the screen. */
 export function nearFade(m, extra = null, near = 0.1, far = 0.17, key = '') {
   m.onBeforeCompile = (sh) => {
@@ -30,12 +60,22 @@ export function nearFade(m, extra = null, near = 0.1, far = 0.17, key = '') {
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
+function headlessDataTex(r = 220, g = 224, b = 222, srgb = true) {
+  const data = new Uint8Array([r, g, b, 255, r, g, b, 255, r, g, b, 255, r, g, b, 255]);
+  const t = new THREE.DataTexture(data, 2, 2);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
 /* ---------- procedural micro-ripstop technical shell texture ----------
    Neutral high-value albedo (~0.88) with crisp 2.4 mm ripstop reinforcing grid threads and fine
    nylon plain-weave yarns; tinted by material.color until an optional custom shell fabric streams in. */
 const ripstopCache = {};
 export function ripstopFabricTexture(kind = 'jacket') {
   if (ripstopCache[kind]) return ripstopCache[kind];
+  if (typeof document === 'undefined') return (ripstopCache[kind] = headlessDataTex(226, 229, 227, true));
   const N = 512, R = rng(kind === 'trouser' ? 41 : 23);
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d');
@@ -74,6 +114,7 @@ export function ripstopFabricTexture(kind = 'jacket') {
 const foldCache = {};
 export function foldNormalTexture(kind = 'jacket') {
   if (foldCache[kind]) return foldCache[kind];
+  if (typeof document === 'undefined') return (foldCache[kind] = headlessDataTex(128, 128, 255, false));
   const N = 512, h = new Float32Array(N * N), R = rng(kind === 'jacket' ? 7 : 19);
   const heavy = kind === 'trouser';
   const count = heavy ? 120 : 155;
@@ -149,7 +190,7 @@ export function clothMaterial({ color = 0x3b4844, sheenColor = 0x8ea09a, roughne
   });
   m.normalScale.set(normalScale, normalScale);
   if (isTech) {
-    applyOptionalCustomStem(m, 'map', 'outdoor_sleeve_fabric', {
+    ensureCustomFileMap(m, 'outdoor_sleeve_fabric', './assets_slimshi/custom_slimshi/outdoor_sleeve_fabric_slimshi.jpg', {
       repeat: [1, 1],
       srgb: true,
       onApply: (mat) => { mat.color.copy(customTint); }
@@ -423,10 +464,10 @@ export function makeVelcroCuff(side = 1, shellMat = null) {
   const bPos = [], bUv = [], bCol = [], bMark = [], bIdx = [];
   for (let i = 0; i <= ROWS; i++) {
     const u = i / ROWS;
-    const z = lerp(-0.028, 0.008, u);
+    const z = lerp(-0.030, 0.010, u);
     const crown = Math.sin(u * Math.PI) * 0.0014;
-    const sx = lerp(0.0378, 0.0342, u) + crown;
-    const sy = lerp(0.0302, 0.0266, u) + crown;
+    const sx = lerp(0.0380, 0.0336, u) + crown;
+    const sy = lerp(0.0304, 0.0260, u) + crown;
     for (let j = 0; j <= SEG; j++) {
       const a = (j / SEG) * Math.PI * 2;
       bPos.push(Math.cos(a) * sx, Math.sin(a) * sy + 0.002, z);
@@ -434,7 +475,7 @@ export function makeVelcroCuff(side = 1, shellMat = null) {
       const sh = i === 0 || i === ROWS ? 0.84 : 1.0;
       bCol.push(sh, sh, sh);
       // Topstitch lines 3 mm from front & rear edges of cuff collar
-      const edgeD = Math.min(Math.abs(z - (-0.025)), Math.abs(z - 0.005));
+      const edgeD = Math.min(Math.abs(z - (-0.026)), Math.abs(z - 0.006));
       bMark.push(-1, edgeD + 0.0038);
     }
   }
@@ -496,13 +537,14 @@ export function makeVelcroCuff(side = 1, shellMat = null) {
   strap.castShadow = true;
   grp.add(strap);
 
-  // Inner dark neoprene storm seal recessed inside the cuff mouth
+  // Inner dark neoprene storm seal recessed inside the cuff mouth, tapering seamlessly onto glove/wrist
   const gGeo = ribbedCuff([
-    [-0.026, 0.0325, 0.0252, 0.002],
-    [-0.010, 0.0312, 0.0242, 0.002],
-    [0.006, 0.0285, 0.0215, 0.003],
-    [0.014, 0.0258, 0.0192, 0.004]
-  ], { wales: 24, depth: 0.00025, sub: 2 });
+    [-0.030, 0.0332, 0.0258, 0.002],
+    [-0.012, 0.0312, 0.0242, 0.0022],
+    [0.005, 0.0282, 0.0212, 0.0032],
+    [0.015, 0.0250, 0.0184, 0.0042],
+    [0.021, 0.0238, 0.0174, 0.0046]
+  ], { wales: 28, depth: 0.00022, sub: 2 });
   const seal = new THREE.Mesh(gGeo, cuffGasketMat);
   grp.add(seal);
 
@@ -513,6 +555,7 @@ export function makeVelcroCuff(side = 1, shellMat = null) {
 let knitTex = null;
 export function knitTexture() {
   if (knitTex) return knitTex;
+  if (typeof document === 'undefined') return (knitTex = headlessDataTex(96, 96, 96, true));
   const c = document.createElement('canvas'); c.width = 64; c.height = 64;
   const g = c.getContext('2d');
   g.fillStyle = '#2a2a2a'; g.fillRect(0, 0, 64, 64);
@@ -538,6 +581,7 @@ export function knitTexture() {
 let knitCol = null;
 function knitColorTexture() {
   if (knitCol) return knitCol;
+  if (typeof document === 'undefined') return (knitCol = headlessDataTex(110, 110, 110, true));
   const src = knitTexture().image;
   const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const g = c.getContext('2d');

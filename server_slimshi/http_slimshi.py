@@ -20,7 +20,7 @@ from rules_slimshi import dumps
 COOKIE = 'fida_sid_slimshi'
 LOG = bool(os.environ.get('FIDA_SOCIAL_LOG_SLIMSHI'))      # print refusals to stderr (debugging)
 MAX_BODY = 8192
-MAX_SAVE_BODY = 262144
+MAX_SAVE_BODY = 393216
 
 
 class Social:
@@ -57,6 +57,8 @@ class Social:
         if method == 'GET' and name == 'ping':
             # tells the client whether it is online, and whether this browser is already signed in
             uid = self.api.session_user(self.token(h))
+            if uid:
+                self.api.touch_online(uid)
             u = self.api.user(uid) if uid else None
             return self.send(h, 200, {
                 'ok': True, 'api': 1,
@@ -80,7 +82,7 @@ class Social:
             n = int(h.headers.get('Content-Length', ''))
         except ValueError:
             return self.send(h, 411, {'error': 'length', 'msg': 'Content-Length required.'})
-        limit = MAX_SAVE_BODY if name == 'save_push' else MAX_BODY
+        limit = MAX_SAVE_BODY if name in ('save_push', 'session_restore') else MAX_BODY
         if n < 0 or n > limit:
             return self.send(h, 413, {'error': 'size', 'msg': 'Request too large.'})
         raw = h.rfile.read(n) if n else b'{}'
@@ -118,20 +120,25 @@ class Social:
         return self.send(h, 200, out, cookie=ctx.get('token'))
 
     def token(self, h):
-        auth = h.headers.get('Authorization') or ''
-        if auth.startswith('Bearer '):
-            return auth[7:].strip()
+        auth = (h.headers.get('Authorization') or '').strip()
+        if auth[:7].lower() == 'bearer ':
+            tok = auth[7:].strip()
+            if tok:
+                return tok
         raw = h.headers.get('Cookie')
         if raw:
             try:
                 c = cookies.SimpleCookie(raw)
             except cookies.CookieError:
                 return None
-            if COOKIE in c:
+            if COOKIE in c and c[COOKIE].value:
                 return c[COOKIE].value
         return None
 
     def send(self, h, status, obj, cookie=None, extra=()):
+        if cookie and isinstance(obj, dict) and 'token' not in obj:
+            obj = dict(obj)
+            obj['token'] = cookie
         data = dumps(obj).encode('utf-8')
         h.send_response(status)
         h.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -145,8 +152,10 @@ class Social:
             is_https = (h.headers.get('X-Forwarded-Proto') or '').lower() == 'https' or bool(os.environ.get('VERCEL'))
             sec = '; Secure' if is_https else ''
             if cookie:
-                h.send_header('Set-Cookie', f'{COOKIE}={cookie}; Path=/api/; HttpOnly; SameSite=Strict{sec}; Max-Age={30 * 86400}')
+                h.send_header('Set-Cookie', f'{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Lax{sec}; Max-Age={30 * 86400}')
+                h.send_header('Set-Cookie', f'{COOKIE}=; Path=/api/; HttpOnly; SameSite=Lax{sec}; Max-Age=0')
             else:
-                h.send_header('Set-Cookie', f'{COOKIE}=; Path=/api/; HttpOnly; SameSite=Strict{sec}; Max-Age=0')
+                h.send_header('Set-Cookie', f'{COOKIE}=; Path=/; HttpOnly; SameSite=Lax{sec}; Max-Age=0')
+                h.send_header('Set-Cookie', f'{COOKIE}=; Path=/api/; HttpOnly; SameSite=Lax{sec}; Max-Age=0')
         h.end_headers()
         h.wfile.write(data)

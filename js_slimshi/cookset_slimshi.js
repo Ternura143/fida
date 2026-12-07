@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { applyCustomMap, customTexRecord } from './customtex_slimshi.js';
+import { clamp } from './core_slimshi.js';
 
 const DIR = './assets_slimshi/cook_slimshi/';
 const BACK = -0.62, FRONT = 0.70, FLOOR = -0.9;
@@ -157,6 +158,10 @@ const PROBES = { siji: 'warm_restaurant', jiahua: 'fireplace', niuti: 'fireplace
 const CUSTOM_COOK_MAPS = [
   ['cast_iron_wok_patina_slimshi.jpg', false],
   ['plate_qinghua_slimshi.jpg', true],
+  ['cook_blue_white_floral_border_slimshi.jpg', false],
+  ['cook_clay_casserole_glaze_slimshi.jpg', false],
+  ['blade_damascus_forged_steel_slimshi.jpg', false],
+  ['broth_braised_amber_gloss_slimshi.jpg', false],
   ['ceramic_soup_bowl_glaze_slimshi.jpg', false],
   ['slate_platter_slimshi.jpg', false],
   ['bamboo_mat_slimshi.jpg', false],
@@ -277,8 +282,54 @@ function mat(name) {
     case 'brass': m = new THREE.MeshStandardMaterial({ color: 0xb99a5a, roughness: 0.28, metalness: 1 }); break;
     case 'lacquer': m = new THREE.MeshPhysicalMaterial({ color: 0x3a120c, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.12 }); break;
     case 'porcelain':
-      m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 });
-      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf5f4ef); } });
+      m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.04 });
+      applyCustomMap(m, 'map', 'cook_blue_white_floral_border_slimshi.jpg', { repeat: [1, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xf8f7f2); } });
+      applyCustomMap(m, 'bumpMap', 'cook_blue_white_floral_border_slimshi.jpg', { repeat: [1, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00024; } });
+      break;
+    case 'qinghuaFloral':
+      m = new THREE.MeshPhysicalMaterial({ color: 0xeeece6, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.035 });
+      applyCustomMap(m, 'map', 'cook_blue_white_floral_border_slimshi.jpg', { repeat: [2, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xfaf9f5); } });
+      applyCustomMap(m, 'bumpMap', 'cook_blue_white_floral_border_slimshi.jpg', { repeat: [2, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00028; } });
+      break;
+    case 'damascusBlade':
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xcfd4da, metalness: 0.94, roughness: 0.16,
+        anisotropy: 0.78, anisotropyRotation: 0,
+        clearcoat: 0.38, clearcoatRoughness: 0.10, envMapIntensity: 1.25
+      });
+      applyCustomMap(m, 'map', 'blade_damascus_forged_steel_slimshi.jpg', {
+        repeat: [1, 1], srgb: true, clampEdge: true,
+        onApply: (mt) => { mt.color.setHex(0xf2f5f8); }
+      });
+      applyCustomMap(m, 'bumpMap', 'blade_damascus_forged_steel_slimshi.jpg', {
+        repeat: [1, 1], srgb: false, clampEdge: true,
+        onApply: (mt) => { mt.bumpScale = 0.00065; }
+      });
+      break;
+    case 'braisedBroth':
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0x6a2810, roughness: 0.065, metalness: 0.04,
+        clearcoat: 1.0, clearcoatRoughness: 0.025, envMapIntensity: 1.35
+      });
+      applyCustomMap(m, 'map', 'broth_braised_amber_gloss_slimshi.jpg', {
+        repeat: [1.15, 1.15], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xfff6ee); }
+      });
+      applyCustomMap(m, 'bumpMap', 'broth_braised_amber_gloss_slimshi.jpg', {
+        repeat: [1.15, 1.15], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.00085; }
+      });
+      break;
+    case 'casseroleGlaze':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x462818, roughness: 0.25, clearcoat: 0.9, clearcoatRoughness: 0.08 });
+      applyCustomMap(m, 'map', 'cook_clay_casserole_glaze_slimshi.jpg', { repeat: [2, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xe8dcd2); } });
+      break;
+    case 'castWok':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x26282c, metalness: 0.80, roughness: 0.40, clearcoat: 0.28, clearcoatRoughness: 0.25 });
+      applyCustomMap(m, 'map', 'cast_iron_wok_patina_slimshi.jpg', { repeat: [1.5, 1.5], srgb: true, onApply: (mt) => { mt.color.setHex(0xd2d6da); } });
+      break;
+    case 'knifeWood':
+      m = new THREE.MeshPhysicalMaterial({ color: 0x422416, roughness: 0.42, clearcoat: 0.52, clearcoatRoughness: 0.22 });
       break;
     case 'lampPorcelain': m = new THREE.MeshPhysicalMaterial({ color: 0xe8e6e0, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 }); break;
     case 'celadon':
@@ -435,18 +486,197 @@ function plateStack(root, x, y, z, n, r = 0.11) {
   geo.userData.shared = true;
   for (let i = 0; i < n; i++) { const p = new THREE.Mesh(geo, mat('porcelain')); p.position.set(x, y + i * 0.014, z); p.castShadow = true; p.receiveShadow = true; root.add(p); }
 }
-function bowlStack(root, x, y, z, n, r = 0.07) {
+function bowlStack(root, x, y, z, n, r = 0.07, useQinghua = false) {
   const pts = [[0, 0.0], [r * 0.4, 0.002], [r * 0.8, 0.02], [r, 0.055], [r * 0.96, 0.058], [r * 0.76, 0.024], [r * 0.38, 0.006], [0, 0.005]].map(([a, b]) => new THREE.Vector2(a, b));
   const geo = new THREE.LatheGeometry(pts, 36);
   geo.userData.shared = true;
-  for (let i = 0; i < n; i++) { const p = new THREE.Mesh(geo, mat('celadon')); p.rotation.x = Math.PI; p.position.set(x, y + 0.058 + i * 0.022, z); p.castShadow = true; root.add(p); }
+  for (let i = 0; i < n; i++) {
+    const bowlMat = (useQinghua || (i % 2 === 1)) ? mat('qinghuaFloral') : mat('celadon');
+    const p = new THREE.Mesh(geo, bowlMat);
+    p.rotation.x = Math.PI;
+    p.position.set(x, y + 0.058 + i * 0.022, z);
+    p.castShadow = true;
+    root.add(p);
+  }
 }
-/* sashimi bamboo makisu mat & cleaved slate platter resting at the rear of the pass */
+
+export function damascusBladeMaterial() { return mat('damascusBlade'); }
+export function braisedBrothMaterial() { return mat('braisedBroth'); }
+export function qinghuaPorcelainMaterial() { return mat('qinghuaFloral'); }
+
+/* 3D forged Damascus Chinese chef cleaver (中式桑刀) + Yanagiba sashimi slicing knife (柳刃片鱼刀) */
+function makeCleaverMesh() {
+  const g = new THREE.Group();
+  // Rectangular slightly rockered cleaver blade (20.5 cm x 9.0 cm x 3.2 mm), planar UV so spine=kurouchi & edge=Damascus bevel
+  const sh = new THREE.Shape();
+  sh.moveTo(0, 0.004);
+  sh.quadraticCurveTo(0.10, -0.003, 0.202, 0.005);
+  sh.lineTo(0.208, 0.088);
+  sh.lineTo(0.0, 0.090);
+  sh.closePath();
+  const bGeo = new THREE.ExtrudeGeometry(sh, { depth: 0.0024, bevelEnabled: true, bevelThickness: 0.0007, bevelSize: 0.0008, bevelSegments: 2 });
+  bGeo.translate(0, -0.045, -0.0012);
+  const bp = bGeo.attributes.position, buv = bGeo.attributes.uv;
+  for (let i = 0; i < bp.count; i++) {
+    const ux = clamp(bp.getX(i) / 0.21, 0, 1);
+    const vy = clamp((bp.getY(i) + 0.048) / 0.096, 0, 1);
+    // In blade_damascus_forged_steel: top (v=1) is dark kurouchi hammered spine, bottom (v=0) is wavy Damascus razor bevel
+    buv.setXY(i, ux, vy);
+  }
+  buv.needsUpdate = true;
+  bGeo.computeVertexNormals();
+  bGeo.userData.shared = true;
+  const blade = new THREE.Mesh(bGeo, mat('damascusBlade'));
+  blade.castShadow = true; blade.receiveShadow = true;
+  // Hanging hole near front spine corner + brass bolster + contoured rosewood handle
+  const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.013, 0.022, 16), mat('brass'));
+  bolster.rotation.z = Math.PI / 2; bolster.position.set(-0.011, 0.022, 0);
+  const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.0132, 0.0152, 0.118, 16), mat('knifeWood'));
+  hdl.scale.set(1, 1, 0.76); hdl.rotation.z = Math.PI / 2; hdl.position.set(-0.078, 0.022, 0);
+  hdl.castShadow = true;
+  g.add(blade, bolster, hdl);
+  for (const rx of [-0.048, -0.078, -0.108]) {
+    const riv = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0024, 0.024, 10), mat('brass'));
+    riv.rotation.x = Math.PI / 2; riv.position.set(rx, 0.022, 0);
+    g.add(riv);
+  }
+  return g;
+}
+
+function makeYanagibaMesh() {
+  const g = new THREE.Group();
+  // Long slender willow-leaf sashimi blade (27.5 cm x 3.2 cm) tapering to a razor kissaki point
+  const sh = new THREE.Shape();
+  sh.moveTo(0, 0.0);
+  sh.quadraticCurveTo(0.16, -0.001, 0.272, 0.018);
+  sh.lineTo(0.245, 0.029);
+  sh.lineTo(0, 0.031);
+  sh.closePath();
+  const bGeo = new THREE.ExtrudeGeometry(sh, { depth: 0.0020, bevelEnabled: true, bevelThickness: 0.0006, bevelSize: 0.0006, bevelSegments: 2 });
+  bGeo.translate(0, -0.015, -0.0010);
+  const bp = bGeo.attributes.position, buv = bGeo.attributes.uv;
+  for (let i = 0; i < bp.count; i++) {
+    buv.setXY(i, clamp(bp.getX(i) / 0.275, 0, 1), clamp((bp.getY(i) + 0.016) / 0.033, 0, 1));
+  }
+  buv.needsUpdate = true;
+  bGeo.computeVertexNormals();
+  bGeo.userData.shared = true;
+  const blade = new THREE.Mesh(bGeo, mat('damascusBlade'));
+  blade.castShadow = true; blade.receiveShadow = true;
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0102, 0.0110, 0.028, 8), mat('blackSteel'));
+  ferrule.scale.set(1, 1, 0.78); ferrule.rotation.z = Math.PI / 2; ferrule.position.set(-0.014, 0.002, 0);
+  const waHdl = new THREE.Mesh(new THREE.CylinderGeometry(0.0110, 0.0122, 0.112, 8), mat('hinokiCounter'));
+  waHdl.scale.set(1, 1, 0.78); waHdl.rotation.z = Math.PI / 2; waHdl.position.set(-0.084, 0.002, 0);
+  waHdl.castShadow = true;
+  g.add(blade, ferrule, waHdl);
+  return g;
+}
+
+function wallDamascusKnifeRack(root, x, y, z = BACK + 0.022) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.userData.noClip = true;
+  // Magnetic rosewood & inlaid brass bar mounted on splashback
+  box(g, 0.44, 0.038, 0.020, mat('lacquer'), 0, 0, 0, 0.003);
+  box(g, 0.42, 0.005, 0.022, mat('brass'), 0, 0.006, 0.001, 0.001);
+  box(g, 0.42, 0.005, 0.022, mat('brass'), 0, -0.006, 0.001, 0.001);
+  // Hanging vertical forged Damascus Chinese cleaver & Yanagiba sashimi knife
+  const cleaver = makeCleaverMesh();
+  cleaver.rotation.z = -Math.PI / 2;
+  cleaver.position.set(-0.095, 0.06, 0.015);
+  const yana = makeYanagibaMesh();
+  yana.rotation.z = -Math.PI / 2;
+  yana.position.set(0.085, 0.08, 0.015);
+  g.add(cleaver, yana);
+  g.traverse((o) => { o.userData.noClip = true; });
+  root.add(g);
+  return g;
+}
+
+/* Simmering braised amber broth pot (`broth_braised_amber_gloss_slimshi.jpg`) + Jingdezhen Qinghua deep fish bowl */
+function rearBraisedPotAndQinghua(root, x, z = BACK + 0.19, { ironWok = false, withBowl = true } = {}) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.userData.noClip = true;
+
+  const R = ironWok ? 0.135 : 0.115;
+  const H = ironWok ? 0.072 : 0.086;
+  // Trivet ring on the rear counter
+  const triv = new THREE.Mesh(new THREE.TorusGeometry(R * 0.68, 0.006, 8, 24), mat('blackSteel'));
+  triv.rotation.x = Math.PI / 2; triv.position.y = 0.006;
+  g.add(triv);
+
+  // Pot body (glazed clay casserole or seasoned cast-iron braising pot)
+  const potPts = [
+    [0, 0.008], [R * 0.68, 0.010], [R * 0.94, H * 0.42], [R, H * 0.88],
+    [R * 1.06, H], [R * 0.96, H + 0.006], [R * 0.88, H * 0.84], [R * 0.62, 0.018], [0, 0.016]
+  ].map(([a, b]) => new THREE.Vector2(a, b));
+  const potGeo = new THREE.LatheGeometry(potPts, 40);
+  potGeo.userData.shared = true;
+  const pot = new THREE.Mesh(potGeo, ironWok ? mat('castWok') : mat('casseroleGlaze'));
+  pot.castShadow = true; pot.receiveShadow = true;
+  g.add(pot);
+  for (const sd of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.0045, 8, 16, Math.PI), ironWok ? mat('blackSteel') : mat('casseroleGlaze'));
+    ear.rotation.set(0.35, sd * Math.PI / 2, 0);
+    ear.position.set(sd * (R * 0.98), H * 0.78, 0);
+    g.add(ear);
+  }
+
+  // Glossy simmering caramelized soy-amber braised broth surface (`broth_braised_amber_gloss_slimshi.jpg`)
+  const brothR = R * 0.89;
+  const brothGeo = new THREE.CircleGeometry(brothR, 36);
+  brothGeo.rotateX(-Math.PI / 2);
+  const bPos = brothGeo.attributes.position;
+  for (let i = 0; i < bPos.count; i++) {
+    const dx = bPos.getX(i), dz = bPos.getZ(i);
+    const rr = Math.hypot(dx, dz) / brothR;
+    bPos.setY(i, (1 - rr * rr) * 0.0025);
+  }
+  brothGeo.computeVertexNormals();
+  const broth = new THREE.Mesh(brothGeo, mat('braisedBroth'));
+  broth.position.y = H * 0.76;
+  broth.receiveShadow = true;
+  g.add(broth);
+
+  // Companion Jingdezhen Qinghua floral deep fish bowl/tureen (`cook_blue_white_floral_border_slimshi.jpg`)
+  if (withBowl) {
+    const br = 0.105, bh = 0.048;
+    const qPts = [
+      [0, 0.002], [br * 0.46, 0.003], [br * 0.52, 0.010], [br * 0.82, bh * 0.62],
+      [br, bh], [br * 1.04, bh + 0.003], [br * 0.96, bh + 0.004], [br * 0.76, bh * 0.58], [br * 0.44, 0.012], [0, 0.010]
+    ].map(([a, b]) => new THREE.Vector2(a, b));
+    const qGeo = new THREE.LatheGeometry(qPts, 40);
+    const qp = qGeo.attributes.position, quv = qGeo.attributes.uv;
+    for (let i = 0; i < qp.count; i++) {
+      const th = (Math.atan2(qp.getZ(i), qp.getX(i)) / (Math.PI * 2)) + 0.5;
+      const radU = clamp(Math.hypot(qp.getX(i), qp.getZ(i)) / (br * 1.05), 0, 1);
+      quv.setXY(i, th * 2, radU);
+    }
+    quv.needsUpdate = true;
+    qGeo.userData.shared = true;
+    const qBowl = new THREE.Mesh(qGeo, mat('qinghuaFloral'));
+    qBowl.position.set(ironWok ? -0.27 : 0.25, 0, 0.02);
+    qBowl.castShadow = true; qBowl.receiveShadow = true;
+    g.add(qBowl);
+  }
+
+  g.traverse((o) => { o.userData.noClip = true; });
+  root.add(g);
+  return g;
+}
+
+/* sashimi bamboo makisu mat, cleaved slate platter & Yanagiba sashimi knife resting at the rear of the pass */
 function passSlateAndBamboo(root, x, z, ry = 0.08) {
   const g = new THREE.Group();
   g.position.set(x, 0, z); g.rotation.y = ry; g.userData.noClip = true;
   const bm = box(g, 0.28, 0.0022, 0.20, mat('bambooMat'), 0, 0.0011, 0, 0.001);
   const sl = box(g, 0.24, 0.010, 0.16, mat('slateBoard'), 0.006, 0.0072, -0.004, 0.0025);
+  const yana = makeYanagibaMesh();
+  yana.rotation.set(-Math.PI / 2, 0, -0.06);
+  yana.position.set(-0.08, 0.0145, 0.068);
+  g.add(yana);
+  g.traverse((o) => { o.userData.noClip = true; });
   bm.userData.noClip = true; sl.userData.noClip = true;
   root.add(g);
 }
@@ -478,6 +708,8 @@ function roomSiji(root, top) {
   prop(root, 'tea_set_01', 0.28, 1.035, BACK + 0.1, { fit: 0.15, ry: -0.3 });
   prop(root, 'chinese_screen_panels', -1.62, FLOOR, BACK + 0.35, { fit: 2.1, ry: 0.5 });
   bottles(root, 0.88, BACK + 0.08, ['soy', 'vinegar', 'oil', 'wine']);
+  wallDamascusKnifeRack(root, 0.42, 0.46);
+  rearBraisedPotAndQinghua(root, -0.82, BACK + 0.19, { ironWok: false, withBowl: true });
   const lights = [hood(root, -0.55, 1.1, { color: 0xffe2c0, power: 1.6 })];
   lights.push(pendantLamp(root, 0.4, 1.18, 0.05, { color: 0xffc890, power: 1.4 }), pendantLamp(root, -1.0, 1.2, 0.12, { color: 0xffc890, power: 0.9 }));
   return lights;
@@ -496,6 +728,8 @@ function roomJiahua(root, top) {
   // a pipe along the wall and a socket strip: the street stall is wired by hand
   const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 5, 8), mat('steelDark')); pipe.rotation.z = Math.PI / 2; pipe.position.set(0, 1.45, BACK + 0.03); root.add(pipe);
   bottles(root, -0.95, BACK + 0.08, ['soy', 'oil', 'vinegar']);
+  wallDamascusKnifeRack(root, -0.42, 0.44);
+  rearBraisedPotAndQinghua(root, 0.88, BACK + 0.19, { ironWok: true, withBowl: true });
   const lights = [];
   for (const [x, y] of [[-0.35, 1.05], [0.55, 1.1]]) {
     prop(root, 'caged_hanging_light', x, y, 0.0, { fit: 0.22 });
@@ -522,6 +756,8 @@ function roomNiuti(root, top) {
   chilliString(root, 0.95, 0.88, BACK + 0.04); chilliString(root, 1.12, 0.84, BACK + 0.04, 11);
   garlicBraid(root, -0.95, 0.86, BACK + 0.02);
   bottles(root, 0.3, BACK + 0.08, ['soy', 'wine', 'vinegar']);
+  wallDamascusKnifeRack(root, -0.22, 0.42);
+  rearBraisedPotAndQinghua(root, -0.74, BACK + 0.19, { ironWok: false, withBowl: true });
   const lights = [pendantLamp(root, 0.2, 1.15, 0.0, { color: 0xffa860, power: 1.6, r: 0.11 })];
   // the lantern's flame
   const fl = new THREE.PointLight(0xff9040, 0.35, 1.0, 2); fl.position.set(-1.1, 0.16, BACK + 0.22); root.add(fl); lights.push(fl);
@@ -536,10 +772,12 @@ function roomTaomilao(root, top) {
   plateStack(root, 1.35, 0.52, BACK + 0.2, 8, 0.12);
   shelf(root, -0.2, 1.0, 2.6, mat('steel'), { d: 0.26 });
   plateStack(root, -0.6, 1.013, BACK + 0.13, 7); plateStack(root, -0.3, 1.013, BACK + 0.13, 5, 0.1);
-  bowlStack(root, 0.2, 1.013, BACK + 0.12, 4, 0.06);
+  bowlStack(root, 0.2, 1.013, BACK + 0.12, 4, 0.06, true);
   prop(root, 'lemon', -1.05, 0, BACK + 0.2, { fit: 0.07 }); prop(root, 'lemon', -1.0, 0, BACK + 0.26, { fit: 0.065, ry: 2 });
   prop(root, 'food_lime_01', -0.95, 0, BACK + 0.18, { fit: 0.055 });
   passSlateAndBamboo(root, -0.74, BACK + 0.18, 0.12);
+  wallDamascusKnifeRack(root, -0.45, 0.46);
+  rearBraisedPotAndQinghua(root, 0.78, BACK + 0.19, { ironWok: false, withBowl: true });
   const lights = [hood(root, 0.16, 1.2, { color: 0xffffff, power: 1.4, y: 0.9 })];
   lights.push(pendantLamp(root, 0.25, 1.25, 0.25, { color: 0xfff6ea, power: 1.0, shade: 'lampPorcelain', r: 0.12 }));
   return lights;
@@ -548,10 +786,12 @@ function roomPrep(root, top) {
   counterRun(root, top, { front: mat('hinokiFront') });
   backWall(root, scanned('long_white_tiles', 6, 0.9, { rough: 0.45, clearcoat: 0.4 }), scanned('worn_plaster_wall', 3, 1.4, { rough: 0.95, color: 0xd0c4b0 }));
   shelf(root, 0.0, 1.0, 2.2, mat('hinokiShelf'));
-  plateStack(root, 0.4, 1.013, BACK + 0.11, 5); bowlStack(root, -0.3, 1.013, BACK + 0.1, 3);
+  plateStack(root, 0.4, 1.013, BACK + 0.11, 5); bowlStack(root, -0.3, 1.013, BACK + 0.1, 3, 0.07, true);
   prop(root, 'ceramic_pot', -0.75, 1.013, BACK + 0.12, { fit: 0.18 });
   bottles(root, 0.75, BACK + 0.08, ['soy', 'vinegar', 'oil']);
   passSlateAndBamboo(root, -0.78, BACK + 0.18, 0.16);
+  wallDamascusKnifeRack(root, 0.26, 0.46);
+  rearBraisedPotAndQinghua(root, 1.04, BACK + 0.19, { ironWok: false, withBowl: false });
   return [pendantLamp(root, 0.0, 1.18, 0.0, { color: 0xffd2a0, power: 1.3 })];
 }
 

@@ -17,6 +17,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from './core_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const V = Array.from({ length: 32 }, () => new THREE.Vector3());
@@ -399,7 +400,18 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
     eva: new THREE.MeshStandardMaterial({
       map: xFlockEvaMaps(), bumpMap: xFlockEvaMaps(), bumpScale: 0.0022, roughness: 0.90, metalness: 0.02
     }),
-    whipping: new THREE.MeshPhysicalMaterial({ color: 0x11161c, roughness: 0.34, clearcoat: 0.85, clearcoatRoughness: 0.12 }),
+    whipping: (() => {
+      const m = new THREE.MeshPhysicalMaterial({ color: 0x26221e, roughness: 0.55, clearcoat: 0.45, clearcoatRoughness: 0.22 });
+      applyCustomMap(m, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+        repeat: [2, 2], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xc8bfb4); }
+      });
+      applyCustomMap(m, 'bumpMap', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+        repeat: [2, 2], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0018; }
+      });
+      return m;
+    })(),
     plate: new THREE.MeshPhysicalMaterial({ map: gaffNameplateTex(), roughness: 0.24, metalness: 0.35, clearcoat: 0.95 }),
     lanyard: new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.85 })
   };
@@ -788,9 +800,16 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     brass: new THREE.MeshPhysicalMaterial({
       color: 0xd8aa48, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.14
     }),
-    bronzeDart: new THREE.MeshPhysicalMaterial({
-      color: 0xa86f30, metalness: 0.91, roughness: 0.20, clearcoat: 0.36, clearcoatRoughness: 0.12
-    }),
+    bronzeDart: (() => {
+      const m = new THREE.MeshPhysicalMaterial({
+        color: 0xa86f30, metalness: 0.91, roughness: 0.20, clearcoat: 0.36, clearcoatRoughness: 0.12
+      });
+      applyCustomMap(m, 'map', 'harpoon_bronze_patina_slimshi.jpg', {
+        repeat: [1, 1], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xdcb47e); }
+      });
+      return m;
+    })(),
     stainless: new THREE.MeshPhysicalMaterial({
       color: 0xe4ebf2, metalness: 0.94, roughness: 0.16, clearcoat: 0.38
     }),
@@ -800,9 +819,20 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     tailHawser: new THREE.MeshStandardMaterial({
       map: braidedRopeTex('manila'), bumpMap: braidedRopeTex('manila'), bumpScale: 0.0028, roughness: 0.84
     }),
-    cordGrip: new THREE.MeshStandardMaterial({
-      map: braidedRopeTex('manila'), color: 0x3b352c, roughness: 0.92
-    })
+    cordGrip: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        map: braidedRopeTex('manila'), color: 0x4a4136, roughness: 0.88, metalness: 0.03
+      });
+      applyCustomMap(m, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+        repeat: [2, 4], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xdcd3c6); }
+      });
+      applyCustomMap(m, 'bumpMap', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+        repeat: [2, 4], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0026; }
+      });
+      return m;
+    })()
   };
 
   /* --- A. Heavy Offshore Harpoon Pole + Weighted Naval-Brass Shank (`poleGroup`) ---
@@ -849,7 +879,25 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     poleMesh.castShadow = true;
     poleGroup.add(poleMesh);
 
-    // Traditional Turk's-head braided grip collars + brass butt cap
+    // Tarred-marline non-slip cord-wrapped hand-grip sleeves + Turk's-head braided collars + brass butt cap
+    const poleRadiusAt = (zVal) => {
+      const t = clamp((zVal - (shankLen + 0.07)) / (poleLen - 0.09), 0, 1);
+      return 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0036 - t * 0.0012;
+    };
+    for (const [gz0, gz1] of [[shankLen + 0.52, shankLen + 0.84], [shankLen + 1.48, shankLen + 1.82]]) {
+      const gPts = [];
+      for (let i = 0; i <= 10; i++) {
+        const u = i / 10;
+        const zz = gz0 + u * (gz1 - gz0);
+        const endRamp = Math.sin(Math.min(1, Math.min(u, 1 - u) * 9) * Math.PI * 0.5);
+        gPts.push(new THREE.Vector2(poleRadiusAt(zz) + 0.0016 * endRamp, zz));
+      }
+      const cgGeo = sharedGeo(new THREE.LatheGeometry(gPts, 24));
+      cgGeo.rotateX(Math.PI / 2);
+      const cgMesh = new THREE.Mesh(cgGeo, mats.cordGrip);
+      cgMesh.castShadow = true;
+      poleGroup.add(cgMesh);
+    }
     const turkGeo = sharedGeo(new THREE.TorusGeometry(0.0185, 0.0038, 10, 24));
     for (const zg of [shankLen + 0.52, shankLen + 0.84, shankLen + 1.48, shankLen + 1.82]) {
       const tk = new THREE.Mesh(turkGeo, mats.cordGrip);

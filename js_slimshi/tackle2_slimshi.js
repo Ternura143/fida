@@ -370,8 +370,15 @@ export function iceJig() {
   const g = new THREE.Group();
   const spoonGeo = new THREE.SphereGeometry(0.01, 18, 12);
   spoonGeo.scale(0.55, 0.16, 1.4);
-  const spoonMat = new THREE.MeshPhysicalMaterial({ color: 0xe6b446, metalness: 0.92, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.75 });
-  applyCustomMap(spoonMat, 'bumpMap', 'lure_holo_scale_slimshi.jpg', { repeat: [1, 1], srgb: false, onApply: (m) => { m.bumpScale = 0.0005; } });
+  const spoonMat = new THREE.MeshPhysicalMaterial({ color: 0xeeb94c, metalness: 0.94, roughness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.04, iridescence: 0.55 });
+  applyCustomMap(spoonMat, 'map', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (m) => { m.color.setHex(0xfff6e2); }
+  });
+  applyCustomMap(spoonMat, 'bumpMap', 'lure_spinnerbait_hammered_blade_slimshi.jpg', {
+    repeat: [1, 1], srgb: false,
+    onApply: (m) => { m.bumpScale = 0.00075; }
+  });
   const spoon = new THREE.Mesh(spoonGeo, spoonMat);
   spoon.rotation.x = 0.2;
   const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0035, 14), new THREE.MeshStandardMaterial({ color: 0x9aff7a, emissive: 0x6aff4a, emissiveIntensity: 0.9 }));

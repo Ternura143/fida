@@ -27,7 +27,9 @@ import { createAquarium } from './aquarium_slimshi.js';
 import { createFeel } from './feel_slimshi.js';
 import { createBody, holdsFor, createLowerBody } from './body_slimshi.js';
 import { createWarmup } from './warmup_slimshi.js';
+import { createSightFishing } from './sightfish_slimshi.js';
 import { flushCustomTexGPU } from './customtex_slimshi.js';
+import { enforceCameraSafeShell, obstacleRodLift, resolveFishRestHeight } from './contact_slimshi.js';
 
 /* the day of the year a season stands for; the frozen lake is always winter */
 export function seasonDayOf(season, spotId) {
@@ -68,6 +70,8 @@ export function createGame(engine, input) {
   harpoon.group.visible = false;
   scene.add(net.group, gaff.group, harpoon.group);
 
+  if (profile.settings && profile.settings.lookSens == null) profile.settings.lookSens = 1.15;
+
   const game = {
     engine, scene, camera, sky, fx, reveal, input,
     spot: null, spotDef: null, mode: null, modeId: 'tai', water: null, life: null,
@@ -80,6 +84,19 @@ export function createGame(engine, input) {
     floaters: [],         // blasted fish floating belly up
     view: 'swim', aq: null
   };
+
+  game.lookSens = () => clamp(Number(profile.settings && profile.settings.lookSens) || 1.15, 0.4, 2.2);
+  game.obstacleRodLift = (base, yaw, pitch, len, maxLift = 0.92) => obstacleRodLift(game, base, yaw, pitch, len, maxLift);
+  game.enforceCamSafe = (p, minR = 0.36) => enforceCameraSafeShell(p, camera.position, minR, game.camYaw + game.lookYaw);
+
+  bus.on('sea-station', (info) => {
+    if (info && Number.isFinite(info.yaw)) {
+      game.camYaw = info.yaw;
+      if (Number.isFinite(info.pitch)) game.camPitch = info.pitch;
+      game.lookYaw = 0;
+      game.lookPitch = 0;
+    }
+  });
 
   game.setPolarized = (on) => {
     game.polarized = !!on;
@@ -145,8 +162,9 @@ export function createGame(engine, input) {
   /* ---------- loading ---------- */
 
   game.load = (spotId, modeId) => {
-    // leaving mid-fight must not leave the reel whine or drag scream running
+    // leaving mid-fight must not leave the reel whine, drag scream or line whoosh running
     setContinuous({});
+    setLineState(0, 0, 0.25, 0, 0, modeId || game.modeId);
     // everything the last swim and method put in the scene (rod, line, float, hooked fish,
     // holes, bolts...) is freed with it: mode.dispose() only takes them out of the scene
     const transient = game.persistent ? scene.children.filter((c) => !game.persistent.has(c) && (!game.spot || c !== game.spot.root)) : [];
@@ -206,6 +224,7 @@ export function createGame(engine, input) {
   game.setMode = (modeId) => {
     if (!game.spotDef.modes.includes(modeId)) return;
     setContinuous({});
+    setLineState(0, 0, 0.25, 0, 0, modeId);
     bus.emit('spot-loaded', { spot: game.spotDef, mode: modeId });
     const transient = game.persistent ? scene.children.filter((c) => !game.persistent.has(c) && c !== game.spot.root && !(game.life && game.life.owns && game.life.owns(c)) && !(game.life2 && game.life2.owns && game.life2.owns(c))) : [];
     if (game.mode) game.mode.dispose();
@@ -362,42 +381,94 @@ export function createGame(engine, input) {
 
   /* The line hissing through the surface film. Only when the line's water entry is actually
      moving: a tight line dragging across the film on a retrieve, a fish taking line, a fly
-     line getting pulled under. Rate-limited and speed-driven, so a still line is silent. */
+     line getting pulled under. Computes exact horizontal entry velocity (vx, vz) with zero
+     allocations, feeds 6-parameter telemetry to setLineState, and drives 1:1 V-spray wake. */
   let sliceT = 0;
   const lnTmp = new THREE.Vector3();
+  let lnPrevRef = null, lnPrevPrimed = false, lnPrevX = 0, lnPrevZ = 0, lnVx = 0, lnVz = 0;
   function updateLineSfx(dt) {
     const m = game.mode;
     const ln = m && m.line;
-    // the continuous channel follows the line's entry: left/right in the stereo field, its
-    // speed through the film, and the diameter of the line on the reel
+    const diamMm = lineDiameter((profile.line && profile.line[game.modeId]) || 'l10');
     if (ln && ln.entry && ln.entryOnFilm) {
+      const ex = ln.entry.x, ez = ln.entry.z;
+      if (lnPrevPrimed && lnPrevRef === ln && dt > 1e-4) {
+        const rvx = (ex - lnPrevX) / dt;
+        const rvz = (ez - lnPrevZ) / dt;
+        const rSpd = Math.hypot(rvx, rvz);
+        if (Number.isFinite(rSpd) && rSpd < 24) {
+          const k = 1 - Math.exp(-22 * dt);
+          lnVx += (rvx - lnVx) * k;
+          lnVz += (rvz - lnVz) * k;
+        } else {
+          lnVx = 0; lnVz = 0;
+        }
+      } else {
+        lnVx = 0; lnVz = 0;
+      }
+      lnPrevRef = ln; lnPrevPrimed = true; lnPrevX = ex; lnPrevZ = ez;
+
       lnTmp.copy(ln.entry).project(camera);
-      setLineState(clamp(lnTmp.x, -1, 1), ln.entrySpeed || 0, lineDiameter(profile.line[game.modeId] || 'l10'));
-    } else setLineState(0, 0);
-    if (!ln || !ln.entry || !ln.entryOnFilm || game.state !== 'play') return;
-    const sp = ln.entrySpeed || 0;
-    const tight = ln.tension != null ? ln.tension : 0.4;
-    // a line under tension sings; a slack one just slips
-    const level = clamp(sp * 1.6 * (0.35 + tight * 0.9), 0, 1);
-    // the continuous channel carries the line now; this only nudges it when the film is
-    // really being torn, so it needs no rate limit of its own
-    sliceT -= dt;
-    if (level < 0.35 || sliceT > 0) return;
-    sliceT = 0.25;
-    sfx.lineSlice(level);
+      const pan = clamp(Number.isFinite(lnTmp.x) ? lnTmp.x : 0, -1, 1);
+      const vx = lnVx, vz = lnVz;
+      const speed = Math.hypot(vx, vz);
+      const tight = clamp(ln.tension != null ? ln.tension : 0.4, 0, 1);
+      const loadKg = ln.loadKg || 0;
+      setLineState(pan, speed, diamMm, tight, loadKg, game.modeId);
+
+      if (game.state !== 'play') return;
+      if (speed > 0.35 && tight > 0.3) {
+        const wy = game.water ? game.water.heightAt(ex, ez, game.time) : ln.entry.y;
+        if (fx.lineWake) fx.lineWake(ex, wy, ez, vx, vz, tight);
+      }
+      // a line under tension sings; a slack one just slips
+      const level = clamp(speed * 1.6 * (0.35 + tight * 0.9), 0, 1);
+      sliceT -= dt;
+      if (level < 0.35 || sliceT > 0) return;
+      sliceT = 0.25;
+      sfx.lineSlice(level);
+    } else {
+      lnPrevPrimed = false; lnVx = 0; lnVz = 0;
+      setLineState(0, 0, diamMm, 0, 0, game.modeId);
+    }
   }
 
   /* The last metres of a fight: a beaten fish at the surface wallows, its back and tail cut
-     the film with a wake, it gulps air and slaps, and every lunge sends a ring out. This is
-     what tells the angler it is nearly over. */
+     the film with a Kelvin V-wake, it gulps air and slaps, and every lunge sends a ring out. */
   let wakeT = 0, gulpT = 0;
+  let endFishRef = null, endPrevX = 0, endPrevZ = 0, endVx = 0, endVz = 0;
   function updateEndgame(dt) {
     const m = game.mode, f = m && m.fight;
-    if (!f || !m.fishPos || game.state !== 'play' || !game.water || (m.state !== 'fight' && m.state !== 'landing')) return;
+    if (!f || !m.fishPos || game.state !== 'play' || !game.water || (m.state !== 'fight' && m.state !== 'landing')) {
+      endFishRef = null;
+      return;
+    }
     const p = m.fishPos, wy = game.water.heightAt(p.x, p.z, game.time);
-    const nearTop = wy - p.y < 0.35;
-    if (!nearTop) return;
+    const subD = wy - p.y;
     const size = m.catch && m.catch.lengthCm ? m.catch.lengthCm / 100 : 0.3;
+    if (m.fish && endFishRef === m.fish && dt > 1e-4) {
+      const rvx = (p.x - endPrevX) / dt;
+      const rvz = (p.z - endPrevZ) / dt;
+      if (Math.hypot(rvx, rvz) < 22) {
+        const k = 1 - Math.exp(-16 * dt);
+        endVx += (rvx - endVx) * k;
+        endVz += (rvz - endVz) * k;
+      }
+    } else {
+      endFishRef = m.fish;
+      endVx = 0; endVz = 0;
+    }
+    endPrevX = p.x; endPrevZ = p.z;
+
+    // While leading the catch in during 'landing' (where fightFeel is paused), keep Kelvin wake alive
+    if (m.state === 'landing' && game.modeId !== 'ice' && subD >= -0.04 && subD < Math.max(0.42, size * 0.75)) {
+      if (Math.hypot(endVx, endVz) > 0.14 && fx.fishWake) {
+        fx.fishWake(p.x, wy, p.z, endVx, endVz, size, Math.max(0, subD));
+      }
+    }
+
+    const nearTop = subD < 0.35;
+    if (!nearTop) return;
     wakeT -= dt; gulpT -= dt;
     if (wakeT <= 0) {
       wakeT = f.behaviour === 'run' ? 0.08 : 0.16;
@@ -410,6 +481,21 @@ export function createGame(engine, input) {
       fx.splash(p.x, p.z, 0.2 + size * 0.6);
       sfx.splash(0.12 + size * 0.3);
       if (Math.random() < 0.5) fx.bubbles(p.x, wy - 0.05, p.z, 4);
+    }
+  }
+
+  /* Drive topwater popper / walking-the-dog pencil fluid trail on offshore sea mode */
+  function updateSeaTopwaterFx() {
+    const m = game.mode;
+    if (game.state !== 'play' || game.modeId !== 'sea' || !m || m.rig !== 'topwater' || !game.water) return;
+    if ((m.state === 'retrieve' || m.state === 'strike') && m.lurePos && m.lureVel) {
+      const lv = m.lureVel;
+      if (Math.hypot(lv.x, lv.z) > 0.12 && fx.lureTrail) {
+        const lp = m.lurePos;
+        const wy = game.water.heightAt(lp.x, lp.z, game.time);
+        const kind = m.topLure === 'pencil' ? 'pencil' : 'popper';
+        fx.lureTrail(lp.x, wy, lp.z, lv.x, lv.z, kind, 0);
+      }
     }
   }
 
@@ -781,8 +867,9 @@ export function createGame(engine, input) {
     // the hand never lets go: the hoop stays within the handle's reach
     const span = netHoop.distanceTo(netGrip), maxSpan = net.maxReach - 0.45;
     if (span > maxSpan) netHoop.sub(netGrip).multiplyScalar(maxSpan / span).add(netGrip);
-    // Spherical camera clearance: guarantee the hoop & mesh bag never crowd or clip the lens
-    const minCamDist = 0.95 + 0.36 * s;
+    // Spherical camera clearance: guarantee both the grip (r >= 0.36m) and hoop/bag never clip the lens
+    enforceCameraSafeShell(netGrip, eye, 0.36, game.camYaw + game.lookYaw);
+    const minCamDist = Math.max(0.36, 0.95 + 0.36 * s);
     const camToHoop = V[1].subVectors(netHoop, eye);
     if (camToHoop.y > -0.32) {
       netHoop.y = eye.y - 0.32;
@@ -859,102 +946,98 @@ export function createGame(engine, input) {
   const SWING_T = 1.15;
   /* where a swung fish comes down: the first dry surface (bank, platform, rock, deck) in front of
      the angler, then beside, then behind; with nothing dry in reach (the end of a pontoon) it
-     finishes in the angler's hand. Ground comes from the terrain and from a downward ray against
-     the swim's solid meshes, so platforms and decks count and water never does. */
-  function dryLandingSpot(fishPos, size) {
+     finishes in the angler's hand. Ground comes from terrain, solidTopAt, boat non-skid deck, and
+     a downward ray against solid meshes, plus exact fishHalfThickness so zero body sinks in. */
+  function dryLandingSpot(fishPos, size, halfThick = 0.035) {
     const eye = camera.position;
     const f = new THREE.Vector3(fishPos.x - eye.x, 0, fishPos.z - eye.z);
     if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
     f.normalize();
-    // dry surfaces straight below a point, within reach of the angler's height
-    // (only the TOP surface counts: a ledge under a rising bank is inside the ground, so a point
-    // whose top is out of reach is rejected rather than landing on something lower)
-    const surfaces = (x, z) => {
-      const wy = game.water ? game.water.heightAt(x, z, game.time) : -1e9;
-      const g = game.spot && game.spot.heightFn ? game.spot.heightFn(x, z) : -1e9;
-      const all = surfacesBelow(x, z, Math.max(eye.y + 0.2, g + 0.5), 6);
-      const top = all.length ? all[0] : -1e9;
-      return top > wy + 0.03 && top < eye.y - 0.45 && top > eye.y - 2.6 ? [top] : [];
-    };
-    // the angler's own floor: the highest dry surface a body-height below the eye (the deck or
-    // platform they sit or stand on, not the ground under it)
-    const under = surfaces(eye.x, eye.z).filter((y) => y < eye.y - 0.9);
-    const floorY = under.length ? under[0] : eye.y - 1.4;
+    const ownFloor = resolveFishRestHeight(game.spot, game.water, surfacesBelow, eye.x, eye.z, eye.y, game.time, halfThick);
+    const floorY = ownFloor.isDry ? ownFloor.surfaceY : eye.y - 1.4;
     let best = null;
-    for (const r of [0.5, 0.7, 0.9, 1.1, 1.3]) {
+    for (const r of [0.55, 0.72, 0.9, 1.1, 1.3]) {
       for (let k = -5; k <= 5; k++) {
         const ang = k * 0.5;                       // ±150° around the line to the fish
         const cs = Math.cos(ang), sn = Math.sin(ang);
         const x = eye.x + (f.x * cs - f.z * sn) * r, z = eye.z + (f.x * sn + f.z * cs) * r;
-        const y = surfaces(x, z)[0];               // the top surface: never under a deck
-        if (y === undefined) continue;
-        // level with the angler's floor, in front (in view), about a rod-butt's length out: near
-        // enough to reach, far enough that a downward glance still sees it kick
-        const score = -Math.abs(y - floorY) * 3 + cs * 1.2 - Math.abs(r - 0.9) * 0.8;
-        if (!best || score > best.score) best = { score, at: new THREE.Vector3(x, y + 0.03 + size * 0.09, z) };
+        const rh = resolveFishRestHeight(game.spot, game.water, surfacesBelow, x, z, eye.y, game.time, halfThick);
+        if (!rh.isDry) continue;
+        // level with the angler's floor, in front (in view), about a rod-butt's length out
+        const score = -Math.abs(rh.surfaceY - floorY) * 3 + cs * 1.2 - Math.abs(r - 0.9) * 0.8;
+        if (!best || score > best.score) best = { score, at: new THREE.Vector3(x, rh.restY, z) };
       }
     }
     if (best) return { at: best.at, inHand: false };
-    return { at: new THREE.Vector3(eye.x + f.x * 0.5, eye.y - 0.72, eye.z + f.z * 0.5), inHand: true };
+    const handAt = new THREE.Vector3(eye.x + f.x * 0.54, eye.y - 0.72, eye.z + f.z * 0.54);
+    enforceCameraSafeShell(handAt, eye, 0.42, game.camYaw + game.lookYaw);
+    return { at: handAt, inHand: true };
   }
   game.swingLand = (pos, c, done) => {
     game.netAnim = null; net.group.visible = false; gaff.group.visible = false; harpoon.group.visible = false;
     const size = c && c.lengthCm ? c.lengthCm / 100 : 0.3;
-    const spot = dryLandingSpot(pos, size);
-    game.swingAnim = { from: pos.clone(), to: spot.at, inHand: spot.inHand, t: 0, size, done, c, spin: rand(-2, 2) };
+    const sp = c && c.kind === 'fish' ? SPECIES[c.id] : null;
+    const halfThick = Math.max(0.024, size * (sp && sp.bodyDepth ? sp.bodyDepth * 0.30 : 0.088));
+    const spot = dryLandingSpot(pos, size, halfThick);
+    game.swingAnim = { from: pos.clone(), to: spot.at, inHand: spot.inHand, t: 0, size, halfThick, done, c, spin: rand(-2, 2) };
     game.netPose = null;
     sfx.whoosh(0.5);
     bus.emit('hint', 'swung');
   };
+  const swingObjTmp = new THREE.Object3D();
   function swingPre(dt) {
     const a = game.swingAnim;
     if (!a) return;
     a.t += dt;
     const u = clamp(a.t / SWING_T);
+    const eye = camera.position;
+    // Re-sync live deck/ground elevation (especially on a heaving boat deck!) so landed fish never sinks in
+    if (!a.inHand) {
+      const rh = resolveFishRestHeight(game.spot, game.water, surfacesBelow, a.to.x, a.to.z, eye.y, game.time, a.halfThick || 0.035);
+      if (Number.isFinite(rh.restY) && rh.surfaceY > -100) a.to.y = rh.restY;
+    }
     const k = u < 0.55 ? smooth(0, 1, u / 0.55) : 1;
     const p = (a.pos || (a.pos = new THREE.Vector3()));
     p.lerpVectors(a.from, a.to, k);
-    // a high arc out of the water, then it falls to the ground and settles. The arc stays out of
-    // the lens: never above chest height, and never within 0.7 m of the eye sideways (it comes
-    // round in front of the angler, over the rail or bank edge, not through the face).
+    // High arc out of the water, staying strictly outside the camera spherical safety shell (r >= 0.36m+)
     p.y += Math.sin(Math.PI * clamp(u / 0.75)) * (1.1 + a.size * 0.9);
-    const eye = camera.position;
-    p.y = Math.min(p.y, eye.y - 0.45 - a.size * 0.5);
+    p.y = Math.min(p.y, eye.y - 0.42 - a.size * 0.45);
     const ex = p.x - eye.x, ez = p.z - eye.z, eh = Math.hypot(ex, ez);
     if (eh < 0.7 && u < 0.75) {
-      const fx = a.from.x - eye.x, fz = a.from.z - eye.z, fl = Math.hypot(fx, fz) || 1;
-      const nx = eh > 1e-3 ? ex / eh : fx / fl, nz = eh > 1e-3 ? ez / eh : fz / fl;
+      const fx2 = a.from.x - eye.x, fz2 = a.from.z - eye.z, fl = Math.hypot(fx2, fz2) || 1;
+      const nx = eh > 1e-3 ? ex / eh : fx2 / fl, nz = eh > 1e-3 ? ez / eh : fz2 / fl;
       p.x = eye.x + nx * 0.7; p.z = eye.z + nz * 0.7;
     }
+    if (!a.inHand && u >= 0.75) {
+      p.y = Math.max(p.y, a.to.y);
+    }
+    enforceCameraSafeShell(p, eye, Math.max(0.38, 0.36 + a.size * 0.18), game.camYaw + game.lookYaw);
     if (u < 0.75) {
       // swinging: nose up, body hanging from the hook, turning like a pendulum
       const sw = Math.sin(u * Math.PI) * a.spin * 0.35;
       const q = a.q || (a.q = new THREE.Quaternion());
-      const o = new THREE.Object3D();
-      o.position.copy(p);
-      o.lookAt(p.x + (a.to.x - a.from.x), p.y + 0.25, p.z + (a.to.z - a.from.z));
-      o.rotateX(-0.5 + Math.sin(u * 9) * 0.15);
-      o.rotateY(sw);
-      q.copy(o.quaternion);
+      swingObjTmp.position.copy(p);
+      swingObjTmp.lookAt(p.x + (a.to.x - a.from.x), p.y + 0.25, p.z + (a.to.z - a.from.z));
+      swingObjTmp.rotateX(-0.5 + Math.sin(u * 9) * 0.15);
+      swingObjTmp.rotateY(sw);
+      q.copy(swingObjTmp.quaternion);
       game.netPose = { pos: p, quat: q };
     } else if (a.inHand) {
       // caught by the line in the hand: hangs nose-up from the hook, kicking
       const q = a.q || (a.q = new THREE.Quaternion());
-      const o = new THREE.Object3D();
-      o.position.copy(p);
-      o.lookAt(p.x, p.y + 1, p.z + 0.001);
-      o.rotateZ(Math.sin(a.t * 11) * 0.25 * Math.max(0, 1.6 - a.t));
-      q.copy(o.quaternion);
+      swingObjTmp.position.copy(p);
+      swingObjTmp.lookAt(p.x, p.y + 1, p.z + 0.001);
+      swingObjTmp.rotateZ(Math.sin(a.t * 11) * 0.25 * Math.max(0, 1.6 - a.t));
+      q.copy(swingObjTmp.quaternion);
       game.netPose = { pos: p, quat: q };
     } else {
-      // on the ground: lies on its side and flops twice
+      // on the ground: lies flat on its side at exact ground + fishHalfThickness and flops twice
       const flop = Math.sin((u - 0.75) / 0.25 * Math.PI * 3) * 0.25 * (1 - u);
       const q = a.q || (a.q = new THREE.Quaternion());
-      const o = new THREE.Object3D();
-      o.position.copy(p);
-      o.lookAt(p.x + Math.cos(a.spin), p.y, p.z + Math.sin(a.spin));
-      o.rotateZ(Math.PI / 2 + flop);
-      q.copy(o.quaternion);
+      swingObjTmp.position.copy(p);
+      swingObjTmp.lookAt(p.x + Math.cos(a.spin), p.y, p.z + Math.sin(a.spin));
+      swingObjTmp.rotateZ(Math.PI / 2 + flop);
+      q.copy(swingObjTmp.quaternion);
       game.netPose = { pos: p, quat: q };
     }
     if (!a.splashed && u > 0.18) { a.splashed = true; fx.splash(a.from.x, a.from.z, 0.7 + a.size); sfx.splash(0.6); }
@@ -982,9 +1065,11 @@ export function createGame(engine, input) {
     if (a.tool === 'gaff') {
       const rVec = V[0].set(-a.dirF.z, 0, a.dirF.x);
       netGrip.copy(eye).addScaledVector(rVec, a.side * 0.24).add(V[1].set(0, -0.44, 0)).addScaledVector(a.dirF, 0.42);
+      enforceCameraSafeShell(netGrip, eye, 0.36, game.camYaw + game.lookYaw);
       const wy = game.water ? game.water.heightAt(a.at.x, a.at.z, game.time) : a.wy;
       const target = V[2].copy(a.at).setY(wy - 0.08);
       const st = gaff.poseStrike(netGrip, target, u, fm && fm.group, { side: a.side, onBoat: !!a.onBoat, waterY: wy, eyePos: eye, fishLenM: a.len });
+      if (st && st.fishPos) enforceCameraSafeShell(st.fishPos, eye, 0.42, game.camYaw + game.lookYaw);
       a.gaffState = st;
       a.phase = st.phase;
       // Update netHoop to the live gaff focus so camera framing centers the hook-set & hoisted fish!
@@ -1024,6 +1109,7 @@ export function createGame(engine, input) {
         eyePos: eye,
         fishGroup: fm && fm.group
       });
+      if (hs && hs.fishPos) enforceCameraSafeShell(hs.fishPos, eye, 0.45, game.camYaw + game.lookYaw);
       a.harpoonState = hs;
       a.phase = hs.phase;
       // Update netHoop so camera frames incoming bronze dart -> dorsal strike -> tail-noose secure!
@@ -1155,6 +1241,16 @@ export function createGame(engine, input) {
 
   /* ---------- catch flow ---------- */
 
+  // Ensure modes outside modes_slimshi.js (sea, fly, ice) also get the crisp hooksetWhip sound
+  bus.on('hooked', ({ c, quality = 1 } = {}) => {
+    if (game.time - (game._hookWhipAt || -9) <= 0.05) return;
+    game._hookWhipAt = game.time;
+    const kg = !c ? 1 : c.kind === 'lurker' ? 28 : c.kind === 'shiba' ? (c.fakeKg || 12) : (Number(c.weightKg) || 1);
+    const isBigFish = kg >= 2.5;
+    const power = clamp(0.65 + (Number.isFinite(quality) ? quality : 1) * 0.2 + Math.min(0.45, kg / 10), 0.45, 1.35);
+    if (sfx.hooksetWhip) sfx.hooksetWhip(power, isBigFish);
+  });
+
   bus.on('landed', (c) => {
     net.group.visible = false;
     gaff.group.visible = false;
@@ -1181,7 +1277,11 @@ export function createGame(engine, input) {
 
   /* ---------- the frame ---------- */
 
-  let lookDrag = 0, rightDownAt = 0, rightMoved = 0;
+  let rightDownAt = 0, rightMoved = 0;
+  let lookVelYaw = 0, lookVelPitch = 0, lookHoldT = 0;
+  const SHORE_MAX_YAW = 2.618; // ±150° wide panoramic horizon on shore
+  const MIN_TOTAL_PITCH = -1.082; // -62° downward glance (tackle box, deck tread & hanging hook)
+  const MAX_TOTAL_PITCH = 0.977;  // +56° skyward gaze (soaring eagles & mountain peaks)
   game.update = (dt) => {
     if (game.view === 'aquarium') {
       game.time += dt;
@@ -1194,6 +1294,7 @@ export function createGame(engine, input) {
     if (!game.feel) game.feel = createFeel(game, engine);
     game.feel.update(dt);
     dt *= game.feel.timeScale;
+    game.dt = dt;
     game.time += dt;
     engine.time = game.time;
     SHARED.uTime.value = game.time;
@@ -1202,37 +1303,136 @@ export function createGame(engine, input) {
     SHARED.uWind.value = sky.weather.wind;
     if (game.scared && game.time > game.scaredUntil) game.scared = false;
 
-    // right button: outside a fight, a quick click twitches the lure/fly and a drag looks around.
-    // DURING a fight, Right-Hold is 100% dedicated to Pumping/Lifting the rod (zero camera-spin conflict!; hold Alt + drag if peeking around).
+    // Panoramic free-look: right-drag OR keyboard A/D & Left/Right arrows (non-photo, non-typing).
+    // DURING a fight, Right-Hold is 100% dedicated to Pumping/Lifting the rod (hold Alt + drag/A/D to peek around).
     const inp = input;
-    const fightingNow = !!(game.mode && game.mode.state === 'fight');
+    const mCur = game.mode;
+    const fightingNow = !!(mCur && mCur.state === 'fight');
     const altHeld = inp.keys.has('AltLeft') || inp.keys.has('AltRight');
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+
     if (inp.rightPressed) { rightDownAt = game.time; rightMoved = 0; }
     if (inp.right) rightMoved += Math.abs(inp.dx) + Math.abs(inp.dy);
-    const looking = inp.right && rightMoved > 6 && (!fightingNow || altHeld);
-    if (looking) {
-      game.lookYaw = clamp(game.lookYaw - inp.dx * 0.0035, -1.6, 1.6);
-      game.lookPitch = clamp(game.lookPitch - inp.dy * 0.0035, -1.05, 0.6);
-    } else if (game.state === 'idle') {
-      // behind the title and the map, the view drifts slowly along the shore
+    const tPanDx = game.touchPanDx || 0, tPanDy = game.touchPanDy || 0;
+    game.touchPanDx = 0; game.touchPanDy = 0;
+    const tStickX = game.touchStickX || 0, tStickY = game.touchStickY || 0;
+    const touchPanning = !game.photo && !game.uiBlock && (Math.abs(tPanDx) + Math.abs(tPanDy) > 0.04);
+    const touchSticking = !game.photo && !game.uiBlock && !fightingNow && (Math.hypot(tStickX, tStickY) > 0.02);
+    const twoFingerPeek = fightingNow && touchPanning && !game.touchThumbLook;
+    const looking = inp.right && rightMoved > 6 && (!fightingNow || altHeld) && !game.photo && !game.uiBlock;
+    const keyPanAllowed = !typing && game.state === 'play' && !game.paused && !game.uiBlock && !game.photo && (!fightingNow || altHeld);
+    const keyPanDir = keyPanAllowed
+      ? (((inp.keys.has('KeyA') || inp.keys.has('ArrowLeft')) ? 1 : 0) - ((inp.keys.has('KeyD') || inp.keys.has('ArrowRight')) ? 1 : 0))
+      : 0;
+
+    // Full 360° seamless rotation on the offshore yacht deck AND in courtyard/pond standby!
+    const full360 = !!(game.spot && (
+      game.spot.boat ||
+      ((game.spot.id === 'villa' || game.spot.id === 'neighbor') && (!mCur || mCur.state === 'ready'))
+    ));
+    const sens = game.lookSens();
+    const minLP = MIN_TOTAL_PITCH - game.camPitch;
+    const maxLP = MAX_TOTAL_PITCH - game.camPitch;
+
+    if (game.state === 'idle') {
+      lookVelYaw = 0; lookVelPitch = 0; lookHoldT = 0;
       game.lookYaw = damp(game.lookYaw, Math.sin(game.time * 0.045) * 0.35, 0.6, dt);
       game.lookPitch = damp(game.lookPitch, 0.05, 0.6, dt);
-    } else if (!inp.right || fightingNow) {
-      game.lookYaw = damp(game.lookYaw, 0, fightingNow ? 2.2 : 0.9, dt);
-      game.lookPitch = damp(game.lookPitch, 0, fightingNow ? 2.2 : 0.9, dt);
+    } else if (fightingNow && !altHeld && !twoFingerPeek) {
+      lookVelYaw = damp(lookVelYaw, 0, 18, dt);
+      lookVelPitch = damp(lookVelPitch, 0, 18, dt);
+      lookHoldT = 0;
+      game.lookYaw = damp(game.lookYaw, 0, 2.2, dt);
+      game.lookPitch = damp(game.lookPitch, 0, 2.2, dt);
+    } else {
+      const dts = Math.max(dt, 0.004);
+      if (looking) {
+        const wantVy = clamp((-inp.dx * 0.0038 * sens) / dts, -15, 15);
+        const wantVp = clamp((-inp.dy * 0.0036 * sens) / dts, -13, 13);
+        lookVelYaw = damp(lookVelYaw, wantVy, 26, dt);
+        lookVelPitch = damp(lookVelPitch, wantVp, 26, dt);
+        lookHoldT = 3.2;
+      } else if (touchPanning || touchSticking) {
+        const panVy = touchPanning ? (-tPanDx * 0.0044 * sens) / dts : 0;
+        const panVp = touchPanning ? (-tPanDy * 0.0038 * sens) / dts : 0;
+        const stickVy = touchSticking ? (-tStickX * 1.65 * sens) : 0;
+        const stickVp = touchSticking ? (tStickY * 1.12 * sens) : 0;
+        const wantVy = clamp(panVy + stickVy, -14, 14);
+        const wantVp = clamp(panVp + stickVp, -11, 11);
+        lookVelYaw = damp(lookVelYaw, wantVy, 24, dt);
+        lookVelPitch = damp(lookVelPitch, wantVp, 24, dt);
+        lookHoldT = 3.2;
+      } else if (keyPanDir !== 0) {
+        lookVelYaw = damp(lookVelYaw, keyPanDir * 1.48 * sens, 11, dt);
+        lookVelPitch = damp(lookVelPitch, 0, 14, dt);
+        lookHoldT = 3.2;
+      } else {
+        // Exponential angular velocity damping for silky camera inertia
+        lookVelYaw = damp(lookVelYaw, 0, 14, dt);
+        lookVelPitch = damp(lookVelPitch, 0, 14, dt);
+      }
+
+      // Soft Angle Cushion: organic deceleration near ±150° shore limits & -62°/+56° pitch limits
+      if (!full360) {
+        const CUSH_Y = 0.34;
+        if (game.lookYaw * lookVelYaw > 0) {
+          const remY = SHORE_MAX_YAW - Math.abs(game.lookYaw);
+          if (remY < CUSH_Y) lookVelYaw *= clamp(remY / CUSH_Y, 0.05, 1);
+        }
+      }
+      const CUSH_P = 0.24;
+      if (lookVelPitch < 0 && (game.lookPitch - minLP) < CUSH_P) {
+        lookVelPitch *= clamp((game.lookPitch - minLP) / CUSH_P, 0.05, 1);
+      } else if (lookVelPitch > 0 && (maxLP - game.lookPitch) < CUSH_P) {
+        lookVelPitch *= clamp((maxLP - game.lookPitch) / CUSH_P, 0.05, 1);
+      }
+
+      game.lookYaw += lookVelYaw * dt;
+      game.lookPitch = clamp(game.lookPitch + lookVelPitch * dt, minLP, maxLP);
+
+      if (full360) {
+        // Seamless 360° wrap-around with zero angle windup
+        game.lookYaw = Math.atan2(Math.sin(game.lookYaw), Math.cos(game.lookYaw));
+      } else if (Math.abs(game.lookYaw) > SHORE_MAX_YAW) {
+        game.lookYaw = damp(game.lookYaw, Math.sign(game.lookYaw) * SHORE_MAX_YAW, 14, dt);
+      }
+
+      if (!looking && !touchPanning && !touchSticking && keyPanDir === 0 && !inp.right) {
+        const activeCast = mCur && (mCur.state === 'casting' || mCur.state === 'cast' || mCur.state === 'striking');
+        if (activeCast) {
+          lookHoldT = 0;
+          game.lookYaw = damp(game.lookYaw, 0, 3.0, dt);
+          game.lookPitch = damp(game.lookPitch, 0, 3.0, dt);
+        } else if (lookHoldT > 0) {
+          lookHoldT = Math.max(0, lookHoldT - dt);
+        } else if (mCur && mCur.state !== 'ready') {
+          // Once line is in the water and head-turn pause expires, drift softly back toward target
+          game.lookYaw = damp(game.lookYaw, 0, 0.65, dt);
+          game.lookPitch = damp(game.lookPitch, 0, 0.65, dt);
+        }
+      }
     }
     const quickRight = (!fightingNow && inp.rightReleased && rightMoved <= 6 && game.time - rightDownAt < 0.4) || game.injectTwitch;
     game.injectTwitch = false;
-    // reel speed: wheel or 1-5; drag: Q/E or Shift + wheel
+    // reel speed: wheel or 1-5; drag: Q/E or Shift + wheel (or mobile pinch / +/- during fight)
     const shift = inp.keys.has('ShiftLeft') || inp.keys.has('ShiftRight');
-    let dragDelta = (inp.hit('KeyE') ? 1 : 0) - (inp.hit('KeyQ') ? 1 : 0);
-    if (inp.wheel && shift) dragDelta -= inp.wheel;
-    else if (inp.wheel && game.state === 'play' && !game.photo) { const g0 = game.reelGear; game.reelGear = clamp(game.reelGear - inp.wheel, 1, 5); if (g0 !== game.reelGear) bus.emit('gear', game.reelGear); }
+    let dragDelta = (inp.hit('KeyE') ? 1 : 0) - (inp.hit('KeyQ') ? 1 : 0) + (game.mobileDragDelta || 0);
+    game.mobileDragDelta = 0;
+    if (inp.wheel && (shift || (inp.touch && fightingNow))) dragDelta -= inp.wheel;
+    else if (inp.wheel && game.state === 'play' && !game.photo) {
+      game._wheelGearAcc = clamp((game._wheelGearAcc || 0) - inp.wheel, -4, 4);
+      const gStep = game._wheelGearAcc >= 1 ? Math.floor(game._wheelGearAcc) : game._wheelGearAcc <= -1 ? Math.ceil(game._wheelGearAcc) : 0;
+      if (gStep) {
+        game._wheelGearAcc -= gStep;
+        const g0 = game.reelGear;
+        game.reelGear = clamp(Math.round(game.reelGear + gStep), 1, 5);
+        if (g0 !== game.reelGear) bus.emit('gear', game.reelGear);
+      }
+    }
     for (let k = 1; k <= 5; k++) if (inp.hit('Digit' + k)) { game.reelGear = k; bus.emit('gear', k); }
     // KeyP toggles the float/lure PiP inset when not typing in an input field
     {
-      const ae = typeof document !== 'undefined' ? document.activeElement : null;
-      const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
       if (!typing && !game.paused && inp.hit('KeyP')) {
         game.pipOn = !game.pipOn;
         profile.settings.pipOn = game.pipOn;
@@ -1254,13 +1454,27 @@ export function createGame(engine, input) {
         bus.emit('hint', 'drag-set');
       }
     }
+    let useNx = inp.nx, useNy = inp.ny;
+    if (inp.touch && !inp.down) {
+      if (fightingNow || (mCur && mCur.state === 'hand')) {
+        useNx = game.mobileFightNx || 0;
+      } else if (game.mobileAimActive) {
+        useNx = game.mobileAimNx || 0;
+        useNy = game.mobileAimNy != null ? game.mobileAimNy : -0.04;
+      }
+    }
     const modeInp = {
-      nx: inp.nx, ny: inp.ny, down: inp.down && !game.uiBlock, pressed: inp.pressed && !game.uiBlock, released: inp.released && !game.uiBlock,
+      nx: useNx, ny: useNy,
+      down: (inp.down || !!game.mobileDown) && !game.uiBlock,
+      pressed: (inp.pressed || !!game.mobilePressed) && !game.uiBlock,
+      released: (inp.released || !!game.mobileReleased) && !game.uiBlock,
       rightPressed: quickRight, dx: inp.dx, dy: inp.dy, wheel: 0, dragDelta, gear: game.reelGear,
       gearMul: [0.45, 0.7, 1, 1.35, 1.75][game.reelGear - 1], space: inp.hit('Space') || game.injectSpace, keyT: inp.hit('KeyT') || game.injectT, keyR: inp.hit('KeyR') || game.injectR,
       // hold F (or the touch button) to open the bail and let line out
       letOut: (inp.keys.has('KeyF') || game.holdLetOut) && !game.uiBlock && !game.photo
     };
+    game.mobilePressed = false;
+    game.mobileReleased = false;
 
     // the rig is only in hand while playing; the title and the map show an empty swim
     if (game.mode && game.mode.parts) { const show = game.state !== 'idle'; for (const p of game.mode.parts) if (p.visible !== show && p.userData.keepHidden !== true) p.visible = show; }
@@ -1362,6 +1576,14 @@ export function createGame(engine, input) {
       fwP = clamp(pitchTo - game.camPitch + fovV * 0.12, -0.3, 0.25);
     }
     if (m && m.camBias && game.state === 'play') { const k = clamp(1 - Math.abs(game.lookPitch) * 2.5, 0, 1); fwY += (m.camBias.yaw || 0) * k; fwP += (m.camBias.pitch || 0) * k; }
+    // Portrait (< 0.9 aspect) wide-angle FOV compensation (+12°~16.5°) so 3A hands, rod, float & bank reeds stay cleanly in frame
+    const camAsp = camera.aspect || (engine.width / Math.max(1, engine.height)) || 1;
+    if (camAsp < 0.9) {
+      const pu = clamp((0.9 - camAsp) / 0.46, 0, 1);
+      const pEase = pu * (2 - pu);
+      const maxBoost = lerp(16.5, 11.8, clamp((fovT - 50) / 16, 0, 1));
+      fovT = Math.min(75, fovT + pEase * maxBoost);
+    }
     const heavyTrack = netTool === 'harpoon' || netTool === 'gaff';
     game.frameYaw = damp(game.frameYaw || 0, fwY, 1.3, dt);
     game.framePitch = damp(game.framePitch || 0, fwP, 1.3, dt);
@@ -1401,11 +1623,28 @@ export function createGame(engine, input) {
     if (game.photo) game.photo.update(dt, input);
     else {
       const preBakeOff = game.preBakeYaw != null ? game.preBakeYaw : 0;
-      camera.position.copy(pos).add(V[4].set(rand(-sh, sh) + fo.x, rand(-sh, sh) + fo.y, 0));
+      const cYaw = game.camYaw + game.lookYaw;
+      const rX = Math.cos(cYaw), rZ = -Math.sin(cYaw);
+      const fX = -Math.sin(cYaw), fZ = -Math.cos(cYaw);
+      const jx = rand(-sh, sh) + fo.x;
+      const jy = rand(-sh, sh) + fo.y;
+      const jz = fo.z || 0;
+      camera.position.set(
+        pos.x + rX * jx + fX * jz,
+        pos.y + jy,
+        pos.z + rZ * jx + fZ * jz
+      );
+      let camRoll = roll + fo.roll + walkRoll;
+      if (spot.boat) {
+        // Offshore yacht horizon self-stabilization: keep deep ocean swell parallax while capping roll < 0.9°
+        const capR = game.feel.maxBoatRoll || 0.01484;
+        const swellR = capR * Math.tanh((roll * 0.58 + (fo.seaRoll || 0)) / capR);
+        camRoll = clamp(swellR + fo.roll * 0.65 + walkRoll, -0.0154, 0.0154);
+      }
       camera.rotation.set(
         game.camPitch + game.lookPitch + game.fp + game.framePitch + (game.camPitchBoat || 0) + fo.pitch + walkPitch,
         game.camYaw + game.lookYaw + game.fy + game.frameYaw + fo.yaw + preBakeOff,
-        roll + fo.roll + walkRoll,
+        camRoll,
         'YXZ'
       );
       camera.fov = game.fov + game.feel.punch + walkFov;
@@ -1440,7 +1679,8 @@ export function createGame(engine, input) {
       legs.update(camera, m.camOffset && m.camOffset.y < -0.3 ? 'sit' : 'stand', ground, game.camYaw, { seat: game.modeId === 'ice' ? 'bucket' : 'none' });
     }
     if (arms && showHandsNow && !(m && m.rodBroken)) {
-      arms.lastYaw = game.camYaw;
+      const bodyYaw = spot.boat ? (game.camYaw + game.lookYaw) : (game.camYaw + clamp(game.lookYaw * 0.75, -1.45, 1.45));
+      arms.lastYaw = bodyYaw;
       if (!(m.armsCustom && m.armsCustom(arms, camera))) {
         const kind = m.rod.kind || (game.modeId === 'tai' ? 'pole' : 'spin');
         const holds = holdsFor(m.rod, kind, arms.body, { lift: m.liftT || 0, lineHand: m.lineHand || null, thumbPress: m.thumbK || 0, lineOpen: !!m.lineHandOpen, cast: m.state === 'casting' || m.state === 'cast' });
@@ -1461,12 +1701,13 @@ export function createGame(engine, input) {
             holds.right = { at: a.harpoonState.handWorldPos.clone(), thumb: along.clone(), palm: palm.clone(), pose: 'grip' };
           }
         }
-        arms.solve(camera, game.camYaw, holds, game.time);
+        arms.solve(camera, bodyYaw, holds, game.time);
       }
     }
 
     updateLineSfx(dt);
     updateEndgame(dt);
+    updateSeaTopwaterFx();
     game.tickClock(dt);
     // the season as smooth weights: day of year → spring/summer/autumn/winter, blended over a
     // fortnight at each change so nothing pops
@@ -1494,6 +1735,7 @@ export function createGame(engine, input) {
     spot.update(dt, game.time);
     if (spot.setNight) spot.setNight(sky.current.night);
     if (game.life) game.life.update(dt, game.time, { night: sky.current.night });
+    if (game.sightFish && game.state === 'play' && !game.paused) game.sightFish.update(dt);
     if (game.life2) game.life2.update(dt, game.time, { night: sky.current.night });
     updateChum(dt);
     updateBlast(dt);
@@ -1648,7 +1890,11 @@ export function createGame(engine, input) {
   game.firstInteraction = () => initAudio();
   game.warmup = createWarmup(game, engine);
   game.isWarming = () => !!(game.warmup && !game.warmup.status.ready);
-  // what lives for the whole session (sky, fx pools, hands, legs, net); everything else in the
+  game.sightFish = createSightFishing(game);
+  bus.on('spot-loaded', () => {
+    if (game.sightFish && game.spot) game.sightFish.populateForSpot(game.spot, game.spotDef);
+  });
+  // what lives for the whole session (sky, fx pools, hands, legs, net, sightFish); everything else in the
   // scene belongs to a swim or a method and is freed when it goes
   game.persistent = new Set(scene.children);
   return game;

@@ -1,0 +1,1572 @@
+/* Mobile & Tablet Native-Grade Ergonomic Control Rig, Multi-Touch Gesture Engine,
+   iOS WebAudio Zero-Mute Unlocker, Graded Haptics, and Safe-Area / 100dvh Layout Sheet.
+   100% dormant & invisible when input.touch === false (zero desktop UI impact). */
+
+import { bus, clamp, damp } from './core_slimshi.js';
+import { profile, lineFor } from './profile_slimshi.js';
+import { initAudio, audioCtx, sfx } from './audio_slimshi.js';
+
+const MOB_STYLE_ID = 'fida-mobile-slimshi-css';
+
+function injectMobileStyles() {
+  if (typeof document === 'undefined' || document.getElementById(MOB_STYLE_ID)) return;
+  const st = document.createElement('style');
+  st.id = MOB_STYLE_ID;
+  st.textContent = `
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+#gl {
+  touch-action: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#ui, #hud {
+  height: 100%;
+  height: 100dvh;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Safe-area & native momentum scrolling inside modals / drawers */
+.modal {
+  padding: calc(10px + var(--sat)) calc(10px + var(--sar)) calc(10px + var(--sab)) calc(10px + var(--sal));
+}
+.modal > .paper,
+.center > .slip {
+  max-height: calc(100dvh - var(--sat) - var(--sab) - 20px);
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.aq-panel .aq-list,
+.dockmore,
+#cookui.pick .cards {
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+/* Prevent iOS Safari forced page zoom on input focus (>= 16px) */
+@media (pointer: coarse), (max-width: 680px) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+    -webkit-user-select: text !important;
+    user-select: text !important;
+    touch-action: manipulation;
+  }
+}
+
+/* Safe-area offsets on coarse touch HUD */
+#hud.coarse #ledger.row {
+  top: calc(8px + var(--sat));
+  left: calc(10px + var(--sal));
+  right: calc(10px + var(--sar));
+}
+#hud.coarse #ledger:not(.row) {
+  top: calc(14px + var(--sat));
+  right: calc(16px + var(--sar));
+}
+#hud.coarse #tl {
+  left: calc(12px + var(--sal));
+}
+#hud.coarse #rail {
+  right: calc(10px + var(--sar));
+}
+#hud.coarse #metabar {
+  right: calc(12px + var(--sar));
+}
+
+/* Responsive single-column drawer & sheet layouts on narrow phones (< 680px) */
+@media (max-width: 680px) {
+  #title {
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: calc(52px + var(--sat)) calc(14px + var(--sar)) calc(16px + var(--sab)) calc(14px + var(--sal));
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+  #title .title-topbar {
+    top: calc(10px + var(--sat));
+    right: calc(12px + var(--sar));
+  }
+  #title .title-stage {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 14px;
+    max-width: 480px;
+  }
+  #map {
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  #map > .paper, #map .map-side {
+    padding-bottom: calc(14px + var(--sab));
+    max-height: 46dvh;
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tune-body,
+  .so-login,
+  [class*="dex-split"],
+  [class*="dex-dual"],
+  [class*="dex-layout"],
+  [class*="dex-cols"],
+  [class*="armory-split"],
+  [class*="armory-layout"],
+  [class*="armory-cols"],
+  [class*="armory-body"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 14px !important;
+  }
+  .dex .grid,
+  .modal .grid {
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 8px;
+  }
+  .ids {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px;
+  }
+  .tk .tkseg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .tk .tkseg button {
+    width: 100%;
+    min-height: 42px;
+  }
+  .tune-step {
+    grid-template-columns: minmax(76px, 1fr) 38px 42px 38px;
+    gap: 4px;
+  }
+  #cookui {
+    padding: 0 calc(12px + var(--sar)) calc(18px + var(--sab)) calc(12px + var(--sal));
+  }
+  .aq-panel {
+    left: calc(8px + var(--sal));
+    right: calc(8px + var(--sar));
+    bottom: calc(8px + var(--sab));
+    max-height: 48dvh;
+  }
+  #hud.revealing #card {
+    max-height: calc(52dvh - var(--sab));
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    margin-bottom: var(--sab);
+  }
+}
+
+/* ---------- Strictly hidden on desktop mouse mode ---------- */
+#mob-probe {
+  position: fixed;
+  top: var(--sat);
+  right: var(--sar);
+  bottom: var(--sab);
+  left: var(--sal);
+  pointer-events: none;
+  visibility: hidden;
+  z-index: -1;
+}
+
+#mob-left,
+#mob-right,
+#mob-reticle {
+  display: none;
+}
+
+#hud:not(.coarse) #mob-left,
+#hud:not(.coarse) #mob-right,
+#hud:not(.coarse) #mob-reticle,
+#hud.revealing #mob-left,
+#hud.revealing #mob-right,
+#hud.revealing #mob-reticle,
+#hud.modal-open #mob-left,
+#hud.modal-open #mob-right,
+#hud.modal-open #mob-reticle,
+#hud.cooking #mob-left,
+#hud.cooking #mob-right,
+#hud.cooking #mob-reticle {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+#hud.coarse #mob-left.on {
+  display: flex;
+}
+#hud.coarse #mob-right.on {
+  display: flex;
+}
+#hud.coarse #mob-reticle.on {
+  display: block;
+}
+
+/* Subtle gaze water-aim reticle when aiming via virtual thumbpad */
+#mob-reticle {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1.5px solid rgba(232, 246, 238, 0.55);
+  box-shadow: 0 0 12px rgba(94, 224, 178, 0.25), inset 0 0 6px rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease, transform 0.2s ease;
+  z-index: 1;
+}
+#mob-reticle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(245, 240, 218, 0.9);
+}
+#mob-reticle.vis {
+  opacity: 0.78;
+}
+#mob-reticle.charging {
+  opacity: 0.95;
+  border-color: #f4d38a;
+  transform: translate(-50%, -50%) scale(1.16);
+}
+
+/* ---------- Left Thumbpad: Virtual Look & Fight Counter-Pull ---------- */
+#mob-left {
+  position: absolute;
+  left: calc(12px + var(--sal));
+  bottom: calc(14px + var(--sab));
+  width: 106px;
+  height: 106px;
+  border-radius: 50%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(22, 40, 42, 0.34), rgba(8, 16, 18, 0.52));
+  border: 1.5px solid rgba(232, 242, 236, 0.24);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 3;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.18s ease, height 0.2s ease, border-radius 0.2s ease;
+}
+#mob-left.active {
+  border-color: rgba(143, 218, 192, 0.68);
+  background: radial-gradient(circle at 50% 45%, rgba(30, 58, 56, 0.48), rgba(10, 20, 22, 0.64));
+}
+#mob-left.fight-mode {
+  width: 112px;
+  height: 78px;
+  border-radius: 39px;
+  border-color: rgba(240, 206, 132, 0.45);
+  background: linear-gradient(180deg, rgba(16, 30, 32, 0.56), rgba(8, 16, 18, 0.72));
+}
+#mob-left.fight-mode.active {
+  border-color: rgba(248, 214, 136, 0.85);
+}
+
+#mob-left .ml-ring {
+  position: absolute;
+  inset: 7px;
+  border-radius: inherit;
+  border: 1px dashed rgba(245, 242, 234, 0.15);
+  pointer-events: none;
+}
+#mob-left .ml-cue {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: var(--serif);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(245, 242, 234, 0.86);
+  background: rgba(10, 20, 22, 0.66);
+  border: 1px solid rgba(245, 242, 234, 0.18);
+  padding: 2px 9px;
+  border-radius: 999px;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+#mob-left .ml-cue.urgent {
+  color: #ffe6a6;
+  background: rgba(142, 48, 34, 0.82);
+  border-color: rgba(255, 214, 128, 0.72);
+  animation: mobCuePulse 0.65s ease-in-out infinite alternate;
+}
+#mob-left .ml-arrows {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-size: 12px;
+  color: rgba(245, 242, 234, 0.34);
+  pointer-events: none;
+}
+#mob-left.fight-mode .ml-arrows {
+  color: rgba(244, 212, 146, 0.62);
+  font-size: 13px;
+}
+#mob-left .ml-arrows i {
+  font-style: normal;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+#mob-left .ml-arrows i.hot {
+  color: #ffe08c;
+  transform: scale(1.32);
+  text-shadow: 0 0 8px rgba(255, 212, 110, 0.8);
+}
+
+#mob-left .ml-puck {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, rgba(248, 246, 238, 0.92), rgba(196, 216, 208, 0.72));
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  display: grid;
+  place-items: center;
+  color: #132626;
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+  will-change: transform;
+}
+#mob-left.fight-mode .ml-puck {
+  background: radial-gradient(circle at 38% 34%, #fff6df, #e2be78);
+  color: #2a1c08;
+}
+
+/* ---------- Right Thumb Zone: Context-Adaptive Q-Bounce Control Cluster ---------- */
+#mob-right {
+  position: absolute;
+  right: calc(12px + var(--sar));
+  bottom: calc(14px + var(--sab));
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+#mob-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+#mob-pills.hidden {
+  display: none;
+}
+
+.mpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 242, 234, 0.26);
+  background: rgba(12, 24, 26, 0.64);
+  color: #f4f1e8;
+  font-family: var(--serif);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1), background 0.16s ease, border-color 0.16s ease;
+}
+.mpill:active, .mpill.held {
+  transform: scale(0.92);
+}
+.mpill.on {
+  background: linear-gradient(135deg, rgba(38, 108, 90, 0.88), rgba(24, 76, 66, 0.92));
+  border-color: rgba(146, 236, 200, 0.82);
+  color: #ecfff7;
+  box-shadow: 0 0 14px rgba(92, 218, 174, 0.32), 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+.mpill.auto-on {
+  background: linear-gradient(135deg, rgba(188, 128, 38, 0.92), rgba(142, 82, 22, 0.94));
+  border-color: #ffe39a;
+  color: #fff9ea;
+  box-shadow: 0 0 16px rgba(244, 192, 88, 0.45), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+.mpill.muted {
+  opacity: 0.46;
+}
+
+.mdrag-grp {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(12, 24, 26, 0.68);
+  border: 1px solid rgba(245, 242, 234, 0.26);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
+  overflow: hidden;
+  touch-action: none;
+}
+.mdrag-grp.hidden {
+  display: none;
+}
+.mdrag-btn {
+  border: 0;
+  background: transparent;
+  color: #f5f2ea;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 9px;
+  cursor: pointer;
+  touch-action: none;
+  transition: background 0.12s ease, transform 0.1s ease;
+}
+.mdrag-btn:active {
+  background: rgba(245, 242, 234, 0.2);
+  transform: scale(0.9);
+}
+.mdrag-val {
+  font-family: var(--serif);
+  font-size: 11.5px;
+  color: #f2d594;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#mob-btns {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.mbtn {
+  position: relative;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 242, 234, 0.38);
+  background: radial-gradient(circle at 36% 30%, rgba(28, 52, 52, 0.84), rgba(11, 22, 24, 0.9));
+  color: #f7f4ec;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.22, 1.45, 0.36, 1), border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+.mbtn.hidden {
+  display: none;
+}
+.mbtn:active,
+.mbtn.held {
+  transform: scale(0.91);
+}
+
+.mbtn.sec {
+  width: 70px;
+  height: 70px;
+}
+.mbtn.main {
+  width: 88px;
+  height: 88px;
+}
+
+.mbtn .mi {
+  font-size: 20px;
+  line-height: 1;
+  pointer-events: none;
+}
+.mbtn.sec .mi {
+  font-size: 17px;
+}
+.mbtn .mw {
+  font-family: var(--brush);
+  font-size: 20px;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
+  text-align: center;
+  pointer-events: none;
+}
+.mbtn.sec .mw {
+  font-size: 16.5px;
+}
+.mbtn .ms {
+  font-family: var(--serif);
+  font-size: 10.5px;
+  line-height: 1;
+  color: rgba(245, 242, 234, 0.76);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Active hold / pump / strike / golden landing states */
+.mbtn.reel-on {
+  border-color: #8ee6c0;
+  background: radial-gradient(circle at 36% 30%, rgba(36, 96, 82, 0.92), rgba(14, 42, 38, 0.95));
+  box-shadow: 0 0 20px rgba(108, 226, 180, 0.36), 0 8px 22px rgba(0, 0, 0, 0.38);
+}
+.mbtn.pump-btn {
+  border-color: rgba(242, 206, 136, 0.52);
+  background: radial-gradient(circle at 36% 30%, rgba(56, 48, 30, 0.86), rgba(22, 18, 12, 0.92));
+}
+.mbtn.pump-btn.held {
+  border-color: #ffe298;
+  background: radial-gradient(circle at 36% 30%, rgba(164, 108, 32, 0.92), rgba(88, 52, 14, 0.95));
+  box-shadow: 0 0 20px rgba(248, 198, 90, 0.44), 0 8px 22px rgba(0, 0, 0, 0.38);
+}
+.mbtn.strike-hot {
+  border-color: #ffdca0;
+  background: radial-gradient(circle at 36% 30%, rgba(196, 62, 46, 0.94), rgba(122, 28, 20, 0.96));
+  animation: mobStrikePulse 0.48s ease-in-out infinite alternate;
+}
+.mbtn.nibble-warn {
+  border-color: rgba(244, 198, 104, 0.82);
+  box-shadow: 0 0 0 5px rgba(244, 198, 104, 0.15), 0 10px 24px rgba(0, 0, 0, 0.38);
+}
+.mbtn.land-gold {
+  width: 92px;
+  height: 92px;
+  border-color: #fff0b8;
+  color: #241604;
+  background: radial-gradient(circle at 35% 28%, #fff3c4 0%, #f0c258 58%, #c98c24 100%);
+  box-shadow: 0 0 0 6px rgba(248, 204, 92, 0.24), 0 0 28px rgba(248, 200, 84, 0.65), 0 10px 26px rgba(0, 0, 0, 0.42);
+  animation: mobGoldBreath 0.95s ease-in-out infinite alternate;
+}
+.mbtn.land-gold .ms {
+  color: rgba(42, 26, 4, 0.82);
+  font-weight: 600;
+}
+
+/* SVG radial charge arc around main cast button */
+.mbtn .mring {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  pointer-events: none;
+  transform: rotate(-90deg);
+}
+.mbtn .mring circle {
+  fill: none;
+  stroke: #f6d588;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: 0 999;
+  filter: drop-shadow(0 0 5px rgba(246, 213, 136, 0.7));
+}
+
+@keyframes mobGoldBreath {
+  0% { transform: scale(0.98); box-shadow: 0 0 0 4px rgba(248, 204, 92, 0.2), 0 0 20px rgba(248, 200, 84, 0.52), 0 10px 24px rgba(0, 0, 0, 0.4); }
+  100% { transform: scale(1.05); box-shadow: 0 0 0 9px rgba(248, 204, 92, 0.34), 0 0 34px rgba(255, 214, 102, 0.85), 0 12px 28px rgba(0, 0, 0, 0.45); }
+}
+@keyframes mobStrikePulse {
+  0% { transform: scale(0.97); box-shadow: 0 0 0 3px rgba(255, 196, 118, 0.2), 0 8px 22px rgba(0, 0, 0, 0.4); }
+  100% { transform: scale(1.04); box-shadow: 0 0 0 8px rgba(255, 196, 118, 0.32), 0 0 26px rgba(228, 76, 56, 0.72); }
+}
+@keyframes mobCuePulse {
+  0% { transform: translateX(-50%) scale(0.97); }
+  100% { transform: translateX(-50%) scale(1.04); }
+}
+
+/* Compact phone tweaks for very narrow viewports (< 390px) or short landscape (< 430px) */
+@media (max-width: 385px), (max-height: 430px) {
+  #mob-left { width: 94px; height: 94px; left: calc(8px + var(--sal)); bottom: calc(10px + var(--sab)); }
+  #mob-left.fight-mode { width: 100px; height: 70px; }
+  #mob-left .ml-puck { width: 38px; height: 38px; }
+  #mob-right { right: calc(8px + var(--sar)); bottom: calc(10px + var(--sab)); gap: 7px; }
+  .mbtn.main { width: 80px; height: 80px; }
+  .mbtn.land-gold { width: 84px; height: 84px; }
+  .mbtn.sec { width: 64px; height: 64px; }
+  .mbtn .mw { font-size: 18px; }
+  .mbtn.sec .mw { font-size: 15px; }
+  .mpill { min-height: 33px; padding: 4px 9px; font-size: 12px; }
+  .mdrag-btn { min-width: 32px; min-height: 33px; }
+}
+`;
+  document.head.appendChild(st);
+}
+
+function el(tag, cls = '', html = '') {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (html) n.innerHTML = html;
+  return n;
+}
+
+export function createMobileRig(game, ui, engine) {
+  injectMobileStyles();
+
+  const zhNow = () => profile.settings.lang !== 'en';
+
+  /* ---------- 1. Graded Tactile Haptic Engine ---------- */
+  let lastVibAt = 0;
+  function vibrate(pattern, minGapMs = 45) {
+    if (!game.input || !game.input.touch) return;
+    if (profile.settings && profile.settings.haptics === false) return;
+    const now = performance.now();
+    if (now - lastVibAt < minGapMs) return;
+    lastVibAt = now;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch (_) { /* iOS / restricted webviews silently ignore */ }
+  }
+
+  bus.on('signal', (type) => {
+    if (!type || type === 'none') return;
+    if (type === 'dian') vibrate(8, 90);
+    else vibrate([18, 26, 28], 120);
+  });
+  bus.on('hooked', (payload) => {
+    const kg = payload && payload.c && payload.c.weightKg ? payload.c.weightKg : 1;
+    if (kg >= 8) vibrate([46, 26, 62, 28, 42], 80);
+    else if (kg >= 1.8) vibrate([30, 22, 38], 80);
+    else vibrate([20, 18, 16], 80);
+  });
+  bus.on('fish-jump', () => vibrate([20, 28, 20], 140));
+  bus.on('fish-run', () => vibrate([16, 24, 24], 180));
+  bus.on('result', (key) => {
+    if (['snap', 'spooled', 'unhook', 'lurker'].includes(key)) vibrate([45, 35, 30], 120);
+  });
+
+  /* ---------- 2. iOS Safari / WeChat WebAudio Zero-Mute Unlocker ---------- */
+  let audioUnlocked = false;
+  function unlockMobileAudio() {
+    if (profile.settings && profile.settings.sound === false) return;
+    try {
+      initAudio();
+      const a = audioCtx();
+      if (a && a.ctx) {
+        if (a.ctx.state === 'suspended' || a.ctx.state === 'interrupted') {
+          const p = a.ctx.resume();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+        if (!audioUnlocked) {
+          // 1-sample silent buffer pulse unlocks hardware output on strict iOS WKWebView / WeChat
+          const buf = a.ctx.createBuffer(1, 1, 22050);
+          const src = a.ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(a.ctx.destination);
+          src.start(0);
+          if (a.ctx.state === 'running') audioUnlocked = true;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  window.addEventListener('touchstart', unlockMobileAudio, { capture: true, passive: true });
+  window.addEventListener('touchend', unlockMobileAudio, { capture: true, passive: true });
+  window.addEventListener('pointerdown', unlockMobileAudio, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      const a = audioCtx();
+      if (a && a.ctx && a.ctx.state !== 'running') audioUnlocked = false;
+    }
+  });
+
+  /* ---------- 3. Multi-Touch Pinch-to-Zoom & Two-Finger Pan Look Engine ---------- */
+  let gesture = null;
+  let gestureReleaseTimer = null;
+
+  function isScrollableSheetTarget(t) {
+    if (!t || !(t instanceof Element)) return false;
+    return !!t.closest('.modal, .paper, .slip, .aq-list, .dockmore, #cookui, #title');
+  }
+
+  function onTouchStart(e) {
+    if (!e.touches || e.touches.length < 2) return;
+    if (ui.screen && ui.screen !== 'aquarium') return;
+    if (document.querySelector('.modal')) return;
+    if (e.cancelable) e.preventDefault();
+
+    clearTimeout(gestureReleaseTimer);
+    game.input.gestureLock = true;
+    game.input.down = false;
+    game.input.pressed = false;
+    game.input.released = false;
+
+    const t0 = e.touches[0], t1 = e.touches[1];
+    gesture = {
+      cx: (t0.clientX + t1.clientX) * 0.5,
+      cy: (t0.clientY + t1.clientY) * 0.5,
+      dist: Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY))
+    };
+  }
+
+  function onTouchMove(e) {
+    if (!e.touches) return;
+    if (e.touches.length < 2) {
+      // Prevent pull-to-refresh rubber-banding when touching non-scrollable game canvas/HUD
+      if (e.touches.length === 1 && !ui.screen && !document.querySelector('.modal') && !isScrollableSheetTarget(e.target)) {
+        if (e.cancelable) e.preventDefault();
+      }
+      gesture = null;
+      return;
+    }
+    if ((ui.screen && ui.screen !== 'aquarium') || document.querySelector('.modal')) return;
+    if (e.cancelable) e.preventDefault();
+
+    const t0 = e.touches[0], t1 = e.touches[1];
+    const cx = (t0.clientX + t1.clientX) * 0.5;
+    const cy = (t0.clientY + t1.clientY) * 0.5;
+    const dist = Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+
+    if (!gesture) {
+      gesture = { cx, cy, dist };
+      return;
+    }
+
+    const dDist = dist - gesture.dist;
+    const dCx = cx - gesture.cx;
+    const dCy = cy - gesture.cy;
+    gesture.cx = cx;
+    gesture.cy = cy;
+    gesture.dist = dist;
+
+    // Pinch-to-Zoom -> smooth fractional input.wheel
+    // Spread fingers (dDist > 0) -> negative wheel (zooms IN on 360° Catch Reveal, Photo Mode, Aquarium; tightens drag in Fight!)
+    if (Math.abs(dDist) > 0.45) {
+      game.input.wheel += -dDist / 42;
+    }
+
+    // Two-Finger Parallel Drag -> 3D panoramic look without casting or pumping
+    if (Math.hypot(dCx, dCy) > 0.35) {
+      if (game.photo) {
+        game.input.dx += dCx;
+        game.input.dy += dCy;
+      } else if (game.state === 'play' && !game.uiBlock) {
+        game.touchThumbLook = false;
+        game.touchPanDx = (game.touchPanDx || 0) + dCx * 1.15;
+        game.touchPanDy = (game.touchPanDy || 0) + dCy * 1.15;
+      }
+    }
+  }
+
+  function onTouchEnd(e) {
+    if (!e.touches || e.touches.length < 2) {
+      gesture = null;
+      if (!e.touches || e.touches.length === 0) {
+        clearTimeout(gestureReleaseTimer);
+        gestureReleaseTimer = setTimeout(() => {
+          game.input.gestureLock = false;
+        }, 120);
+      }
+    }
+  }
+
+  window.addEventListener('touchstart', onTouchStart, { passive: false });
+  window.addEventListener('touchmove', onTouchMove, { passive: false });
+  window.addEventListener('touchend', onTouchEnd, { passive: true });
+  window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+  /* ---------- 4. DOM Elements: Safe-Area Probe, Gaze Reticle, Left Pad, Right Cluster ---------- */
+  const probe = el('div', '', '');
+  probe.id = 'mob-probe';
+  document.body.appendChild(probe);
+
+  const reticle = el('div', '');
+  reticle.id = 'mob-reticle';
+
+  // Left Virtual Thumbpad
+  const mobLeft = el('div', '');
+  mobLeft.id = 'mob-left';
+  const mlRing = el('div', 'ml-ring');
+  const mlCue = el('div', 'ml-cue');
+  const mlArrows = el('div', 'ml-arrows', '<i class="al">◀</i><i class="ar">▶</i>');
+  const mlPuck = el('div', 'ml-puck', '✥');
+  mobLeft.append(mlRing, mlCue, mlArrows, mlPuck);
+
+  // Right Adaptive Cluster
+  const mobRight = el('div', '');
+  mobRight.id = 'mob-right';
+  const mobPills = el('div', '');
+  mobPills.id = 'mob-pills';
+
+  // Reusable pills
+  const pillPol = el('button', 'mpill');
+  const pillChum = el('button', 'mpill');
+  const pillLetOut = el('button', 'mpill');
+  const pillGear = el('button', 'mpill');
+  const pillAuto = el('button', 'mpill');
+
+  const dragGrp = el('div', 'mdrag-grp hidden');
+  const dragMinus = el('button', 'mdrag-btn', '−');
+  const dragVal = el('span', 'mdrag-val', '');
+  const dragPlus = el('button', 'mdrag-btn', '+');
+  dragGrp.append(dragMinus, dragVal, dragPlus);
+
+  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum);
+
+  // Main & Secondary Q-Bounce Round Buttons
+  const mobBtns = el('div', '');
+  mobBtns.id = 'mob-btns';
+
+  const secBtn = el('button', 'mbtn sec hidden');
+  const secIcon = el('span', 'mi');
+  const secWord = el('span', 'mw');
+  const secSub = el('span', 'ms');
+  secBtn.append(secIcon, secWord, secSub);
+
+  const mainBtn = el('button', 'mbtn main');
+  mainBtn.id = 'mob-main-btn';
+  const mainSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  mainSvg.setAttribute('class', 'mring');
+  mainSvg.setAttribute('viewBox', '0 0 100 100');
+  const mainArc = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  mainArc.setAttribute('cx', '50');
+  mainArc.setAttribute('cy', '50');
+  mainArc.setAttribute('r', '46');
+  mainSvg.appendChild(mainArc);
+  const mainIcon = el('span', 'mi');
+  const mainWord = el('span', 'mw');
+  const mainSub = el('span', 'ms');
+  mainBtn.append(mainSvg, mainIcon, mainWord, mainSub);
+
+  mobBtns.append(secBtn, mainBtn);
+  mobRight.append(mobPills, mobBtns);
+
+  /* ---------- 5. Interactive Pointer State for Both Thumbs ---------- */
+  let leftPtr = null;
+  let leftStartX = 0, leftStartY = 0, leftLastX = 0, leftLastY = 0;
+  let puckX = 0, puckY = 0;
+
+  let mainPtr = null;
+  let mainHeld = false;
+  let mainStartX = 0;
+  let mainActionKind = 'cast'; // 'cast' | 'tap' | 'strike' | 'reel' | 'land'
+
+  let secPtr = null;
+  let secHeld = false;
+  let secActionKind = 'none';  // 'twitch' | 'pump' | 'reel'
+
+  let letOutPtr = null;
+  let dragRepeatTimer = null;
+  let dragRepeatInterval = null;
+
+  let autoDual = false;
+  let wasCanLand = false;
+  let reticleFadeT = 0;
+
+  function stopDragRepeat() {
+    clearTimeout(dragRepeatTimer);
+    clearInterval(dragRepeatInterval);
+    dragRepeatTimer = null;
+    dragRepeatInterval = null;
+  }
+
+  function releaseAllVirtual() {
+    leftPtr = null;
+    puckX = 0; puckY = 0;
+    mlPuck.style.transform = 'translate3d(0px, 0px, 0)';
+    mobLeft.classList.remove('active');
+    game.touchStickX = 0;
+    game.touchStickY = 0;
+    game.touchThumbLook = false;
+
+    mainPtr = null;
+    mainHeld = false;
+    mainBtn.classList.remove('held', 'reel-on');
+
+    secPtr = null;
+    secHeld = false;
+    secBtn.classList.remove('held', 'reel-on');
+
+    letOutPtr = null;
+    pillLetOut.classList.remove('held');
+
+    stopDragRepeat();
+
+    game.mobileDown = false;
+    game.holdPump = false;
+    game.holdLetOut = false;
+    if (game._mobRightHeld) {
+      game.input.right = false;
+      game._mobRightHeld = false;
+    }
+  }
+
+  bus.on('touch-mode', (isTouch) => {
+    if (!isTouch) {
+      autoDual = false;
+      releaseAllVirtual();
+    }
+  });
+
+  /* --- Left Thumbpad Handlers --- */
+  mobLeft.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    if (leftPtr !== null) return;
+    leftPtr = e.pointerId;
+    try { mobLeft.setPointerCapture(e.pointerId); } catch (_) {}
+    const r = mobLeft.getBoundingClientRect();
+    leftStartX = r.left + r.width * 0.5;
+    leftStartY = r.top + r.height * 0.5;
+    leftLastX = e.clientX;
+    leftLastY = e.clientY;
+    mobLeft.classList.add('active');
+    game.mobileAimActive = true;
+    game.mobileAimNx = 0;
+    game.mobileAimNy = -0.04;
+    reticleFadeT = 2.6;
+    updateLeftPad(e.clientX, e.clientY);
+  });
+
+  function updateLeftPad(cx, cy) {
+    const m = game.mode;
+    const fighting = !!(m && (m.state === 'fight' || m.state === 'hand'));
+    const maxR = fighting ? 34 : 32;
+    const dx = cx - leftStartX;
+    const dy = fighting ? 0 : (cy - leftStartY);
+    const dist = Math.hypot(dx, dy);
+    const k = dist > maxR ? maxR / dist : 1;
+    puckX = dx * k;
+    puckY = dy * k;
+    mlPuck.style.transform = `translate3d(${puckX.toFixed(1)}px, ${puckY.toFixed(1)}px, 0)`;
+
+    if (fighting) {
+      game.touchStickX = 0;
+      game.touchStickY = 0;
+      game.mobileFightNx = clamp(dx / maxR, -1, 1);
+    } else {
+      const stepDx = cx - leftLastX;
+      const stepDy = cy - leftLastY;
+      leftLastX = cx;
+      leftLastY = cy;
+      // Immediate crisp swipe response + smooth proportional rim orbit
+      game.touchThumbLook = true;
+      game.touchPanDx = (game.touchPanDx || 0) + stepDx * 1.35;
+      game.touchPanDy = (game.touchPanDy || 0) + stepDy * 1.25;
+      const nx = clamp(dx / maxR, -1, 1);
+      const ny = clamp(dy / maxR, -1, 1);
+      const mag = Math.hypot(nx, ny);
+      if (mag > 0.22) {
+        const s = (mag - 0.22) / 0.78;
+        game.touchStickX = (nx / mag) * s * s;
+        game.touchStickY = (ny / mag) * s * s;
+      } else {
+        game.touchStickX = 0;
+        game.touchStickY = 0;
+      }
+      reticleFadeT = 2.6;
+    }
+  }
+
+  mobLeft.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== leftPtr) return;
+    e.stopPropagation();
+    e.preventDefault();
+    updateLeftPad(e.clientX, e.clientY);
+  });
+
+  const endLeftPad = (e) => {
+    if (e.pointerId !== leftPtr) return;
+    e.stopPropagation();
+    leftPtr = null;
+    puckX = 0; puckY = 0;
+    mlPuck.style.transform = 'translate3d(0px, 0px, 0)';
+    mobLeft.classList.remove('active');
+    game.touchStickX = 0;
+    game.touchStickY = 0;
+    game.touchThumbLook = false;
+  };
+  mobLeft.addEventListener('pointerup', endLeftPad);
+  mobLeft.addEventListener('pointercancel', endLeftPad);
+
+  /* --- Quick Pills Handlers --- */
+  pillPol.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    vibrate(6, 40);
+    sfx.click();
+    if (game.setPolarized) game.setPolarized(!game.polarized);
+    if (ui.refresh) ui.refresh();
+  });
+
+  pillChum.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    vibrate(10, 60);
+    sfx.click();
+    if (game.doChum) game.doChum();
+    if (ui.refresh) ui.refresh();
+  });
+
+  pillGear.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    vibrate(6, 40);
+    const next = (game.reelGear % 5) + 1;
+    game.reelGear = next;
+    bus.emit('gear', next);
+  });
+
+  pillAuto.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    autoDual = !autoDual;
+    vibrate(autoDual ? [10, 20, 14] : 8, 40);
+    sfx.click();
+  });
+
+  pillLetOut.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    letOutPtr = e.pointerId;
+    try { pillLetOut.setPointerCapture(e.pointerId); } catch (_) {}
+    pillLetOut.classList.add('held');
+    game.holdLetOut = true;
+    vibrate(6, 40);
+  });
+  const endLetOut = (e) => {
+    if (letOutPtr !== null && e.pointerId !== letOutPtr) return;
+    letOutPtr = null;
+    pillLetOut.classList.remove('held');
+    game.holdLetOut = false;
+  };
+  pillLetOut.addEventListener('pointerup', endLetOut);
+  pillLetOut.addEventListener('pointercancel', endLetOut);
+
+  function bindDragStep(btn, dir) {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      unlockMobileAudio();
+      stopDragRepeat();
+      const step = () => {
+        game.mobileDragDelta = (game.mobileDragDelta || 0) + dir;
+        vibrate(5, 35);
+      };
+      step();
+      dragRepeatTimer = setTimeout(() => {
+        dragRepeatInterval = setInterval(step, 135);
+      }, 280);
+    });
+    btn.addEventListener('pointerup', stopDragRepeat);
+    btn.addEventListener('pointercancel', stopDragRepeat);
+    btn.addEventListener('pointerleave', stopDragRepeat);
+  }
+  bindDragStep(dragMinus, -1);
+  bindDragStep(dragPlus, +1);
+
+  /* --- Secondary Round Button (Twitch / Mend / Fight Pump / Backup Reel) --- */
+  secBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    secPtr = e.pointerId;
+    try { secBtn.setPointerCapture(e.pointerId); } catch (_) {}
+    secHeld = true;
+    secBtn.classList.add('held');
+    if (secActionKind === 'twitch') {
+      game.injectTwitch = true;
+      vibrate(8, 40);
+    } else if (secActionKind === 'pump') {
+      vibrate(10, 45);
+    } else if (secActionKind === 'reel') {
+      vibrate(6, 40);
+    }
+  });
+  const endSecBtn = (e) => {
+    if (secPtr !== null && e.pointerId !== secPtr) return;
+    e.stopPropagation();
+    secPtr = null;
+    secHeld = false;
+    secBtn.classList.remove('held', 'reel-on');
+  };
+  secBtn.addEventListener('pointerup', endSecBtn);
+  secBtn.addEventListener('pointercancel', endSecBtn);
+
+  /* --- Main Hero Q-Bounce Button (Cast / Strike / Reel / Golden Land) --- */
+  mainBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    unlockMobileAudio();
+    mainPtr = e.pointerId;
+    try { mainBtn.setPointerCapture(e.pointerId); } catch (_) {}
+    mainHeld = true;
+    mainStartX = e.clientX;
+    mainBtn.classList.add('held');
+
+    if (mainActionKind === 'land') {
+      game.injectSpace = true;
+      game.input.keyPressed.add('Space');
+      vibrate([22, 26, 36], 60);
+      sfx.click();
+    } else if (mainActionKind === 'strike') {
+      game.injectSpace = true;
+      game.mobilePressed = true;
+      vibrate([18, 20, 26], 50);
+      sfx.click();
+    } else if (mainActionKind === 'tap') {
+      game.mobileAimActive = (performance.now() * 0.001 - (game.input.canvasTouchAt || -99)) > 2.2;
+      if (game.mobileAimActive) {
+        game.mobileAimNx = 0;
+        game.mobileAimNy = -0.06;
+      }
+      game.mobilePressed = true;
+      vibrate(10, 45);
+      sfx.click();
+    } else if (mainActionKind === 'cast') {
+      // If user didn't just poke a specific lily-pad spot on canvas, aim straight along gaze center!
+      const recentCanvasTap = (performance.now() * 0.001 - (game.input.canvasTouchAt || -99)) < 1.8;
+      game.mobileAimActive = !recentCanvasTap;
+      if (game.mobileAimActive) {
+        game.mobileAimNx = 0;
+        game.mobileAimNy = -0.04;
+        reticleFadeT = 2.0;
+      }
+      game.mobilePressed = true;
+      game.mobileDown = true;
+      vibrate(8, 45);
+    } else if (mainActionKind === 'reel') {
+      game.mobilePressed = true;
+      game.mobileDown = true;
+      vibrate(6, 45);
+    }
+  });
+
+  mainBtn.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== mainPtr || !mainHeld) return;
+    if (mainActionKind === 'cast' && game.mobileAimActive) {
+      // Subtle horizontal thumb slide while charging fine-steers cast left/right!
+      const dx = e.clientX - mainStartX;
+      game.mobileAimNx = clamp(dx / 110, -0.38, 0.38);
+      reticleFadeT = 1.8;
+    }
+  });
+
+  const endMainBtn = (e) => {
+    if (mainPtr !== null && e.pointerId !== mainPtr) return;
+    e.stopPropagation();
+    const wasCastOrReel = mainHeld && (mainActionKind === 'cast' || mainActionKind === 'reel');
+    mainPtr = null;
+    mainHeld = false;
+    mainBtn.classList.remove('held', 'reel-on');
+    if (wasCastOrReel) {
+      game.mobileDown = false;
+      if (mainActionKind === 'cast') {
+        game.mobileReleased = true;
+        vibrate(12, 40);
+      }
+    }
+  };
+  mainBtn.addEventListener('pointerup', endMainBtn);
+  mainBtn.addEventListener('pointercancel', endMainBtn);
+
+  /* ---------- 6. Mount helper & Frame-by-Frame Context Synchronizer ---------- */
+  function mount(hudEl) {
+    hudEl.append(reticle, mobLeft, mobRight);
+  }
+
+  function setBtnCopy(iconEl, wordEl, subEl, icon, word, sub) {
+    if (iconEl._t !== icon) { iconEl.textContent = icon; iconEl._t = icon; }
+    if (wordEl._t !== word) { wordEl.textContent = word; wordEl._t = word; }
+    if (subEl._t !== sub) {
+      subEl.textContent = sub || '';
+      subEl.style.display = sub ? '' : 'none';
+      subEl._t = sub;
+    }
+  }
+
+  let safeCache = { top: 0, right: 0, bottom: 0, left: 0, t: -99 };
+  function insets() {
+    const now = performance.now() * 0.001;
+    if (now - safeCache.t > 0.5 && probe.isConnected) {
+      const r = probe.getBoundingClientRect();
+      const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+      safeCache = {
+        top: Math.max(0, Math.round(r.top)),
+        left: Math.max(0, Math.round(r.left)),
+        right: Math.max(0, Math.round(vw - r.right)),
+        bottom: Math.max(0, Math.round(vh - r.bottom)),
+        t: now
+      };
+    }
+    return safeCache;
+  }
+
+  let activeNow = false;
+
+  function update(dt, info = {}) {
+    const zh = zhNow();
+    const m = game.mode;
+    const hudEl = mobRight.parentElement;
+    const modalOpen = !!(hudEl && (hudEl.classList.contains('modal-open') || hudEl.classList.contains('revealing') || hudEl.classList.contains('cooking')));
+    const show = !!(game.input.touch && info.playing && m && !game.paused && !game.uiBlock && !game.photo && game.view !== 'aquarium' && !modalOpen);
+
+    if (!show) {
+      if (activeNow) {
+        activeNow = false;
+        mobLeft.classList.remove('on');
+        mobRight.classList.remove('on');
+        reticle.classList.remove('on', 'vis', 'charging');
+        releaseAllVirtual();
+      }
+      return;
+    }
+
+    activeNow = true;
+    mobLeft.classList.add('on');
+    mobRight.classList.add('on');
+
+    const modeId = game.modeId;
+    const st = m.state;
+    const fighting = st === 'fight' || st === 'hand';
+    const f = fighting ? m.fight : null;
+    const canLand = !!(f && f.canLand);
+
+    // Reset fight auto-lock as soon as a fight ends
+    if (!fighting && autoDual) autoDual = false;
+
+    // Golden landing haptic chime on rising edge of canLand
+    if (canLand && !wasCanLand) vibrate([16, 32, 26], 60);
+    wasCanLand = canLand;
+
+    /* ---- Left Thumbpad Update (Look vs Counter-Pull) ---- */
+    mobLeft.classList.toggle('fight-mode', fighting);
+    const puckGlyph = fighting ? '⇄' : '✥';
+    if (mlPuck._g !== puckGlyph) { mlPuck.textContent = puckGlyph; mlPuck._g = puckGlyph; }
+
+    const al = mlArrows.querySelector('.al'), ar = mlArrows.querySelector('.ar');
+    if (fighting) {
+      if (leftPtr === null) {
+        game.mobileFightNx = damp(game.mobileFightNx || 0, 0, 9, dt);
+      }
+      // Show intuitive directional pull cue when fish pulls toward snags / lateral run
+      let cueDir = 0;
+      let urgentCover = false;
+      if (f && (f.coverTarget || f.inCover) && f.coverSide) {
+        cueDir = f.coverSide;
+        urgentCover = true;
+      } else if (f && Math.abs(f.lateral || 0) > 0.28) {
+        cueDir = f.lateral > 0 ? -1 : 1;
+      }
+      al.classList.toggle('hot', cueDir < 0);
+      ar.classList.toggle('hot', cueDir > 0);
+      const cueTxt = urgentCover
+        ? (cueDir < 0 ? (zh ? '◀ 往左拉防挂桩！' : '◀ Pull Left!') : (zh ? '往右拉防挂桩！ ▶' : 'Pull Right! ▶'))
+        : cueDir !== 0
+          ? (cueDir < 0 ? (zh ? '◀ 往左控头' : '◀ Steer L') : (zh ? '往右控头 ▶' : 'Steer R ▶'))
+          : (zh ? '⇄ 左右拉竿控头' : '⇄ Steer Rod');
+      if (mlCue._t !== cueTxt) { mlCue.textContent = cueTxt; mlCue._t = cueTxt; }
+      mlCue.classList.toggle('urgent', urgentCover);
+    } else {
+      al.classList.remove('hot');
+      ar.classList.remove('hot');
+      const lookTxt = zh ? '360° 环视寻鱼' : '360° Look';
+      if (mlCue._t !== lookTxt) { mlCue.textContent = lookTxt; mlCue._t = lookTxt; }
+      mlCue.classList.remove('urgent');
+    }
+
+    /* ---- Gaze Water-Aim Reticle ---- */
+    const showReticle = !fighting && (st === 'ready' || modeId === 'raid') && (reticleFadeT > 0 || (mainHeld && mainActionKind === 'cast'));
+    if (reticleFadeT > 0 && leftPtr === null && !mainHeld) reticleFadeT = Math.max(0, reticleFadeT - dt);
+    reticle.classList.toggle('on', showReticle);
+    reticle.classList.toggle('vis', showReticle);
+    reticle.classList.toggle('charging', !!(mainHeld && mainActionKind === 'cast'));
+    if (showReticle) {
+      const rx = 50 + (game.mobileAimNx || 0) * 26;
+      reticle.style.left = `${rx.toFixed(1)}%`;
+    }
+
+    /* ---- Right Cluster Context Switching ---- */
+    const tai = modeId === 'tai';
+    const hasReel = ['lure', 'sea', 'fly', 'ice'].includes(modeId) && st !== 'hand';
+    const canPump = fighting && hasReel && st === 'fight';
+    const canChum = ['tai', 'lure', 'sea'].includes(modeId) && !fighting;
+    const canPol = ['tai', 'lure', 'sea', 'fly', 'raid'].includes(modeId) && !fighting;
+    const showLetOut = !fighting && (
+      (modeId === 'lure' && st === 'retrieve') ||
+      (modeId === 'sea' && (st === 'jig' || st === 'soak')) ||
+      (modeId === 'ice' && st === 'jig')
+    );
+    const showGear = !fighting && ['lure', 'sea'].includes(modeId) && ['retrieve', 'jig', 'soak', 'drop'].includes(st);
+    const showDrag = fighting && hasReel && modeId !== 'fly';
+    const showAuto = fighting && st === 'fight';
+
+    // Update Pills
+    pillPol.style.display = canPol ? '' : 'none';
+    if (canPol) {
+      pillPol.classList.toggle('on', !!game.polarized);
+      const pt = zh ? (game.polarized ? '🕶️ 偏振:开' : '🕶️ 偏振镜') : (game.polarized ? '🕶️ Polar:On' : '🕶️ Polar');
+      if (pillPol._t !== pt) { pillPol.textContent = pt; pillPol._t = pt; }
+    }
+
+    pillChum.style.display = canChum ? '' : 'none';
+    if (canChum) {
+      const cnt = profile.chum || 0;
+      pillChum.classList.toggle('muted', cnt <= 0);
+      const ct = zh ? `🌾 打窝 · ${cnt}` : `🌾 Chum · ${cnt}`;
+      if (pillChum._t !== ct) { pillChum.textContent = ct; pillChum._t = ct; }
+    }
+
+    pillLetOut.style.display = showLetOut ? '' : 'none';
+    if (showLetOut) {
+      const lt = zh ? '🔓 按住放线' : '🔓 Let Out';
+      if (pillLetOut._t !== lt) { pillLetOut.textContent = lt; pillLetOut._t = lt; }
+    } else if (game.holdLetOut && letOutPtr !== null) {
+      game.holdLetOut = false;
+    }
+
+    pillGear.style.display = showGear ? '' : 'none';
+    if (showGear) {
+      const gt = zh ? `⚙️ 速比 G${game.reelGear}` : `⚙️ Gear ${game.reelGear}`;
+      if (pillGear._t !== gt) { pillGear.textContent = gt; pillGear._t = gt; }
+    }
+
+    dragGrp.classList.toggle('hidden', !showDrag);
+    if (showDrag) {
+      const ln = lineFor(modeId);
+      const kg = (m.drag != null ? m.drag : (ln ? ln.breakKg * game.dragFrac() : 2.0));
+      const dtTxt = zh ? `泄力 ${kg.toFixed(1)}kg` : `Drag ${kg.toFixed(1)}kg`;
+      if (dragVal._t !== dtTxt) { dragVal.textContent = dtTxt; dragVal._t = dtTxt; }
+    }
+
+    pillAuto.style.display = showAuto ? '' : 'none';
+    if (showAuto) {
+      pillAuto.classList.toggle('auto-on', autoDual);
+      const at = canPump
+        ? (zh ? (autoDual ? '⚡ 自动抽收:锁' : '⚡ 自动双键抽收') : (autoDual ? '⚡ Auto Pump:On' : '⚡ Auto Pump'))
+        : (zh ? (autoDual ? '⚡ 自动溜鱼:锁' : '⚡ 自动立竿溜鱼') : (autoDual ? '⚡ Auto Lift:On' : '⚡ Auto Lift'));
+      if (pillAuto._t !== at) { pillAuto.textContent = at; pillAuto._t = at; }
+    }
+
+    const anyPill = canPol || canChum || showLetOut || showGear || showDrag || showAuto;
+    mobPills.classList.toggle('hidden', !anyPill);
+
+    /* ---- Configure Main & Secondary Round Buttons by Context ---- */
+    let chargeFrac = 0;
+    mainBtn.classList.remove('strike-hot', 'nibble-warn', 'land-gold', 'reel-on');
+    secBtn.classList.remove('pump-btn', 'reel-on');
+
+    if (fighting) {
+      // Ease off auto-hold briefly when a fish leaps out of water so it doesn't snap taut line mid-air
+      const jumping = !!(f && f.behaviour === 'jump');
+      const autoHoldActive = autoDual && !jumping;
+
+      if (canLand) {
+        // Golden Breathing Landing Button + Compact Backup Reel Button
+        const lt = game.landingToolFor ? game.landingToolFor(f.c) : (game.canSwing && game.canSwing(f.c) ? 'swing' : 'net');
+        mainActionKind = 'land';
+        mainBtn.classList.add('land-gold');
+        if (lt === 'harpoon') setBtnCopy(mainIcon, mainWord, mainSub, '🔱', zh ? '刺鱼叉' : 'Harpoon', zh ? '巨物翻白!' : 'Strike!');
+        else if (lt === 'gaff') setBtnCopy(mainIcon, mainWord, mainSub, '🪝', zh ? '下搭钩' : 'Gaff!', zh ? '贴船起鱼!' : 'Hoist!');
+        else if (lt === 'swing') setBtnCopy(mainIcon, mainWord, mainSub, '🎣', zh ? '飞鱼上岸' : 'Swing!', zh ? '直接飞磕!' : 'Lift!');
+        else setBtnCopy(mainIcon, mainWord, mainSub, '🥅', zh ? '下抄网' : 'Net!', zh ? '点击抄起!' : 'Scoop!');
+
+        secActionKind = 'reel';
+        secBtn.classList.remove('hidden');
+        setBtnCopy(secIcon, secWord, secSub, '🔄', zh ? '收线' : 'Reel', '');
+        const wantReel = (secHeld && secActionKind === 'reel') || autoHoldActive;
+        game.mobileDown = wantReel;
+        game.holdPump = false;
+        if (game._mobRightHeld) { game.input.right = false; game._mobRightHeld = false; }
+        secBtn.classList.toggle('reel-on', wantReel);
+      } else {
+        // Active Fight: Side-by-side [▲ 扬竿拔鱼] + [🔄 收线]
+        mainActionKind = 'reel';
+        if (tai || st === 'hand') {
+          setBtnCopy(mainIcon, mainWord, mainSub, '🎣', zh ? '立竿溜鱼' : 'Lift Rod', zh ? '按住控鱼' : 'Hold');
+          secActionKind = 'none';
+          secBtn.classList.add('hidden');
+        } else {
+          setBtnCopy(mainIcon, mainWord, mainSub, '🔄', zh ? '收线' : 'Reel', zh ? '按住摇轮' : 'Hold LMB');
+          if (canPump) {
+            secActionKind = 'pump';
+            secBtn.classList.remove('hidden');
+            secBtn.classList.add('pump-btn');
+            setBtnCopy(secIcon, secWord, secSub, '▲', zh ? '扬竿拔鱼' : 'Pump', zh ? '按住顶鱼' : 'Hold RMB');
+          } else {
+            secActionKind = 'none';
+            secBtn.classList.add('hidden');
+          }
+        }
+        const wantReel = (mainHeld && mainActionKind === 'reel') || autoHoldActive;
+        const wantPump = canPump && ((secHeld && secActionKind === 'pump') || autoHoldActive);
+        game.mobileDown = wantReel;
+        game.holdPump = wantPump;
+        if (wantPump) {
+          game.input.right = true;
+          game._mobRightHeld = true;
+        } else if (game._mobRightHeld) {
+          game.input.right = false;
+          game._mobRightHeld = false;
+        }
+        mainBtn.classList.toggle('reel-on', wantReel);
+        secBtn.classList.toggle('held', wantPump);
+      }
+    } else {
+      // Non-fight states: ensure virtual pump/right is off
+      game.holdPump = false;
+      if (game._mobRightHeld) {
+        game.input.right = false;
+        game._mobRightHeld = false;
+      }
+
+      // Detect urgent bite across all methods
+      const seaPending = modeId === 'sea' && (st === 'bite' || !!m.pendingBite);
+      const flySip = modeId === 'fly' && !!(m.rise && m.rise.phase === 'sip');
+      const iceBite = modeId === 'ice' && !!(m.flasher && m.flasher.bite);
+      const lureBite = st === 'bite';
+      const urgentBite = seaPending || flySip || iceBite || lureBite;
+
+      if (modeId === 'raid') {
+        mainActionKind = 'tap';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        const locked = !!(m.raidStatus && m.raidStatus.kind === 'lock');
+        if (locked) mainBtn.classList.add('land-gold');
+        setBtnCopy(mainIcon, mainWord, mainSub, '🥅', zh ? '下竿抄鱼' : 'Scoop', locked ? (zh ? '已套准!' : 'Locked!') : (zh ? '点击出手' : 'Tap'));
+      } else if (urgentBite) {
+        mainActionKind = 'strike';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        mainBtn.classList.add('strike-hot');
+        setBtnCopy(mainIcon, mainWord, mainSub, '⚡', zh ? '刺鱼！' : 'Strike!', zh ? '立刻扬竿!' : 'Now!');
+      } else if (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) {
+        mainActionKind = 'tap';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        const sg = m.signal;
+        const inWin = !!(sg && sg.type !== 'dian' && sg.window && (m.t - sg.t0) >= sg.window[0] && (m.t - sg.t0) <= sg.window[1]);
+        const isNib = !!(sg && sg.type === 'dian');
+        if (inWin || st === 'striking') mainBtn.classList.add('strike-hot');
+        else if (isNib) mainBtn.classList.add('nibble-warn');
+        setBtnCopy(mainIcon, mainWord, mainSub, '⚡', zh ? '提竿刺鱼' : 'Strike', inWin ? (zh ? '顿口！快提!' : 'Drop! Lift!') : isNib ? (zh ? '小点别动' : 'Wait...') : (zh ? '看漂抓口' : 'Watch float'));
+      } else if (modeId === 'ice' && (st === 'drill' || st === 'augerOut')) {
+        mainActionKind = 'cast';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        setBtnCopy(mainIcon, mainWord, mainSub, '🌀', zh ? '按住钻冰' : 'Drill Ice', zh ? '打穿冰层' : 'Hold');
+      } else if (st === 'ready' || (modeId === 'fly' && ['back', 'fwd', 'shoot'].includes(st))) {
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        if (modeId === 'sea' && m.rig !== 'topwater') {
+          mainActionKind = 'tap';
+          setBtnCopy(mainIcon, mainWord, mainSub, '⚓', zh ? '放线落底' : 'Drop Rig', zh ? '点击开钓' : 'Tap');
+        } else if (modeId === 'ice') {
+          mainActionKind = 'tap';
+          setBtnCopy(mainIcon, mainWord, mainSub, '🪝', zh ? '放入冰洞' : 'Drop Jig', zh ? '点击下饵' : 'Tap');
+        } else if (modeId === 'fly') {
+          mainActionKind = 'cast';
+          setBtnCopy(mainIcon, mainWord, mainSub, '🎣', st === 'ready' ? (zh ? '按住甩线' : 'Fly Cast') : (zh ? '松/按控圈' : 'Loop'), zh ? '看进度松手' : 'Hold & Release');
+        } else {
+          mainActionKind = 'cast';
+          chargeFrac = clamp(m.charge || m.liftT || 0, 0, 1);
+          const pct = chargeFrac > 0.04 ? `${Math.round(chargeFrac * 100)}%` : (zh ? '按住蓄力' : 'Hold to Cast');
+          setBtnCopy(mainIcon, mainWord, mainSub, '🎣', zh ? '蓄力抛竿' : 'Cast', pct);
+        }
+      } else if ((modeId === 'sea' || modeId === 'ice') && (st === 'drop' || st === 'bottom')) {
+        mainActionKind = 'tap';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
+        setBtnCopy(mainIcon, mainWord, mainSub, '🔒', zh ? '合杯开钓' : 'Engage', zh ? '停在此水深' : 'Lock Depth');
+      } else {
+        // Retrieve / Drift / Jig / Soak / Snag
+        mainActionKind = 'reel';
+        mainBtn.classList.toggle('reel-on', !!(mainHeld && mainActionKind === 'reel'));
+        setBtnCopy(mainIcon, mainWord, mainSub, '🔄', zh ? '按住收线' : 'Reel In', modeId === 'fly' ? (zh ? '手拉收线' : 'Strip') : (zh ? '松手缓沉' : 'Hold'));
+
+        secActionKind = 'twitch';
+        secBtn.classList.remove('hidden');
+        if (modeId === 'fly') {
+          setBtnCopy(secIcon, secWord, secSub, '〰️', zh ? '翻线补漂' : 'Mend', zh ? '消水阻' : 'Tap');
+        } else if (modeId === 'sea') {
+          setBtnCopy(secIcon, secWord, secSub, '⚡', zh ? '抽铁板' : 'Jig!', zh ? '挑逗掠食' : 'Tap');
+        } else if (modeId === 'ice') {
+          setBtnCopy(secIcon, secWord, secSub, '⚡', zh ? '轻颤诱鱼' : 'Shimmy', zh ? '点动饵钩' : 'Tap');
+        } else {
+          setBtnCopy(secIcon, secWord, secSub, '⚡', zh ? '抽停挑逗' : 'Twitch', st === 'snag' ? (zh ? '抖竿解挂' : 'Unsnag') : (zh ? '小跳诱鱼' : 'Tap'));
+        }
+      }
+    }
+
+    // Update SVG radial charge ring
+    const CIRC = 289;
+    const dash = chargeFrac > 0.02 ? `${(chargeFrac * CIRC).toFixed(1)} 999` : '0 999';
+    if (mainArc._d !== dash) {
+      mainArc.style.strokeDasharray = dash;
+      mainArc._d = dash;
+    }
+  }
+
+  function obstacles(rectFn) {
+    if (!activeNow) return [];
+    const out = [];
+    for (const [id, node] of [['mobleft', mobLeft], ['br', mobRight]]) {
+      const b = node.getBoundingClientRect();
+      if (b.width > 2 && b.height > 2) {
+        const r = rectFn(b.left, b.top, b.width, b.height);
+        r.id = id;
+        out.push(r);
+      }
+    }
+    return out;
+  }
+
+  return {
+    mount,
+    update,
+    insets,
+    obstacles,
+    isActive: () => activeNow,
+    mainButton: () => mainBtn
+  };
+}

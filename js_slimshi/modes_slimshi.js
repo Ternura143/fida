@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, damp, rand, pick, smooth, bus, V, noise1 } from './core_slimshi.js';
-import { createLine, createLeader, createFloat, FLOAT, createLure, hookBait, splitShot, spinningReel, conventionalReel, MAT } from './tackle_slimshi.js';
+import { createLine, createLeader, createFloat, FLOAT, createLure, hookBait, hookMesh, splitShot, spinningReel, conventionalReel, MAT } from './tackle_slimshi.js';
 import { createRodLine, solidTopSampler, collidersFrom, endEaser } from './line_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, makeFish as makeCatch, selfHook, liveBaitFor } from './profile_slimshi.js';
@@ -19,6 +19,9 @@ import { rodFor, rodPowerFor, rodLengthFor, hookFor, hookFit, rodOverload, restD
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
+import { createHookPhysics } from './hookphys_slimshi.js';
+import { spotHydrology } from './conditions_slimshi.js';
+import { enforceCameraSafeShell, obstacleRodLift } from './contact_slimshi.js';
 
 /* Register localized feedback strings for leader abrasion, cover head-turn, dragonfly float perch, and raid net states */
 for (const [lang, add] of Object.entries({
@@ -506,6 +509,49 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     if (f.behaviour === 'run' && f.stamina > 0.25) { fightSfx.run(f.c.power || 1); bus.emit('fish-run'); }
     R._pb = f.behaviour;
   }
+  // Continuous Kelvin V-wake when a hooked fish surges or wallows near the surface film,
+  // plus breach-arc water curtain at the exact moment a jumping fish bursts out of the water
+  if (R.fishPos && game.water && game.modeId !== 'ice') {
+    const p = R.fishPos;
+    const wy = game.water.heightAt(p.x, p.z, game.time);
+    const subD = wy - p.y;
+    const sizeM = f.c && f.c.lengthCm ? f.c.lengthCm / 100 : 0.35;
+    if (R._fwRef === R.fish && dt > 1e-4) {
+      const rvx = (p.x - R._fwX) / dt;
+      const rvz = (p.z - R._fwZ) / dt;
+      if (Math.hypot(rvx, rvz) < 25) {
+        const k = 1 - Math.exp(-18 * dt);
+        R._fwVx = (R._fwVx || 0) + (rvx - (R._fwVx || 0)) * k;
+        R._fwVz = (R._fwVz || 0) + (rvz - (R._fwVz || 0)) * k;
+      } else {
+        R._fwVx = 0; R._fwVz = 0;
+      }
+    } else {
+      R._fwRef = R.fish;
+      R._fwVx = 0; R._fwVz = 0;
+    }
+    R._fwX = p.x; R._fwZ = p.z;
+
+    let fvx = R._fwVx, fvz = R._fwVz;
+    if (R.headDir && f.stamina > 0.08) {
+      const thrust = (f.behaviour === 'run' ? 0.60 : f.behaviour === 'headshake' ? 0.38 : 0.20) * clamp(f.stamina + 0.18, 0.18, 1);
+      fvx += R.headDir.x * thrust;
+      fvz += R.headDir.z * thrust;
+    }
+
+    if (f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 0.25 && R._breachId !== f.jumpCount) {
+      R._breachId = f.jumpCount;
+      const hx = R.headDir ? R.headDir.x : 0, hz = R.headDir ? R.headDir.z : -1;
+      const jSpd = 1.9 + Math.min(1.6, sizeM * 1.4);
+      const apexH = 0.6 + Math.min(1.5, ((f.c && f.c.weightKg) || 1.5) * 0.08);
+      if (game.fx && game.fx.breachArc) game.fx.breachArc(p.x, wy, p.z, hx * jSpd, hz * jSpd, sizeM, apexH);
+    }
+
+    const airborne = f.behaviour === 'jump' && f.jumpT >= 0.04 && f.jumpT < 1.05 && subD < -0.04;
+    if (!airborne && subD >= -0.05 && subD < Math.max(0.48, sizeM * 0.85) && Math.hypot(fvx, fvz) > 0.16) {
+      if (game.fx && game.fx.fishWake) game.fx.fishWake(p.x, wy, p.z, fvx, fvz, sizeM, wy - p.y);
+    }
+  }
   if (entry && R._cut > 0.25) {
     if (Math.random() < dt * 30 * R._cut) game.fx.lineSpray(entry.x, entry.z, R._cut);
     if (Math.random() < dt * 8 * R._cut) game.water.addRipple(entry.x, entry.z, 0.2 + R._cut * 0.4);
@@ -884,15 +930,14 @@ export function createTai(game) {
   const endEase = endEaser(0.35);
   const leader = createLeader(0xe8efe8, 0.4);
   const float = createFloat(profile.settings.floatSkin || 'ry');
-  /* 活饵: a bait fish from the bucket on the hook. It swims on the hook, so no artificial bait is
-     drawn; the camera is a few metres off and the hook link shows the animal moving. */
+  /* 活饵: a bait fish from the bucket on the hook. Always render forged 3D hooks even with live bait! */
   const liveOn = !!liveBaitFor('tai');
-  const bait = hookBait(liveOn ? 'red' : profile.bait === 'corn' ? 'corn' : profile.bait === 'worm' ? 'worm' : profile.bait === 'red' ? 'red' : 'dough');
-  if (liveOn) bait.visible = false;
+  const baitKindNow = profile.bait === 'corn' ? 'corn' : profile.bait === 'worm' ? 'worm' : profile.bait === 'red' ? 'red' : 'dough';
+  const bait = liveOn ? hookMesh(0.95) : hookBait(baitKindNow);
   const shot = splitShot();
   // 台钓 terminal tackle: float → shot → a small swivel → two hook links (子线) of different
   // lengths, a baited hook on each
-  const bait2 = liveOn ? new THREE.Group() : hookBait(profile.bait === 'corn' ? 'corn' : profile.bait === 'worm' ? 'worm' : profile.bait === 'red' ? 'red' : 'dough');
+  const bait2 = liveOn ? hookMesh(0.9) : hookBait(baitKindNow);
   const swivel = new THREE.Mesh(new THREE.TorusGeometry(0.0022, 0.0007, 6, 12), MAT.chrome());
   const link1 = createLeader(0xe8efe8, 0.35), link2 = createLeader(0xe8efe8, 0.35);
   // the float drawn a touch thicker than life so its tip reads from the seat
@@ -900,6 +945,9 @@ export function createTai(game) {
   const rest = poleRest();
   scene.add(rod.group, line.mesh, leader.mesh, float.group, bait, shot, bait2, swivel, link1.mesh, link2.mesh, rest.group);
   R.parts = [rod.group, line.mesh, leader.mesh, float.group, bait, shot, bait2, swivel, link1.mesh, link2.mesh, rest.group];
+  const hookPhys = createHookPhysics({ mode: 'tai', hangLen: 0.68, subLen: 0.22, massG: 4.5 });
+  const taiHydro = spotHydrology(spot.id, 0, 0);
+  const taiFlowVec = new THREE.Vector3();
   const rawDepthAt = (x, z) => Math.max(0, spot.depthAt ? spot.depthAt(x, z) : (spot.heightFn ? water.heightAt(x, z, game.time) - spot.heightFn(x, z) : 1.5));
   const bedSurfaceAt = (x, z) => {
     const wy0 = water.heightAt(x, z, game.time);
@@ -909,11 +957,38 @@ export function createTai(game) {
     const gy = spot.heightFn ? spot.heightFn(x, z) : wy0 - 1.5;
     return Number.isFinite(st) && st > gy ? st : gy;
   };
+  /* Evaluate spot-specific hydrological structure bonus at the float's position:
+     - villa: within 1.2m of lotus pad edge ("打草洞") -> Koi & big Crucian ×1.68 + quality boost
+     - reservoir: submerged drop-off ledge / shelf break -> Trophy ×1.52 + quality boost
+     - ditch: over-depth anchored lead ("重铅跑铅稳底") -> Holds against drift & ×1.35 wary bites */
+  function taiHydroSpotBonus(pos, overDepth = 0) {
+    let rateMul = 1.0, qAdd = 0, grade = null;
+    if (spot.id === 'villa') {
+      const cov = nearestCover(spot, pos);
+      const dLotus = Math.hypot(pos.x - 14, pos.z + 21) - 6.2;
+      const edgeD = cov && cov.type === 'weeds' ? cov.edge : dLotus;
+      if (edgeD >= -0.35 && edgeD <= 1.25) {
+        rateMul = 1.68; qAdd = 14; grade = 'lotusEdge';
+      }
+    } else if (spot.id === 'reservoir') {
+      const offShore = (spot.shoreZ || 0) - pos.z;
+      const depHere = rawDepthAt(pos.x, pos.z);
+      if ((offShore >= 18 && offShore <= 26) || (offShore >= 7.6 && depHere >= 2.15 && depHere <= 3.6)) {
+        rateMul = 1.52; qAdd = 12; grade = 'ledge';
+      }
+    } else if (spot.id === 'ditch') {
+      const tn = R.tune();
+      if (overDepth > 0.03 || tn.diao >= tn.tiao + 1) {
+        rateMul = 1.35; qAdd = 6;
+      }
+    }
+    return { rateMul, qAdd, grade };
+  }
   /* the rig hanging below the float: shot, swivel, then the two links to their hooks.
-     Real-time bed collision keeps lead shot, swivel & both hooks >= bedY + 0.015 (laying
-     smoothly on the silt in "跑铅/躺底" posture whenever tuned float depth > water depth). */
+     Underwater settling uses createHookPhysics layered sinker drop -> 1.2s curved-link flutter
+     and independent r = 0.018m hook sphere bed contact at bedY + 0.016m. */
   const rigT = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  const rigBelow = (foot, hookA, lying, overDepth = 0) => {
+  const rigBelow = (foot, hookA, lying, overDepth = 0, stepDt = 0) => {
     const inWater = ['settling', 'waiting', 'fight', 'landing'].includes(R.state);
     const fPt = rigT[2].copy(foot);
     if (inWater && spot.clampInWater) {
@@ -921,14 +996,37 @@ export function createTai(game) {
       spot.clampInWater(hookA, 0.14);
     }
     fPt.y = Math.max(fPt.y, bedSurfaceAt(fPt.x, fPt.z) + 0.016);
-    hookA.y = Math.max(hookA.y, bedSurfaceAt(hookA.x, hookA.z) + 0.015);
+    hookA.y = Math.max(hookA.y, bedSurfaceAt(hookA.x, hookA.z) + 0.016);
+
+    if ((R.state === 'settling' || R.state === 'waiting') && stepDt > 0) {
+      const hp = hookPhys.stepTaiUnderwater(stepDt, fPt, hookA, {
+        bedAt: bedSurfaceAt,
+        clampInWater: spot.clampInWater ? (p, m) => spot.clampInWater(p, m) : null,
+        currentX: taiHydro.currentX,
+        currentZ: taiHydro.currentZ,
+        overDepth,
+        dragMul: taiHydro.dragMul,
+        baitKind: baitKindNow,
+        settling: R.state === 'settling' || (R.settleT || 0) < 1.65
+      });
+      shot.position.copy(hp.shotPos);
+      swivel.position.copy(hp.swivPos);
+      leader.set(fPt, hp.swivPos);
+      bait.position.copy(hp.hook1Pos);
+      bait.quaternion.copy(hp.hook1Quat);
+      bait2.position.copy(hp.hook2Pos);
+      bait2.quaternion.copy(hp.hook2Quat);
+      link1.set(hp.swivPos, bait.position);
+      link2.set(hp.swivPos, bait2.position);
+      return;
+    }
 
     const layLeadK = clamp((overDepth - 0.02) / 0.22, 0, 1);
     const sw = rigT[0].copy(hookA).add(rigT[1].set(0, 0.17 * (1 - 0.85 * layLeadK), 0));
     sw.x = lerp(sw.x, fPt.x, 0.6 - 0.2 * layLeadK);
     sw.z = lerp(sw.z, fPt.z, 0.6 - 0.2 * layLeadK);
     if (inWater && spot.clampInWater) spot.clampInWater(sw, 0.14);
-    const swBed = bedSurfaceAt(sw.x, sw.z) + 0.015;
+    const swBed = bedSurfaceAt(sw.x, sw.z) + 0.016;
     if (layLeadK > 0) sw.y = lerp(sw.y, swBed, layLeadK);
     sw.y = Math.max(sw.y, swBed);
 
@@ -941,10 +1039,9 @@ export function createTai(game) {
     swivel.position.copy(sw);
     leader.set(fPt, sw);
     bait.position.copy(hookA);
-    // the second link is longer: its hook lies a little further on, on the silt bed when bottomed
     bait2.position.copy(hookA).add(rigT[1].set(0.06, lying || layLeadK > 0.2 ? 0 : -0.04, 0.05));
     if (inWater && spot.clampInWater) spot.clampInWater(bait2.position, 0.14);
-    bait2.position.y = Math.max(bait2.position.y, bedSurfaceAt(bait2.position.x, bait2.position.z) + 0.015);
+    bait2.position.y = Math.max(bait2.position.y, bedSurfaceAt(bait2.position.x, bait2.position.z) + 0.016);
     link1.set(sw, bait.position); link2.set(sw, bait2.position);
   };
   R.rod = rod; R.line = line; R.float = float;
@@ -976,18 +1073,18 @@ export function createTai(game) {
 
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0; R.lureHead = null;
+    R._fwRef = null; R._breachId = 0;
     R.state = 'ready';
     R.restSegs = clamp(R.tune().diao || 2, 0, 8);
-    R.pitch = 0.95; R.liftT = 0;
+    R.pitch = 0.28; R.liftT = 0; R.obsLift = 0;
     R.schedule = []; R.signal = null; R.floatDy = 0; R.dflyDy = 0; R._dflyWasOn = false; R.biteNod = 0; R.lie = 1;
-    line.length = lineLen;
+    line.length = 0.68;
     line.pinEnd = true;
-    // the rig is lifted back in to hang a little over a metre under the tip: from where it is
-    // (a fish just landed, a missed strike), not put there
     if (!R.rigInit) { R.rigInit = true; R.rigPlace = true; }
     else R.rigPos.copy(float.group.position);
     R.rigPrev.copy(R.rigPos);
-    R.hangL = Math.max(1.2, rod.tipPos.distanceTo(R.rigPos));
+    R.hangL = 0.68;
+    hookPhys.reset(rod.tipPos.lengthSq() > 0.01 ? rod.tipPos : null);
     R.restPitch = null; rest.clear();
     bus.emit('hint', 'taiReady');
   };
@@ -1018,6 +1115,7 @@ export function createTai(game) {
     // where the pole will lie while waiting: tip about 45 cm over the water
     { const wyT = water.heightAt(R.castTo.x, R.castTo.z, game.time); R.restPitch = clamp(Math.asin(clamp((wyT + 0.45 - bb.y) / poleLen, -0.9, 0.3)), -0.45, -0.02); }
     sfx.whoosh(0.7);
+    bus.emit('cast-release', { power, mode: 'tai' });
   };
 
   /* 提杆. The lift is not an instant state change: the wrist snaps up in about a fifth of a
@@ -1035,7 +1133,6 @@ export function createTai(game) {
     const s = R.signal;
     const hadDragonfly = !!game.dragonflyOnFloat;
     const tNow = R.t;
-    sfx.whoosh(0.45);
     // the whip: the tip flicks, then settles; the rod's own load does the rest
     R.whip = 1;
     bus.emit('strike', { t: 1 });
@@ -1050,23 +1147,33 @@ export function createTai(game) {
         const quality = clamp(1 - off * 0.55, 0.45, 1);
         if (s.type === 'hei') profile.stats.heipiao = (profile.stats.heipiao || 0) + 1;
         R.strikeEl = 'clean';
+        const hKg = R.pending.kind === 'lurker' ? 28 : (R.pending.weightKg || 1);
+        const isBigFish = hKg >= 2.5;
+        const whipPower = clamp(0.62 + quality * 0.36 + (isBigFish ? 0.22 : 0), 0.45, 1.35);
+        game._hookWhipAt = game.time;
+        if (sfx.hooksetWhip) sfx.hooksetWhip(whipPower, isBigFish);
+        else sfx.whoosh(0.55);
         R.hook(R.pending, quality, s.type, dt - c0);
         return;
       }
+      if (sfx.hooksetWhip) sfx.hooksetWhip(0.45, false); else sfx.whoosh(0.45);
       R.strikeEl = dt < win[0] ? 'early' : 'late';
       bus.emit('result', dt < win[0] ? 'early' : 'late');
     } else if (hadDragonfly && (!s || s.fake)) {
       // False-alarm strike on a perched dragonfly's gentle half-segment static sag: startle it off!
+      if (sfx.hooksetWhip) sfx.hooksetWhip(0.42, false); else sfx.whoosh(0.45);
       game.dragonflyOnFloat = null;
       R.dflyDy = 0; R._dflyWasOn = false;
       water.addRipple(R.floatPos.x, R.floatPos.z, 0.08);
       R.strikeEl = 'dragonfly';
       bus.emit('toast', 'dragonflyFloat');
     } else if (R.pending && s && s.type === 'dian') {
+      if (sfx.hooksetWhip) sfx.hooksetWhip(0.42, false); else sfx.whoosh(0.45);
       game.dragonflyOnFloat = null; R.dflyDy = 0; R._dflyWasOn = false;
       R.strikeEl = 'nibble';
       bus.emit('result', 'early');
     } else {
+      if (sfx.hooksetWhip) sfx.hooksetWhip(0.42, false); else sfx.whoosh(0.45);
       R.strikeEl = 'empty';
       bus.emit('result', 'miss');
     }
@@ -1155,21 +1262,35 @@ export function createTai(game) {
 
   /* A fish arrives at the bait: plan its signals. */
   function planBite() {
-    const c = rollBite({ spotId: spot.id, mode: 'tai', bait: profile.bait, depth: depth(), chum: game.chumAt(R.floatPos) });
+    let c = rollBite({ spotId: spot.id, mode: 'tai', bait: profile.bait, depth: depth(), chum: game.chumAt(R.floatPos) });
+    const realD0 = Math.max(0.18, rawDepthAt(R.floatPos.x, R.floatPos.z));
+    const overD0 = Math.max(0, (R.castSetDepth || realD0) - realD0);
+    const hb = taiHydroSpotBonus(R.floatPos, overD0);
+    if (hb.qAdd > 0 && c && c.kind === 'fish' && SPECIES[c.id]) {
+      const boostSpecies = spot.id === 'villa' ? ['koi', 'goldenkoi', 'crucian', 'carp'] : ['carp', 'blackcarp', 'crucian', 'bream', 'grasscarp'];
+      if (boostSpecies.includes(c.id)) {
+        c = makeCatch(c.id, SPECIES[c.id], Math.min(100, (c.q || 50) + hb.qAdd));
+      }
+    }
     R.pending = c;
     sendApproacher(c);
     const sp = c.kind === 'fish' ? SPECIES[c.id] : null;
     const smallFish = sp && sp.rarity === 0;
     const plan = [];
     let t = R.t + rand(0.2, 0.8);
-    const nibbles = smallFish ? 2 + ((Math.random() * 4) | 0) : (Math.random() * 3) | 0;
+    // In ditch, wary veteran fish test the bait with an extra subtle nibble before a crisp light dip
+    const nibbles = spot.id === 'ditch'
+      ? 1 + ((Math.random() * 3) | 0)
+      : (smallFish ? 2 + ((Math.random() * 4) | 0) : (Math.random() * 3) | 0);
     for (let i = 0; i < nibbles; i++) { plan.push({ type: 'dian', at: t }); t += rand(0.5, 1.8); }
     let main = 'dun';
     if (c.kind === 'junk') main = pick(['dun', 'zou']);
     else if (c.kind === 'lurker') main = 'hei';
     else if (sp) {
       const big = c.weightKg > 1.5;
-      main = pick(big ? ['hei', 'hei', 'zou', 'dun'] : ['dun', 'dun', 'song', 'hei']);
+      main = spot.id === 'ditch' && !big
+        ? pick(['dun', 'dun', 'dun', 'song'])
+        : pick(big ? ['hei', 'hei', 'zou', 'dun'] : ['dun', 'dun', 'song', 'hei']);
     }
     plan.push({ type: main, at: t });
     R.schedule = plan;
@@ -1200,25 +1321,40 @@ export function createTai(game) {
     R.t += dt;
     if (R.rod) R.rod.tremble = 0;
     if (R.line) R.line.vib = 0;
+    spotHydrology(spot.id, 0, game.time, taiHydro);
+    taiFlowVec.set(taiHydro.currentX, 0, taiHydro.currentZ);
+    line.current = taiFlowVec;
+
     const b = butt();
-    const yawT = game.camYaw + clamp(inp.nx * 0.45, -0.45, 0.45);
-    // aim with the mouse while ready; hold the pole steadier while waiting
-    if (R.state === 'ready' || R.state === 'casting') R.yaw = damp(R.yaw, yawT, 8, dt);
-    else if (R.state === 'fight') R.yaw = damp(R.yaw, game.camYaw + clamp(inp.nx * 0.7, -0.7, 0.7), 5, dt);
+    const gazeYaw = game.camYaw + (game.lookYaw || 0);
+    const yawT = R.state === 'ready'
+      ? gazeYaw + clamp(inp.nx * 0.42, -0.42, 0.42)
+      : game.camYaw + clamp(inp.nx * 0.45, -0.45, 0.45);
+    // aim with gaze & mouse while ready; hold the pole steadier while waiting
+    if (R.state === 'ready') R.yaw = damp(R.yaw, yawT, 8.5, dt);
+    else if (R.state === 'casting') {
+      // Smoothly swing toward the water swim if cast started while turned sideways
+      const waterYaw = game.camYaw + clamp(Math.atan2(Math.sin(R.yaw - game.camYaw), Math.cos(R.yaw - game.camYaw)), -0.65, 0.65);
+      R.yaw = damp(R.yaw, waterYaw, 9, dt);
+    } else if (R.state === 'fight') R.yaw = damp(R.yaw, game.camYaw + clamp(inp.nx * 0.7, -0.7, 0.7), 5, dt);
     else R.yaw = damp(R.yaw, R.yaw, 1, dt);
 
     let pitchT = -0.06;
     if (R.state === 'waiting' || R.state === 'settling') pitchT = R.restPitch != null ? R.restPitch : -0.06;
     let rodForce = V[1].set(0, 0, 0);
     if (R.state === 'ready') {
-      // holding the button raises the pole behind you, ready to swing
+      // holding the button raises the pole behind you; idle ready lets you lower the tip to rest the rig on deck/ground!
       R.liftT = damp(R.liftT, inp.down ? 1 : 0, 6, dt);
-      pitchT = lerp(0.02, 1.2, R.liftT);
-      // the line is shortened in to its hanging length; the rig swings on it as the pole moves
-      if (R.rigPlace) { R.rigPos.set(rod.tipPos.x, rod.tipPos.y - 1.2, rod.tipPos.z); R.rigPrev.copy(R.rigPos); R.rigPlace = false; }
-      R.hangL = Math.max(1.2, (R.hangL || 1.2) - 3 * dt);
+      const idlePitch = clamp(0.18 + (game.lookPitch || 0) * 0.72 + (inp.ny || 0) * 0.14, -0.58, 0.48);
+      pitchT = lerp(idlePitch, 1.2, R.liftT);
+      R.hangL = 0.68;
       if (inp.released) {
-        if (R.liftT > 0.12) R.cast();
+        if (R.liftT > 0.12) {
+          // Ensure cast aim faces the water before swinging out
+          const dyW = Math.atan2(Math.sin(R.yaw - game.camYaw), Math.cos(R.yaw - game.camYaw));
+          if (Math.abs(dyW) > 0.72) R.yaw = game.camYaw + Math.sign(dyW) * 0.55;
+          R.cast();
+        }
         else bus.emit('toast', 'holdLonger');
       }
     } else if (R.state === 'casting') {
@@ -1226,9 +1362,8 @@ export function createTai(game) {
       const u = clamp(R.castT / 0.55);
       pitchT = lerp(1.25, -0.06, smooth(0, 1, u));
       if (R.castT < 0.02) {
-        // launch the rig from the tip with the swing's speed
-        R.rigPrev.copy(rod.tipPos);
-        R.rigPos.copy(rod.tipPos);
+        // launch the rig from its live aerial pendulum position
+        R.rigPrev.copy(R.rigPos);
       }
     } else if (R.state === 'striking') {
       R.strikeT += dt;
@@ -1244,16 +1379,19 @@ export function createTai(game) {
       }
       if (u > 0.9) R.reset();
     } else if (R.state === 'fight') {
-      // lifting into a fish: about 30°, the blank's bend does the work; giving: the tip goes down
-      // close in, the pole goes up high so the fish is led to the surface under its tip and
-      // the angler's view of the water at their feet is clear
       const ck = R.fight ? R.fight.close || 0 : 0;
       pitchT = inp.down ? lerp(0.52, 1.18, ck) : lerp(0.12, 1.0, ck);
     } else if (R.state === 'landing') {
       pitchT = 0.74;
     }
     R.pitch = damp(R.pitch, pitchT, R.state === 'casting' || R.state === 'striking' ? 18 : 6, dt);
-    const axis = yawDir(R.yaw, R.pitch, V[2]);
+    const needLift = (R.state === 'ready' || R.state === 'waiting')
+      ? obstacleRodLift(game, b, R.yaw, R.pitch, poleLen, 0.88)
+      : 0;
+    R.obsLift = needLift > (R.obsLift || 0)
+      ? damp(R.obsLift || 0, needLift, 14, dt)
+      : damp(R.obsLift || 0, needLift, 7, dt);
+    const axis = yawDir(R.yaw, R.pitch + R.obsLift, V[2]);
     rod.pose(b, axis);
 
     // ---- the rig ----
@@ -1275,8 +1413,11 @@ export function createTai(game) {
       if (u >= 1) {
         R.floatPos.set(R.castTo.x, R.castTo.y, R.castTo.z);
         R.state = 'settling'; R.settleT = 0; R.lie = 1;
+        hookPhys.reset();
         fx.splash(R.floatPos.x, R.floatPos.z, 0.35);
         sfx.plop(0.2);
+        const hb = taiHydroSpotBonus(R.floatPos, 0);
+        if (hb.grade) bus.emit('cast-grade', hb.grade);
         bus.emit('hint', 'taiWait');
         bus.emit('cast-landed', R.floatPos.clone());
       }
@@ -1286,23 +1427,27 @@ export function createTai(game) {
       float.group.quaternion.setFromUnitVectors(UP, V[5].subVectors(tip, R.rigPos).normalize());
       float.group.rotateX(Math.PI);
       rigBelow(R.rigPos, V[12].copy(R.rigPos).add(V[13].set(0, -0.32, 0)), false);
-    } else if (R.state === 'ready' || R.state === 'striking') {
+    } else if (R.state === 'ready') {
       updateApproacher(dt);
-      // free mass on a line: pendulum from the tip
-      const vel = V[3].subVectors(R.rigPos, R.rigPrev).multiplyScalar(0.995);
+      // Ready-state 3D spherical compound pendulum is stepped right after rod.update(dt) in stepLine()
+      // so it attaches with zero 1-frame lag to this frame's exact tip-top ring!
+      R.lineMode = 'readyPendulum';
+    } else if (R.state === 'striking') {
+      updateApproacher(dt);
+      // free mass whipped upward out of the water on a strike
+      const vel = V[3].subVectors(R.rigPos, R.rigPrev).multiplyScalar(0.992);
       R.rigPrev.copy(R.rigPos);
       R.rigPos.add(vel);
-      R.rigPos.y -= 9.8 * dt * dt;
-      // swing push while casting: the tip drags the rig forward
-      const maxL = R.state === 'ready' ? R.hangL || 1.2 : lineLen * 0.92;
+      R.rigPos.y -= 9.81 * dt * dt;
+      const maxL = lineLen * 0.92;
       const d = V[4].subVectors(R.rigPos, tip);
       const L = d.length();
       if (L > maxL) R.rigPos.copy(tip).addScaledVector(d, maxL / L);
       const wy = water.heightAt(R.rigPos.x, R.rigPos.z, game.time);
-      if (R.state === 'striking' && R.rigPos.y < wy) R.rigPos.y = wy;
+      if (R.rigPos.y < wy) R.rigPos.y = wy;
       const stRig = line.solidTop ? line.solidTop(R.rigPos.x, R.rigPos.z) : -Infinity;
       if (Number.isFinite(stRig) && stRig > -50 && R.rigPos.y < stRig + 0.34) R.rigPos.y = stRig + 0.34;
-      // a rig hanging from the tip pulls its line straight by its own weight
+      enforceCameraSafeShell(R.rigPos, cam.position, 0.38, gazeYaw);
       R.lineMode = 'hang';
       float.group.position.copy(R.rigPos);
       float.group.quaternion.setFromUnitVectors(UP, V[5].subVectors(tip, R.rigPos).normalize());
@@ -1315,8 +1460,27 @@ export function createTai(game) {
       // the shot sinks and stands the float up, then it settles to its segments
       R.lie = damp(R.lie, R.settleT > 0.35 ? 0 : 1, 4.5, dt);
       if (R.state === 'settling' && R.settleT > 1.6) { R.state = 'waiting'; R.nextBiteIn = nextBiteDelay(); }
-      // drift gently on the surface
-      R.floatPos.x += Math.sin(game.time * 0.3) * 0.002 * dt;
+
+      // True hydrological float drift: stream riffles, coastal surge & ditch slow flow push the float
+      // unless over-depth heavy sinker ("跑铅/重铅躺底") anchors the rig on the silt bed!
+      const realDPre = Math.max(0.18, rawDepthAt(R.floatPos.x, R.floatPos.z));
+      const tunedDPre = R.castSetDepth || clamp(realDPre, 0.6, 4.5);
+      const overDPre = Math.max(0, tunedDPre - realDPre);
+      const anchorHold = clamp((overDPre - 0.02) / 0.08, 0, 0.92);
+      const driftMul = (1 - anchorHold) * 0.44;
+      R.floatPos.x += (taiHydro.currentX * driftMul + Math.sin(game.time * 0.3) * 0.002) * dt;
+      R.floatPos.z += taiHydro.currentZ * driftMul * dt;
+      // Tether constraint from pole tip so drifting float cannot exceed main line reach
+      {
+        const dxT = R.floatPos.x - tip.x, dzT = R.floatPos.z - tip.z;
+        const hDist = Math.hypot(dxT, dzT);
+        const maxReachH = Math.max(1.2, lineLen - Math.min(realDPre, tunedDPre) * 0.72);
+        if (hDist > maxReachH && hDist > 1e-4) {
+          R.floatPos.x = tip.x + (dxT / hDist) * maxReachH;
+          R.floatPos.z = tip.z + (dzT / hDist) * maxReachH;
+        }
+      }
+
       // signals
       let dy = 0;
       if (R.state === 'waiting') {
@@ -1342,6 +1506,8 @@ export function createTai(game) {
           }
           if (R.signal.type === 'hei' || R.signal.type === 'zou') rod.tremble = Math.max(rod.tremble || 0, 0.48);
           dy = signalOffset(R.signal, clamp(u, 0, 1));
+          // Ditch veteran wary mouths ("老滑口"): crisp half-eye micro-dips
+          if (spot.id === 'ditch' && R.signal.type === 'dun') dy *= 0.68;
           // the tune changes how clearly each signal shows
           const tn = R.tune();
           if (R.signal.type !== 'hei') dy *= R.sens();
@@ -1425,11 +1591,11 @@ export function createTai(game) {
       R.lineSet = Math.max(0.3, lineLen - Math.max(0.1, (yJoint - FLOAT.body - FLOAT.foot) - (wy - effD + 0.015)));
       // the baits lie on the bottom (or hang just off it) a little toward the angler
       const toTip = V[10].subVectors(tip, pos).setY(0).normalize();
-      const hookA = V[11].set(pos.x, wy - tunedD + 0.015, pos.z).addScaledVector(toTip, 0.12 + Math.min(0.14, overDepth * 0.45));
+      const hookA = V[11].set(pos.x, wy - tunedD + 0.016, pos.z).addScaledVector(toTip, 0.12 + Math.min(0.14, overDepth * 0.45));
       if (spot.clampInWater) spot.clampInWater(hookA, 0.16);
       const bedHookY = water.heightAt(hookA.x, hookA.z, game.time) - rawDepthAt(hookA.x, hookA.z);
-      hookA.y = Math.max(bedHookY + 0.015, hookA.y);
-      rigBelow(V[9].set(pos.x, yJoint - FLOAT.body - FLOAT.foot, pos.z), hookA, true, overDepth);
+      hookA.y = Math.max(bedHookY + 0.016, hookA.y);
+      rigBelow(V[9].set(pos.x, yJoint - FLOAT.body - FLOAT.foot, pos.z), hookA, true, overDepth, dt);
       // the pole lies in the rest; clamp foot cleanly onto the wooden platform or canal lip
       if (R.state === 'waiting' && !rest.placed && Math.abs(R.pitch - (R.restPitch || 0)) < 0.03) {
         let forkDist = 0.62;
@@ -1533,10 +1699,70 @@ export function createTai(game) {
   /* the line, after the rod has moved this frame: from the tip's connector to the float's seat */
   function stepLine(dt) {
     rodLine.update();
+    const a = rodLine.ring;
+    if (R.lineMode === 'readyPendulum') {
+      const hp = hookPhys.stepAerial(dt, a, {
+        hangLen: 0.68,
+        subLen: 0.22,
+        radius: 0.025,
+        wind: line.wind,
+        groundAt: spot.heightFn,
+        solidTop: line.solidTop,
+        colliders: line.colliders,
+        floatOnWater: true,
+        waterAt: (x, z) => water.heightAt(x, z, game.time)
+      });
+      const gazeY = game.camYaw + (game.lookYaw || 0);
+      enforceCameraSafeShell(hp.pos, cam.position, 0.36, gazeY);
+      enforceCameraSafeShell(hp.subPos, cam.position, 0.36, gazeY);
+      enforceCameraSafeShell(hp.hook1Pos, cam.position, 0.36, gazeY);
+      enforceCameraSafeShell(hp.hook2Pos, cam.position, 0.36, gazeY);
+
+      R.rigPos.copy(hp.pos);
+      R.rigPrev.copy(hp.pos);
+      float.group.position.copy(hp.pos);
+      float.group.quaternion.copy(hp.quat);
+      // Align float +Y (tail) upward along the hanging tether (+Z of hp.quat), laying flat on ground contact
+      float.group.rotateX(Math.PI * 0.5);
+      float.group.updateMatrixWorld(true);
+      const footW = V[14].copy(float.footLocal).applyMatrix4(float.group.matrixWorld);
+      const floorFoot = Math.max(
+        spot.heightFn ? spot.heightFn(footW.x, footW.z) : -1e9,
+        line.solidTop ? (line.solidTop(footW.x, footW.z, footW.y + 0.4) ?? -1e9) : -1e9
+      );
+      if (footW.y < floorFoot + 0.018) footW.y = floorFoot + 0.018;
+
+      swivel.position.copy(hp.subPos);
+      shot.position.lerpVectors(footW, hp.subPos, 0.52);
+      const floorShot = Math.max(
+        spot.heightFn ? spot.heightFn(shot.position.x, shot.position.z) : -1e9,
+        line.solidTop ? (line.solidTop(shot.position.x, shot.position.z, shot.position.y + 0.4) ?? -1e9) : -1e9
+      );
+      if (shot.position.y < floorShot + 0.020) shot.position.y = floorShot + 0.020;
+
+      leader.set(footW, hp.subPos);
+      bait.position.copy(hp.hook1Pos);
+      bait.quaternion.copy(hp.hook1Quat);
+      bait2.position.copy(hp.hook2Pos);
+      bait2.quaternion.copy(hp.hook2Quat);
+      link1.set(hp.subPos, bait.position);
+      link2.set(hp.subPos, bait2.position);
+
+      const end = R.lineEnd.copy(footW);
+      const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
+      const span = a.distanceTo(end);
+      line.loadKg = null;
+      // Preserve full hanging length (0.68m + float body) so resting on deck/ground yields natural line slack!
+      line.length = Math.max(span, hp.hangLen + 0.06);
+      line.step(dt, a, endEase.step(end, dt, changed), { time: game.time });
+      R.lineOut = line.length;
+      return;
+    }
+
     float.group.updateMatrixWorld(true);
     const end = R.lineEnd.copy(float.footLocal).applyMatrix4(float.group.matrixWorld);
     const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
-    const a = rodLine.ring, span = a.distanceTo(end);
+    const span = a.distanceTo(end);
     line.loadKg = null;
     if (R.lineMode === 'load' && R.fight) {
       if (R.state === 'landing' && R.fight.tension <= 0.14) {
@@ -1554,10 +1780,13 @@ export function createTai(game) {
 
   function nextBiteDelay() {
     const tune = R.tune(), baitDepth = tune.diao >= tune.tiao ? depth() * 0.72 : depth();
-    const rate = biteRate({ spotId: spot.id, mode: 'tai', chumActive: game.chumAt(R.floatPos), time: game.timeName, scared: game.scared, depth: baitDepth }) * rigFit(spot.id, 'tai');
+    const realD0 = Math.max(0.18, rawDepthAt(R.floatPos.x, R.floatPos.z));
+    const overD0 = Math.max(0, (R.castSetDepth || realD0) - realD0);
+    const hb = taiHydroSpotBonus(R.floatPos, overD0);
+    const rate = biteRate({ spotId: spot.id, mode: 'tai', chumActive: game.chumAt(R.floatPos), time: game.timeName, scared: game.scared, depth: baitDepth }) * rigFit(spot.id, 'tai') * hb.rateMul;
     if (rate <= 0) return 9999;
     // Poisson wait, kept inside a range that stays fun
-    return clamp(-Math.log(1 - Math.random()) * 60 / rate, 2.5, 45);
+    return clamp(-Math.log(1 - Math.random()) * 60 / rate, 2.2, 45);
   }
 
   R.land = () => {
@@ -1711,6 +1940,34 @@ export function createLureMode(game) {
   const rodLine = createRodLine(rod, game, { color: 0xd8e6dc });
   R.rodLine = rodLine;
   const endEase = endEaser(0.35);
+  const hookPhys = createHookPhysics({ mode: 'lure', hangLen: 0.62, subLen: 0.12, massG: lureDef.g || 10, lureId: lureDef.id });
+  const lureHydro = spotHydrology(spot.id, 0, 0);
+  const lureFlowVec = new THREE.Vector3();
+  const tieRotTmp = new THREE.Vector3();
+
+  /* Evaluate land-spot hydrological bonus at the lure's position:
+     - coast: breaking whitewater surf band (zc(x)-15.5 < z < zc(x)-2.2 or near sea-stack rocks) -> 2× Seabass!
+     - reservoir: 18~26m submerged drop-off ledge -> 1.65× Trophy ambush + quality boost!
+     - stream: fast oxygenated riffle & upstream current hold -> 1.45× Trout strike bonus! */
+  function lureHydroBonus(pos) {
+    let rateMul = 1.0, qAdd = 0, grade = null, surfWhite = false;
+    if (spot.id === 'coast') {
+      const zShore = 6 + 7 * Math.sin(pos.x * 0.021) + 3.5 * Math.sin(pos.x * 0.067 + 1.2);
+      const ns = ST.near(pos);
+      const inSurf = (pos.z > zShore - 15.5 && pos.z < zShore - 2.2) || !!(ns && ns.edge < 4.2);
+      if (inSurf) {
+        rateMul = 2.0; qAdd = 12; grade = 'whitewater'; surfWhite = true;
+      }
+    } else if (spot.id === 'reservoir') {
+      const offShore = (spot.shoreZ || 0) - pos.z;
+      if (offShore >= 18.0 && offShore <= 26.5) {
+        rateMul = 1.65; qAdd = 14; grade = 'ledge';
+      }
+    } else if (spot.id === 'stream') {
+      rateMul = 1.38; qAdd = 8;
+    }
+    return { rateMul, qAdd, grade, surfWhite };
+  }
   // trebles hang up on everything; a weedless soft plastic slides through; a popper rides over
   const SNAGGY = { minnow: 1, vib: 1.1, spinner: 0.7, softbait: 0.3, popper: 0.4, jig: 0.9 }[lureDef.id] ?? 0.8;
   /* 水滴轮炸线. A baitcaster's spool keeps turning after the lure has stopped pulling line,
@@ -1753,7 +2010,8 @@ export function createLureMode(game) {
 
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0; R.lureHead = null;
-    R.state = 'ready'; R.charge = 0; R.lineOut = 0.3;
+    R._fwRef = null; R._breachId = 0; R._lureBreachId = 0; R._lureReentryId = 0;
+    R.state = 'ready'; R.charge = 0; R.lineOut = 0.62; R.obsLift = 0; R.hydroDragMul = 1; R.wobEff = 0;
     R.bailK = 0; R.bailT = 0; R.bailHand = false; R.thumbK = 0;
     R.followers.forEach((f) => { scene.remove(f.model.group); disposeTree(f.model.group); });
     R.followers = [];
@@ -1762,6 +2020,7 @@ export function createLureMode(game) {
     R.pendingBite = null; R.lureNod = 0; R.linePullKg = 0; R.tension = 0;
     R.backlash = 0; R.overrun = 0; R.nestT = 0; R.nestSplash = false;
     if (reel.setNest) reel.setNest(0);
+    hookPhys.reset(rod.tipPos.lengthSq() > 0.01 ? rod.tipPos : null);
     bus.emit('hint', 'lureReady');
   };
 
@@ -1805,14 +2064,26 @@ export function createLureMode(game) {
     if (R.state !== 'ready') { R.bailHand = false; R.bailT = 0; }
     if (R.rod) R.rod.tremble = 0;
     if (R.line) R.line.vib = 0;
+    spotHydrology(spot.id, 0, game.time, lureHydro);
+    let curFx = lureHydro.currentX, curFz = lureHydro.currentZ;
+    if (spot.flowAt && (R.state === 'retrieve' || R.state === 'bite')) {
+      const sf = spot.flowAt(R.lurePos.x, R.lurePos.z);
+      curFx = sf.x * 0.82;
+      curFz = sf.y * 0.82;
+    }
+    lureFlowVec.set(curFx, 0, curFz);
+    line.current = lureFlowVec;
+    R.curFx = curFx; R.curFz = curFz;
+
     const b = butt();
     let pitchT = 0.35;
     const lineKg = lineFor('lure').breakKg;
     R.drag = clamp(R.drag + inp.dragDelta * lineKg * 0.05, lineKg * 0.15, lineKg * 0.95);
     if (R.state === 'ready') {
-      // aim: a point on the water under the cursor, smoothly bounded inside valid water
+      const gazeYaw = game.camYaw + (game.lookYaw || 0);
+      const lookingAround = Math.abs(game.lookYaw || 0) > 0.48 || (game.lookPitch || 0) < -0.26;
       const hit = game.waterHit(inp.nx, inp.ny);
-      if (hit) {
+      if (hit && (!lookingAround || inp.down)) {
         const dir = V[1].subVectors(hit, cam.position); dir.y = 0;
         const dist = clamp(dir.length(), 5, Math.min(spot.cast.maxDist ? spot.cast.maxDist * (RS.length / TK.rod.length) : 99, castMax));
         dir.normalize();
@@ -1820,17 +2091,14 @@ export function createLureMode(game) {
         constrainCastPoint(spot, water, game.time, cam.position, R.aim, 0.35);
         const aimDir = V[6].subVectors(R.aim, cam.position);
         if (Math.hypot(aimDir.x, aimDir.z) > 0.2) R.yaw = damp(R.yaw, Math.atan2(-aimDir.x, -aimDir.z), 10, dt);
+      } else {
+        R.yaw = damp(R.yaw, gazeYaw + clamp(inp.nx * 0.36, -0.36, 0.36), 9, dt);
       }
       if (inp.down) R.charge = clamp(R.charge + dt / 1.1, 0, 1);
-      // the back-swing: the rod sweeps up and back quickly and then only creeps, the way a
-      // real cast loads — you take it to one o'clock in a third of a second and wait there
-      pitchT = 0.3 + Math.pow(R.charge, 0.45) * 1.05;
-      {
-        // reeled back up to hang under the tip (after a fish or a retrieve), not put there
-        const hang = V[5].copy(rod.tipPos); hang.y -= 0.25;
-        if (R.lurePos.distanceTo(hang) > 0.2) R.lurePos.lerp(hang, 1 - Math.exp(-10 * dt)); else R.lurePos.copy(hang);
-      }
-      R.lineOut = rod.tipPos.distanceTo(R.lurePos);   // the lure's weight holds its line straight
+      // Idle ready follows downward look so lowering the rod lays the lure naturally onto the dock/rock/walkway!
+      const idlePitch = clamp(0.28 + (game.lookPitch || 0) * 0.72 + (inp.ny || 0) * 0.14, -0.54, 0.48);
+      pitchT = R.charge > 0.01 ? 0.3 + Math.pow(R.charge, 0.45) * 1.05 : idlePitch;
+      R.lineOut = 0.62;
       /* The bail is flipped by a hand, not by the cast. While the rod is being loaded, the
          cranking hand leaves the knob, lays two fingers on the wire and pushes it over; the
          bail turns exactly as far as that hand has pushed it (reel.bailDrive), and the line is
@@ -1872,6 +2140,7 @@ export function createLureMode(game) {
         reel.setBail(true);                       // already swung over by the hand, above
         sfx.whoosh(0.5 + R.charge * 0.5);
         fightSfx.zip(R.castDur);
+        bus.emit('cast-release', { power: R.charge, mode: 'lure' });
         bus.emit('hint', '');
         // the thumb comes off the spool: everything that is going to go wrong goes wrong here
         const risk = R.castRisk(R.charge);
@@ -1927,6 +2196,7 @@ export function createLureMode(game) {
         R.state = 'retrieve';
         if (spot.clampInWater) spot.clampInWater(R.lurePos, 0.28);
         R.lurePos.y = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
+        hookPhys.reset();
         fx.splash(R.lurePos.x, R.lurePos.z, 0.3);
         sfx.plop(0.15);
         // the bail stays over until the handle is turned: that is what trips it shut on a
@@ -1935,10 +2205,12 @@ export function createLureMode(game) {
         R.nextFollow = rand(1.5, 4);
         R.depth = 0;
         bus.emit('hint', 'lureRetrieve');
-        // where it landed against the cover is the whole skill of a lure cast
+        // where it landed against cover & hydrological ledges/surf is the whole skill of a lure cast
         const ns = ST.near(R.lurePos);
+        const lhb = lureHydroBonus(R.lurePos);
         if (ns && ns.edge < -0.3 && Math.random() < ns.item.snag * SNAGGY) { R.snag(ns.item); bus.emit('cast-grade', 'inside'); }
         else if (ns && ns.edge < 1.6) { bus.emit('cast-grade', 'edge'); R.nextFollow = Math.min(R.nextFollow, rand(0.6, 1.6)); }
+        else if (lhb.grade) { bus.emit('cast-grade', lhb.grade); R.nextFollow = Math.min(R.nextFollow, rand(0.5, 1.35)); }
       }
     } else if (R.state === 'snag') {
       R.snagT += dt;
@@ -2058,6 +2330,9 @@ export function createLureMode(game) {
           water.addRipple(R.lurePos.x, R.lurePos.z, 0.26 * (1 - (R.depth || 0) / 0.72));
         }
       }
+      // Apply real stream current & 6.8s coastal tidal surge push-pull to the lure!
+      R.lurePos.x += curFx * dt * 0.62;
+      R.lurePos.z += curFz * dt * 0.62;
       R.lurePos.addScaledVector(R.lureVel, dt);
       if (spot.clampInWater) {
         const preX = R.lurePos.x, preZ = R.lurePos.z;
@@ -2067,18 +2342,32 @@ export function createLureMode(game) {
         }
       }
       reel.turn(reeling * 14 * (inp.gearMul || 1), dt);
-      setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), creak: 0, cut: reeling * 0.12 * (inp.gearMul || 1), gear: game.reelGear });
-      // depth: divers dive with speed, sinkers sink when paused, floaters rise
+      // Relative speed through flowing water: retrieving upstream in `stream` doubles water drag & minnow vibe!
+      const relVx = R.lureVel.x - curFx, relVz = R.lureVel.z - curFz;
+      const vRel = Math.hypot(relVx, relVz);
       const vmag = Math.hypot(R.lureVel.x, R.lureVel.z);
+      const upstreamDot = (vmag > 0.05 && Math.hypot(curFx, curFz) > 0.08)
+        ? -(R.lureVel.x * curFx + R.lureVel.z * curFz) / (vmag * Math.hypot(curFx, curFz))
+        : 0;
+      R.hydroDragMul = lureHydro.dragMul * (1 + Math.max(0, upstreamDot) * 0.65);
+      R.wobEff = spot.id === 'stream' ? Math.max(vmag, vRel * 1.18) : Math.max(vmag, vRel * 0.85);
+      if (spot.id === 'coast' && Math.abs(curFz) > 0.22) {
+        rod.tremble = Math.max(rod.tremble || 0, Math.abs(curFz) * 0.42);
+      }
+      setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), creak: 0, cut: reeling * 0.12 * (inp.gearMul || 1) * R.hydroDragMul, gear: game.reelGear });
+      // depth: divers dive with relative water speed, sinkers sink when paused, floaters rise
       const bottom = Math.max(0.18, spot.depthAt(R.lurePos.x, R.lurePos.z));
       let targetDepth;
       if (lureDef.id === 'popper') targetDepth = 0.0;
-      else if (lureDef.id === 'minnow') targetDepth = Math.min(lureDef.depth, bottom - 0.1) * clamp(vmag / 0.8, 0, 1);
-      else targetDepth = clamp(R.depth + (lureDef.sink - vmag * 0.8) * dt * 2, 0, bottom - 0.05);
-      R.depth = Math.min(bottom - 0.04, damp(R.depth, targetDepth, lureDef.id === 'minnow' ? 1.6 : 6, dt));
+      else if (lureDef.id === 'minnow') targetDepth = Math.min(lureDef.depth, bottom - 0.1) * clamp(vRel / 0.78, 0, 1);
+      else targetDepth = clamp(R.depth + (lureDef.sink - vRel * 0.75) * dt * 2, 0, bottom - 0.04);
+      R.depth = Math.min(bottom - 0.025, damp(R.depth, targetDepth, lureDef.id === 'minnow' ? 1.8 : 6, dt));
       const wy = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
-      R.lurePos.y = Math.max(wy - bottom + 0.02, wy - R.depth - (lureDef.id === 'popper' ? -0.005 : 0.02));
+      R.lurePos.y = Math.max(wy - bottom + 0.025, wy - R.depth - (lureDef.id === 'popper' ? -0.005 : 0.02));
       if (lureDef.id === 'popper' && vmag > 0.2 && Math.random() < dt * 6) water.addRipple(R.lurePos.x, R.lurePos.z, 0.2);
+      if (vmag > 0.12 && (lureDef.id === 'popper' || (R.depth || 0) < 0.55)) {
+        if (fx.lureTrail) fx.lureTrail(R.lurePos.x, wy, R.lurePos.z, R.lureVel.x, R.lureVel.z, lureDef.id, R.depth || 0);
+      }
       // line out changes only with the reel: winding takes it in (never shorter than the
       // straight path to the lure); a lure that moves away on its own (sinking, a twitch, the
       // current) takes it off a tight line against the drag
@@ -2159,9 +2448,23 @@ export function createLureMode(game) {
       fp.y = subY;
       if (f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1) {
         const u = f.jumpT / 1.1;
-        fp.y = wy + Math.sin(Math.PI * u) * (0.6 + R.catch.weightKg * 0.08);
-        if (f.jumpT < 0.03) { fx.splash(fp.x, fp.z, 0.9); sfx.splash(0.8); }
-        if (u > 0.97) { fx.splash(fp.x, fp.z, 1.1); sfx.splash(1); }
+        const apexH = 0.6 + R.catch.weightKg * 0.08;
+        fp.y = wy + Math.sin(Math.PI * u) * apexH;
+        if (R._lureBreachId !== f.jumpCount) {
+          R._lureBreachId = f.jumpCount;
+          R._breachId = f.jumpCount;
+          fx.splash(fp.x, fp.z, 0.9);
+          sfx.splash(0.8);
+          const hx = R.headDir ? R.headDir.x : out.x, hz = R.headDir ? R.headDir.z : out.z;
+          const szM = R.catch && R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.45;
+          const jSpd = 1.9 + Math.min(1.6, szM * 1.4);
+          if (fx.breachArc) fx.breachArc(fp.x, wy, fp.z, hx * jSpd, hz * jSpd, szM, apexH);
+        }
+        if (u > 0.97 && R._lureReentryId !== f.jumpCount) {
+          R._lureReentryId = f.jumpCount;
+          fx.splash(fp.x, fp.z, 1.1);
+          sfx.splash(1);
+        }
       }
       keepWet(spot, water, game.time, fp, R, { air: f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1 });
       if (R.state === 'landing') fp.copy(game.netPose ? game.netPose.pos : R.landPos);
@@ -2194,7 +2497,13 @@ export function createLureMode(game) {
     R.lureNod = Math.max(0, (R.lureNod || 0) - dt * 3.8);
     const pitchRate = R.state === 'casting' ? 22 : R.state === 'ready' && R.charge > 0 ? 11 : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 5.6 : 8.2) : 7;
     R.pitch = damp(R.pitch, pitchT, pitchRate, dt);
-    const axis = yawDir(R.yaw, R.pitch, V[10]);
+    const needLift = (R.state === 'ready' && R.charge <= 0.04)
+      ? obstacleRodLift(game, b, R.yaw, R.pitch, rod.length, 0.88)
+      : 0;
+    R.obsLift = needLift > (R.obsLift || 0)
+      ? damp(R.obsLift || 0, needLift, 14, dt)
+      : damp(R.obsLift || 0, needLift, 7, dt);
+    const axis = yawDir(R.yaw, R.pitch + R.obsLift, V[10]);
     rod.pose(b, axis);
     // Unified physical line tension (kgf) coupling rod blank bend and line catenary tightness
     if (R.state === 'fight') {
@@ -2214,9 +2523,9 @@ export function createLureMode(game) {
     } else if (R.state === 'retrieve') {
       const spanNow = rod.tipPos.distanceTo(R.lurePos);
       const pullK = R.bailOpen ? 0 : clamp(1 - Math.max(0, R.lineOut - spanNow - 0.01) / 0.16, 0, 1);
-      const vmagNow = Math.hypot(R.lureVel.x, R.lureVel.z);
+      const vmagNow = Math.max(Math.hypot(R.lureVel.x, R.lureVel.z), (R.wobEff || 0) * 0.65);
       const dtTw = R.lastTwitch != null ? R.t - R.lastTwitch : 99;
-      const baseDrag = LURE_DRAG_KG[lureDef.id] ?? 0.18;
+      const baseDrag = (LURE_DRAG_KG[lureDef.id] ?? 0.18) * (R.hydroDragMul || 1);
       const reelActive = (!R.bailOpen && inp.down) ? 1 : 0;
       const moveK = Math.max(reelActive * 0.85, clamp((vmagNow - 0.05) / 0.65, 0, 1));
       const twitchPull = (!R.bailOpen && dtTw >= 0 && dtTw < 0.28) ? (1 - dtTw / 0.28) * (lureDef.id === 'popper' ? 0.22 : 0.16) : 0;
@@ -2259,36 +2568,102 @@ export function createLureMode(game) {
       rod.load(force, 0);
     }
     rod.update(dt);
-    // line
-    // the lure: it swims nose first along its motion; paused or sinking it hangs by its weight
-    // (a minnow levels out, a jig or soft bait falls nose down, a popper sits tail down)
-    // in a fight the lure stays on, in the fish's jaw — the line enters the mouth and the lure
-    // must be there or the tackle vanishes at the exact moment the player looks closest
+    rodLine.update();
+
+    const gazeY = game.camYaw + (game.lookYaw || 0);
     lure.group.visible = R.state !== 'reveal' && !(R.fish && (R.catch && R.catch.kind === 'junk'));
-    lure.group.position.copy(R.lurePos);
-    const head = V[12].copy(R.lureVel); head.y = 0;
-    const hs = head.length();
-    if (hs > 0.02) R.lureHead = (R.lureHead || head.clone().normalize()).lerp(head.multiplyScalar(1 / hs), 1 - Math.exp(-8 * dt)).normalize();
-    else if (!R.lureHead) R.lureHead = new THREE.Vector3().subVectors(rod.tipPos, R.lurePos).setY(0).normalize();
-    const moving = clamp(hs / 0.4, 0, 1);
-    const restPitch = { softbait: -0.7, jig: -0.9, spinner: -0.4, vib: -0.5, popper: 0.5, minnow: 0.05 }[lureDef.id] ?? 0;
-    const pitchL = lerp(R.falling ? restPitch * 1.3 : restPitch, lureDef.id === 'minnow' ? -0.12 : 0, moving);
-    if (R.state === 'fight' || R.state === 'landing') {
+
+    if (R.state === 'ready') {
+      // 3D Spherical Pendulum from exact tip-top ring (0.62m short line + rigid ground/deck rest)
+      const hp = hookPhys.stepAerial(dt, rodLine.ring, {
+        hangLen: 0.62,
+        subLen: 0.10,
+        radius: 0.025,
+        wind: line.wind,
+        groundAt: spot.heightFn,
+        solidTop: line.solidTop,
+        colliders: line.colliders,
+        floatOnWater: lureDef.id === 'popper',
+        waterAt: (x, z) => water.heightAt(x, z, game.time)
+      });
+      enforceCameraSafeShell(hp.pos, cam.position, 0.36, gazeY);
+      lure.group.scale.setScalar(TK.lureScale || 1);
+      lure.group.quaternion.copy(hp.quat);
+      // Place lure so its nose/back Cross-Lock Snap tie sits right at hp.pos while clear of the floor
+      tieRotTmp.copy(lure.tieLocal).multiplyScalar(TK.lureScale || 1).applyQuaternion(lure.group.quaternion);
+      R.lurePos.copy(hp.pos).sub(tieRotTmp);
+      const floorL = Math.max(
+        spot.heightFn ? spot.heightFn(R.lurePos.x, R.lurePos.z) : -1e9,
+        line.solidTop ? (line.solidTop(R.lurePos.x, R.lurePos.z, R.lurePos.y + 0.4) ?? -1e9) : -1e9
+      );
+      if (R.lurePos.y < floorL + 0.024) R.lurePos.y = floorL + 0.024;
+      enforceCameraSafeShell(R.lurePos, cam.position, 0.36, gazeY);
+      lure.group.position.copy(R.lurePos);
+      lure.group.updateMatrixWorld(true);
+      const tieW = (R.tieW || (R.tieW = new THREE.Vector3())).copy(lure.tieLocal).applyMatrix4(lure.group.matrixWorld);
+      const ringSpan = rodLine.ring.distanceTo(tieW);
+      line.loadKg = null;
+      line.length = Math.max(ringSpan, hp.hangLen);
+      R.lineOut = line.length;
+      line.sink = false;
+      const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
+      line.step(dt, rodLine.ring, endEase.step(tieW, dt, changed), { time: game.time });
+      if (reel.setLineOut) reel.setLineOut(R.lineOut);
+      if (lure.update) lure.update(dt, clamp(hp.vel.length() * 0.4, 0, 0.5));
+      if (lureFlash.visible) { lureFlash.visible = false; lureFlash.userData.keepHidden = true; }
+      return;
+    }
+
+    if (R.state === 'retrieve' || R.state === 'bite') {
+      const wyHere = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
+      const bedHere = wyHere - Math.max(0.18, spot.depthAt(R.lurePos.x, R.lurePos.z));
+      const pausedFall = R.falling || (!R.bailOpen && !inp.down && lureDef.sink > 0.14 && R.lurePos.y > bedHere + 0.032);
+      const hp = hookPhys.stepLureUnderwater(dt, R.lurePos, R.lureVel, {
+        time: R.t,
+        lureId: lureDef.id,
+        currentX: R.curFx || 0,
+        currentZ: R.curFz || 0,
+        falling: pausedFall,
+        bedY: bedHere,
+        clearance: 0.025,
+        toTip: V[14].subVectors(rod.tipPos, R.lurePos),
+        fx,
+        sfx
+      });
+      // Crisp Bottom-Tap tactile transmission through braid & solid carbon tip!
+      if (hp.bottomTap > 0.04) {
+        R.lureNod = Math.max(R.lureNod || 0, hp.bottomTap * 0.13);
+        rod.tremble = Math.max(rod.tremble || 0, 0.44 + hp.bottomTap * 0.36);
+        line.vib = Math.max(line.vib || 0, 0.008 * hp.bottomTap);
+      }
+      enforceCameraSafeShell(R.lurePos, cam.position, 0.36, gazeY);
+      lure.group.scale.setScalar(TK.lureScale || 1);
+      lure.group.position.copy(R.lurePos);
+      lure.group.quaternion.copy(hp.quat);
+    } else if (R.state === 'fight' || R.state === 'landing') {
       // sat in the jaw: aim the lure's tie point at the mouth and let it hang from it
       const mouth = R.lurePos;
-      const fwd = R.fish && R.fish.group ? V[14].set(0, 0, 1).applyQuaternion(R.fish.group.quaternion).setY(0) : V[14].copy(R.lureHead);
+      const fwd = R.fish && R.fish.group ? V[14].set(0, 0, 1).applyQuaternion(R.fish.group.quaternion).setY(0) : V[14].set(0, 0, 1);
       if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, 1);
       fwd.normalize();
+      lure.group.scale.setScalar(0.82 * (TK.lureScale || 1));
+      lure.group.position.copy(R.lurePos);
       lure.group.rotation.set(0, Math.atan2(fwd.x, fwd.z), 0);
       lure.group.rotateX(-0.35 + Math.sin(R.t * 6) * 0.08);
       lure.group.updateMatrixWorld(true);
       const tie = V[15].copy(lure.tieLocal).applyMatrix4(lure.group.matrixWorld);
       lure.group.position.add(V[16].subVectors(mouth, tie));
-      lure.group.scale.setScalar(0.82);
     } else {
-    lure.group.lookAt(R.lurePos.x + R.lureHead.x, R.lurePos.y + Math.tan(pitchL), R.lurePos.z + R.lureHead.z);
+      enforceCameraSafeShell(R.lurePos, cam.position, 0.36, gazeY);
+      lure.group.scale.setScalar(TK.lureScale || 1);
+      lure.group.position.copy(R.lurePos);
+      const head = V[12].copy(R.lureVel); head.y = 0;
+      const hs = head.length();
+      if (hs > 0.02) R.lureHead = (R.lureHead || head.clone().normalize()).lerp(head.multiplyScalar(1 / hs), 1 - Math.exp(-8 * dt)).normalize();
+      else if (!R.lureHead) R.lureHead = new THREE.Vector3().subVectors(rod.tipPos, R.lurePos).setY(0).normalize();
+      lure.group.lookAt(R.lurePos.x + R.lureHead.x, R.lurePos.y - 0.15, R.lurePos.z + R.lureHead.z);
     }
-    const wob = R.state === 'retrieve' ? Math.hypot(R.lureVel.x, R.lureVel.z) : 0;
+    const wob = R.state === 'retrieve' ? Math.max(Math.hypot(R.lureVel.x, R.lureVel.z), R.wobEff || 0) : 0;
     const dtTwitch = (R.state === 'retrieve' && R.lastTwitch != null) ? (R.t - R.lastTwitch) : 99;
     const inTwitchRoll = dtTwitch >= 0 && dtTwitch < 0.45;
     let twitchRollZ = 0, twitchYaw = 0;
@@ -2319,12 +2694,12 @@ export function createLureMode(game) {
       lureFlash.visible = false;
       lureFlash.userData.keepHidden = true;
     }
-    lure.group.rotateZ(Math.sin(R.t * 18) * 0.35 * wob + twitchRollZ);
-    lure.group.rotateY(Math.sin(R.t * 18 + 1.2) * 0.12 * wob + twitchYaw);
+    if (twitchRollZ || twitchYaw) {
+      lure.group.rotateZ(twitchRollZ);
+      lure.group.rotateY(twitchYaw);
+    }
     lure.group.updateMatrixWorld(true);
     const tieW = R.state === 'fight' || R.state === 'landing' ? R.lurePos : (R.tieW || (R.tieW = new THREE.Vector3())).copy(lure.tieLocal).applyMatrix4(lure.group.matrixWorld);
-    // the line runs from the tip-top's ring (posed this frame) to the lure's tie or the jaw
-    rodLine.update();
     const ringSpan = rodLine.ring.distanceTo(tieW);
     if (R.state === 'snag') R.lineOut = ringSpan;
     else if (R.state === 'retrieve' && !R.bailOpen && !inp.down && R.linePullKg <= 0.06) {
@@ -2347,21 +2722,29 @@ export function createLureMode(game) {
     if (reel.setLineOut) reel.setLineOut(R.lineOut);
     if (lure.actionPart) lure.actionPart.rotation.z += dt * 40 * wob;
     if (lure.update) lure.update(dt, wob);
-    }
+  }
 
-  /* fish that follow the lure; the right action makes them strike */
+  /* fish that follow the lure; the right action + hydrological sweet spots make them strike */
   function followers(dt) {
     R.nextFollow -= dt;
     const fit = rigFit(spot.id, 'lure');
+    const lhb = lureHydroBonus(R.lurePos);
     if (R.state === 'retrieve' && R.nextFollow <= 0 && R.followers.length < 2 && !game.scared) {
       const ch = game.chumAt(R.lurePos);
       const nearS = ST.near(R.lurePos);
       const onEdge = nearS && nearS.edge < 2.8 ? nearS.item : null;
-      const rate = biteRate({ spotId: spot.id, mode: 'lure', chumActive: ch, time: game.timeName, depth: R.depth || 0 }) * fit * (onEdge ? onEdge.bonus : 0.8);
-      R.nextFollow = clamp(-Math.log(1 - Math.random()) * 50 / Math.max(0.05, rate), 1.5, 25);
+      const rate = biteRate({ spotId: spot.id, mode: 'lure', chumActive: ch, time: game.timeName, depth: R.depth || 0 }) * fit * (onEdge ? onEdge.bonus : 0.8) * lhb.rateMul;
+      R.nextFollow = clamp(-Math.log(1 - Math.random()) * 50 / Math.max(0.05, rate), 1.2, 25);
       let c = rollBite({ spotId: spot.id, mode: 'lure', lure: lureDef.id, chum: ch });
-      // the better fish live tight to cover
-      if (onEdge && c.kind === 'fish' && SPECIES[c.id]) c = makeCatch(c.id, SPECIES[c.id], Math.min(100, (c.q || 50) + 12 + Math.random() * 12));
+      // Coastal whitewater foam strongly favors lurking Seabass!
+      if (lhb.surfWhite && c.kind === 'fish' && SPECIES.seabass && Math.random() < 0.55) {
+        c = makeCatch('seabass', SPECIES.seabass, Math.min(100, Math.round((c.q || 55) + 10 + Math.random() * 14)));
+      }
+      // Better fish live tight to cover or along reservoir 18-26m submerged drop-off ledges
+      const qBoost = (onEdge ? 12 + Math.random() * 12 : 0) + lhb.qAdd;
+      if (qBoost > 0 && c.kind === 'fish' && SPECIES[c.id]) {
+        c = makeCatch(c.id, SPECIES[c.id], Math.min(100, Math.round((c.q || 50) + qBoost)));
+      }
       if (c.kind === 'fish' || c.kind === 'junk') {
         const model = hookedModel(game, c);
         const foHalf = (c.lengthCm || 28) / 200;
@@ -2380,19 +2763,20 @@ export function createLureMode(game) {
       const fo = R.followers[i];
       fo.t += dt;
       const sp = fo.c.kind === 'fish' ? SPECIES[fo.c.id] : null;
-      // interest rises when the lure moves the way this fish likes
-      const vmag = Math.hypot(R.lureVel.x, R.lureVel.z);
+      // interest rises when the lure moves the way this fish likes (including upstream water-flow vibe!)
+      const vmag = Math.max(Math.hypot(R.lureVel.x, R.lureVel.z), (R.wobEff || 0) * 0.7);
       const twitched = R.lastTwitch && R.t - R.lastTwitch < 0.6;
       const style = lureDef.action;
       let like = 0;
-      if (style === 'twitch') like = twitched ? 0.8 : vmag > 0.2 ? 0.25 : 0.1;
-      else if (style === 'hop') like = R.depth > 0.6 ? (twitched ? 0.7 : 0.3) : 0.1;
+      if (style === 'twitch') like = twitched ? 0.85 : vmag > 0.2 ? 0.32 : 0.1;
+      else if (style === 'hop') like = R.depth > 0.6 ? (twitched ? 0.75 : 0.32) : 0.1;
       else if (style === 'pop') like = twitched ? 0.9 : vmag < 0.1 ? 0.35 : 0.05;
-      else like = vmag > 0.3 ? 0.55 : 0.05;
+      else like = vmag > 0.3 ? 0.6 : 0.05;
       // a lure fluttering down on a slack line is the classic take: soft plastics and jigs most
       if (R.falling) like = Math.max(like, style === 'hop' || style === 'jig' ? 0.9 : style === 'steady' ? 0.5 : 0.3);
       const affinity = sp ? (sp.lure[lureDef.id] || 0.2) : 0.3;
-      fo.interest = clamp(fo.interest + (like * affinity * (0.78 + 0.22 * fit) - 0.18) * dt * 0.9, 0, 1);
+      const hydroInterest = lhb.rateMul > 1.2 ? 1.28 : 1.0;
+      fo.interest = clamp(fo.interest + (like * affinity * hydroInterest * (0.78 + 0.22 * fit) - 0.18) * dt * 0.9, 0, 1);
       const foHalf = fo.half || 0.16;
       const velDir = V[6].copy(R.lureVel);
       if (velDir.lengthSq() > 1e-6) velDir.normalize(); else velDir.subVectors(rod.tipPos, R.lurePos).setY(0).normalize();
@@ -2403,6 +2787,14 @@ export function createLureMode(game) {
       const wyFo = water.heightAt(fo.pos.x, fo.pos.z, game.time);
       const bedFo = wyFo - Math.max(0.2, spot.depthAt(fo.pos.x, fo.pos.z));
       fo.pos.y = clamp(fo.pos.y, bedFo + 0.08 + foHalf * 0.22, wyFo - 0.06);
+      if (fo._px != null && dt > 1e-4) {
+        const fvx = (fo.pos.x - fo._px) / dt, fvz = (fo.pos.z - fo._pz) / dt;
+        const subFo = wyFo - fo.pos.y;
+        if (fo.interest > 0.45 && subFo < 0.36 && Math.hypot(fvx, fvz) > 0.22) {
+          if (fx.fishWake) fx.fishWake(fo.pos.x, wyFo, fo.pos.z, fvx, fvz, foHalf * 2, subFo);
+        }
+      }
+      fo._px = fo.pos.x; fo._pz = fo.pos.z;
       fo.model.group.position.copy(fo.pos);
       fo.model.group.lookAt(R.lurePos);
       fo.model.animate(game.time, { speed: 1 + fo.interest * 1.5 });
@@ -2450,7 +2842,12 @@ export function createLureMode(game) {
     if (!R.fish.group.parent) scene.add(R.fish.group);
     // the fish starts where the lure is (not where the last one was landed)
     R.fishPos = R.lurePos.clone(); R.hookAt = R.lurePos.clone();
-    sfx.whoosh(0.6);
+    const hKg = !c ? 1 : c.kind === 'lurker' ? 28 : c.kind === 'shiba' ? (c.fakeKg || 12) : (c.weightKg || 1);
+    const isBigFish = hKg >= 2.5;
+    const whipPower = clamp(0.70 + Math.min(0.48, hKg / 8), 0.5, 1.35);
+    game._hookWhipAt = game.time;
+    if (sfx.hooksetWhip) sfx.hooksetWhip(whipPower, isBigFish);
+    else sfx.whoosh(0.6);
     bus.emit('hooked', { c, quality: 1 });
   };
   R.land = () => {

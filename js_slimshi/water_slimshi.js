@@ -14,8 +14,57 @@ const CUBEUV_DEFINES = {
   CUBEUV_MAX_MIP: '8.0'
 };
 
-const MAX_RIPPLES = 16;
+const MAX_RIPPLES = 48;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/* Continuous zero-GC wavelet allocator for pond & ocean surface ripples:
+   1. Coalesces ultra-dense sub-frame / micro-step emissions (< minSpacing & young age) in-place
+      so 60 Hz line-slicing, lure wakes & dorsal runs fuse into a silky Huygens Kelvin wave train
+      instead of burning all slots in a quarter-second.
+   2. When allocating a slot, selects expired slots first, or evicts the slot with the lowest
+      visible residual wave energy — never popping an active splash or wake ring mid-travel. */
+function pushRippleSlot(ripples, now, x, z, strength = 1, delay = 0, maxAge = 4.0, decay = 1.1) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(strength > 0)) return;
+  const s = clamp(strength, 0.015, 2.5);
+  const dly = delay > 0 ? delay : 0;
+  if (dly <= 0.008) {
+    // Minimum spacing merge for fresh continuous wakes (line cut / lure / cruising fish)
+    const minSpace = s < 0.48 ? 0.085 : 0.038;
+    const minSpace2 = minSpace * minSpace;
+    const maxMergeAge = s < 0.48 ? 0.052 : 0.026;
+    for (let i = 0; i < MAX_RIPPLES; i++) {
+      const r = ripples[i];
+      if (r.w <= 0) continue;
+      const age = now - r.z;
+      if (age < -0.005 || age > maxMergeAge) continue;
+      const dx = x - r.x, dz = z - r.y;
+      if (dx * dx + dz * dz < minSpace2) {
+        const wNew = Math.min(2.2, Math.max(r.w, s) + Math.min(r.w, s) * 0.16);
+        const blend = s / Math.max(1e-4, r.w + s);
+        r.x += dx * blend * 0.65;
+        r.y += dz * blend * 0.65;
+        r.z += (now - r.z) * blend * 0.5;
+        r.w = wNew;
+        return;
+      }
+    }
+  }
+  let bestIdx = 0;
+  let bestResidual = 1e9;
+  for (let i = 0; i < MAX_RIPPLES; i++) {
+    const r = ripples[i];
+    if (r.w <= 0.001) { bestIdx = i; bestResidual = -1; break; }
+    const age = now - r.z;
+    if (age > maxAge) { bestIdx = i; bestResidual = -1; break; }
+    // Protect scheduled delayed secondary rings (age < 0) with high priority
+    const residual = age < 0 ? r.w * 3.0 : r.w * Math.exp(-age * decay);
+    if (residual < bestResidual) {
+      bestResidual = residual;
+      bestIdx = i;
+    }
+  }
+  ripples[bestIdx].set(x, z, now + dly, s);
+}
 
 /* ---------- planar reflection (same maths as three's Reflector) ---------- */
 
@@ -118,15 +167,22 @@ vec3 rippleSlope(vec2 p) {
     vec4 r = uRip[i];
     if (r.w <= 0.0) continue;
     float age = uTime - r.z;
-    if (age < 0.0 || age > 4.0) continue;
-    vec2 d = p - r.xy;
-    float dist = length(d) + 1e-4;
+    if (age <= 0.0 || age > 4.2) continue;
+    vec2 d = p - (r.xy + uFlow * (age * 0.55));
+    float maxR = age * 0.58 + 0.52;
+    float d2 = dot(d, d);
+    if (d2 > maxR * maxR) continue;
+    float dist = sqrt(d2) + 1e-4;
     float front = age * 0.55;
     float x = dist - front;
-    float env = exp(-x * x * 18.0) * exp(-age * 1.1) * r.w;
-    float k = 28.0;
-    s += (d / dist) * cos(x * k) * k * env * 0.012;
+    float birth = smoothstep(0.0, 0.032, age) * smoothstep(0.0, 0.032, dist);
+    float env = exp(-x * x * 16.5) * exp(-age * 1.05) * birth * r.w;
+    // Primary gravity-capillary swell + crisp leading capillary shimmer for slicing wakes
+    float wave = cos(x * 27.0) * 27.0 + cos((x - 0.03) * 54.0) * 14.0 * exp(-age * 2.1);
+    s += (d / dist) * (wave * env * 0.0115);
   }
+  float smag = length(s);
+  if (smag > 0.42) s *= 0.42 / smag;
   return vec3(s.x, 0.0, s.y);
 }
 
@@ -342,7 +398,6 @@ export function createPond(opts = {}) {
   mesh.userData.water = true;
   mesh.frustumCulled = false;
 
-  let ri = 0;
   const pond = {
     mesh, mirror, uniforms, level, kind: 'pond', hide: [mesh],
     heightAt(x, z, t) {
@@ -351,9 +406,7 @@ export function createPond(opts = {}) {
       return level + w * 0.018 * uniforms.uWave.value;
     },
     addRipple(x, z, strength = 1, delay = 0) {
-      const r = ripples[ri];
-      r.set(x, z, uniforms.uTime.value + delay, strength);
-      ri = (ri + 1) % MAX_RIPPLES;
+      pushRippleSlot(ripples, uniforms.uTime.value, x, z, strength, delay, 4.2, 1.05);
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;
@@ -476,14 +529,25 @@ void main(){
   float detail = 1.0 - smoothstep(60.0, 500.0, dist);
   float near = 1.0 - smoothstep(4.0, 40.0, dist);
   vec3 N = normalize(vNormal + (n1 * vec3(1,0,1) * 0.42 + n2 * vec3(1,0,1) * 0.3) * detail + (n3 * vec3(1,0,1) * 0.22 + n4 * vec3(1,0,1) * 0.16) * near);
+  vec2 ripS = vec2(0.0);
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     vec4 r = uRip[i];
     if (r.w <= 0.0) continue;
     float age = uTime - r.z;
-    if (age < 0.0 || age > 3.0) continue;
-    vec2 d = uv - r.xy; float dd = length(d) + 1e-4; float x = dd - age * 1.2;
-    N.xz += (d / dd) * cos(x * 14.0) * exp(-x * x * 6.0) * exp(-age * 1.4) * r.w * 0.25;
+    if (age <= 0.0 || age > 3.2) continue;
+    vec2 d = uv - r.xy;
+    float maxR = age * 1.25 + 0.95;
+    float d2 = dot(d, d);
+    if (d2 > maxR * maxR) continue;
+    float dd = sqrt(d2) + 1e-4;
+    float x = dd - age * 1.2;
+    float birth = smoothstep(0.0, 0.035, age) * smoothstep(0.0, 0.04, dd);
+    float wave = cos(x * 14.0) + 0.42 * cos((x - 0.04) * 30.0) * exp(-age * 2.0);
+    ripS += (d / dd) * (wave * exp(-x * x * 5.8) * exp(-age * 1.35) * birth * r.w * 0.25);
   }
+  float ripMag = length(ripS);
+  if (ripMag > 0.48) ripS *= 0.48 / ripMag;
+  N.xz += ripS;
   N = normalize(N);
   if (cameraPosition.y < vWorld.y) {
     // seen from below: Snell's window (the sky through a 97° cone, rippling), and outside it
@@ -728,7 +792,6 @@ export function createOcean(opts = {}) {
     if (!hullObj) return;
     uniforms.uHullInv.value.copy(hullObj.matrixWorld).invert();
   };
-  let ri = 0;
   const baseAmp = amp;
   const ocean = {
     mesh, uniforms, level: 0, kind: 'ocean', hide: [mesh],
@@ -756,8 +819,7 @@ export function createOcean(opts = {}) {
       if (group) uniforms.uHullInv.value.copy(group.matrixWorld).invert();
     },
     addRipple(x, z, strength = 1, delay = 0) {
-      ripples[ri].set(x, z, uniforms.uTime.value + delay, strength);
-      ri = (ri + 1) % MAX_RIPPLES;
+      pushRippleSlot(ripples, uniforms.uTime.value, x, z, strength, delay, 3.2, 1.35);
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;

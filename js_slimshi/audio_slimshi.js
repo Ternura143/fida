@@ -103,7 +103,11 @@ export function initAudio() {
   master.gain.linearRampToValueAtTime(enabled ? finClamp(volume, 0, 1.5, 0.7) : 0, ctx.currentTime + 0.05);
 
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -14; comp.ratio.value = 3;
+  comp.threshold.value = -14;
+  comp.knee.value = 12;
+  comp.ratio.value = 3.2;
+  comp.attack.value = 0.004;
+  comp.release.value = 0.18;
   const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 35; hp.Q.value = 0.7;
   const hp2 = ctx.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 35; hp2.Q.value = 0.7;
   master.connect(hp); hp.connect(hp2); hp2.connect(comp); comp.connect(ctx.destination);
@@ -116,11 +120,12 @@ export function initAudio() {
   room();
 
   const order = [
-    'rip', 'ripMono', 'ripFluoro', 'ripFly', 'fizz', 'wash',
-    'plopS', 'plopB', 'splashB', 'splashS',
+    'rip', 'ripMono', 'ripFluoro', 'ripFly', 'fizz', 'meniscusZip', 'sicBraid', 'wash',
+    'plopS', 'plopB', 'splashB', 'splashS', 'popperCup', 'gillWash',
     'pawl', 'pawl1', 'pawl2', 'pawlH', 'pawlH1', 'pawlH2',
     'dragLoop', 'dragLoopH', 'groan', 'reel',
     'boilS', 'boilB', 'creak0', 'creak1', 'creak2',
+    'bambooRustle', 'bambooRustle2', 'stoneLap', 'stoneLap2', 'hullLap', 'hullLap2',
     'wallow', 'slap_bank', 'slap_deck', 'lineBreak'
   ];
   let w = null;
@@ -193,23 +198,60 @@ function stopLoops() {
   }
 }
 
-function loopNoise(name, { type = 'bandpass', freq = 600, q = 0.7, gain = 0.1, lfo = 0.2, lfoDepth = 0.5 }) {
+function loopNoise(name, { type = 'bandpass', freq = 600, q = 0.7, gain = 0.1, lfo = 0.2, lfoDepth = 0.5, lp = 0, panDrift = 0 }) {
   const src = noiseSrc();
   const f = ctx.createBiquadFilter();
   f.type = type;
-  f.frequency.value = finClamp(freq, 30, 16000, 600);
+  const baseF = finClamp(freq, 30, 14000, 600);
+  f.frequency.value = baseF;
   f.Q.value = finClamp(q, 0.1, 12, 0.7);
+  const ceil = lp > 0 ? ctx.createBiquadFilter() : null;
+  if (ceil) { ceil.type = 'lowpass'; ceil.frequency.value = finClamp(lp, 120, 14000, 3200); ceil.Q.value = 0.5; }
   const g = ctx.createGain();
   const baseG = Math.max(0, fin(gain, 0.1));
-  g.gain.value = baseG;
-  const l = ctx.createOscillator();
-  l.frequency.value = finClamp(lfo, 0.02, 12, 0.2);
-  const lg = ctx.createGain();
-  lg.gain.value = baseG * finClamp(lfoDepth, 0, 1, 0.5);
-  l.connect(lg); lg.connect(g.gain);
-  src.connect(f); f.connect(g); g.connect(duck);
-  src.start(); l.start();
-  loops[name] = { stop() { src.stop(); l.stop(); }, g, f };
+  g.gain.value = baseG * 0.72;
+
+  // Dual incommensurate LFOs modulate BOTH filter cutoff and gain together so gusts brighten
+  // naturally as they swell and sink into serene silence between breaths (zero flat static floor!)
+  const l1 = ctx.createOscillator();
+  const r1 = finClamp(lfo, 0.02, 8, 0.15);
+  l1.frequency.value = r1;
+  const lg1 = ctx.createGain();
+  const depth = finClamp(lfoDepth, 0, 0.95, 0.5);
+  lg1.gain.value = baseG * depth * 0.58;
+  const lf1 = ctx.createGain();
+  lf1.gain.value = baseF * depth * 0.34;
+
+  const l2 = ctx.createOscillator();
+  l2.frequency.value = finClamp(r1 * 1.618, 0.03, 11, 0.24);
+  const lg2 = ctx.createGain();
+  lg2.gain.value = baseG * depth * 0.32;
+
+  l1.connect(lg1); lg1.connect(g.gain);
+  l1.connect(lf1); lf1.connect(f.frequency);
+  l2.connect(lg2); lg2.connect(g.gain);
+
+  let pNode = null, lPan = null, lPanG = null;
+  if (panDrift > 0 && ctx.createStereoPanner) {
+    pNode = ctx.createStereoPanner();
+    lPan = ctx.createOscillator();
+    lPan.frequency.value = finClamp(r1 * 0.47, 0.02, 1.5, 0.06);
+    lPanG = ctx.createGain();
+    lPanG.gain.value = finClamp(panDrift, 0, 0.75, 0.35);
+    lPan.connect(lPanG); lPanG.connect(pNode.pan);
+    lPan.start();
+  }
+
+  src.connect(f);
+  if (ceil) { f.connect(ceil); ceil.connect(g); } else f.connect(g);
+  if (pNode) { g.connect(pNode); pNode.connect(duck); } else g.connect(duck);
+  src.start(); l1.start(); l2.start();
+  loops[name] = {
+    stop() {
+      try { src.stop(); l1.stop(); l2.stop(); if (lPan) lPan.stop(); } catch (_) {}
+    },
+    g, f
+  };
 }
 
 function scheduler(name, every, fn) {
@@ -222,22 +264,112 @@ function scheduler(name, every, fn) {
   loops[name].timer = setTimeout(tick, Math.max(0.2, fin(every(), 4)) * 1000);
 }
 
+/* Mountain-valley birdsong: authentic dual-syrinx harmonic portamento + distant valley reflection
+   (models Chinese Hwamei / mountain thrush phrasing, cuckoo two-note drop, or clear valley whistle) */
 function chirp() {
+  if (!ctx) return;
   const t = ctx.currentTime;
-  const n = 2 + ((Math.random() * 4) | 0);
-  const base = rand(2600, 4200);
-  for (let i = 0; i < n; i++) {
-    const o = ctx.createOscillator(); o.type = 'sine';
+  const pan0 = rand(-0.82, 0.82);
+  const distK = rand(0.38, 0.95); // distance perspective (far valley vs lakeside bamboo)
+  const species = Math.random();
+
+  const playSyrinxNote = (t0, fStart, fMid, fEnd, dur, pk, ratio2 = 1.498, pan = pan0, isEcho = false) => {
+    const o1 = ctx.createOscillator(); o1.type = 'sine';
+    const o2 = ctx.createOscillator(); o2.type = 'sine';
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+    lp.frequency.value = finClamp(isEcho ? 1900 + distK * 1200 : 2600 + distK * 2800, 900, 7200, 3400);
     const g = ctx.createGain();
-    const p = ctx.createStereoPanner(); p.pan.value = rand(-0.8, 0.8);
-    const t0 = t + i * rand(0.09, 0.16);
-    o.frequency.setValueAtTime(base * rand(0.9, 1.1), t0);
-    o.frequency.exponentialRampToValueAtTime(base * rand(1.2, 1.6), t0 + 0.05);
-    o.frequency.exponentialRampToValueAtTime(base * rand(0.8, 1.0), t0 + 0.09);
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.035, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.11);
-    o.connect(g); g.connect(p); p.connect(duck);
-    o.start(t0); o.stop(t0 + 0.13);
+    const g2 = ctx.createGain(); g2.gain.value = 0.22;
+    const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+
+    const fs = finClamp(fStart, 320, 6200, 2200);
+    const fm = finClamp(fMid, 320, 6500, 2600);
+    const fe = finClamp(fEnd, 320, 6200, 2000);
+    const d = Math.max(0.04, fin(dur, 0.14));
+
+    o1.frequency.setValueAtTime(fs, t0);
+    o1.frequency.exponentialRampToValueAtTime(fm, t0 + d * 0.42);
+    o1.frequency.exponentialRampToValueAtTime(fe, t0 + d);
+
+    o2.frequency.setValueAtTime(fs * ratio2, t0);
+    o2.frequency.exponentialRampToValueAtTime(fm * ratio2, t0 + d * 0.45);
+    o2.frequency.exponentialRampToValueAtTime(fe * ratio2, t0 + d);
+
+    const peakG = posGain(pk * distK * (isEcho ? 0.19 : 1), 0.00015);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peakG, t0 + Math.min(0.024, d * 0.25));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.03);
+
+    o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g);
+    if (p) { p.pan.value = finClamp(pan, -0.95, 0.95, 0); g.connect(p); p.connect(duck); }
+    else g.connect(duck);
+
+    o1.start(t0); o2.start(t0);
+    o1.stop(t0 + d + 0.045); o2.stop(t0 + d + 0.045);
+  };
+
+  if (species < 0.24) {
+    // Distant valley Cuckoo / Dove two-note hollow call ("布——谷——", major third / fourth drop)
+    const fTop = rand(620, 740);
+    const fBot = fTop * (Math.random() < 0.5 ? 0.794 : 0.75);
+    playSyrinxNote(t, fTop * 0.98, fTop, fTop * 0.99, 0.19, 0.026, 2.0, pan0, false);
+    playSyrinxNote(t + 0.31, fBot * 1.02, fBot, fBot * 0.97, 0.28, 0.024, 2.0, pan0, false);
+    // Distant mountain-wall acoustic reflection
+    playSyrinxNote(t + 0.17, fTop * 0.98, fTop, fTop * 0.99, 0.21, 0.026, 2.0, -pan0 * 0.55, true);
+    playSyrinxNote(t + 0.49, fBot * 1.02, fBot, fBot * 0.97, 0.30, 0.024, 2.0, -pan0 * 0.55, true);
+  } else if (species < 0.64) {
+    // Lyrical Hwamei / Blackbird liquid two-tone portamento phrase
+    const base = rand(1650, 2650);
+    const motif = [[1.0, 1.25, 1.12, 0.16], [1.18, 1.48, 1.32, 0.14], [1.28, 1.05, 0.88, 0.22]];
+    let cursor = t;
+    for (let i = 0; i < motif.length; i++) {
+      const [a, b, c, d] = motif[i];
+      const jit = rand(0.96, 1.04);
+      playSyrinxNote(cursor, base * a * jit, base * b * jit, base * c * jit, d, 0.028, 1.26, pan0, false);
+      if (distK < 0.72) {
+        playSyrinxNote(cursor + 0.155, base * a * jit, base * b * jit, base * c * jit, d * 1.08, 0.026, 1.26, -pan0 * 0.45, true);
+      }
+      cursor += d + rand(0.045, 0.095);
+    }
+  } else {
+    // Crisp bamboo-grove warbler / titmouse call
+    const n = 2 + ((Math.random() * 3) | 0);
+    const base = rand(2350, 3450);
+    for (let i = 0; i < n; i++) {
+      const t0 = t + i * rand(0.11, 0.17);
+      playSyrinxNote(t0, base * rand(0.92, 1.06), base * rand(1.18, 1.42), base * rand(0.86, 1.02), 0.11, 0.026, 1.335, pan0, false);
+    }
   }
+}
+
+/* Soft breeze brushing through bamboo & shoreline reed blades */
+function reedRustle() {
+  if (!ctx) return;
+  const buf = T(Math.random() < 0.5 ? 'bambooRustle' : 'bambooRustle2');
+  if (!buf) return;
+  play(buf, {
+    gain: rand(0.022, 0.048),
+    rate: rand(0.84, 1.16),
+    pan: rand(-0.82, 0.82),
+    bus: duck
+  });
+}
+
+/* Gentle wavelet lapping stone bank or wooden boat chine */
+function shoreLap(isHull = false) {
+  if (!ctx) return;
+  const key = isHull
+    ? (Math.random() < 0.5 ? 'hullLap' : 'hullLap2')
+    : (Math.random() < 0.5 ? 'stoneLap' : 'stoneLap2');
+  const buf = T(key);
+  if (!buf) return;
+  play(buf, {
+    gain: isHull ? rand(0.038, 0.078) : rand(0.026, 0.055),
+    rate: rand(0.86, 1.14),
+    pan: isHull ? (Math.random() < 0.5 ? rand(-0.78, -0.28) : rand(0.28, 0.78)) : rand(-0.68, 0.68),
+    bus: duck,
+    send: isHull ? 0.08 : 0.04
+  });
 }
 
 function croak() {
@@ -372,47 +504,52 @@ export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
   duck.gain.cancelScheduledValues(ctx.currentTime);
   safeTarget(duck.gain, 1, ctx.currentTime, 0.3);
   if (kind === 'sea') {
-    loopNoise('swell', { type: 'lowpass', freq: 500, q: 0.5, gain: 0.20, lfo: 0.11, lfoDepth: 0.75 });
-    loopNoise('hiss', { type: 'highpass', freq: 2400, q: 0.35, gain: 0.022, lfo: 0.13, lfoDepth: 0.85 });
-    loopNoise('hull', { type: 'bandpass', freq: 220, q: 1.2, gain: 0.055, lfo: 0.38, lfoDepth: 0.8 });
-    scheduler('gulls', () => rand(5, 14), gull);
+    loopNoise('swell', { type: 'lowpass', freq: 390, q: 0.52, gain: 0.17, lfo: 0.095, lfoDepth: 0.78, panDrift: 0.22 });
+    loopNoise('breeze', { type: 'bandpass', freq: 1250, q: 0.65, gain: 0.014, lfo: 0.08, lfoDepth: 0.88, lp: 3100, panDrift: 0.45 });
+    scheduler('hullLap', () => rand(1.8, 4.6), () => shoreLap(true));
+    scheduler('gulls', () => rand(6, 15), gull);
   } else if (kind === 'stream') {
-    loopNoise('rush', { type: 'bandpass', freq: 900, q: 0.4, gain: 0.068, lfo: 0.22, lfoDepth: 0.32 });
-    loopNoise('roar', { type: 'lowpass', freq: 260, q: 0.45, gain: 0.085, lfo: 0.09, lfoDepth: 0.28 });
-    loopNoise('riffle', { type: 'bandpass', freq: 1850, q: 0.9, gain: 0.018, lfo: 0.48, lfoDepth: 0.45 });
+    loopNoise('rush', { type: 'bandpass', freq: 780, q: 0.55, gain: 0.052, lfo: 0.21, lfoDepth: 0.42, lp: 2800, panDrift: 0.25 });
+    loopNoise('roar', { type: 'lowpass', freq: 240, q: 0.48, gain: 0.072, lfo: 0.09, lfoDepth: 0.34 });
+    loopNoise('riffle', { type: 'bandpass', freq: 1620, q: 1.05, gain: 0.013, lfo: 0.44, lfoDepth: 0.58, lp: 3400, panDrift: 0.48 });
+    scheduler('stoneLap', () => rand(1.6, 4.2), () => shoreLap(false));
+    scheduler('reeds', () => rand(4.5, 11), reedRustle);
     if (nightK > 0.5) scheduler('owl', () => rand(9, 20), owl);
-    else scheduler('birds', () => rand(3, 9), Math.random() < 0.5 ? chirp : dipper);
+    else scheduler('birds', () => rand(3.2, 9.5), Math.random() < 0.6 ? chirp : dipper);
   } else if (kind === 'ice') {
-    loopNoise('wind', { type: 'bandpass', freq: 520, q: 0.6, gain: 0.068, lfo: 0.06, lfoDepth: 0.85 });
-    loopNoise('gust', { type: 'highpass', freq: 2200, q: 0.35, gain: 0.012, lfo: 0.17, lfoDepth: 0.9 });
+    loopNoise('wind', { type: 'bandpass', freq: 440, q: 0.72, gain: 0.052, lfo: 0.055, lfoDepth: 0.88, lp: 1850, panDrift: 0.5 });
+    loopNoise('gust', { type: 'bandpass', freq: 1450, q: 0.85, gain: 0.008, lfo: 0.12, lfoDepth: 0.92, lp: 2900, panDrift: 0.55 });
     scheduler('boom', () => rand(14, 40), iceBoom);
     if (nightK > 0.5) scheduler('owl', () => rand(10, 24), owl);
   } else if (kind === 'coast') {
-    loopNoise('swell', { type: 'lowpass', freq: 420, q: 0.5, gain: 0.19, lfo: 0.09, lfoDepth: 0.8 });
-    loopNoise('hiss', { type: 'highpass', freq: 2000, q: 0.35, gain: 0.036, lfo: 0.09, lfoDepth: 0.9 });
-    scheduler('break', () => rand(5, 9), breaker);
-    scheduler('gulls', () => rand(5, 14), gull);
+    loopNoise('swell', { type: 'lowpass', freq: 380, q: 0.52, gain: 0.16, lfo: 0.085, lfoDepth: 0.82, panDrift: 0.28 });
+    loopNoise('breeze', { type: 'bandpass', freq: 1380, q: 0.62, gain: 0.018, lfo: 0.09, lfoDepth: 0.9, lp: 3300, panDrift: 0.42 });
+    scheduler('break', () => rand(5, 9.5), breaker);
+    scheduler('stoneLap', () => rand(2.2, 5.2), () => shoreLap(false));
+    scheduler('gulls', () => rand(5.5, 14), gull);
   } else {
-    loopNoise('lap', { type: 'bandpass', freq: 640, q: 0.85, gain: 0.042, lfo: 0.5, lfoDepth: 0.78 });
-    loopNoise('wind', { type: 'lowpass', freq: 380, q: 0.45, gain: 0.048, lfo: 0.07, lfoDepth: 0.68 });
+    loopNoise('lap', { type: 'bandpass', freq: 520, q: 0.92, gain: 0.026, lfo: 0.36, lfoDepth: 0.84, lp: 1950, panDrift: 0.32 });
+    loopNoise('wind', { type: 'lowpass', freq: 320, q: 0.48, gain: 0.032, lfo: 0.065, lfoDepth: 0.78, panDrift: 0.38 });
+    scheduler('stoneLap', () => rand(2.4, 6.2), () => shoreLap(false));
+    scheduler('reeds', () => rand(3.8, 9.5), reedRustle);
     if (kind === 'ditch') {
-      loopNoise('traffic', { type: 'lowpass', freq: 160, q: 0.5, gain: 0.095, lfo: 0.05, lfoDepth: 0.3 });
-      scheduler('cars', () => rand(5, 12), car);
+      loopNoise('traffic', { type: 'lowpass', freq: 155, q: 0.5, gain: 0.078, lfo: 0.05, lfoDepth: 0.35 });
+      scheduler('cars', () => rand(6, 14), car);
     }
     if (nightK > 0.5) {
-      scheduler('frogs', () => rand(1.5, 4), croak);
-      const o = ctx.createOscillator(); o.frequency.value = 4700;
-      const am = ctx.createOscillator(); am.frequency.value = 38;
-      const ag = ctx.createGain(); ag.gain.value = 0.0055;
-      const g = ctx.createGain(); g.gain.value = 0.0055;
+      scheduler('frogs', () => rand(1.8, 4.5), croak);
+      const o = ctx.createOscillator(); o.frequency.value = 4580;
+      const am = ctx.createOscillator(); am.frequency.value = 34;
+      const ag = ctx.createGain(); ag.gain.value = 0.0042;
+      const g = ctx.createGain(); g.gain.value = 0.0042;
       am.connect(ag); ag.connect(g.gain); o.connect(g); g.connect(duck);
       o.start(); am.start();
       loops.insects = { stop() { o.stop(); am.stop(); } };
     } else {
-      scheduler('birds', () => rand(2, 7), chirp);
+      scheduler('birds', () => rand(2.8, 8.2), chirp);
     }
   }
-  if (rainK > 0) loopNoise('rain', { type: 'highpass', freq: 1500, q: 0.25, gain: 0.075 * rainK, lfo: 0.3, lfoDepth: 0.15 });
+  if (rainK > 0) loopNoise('rain', { type: 'bandpass', freq: 1750, q: 0.42, gain: 0.058 * rainK, lfo: 0.24, lfoDepth: 0.22, lp: 4600 });
 }
 
 /* ---------- one-shot sounds ---------- */
@@ -516,6 +653,40 @@ export const sfx = {
     sTip.connect(fTip); fTip.connect(lpTip); lpTip.connect(gTip); gTip.connect(sfxBus);
     sTip.start(tTip); sTip.stop(tTip + dur + 0.05);
   },
+  /* Fly-cast backcast golden sweet-spot cue:
+     Feather-light tapered fly-line aerodynamic taut snap + warm harmonic air whisper */
+  flySweet(power = 0.7) {
+    if (!ctx) return;
+    const p = finClamp(power, 0.2, 1.4, 0.7);
+    const t = ctx.currentTime;
+    // Layer 1: Crisp, gentle air-shear tip snap as the backcast loop straightens
+    const s = noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(920, t);
+    bp.frequency.exponentialRampToValueAtTime(1720 + p * 320, t + 0.045);
+    bp.frequency.exponentialRampToValueAtTime(1080, t + 0.16);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600;
+    const g = ctx.createGain();
+    env(g, t, 0.012, 0.032 + p * 0.018, 0.15);
+    s.connect(bp); bp.connect(lp); lp.connect(g); g.connect(sfxBus);
+    s.start(t); s.stop(t + 0.22);
+
+    // Layer 2: Soft warm harmonic breath (pure sine fifth, zero harshness)
+    [[587.33, 0.020, 0.19], [880.0, 0.012, 0.15]].forEach(([fq, pk, dec], idx) => {
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(fq, t + idx * 0.012);
+      const og = ctx.createGain();
+      env(og, t + idx * 0.012, 0.008, pk * (0.8 + 0.2 * p), dec);
+      o.connect(og); og.connect(sfxBus);
+      const r = room();
+      if (r) {
+        const sg = ctx.createGain(); sg.gain.value = 0.12;
+        og.connect(sg); sg.connect(r);
+        o.onended = () => { try { o.disconnect(); og.disconnect(); sg.disconnect(); } catch (_) {} };
+      }
+      o.start(t + idx * 0.012); o.stop(t + idx * 0.012 + dec + 0.04);
+    });
+  },
   /* Bait, sinker, float or lure entering the water (3-layer physical plop, zero sine sweep) */
   plop(size = 0.3) {
     const k = finClamp(size, 0.04, 1.2, 0.3);
@@ -525,14 +696,74 @@ export const sfx = {
       pan: rand(-0.1, 0.1)
     });
   },
-  /* Fish jump, surface break, or net splash (low surge + mid wet slap + fine droplet tail) */
-  splash(size = 1) {
+  /* Fish jump, trophy surface break, or landing-net scoop:
+     3-layer stereo hydrodynamic synthesis (1: low water-cavity thump, 2: stereo mid wave churn,
+     3: high falling water-droplet scatter, strictly lowpassed <= 4.6 kHz with zero synth distortion) */
+  splash(size = 1, panHint = null) {
     const k = finClamp(size, 0.08, 1.6, 0.8);
+    const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.15, 0.15);
     play(splashBuf(k), {
-      gain: 0.18 + k * 0.28,
+      gain: 0.15 + k * 0.24,
       rate: finClamp(1.18 - k * 0.22 + rand(-0.04, 0.04), 0.68, 1.35, 1),
-      pan: rand(-0.15, 0.15)
+      pan: basePan
     });
+    if (!ctx || k < 0.22) return;
+    const t = ctx.currentTime;
+    const w = clamp((k - 0.18) / 1.15, 0.08, 1);
+
+    // 1. Low-frequency water-cavity plunge & displacement ("低频水体空腔闷响", 76-185 Hz)
+    {
+      const sCav = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.88;
+      bp.frequency.setValueAtTime(168 - w * 28, t);
+      bp.frequency.exponentialRampToValueAtTime(76, t + 0.18 + w * 0.22);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 275;
+      const g = ctx.createGain();
+      env(g, t, 0.006, 0.065 + w * 0.21, 0.20 + w * 0.26);
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      sCav.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = finClamp(basePan * 0.6, -1, 1, 0); g.connect(p); p.connect(sfxBus); }
+      else g.connect(sfxBus);
+      sCav.start(t); sCav.stop(t + 0.52);
+    }
+
+    // 2. Mid-frequency stereo wave churn & net-rim wash ("中频浪花翻涌", 320-1180 Hz)
+    const spread = 0.16 + w * 0.24;
+    [-1, 1].forEach((side, idx) => {
+      const t0 = t + 0.005 + idx * 0.011;
+      const sMid = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.74;
+      bp.frequency.setValueAtTime(760 - idx * 90, t0);
+      bp.frequency.exponentialRampToValueAtTime(320 + w * 60, t0 + 0.24 + w * 0.26);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2250;
+      const g = ctx.createGain();
+      env(g, t0, 0.008, (0.042 + w * 0.105) * (idx === 0 ? 1 : 0.92), 0.26 + w * 0.30);
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      sMid.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = finClamp(basePan + side * spread, -0.95, 0.95, 0); g.connect(p); p.connect(sfxBus); }
+      else g.connect(sfxBus);
+      sMid.start(t0); sMid.stop(t0 + 0.64);
+    });
+
+    // 3. High-frequency falling water-droplet scatter tail ("高频水珠散落", <= 4.5 kHz, zero hiss)
+    const dropCount = 2 + Math.round(w * 4);
+    for (let i = 0; i < dropCount; i++) {
+      const td = t + 0.038 + i * (0.028 + rand(0.006, 0.026));
+      const sDr = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.05;
+      const f0 = rand(1850, 3250);
+      bp.frequency.setValueAtTime(f0, td);
+      bp.frequency.exponentialRampToValueAtTime(f0 * 0.66, td + 0.08 + w * 0.07);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4500;
+      const g = ctx.createGain();
+      const fall = Math.pow(1 - i / (dropCount + 1), 0.85);
+      env(g, td, 0.004, (0.018 + w * 0.042) * fall, 0.075 + rand(0.02, 0.08));
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      sDr.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = finClamp(basePan + rand(-0.48, 0.48), -0.95, 0.95, 0); g.connect(p); p.connect(sfxBus); }
+      else g.connect(sfxBus);
+      sDr.start(td); sDr.stop(td + 0.22);
+    }
   },
   /* Fish slapping down on deck planks, bank, ice, or rock */
   deckSlap(size = 0.6, surface = 'deck') {
@@ -575,11 +806,14 @@ export const sfx = {
       o.start(t + i * 0.09); o2.start(t + i * 0.09); o.stop(t + i * 0.09 + 1.6); o2.stop(t + i * 0.09 + 1.6);
     });
   },
-  thud() {
+  thud(power = 0.85) {
     if (!ctx) return;
+    const p = finClamp(power, 0.05, 1.5, 0.85);
     const t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.18);
-    const g = ctx.createGain(); env(g, t, 0.002, 0.5, 0.2);
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(148 + p * 18, t);
+    o.frequency.exponentialRampToValueAtTime(48, t + 0.18);
+    const g = ctx.createGain(); env(g, t, 0.002, 0.46 * p, 0.20);
     o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.25);
   },
   coin() {
@@ -611,13 +845,164 @@ export const sfx = {
     o.connect(g2); g2.connect(sfxBus); o.start(t); o.stop(t + 1.4);
     setTimeout(() => sfx.splash(1.6), 350);
   },
-  /* Legacy per-slice caller hook: sets a gentle sustained floor without injecting periodic
-     4 Hz sawtooth bumps (which previously caused "blub-blub" amplitude/pitch pumping). */
+  /* Tianyuan Deng Gang signature double-handed big-game rod hookset ("猛提大物竿刺鱼"):
+     Stage 1: Hollow high-modulus carbon blank air-cleaving whip (150 -> 860 Hz)
+     Stage 2: Taut mainline ripping violently up out of the water skin ("呲啪！")
+     Stage 3 (heavyHit): Deep 58-95 Hz underwater fish-jaw hydrodynamic lock thud +
+              rising taut wind-line onset singing ("嗡——呜——")! */
+  hooksetWhip(power = 0.7, heavyHit = false, { skipBlank = false, skipRip = false } = {}) {
+    if (!ctx) return;
+    const p = finClamp(power, 0.15, 1.5, 0.7);
+    const hVal = typeof heavyHit === 'number' ? finClamp(heavyHit, 0, 1.4, 0) : (heavyHit ? 0.92 : 0);
+    const t = ctx.currentTime;
+    lastWhipAt = t;
+
+    // Stage 1: Hollow high-carbon blank aerodynamic whip (150 -> 860 Hz)
+    if (!skipBlank) {
+      const sBlank = noiseSrc();
+      const bpLo = ctx.createBiquadFilter(); bpLo.type = 'bandpass'; bpLo.Q.value = 0.92;
+      bpLo.frequency.setValueAtTime(150, t);
+      bpLo.frequency.exponentialRampToValueAtTime(finClamp(490 + p * 220, 320, 820, 620), t + 0.068);
+      bpLo.frequency.exponentialRampToValueAtTime(175, t + 0.24);
+      const gLo = ctx.createGain();
+      env(gLo, t, 0.042, 0.16 + p * 0.18, 0.20);
+      sBlank.connect(bpLo); bpLo.connect(gLo); gLo.connect(sfxBus);
+      sBlank.start(t); sBlank.stop(t + 0.28);
+
+      const sWhip = noiseSrc();
+      const bpHi = ctx.createBiquadFilter(); bpHi.type = 'bandpass'; bpHi.Q.value = 1.38;
+      const tW = t + 0.012;
+      bpHi.frequency.setValueAtTime(240, tW);
+      bpHi.frequency.exponentialRampToValueAtTime(finClamp(680 + p * 260, 520, 1080, 860), tW + 0.058);
+      bpHi.frequency.exponentialRampToValueAtTime(310, tW + 0.21);
+      const lpHi = ctx.createBiquadFilter(); lpHi.type = 'lowpass'; lpHi.frequency.value = 3800;
+      const gHi = ctx.createGain();
+      env(gHi, tW, 0.032, 0.075 + p * 0.105, 0.18);
+      sWhip.connect(bpHi); bpHi.connect(lpHi); lpHi.connect(gHi); gHi.connect(sfxBus);
+      sWhip.start(tW); sWhip.stop(tW + 0.25);
+    }
+
+    // Stage 2: Mainline ripping up off the water surface film ("呲啪！" meniscus tear)
+    if (!skipRip) {
+      const tRip = t + (skipBlank ? 0.006 : 0.036);
+      const panR = finClamp(panSmooth * 0.75, -0.85, 0.85, 0);
+      const pNode = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pNode) { pNode.pan.value = panR; pNode.connect(fightBus); }
+      const destR = pNode || fightBus;
+
+      // Silk meniscus zipper tear (1.4k -> 4.6k Hz upward snap)
+      const sRip = noiseSrc();
+      const fRip = ctx.createBiquadFilter(); fRip.type = 'bandpass'; fRip.Q.value = 2.75;
+      fRip.frequency.setValueAtTime(1420, tRip);
+      fRip.frequency.exponentialRampToValueAtTime(finClamp(3450 + p * 1250, 2200, 5100, 4300), tRip + 0.052);
+      fRip.frequency.exponentialRampToValueAtTime(1850, tRip + 0.135);
+      const lpRip = ctx.createBiquadFilter(); lpRip.type = 'lowpass'; lpRip.frequency.value = 5800;
+      const gRip = ctx.createGain();
+      env(gRip, tRip, 0.007, 0.068 + p * 0.078, 0.125);
+      sRip.connect(fRip); fRip.connect(lpRip); lpRip.connect(gRip); gRip.connect(destR);
+      sRip.start(tRip); sRip.stop(tRip + 0.16);
+
+      // Crisp wet surface-film release pop ("啪！")
+      const zBuf = T('meniscusZip');
+      if (zBuf) {
+        play(zBuf, { gain: 0.085 + p * 0.08, rate: 1.18 + p * 0.16, pan: panR, bus: fightBus, at: tRip - t, offset: Math.random() * 1.2 });
+      }
+      const sPop = noiseSrc();
+      const fPop = ctx.createBiquadFilter(); fPop.type = 'bandpass'; fPop.Q.value = 1.65;
+      fPop.frequency.setValueAtTime(920, tRip);
+      fPop.frequency.exponentialRampToValueAtTime(480, tRip + 0.042);
+      const gPop = ctx.createGain();
+      env(gPop, tRip, 0.0025, 0.072 + p * 0.065, 0.045);
+      sPop.connect(fPop); fPop.connect(gPop); gPop.connect(destR);
+      sPop.start(tRip); sPop.stop(tRip + 0.065);
+
+      line.sliceFloor = Math.max(line.sliceFloor || 0, 0.34 + p * 0.22);
+      line.sliceHold = Math.max(line.sliceHold || 0, 0.26);
+    }
+
+    // Stage 3: Heavy fish jaw-lock hydrodynamic thud (58-95 Hz) + taut wind-line onset ("嗡——呜——")
+    if (hVal > 0.05) {
+      const tHit = t + (skipBlank ? 0.022 : 0.072);
+      const hk = clamp(hVal, 0.15, 1.35);
+      const panH = finClamp(panSmooth * 0.65, -0.8, 0.8, 0);
+      const pHit = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pHit) { pHit.pan.value = panH; pHit.connect(fightBus); }
+      const destH = pHit || fightBus;
+
+      // 58-95 Hz sub-surface solid jaw-set water-column thud ("咚！")
+      const oThud = ctx.createOscillator(); oThud.type = 'sine';
+      oThud.frequency.setValueAtTime(finClamp(95 - hk * 8, 78, 95, 90), tHit);
+      oThud.frequency.exponentialRampToValueAtTime(58, tHit + 0.19 + hk * 0.06);
+      const gThud = ctx.createGain();
+      env(gThud, tHit, 0.004, 0.24 + hk * 0.26, 0.22 + hk * 0.08);
+      oThud.connect(gThud); gThud.connect(destH);
+      oThud.start(tHit); oThud.stop(tHit + 0.34);
+
+      const sWater = noiseSrc();
+      const bpWat = ctx.createBiquadFilter(); bpWat.type = 'bandpass'; bpWat.Q.value = 1.32;
+      bpWat.frequency.setValueAtTime(88, tHit);
+      bpWat.frequency.exponentialRampToValueAtTime(60, tHit + 0.22);
+      const lpWat = ctx.createBiquadFilter(); lpWat.type = 'lowpass'; lpWat.frequency.value = 165;
+      const gWat = ctx.createGain();
+      env(gWat, tHit, 0.005, 0.16 + hk * 0.18, 0.24);
+      sWater.connect(bpWat); bpWat.connect(lpWat); lpWat.connect(gWat); gWat.connect(destH);
+      sWater.start(tHit); sWater.stop(tHit + 0.30);
+
+      // Taut wind-line & hollow carbon blank onset resonance ("嗡——呜——！")
+      const tSing = tHit + 0.024;
+      const singDur = 0.38 + hk * 0.24;
+      const fStart = finClamp(315 + hk * 35, 310, 420, 335);
+      const fPeak = finClamp(435 + hk * 155, 380, 680, 510);
+
+      const oStr1 = ctx.createOscillator(); oStr1.type = 'sine';
+      const oStr2 = ctx.createOscillator(); oStr2.type = 'sine';
+      oStr1.frequency.setValueAtTime(fStart, tSing);
+      oStr1.frequency.exponentialRampToValueAtTime(fPeak, tSing + singDur * 0.45);
+      oStr1.frequency.exponentialRampToValueAtTime(fStart * 1.08, tSing + singDur);
+      oStr2.frequency.setValueAtTime(fStart * 2, tSing);
+      oStr2.frequency.exponentialRampToValueAtTime(fPeak * 2, tSing + singDur * 0.45);
+      oStr2.frequency.exponentialRampToValueAtTime(fStart * 2.16, tSing + singDur);
+
+      const gS1 = ctx.createGain();
+      const gS2 = ctx.createGain(); gS2.gain.value = 0.26;
+      env(gS1, tSing, 0.032, (0.038 + hk * 0.048), singDur);
+      oStr1.connect(gS1); oStr2.connect(gS2); gS2.connect(gS1); gS1.connect(destH);
+      oStr1.start(tSing); oStr2.start(tSing);
+      oStr1.stop(tSing + singDur + 0.05); oStr2.stop(tSing + singDur + 0.05);
+
+      // Prime continuous Aeolian & meniscus channels for seamless handoff into the fight run
+      line.aeolianFloor = Math.max(line.aeolianFloor || 0, 0.42 + hk * 0.35);
+      line.aeolianHold = Math.max(line.aeolianHold || 0, 0.46);
+      line.sliceFloor = Math.max(line.sliceFloor || 0, 0.45 + hk * 0.25);
+      line.sliceHold = Math.max(line.sliceHold || 0, 0.38);
+    }
+  },
+  strike(power = 0.7, heavyHit = false) {
+    sfx.hooksetWhip(power, heavyHit);
+  },
+  /* Per-slice caller hook: sustains continuous meniscus slice floor and adds a silky
+     surface-tension tear shimmer on strong rips without periodic pumping. */
   lineSlice(level = 0.5) {
     const lv = finClamp(level, 0, 1, 0);
     if (!ctx || lv < 0.05) return;
-    line.sliceFloor = Math.max(line.sliceFloor || 0, lv * 0.35);
-    line.sliceHold = 0.32;
+    line.sliceFloor = Math.max(line.sliceFloor || 0, lv * 0.52);
+    line.sliceHold = 0.34;
+    const now = ctx.currentTime;
+    if (lv > 0.42 && now - lastSliceAccentAt > 0.22) {
+      lastSliceAccentAt = now;
+      const s = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.4;
+      bp.frequency.setValueAtTime(finClamp(1550 + lv * 1450, 1400, 3800, 2200), now);
+      bp.frequency.exponentialRampToValueAtTime(finClamp(2450 + lv * 2100, 1800, 5000, 3400), now + 0.09);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5600;
+      const g = ctx.createGain();
+      env(g, now, 0.018, 0.022 + lv * 0.032, 0.14);
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      s.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = finClamp(panSmooth, -0.9, 0.9, 0); g.connect(p); p.connect(fightBus); }
+      else g.connect(fightBus);
+      s.start(now); s.stop(now + 0.19);
+    }
   },
   /* Fish porpoising at the surface: wet rounded flank roll */
   porpoise(size = 0.5) {
@@ -630,17 +1015,41 @@ export const sfx = {
    Each channel is a small persistent WebAudio graph faded smoothly via setTargetAtTime. */
 
 const cont = { reel: 0, gear: 3, drag: 0, creak: 0, cut: 0, sing: 0, heart: 0 };
-const line = { pan: 0, v: 0, d: 0.25, sliceFloor: 0, sliceHold: 0 };
+const line = {
+  pan: 0, v: 0, d: 0.26, tens: 0.5, loadKg: 0, modeId: 'tai',
+  hasTens: false, hasLoad: false, hasMode: false,
+  sliceFloor: 0, sliceHold: 0, aeolianFloor: 0, aeolianHold: 0
+};
 const fight = { on: false, paid: 0, tension: 0, lineKg: 1, near: 0, t: 0, behaviour: null, kg: 0 };
 const rig = { reel: 'spin', size: 1, line: 'braid' };
-let vBad = 0, paidPrev = 0, payRate = 0, vSmooth = 0, panSmooth = 0, excite = 0, creakT = 0, duckCur = 1, heartPhase = 0;
+let liveModeId = 'tai', lastWhipAt = -10, lastStrikeBusAt = -10, lastSliceAccentAt = -10;
+let vBad = 0, paidPrev = 0, payRate = 0, vSmooth = 0, panSmooth = 0, panPrev = 0;
+let excite = 0, creakT = 0, duckCur = 1, heartPhase = 0, sliceMix = 0, aeolianMix = 0;
 const nodes = {};
 
-export function setLineState(pan, v, d) {
-  if (tap) tap('line', [pan, v, d]);
+export function setLineState(pan, speed, diamMm = 0.26, tension = 0.5, loadKg = 0, modeId = 'tai') {
+  if (tap) tap('line', [pan, speed, diamMm, tension, loadKg, modeId]);
   line.pan = finClamp(pan, -1, 1, 0);
-  line.v = Math.max(0, fin(v, 0));
-  if (d && Number.isFinite(d) && d > 0) line.d = clamp(d, 0.06, 2.0);
+  line.v = Math.max(0, fin(speed, 0));
+  if (diamMm != null && Number.isFinite(diamMm) && diamMm > 0) line.d = clamp(diamMm, 0.06, 2.0);
+  if (arguments.length >= 4 && tension != null && Number.isFinite(tension)) {
+    line.tens = clamp(tension, 0, 1.25);
+    line.hasTens = true;
+  } else {
+    line.hasTens = false;
+  }
+  if (arguments.length >= 5 && loadKg != null && Number.isFinite(loadKg)) {
+    line.loadKg = Math.max(0, loadKg);
+    line.hasLoad = true;
+  } else {
+    line.hasLoad = false;
+  }
+  if (arguments.length >= 6 && typeof modeId === 'string' && modeId) {
+    line.modeId = modeId;
+    line.hasMode = true;
+  } else {
+    line.hasMode = false;
+  }
 }
 
 export function setRig(reel, size = 1, lineKind = 'braid') {
@@ -682,19 +1091,66 @@ function ensure(name, build) {
   return nodes[name];
 }
 
-export function fightMix() { return { pay: payRate, excite, duck: duckCur }; }
+export function fightMix() {
+  return { pay: payRate, excite, duck: duckCur, slice: sliceMix, aeolian: aeolianMix };
+}
 
-/* Crisp discrete metallic drag pawl click (spinning spool bell vs heavy conventional brass clicker) */
-export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0) {
+/* Crisp discrete metallic drag pawl click:
+   Synthesizes spring-leaf gear impact + multi-overtone forged aluminum spool bell (spin)
+   or machined brass/steel dog-ratchet housing resonance (heavy/conv/fly), with subtle
+   early-reflection micro-space at slow payout speeds and zero harshness. */
+export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0, vel = 0.42) {
   if (!ctx) return;
+  const gVal = finClamp(gain, 0, 0.8, 0.06);
+  if (gVal < 0.0008) return;
+  const pVal = finClamp(pan, -1, 1, 0);
+  const atOff = Math.max(0, fin(at, 0));
+  const v = finClamp(vel, 0, 1.2, 0.42);
   const n = (Math.random() * 3) | 0;
+  // Subtle mechanical micro-reverb when clicks are discrete and well-separated
+  const roomSend = (heavy ? 0.085 : 0.115) * clamp(1.15 - v * 0.65, 0.25, 1);
   play(T((heavy ? 'pawlH' : 'pawl') + (n ? n : '')), {
-    gain: finClamp(gain, 0, 0.8, 0.06),
+    gain: gVal * 0.92,
     bus: fightBus,
-    rate: rand(0.95, 1.06),
-    pan: finClamp(pan, -1, 1, 0),
-    at: Math.max(0, fin(at, 0))
+    rate: rand(0.95, 1.06) * (0.97 + v * 0.08),
+    pan: pVal,
+    at: atOff,
+    send: roomSend
   });
+
+  // Multi-overtone metallic spring-leaf & spool-skirt / ratchet-gear modal partials
+  const t0 = ctx.currentTime + atOff;
+  const jit = rand(0.975, 1.028);
+  const pNode = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  if (pNode) { pNode.pan.value = pVal; pNode.connect(fightBus); }
+  const dest = pNode || fightBus;
+
+  // 1) Crisp spring-blade tooth snap (filtered velvet transient, lowpassed to prevent piercing)
+  const s = noiseSrc();
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+  bp.frequency.value = (heavy ? 1980 : 3750) * jit * (0.94 + v * 0.12);
+  bp.Q.value = heavy ? 2.1 : 2.6;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.value = heavy ? 5600 : 7400;
+  const sg = ctx.createGain();
+  env(sg, t0, 0.0007, gVal * (heavy ? 0.34 : 0.28), heavy ? 0.012 : 0.009);
+  s.connect(bp); bp.connect(lp); lp.connect(sg); sg.connect(dest);
+  s.start(t0); s.stop(t0 + 0.03);
+
+  // 2) Inharmonic metallic spool-bell / brass-gear partials (Shimano Stella skirt ring vs offshore dog)
+  const modes = heavy
+    ? [[1340, 0.22, 0.022], [2490, 0.14, 0.016], [3680, 0.06, 0.011]]
+    : [[2920, 0.20, 0.030], [4580, 0.13, 0.022], [6140, 0.055, 0.014]];
+  const ringScale = clamp(1.12 - v * 0.35, 0.62, 1.12);
+  for (let i = 0; i < modes.length; i++) {
+    const [fq, relG, dec] = modes[i];
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(fq * jit * (0.98 + v * 0.04), t0);
+    const mg = ctx.createGain();
+    env(mg, t0, 0.0006, gVal * relG * (0.75 + 0.35 * v), dec * ringScale);
+    o.connect(mg); mg.connect(dest);
+    o.start(t0); o.stop(t0 + dec * ringScale + 0.015);
+  }
 }
 
 export function updateAudio(dtRaw) {
@@ -730,24 +1186,27 @@ export function updateAudio(dtRaw) {
     safeTarget(nodes.reel.g.gain, 0, now, 0.1);
   }
 
-  /* ---- Drag ratchet + spool bell resonance + carbon washer stack ----
-     Discrete crisp spring-pawl clicks at low speed crossfade into jittered metallic spool-ratchet
-     loops at high speed (zero electronic buzzsaw pitch fusion). */
+  /* ---- Multi-Velocity Drag Ratchet + Forged Spool-Bell Singing Resonance + Carbon Washer ----
+     Slow payout: crisp discrete spring-pawl clicks with metallic bell ring-out & micro-reflection.
+     Medium-fast payout: jittered mechanical tooth cascade.
+     High-speed blistering run: continuous multi-overtone Stella spool-skirt / Saltiga brass-dog
+     singing resonance with zero electronic buzzsaw or harshness (> 7.6 kHz rolled off). */
   const geom = RIGS[rig.reel] || RIGS.spin;
   const empty = clamp((fight.paid || 0) / 45, 0, 1);
   const perM = geom.perM / Math.max(0.6, rig.size) * (1 + 0.16 * empty);
   const toothRate = geom.teeth ? Math.max(payRate * perM, (cont.drag || 0) * perM * 1.2) : 0;
   const slip = Math.max(payRate, (cont.drag || 0) * 1.2);
-  const single = clamp((28 - toothRate) / 12, 0, 1);
-  const loopK = clamp((toothRate - 16) / 16, 0, 1);
+  const dragVel = clamp(slip / 3.2, 0, 1.15);
+  const single = clamp((36 - toothRate) / 16, 0, 1);
+  const loopK = clamp((toothRate - 15) / 18, 0, 1);
 
-  if (toothRate > 0.8 && single > 0) {
+  if (toothRate > 0.7 && single > 0) {
     dragAcc += dt * toothRate;
     let k = 0;
-    while (dragAcc > 1 && k < 4) {
+    while (dragAcc > 1 && k < 6) {
       dragAcc -= 1;
-      const jitterAt = 0.008 + (k + rand(0.05, 0.35)) / Math.max(1, toothRate);
-      pawl(geom.gain * single * rand(0.88, 1.12), rand(-0.1, 0.1), jitterAt, geom.heavy);
+      const jitterAt = 0.006 + (k + rand(0.04, 0.32)) / Math.max(1, toothRate);
+      pawl(geom.gain * single * rand(0.90, 1.12), panSmooth * 0.25 + rand(-0.08, 0.08), jitterAt, geom.heavy, dragVel);
       k++;
     }
     dragAcc = Math.min(dragAcc, 1);
@@ -759,45 +1218,80 @@ export function updateAudio(dtRaw) {
     const dr = ensure('drag', () => {
       const mk = (buf, heavyMode) => {
         const src = ctx.createBufferSource(); src.buffer = T(buf); src.loop = true;
-        // Subtle anodized spool-skirt / brass-housing metallic resonance
-        const bell = ctx.createBiquadFilter();
-        bell.type = 'peaking';
-        bell.frequency.value = heavyMode ? 1320 : 3050;
-        bell.Q.value = 1.15;
-        bell.gain.value = 2.2;
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9200; lp.Q.value = 0.55;
+        // 3-partial inharmonic metallic spool-bell / brass-ratchet resonator bank
+        const bell1 = ctx.createBiquadFilter();
+        bell1.type = 'peaking';
+        bell1.frequency.value = heavyMode ? 1310 : 2910;
+        bell1.Q.value = heavyMode ? 1.5 : 1.85;
+        bell1.gain.value = 3.2;
+
+        const bell2 = ctx.createBiquadFilter();
+        bell2.type = 'peaking';
+        bell2.frequency.value = heavyMode ? 2420 : 4540;
+        bell2.Q.value = heavyMode ? 1.65 : 2.1;
+        bell2.gain.value = 2.6;
+
+        const bell3 = ctx.createBiquadFilter();
+        bell3.type = 'peaking';
+        bell3.frequency.value = heavyMode ? 3640 : 6080;
+        bell3.Q.value = 1.8;
+        bell3.gain.value = 1.6;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = heavyMode ? 6400 : 7600;
+        lp.Q.value = 0.52;
+
         const g = ctx.createGain(); g.gain.value = 0;
-        src.connect(bell); bell.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
-        return { src, bell, lp, g };
+        src.connect(bell1); bell1.connect(bell2); bell2.connect(bell3); bell3.connect(lp); lp.connect(g); g.connect(fightBus);
+        src.start();
+        return { src, bell1, bell2, bell3, lp, g };
       };
       return { loops: { 0: mk('dragLoop', 0), 1: mk('dragLoopH', 1) }, k: 0 };
     });
     for (const h of [0, 1]) {
       const L2 = dr.loops[h], on = h === geom.heavy;
       const baseRate = h ? 54 : 88;
-      safeTarget(L2.src.playbackRate, clamp(toothRate / baseRate, 0.42, 1.75), now, 0.07, 1);
-      safeTarget(L2.lp.frequency, 9200 - 2000 * clamp(runT / 8, 0, 1), now, 1.2, 8000);
-      safeTarget(L2.g.gain, on ? geom.gain * 1.45 * loopK : 0, now, loopK > dr.k ? 0.045 : 0.11);
+      const bright = 1 + 0.08 * clamp(dragVel, 0, 1);
+      safeTarget(L2.src.playbackRate, clamp(toothRate / baseRate, 0.44, 1.82), now, 0.06, 1);
+      safeTarget(L2.bell1.frequency, (h ? 1310 : 2910) * bright, now, 0.09, h ? 1310 : 2910);
+      safeTarget(L2.bell2.frequency, (h ? 2420 : 4540) * bright, now, 0.09, h ? 2420 : 4540);
+      safeTarget(L2.lp.frequency, (h ? 6500 : 7700) - 1300 * clamp(runT / 9, 0, 1), now, 0.9, h ? 6000 : 7200);
+      safeTarget(L2.g.gain, on ? geom.gain * 1.48 * loopK * (0.88 + 0.22 * clamp(dragVel, 0, 1)) : 0, now, loopK > dr.k ? 0.04 : 0.11);
     }
     dr.k = loopK;
   }
 
-  /* Smooth ceramic-guide filament glide while line pays out under load (no square-wave AM!) */
-  if (slip > 0.05 || nodes.rasp) {
+  /* Fuji SiC / Torzite ceramic-guide filament silk-sing (8-carrier PE braid & leader glide)
+     Active during both drag payout under load AND loaded retrieve through bent blank guides. */
+  const guideLoad = fight.on ? clamp(fight.tension / Math.max(0.15, fight.lineKg), 0, 1) : clamp(Math.max(cont.sing, cont.creak, 0.25), 0, 1);
+  const guideGlide = Math.max(slip, reelRate * (0.28 + 0.72 * guideLoad) * 0.85);
+  if (guideGlide > 0.04 || nodes.rasp) {
     const rs = ensure('rasp', () => {
-      const src = ctx.createBufferSource(); src.buffer = T('fizz'); src.loop = true;
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.95; bp.frequency.value = 2200;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4600; lp.Q.value = 0.6;
+      const braidSrc = ctx.createBufferSource(); braidSrc.buffer = T('sicBraid') || T('fizz'); braidSrc.loop = true;
+      const monoSrc = ctx.createBufferSource(); monoSrc.buffer = T('fizz'); monoSrc.loop = true;
+      const gBraid = ctx.createGain(); gBraid.gain.value = 0;
+      const gMono = ctx.createGain(); gMono.gain.value = 0;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.35; bp.frequency.value = 2350;
+      const sicPeak = ctx.createBiquadFilter(); sicPeak.type = 'peaking'; sicPeak.frequency.value = 3950; sicPeak.Q.value = 2.4; sicPeak.gain.value = 3.2;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5400; lp.Q.value = 0.58;
       const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(bp); bp.connect(lp); lp.connect(g); g.connect(fightBus);
-      src.start();
-      return { src, bp, lp, g };
+      braidSrc.connect(gBraid); monoSrc.connect(gMono);
+      gBraid.connect(bp); gMono.connect(bp);
+      bp.connect(sicPeak); sicPeak.connect(lp); lp.connect(g); g.connect(fightBus);
+      braidSrc.start(); monoSrc.start(0, 0.7);
+      return { braidSrc, monoSrc, gBraid, gMono, bp, sicPeak, lp, g };
     });
-    const k = clamp(slip / 3.0, 0, 1);
-    const rough = rig.line === 'braid' ? 0.068 : rig.line === 'fluoro' ? 0.032 : rig.line === 'fly' ? 0.018 : 0.024;
-    const baseF = rig.line === 'braid' ? 1950 : rig.line === 'fluoro' ? 1480 : 1150;
-    safeTarget(rs.bp.frequency, baseF + k * 1550, now, 0.09, 1800);
-    safeTarget(rs.g.gain, slip > 0.05 ? rough * clamp(slip / 0.65, 0, 1.15) : 0, now, slip > 0.05 ? 0.06 : 0.18);
+    const k = clamp(guideGlide / 2.8, 0, 1);
+    const isBraid = rig.line === 'braid';
+    safeTarget(rs.gBraid.gain, isBraid ? 1 : 0, now, 0.08);
+    safeTarget(rs.gMono.gain, isBraid ? 0 : 1, now, 0.08);
+    safeTarget(rs.braidSrc.playbackRate, clamp(0.84 + k * 0.56, 0.75, 1.55), now, 0.08, 1);
+    const rough = isBraid ? 0.082 : rig.line === 'fluoro' ? 0.036 : rig.line === 'fly' ? 0.020 : 0.026;
+    const baseF = isBraid ? 1880 : rig.line === 'fluoro' ? 1480 : 1160;
+    safeTarget(rs.bp.frequency, baseF + k * 1850 + guideLoad * 320, now, 0.08, 2200);
+    safeTarget(rs.sicPeak.frequency, 3450 + k * 1250, now, 0.09, 3950);
+    safeTarget(rs.g.gain, guideGlide > 0.04 ? rough * clamp(guideGlide / 0.62, 0, 1.18) * (0.68 + 0.32 * guideLoad) : 0, now, guideGlide > 0.04 ? 0.055 : 0.18);
   }
 
   /* Carbon/felt drag washer stack smooth mechanical resistance under load */
@@ -816,29 +1310,60 @@ export function updateAudio(dtRaw) {
   }
   runT = slip > 0.25 ? runT + dt : Math.max(0, runT - dt * 0.5);
 
-  /* ---- Two-Layer Continuous Fluid-Dynamics Line Cutting Water ("呼——呼—— / 咻——") ----
-     Layer 1 (Broadband Hydrodynamic Whoosh):
-       Continuous pink/velvet turbulence at unit pitch (zero formant warble) routed through a
-       smooth low-Q (0.65 ~ 1.2) velocity- & tension-tracking bandpass filter gliding seamlessly
-       from 240 Hz to 980 Hz (setTargetAtTime tc = 0.07 s), paired with a warm low-mid water-body
-       foundation so a taut main line or rod tip slicing water sounds full and airy ("呼——呼——").
-     Layer 2 (High-Tension Taut-Line Silk Shear):
-       Engages smoothly ONLY during high-tension fast lateral sweeps, layering a soft, non-harsh
-       airflow/filament friction sheen tailored to monofilament (warm/steady), fluorocarbon
-       (crisp/dense), 8-strand PE braid (silky micro-weave), and coated fly line (mellow/round). */
-  if (line.sliceHold > 0) {
-    line.sliceHold = Math.max(0, line.sliceHold - dt);
-  } else {
-    line.sliceFloor = (line.sliceFloor || 0) * Math.max(0, 1 - dt * 4.5);
+  /* ---- Soul Piece: Tianyuan Deng Gang Taut-Line Meniscus Cavitation Slice & Aeolian Vortex Whistle ----
+     Layer 1 (Meniscus Cavitation Slice — "呲——嘶——哗——！"):
+       - Dual silk-ripping narrowband formants sweeping smoothly across 1.4k -> 5.2k Hz with
+         velocity, tension, and stereo Doppler micro-shift;
+       - Micro-bubble capillary zipper texture (650-1900 Hz) + full-bodied water-wake cleavage foundation.
+     Layer 2 (Aeolian Wind-Line String Singing / Kármán Vortex Whistle — "呜——嗡——咻——！！"):
+       - Engages when taut (tension > 0.42 or loadKg > 1.2) and slicing fast (speed > 0.35);
+       - Coupled Strouhal vortex shedding f_s ≈ 0.195 * v / d & taut nylon/fluoro/PE string mode
+         gliding seamlessly across 310 Hz ~ 1180 Hz with aero-dipole wind breath, warm even/odd
+         harmonics, hollow carbon blank sub-resonance, and natural stall-flutter micro-vibrato. */
+  if (line.sliceHold > 0) line.sliceHold = Math.max(0, line.sliceHold - dt);
+  else line.sliceFloor = (line.sliceFloor || 0) * Math.max(0, 1 - dt * 4.2);
+
+  if (line.aeolianHold > 0) line.aeolianHold = Math.max(0, line.aeolianHold - dt);
+  else line.aeolianFloor = (line.aeolianFloor || 0) * Math.max(0, 1 - dt * 3.4);
+
+  const vRaw = line.v || 0;
+  if (vRaw >= 0 && vRaw < 18) {
+    const alpha = vRaw > vSmooth ? Math.min(1, dt * 12) : Math.min(1, dt * 6.8);
+    vSmooth = vSmooth + (vRaw - vSmooth) * alpha;
+    vBad = 0;
+  } else if ((vBad += dt) > 0.08) {
+    vSmooth = Math.max(0, vSmooth - dt * 3.2);
+    vBad = 0.08;
   }
 
-  if (nodes.cut || cont.cut > 0.015 || (line.v > 0.08 && line.v < 16) || line.sliceFloor > 0.02) {
+  panPrev = panSmooth;
+  panSmooth = panSmooth + (clamp(line.pan || 0, -0.92, 0.92) - panSmooth) * Math.min(1, dt * 8.5);
+  const dPanDt = clamp((panSmooth - panPrev) / Math.max(dt, 1e-3), -4.5, 4.5);
+  const accLine = clamp((vSmooth - vPrev) / Math.max(dt, 1e-3), -12, 16);
+
+  // Adaptive fusion of explicit setLineState parameters with live fight state
+  const vFromCont = cont.cut > 0.015 ? 0.38 + cont.cut * 3.25 : 0;
+  const vFromSlice = line.sliceFloor > 0.02 ? 0.34 + line.sliceFloor * 1.85 : 0;
+  const effSpeed = Math.max(vSmooth, vFromCont, vFromSlice);
+
+  const autoTens = fight.on
+    ? fight.tension / Math.max(0.15, fight.lineKg)
+    : Math.max(cont.sing, cont.creak, cont.cut * 0.72, line.sliceFloor * 0.85, effSpeed > 0.12 ? 0.24 + effSpeed * 0.12 : 0);
+  const effTension = clamp(line.hasTens ? Math.max(line.tens, fight.on ? autoTens * 0.85 : 0) : autoTens, 0, 1.15);
+  const effLoadKg = line.hasLoad ? line.loadKg : (fight.on ? fight.tension : effTension * 1.6);
+  const effMode = line.hasMode ? line.modeId : (liveModeId || (rig.reel === 'none' ? 'tai' : 'lure'));
+  const diamMm = clamp(line.d || 0.26, 0.08, 1.6);
+
+  // Subtle acoustic Doppler micro-shift as the slicing entry sweeps across stereo field or surges
+  const dopplerK = clamp(1 + Math.abs(dPanDt) * 0.018 - dPanDt * panSmooth * 0.028 + clamp(accLine / 14, -0.03, 0.045), 0.93, 1.09);
+
+  if (nodes.cut || cont.cut > 0.012 || effSpeed > 0.07 || line.sliceFloor > 0.02) {
     const cut = ensure('cut', () => {
       const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
       pan.connect(fightBus);
       const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
 
-      // Layer 1A: Material-matched pink/velvet shear beds summed into smooth velocity-tracking bandpass
+      // Material-matched broadband hydrodynamic beds
       const mixBed = ctx.createGain(); mixBed.gain.value = 1;
       const beds = {};
       for (const k of Object.keys(LINEKIND)) {
@@ -848,15 +1373,13 @@ export function updateAudio(dtRaw) {
         src.connect(gg); gg.connect(mixBed); src.start();
         beds[k] = { src, g: gg };
       }
-      // Primary low-Q (0.65-1.2) velocity-following whoosh bandpass (240 Hz -> 980 Hz)
+      // Sub-layer 1A: Hydrodynamic wake cleavage core (240 Hz -> 980 Hz)
       const whooshBP = ctx.createBiquadFilter();
-      whooshBP.type = 'bandpass';
-      whooshBP.frequency.value = 280;
-      whooshBP.Q.value = 0.78;
+      whooshBP.type = 'bandpass'; whooshBP.frequency.value = 300; whooshBP.Q.value = 0.82;
       const whooshG = ctx.createGain(); whooshG.gain.value = 0;
       mixBed.connect(whooshBP); whooshBP.connect(whooshG); whooshG.connect(outG);
 
-      // Layer 1B: Companion broadband low-mid water-cleavage body (115-680 Hz, Q = 0.68) for natural weight
+      // Sub-layer 1B: Companion low-mid water-mass weight (115-720 Hz)
       const bodySrc = ctx.createBufferSource(); bodySrc.buffer = T('wash'); bodySrc.loop = true;
       const bodyHP = ctx.createBiquadFilter(); bodyHP.type = 'highpass'; bodyHP.frequency.value = 115; bodyHP.Q.value = 0.65;
       const bodyLP = ctx.createBiquadFilter(); bodyLP.type = 'lowpass'; bodyLP.frequency.value = 460; bodyLP.Q.value = 0.68;
@@ -864,103 +1387,202 @@ export function updateAudio(dtRaw) {
       bodySrc.connect(bodyHP); bodyHP.connect(bodyLP); bodyLP.connect(bodyG); bodyG.connect(outG);
       bodySrc.start();
 
-      // Layer 2: Taut-line high-tension silky airflow friction ("咻——")
+      // Layer 1 · Meniscus Cavitation Dual-Formant Silk Slice ("呲——嘶——！", 1.4k -> 5.2k Hz)
       const silkSrc = ctx.createBufferSource(); silkSrc.buffer = T('fizz'); silkSrc.loop = true;
-      const silkBP = ctx.createBiquadFilter(); silkBP.type = 'bandpass'; silkBP.frequency.value = 1650; silkBP.Q.value = 0.88;
-      const silkLP = ctx.createBiquadFilter(); silkLP.type = 'lowpass'; silkLP.frequency.value = 4400; silkLP.Q.value = 0.55;
+      const sliceF1 = ctx.createBiquadFilter(); sliceF1.type = 'bandpass'; sliceF1.frequency.value = 1580; sliceF1.Q.value = 2.65;
+      const sliceF2 = ctx.createBiquadFilter(); sliceF2.type = 'bandpass'; sliceF2.frequency.value = 2750; sliceF2.Q.value = 2.35;
+      const sliceG1 = ctx.createGain(); sliceG1.gain.value = 0.68;
+      const sliceG2 = ctx.createGain(); sliceG2.gain.value = 0.46;
+      const silkLP = ctx.createBiquadFilter(); silkLP.type = 'lowpass'; silkLP.frequency.value = 5900; silkLP.Q.value = 0.55;
       const silkG = ctx.createGain(); silkG.gain.value = 0;
-      silkSrc.connect(silkBP); silkBP.connect(silkLP); silkLP.connect(silkG); silkG.connect(outG);
+      silkSrc.connect(sliceF1); sliceF1.connect(sliceG1); sliceG1.connect(silkLP);
+      silkSrc.connect(sliceF2); sliceF2.connect(sliceG2); sliceG2.connect(silkLP);
+      silkLP.connect(silkG); silkG.connect(outG);
       silkSrc.start(0, 0.9);
 
-      return { pan, outG, beds, whooshBP, whooshG, bodyLP, bodyG, silkBP, silkLP, silkG };
+      // Layer 1 · Meniscus Micro-Bubble Zipper Texture ("哗啦——呲啦", 650-1900 Hz)
+      const zipSrc = ctx.createBufferSource(); zipSrc.buffer = T('meniscusZip') || T('fizz'); zipSrc.loop = true;
+      const zipBP = ctx.createBiquadFilter(); zipBP.type = 'bandpass'; zipBP.frequency.value = 980; zipBP.Q.value = 1.42;
+      const zipLP = ctx.createBiquadFilter(); zipLP.type = 'lowpass'; zipLP.frequency.value = 2350; zipLP.Q.value = 0.6;
+      const zipG = ctx.createGain(); zipG.gain.value = 0;
+      zipSrc.connect(zipBP); zipBP.connect(zipLP); zipLP.connect(zipG); zipG.connect(outG);
+      zipSrc.start(0, 0.4);
+
+      return { pan, outG, beds, whooshBP, whooshG, bodyLP, bodyG, sliceF1, sliceF2, silkLP, silkG, zipSrc, zipBP, zipG };
     });
 
-    const vRaw = line.v || 0;
-    if (vRaw >= 0 && vRaw < 15) {
-      // Asymmetric smooth envelope follower: responsive rise, silky release so noisy catenary hops never warble
-      const alpha = vRaw > vSmooth ? Math.min(1, dt * 11) : Math.min(1, dt * 6.5);
-      vSmooth = vSmooth + (vRaw - vSmooth) * alpha;
-      vBad = 0;
-    } else if ((vBad += dt) > 0.08) {
-      vSmooth = Math.max(0, vSmooth - dt * 3.2);
-      vBad = 0.08;
-    }
-
-    panSmooth = panSmooth + (clamp(line.pan || 0, -0.88, 0.88) - panSmooth) * Math.min(1, dt * 7);
-
-    // Combine physical film-cutting speed with explicit retrieve/drop cut signal and floor
-    const vFromCont = cont.cut > 0.015 ? 0.42 + cont.cut * 3.1 : 0;
-    const vFromSlice = line.sliceFloor > 0.02 ? 0.35 + line.sliceFloor * 1.6 : 0;
-    const v = Math.max(vSmooth, vFromCont, vFromSlice);
-
-    // Normalized tension (0..1): taut lines cleave water crisply and unlock the high silk layer
-    const rawTens = fight.on ? fight.tension / Math.max(0.15, fight.lineKg) : Math.max(cont.sing, cont.creak, cont.cut * 0.65);
-    const tensK = clamp(rawTens, 0, 1);
-
-    // Effective material: distinguish mono (nylon) vs fluoro (stiffer leader/finesse) vs PE braid vs fly
+    const tensK = clamp(effTension, 0, 1);
     let matKey = LINEKIND[rig.line] ? rig.line : 'braid';
-    if (matKey === 'mono' && line.d >= 0.22 && tensK > 0.45) matKey = 'fluoro';
+    if (matKey === 'mono' && diamMm >= 0.22 && tensK > 0.42) matKey = 'fluoro';
     const LK = LINEKIND[matKey];
 
-    // Normalized speed factor 0..1 across realistic 0.08..3.8 m/s cutting speeds
-    const s = clamp((v - 0.08) / 3.4, 0, 1);
-    const diamFactor = clamp(0.22 / Math.max(0.1, line.d || 0.22), 0.78, 1.18);
+    const s = clamp((effSpeed - 0.06) / 3.3, 0, 1);
+    const diamFactor = clamp(0.26 / Math.max(0.10, diamMm), 0.76, 1.24);
+    const drive = clamp(Math.pow(s, 0.80) * 0.76 + tensK * 0.24, 0, 1);
 
-    // Layer 1 center frequency glides smoothly from 240 Hz -> 980 Hz with tc = 0.07 s
-    const drive = clamp(Math.pow(s, 0.82) * 0.80 + tensK * 0.20, 0, 1);
-    const fWhoosh = clamp((LK.fMin + (LK.fMax - LK.fMin) * drive) * (0.92 + 0.08 * diamFactor), 240, 980);
-    const qWhoosh = clamp(LK.qMin + (LK.qMax - LK.qMin) * (0.45 * s + 0.55 * tensK), 0.65, 1.2);
+    // Wake foundation (240 -> 980 Hz)
+    const fWhoosh = clamp((LK.fMin + (LK.fMax - LK.fMin) * drive) * (0.90 + 0.10 * diamFactor) * dopplerK, 240, 980);
+    const qWhoosh = clamp(LK.qMin + (LK.qMax - LK.qMin) * (0.45 * s + 0.55 * tensK), 0.65, 1.25);
+    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.065, 320);
+    safeTarget(cut.whooshBP.Q, qWhoosh, now, 0.065, 0.82);
 
-    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.07, 320);
-    safeTarget(cut.whooshBP.Q, qWhoosh, now, 0.07, 0.8);
-
-    // Crossfade active material bed cleanly (unit playbackRate = zero formant warble!)
     for (const k of Object.keys(cut.beds)) {
-      safeTarget(cut.beds[k].g.gain, k === matKey ? 1 : 0, now, k === matKey ? 0.09 : 0.22);
+      safeTarget(cut.beds[k].g.gain, k === matKey ? 1 : 0, now, k === matKey ? 0.08 : 0.20);
     }
 
-    const whooshLevel = Math.pow(s, 1.22) * (0.72 + 0.28 * tensK) * (1 + 0.35 * clamp((v - 2.6) / 3.5, 0, 1));
-    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, 0.07);
+    const whooshLevel = Math.pow(s, 1.15) * (0.68 + 0.32 * tensK) * (1 + 0.32 * clamp((effSpeed - 2.4) / 3.5, 0, 1));
+    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, 0.065);
+    safeTarget(cut.bodyLP.frequency, 310 + s * 480, now, 0.07, 420);
+    safeTarget(cut.bodyG.gain, LK.body * Math.pow(s, 1.12), now, 0.07);
 
-    // Companion low-mid water-sheet fullness ("竹梢/主线破水浑厚底色")
-    safeTarget(cut.bodyLP.frequency, 320 + s * 460, now, 0.07, 420);
-    safeTarget(cut.bodyG.gain, LK.body * Math.pow(s, 1.15), now, 0.07);
+    // Dual-formant silk-ripping meniscus sweep (1.4k -> 5.2k Hz)
+    const sliceDrive = clamp(Math.pow(s, 0.78) * 0.72 + tensK * 0.28, 0, 1);
+    const f1 = clamp((1400 + 2280 * sliceDrive) * (0.90 + 0.10 * diamFactor) * dopplerK, 1400, 3850);
+    const f2 = clamp((2320 + 2880 * sliceDrive) * (0.91 + 0.09 * diamFactor) * dopplerK, 2280, 5200);
+    const qFormant = clamp(2.15 + tensK * 1.55 + s * 0.45, 2.0, 4.1);
+    safeTarget(cut.sliceF1.frequency, f1, now, 0.055, 1650);
+    safeTarget(cut.sliceF2.frequency, f2, now, 0.055, 2850);
+    safeTarget(cut.sliceF1.Q, qFormant, now, 0.07, 2.6);
+    safeTarget(cut.sliceF2.Q, qFormant * 0.88, now, 0.07, 2.3);
+    safeTarget(cut.silkLP.frequency, clamp(LK.silkLP + tensK * 900, 3200, 6200), now, 0.08, 5200);
 
-    // Layer 2: High-tension fast lateral cutting silk airflow sheen ("咻——")
-    // Strictly gated to fast cutting + tension, low Q (0.70-1.02), soft lowpass ceiling
-    const fastCut = clamp((v - LK.silkV) / 2.5, 0, 1);
-    const silkGate = fastCut * fastCut * (0.22 + 0.78 * tensK);
-    const silkFreq = clamp((LK.silkF[0] + (LK.silkF[1] - LK.silkF[0]) * clamp(s * 0.75 + tensK * 0.25, 0, 1)) * diamFactor, 820, 3600);
-    safeTarget(cut.silkBP.frequency, silkFreq, now, 0.07, 1650);
-    safeTarget(cut.silkBP.Q, LK.silkQ, now, 0.09, 0.88);
-    safeTarget(cut.silkLP.frequency, LK.silkLP, now, 0.09, 4200);
-    safeTarget(cut.silkG.gain, LK.silk * silkGate, now, 0.07);
+    const silkGate = Math.pow(clamp((effSpeed - 0.16) / 1.95, 0, 1), 1.25) * (0.26 + 0.74 * tensK);
+    safeTarget(cut.silkG.gain, (LK.silk * 1.48 + 0.042 * tensK) * silkGate, now, 0.06);
 
-    if (cut.pan.pan) safeTarget(cut.pan.pan, panSmooth, now, 0.08);
-    const open = s > 0.01 || cont.cut > 0.02;
-    safeTarget(cut.outG.gain, open ? 1.55 : 0, now, open ? 0.07 : 0.24);
+    // Meniscus micro-bubble zipper texture (650-1900 Hz)
+    const zipFreq = clamp((650 + 1250 * clamp(s * 0.78 + tensK * 0.22, 0, 1)) * dopplerK, 650, 1900);
+    const zipGate = Math.pow(clamp((effSpeed - 0.12) / 1.75, 0, 1), 1.15) * (0.32 + 0.68 * tensK);
+    safeTarget(cut.zipBP.frequency, zipFreq, now, 0.06, 1050);
+    safeTarget(cut.zipSrc.playbackRate, clamp((0.86 + s * 0.44) * dopplerK, 0.78, 1.48), now, 0.07, 1);
+    safeTarget(cut.zipG.gain, 0.088 * zipGate, now, 0.06);
 
-    // Smooth rod-sweep surge ("呼——！"): broad low-Q whoosh accent on major acceleration only,
-    // long cooldown so frame jitter can NEVER chatter or bubble
-    const acc = (vSmooth - vPrev) / Math.max(dt, 1e-3);
-    vPrev = vSmooth;
+    if (cut.pan.pan) safeTarget(cut.pan.pan, panSmooth, now, 0.065);
+    const open = s > 0.008 || cont.cut > 0.015 || line.sliceFloor > 0.02;
+    safeTarget(cut.outG.gain, open ? 1.58 : 0, now, open ? 0.06 : 0.22);
+    sliceMix = open ? clamp(silkGate * 0.75 + whooshLevel * 0.45, 0, 1) : sliceMix * Math.max(0, 1 - dt * 5);
+
+    // Rod-sweep water-film acceleration rip ("嘶哗——！")
     cutT = Math.max(0, cutT - dt);
-    if (acc > 5.2 && cutT <= 0 && s > 0.32) {
-      cutT = 0.65;
-      const k = clamp((acc - 5.2) / 10, 0.15, 1);
+    if (accLine > 4.8 && cutT <= 0 && s > 0.28) {
+      cutT = 0.58;
+      const k = clamp((accLine - 4.8) / 9.5, 0.18, 1);
       const src = noiseSrc();
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.78;
-      bp.frequency.setValueAtTime(260, now);
-      bp.frequency.exponentialRampToValueAtTime(580 + k * 340, now + 0.08);
-      bp.frequency.exponentialRampToValueAtTime(280, now + 0.30);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.65;
+      bp.frequency.setValueAtTime(1400, now);
+      bp.frequency.exponentialRampToValueAtTime(finClamp(2600 + k * 2350, 2200, 5150, 3600), now + 0.075);
+      bp.frequency.exponentialRampToValueAtTime(1550, now + 0.28);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5800;
       const g = ctx.createGain();
-      env(g, now, 0.038, 0.045 + k * 0.075, 0.24 + k * 0.08);
-      const p = ctx.createStereoPanner(); p.pan.value = finClamp(panSmooth, -1, 1, 0);
-      src.connect(bp); bp.connect(g); g.connect(p); p.connect(fightBus);
+      env(g, now, 0.028, 0.036 + k * 0.058, 0.24 + k * 0.08);
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      src.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = finClamp(panSmooth, -1, 1, 0); g.connect(p); p.connect(fightBus); }
+      else g.connect(fightBus);
       src.start(now); src.stop(now + 0.38 + k * 0.08);
     }
   } else {
-    vPrev = vSmooth;
+    sliceMix = sliceMix * Math.max(0, 1 - dt * 5);
+  }
+  vPrev = vSmooth;
+
+  /* ---- Layer 2: Tianyuan Deng Gang Signature Aeolian Wind-Line Singing & Kármán Vortex Whistle ----
+     ("呜——嗡——咻——！！" coupled Strouhal f_s ≈ 0.195 * v / d + taut string resonance, 310 ~ 1180 Hz) */
+  const tautEnough = effTension > 0.42 || effLoadKg > 1.2 || line.aeolianFloor > 0.04;
+  const fastEnough = effSpeed > 0.35 || line.aeolianFloor > 0.04;
+  const wantAeolian = tautEnough && fastEnough;
+  if (wantAeolian || nodes.aeolian) {
+    const ae = ensure('aeolian', () => {
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+      pan.connect(fightBus);
+      const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
+      // Warm rolloff so upper harmonics stay silky wind-whistle, NEVER harsh electronic alarm
+      const toneLP = ctx.createBiquadFilter(); toneLP.type = 'lowpass'; toneLP.frequency.value = 2450; toneLP.Q.value = 0.62;
+      toneLP.connect(outG);
+
+      // 1) Aero-dipole vortex-shedding wind core (high-Q airflow resonances at f0 & 2*f0)
+      const airSrc = noiseSrc();
+      const vor1 = ctx.createBiquadFilter(); vor1.type = 'bandpass'; vor1.frequency.value = 460; vor1.Q.value = 11.2;
+      const vor2 = ctx.createBiquadFilter(); vor2.type = 'bandpass'; vor2.frequency.value = 920; vor2.Q.value = 8.6;
+      const gVor1 = ctx.createGain(); gVor1.gain.value = 0.78;
+      const gVor2 = ctx.createGain(); gVor2.gain.value = 0.36;
+      airSrc.connect(vor1); vor1.connect(gVor1); gVor1.connect(toneLP);
+      airSrc.connect(vor2); vor2.connect(gVor2); gVor2.connect(toneLP);
+      airSrc.start();
+
+      // 2) Coupled taut nylon/fluoro/PE string singing harmonics ("呜——嗡——咻——")
+      const oscSub = ctx.createOscillator(); oscSub.type = 'sine'; oscSub.frequency.value = 220; // hollow carbon pole 0.5x coupling
+      const osc1 = ctx.createOscillator(); osc1.type = 'sine'; osc1.frequency.value = 440;       // Strouhal-string fundamental
+      const osc2 = ctx.createOscillator(); osc2.type = 'sine'; osc2.frequency.value = 880;       // soft even 2nd harmonic
+      const osc3 = ctx.createOscillator(); osc3.type = 'triangle'; osc3.frequency.value = 1320;  // delicate odd 3rd sheen
+
+      const gSub = ctx.createGain(); gSub.gain.value = 0.25;
+      const g1 = ctx.createGain(); g1.gain.value = 0.52;
+      const g2 = ctx.createGain(); g2.gain.value = 0.21;
+      const g3 = ctx.createGain(); g3.gain.value = 0.065;
+
+      // 3) Natural Kármán stall-flutter dual-LFO micro-vibrato & dipole shimmer
+      const vib1 = ctx.createOscillator(); vib1.type = 'sine'; vib1.frequency.value = 5.35;
+      const vib2 = ctx.createOscillator(); vib2.type = 'sine'; vib2.frequency.value = 8.15;
+      const vibDepth1 = ctx.createGain(); vibDepth1.gain.value = 3.6;
+      const vibDepth2 = ctx.createGain(); vibDepth2.gain.value = 2.1;
+      const vibDepth2x = ctx.createGain(); vibDepth2x.gain.value = 6.8;
+
+      vib1.connect(vibDepth1); vib2.connect(vibDepth2);
+      vibDepth1.connect(osc1.frequency); vibDepth2.connect(osc1.frequency);
+      vibDepth1.connect(vor1.frequency);
+      vib1.connect(vibDepth2x); vibDepth2x.connect(osc2.frequency);
+
+      oscSub.connect(gSub); gSub.connect(toneLP);
+      osc1.connect(g1); g1.connect(toneLP);
+      osc2.connect(g2); g2.connect(toneLP);
+      osc3.connect(g3); g3.connect(toneLP);
+
+      oscSub.start(); osc1.start(); osc2.start(); osc3.start();
+      vib1.start(); vib2.start();
+
+      return { pan, outG, toneLP, vor1, vor2, oscSub, osc1, osc2, osc3, gSub, vibDepth1, vibDepth2, vibDepth2x, fCur: 420 };
+    });
+
+    // Strouhal relation f_s ≈ 0.195 * v_air / d coupled with taut string tension sqrt(T):
+    // In big-game tug-of-war, the upper air-span whips at ~2.8-5.4x the water-entry speed.
+    const tensOver = clamp((Math.max(effTension, effLoadKg > 1.2 ? 0.44 + clamp((effLoadKg - 1.2) / 14, 0, 0.54) : 0) - 0.36) / 0.64, 0, 1);
+    const speedOver = clamp((Math.max(effSpeed, line.aeolianFloor * 1.5) - 0.30) / 3.1, 0, 1);
+    const vAirEff = (0.48 + effSpeed * (1.28 + 0.92 * tensOver)); // effective cross-flow velocity (m/s)
+    const dEffMm = clamp(diamMm * 0.72 + 0.11, 0.17, 0.58);       // boundary-layer effective cylinder diameter
+    const fStrouhal = 0.195 * (vAirEff * 1000) / dEffMm;          // Hz (0.195 * v / d)
+    const fString = (305 + 510 * Math.sqrt(clamp(effTension, 0.1, 1.15)) + 265 * speedOver) * clamp(0.28 / dEffMm, 0.78, 1.22);
+    const fTarget = clamp((fStrouhal * 0.46 + fString * 0.54) * dopplerK, 310, 1180);
+
+    const tcPitch = fTarget > ae.fCur ? 0.068 : 0.125;
+    ae.fCur = fTarget;
+
+    safeTarget(ae.vor1.frequency, fTarget, now, tcPitch, 440);
+    safeTarget(ae.vor2.frequency, Math.min(2360, fTarget * 2.0), now, tcPitch, 880);
+    safeTarget(ae.oscSub.frequency, fTarget * 0.5, now, tcPitch, 220);
+    safeTarget(ae.osc1.frequency, fTarget, now, tcPitch, 440);
+    safeTarget(ae.osc2.frequency, fTarget * 2.0, now, tcPitch, 880);
+    safeTarget(ae.osc3.frequency, Math.min(3400, fTarget * 3.01), now, tcPitch, 1320);
+
+    // Vibrato depth scales organically with pitch (~0.75% natural stall-flutter)
+    safeTarget(ae.vibDepth1.gain, fTarget * (0.0062 + 0.0038 * tensOver), now, 0.1, 3.5);
+    safeTarget(ae.vibDepth2.gain, fTarget * 0.0034, now, 0.1, 2.0);
+    safeTarget(ae.vibDepth2x.gain, fTarget * 0.012, now, 0.1, 6.5);
+    safeTarget(ae.toneLP.frequency, clamp(1550 + fTarget * 1.45, 1750, 3200), now, 0.09, 2400);
+
+    const isTaiPole = effMode === 'tai' || rig.reel === 'none';
+    safeTarget(ae.gSub.gain, isTaiPole ? 0.32 : 0.20, now, 0.12, 0.25);
+
+    const rawLevel = wantAeolian
+      ? clamp(Math.pow(speedOver, 0.86) * (0.34 + 0.66 * tensOver) + line.aeolianFloor * 0.42, 0, 1.15)
+      : 0;
+    const modeBoost = isTaiPole ? 1.28 : 1.04;
+    const targetGain = wantAeolian ? clamp(0.118 * rawLevel * modeBoost, 0, 0.175) : 0;
+
+    if (ae.pan.pan) safeTarget(ae.pan.pan, clamp(panSmooth * 0.85, -0.88, 0.88), now, 0.075);
+    safeTarget(ae.outG.gain, targetGain, now, wantAeolian ? 0.062 : 0.19);
+    aeolianMix = wantAeolian ? clamp(rawLevel, 0, 1) : aeolianMix * Math.max(0, 1 - dt * 4.5);
+  } else {
+    aeolianMix = aeolianMix * Math.max(0, 1 - dt * 4.5);
   }
 
   /* Sub-surface heavy fish turn boil */
@@ -980,35 +1602,72 @@ export function updateAudio(dtRaw) {
     behPrev = null;
   }
 
-  /* Taut line & loaded blank aerodynamic tension hum near breaking strain:
-     Low-Q (0.85-1.1) steady wind-shear tension hum with ZERO random pitch wobble
-     (eliminates the old Q=5 wobbling filter that sounded like underwater bubbling). */
+  /* Taut line & loaded carbon blank structural tension hum near breaking strain:
+     Low-Q (0.85-1.15) hollow carbon mandrel resonance + wind-shear hum with ZERO pitch warble. */
   const sing = ensure('sing', () => {
     const src = noiseSrc();
+    const fMandrel = ctx.createBiquadFilter(); fMandrel.type = 'bandpass'; fMandrel.Q.value = 1.18; fMandrel.frequency.value = 195;
+    const gMandrel = ctx.createGain(); gMandrel.gain.value = 0.52;
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.05; f.frequency.value = 320;
     const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 0.88; f2.frequency.value = 920;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2100;
     const g = ctx.createGain(); g.gain.value = 0;
-    const g2 = ctx.createGain(); g2.gain.value = 0.32;
+    const g2 = ctx.createGain(); g2.gain.value = 0.30;
+    src.connect(fMandrel); fMandrel.connect(gMandrel); gMandrel.connect(g);
     src.connect(f); f.connect(g);
     src.connect(f2); f2.connect(lp); lp.connect(g2); g2.connect(g);
     g.connect(fightBus);
     src.start();
-    return { f, f2, g };
+    return { fMandrel, f, f2, g };
   });
-  const sf = clamp(220 + cont.sing * 260, 200, 620);
+  const sf = clamp(220 + cont.sing * 250, 200, 600);
+  safeTarget(sing.fMandrel.frequency, clamp(165 + cont.sing * 115, 160, 310), now, 0.14, 195);
   safeTarget(sing.f.frequency, sf, now, 0.14, 320);
-  safeTarget(sing.f2.frequency, sf * 2.65, now, 0.14, 850);
-  fadeNode('sing', sing.g, cont.sing > 0.58 ? 0.13 * Math.min(1, (cont.sing - 0.58) / 0.36) : 0, 0.16);
+  safeTarget(sing.f2.frequency, sf * 2.55, now, 0.14, 820);
+  fadeNode('sing', sing.g, cont.sing > 0.52 ? 0.13 * Math.min(1, (cont.sing - 0.52) / 0.38) : 0, 0.16);
 
-  /* Carbon blank stick-slip creak under heavy bend */
+  /* Carbon-fiber blank deep-arc micro-stick-slip creak & guide-wrap thread tension ticks */
   {
     const load = fight.on ? fight.tension / Math.max(0.1, fight.lineKg) : cont.creak;
-    const over = clamp((load - 0.5) / 0.55, 0, 1);
-    creakT -= dt;
-    if (over > 0.02 && creakT <= 0) {
-      creakT = rand(0.5, 1.4) / (0.35 + over * 2.4);
-      play(T('creak' + ((Math.random() * 3) | 0)), { gain: 0.035 + over * 0.13, bus: fightBus, pan: rand(-0.25, 0.25) });
+    const dLoad = (load - loadPrev) / Math.max(dt, 1e-3);
+    loadPrev = load;
+    const over = clamp((load - 0.46) / 0.52, 0, 1);
+    const pumpSurge = load > 0.38 && dLoad > 0.85 ? clamp((dLoad - 0.85) / 2.2, 0, 0.75) : 0;
+    creakT -= dt * (1 + pumpSurge * 2.6);
+    if ((over > 0.02 || pumpSurge > 0.18) && creakT <= 0) {
+      const intensity = clamp(Math.max(over, pumpSurge * 0.85), 0.05, 1);
+      creakT = rand(0.46, 1.28) / (0.38 + intensity * 2.35);
+      const cPan = finClamp(panSmooth * 0.3 + rand(-0.18, 0.18), -0.8, 0.8, 0);
+      play(T('creak' + ((Math.random() * 3) | 0)), {
+        gain: 0.032 + intensity * 0.115,
+        bus: fightBus,
+        rate: rand(0.92, 1.08),
+        pan: cPan,
+        send: 0.07
+      });
+      // Synthesize subtle hollow graphite fiber & epoxy guide-foot stick-slip micro-grains (< 2.7 kHz)
+      const grains = 2 + ((intensity * 3.5 + Math.random()) | 0);
+      let gt = now + 0.004;
+      for (let gi = 0; gi < grains; gi++) {
+        gt += rand(0.007, 0.022);
+        const sCr = noiseSrc();
+        const fTube = ctx.createBiquadFilter(); fTube.type = 'bandpass';
+        fTube.frequency.value = rand(360, 640) * (0.95 + intensity * 0.16);
+        fTube.Q.value = 2.4;
+        const fWrap = ctx.createBiquadFilter(); fWrap.type = 'peaking';
+        fWrap.frequency.value = rand(1180, 1780);
+        fWrap.Q.value = 1.9;
+        fWrap.gain.value = 3.5;
+        const lpCr = ctx.createBiquadFilter(); lpCr.type = 'lowpass'; lpCr.frequency.value = 2650;
+        const gCr = ctx.createGain();
+        const gp = (0.014 + intensity * 0.032) * rand(0.65, 1.1) * Math.pow(0.86, gi);
+        env(gCr, gt, 0.0012, gp, rand(0.012, 0.026));
+        const pCr = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+        sCr.connect(fTube); fTube.connect(fWrap); fWrap.connect(lpCr); lpCr.connect(gCr);
+        if (pCr) { pCr.pan.value = cPan; gCr.connect(pCr); pCr.connect(fightBus); }
+        else gCr.connect(fightBus);
+        sCr.start(gt); sCr.stop(gt + 0.045);
+      }
     }
   }
 
@@ -1040,11 +1699,13 @@ export function updateAudio(dtRaw) {
     if (nodes.bed) safeTarget(tensionBus.gain, 0.004 * excite, now, 1.4);
   }
 
-  /* Duck background ambience while a fish is running hard */
+  /* Duck background ambience while a fish is running hard or line is whistling */
   {
-    const activity = fight.on ? clamp(payRate / 5 + (cont.reel > 0.2 ? 0.25 : 0) + (cont.cut > 0.3 ? 0.2 : 0), 0, 1) : 0;
-    const target = 1 - 0.38 * activity;
-    safeTarget(duck.gain, target, now, target < duckCur ? 0.15 : 0.7, 1);
+    const activity = fight.on
+      ? clamp(payRate / 4.8 + (cont.reel > 0.2 ? 0.22 : 0) + sliceMix * 0.35 + aeolianMix * 0.45, 0, 1)
+      : 0;
+    const target = 1 - 0.42 * activity;
+    safeTarget(duck.gain, target, now, target < duckCur ? 0.14 : 0.7, 1);
     duckCur = target;
   }
 
@@ -1066,7 +1727,7 @@ export function updateAudio(dtRaw) {
   }
 }
 
-let dragAcc = 0, runT = 0, vPrev = 0, cutT = 0, boilT = 0, behPrev = null;
+let dragAcc = 0, runT = 0, vPrev = 0, cutT = 0, boilT = 0, behPrev = null, loadPrev = 0;
 
 /* Physical acoustic parameters per line material:
    - braid (PE 八编): full 250-980 Hz whoosh + silky, fine 8-strand high-frequency sheen ("咻——")
@@ -1081,10 +1742,10 @@ const LINEKIND = {
 };
 
 const RIGS = {
-  spin: { perM: 81, teeth: 1, heavy: 0, gain: 0.052, groan: 0.048 },
-  bait: { perM: 76, teeth: 1, heavy: 1, gain: 0.072, groan: 0.030 },
-  conv: { perM: 0,  teeth: 0, heavy: 1, gain: 0,     groan: 0.125 },
-  fly:  { perM: 54, teeth: 1, heavy: 1, gain: 0.076, groan: 0.015 },
+  spin: { perM: 81, teeth: 1, heavy: 0, gain: 0.054, groan: 0.046 },
+  bait: { perM: 76, teeth: 1, heavy: 1, gain: 0.070, groan: 0.030 },
+  conv: { perM: 62, teeth: 1, heavy: 1, gain: 0.066, groan: 0.105 },
+  fly:  { perM: 54, teeth: 1, heavy: 1, gain: 0.074, groan: 0.015 },
   none: { perM: 0,  teeth: 0, heavy: 0, gain: 0,     groan: 0 }
 };
 
@@ -1111,8 +1772,40 @@ function fightEnd(lost) {
 }
 let endHold = 0;
 const LOST = new Set(['snap', 'unhook', 'spooled', 'straighten', 'lurker']);
+bus.on('spot-loaded', (ev) => {
+  if (ev && typeof ev.mode === 'string' && ev.mode) liveModeId = ev.mode;
+});
+bus.on('strike', () => {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  if (now - lastWhipAt < 0.08) return;
+  lastStrikeBusAt = now;
+  // Modes already call sfx.whoosh(0.45) on strike; add the crisp upper rod-tip snap + water-skin mainline rip ("呲啪！")
+  sfx.hooksetWhip(0.72, false, { skipBlank: true, skipRip: false });
+});
+bus.on('hooked', (ev) => {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  if (now - lastWhipAt < 0.04 && lastStrikeBusAt < now - 0.08) return;
+  const kg = fin(ev && ev.c && ev.c.weightKg, 0.5);
+  const qual = finClamp(ev && ev.quality, 0.45, 1.1, 0.85);
+  const alreadyRipped = (now - lastStrikeBusAt) < 0.09;
+  const heavy = kg >= 0.85 ? clamp(0.32 + Math.sqrt(Math.max(0, kg - 0.6)) * 0.34, 0.32, 1.32) * (0.78 + 0.22 * qual) : 0;
+  if (!alreadyRipped || heavy > 0) {
+    sfx.hooksetWhip(clamp(0.58 + Math.min(0.65, kg * 0.08), 0.55, 1.25), heavy, {
+      skipBlank: true,
+      skipRip: alreadyRipped
+    });
+  }
+});
 bus.on('result', (why) => { if (LOST.has(why)) fightEnd(true); });
 bus.on('landed', () => fightEnd(false));
+bus.on('landing', (ev) => {
+  if (!ctx || !ev || ev.noNet) return;
+  const kg = finClamp(ev.c && ev.c.weightKg ? ev.c.weightKg : 1.2, 0.2, 30, 1.2);
+  const sz = clamp(0.42 + Math.sqrt(kg) * 0.18, 0.42, 1.35);
+  setTimeout(() => sfx.splash(sz, rand(-0.12, 0.12)), 140);
+});
 
 /* One-shots belonging to the active fight */
 export const fightSfx = {

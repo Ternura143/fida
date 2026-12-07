@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
@@ -120,6 +121,8 @@ PG_SCHEMA = [
     "CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id)",
     """CREATE TABLE IF NOT EXISTS saves (
       user_id BIGINT PRIMARY KEY, data TEXT NOT NULL, updated DOUBLE PRECISION NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS presence (
+      user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL)""",
 ]
 
 _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', 'meals', 'notices'}
@@ -167,12 +170,27 @@ def _neon_encode_arg(v):
     return v
 
 
-def _neon_decode_val(v):
-    if isinstance(v, str) and v.startswith('\\x') and len(v) >= 2:
+def _neon_decode_val(v, oid=None):
+    if v is None:
+        return None
+    if oid == 17 or (isinstance(v, str) and v.startswith('\\x') and len(v) >= 2):
+        if isinstance(v, str) and v.startswith('\\x'):
+            try:
+                return bytes.fromhex(v[2:])
+            except ValueError:
+                return v
+    if oid in (20, 21, 23):
         try:
-            return bytes.fromhex(v[2:])
-        except ValueError:
+            return int(v)
+        except (TypeError, ValueError):
             return v
+    if oid in (700, 701, 1700):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return v
+    if oid == 16 and not isinstance(v, bool):
+        return str(v).lower() in ('t', 'true', '1')
     return v
 
 
@@ -194,6 +212,7 @@ class _NeonHttpTx:
                 'Content-Type': 'application/json',
                 'Neon-Connection-String': self.dsn,
                 'Neon-Array-Mode': 'true',
+                'Neon-Pool-Opt-In': 'true',
             },
             method='POST',
         )
@@ -201,11 +220,16 @@ class _NeonHttpTx:
             out = json.loads(resp.read().decode('utf-8'))
         rowcount = int(out.get('rowCount') or 0)
         raw_rows = out.get('rows') or []
-        fields = [f.get('name', f'c{i}') for i, f in enumerate(out.get('fields') or ())]
+        raw_fields = out.get('fields') or ()
+        fields = [f.get('name', f'c{i}') for i, f in enumerate(raw_fields)]
+        oids = [f.get('dataTypeID') for f in raw_fields]
         if ret_id:
-            lid = int(raw_rows[0][0]) if raw_rows and raw_rows[0] else None
+            lid = int(raw_rows[0][0]) if raw_rows and raw_rows[0] and raw_rows[0][0] is not None else None
             return ExecResult((), lastrowid=lid, rowcount=rowcount)
-        rows = [FlexRow(fields, [_neon_decode_val(cell) for cell in rr]) for rr in raw_rows]
+        rows = [
+            FlexRow(fields, [_neon_decode_val(cell, oids[i] if i < len(oids) else None) for i, cell in enumerate(rr)])
+            for rr in raw_rows
+        ]
         return ExecResult(rows, rowcount=rowcount)
 
 
@@ -219,7 +243,8 @@ class NeonHttpStore:
         if not parsed.hostname:
             raise ValueError('Invalid POSTGRES_URL hostname')
         self.dsn = dsn
-        self.endpoint = f'https://{parsed.hostname}/sql'
+        override_ep = os.environ.get('FIDA_NEON_HTTP_ENDPOINT_SLIMSHI')
+        self.endpoint = override_ep.strip() if override_ep else f'https://{parsed.hostname}/sql'
         self._inited = False
         self._ensure_schema()
 
@@ -570,9 +595,23 @@ class BlobSqliteStore:
 # Factory
 # ====================================================================
 
+def _is_neon_http_compatible(dsn):
+    from urllib.parse import urlparse
+    host = (urlparse(dsn).hostname or '').lower()
+    return (
+        '.neon.tech' in host
+        or '.vercel-storage.com' in host
+        or 'neon.' in host
+        or bool(os.environ.get('NEON_DATABASE_URL'))
+        or bool(os.environ.get('FIDA_NEON_HTTP_ENDPOINT_SLIMSHI'))
+    )
+
+
 def create_store(default_dir=None):
     pg_url = (
         os.environ.get('POSTGRES_URL')
+        or os.environ.get('NEON_DATABASE_URL')
+        or os.environ.get('POSTGRES_URL_NON_POOLING')
         or os.environ.get('DATABASE_URL')
         or os.environ.get('POSTGRES_PRISMA_URL')
     )
@@ -581,7 +620,11 @@ def create_store(default_dir=None):
             import psycopg  # noqa: F401
             return PgStore(pg_url)
         except ImportError:
-            return NeonHttpStore(pg_url)
+            if _is_neon_http_compatible(pg_url):
+                return NeonHttpStore(pg_url)
+            sys.stderr.write(
+                '[fida-cloud] Postgres URL found without psycopg and non-Neon host; falling back.\n'
+            )
 
     turso_url = os.environ.get('TURSO_DATABASE_URL')
     if turso_url:

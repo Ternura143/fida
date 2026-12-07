@@ -1,15 +1,16 @@
-/* 钓况: what the season, water temperature, barometric weather, dissolved oxygen and light
-   window mean for a swim right now.
+/* 钓况 & 水文力场: what the season, water temperature, barometric weather, dissolved oxygen,
+   light window, AND real-time spot hydrology mean for a swim right now.
 
-   One shared ecological model drives both the bite roll and the HUD card, so every proverb
-   and tip the angler reads reflects the real math underneath:
+   One shared ecological & physical model drives the bite roll, float/lure drift, and the HUD card:
      - thermal guilds (arctic stenotherms, cold-hardy eurytherms like crucian carp, temperate
        cyprinids/basses, and warm-water tropicals/pelagics) set species feeding metabolism;
      - dawn & dusk low-light windows trigger shallow predator blitzes ("晨昏窗口期"), while
        hard summer midday glare drives fish into shaded deep thermoclines ("夏钓潭与早晚");
      - drizzle & mist boost dissolved oxygen and break surface glare so wary fish patrol shallow,
        while pre-storm low barometric pressure locks jaws except air-breathing bottom hunters;
-     - fine-line finesse vs heavy-cable line-shyness (rigFit) rewards matching tackle to water. */
+     - fine-line finesse vs heavy-cable line-shyness (rigFit) rewards matching tackle to water;
+     - spotHydrology(spotId, zoneIdx, time) supplies each water's unique real-time current vector,
+       coastal tidal surge period (6.8s), thermocline drag, and structural ledge / lotus-edge bonuses. */
 
 import { SPECIES } from './content_slimshi.js';
 import { rigFit } from './gear_slimshi.js';
@@ -57,6 +58,223 @@ export const SEASON_NAMES = { spring: ['春', 'Spring'], summer: ['夏', 'Summer
 const WATER_T = { spring: 15, summer: 27, autumn: 19, winter: 6 };
 const SEA_T = { spring: 17, summer: 26, autumn: 22, winter: 13 };
 const STREAM_T = { spring: 11, summer: 16, autumn: 12, winter: 5 };
+
+/* Pre-allocated default hydrology return slot for zero-GC hot-loop queries when `out` is passed */
+function makeHydroSlot() {
+  return {
+    zoneId: 'default',
+    currentX: 0,
+    currentZ: 0,
+    surgeAmp: 0,
+    surgeFreq: 0,
+    surgePhase: 0,
+    dragMul: 1,
+    thermoclineY: -3,
+    ledgeBonusAt: 0,
+    labelZh: '',
+    labelEn: '',
+    shortZh: '',
+    shortEn: ''
+  };
+}
+
+function resolveHarborZone(zoneIdx) {
+  if (zoneIdx === 'reef' || zoneIdx === 0) return 'reef';
+  if (zoneIdx === 'trench' || zoneIdx === 2) return 'trench';
+  return 'kuroshio';
+}
+
+/* Real-time spot hydrology force field:
+   Returns { currentX, currentZ, surgeAmp, surgeFreq, dragMul, thermoclineY, ledgeBonusAt, labelZh, labelEn, shortZh, shortEn }.
+   Pass a pre-allocated `out` object in 60fps update loops for 100% zero-GC execution. */
+export function spotHydrology(spotId, zoneIdx = 0, time = 0, out = null) {
+  const h = out || makeHydroSlot();
+  const t = Number.isFinite(time) ? time : 0;
+
+  if (spotId === 'harbor') {
+    const zn = resolveHarborZone(zoneIdx);
+    h.zoneId = zn;
+    if (zn === 'reef') {
+      const pulse = 1 + 0.12 * Math.sin(t * 0.24);
+      h.currentX = -0.145 * pulse;
+      h.currentZ = -0.068 * pulse;
+      h.surgeAmp = 0.06;
+      h.surgeFreq = 0.14;
+      h.surgePhase = Math.sin(t * 0.88);
+      h.dragMul = 1.08;
+      h.thermoclineY = -24;
+      h.ledgeBonusAt = 34;
+      h.shortZh = '🌊 暗礁缓潮 0.16m/s · 贴底慢摇×1.6';
+      h.shortEn = '🌊 Reef 0.16m/s · Bottom ×1.6';
+      h.labelZh = '🌊 近海暗礁缓潮 0.16m/s · 礁盘起伏大（触底速抬竿防挂礁，贴底慢摇石斑/真鲷咬口×1.6）';
+      h.labelEn = '🌊 Reef Slow Tide 0.16m/s · Rugged pinnacles (lift on bottom to avoid snags; slow-pitch grouper/bream ×1.6)';
+    } else if (zn === 'trench') {
+      const deepShear = 1 + 0.10 * Math.cos(t * 0.16);
+      h.currentX = -0.26 * deepShear;
+      h.currentZ = -0.14 * deepShear;
+      h.surgeAmp = 0.08;
+      h.surgeFreq = 0.11;
+      h.surgePhase = Math.sin(t * 0.69);
+      h.dragMul = 1.58;
+      h.thermoclineY = -62;
+      h.ledgeBonusAt = 105;
+      h.shortZh = '🌊 海沟跃温高阻 · 巨物狂钻海底';
+      h.shortEn = '🌊 Trench High Drag · Deep Dives';
+      h.labelZh = '🌊 深海跃温层高水阻 (-62m) · 抽铁板水阻厚重，巨物咬钩后特有的垂直狂钻千钧冲力';
+      h.labelEn = '🌊 Abyssal Thermocline Drag (-62m) · Heavy deep water resistance & vertical monster power-dives';
+    } else {
+      // 'kuroshio' (70m): strong 0.62 m/s cross-current pushing rigs down-current at a diagonal angle
+      const frontMod = 1 + 0.08 * Math.sin(t * 0.19);
+      h.currentX = -0.58 * frontMod;
+      h.currentZ = -0.22 * frontMod;
+      h.surgeAmp = 0.12;
+      h.surgeFreq = 0.18;
+      h.surgePhase = Math.sin(t * 1.13);
+      h.dragMul = 1.32;
+      h.thermoclineY = -36;
+      h.ledgeBonusAt = 58;
+      h.shortZh = '🌊 黑潮暖流 0.6m/s · 宜重铁板控底';
+      h.shortEn = '🌊 Kuroshio 0.6m/s · Heavy Jig';
+      h.labelZh = '🌊 黑潮强劲横流 0.62m/s · 鱼线斜拉走水明显，宜换H/XH重铁板顶流控底精准命中金框鱼群';
+      h.labelEn = '🌊 Strong Kuroshio 0.62m/s · Steep line scope drift—use heavy H/XH jigging tackle to hold sonar schools';
+    }
+    return h;
+  }
+
+  h.zoneId = typeof zoneIdx === 'string' ? zoneIdx : 'main';
+  switch (spotId) {
+    case 'stream': {
+      // Fast cold mountain riffle flowing downstream (+x)
+      const riffle = 0.78 + 0.06 * Math.sin(t * 0.75);
+      h.currentX = riffle;
+      h.currentZ = 0.045 * Math.cos(t * 0.52);
+      h.surgeAmp = 0.05;
+      h.surgeFreq = 0.85;
+      h.surgePhase = Math.sin(t * 5.34);
+      h.dragMul = 1.48;
+      h.thermoclineY = -1.8;
+      h.ledgeBonusAt = 9.5;
+      h.shortZh = '🌀 山溪急流 · 顺流漂流诱鳟';
+      h.shortEn = '🌀 Mountain Riffle · Drift Trout';
+      h.labelZh = '🌀 山溪急流 0.8m/s · 溪水推漂/拟饵顺流走水，逆流收米诺水阻与泳姿震频翻倍';
+      h.labelEn = '🌀 Fast Riffle 0.8m/s · Pushes flies & lures downstream; retrieving upstream doubles drag & minnow vibe';
+      break;
+    }
+    case 'coast': {
+      // Authentic 6.8s coastal swell surge: wave crest pushes shoreward (+z), rip undertow pulls seaward (-z)
+      const freq = 1 / 6.8;
+      const omega = Math.PI * 2 * freq;
+      const ph = t * omega;
+      const crest = Math.sin(ph) + 0.24 * Math.sin(ph * 2);
+      h.surgeAmp = 0.54;
+      h.surgeFreq = freq;
+      h.surgePhase = crest;
+      h.currentX = 0.09 * Math.cos(ph * 0.5);
+      h.currentZ = h.surgeAmp * crest - 0.065;
+      h.dragMul = 1.26 + 0.26 * Math.abs(crest);
+      h.thermoclineY = -8.5;
+      h.ledgeBonusAt = 15.0;
+      h.shortZh = '🌊 海岸涌浪推吸 · 白水海鲈×2';
+      h.shortEn = '🌊 6.8s Swell Surge · Surf Bass ×2';
+      h.labelZh = '🌊 海岸涌浪推吸 (6.8s周期) · 波峰推向岸礁、退潮暗流外吸，浪沫白水区海鲈咬口翻倍';
+      h.labelEn = '🌊 Coastal Tidal Surge (6.8s) · Crests push shoreward & rip undertow pulls out; 2× seabass in whitewater';
+      break;
+    }
+    case 'reservoir': {
+      h.currentX = 0.042 * Math.sin(t * 0.11 + 0.6);
+      h.currentZ = -0.018 * Math.cos(t * 0.09);
+      h.surgeAmp = 0.02;
+      h.surgeFreq = 0.20;
+      h.surgePhase = Math.sin(t * 1.25);
+      h.dragMul = 1.0;
+      h.thermoclineY = -3.2;
+      h.ledgeBonusAt = 22.0; // 18~26m submerged drop-off ledge band
+      h.shortZh = '🏞️ 库湾缓流 · 18–26m桦尖深浅坎加成';
+      h.shortEn = '🏞️ Reservoir · 18–26m Drop-off Bonus';
+      h.labelZh = '🏞️ 野水库深浅交界坎位 · 距岸 18–26m 水深陡降带巡游大鱼密集，精准落坎享巨物截杀加成';
+      h.labelEn = '🏞️ Submerged Drop-off Ledge · Cast 18–26m off the bank onto the steep depth break for trophy ambushes';
+      break;
+    }
+    case 'villa': {
+      h.currentX = 0.010 * Math.sin(t * 0.14);
+      h.currentZ = 0.008 * Math.cos(t * 0.11);
+      h.surgeAmp = 0.006;
+      h.surgeFreq = 0.18;
+      h.surgePhase = Math.sin(t * 1.1);
+      h.dragMul = 0.94;
+      h.thermoclineY = -1.6;
+      h.ledgeBonusAt = 1.2; // Within 1.2m of lotus pad edge ("打草洞")
+      h.shortZh = '🪷 庭院静水 · 贴荷叶1.2m打草洞加成';
+      h.shortEn = '🪷 Still Pond · 1.2m Lotus Edge Bonus';
+      h.labelZh = '🪷 江南院落静水 · 紧贴荷叶睡莲边缘 1.2m 内「打草洞」享极品锦鲤与大板鲫咬口加成';
+      h.labelEn = '🪷 Tranquil Villa Pond · Pitch within 1.2m of lotus pad edges for prime Koi and big Crucian';
+      break;
+    }
+    case 'ditch': {
+      // Slow murky culvert flow downstream along -z (~0.11 m/s)
+      h.currentX = 0.006 * Math.sin(t * 0.28);
+      h.currentZ = -0.115 - 0.022 * Math.sin(t * 0.21);
+      h.surgeAmp = 0.014;
+      h.surgeFreq = 0.28;
+      h.surgePhase = Math.sin(t * 1.75);
+      h.dragMul = 1.08;
+      h.thermoclineY = -0.85;
+      h.ledgeBonusAt = 3.2;
+      h.shortZh = '〰️ 浑水微走漂 · 宜重铅跑铅抓轻顿';
+      h.shortEn = '〰️ Slow Canal Drift · Anchor Lead';
+      h.labelZh = '〰️ 浅水浑浊微走水 (0.11m/s) · 老滑口多轻小顿口，调钝/重铅躺底可稳漂抗走水';
+      h.labelEn = '〰️ Murky Canal Drift (0.11m/s) · Wary fish give tiny dips—fish over-depth anchored lead to hold steady';
+      break;
+    }
+    case 'surge': {
+      h.currentX = 0.058 * Math.cos(t * 0.08);
+      h.currentZ = 0.034 * Math.sin(t * 0.07);
+      h.surgeAmp = 0.028;
+      h.surgeFreq = 0.16;
+      h.surgePhase = Math.sin(t * 1.0);
+      h.dragMul = 1.14;
+      h.thermoclineY = -4.4;
+      h.ledgeBonusAt = 24.0;
+      h.shortZh = '🌀 深潭暗涌 · 深坑重窝守巨物';
+      h.shortEn = '🌀 Deep Eddy · Heavy Chum Basin';
+      h.labelZh = '🌀 深潭老坑暗涌 · 底部温跃层水流沉稳，距岸 20–28m 深坑重窝守钓百斤巨物';
+      h.labelEn = '🌀 Deep Pit Undercurrent · Heavy chum at the 20–28m deep basin draws leviathans';
+      break;
+    }
+    case 'ice': {
+      h.currentX = 0.015 * Math.sin(t * 0.09);
+      h.currentZ = 0.012 * Math.cos(t * 0.08);
+      h.surgeAmp = 0.004;
+      h.surgeFreq = 0.10;
+      h.surgePhase = 0;
+      h.dragMul = 1.06;
+      h.thermoclineY = -3.8;
+      h.ledgeBonusAt = 5.5;
+      h.shortZh = '❄️ 冰下4°C静水层 · 轻逗多停顿';
+      h.shortEn = '❄️ Sub-ice 4°C Layer · Long Pause';
+      h.labelZh = '❄️ 冰封逆温层 (底层恒温 4°C) · 水体极静，微挑铁板颤沉后多停顿诱发轻点口';
+      h.labelEn = '❄️ Sub-ice 4°C Density Layer · Still water—flutter your jig and hold dead-still for light taps';
+      break;
+    }
+    default: {
+      const salt = zoneIdx === 'salt' || zoneIdx === 1;
+      h.currentX = (salt ? 0.045 : 0.018) * Math.cos(t * 0.25);
+      h.currentZ = (salt ? 0.035 : 0.014) * Math.sin(t * 0.22);
+      h.surgeAmp = salt ? 0.015 : 0.006;
+      h.surgeFreq = 0.22;
+      h.surgePhase = 0;
+      h.dragMul = 1.0;
+      h.thermoclineY = -1.2;
+      h.ledgeBonusAt = 4.0;
+      h.shortZh = salt ? '🌊 海水循环活水池' : '🪷 私家活水锦鲤塘';
+      h.shortEn = salt ? '🌊 Aerated Marine Pool' : '🪷 Spring Koi Pond';
+      h.labelZh = salt ? '🌊 增氧循环海鲜池 · 海水清透视野佳' : '🪷 庭院微循环锦鲤池 · 静水清波';
+      h.labelEn = salt ? '🌊 Aerated Saltwater Pool · Crystal visibility' : '🪷 Courtyard Koi Pond · Calm clear water';
+      break;
+    }
+  }
+  return h;
+}
 
 /* Water temperature now (°C): thermal inertia makes deep sea & spring-fed mountain streams steadier
    than shallow ponds, while under lake ice the bottom holds near 2.5–3.8 °C. */
@@ -127,10 +345,11 @@ function windowBoost(id, sunElev, weather) {
   return m;
 }
 
-/* Full condition card for HUD & gameplay: activity, layer, recommended method/bait/lure, top species, veteran advice */
-export function conditions({ spotId, modes = [], season, weather, hour, sunElev, bottom = 3 }) {
+/* Full condition card for HUD & gameplay: activity, layer, hydrology, recommended method/bait/lure, top species, veteran advice */
+export function conditions({ spotId, modes = [], season, weather, hour, sunElev, bottom = 3, zoneIdx = 0, time = 0 }) {
   const temp = waterTemp(spotId, season, hour);
   const layer = layerNow({ spotId, season, weather, hour, sunElev, bottom });
+  const hydro = spotHydrology(spotId, zoneIdx, time);
   const light = lightNow(sunElev, weather);
   const isDawnDusk = sunElev > -6 && sunElev < 14;
   const dawnDusk = isDawnDusk ? 1.32 : 1;
@@ -170,17 +389,21 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
     ];
     if (spotId === 'harbor') {
       if (isDawnDusk || weather === 'cloudy' || weather === 'rain') return [
-        '海面弱光窗口期，沙丁鱼群上浮引来海鸟盘旋与鲣鱼金枪炸水，可切波爬远投饵球，或落铁板搜深礁石斑真鲷。',
-        'Prime offshore low-light window: baitballs push up under diving birds—cast poppers into boils, or drop jigs and live bait to deep reef arches.'
+        '海面弱光窗口期，沙丁鱼群上浮引来海鸟盘旋与鲣鱼金枪炸水：船头迎风打波爬+45%，左舷慢摇铁板滞留久，船尾顺流放活饵诱旗鱼+40%！',
+        'Prime offshore window: Bow topwater +45% for tuna/skipjack, Port rail holds slow-pitch jigs in sonar cone, Stern live-bait slick +40% for marlin!'
       ];
       return [
-        '晴朗外海光线穿透深，上层鱼群下压；紧盯探鱼器弧线深度放铁板快抽落底，大物层挂活鲭鱼默数两秒坐稳圆钩。',
-        'Bright offshore sun pushes schools deeper; match your jig depth to sonar arches, or soak a live mackerel and count two on the take.'
+        '外海晴朗鱼群偏深：船头迎风远投水面系+45%，左舷横流慢摇铁板控金框，船尾顺窝流放活鲭鱼引旗鱼/黄条鰤+40%。',
+        'Bright sun pushes schools deeper: Bow casts boost topwater +45%, Port rail maximizes sonar jig time, Stern slick boosts live-bait marlin/amberjack +40%.'
       ];
     }
     if (spotId === 'stream') return [
-      '山溪冷水富氧但清澈见底，褐鳟与虹鳟极度警觉；务必配细线顺流自然漂（右键补线防拖漂），急流石后最藏大鱼。',
-      'Cold oxygenated stream water is gin-clear and trout are line-shy; use fine tippet and mend upstream for a drag-free drift behind boulders.'
+      '山溪冷水富氧但清澈见底，溪流推饵顺水漂流；飞蝇宜右键补线自然漂，路亚逆流收米诺水阻与泳姿震频翻倍，急流石后最藏大鳟！',
+      'Cold clear stream current pushes baits downstream; mend fly line for drag-free drifts, or work minnows upstream for 2× vibration behind boulders.'
+    ];
+    if (spotId === 'coast') return [
+      '礁石海岸每 6.8 秒涌浪往复推吸：波峰推饵靠礁、退潮暗流外吸，紧盯礁边翻滚的浪沫白水区抽停米诺，海鲈咬口翻倍！',
+      'Coastal 6.8s tidal surge pushes lures shoreward on crests and sucks out on the ebb—work minnows through whitewater foam for 2× seabass strikes!'
     ];
     if (weather === 'rain') return [
       '蒙蒙细雨为表层注入鲜活溶氧，雨点打碎水面反光更遮住竿影，大鱼放心靠岸巡浅——正是“小雨钓浅滩”的黄金口！',
@@ -207,13 +430,13 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
       'Soft overcast sky prevents midday glare shutdowns, keeping fish cruising confidently across mid-water and bankside cover all day.'
     ];
     return [
-      '水温与溶氧俱佳，鱼群随日照强弱在推荐水层稳健觅食；细线求口多，粗线防巨物，按目标鱼习性选饵即可。',
-      'Comfortable water temperature and oxygen; fish feed steadily along the suggested depth band—match your line, hook and bait to your quarry.'
+      '水温与溶氧俱佳，鱼群随日照强弱在推荐水层稳健觅食；细线求口多，粗线防巨物，结合当前水文流向控饵即可。',
+      'Comfortable water temperature and oxygen; fish feed steadily along the suggested depth band—work with the local current and structure.'
     ];
   })();
 
   return {
-    temp, light, activity, layer, method, bait, lure,
+    temp, light, activity, layer, hydro, method, bait, lure,
     species: ranked.slice(0, 3),
     sayingZh: sz[0], sayingEn: sz[1],
     layerZh: LAYER_ZH[layer.name], layerEn: LAYER_EN[layer.name],

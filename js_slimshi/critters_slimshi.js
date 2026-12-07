@@ -158,57 +158,164 @@ export function buildJunk(kind) {
   return g;
 }
 
-/* A wet shiba, sitting. Built from soft rounded parts with a two-tone coat. */
+/* A wet shiba, sitting or trotting along the pond bank. Built from soft rounded parts
+   with a two-tone coat, crimson collar + brass bell, and zero-GC articulated limbs/ears/tail. */
 export function buildShiba() {
   const g = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  g.add(bodyPivot);
+
   const tan = new THREE.MeshPhysicalMaterial({ color: 0xc97a3a, roughness: 0.75, sheen: 1, sheenColor: new THREE.Color(0xf0b070), sheenRoughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.6 });
   const cream = new THREE.MeshPhysicalMaterial({ color: 0xf2e6d0, roughness: 0.8, sheen: 1, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.5 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x141010, roughness: 0.3 });
+  const collarMat = new THREE.MeshStandardMaterial({ color: 0xb3352a, roughness: 0.55 });
+  const bellMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.25, metalness: 0.88 });
+  const tongueMat = new THREE.MeshPhysicalMaterial({ color: 0xe06a6a, roughness: 0.35, clearcoat: 1 });
+
   const sg = (k, fn) => sharedGeo('shiba-' + k, fn);
-  const add = (geo, mat, p, s = [1, 1, 1], r = [0, 0, 0]) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); m.castShadow = true; g.add(m); return m;
+  const addTo = (parent, geo, mat, p, s = [1, 1, 1], r = [0, 0, 0]) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(...p); m.scale.set(...s); m.rotation.set(...r);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
   };
-  // body: sitting upright
-  add(sg('b0', () => new THREE.SphereGeometry(0.16, 24, 18)), tan, [0, 0.2, 0], [1, 1.25, 1.05]);
-  add(sg('b1', () => new THREE.SphereGeometry(0.13, 20, 16)), cream, [0, 0.22, 0.07], [0.85, 1.2, 0.7]);
-  add(sg('b2', () => new THREE.SphereGeometry(0.15, 20, 16)), tan, [0, 0.1, -0.06], [1.1, 0.75, 1.15]);
-  // legs
+
+  // torso & fluffy chest
+  addTo(bodyPivot, sg('b0', () => new THREE.SphereGeometry(0.16, 24, 18)), tan, [0, 0.2, 0], [1, 1.25, 1.05]);
+  addTo(bodyPivot, sg('b1', () => new THREE.SphereGeometry(0.13, 20, 16)), cream, [0, 0.22, 0.07], [0.85, 1.2, 0.7]);
+  addTo(bodyPivot, sg('b2', () => new THREE.SphereGeometry(0.15, 20, 16)), tan, [0, 0.1, -0.06], [1.1, 0.75, 1.15]);
+
+  // woven red collar & tiny brass bell
+  addTo(bodyPivot, sg('col', () => new THREE.TorusGeometry(0.106, 0.014, 8, 20)), collarMat, [0, 0.355, 0.032], [1, 1, 1.04], [Math.PI * 0.46, 0, 0]);
+  const bell = addTo(bodyPivot, sg('bel', () => new THREE.SphereGeometry(0.019, 10, 8)), bellMat, [0, 0.332, 0.142]);
+
+  // articulated front & hind leg pivots for cute rapid pondside steps ("小碎步")
+  const frontLegs = [], hindLegs = [];
   for (const s of [-1, 1]) {
-    add(sg('l0', () => new THREE.CapsuleGeometry(0.035, 0.14, 6, 10)), cream, [s * 0.07, 0.09, 0.12], [1, 1, 1], [0.1, 0, 0]);
-    add(sg('l1', () => new THREE.SphereGeometry(0.04, 12, 10)), cream, [s * 0.07, 0.02, 0.15], [1, 0.6, 1.3]);
-    add(sg('l2', () => new THREE.SphereGeometry(0.07, 14, 12)), tan, [s * 0.12, 0.07, -0.06], [0.8, 0.8, 1.2]);
+    const fPivot = new THREE.Group();
+    fPivot.position.set(s * 0.07, 0.17, 0.11);
+    bodyPivot.add(fPivot);
+    addTo(fPivot, sg('l0', () => new THREE.CapsuleGeometry(0.035, 0.14, 6, 10)), cream, [0, -0.08, 0.01], [1, 1, 1], [0.1, 0, 0]);
+    addTo(fPivot, sg('l1', () => new THREE.SphereGeometry(0.04, 12, 10)), cream, [0, -0.15, 0.04], [1, 0.6, 1.3]);
+    frontLegs.push(fPivot);
+
+    const hPivot = new THREE.Group();
+    hPivot.position.set(s * 0.12, 0.11, -0.06);
+    bodyPivot.add(hPivot);
+    addTo(hPivot, sg('l2', () => new THREE.SphereGeometry(0.07, 14, 12)), tan, [0, -0.04, 0], [0.8, 0.8, 1.2]);
+    addTo(hPivot, sg('l3', () => new THREE.SphereGeometry(0.036, 10, 8)), cream, [0, -0.09, 0.055], [0.95, 0.55, 1.25]);
+    hindLegs.push(hPivot);
   }
-  // head
+
+  // head & perkable triangular Shiba ears
   const head = new THREE.Group();
   head.position.set(0, 0.46, 0.04);
-  g.add(head);
-  const hadd = (geo, mat, p, s = [1, 1, 1], r = [0, 0, 0]) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); m.castShadow = true; head.add(m); return m;
-  };
-  hadd(sg('h0', () => new THREE.SphereGeometry(0.12, 24, 18)), tan, [0, 0, 0], [1.05, 0.95, 1]);
-  hadd(sg('h1', () => new THREE.SphereGeometry(0.075, 18, 14)), cream, [0, -0.04, 0.08], [1.1, 0.75, 1.1]);
-  hadd(sg('h2', () => new THREE.SphereGeometry(0.05, 14, 12)), cream, [-0.06, -0.02, 0.07], [1, 0.8, 0.8]);
-  hadd(sg('h2', () => new THREE.SphereGeometry(0.05, 14, 12)), cream, [0.06, -0.02, 0.07], [1, 0.8, 0.8]);
-  hadd(sg('h3', () => new THREE.SphereGeometry(0.018, 12, 10)), dark, [0, -0.015, 0.16], [1.2, 0.85, 0.8]);
-  hadd(sg('h4', () => new THREE.SphereGeometry(0.014, 12, 10)), dark, [-0.045, 0.03, 0.105], [1, 1, 0.6]);
-  hadd(sg('h4', () => new THREE.SphereGeometry(0.014, 12, 10)), dark, [0.045, 0.03, 0.105], [1, 1, 0.6]);
-  hadd(sg('h5', () => new THREE.SphereGeometry(0.014, 10, 8)), cream, [-0.045, 0.058, 0.09], [1.4, 0.6, 0.6]);
-  hadd(sg('h5', () => new THREE.SphereGeometry(0.014, 10, 8)), cream, [0.045, 0.058, 0.09], [1.4, 0.6, 0.6]);
-  hadd(sg('hm', () => new THREE.TorusGeometry(0.02, 0.004, 6, 12, Math.PI)), dark, [0, -0.05, 0.135], [1, 1, 1], [0, 0, Math.PI]);
-  const tongue = hadd(sg('ht', () => new THREE.SphereGeometry(0.018, 10, 8)), new THREE.MeshPhysicalMaterial({ color: 0xe06a6a, roughness: 0.35, clearcoat: 1 }), [0, -0.075, 0.13], [1, 0.5, 0.9]);
+  bodyPivot.add(head);
+  addTo(head, sg('h0', () => new THREE.SphereGeometry(0.12, 24, 18)), tan, [0, 0, 0], [1.05, 0.95, 1]);
+  addTo(head, sg('h1', () => new THREE.SphereGeometry(0.075, 18, 14)), cream, [0, -0.04, 0.08], [1.1, 0.75, 1.1]);
+  addTo(head, sg('h2', () => new THREE.SphereGeometry(0.05, 14, 12)), cream, [-0.06, -0.02, 0.07], [1, 0.8, 0.8]);
+  addTo(head, sg('h2', () => new THREE.SphereGeometry(0.05, 14, 12)), cream, [0.06, -0.02, 0.07], [1, 0.8, 0.8]);
+  addTo(head, sg('h3', () => new THREE.SphereGeometry(0.018, 12, 10)), dark, [0, -0.015, 0.16], [1.2, 0.85, 0.8]);
+  addTo(head, sg('h4', () => new THREE.SphereGeometry(0.014, 12, 10)), dark, [-0.045, 0.03, 0.105], [1, 1, 0.6]);
+  addTo(head, sg('h4', () => new THREE.SphereGeometry(0.014, 12, 10)), dark, [0.045, 0.03, 0.105], [1, 1, 0.6]);
+  addTo(head, sg('h5', () => new THREE.SphereGeometry(0.014, 10, 8)), cream, [-0.045, 0.058, 0.09], [1.4, 0.6, 0.6]);
+  addTo(head, sg('h5', () => new THREE.SphereGeometry(0.014, 10, 8)), cream, [0.045, 0.058, 0.09], [1.4, 0.6, 0.6]);
+  addTo(head, sg('hm', () => new THREE.TorusGeometry(0.02, 0.004, 6, 12, Math.PI)), dark, [0, -0.05, 0.135], [1, 1, 1], [0, 0, Math.PI]);
+  const tongue = addTo(head, sg('ht', () => new THREE.SphereGeometry(0.018, 10, 8)), tongueMat, [0, -0.075, 0.13], [1, 0.5, 0.9]);
+
+  const ears = [];
   for (const s of [-1, 1]) {
-    hadd(sg('he0', () => new THREE.ConeGeometry(0.045, 0.09, 4)), tan, [s * 0.065, 0.11, -0.01], [1, 1, 0.5], [0, 0, s * -0.25]);
-    hadd(sg('he1', () => new THREE.ConeGeometry(0.028, 0.06, 4)), cream, [s * 0.064, 0.105, 0.008], [1, 1, 0.3], [0, 0, s * -0.25]);
+    const earPivot = new THREE.Group();
+    earPivot.position.set(s * 0.064, 0.072, -0.006);
+    earPivot.rotation.z = s * -0.25;
+    head.add(earPivot);
+    addTo(earPivot, sg('he0', () => new THREE.ConeGeometry(0.045, 0.09, 4)), tan, [0, 0.038, -0.004], [1, 1, 0.5]);
+    addTo(earPivot, sg('he1', () => new THREE.ConeGeometry(0.028, 0.06, 4)), cream, [0, 0.033, 0.014], [1, 1, 0.3]);
+    ears.push(earPivot);
   }
-  // the curled tail
-  const tail = add(sg('tail', () => new THREE.TorusGeometry(0.06, 0.03, 10, 20, Math.PI * 1.5)), tan, [0, 0.24, -0.2], [1, 1, 1], [0.3, Math.PI / 2, 0]);
+
+  // curled Shiba tail on a wag pivot at the base of the spine
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.19, -0.15);
+  bodyPivot.add(tailPivot);
+  const tail = addTo(tailPivot, sg('tail', () => new THREE.TorusGeometry(0.06, 0.03, 10, 20, Math.PI * 1.5)), tan, [0, 0.05, -0.05], [1, 1, 1], [0.3, Math.PI / 2, 0]);
+
   return {
-    group: g, head, tail, tongue,
-    animate(t) {
-      tail.rotation.z = Math.sin(t * 14) * 0.35;
-      head.rotation.z = Math.sin(t * 1.3) * 0.12;
-      head.rotation.x = Math.sin(t * 0.9) * 0.06;
-      tongue.position.y = -0.075 + Math.sin(t * 7) * 0.004;
+    group: g, bodyPivot, head, tail, tailPivot, tongue, ears, frontLegs, hindLegs,
+    animate(t, mood) {
+      if (!mood) {
+        bodyPivot.position.set(0, 0, 0);
+        bodyPivot.rotation.set(0, 0, 0);
+        tailPivot.rotation.set(0, 0, 0);
+        tail.rotation.z = Math.sin(t * 14) * 0.35;
+        head.rotation.set(Math.sin(t * 0.9) * 0.06, 0, Math.sin(t * 1.3) * 0.12);
+        ears[0].rotation.set(0, 0, 0.25);
+        ears[1].rotation.set(0, 0, -0.25);
+        frontLegs[0].rotation.x = 0; frontLegs[1].rotation.x = 0;
+        frontLegs[0].position.y = 0.17; frontLegs[1].position.y = 0.17;
+        hindLegs[0].rotation.x = 0; hindLegs[1].rotation.x = 0;
+        tongue.position.set(0, -0.075 + Math.sin(t * 7) * 0.004, 0.13);
+        bell.rotation.z = Math.sin(t * 7) * 0.08;
+        return;
+      }
+
+      const trot = mood.trot || 0;
+      const sp = mood.stepPhase || 0;
+      const ex = mood.excite || 0;
+      const perk = mood.perk || 0;
+      const tilt = mood.tilt || 0;
+      const lookYaw = mood.lookYaw || 0;
+      const lookPitch = mood.lookPitch || 0;
+      const pant = mood.pant || 0;
+
+      // Body bounce & forward crouch during cute rapid steps ("小碎步") + gentle panting breath when sitting
+      const breath = Math.sin(t * (4.2 + pant * 7.5)) * (0.0025 + pant * 0.004);
+      const strideSin = Math.sin(sp);
+      const strideBounce = Math.abs(strideSin) * 0.022 * trot;
+      bodyPivot.position.y = breath + trot * 0.022 + strideBounce;
+      bodyPivot.rotation.x = trot * 0.28 + ex * 0.08 * (1 - trot);
+      bodyPivot.rotation.z = strideSin * 0.048 * trot;
+
+      // Rapid alternating paw patter while trotting + happy front-paw tippy-taps when peering eagerly
+      const tapAmt = ex > 0.35 && trot < 0.15 ? (ex - 0.35) * 0.024 : 0;
+      const tapL = tapAmt > 0 ? Math.max(0, Math.sin(t * 15)) * tapAmt : 0;
+      const tapR = tapAmt > 0 ? Math.max(0, -Math.sin(t * 15)) * tapAmt : 0;
+      frontLegs[0].position.y = 0.17 + tapL;
+      frontLegs[1].position.y = 0.17 + tapR;
+      frontLegs[0].rotation.x = -0.26 * trot + strideSin * 0.56 * trot - tapL * 3.5;
+      frontLegs[1].rotation.x = -0.26 * trot - strideSin * 0.56 * trot - tapR * 3.5;
+      hindLegs[0].rotation.x = 0.20 * trot - strideSin * 0.44 * trot;
+      hindLegs[1].rotation.x = 0.20 * trot + strideSin * 0.44 * trot;
+
+      // Perked alert ears ("竖耳") + subtle flutter
+      const earPerkIn = 0.15 * perk;
+      const earPitch = 0.18 * perk + Math.sin(t * 10.5) * 0.035 * ex;
+      ears[0].rotation.set(earPitch, 0.08 * perk, 0.25 - earPerkIn);
+      ears[1].rotation.set(earPitch, -0.08 * perk, -0.25 + earPerkIn);
+
+      // Curious head-tilt ("歪头") & gaze toward feeding koi / prized fish
+      const idleTilt = Math.sin(t * 1.15) * 0.06 * (1 - ex * 0.5);
+      const idleNod = Math.sin(t * 0.85) * 0.035 * (1 - ex * 0.5);
+      head.rotation.set(
+        idleNod - trot * 0.22 + lookPitch,
+        lookYaw,
+        idleTilt + tilt * 0.28
+      );
+
+      // Cheerful curled tail wag ("欢快摇尾巴")
+      const wagRate = 8.5 + ex * 19.0 + trot * 8.0 + pant * 4.5;
+      const wagAmp = 0.22 + ex * 0.44 + trot * 0.14 + pant * 0.10;
+      const wagVal = Math.sin(t * wagRate);
+      tailPivot.rotation.y = wagVal * wagAmp * 0.85;
+      tailPivot.rotation.z = wagVal * wagAmp * 0.45;
+      tail.rotation.z = wagVal * (0.28 + ex * 0.28);
+
+      // Happy panting tongue ("悠闲坐下喘气") & jingling brass bell
+      const pantWave = Math.sin(t * (6.5 + pant * 8.5 + ex * 4.0));
+      tongue.position.y = -0.074 - pant * 0.011 + pantWave * (0.0035 + pant * 0.0055);
+      tongue.position.z = 0.13 + pant * 0.015 + ex * 0.005;
+      bell.rotation.z = strideSin * 0.26 * trot + wagVal * 0.12 * ex;
     }
   };
 }

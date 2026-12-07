@@ -8,8 +8,48 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, lerp, V } from './core_slimshi.js';
 import { ribbedCuff, knitMaterial, clothMaterial, clothTube, makeVelcroCuff } from './cloth_slimshi.js';
 import { sdMin, moveShapes } from './contact_slimshi.js';
-import { createFitter, metaArch } from './gripfit_slimshi.js';
+import { createFitter, metaArch, mat4ToDualQuat } from './gripfit_slimshi.js';
 import { applyOptionalCustomStem } from './customtex_slimshi.js';
+import { profile } from './profile_slimshi.js';
+
+function headlessTex(r, g, b, srgb = true) {
+  const data = new Uint8Array([r, g, b, 255, r, g, b, 255, r, g, b, 255, r, g, b, 255]);
+  const t = new THREE.DataTexture(data, 2, 2);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+const armCustomTexCache = new Map();
+function bindCustomTexture(mat, stem, url, { repeat = [1, 1], srgb = true, onApply = null } = {}) {
+  applyOptionalCustomStem(mat, 'map', stem, { repeat, srgb, onApply });
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return;
+  let entry = armCustomTexCache.get(url);
+  if (!entry) {
+    entry = { tex: null, cbs: [] };
+    armCustomTexCache.set(url, entry);
+    new THREE.TextureLoader().load(url, (tex) => {
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeat[0], repeat[1]);
+      tex.anisotropy = 8;
+      tex.userData.shared = true;
+      entry.tex = tex;
+      for (const cb of entry.cbs) cb(tex);
+      entry.cbs.length = 0;
+    }, undefined, () => {});
+  }
+  const applyTex = (tex) => {
+    if (!mat.map || mat.map.isCanvasTexture) {
+      mat.map = tex;
+      mat.needsUpdate = true;
+      if (onApply) onApply(mat, tex);
+    }
+  };
+  if (entry.tex) applyTex(entry.tex);
+  else entry.cbs.push(applyTex);
+}
 
 const handFiles = { 1: './assets_slimshi/hands/hand_right_slimshi.glb', '-1': './assets_slimshi/hands/hand_left_slimshi.glb' };
 const handLoads = {};
@@ -28,6 +68,7 @@ const PHAL = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
 let procSkinTex = null;
 function skinMicroTexture() {
   if (procSkinTex) return procSkinTex;
+  if (typeof document === 'undefined') return (procSkinTex = headlessTex(207, 156, 128, true));
   const N = 256;
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d');
@@ -78,107 +119,429 @@ function skinMicroTexture() {
   return t;
 }
 
-/* ---------- Realistic Subsurface Human Hand Skin + 5-Digit Clearcoat Nails ----------
-   Evaluated in bind space (vBind) so palmar creases, knuckle redness, joint folds and all five
-   fingernails stay anatomically locked to the skin as fingers flex and arch. */
+/* ---------- Procedural Microfiber Suede Fallback + Custom Suede Carrier ---------- */
+let procSuedeTex = null, suedeCarrierMat = null;
+function gloveSuedeTexture() {
+  if (procSuedeTex) return procSuedeTex;
+  if (typeof document === 'undefined') return (procSuedeTex = headlessTex(58, 64, 65, true));
+  const N = 256;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d');
+  const img = g.createImageData(N, N), d = img.data;
+  let seed = 4813;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const nap = Math.sin(x * 0.09 + Math.sin(y * 0.05) * 1.6) * 0.05 + (rnd() - 0.5) * 0.14;
+      const base = clamp((62 + nap * 42) | 0, 28, 108);
+      const i = (y * N + x) * 4;
+      d[i] = base; d[i + 1] = Math.min(255, base + 3); d[i + 2] = Math.min(255, base + 4); d[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  t.userData.shared = true;
+  procSuedeTex = t;
+  return t;
+}
+
+const suedeUniformListeners = new Set();
+function getSuedeCarrier() {
+  if (suedeCarrierMat) return suedeCarrierMat;
+  suedeCarrierMat = new THREE.MeshBasicMaterial({ map: gloveSuedeTexture() });
+  bindCustomTexture(suedeCarrierMat, 'angler_glove_palm_suede', './assets_slimshi/custom_slimshi/angler_glove_palm_suede_slimshi.jpg', {
+    repeat: [1, 1],
+    srgb: true,
+    onApply: (mat) => {
+      for (const u of suedeUniformListeners) u.value = mat.map;
+    }
+  });
+  return suedeCarrierMat;
+}
+
+/* ---------- AAA Subsurface Human Hand + UPF50+ Half-Finger Angler Glove Shader ----------
+   1. Volume-Preserving Dual Quaternion Skinning (DQS) + palmar crease compliance in vertex shader
+   2. Analytical C2 bind-space central-difference normals projected along smooth interpolated frame
+      (100% smooth continuous highlights with zero screen-derivative polygon faceting!)
+   3. Flexion-driven dorsal knuckle stretch blanching & capillary erythema (zero 360° dark joint rings!)
+   4. Pre-Integrated Skin SSS RGB wrap diffuse + warm terminator scatter + dual-lobe sebum specular
+   5. Real-time uGlove toggle: UPF50+ slate-teal breathable stretch weave + microfiber suede palm
+      reinforcement pad (`angler_glove_palm_suede_slimshi.jpg`) + twin-needle Lycra hems */
 function humanSkinMaterial(spec) {
   const m = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: skinMicroTexture(),
-    roughness: 0.48,
+    roughness: 0.46,
     metalness: 0.0,
-    sheen: 0.54,
+    ior: 1.40,
+    sheen: 0.48,
     sheenColor: new THREE.Color(0xe6846c),
-    sheenRoughness: 0.46,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.55,
-    envMapIntensity: 1.35
+    sheenRoughness: 0.44,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.28,
+    envMapIntensity: 1.32
   });
-  applyOptionalCustomStem(m, 'map', 'hand_skin_subsurface', { repeat: [3.2, 3.2], srgb: true });
+  bindCustomTexture(m, 'hand_skin_subsurface', './assets_slimshi/custom_slimshi/hand_skin_subsurface_slimshi.jpg', {
+    repeat: [3.2, 3.2],
+    srgb: true
+  });
+
+  const suedeCarrier = getSuedeCarrier();
+  const uSuedeMap = { value: suedeCarrier.map };
+  suedeUniformListeners.add(uSuedeMap);
+  m.userData.uGlove = spec.uGlove;
+  m.userData.uJointFlex = spec.uJointFlex;
+  m.userData.uSuedeMap = uSuedeMap;
 
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uPalmP = { value: spec.palmP };
     sh.uniforms.uPalmN = { value: spec.palmN };
     sh.uniforms.uAcross = { value: spec.across };
     sh.uniforms.uDistal = { value: spec.distal };
-    sh.uniforms.uKnuckles = { value: spec.knuckles }; // 14 joints: 4x[MCP,PIP,DIP] + thumb[MCP,IP]
-    sh.uniforms.uNailA = { value: spec.nailA };       // 5 DIP/IP origins
-    sh.uniforms.uNailB = { value: spec.nailB };       // 5 tips
-    sh.uniforms.uNailN = { value: spec.nailN };       // 5 dorsal nail normals
+    sh.uniforms.uKnuckles = { value: spec.knuckles };   // 14 joints: 4x[MCP,PIP,DIP] + thumb[MCP,IP]
+    sh.uniforms.uJointFlex = spec.uJointFlex;           // live normalized flexion [0..1] per joint
+    sh.uniforms.uProxA = { value: spec.proxA };         // 5 proximal phalanx origins (MCPs)
+    sh.uniforms.uProxB = { value: spec.proxB };         // 5 proximal phalanx ends (PIPs / thumb IP)
+    sh.uniforms.uNailA = { value: spec.nailA };         // 5 DIP/IP origins
+    sh.uniforms.uNailB = { value: spec.nailB };         // 5 tips
+    sh.uniforms.uNailN = { value: spec.nailN };         // 5 dorsal nail normals
+    sh.uniforms.uGlove = spec.uGlove;                   // 1.0 = half-finger angler glove, 0.0 = bare hand
+    sh.uniforms.uSuedeMap = uSuedeMap;
 
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
+      .replace('#include <common>', `#include <common>
+      varying vec3 vBind;
+      varying vec3 vB2VX;
+      varying vec3 vB2VY;
+      varying vec3 vB2VZ;
+      varying float vJointStretch;
+      uniform float uGlove;
+      uniform vec3 uPalmP, uPalmN, uDistal;
+      uniform vec3 uProxA[5], uProxB[5], uNailB[5];
+
+      vec4 mat3ToQuat(mat3 m) {
+        float tr = m[0][0] + m[1][1] + m[2][2];
+        vec4 q;
+        if (tr > 0.0) {
+          float s = 0.5 / sqrt(tr + 1.0);
+          q = vec4((m[1][2] - m[2][1]) * s, (m[2][0] - m[0][2]) * s, (m[0][1] - m[1][0]) * s, 0.25 / s);
+        } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+          float s = 2.0 * sqrt(max(1e-8, 1.0 + m[0][0] - m[1][1] - m[2][2]));
+          q = vec4(0.25 * s, (m[1][0] + m[0][1]) / s, (m[2][0] + m[0][2]) / s, (m[1][2] - m[2][1]) / s);
+        } else if (m[1][1] > m[2][2]) {
+          float s = 2.0 * sqrt(max(1e-8, 1.0 + m[1][1] - m[0][0] - m[2][2]));
+          q = vec4((m[1][0] + m[0][1]) / s, 0.25 * s, (m[2][1] + m[1][2]) / s, (m[2][0] - m[0][2]) / s);
+        } else {
+          float s = 2.0 * sqrt(max(1e-8, 1.0 + m[2][2] - m[0][0] - m[1][1]));
+          q = vec4((m[2][0] + m[0][2]) / s, (m[2][1] + m[1][2]) / s, 0.25 * s, (m[0][1] - m[1][0]) / s);
+        }
+        return normalize(q);
+      }
+      void mat4ToDQ(mat4 M, out vec4 qr, out vec4 qd, out float sc) {
+        float sx = max(1e-6, length(M[0].xyz));
+        float sy = max(1e-6, length(M[1].xyz));
+        float sz = max(1e-6, length(M[2].xyz));
+        mat3 R = mat3(M[0].xyz / sx, M[1].xyz / sy, M[2].xyz / sz);
+        qr = mat3ToQuat(R);
+        vec3 t = M[3].xyz;
+        qd = 0.5 * vec4(qr.w * t + cross(t, qr.xyz), -dot(t, qr.xyz));
+        sc = (sx + sy + sz) * 0.3333333;
+      }
+      vec3 dqRotate(vec4 q, vec3 v) {
+        return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+      }
+      float segDistSqV(vec3 p, vec3 a, vec3 b, out float tOut) {
+        vec3 ab = b - a;
+        tOut = clamp(dot(p - a, ab) / max(1e-8, dot(ab, ab)), 0.0, 1.0);
+        vec3 d = p - (a + ab * tOut);
+        return dot(d, d);
+      }
+      float gloveLoftMask(vec3 p) {
+        float palmSide = smoothstep(-0.004, 0.005, dot(p - uPalmP, uPalmN));
+        float bestD2 = 1e9, bestS = -1.0;
+        int bestK = 0;
+        for (int k = 0; k < 5; k++) {
+          float t1, t2;
+          float d1 = segDistSqV(p, uProxA[k], uProxB[k], t1);
+          float d2 = segDistSqV(p, uProxB[k], uNailB[k], t2);
+          float dk = min(d1, d2);
+          if (dk < bestD2) {
+            bestD2 = dk;
+            bestK = k;
+            vec3 ab = uProxB[k] - uProxA[k];
+            float L1 = max(1e-4, length(ab));
+            float L2 = max(1e-4, length(uNailB[k] - uProxB[k]));
+            bestS = (d1 <= d2) ? (dot(p - uProxA[k], ab / L1) / L1) : (1.0 + t2 * (L2 / L1));
+          }
+        }
+        if (bestD2 > 0.00032 && dot(p - uPalmP, uDistal) < 0.015) bestS = -1.0;
+        float sCut = (bestK == 4) ? (0.50 + 0.04 * (1.0 - palmSide)) : (0.60 + 0.05 * (1.0 - palmSide));
+        return smoothstep(sCut + 0.030, sCut - 0.025, bestS);
+      }`)
+      .replace('#include <skinnormal_vertex>', `#ifdef USE_SKINNING
+        vec4 dqR0, dqD0, dqR1, dqD1, dqR2, dqD2, dqR3, dqD3;
+        float dqS0, dqS1, dqS2, dqS3;
+        mat4ToDQ(boneMatX, dqR0, dqD0, dqS0);
+        mat4ToDQ(boneMatY, dqR1, dqD1, dqS1);
+        mat4ToDQ(boneMatZ, dqR2, dqD2, dqS2);
+        mat4ToDQ(boneMatW, dqR3, dqD3, dqS3);
+        if (dot(dqR0, dqR1) < 0.0) { dqR1 = -dqR1; dqD1 = -dqD1; }
+        if (dot(dqR0, dqR2) < 0.0) { dqR2 = -dqR2; dqD2 = -dqD2; }
+        if (dot(dqR0, dqR3) < 0.0) { dqR3 = -dqR3; dqD3 = -dqD3; }
+        vec4 dqRB = dqR0 * skinWeight.x + dqR1 * skinWeight.y + dqR2 * skinWeight.z + dqR3 * skinWeight.w;
+        vec4 dqDB = dqD0 * skinWeight.x + dqD1 * skinWeight.y + dqD2 * skinWeight.z + dqD3 * skinWeight.w;
+        float dqSB = dqS0 * skinWeight.x + dqS1 * skinWeight.y + dqS2 * skinWeight.z + dqS3 * skinWeight.w;
+        float dqLen = max(1e-6, length(dqRB));
+        vJointStretch = clamp((1.0 - dqLen) * 5.2, 0.0, 1.0);
+        vec4 qR = dqRB / dqLen;
+        vec4 qD = dqDB / dqLen;
+        qD -= qR * dot(qR, qD);
+        mat3 bM3 = mat3(bindMatrix);
+        mat3 biM3 = mat3(bindMatrixInverse);
+        objectNormal = normalize(biM3 * dqRotate(qR, bM3 * objectNormal));
+        #ifdef USE_TANGENT
+          objectTangent = normalize(biM3 * dqRotate(qR, bM3 * objectTangent));
+        #endif
+        vB2VX = normalMatrix * (biM3 * dqRotate(qR, bM3 * vec3(1.0, 0.0, 0.0)));
+        vB2VY = normalMatrix * (biM3 * dqRotate(qR, bM3 * vec3(0.0, 1.0, 0.0)));
+        vB2VZ = normalMatrix * (biM3 * dqRotate(qR, bM3 * vec3(0.0, 0.0, 1.0)));
+      #else
+        vJointStretch = 0.0;
+        vB2VX = normalMatrix * vec3(1.0, 0.0, 0.0);
+        vB2VY = normalMatrix * vec3(0.0, 1.0, 0.0);
+        vB2VZ = normalMatrix * vec3(0.0, 0.0, 1.0);
+      #endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vBind = position;
+      if (uGlove > 0.001) {
+        transformed += normal * (0.00032 * gloveLoftMask(position) * uGlove);
+      }`)
+      .replace('#include <skinning_vertex>', `#ifdef USE_SKINNING
+        vec4 skinVertex = bindMatrix * vec4(transformed, 1.0);
+        vec3 dqsTrans = 2.0 * (qR.w * qD.xyz - qD.w * qR.xyz + cross(qR.xyz, qD.xyz));
+        vec3 skinnedDQS = dqRotate(qR, skinVertex.xyz * dqSB) + dqsTrans;
+        vec4 skinnedLBS = vec4(0.0);
+        skinnedLBS += boneMatX * skinVertex * skinWeight.x;
+        skinnedLBS += boneMatY * skinVertex * skinWeight.y;
+        skinnedLBS += boneMatZ * skinVertex * skinWeight.z;
+        skinnedLBS += boneMatW * skinVertex * skinWeight.w;
+        float pSideV = smoothstep(-0.004, 0.005, dot(vBind - uPalmP, uPalmN));
+        vec3 skinnedBlend = mix(skinnedDQS, skinnedLBS.xyz, 0.18 * pSideV);
+        transformed = (bindMatrixInverse * vec4(skinnedBlend, 1.0)).xyz;
+        transformed += objectNormal * (0.00042 * vJointStretch * (1.0 - pSideV));
+      #endif`);
 
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
       varying vec3 vBind;
+      varying vec3 vB2VX;
+      varying vec3 vB2VY;
+      varying vec3 vB2VZ;
+      varying float vJointStretch;
+      uniform float uGlove;
+      uniform sampler2D uSuedeMap;
       uniform vec3 uPalmP, uPalmN, uAcross, uDistal;
       uniform vec3 uKnuckles[14];
+      uniform float uJointFlex[14];
+      uniform vec3 uProxA[5], uProxB[5];
       uniform vec3 uNailA[5], uNailB[5], uNailN[5];
-      float gh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-      float gn(vec3 p){
-        vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y),
-                   mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z);
+
+      // Sin-less hash + C2 quintic interpolation: 100% smooth analytical derivatives with zero grid seams
+      float gh(vec3 p) {
+        p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return fract((p.x + p.y) * p.z);
       }
-      float vNail = 0.0, vPalm = 0.0, vCrease = 0.0, vNailEdge = 0.0;`)
+      float gn(vec3 p) {
+        vec3 i = floor(p), f = fract(p);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(
+          mix(mix(gh(i), gh(i + vec3(1.0,0.0,0.0)), f.x), mix(gh(i + vec3(0.0,1.0,0.0)), gh(i + vec3(1.0,1.0,0.0)), f.x), f.y),
+          mix(mix(gh(i + vec3(0.0,0.0,1.0)), gh(i + vec3(1.0,0.0,1.0)), f.x), mix(gh(i + vec3(0.0,1.0,1.0)), gh(i + vec3(1.0,1.0,1.0)), f.x), f.y),
+          f.z
+        );
+      }
+      float segDistSqF(vec3 p, vec3 a, vec3 b, out float tOut) {
+        vec3 ab = b - a;
+        tOut = clamp(dot(p - a, ab) / max(1e-8, dot(ab, ab)), 0.0, 1.0);
+        vec3 d = p - (a + ab * tOut);
+        return dot(d, d);
+      }
+      void evalGloveZones(vec3 p, float palmSide, float uX, float uZ, out float gMask, out float gHem, out float gSuede, out float gStitch, out float gVent) {
+        float bestD2 = 1e9, bestS = -1.0;
+        int bestK = 0;
+        for (int k = 0; k < 5; k++) {
+          float t1, t2;
+          float d1 = segDistSqF(p, uProxA[k], uProxB[k], t1);
+          float d2 = segDistSqF(p, uProxB[k], uNailB[k], t2);
+          float dk = min(d1, d2);
+          if (dk < bestD2) {
+            bestD2 = dk;
+            bestK = k;
+            vec3 ab = uProxB[k] - uProxA[k];
+            float L1 = max(1e-4, length(ab));
+            float L2 = max(1e-4, length(uNailB[k] - uProxB[k]));
+            bestS = (d1 <= d2) ? (dot(p - uProxA[k], ab / L1) / L1) : (1.0 + t2 * (L2 / L1));
+          }
+        }
+        if (bestD2 > 0.00032 && uZ < 0.015) bestS = -1.0;
+        float sCut = (bestK == 4) ? (0.50 + 0.04 * (1.0 - palmSide)) : (0.60 + 0.05 * (1.0 - palmSide));
+        gMask = smoothstep(sCut + 0.026, sCut - 0.020, bestS);
+        // Rolled Lycra binding cuffs at all 5 half-finger openings + wrist opening
+        float fingerHem = smoothstep(sCut + 0.022, sCut - 0.006, bestS) * smoothstep(sCut - 0.135, sCut - 0.095, bestS);
+        float wristHem = smoothstep(-0.052, -0.058, uZ);
+        gHem = clamp(fingerHem + wristHem, 0.0, 1.0) * gMask;
+
+        // Ergonomic microfiber suede palm reinforcement pad + thumb-index web (虎口) saddle
+        float palmPad = smoothstep(0.32, 0.62, palmSide) * smoothstep(-0.048, -0.036, uZ) * smoothstep(0.46, 0.34, bestS);
+        vec3 webCenter = mix(uProxA[0], uProxA[4], 0.46);
+        float dWeb = length(p - webCenter);
+        float webSaddle = smoothstep(0.026, 0.015, dWeb) * smoothstep(-0.15, 0.35, dot(p - uPalmP, uPalmN) / 0.016 + 0.25);
+        gSuede = clamp(max(palmPad, webSaddle), 0.0, 1.0) * gMask * (1.0 - gHem * 0.85);
+
+        // Twin-needle stitching along suede reinforcement border, Lycra finger hems & articulated dorsal panel
+        float dash = smoothstep(0.30, 0.45, fract((uX * 1.15 + uZ * 1.35) / 0.0028)) * smoothstep(0.92, 0.78, fract((uX * 1.15 + uZ * 1.35) / 0.0028));
+        float suedeEdge = gSuede * (1.0 - gSuede) * 4.0;
+        float suedeStitch = smoothstep(0.35, 0.85, suedeEdge) * dash;
+        float hemStitch = smoothstep(sCut - 0.165, sCut - 0.145, bestS) * smoothstep(sCut - 0.115, sCut - 0.135, bestS) * dash * gMask;
+        float dorsalArch = abs(uZ - (-0.010 + 0.18 * abs(uX)));
+        float dorsalSeam = (1.0 - palmSide) * (1.0 - smoothstep(0.0005, 0.0014, dorsalArch)) * smoothstep(0.040, 0.012, abs(uX)) * gMask;
+        float dorsalStitch = (1.0 - palmSide) * (1.0 - smoothstep(0.0003, 0.0009, abs(dorsalArch - 0.0028))) * dash * smoothstep(0.040, 0.012, abs(uX)) * gMask;
+        gStitch = clamp(suedeStitch + hemStitch + dorsalStitch + dorsalSeam * 0.55, 0.0, 1.0);
+
+        // Micro-perforated palmar breathability pores in central hollow
+        vec2 ventCell = fract(vec2(uX, uZ) / 0.0042) - 0.5;
+        float inHollow = smoothstep(0.022, 0.009, length(vec2(uX + 0.002, uZ + 0.004))) * palmSide;
+        gVent = (1.0 - smoothstep(0.11, 0.17, length(ventCell))) * inHollow * gSuede;
+      }
+
+      // Continuous C2 bind-space micro/meso surface relief for analytical central-difference normals
+      float evalSurfaceRelief(vec3 p) {
+        float palmSigned = dot(p - uPalmP, uPalmN);
+        float palmSide = smoothstep(-0.004, 0.005, palmSigned);
+        float dorsalSide = 1.0 - palmSide;
+        vec3 relP = p - uPalmP;
+        float uX = dot(relP, uAcross);
+        float uZ = dot(relP, uDistal);
+
+        // Bare skin Langer micro-furrows, pores, dorsal extensor tendons & gentle palmar creases
+        float hSkin = (gn(p * 1550.0) - 0.5) * 0.000036 + (gn(p * 480.0) - 0.5) * 0.000052;
+        if (dorsalSide > 0.25 && uZ > -0.052 && uZ < 0.025) {
+          vec3 wristBack = uPalmP - uDistal * 0.055 - uPalmN * 0.012;
+          float tend = 0.0;
+          for (int t = 0; t < 4; t++) {
+            float tt;
+            float d2 = segDistSqF(p, wristBack + uAcross * (float(1 - t) * 0.0045), uProxA[t], tt);
+            tend += exp(-d2 / 0.000014) * smoothstep(0.0, 0.25, tt) * smoothstep(1.0, 0.72, tt);
+          }
+          hSkin += tend * dorsalSide * 0.00022;
+        }
+        if (palmSide > 0.2 && uZ > -0.042 && uZ < 0.036 && abs(uX) < 0.042) {
+          float cDistal = exp(-pow((uZ - 0.018 + uX * 0.18) / 0.0016, 2.0)) * smoothstep(0.036, -0.005, uX);
+          float cProx = exp(-pow((uZ - 0.003 - uX * 0.24) / 0.0016, 2.0)) * smoothstep(-0.034, 0.012, uX);
+          float rThenar = length(vec2(uX - 0.028, uZ + 0.022)) - 0.030;
+          float cThenar = exp(-pow(rThenar / 0.0017, 2.0)) * smoothstep(0.026, -0.028, uZ);
+          hSkin -= clamp(cDistal + cProx + cThenar, 0.0, 1.0) * palmSide * 0.00016;
+        }
+        // Subtle dorsal-cap-only elliptical joint micro-wrinkles (stretching smooth when flexed!)
+        for (int j = 0; j < 14; j++) {
+          vec3 dv = p - uKnuckles[j];
+          float d2 = dot(dv, dv);
+          if (d2 < 0.00011) {
+            float topD = clamp(dot(dv, -uPalmN) / 0.0065, 0.0, 1.0);
+            if (topD > 0.25) {
+              float along = dot(dv, uDistal);
+              float latD = dot(dv, uAcross);
+              float ell = exp(-(latD * latD) / 0.000028) * topD * (1.0 - 0.78 * clamp(uJointFlex[j], 0.0, 1.0));
+              float ripples = exp(-pow((along - 0.0014) / 0.00075, 2.0)) + exp(-pow((along + 0.0014) / 0.00075, 2.0));
+              hSkin -= ripples * ell * 0.000055;
+            }
+          }
+        }
+
+        if (uGlove <= 0.001) return hSkin;
+
+        float gMask, gHem, gSuede, gStitch, gVent;
+        evalGloveZones(p, palmSide, uX, uZ, gMask, gHem, gSuede, gStitch, gVent);
+        float gAmt = gMask * uGlove;
+        if (gAmt <= 0.001) return hSkin;
+
+        // UPF50+ stretch honeycomb weave on backhand + microfiber suede grain on palm
+        float knitW = sin(uX * 2400.0 + sin(uZ * 1200.0) * 0.6) * sin(uZ * 2400.0) * 0.000042;
+        float suedeW = (gn(p * 1850.0) - 0.5) * 0.000060;
+        float hGlove = mix(knitW, suedeW + 0.00020, gSuede) + gHem * 0.00022 - gStitch * 0.00011 - gVent * 0.00024;
+        return mix(hSkin, hGlove, gAmt);
+      }
+
+      float vNail = 0.0, vPalm = 0.0, vNailEdge = 0.0, vGloveMask = 0.0, vSuedeMask = 0.0, vHemMask = 0.0, vFingerZone = 0.0, vTipZone = 0.0;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       {
         float palmSigned = dot(vBind - uPalmP, uPalmN);
         float palmSide = smoothstep(-0.004, 0.005, palmSigned);
+        float dorsalSide = 1.0 - palmSide;
         vec3 relP = vBind - uPalmP;
-        float uX = dot(relP, uAcross);   // + toward index/thumb, - toward pinky
-        float uZ = dot(relP, uDistal);   // + toward fingertips, - toward wrist
+        float uX = dot(relP, uAcross);
+        float uZ = dot(relP, uDistal);
+        vFingerZone = smoothstep(0.010, 0.048, uZ);
+        vTipZone = smoothstep(0.055, 0.105, uZ);
 
-        // Multi-scale organic skin variation over the albedo texture
-        float micro = gn(vBind * 420.0) * 0.55 + gn(vBind * 115.0) * 0.45;
-        vec3 skinC = diffuseColor.rgb * (0.94 + 0.11 * micro);
+        // 1. Multi-scale natural human skin complexion over hand_skin_subsurface_slimshi.jpg
+        float micro = gn(vBind * 380.0) * 0.55 + gn(vBind * 105.0) * 0.45;
+        vec3 skinC = diffuseColor.rgb * (0.95 + 0.09 * micro);
+        vec3 dorsalTint = pow(vec3(0.80, 0.59, 0.48), vec3(2.2));
+        vec3 palmarTint = pow(vec3(0.88, 0.61, 0.55), vec3(2.2));
+        skinC = mix(mix(skinC, dorsalTint, 0.25), mix(skinC, palmarTint, 0.44), palmSide);
 
-        // Dorsal warmth vs pinkish-peach vascular palmar pads
-        vec3 dorsalTint = pow(vec3(0.79, 0.58, 0.47), vec3(2.2));
-        vec3 palmarTint = pow(vec3(0.87, 0.59, 0.53), vec3(2.2));
-        skinC = mix(mix(skinC, dorsalTint, 0.28), mix(skinC, palmarTint, 0.46), palmSide);
+        // Subsurface capillary warmth at rosy fingertips & palmar digital pads
+        skinC = mix(skinC, pow(vec3(0.85, 0.47, 0.42), vec3(2.2)), vTipZone * (0.24 + 0.10 * palmSide));
 
-        // Subsurface capillary warmth at fingertips & thumb pad
-        float tipWarm = smoothstep(0.045, 0.105, uZ);
-        skinC = mix(skinC, pow(vec3(0.84, 0.48, 0.43), vec3(2.2)), tipWarm * 0.28);
+        // Subtle dorsal subcutaneous veins & extensor tendon highlight in bare mode
+        if (dorsalSide > 0.3 && uZ > -0.048 && uZ < 0.018) {
+          float veinWave = exp(-pow((uX - 0.008 * sin(uZ * 55.0) - 0.006) / 0.0032, 2.0))
+                         + exp(-pow((uX + 0.013 + 0.006 * cos(uZ * 48.0)) / 0.0028, 2.0));
+          skinC = mix(skinC, pow(vec3(0.47, 0.54, 0.58), vec3(2.2)), clamp(veinWave, 0.0, 1.0) * dorsalSide * 0.055);
+        }
 
-        // Knuckle blush & concentric dorsal/palmar joint flexion folds across all 14 joints
-        float knuckBlush = 0.0, jCrease = 0.0, jHalo = 0.0;
+        // 2. Flexion-coupled dorsal knuckle blanching & capillary blush (NO 360° dark puppet rings!)
+        float knuckErythema = 0.0, knuckBlanch = 0.0, dorsalEllFold = 0.0;
         for (int j = 0; j < 14; j++) {
           vec3 dv = vBind - uKnuckles[j];
           float dist2 = dot(dv, dv);
           bool isMcp = (j == 0 || j == 3 || j == 6 || j == 9 || j == 12);
-          float rBlush = isMcp ? 0.0115 : 0.0080;
-          knuckBlush += exp(-dist2 / (rBlush * rBlush)) * (isMcp ? 0.75 : 0.95);
-          // Elliptical transverse joint skin fold along the finger axis
-          float along = dot(dv, uDistal);
-          float radial = length(dv - uDistal * along);
-          if (radial < 0.013) {
-            float w = isMcp ? 0.0022 : 0.0014;
-            jCrease += exp(-(along * along) / (w * w)) * exp(-(radial * radial) / 0.00014);
-            jHalo += exp(-(along * along) / (w * w * 5.5)) * exp(-(radial * radial) / 0.00016);
+          float rB = isMcp ? 0.0120 : 0.0082;
+          if (dist2 < rB * rB * 3.2) {
+            float flexJ = clamp(uJointFlex[j], 0.0, 1.0);
+            float topMask = smoothstep(-0.001, 0.005, dot(dv, -uPalmN));
+            float gOuter = exp(-dist2 / (rB * rB));
+            float gCore = exp(-dist2 / (rB * rB * 0.30));
+            knuckErythema += gOuter * topMask * (0.42 + 0.58 * flexJ) * (isMcp ? 0.72 : 0.92);
+            knuckBlanch += gCore * topMask * smoothstep(0.32, 0.88, flexJ) * (isMcp ? 0.85 : 0.65);
+            // Delicate dorsal-cap-only elliptical crease lines when relaxed
+            float along = dot(dv, uDistal);
+            float latD = dot(dv, uAcross);
+            float ell = exp(-(latD * latD) / 0.000030) * topMask * (1.0 - 0.78 * flexJ);
+            float ripples = exp(-pow((along - 0.0014) / 0.00075, 2.0)) + exp(-pow((along + 0.0014) / 0.00075, 2.0));
+            dorsalEllFold += ripples * ell;
           }
         }
-        knuckBlush = clamp(knuckBlush, 0.0, 1.2) * (1.0 - palmSide * 0.65);
-        skinC = mix(skinC, pow(vec3(0.82, 0.47, 0.42), vec3(2.2)), clamp(knuckBlush * 0.30, 0.0, 0.36));
+        skinC = mix(skinC, pow(vec3(0.83, 0.46, 0.41), vec3(2.2)), clamp(knuckErythema * 0.28, 0.0, 0.34));
+        skinC = mix(skinC, pow(vec3(0.93, 0.79, 0.70), vec3(2.2)), clamp(knuckBlanch * 0.36, 0.0, 0.40));
+        skinC = mix(skinC, skinC * pow(vec3(0.89, 0.79, 0.76), vec3(2.2)), clamp(dorsalEllFold, 0.0, 1.0) * 0.16);
 
-        // Three major anatomical palmar creases (distal transverse, proximal transverse, thenar life-line)
-        float pLines = 0.0;
+        // 3. Soft warm-rose anatomical palmar creases (heart line, head line, thenar life-line)
         if (palmSide > 0.15 && uZ > -0.042 && uZ < 0.036 && abs(uX) < 0.042) {
           float cDistal = exp(-pow((uZ - 0.018 + uX * 0.18) / 0.0015, 2.0)) * smoothstep(0.036, -0.005, uX);
           float cProx = exp(-pow((uZ - 0.003 - uX * 0.24) / 0.0015, 2.0)) * smoothstep(-0.034, 0.012, uX);
           float rThenar = length(vec2(uX - 0.028, uZ + 0.022)) - 0.030;
           float cThenar = exp(-pow(rThenar / 0.0016, 2.0)) * smoothstep(0.026, -0.028, uZ);
-          pLines = clamp(cDistal + cProx + cThenar, 0.0, 1.0) * palmSide;
+          float pLines = clamp(cDistal + cProx + cThenar, 0.0, 1.0) * palmSide;
+          skinC = mix(skinC, skinC * pow(vec3(0.84, 0.68, 0.64), vec3(2.2)), pLines * 0.38);
         }
 
-        float totalCrease = clamp(jCrease * (0.65 - 0.25 * palmSide) + pLines * 0.85, 0.0, 1.0);
-        skinC = mix(skinC, skinC * pow(vec3(0.76, 0.62, 0.59), vec3(2.2)), totalCrease * 0.52);
-        skinC *= 1.0 + clamp(jHalo - jCrease, 0.0, 1.0) * 0.07 * (1.0 - palmSide);
-
-        // 5-Digit Fingernails: rosy keratin plate, pale basal lunula, cuticle & ivory free tip
+        // 4. 5-Digit Clearcoat Fingernails: rosy keratin bed, pale basal lunula, cuticle & ivory free tip
         float nailMask = 0.0, nailEdge = 0.0;
         vec3 nailCol = skinC;
         for (int k = 0; k < 5; k++) {
@@ -194,57 +557,206 @@ function humanSkinMaterial(spec) {
               vec3 sideAx = normalize(cross(uNailN[k], ax));
               float halfW = (k == 4) ? 0.0064 : ((k == 3) ? 0.0043 : 0.0051);
               float lat = abs(dot(rad, sideAx)) / halfW;
-              float uNorm = (u - 0.24) / 0.72; // 0 at cuticle, 1 at free tip
-              // Squircle nail contour
+              float uNorm = (u - 0.24) / 0.72;
               float sq = pow(clamp(abs(uNorm - 0.5) * 2.0, 0.0, 1.5), 3.2) + pow(lat, 3.0);
               float mNail = (1.0 - smoothstep(0.78, 1.02, sq)) * smoothstep(0.0008, 0.0026, upD);
               if (mNail > nailMask) {
                 nailMask = mNail;
                 nailEdge = mNail * (1.0 - mNail) * 4.0;
-                vec3 bed = pow(vec3(0.89, 0.69, 0.66), vec3(2.2));
-                float lunula = (1.0 - smoothstep(0.12, 0.28, uNorm)) * (1.0 - lat * lat * 0.75);
-                float tipRim = smoothstep(0.78, 0.90, uNorm);
-                vec3 nc = mix(bed, pow(vec3(0.95, 0.87, 0.84), vec3(2.2)), clamp(lunula * 0.55, 0.0, 1.0));
-                nc = mix(nc, pow(vec3(0.94, 0.90, 0.85), vec3(2.2)), tipRim * 0.78);
+                vec3 bed = pow(vec3(0.90, 0.70, 0.67), vec3(2.2));
+                float lunula = (1.0 - smoothstep(0.11, 0.29, uNorm)) * (1.0 - lat * lat * 0.75);
+                float tipRim = smoothstep(0.77, 0.90, uNorm);
+                vec3 nc = mix(bed, pow(vec3(0.96, 0.89, 0.86), vec3(2.2)), clamp(lunula * 0.62, 0.0, 1.0));
+                nc = mix(nc, pow(vec3(0.95, 0.91, 0.86), vec3(2.2)), tipRim * 0.78);
                 nailCol = nc;
               }
             }
           }
         }
-        skinC = mix(skinC, pow(vec3(0.74, 0.49, 0.45), vec3(2.2)), nailEdge * 0.45);
-        skinC = mix(skinC, nailCol, nailMask * 0.90);
+        skinC = mix(skinC, pow(vec3(0.76, 0.51, 0.47), vec3(2.2)), nailEdge * 0.36);
+        skinC = mix(skinC, nailCol, nailMask * 0.92);
+
+        // 5. AAA Pro Outdoor Half-Finger Lure Sun Glove ('glove' mode via uGlove)
+        float gMask = 0.0, gHem = 0.0, gSuede = 0.0, gStitch = 0.0, gVent = 0.0;
+        if (uGlove > 0.001) {
+          evalGloveZones(vBind, palmSide, uX, uZ, gMask, gHem, gSuede, gStitch, gVent);
+        }
+        float gFinal = gMask * uGlove * (1.0 - nailMask);
+        if (gFinal > 0.001) {
+          // UPF50+ deep slate-teal outdoor breathable stretch weave on backhand
+          float meshPat = 0.94 + 0.06 * sin(uX * 2400.0 + sin(uZ * 1200.0) * 0.6) * sin(uZ * 2400.0);
+          float fabricMot = 0.95 + 0.08 * gn(vBind * 260.0);
+          vec3 backGloveC = pow(vec3(0.205, 0.270, 0.282), vec3(2.2)) * meshPat * fabricMot;
+
+          // Palmar anti-slip microfiber suede pad (angler_glove_palm_suede_slimshi.jpg)
+          vec2 suedeUv = vec2(uX * 13.5 + 0.5, uZ * 13.5 + 0.5);
+          vec3 suedeTex = texture2D(uSuedeMap, suedeUv).rgb;
+          vec3 suedeBase = pow(vec3(0.175, 0.190, 0.195), vec3(2.2));
+          vec3 suedeC = mix(suedeBase, suedeTex * pow(vec3(0.54, 0.57, 0.58), vec3(2.2)), 0.72) * (0.92 + 0.12 * gn(vBind * 520.0));
+          suedeC *= (1.0 - gVent * 0.58);
+
+          // Matte charcoal-slate stretch Lycra hem binding & subtle contrast twin-needle thread
+          vec3 hemC = pow(vec3(0.135, 0.160, 0.166), vec3(2.2)) * fabricMot;
+          vec3 threadC = pow(vec3(0.42, 0.48, 0.49), vec3(2.2));
+
+          vec3 gloveC = mix(backGloveC, suedeC, gSuede);
+          gloveC = mix(gloveC, hemC, gHem * 0.92);
+          gloveC = mix(gloveC, threadC, gStitch * 0.52);
+
+          // Subtle physical contact ambient shadow on bare finger skin right outside the glove hem
+          float edgeShadow = gMask * (1.0 - gMask) * 4.0 * uGlove;
+          skinC *= (1.0 - 0.18 * edgeShadow);
+          skinC = mix(skinC, gloveC, gFinal);
+        }
 
         vNail = nailMask;
         vPalm = palmSide;
-        vCrease = totalCrease;
         vNailEdge = nailEdge;
+        vGloveMask = gFinal;
+        vSuedeMask = gSuede * gFinal;
+        vHemMask = gHem * gFinal;
         diffuseColor.rgb = skinC;
       }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor = mix(mix(0.50, 0.42, vPalm) + vCrease * 0.08, 0.13, vNail);`)
+      {
+        float skinRough = mix(0.47, 0.39, vPalm);
+        float gloveRough = mix(0.62, 0.80, vSuedeMask) - vHemMask * 0.06;
+        roughnessFactor = mix(mix(skinRough, gloveRough, vGloveMask), 0.11, vNail);
+      }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
-        float hS = gn(vBind * 2500.0) * 0.000048 + gn(vBind * 720.0) * 0.000075 - vCrease * 0.00042;
-        float hN = vNail * 0.00032 - vNailEdge * 0.00028;
-        float hh = mix(hS, hN * 0.35, vNail * 0.85);
-        vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
-        vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
-        float det = dot(dpx, r1);
-        vec3 grad = sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2);
-        normal = normalize(abs(det) * normal - grad);
+        // Analytical central differences in bind space projected onto smooth Phong-interpolated normal
+        const float eps = 0.00036;
+        vec3 gradB = vec3(
+          evalSurfaceRelief(vBind + vec3(eps, 0.0, 0.0)) - evalSurfaceRelief(vBind - vec3(eps, 0.0, 0.0)),
+          evalSurfaceRelief(vBind + vec3(0.0, eps, 0.0)) - evalSurfaceRelief(vBind - vec3(0.0, eps, 0.0)),
+          evalSurfaceRelief(vBind + vec3(0.0, 0.0, eps)) - evalSurfaceRelief(vBind - vec3(0.0, 0.0, eps))
+        ) / (2.0 * eps);
+        vec3 gradV = vB2VX * gradB.x + vB2VY * gradB.y + vB2VZ * gradB.z;
+        gradV -= normal * dot(gradV, normal);
+        normal = normalize(normal - gradV * (1.0 - vNail * 0.88));
       }`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-      material.clearcoat = mix(0.06, 0.74, vNail);
-      material.clearcoatRoughness = mix(0.56, 0.08, vNail);
-      material.sheenColor = mix(vec3(0.32, 0.14, 0.11), vec3(0.04), vNail);
-      material.sheenRoughness = mix(0.46, 0.25, vNail);`);
+      {
+        // Dual-lobe sebum micro-specular on bare skin, thick keratin clearcoat on nails, matte technical sheen on glove
+        float sebumCoat = mix(0.15, 0.02, vGloveMask);
+        float sebumRough = mix(0.25, 0.68, vGloveMask);
+        material.clearcoat = mix(sebumCoat, 0.82, vNail);
+        material.clearcoatRoughness = mix(sebumRough, 0.07, vNail);
+        vec3 skinSheen = vec3(0.28, 0.12, 0.09);
+        vec3 gloveSheen = mix(vec3(0.16, 0.21, 0.22), vec3(0.22, 0.23, 0.24), vSuedeMask);
+        material.sheenColor = mix(mix(skinSheen, gloveSheen, vGloveMask), vec3(0.03), vNail);
+        material.sheenRoughness = mix(mix(0.44, mix(0.54, 0.72, vSuedeMask), vGloveMask), 0.22, vNail);
+      }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      {
+        // Pre-Integrated Skin Subsurface Scattering (Penner RGB Wrap Diffuse + Terminator Erythema + Finger Translucency)
+        float sssMask = (1.0 - vGloveMask) * (1.0 - vNail * 0.88);
+        if (sssMask > 0.01) {
+          vec3 viewDirV = normalize(vViewPosition);
+          float curv = mix(0.40, 0.78, vFingerZone);
+          vec3 wRGB = curv * vec3(0.54, 0.21, 0.09);
+          #if ( NUM_DIR_LIGHTS > 0 )
+            vec3 lambertSum = vec3(0.0);
+            vec3 sssDelta = vec3(0.0);
+            for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+              vec3 Ld = directionalLights[i].direction;
+              vec3 Lc = directionalLights[i].color;
+              float nl = dot(normal, Ld);
+              float lam = max(nl, 0.0);
+              lambertSum += Lc * lam;
+              vec3 wrapD = max(vec3(0.0), vec3(nl) + wRGB) / ((1.0 + wRGB) * (1.0 + wRGB));
+              vec3 termScatter = exp(-((nl + 0.06) * (nl + 0.06)) / 0.11) * curv * vec3(0.24, 0.052, 0.022);
+              float backLit = pow(clamp(dot(-viewDirV, Ld), 0.0, 1.0), 3.0) * clamp(-nl + 0.35, 0.0, 1.0);
+              vec3 trans = backLit * (0.17 * vFingerZone + 0.14 * vTipZone) * vec3(0.88, 0.20, 0.09);
+              sssDelta += Lc * (max(wrapD - vec3(lam), vec3(-0.08)) + termScatter + trans);
+            }
+            float shadowVis = clamp(length(reflectedLight.directDiffuse) / max(1e-4, length(lambertSum * diffuseColor.rgb * RECIPROCAL_PI)), 0.22, 1.0);
+            reflectedLight.directDiffuse += (diffuseColor.rgb * RECIPROCAL_PI) * sssDelta * shadowVis * sssMask;
+          #endif
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.080, 0.022, 0.014) * sssMask;
+        }
+      }`);
   };
-  m.customProgramCacheKey = () => 'humanSkinSubsurfaceV2';
+  m.customProgramCacheKey = () => 'humanSkinGloveSSS_V4';
   return m;
 }
 
+/* ---------- Adjacency-Based Normalized Laplacian Skin-Weight Diffusion ----------
+   Welds UV-seam vertices in 3D space, builds 1-ring mesh adjacency, and runs 3 passes of
+   sparse top-4 normalized Laplacian diffusion on `skinWeight` so inter-phalanx & wrist joint
+   transitions deform like continuous elastic dermis without sharp bone-boundary creases. */
+export function smoothSkinWeights(geo, passes = 3, lambda = 0.44) {
+  const pos = geo.attributes.position, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  if (!pos || !si || !sw || !geo.index) return geo;
+  const idx = geo.index.array, nV = pos.count;
+  const vKey = (i) => `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+  const canonOf = new Int32Array(nV);
+  const keyToGroup = new Map();
+  const groups = [];
+  for (let i = 0; i < nV; i++) {
+    const k = vKey(i);
+    let gid = keyToGroup.get(k);
+    if (gid === undefined) {
+      gid = groups.length;
+      keyToGroup.set(k, gid);
+      groups.push([]);
+    }
+    canonOf[i] = gid;
+    groups[gid].push(i);
+  }
+  const nG = groups.length;
+  const adj = Array.from({ length: nG }, () => new Set());
+  for (let f = 0; f < idx.length; f += 3) {
+    const a = canonOf[idx[f]], b = canonOf[idx[f + 1]], c = canonOf[idx[f + 2]];
+    if (a !== b) { adj[a].add(b); adj[b].add(a); }
+    if (b !== c) { adj[b].add(c); adj[c].add(b); }
+    if (c !== a) { adj[c].add(a); adj[a].add(c); }
+  }
+  let cur = groups.map((members) => {
+    const m = new Map(), i0 = members[0];
+    for (let c = 0; c < 4; c++) {
+      const w = sw.getComponent(i0, c);
+      if (w > 1e-6) {
+        const b = si.getComponent(i0, c);
+        m.set(b, (m.get(b) || 0) + w);
+      }
+    }
+    return m;
+  });
+  for (let p = 0; p < passes; p++) {
+    const next = new Array(nG);
+    for (let g = 0; g < nG; g++) {
+      const nbrs = adj[g];
+      if (!nbrs.size) { next[g] = cur[g]; continue; }
+      const out = new Map();
+      const keep = 1 - lambda, share = lambda / nbrs.size;
+      for (const [b, w] of cur[g]) out.set(b, w * keep);
+      for (const u of nbrs) {
+        for (const [b, w] of cur[u]) out.set(b, (out.get(b) || 0) + w * share);
+      }
+      next[g] = out;
+    }
+    cur = next;
+  }
+  for (let g = 0; g < nG; g++) {
+    const top = [...cur[g].entries()].filter((x) => x[1] > 1e-5).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    while (top.length < 4) top.push([0, 0]);
+    const tot = top.reduce((s, x) => s + x[1], 0) || 1;
+    const b0 = top[0][0], b1 = top[1][0], b2 = top[2][0], b3 = top[3][0];
+    const w0 = top[0][1] / tot, w1 = top[1][1] / tot, w2 = top[2][1] / tot, w3 = top[3][1] / tot;
+    for (const vi of groups[g]) {
+      si.setXYZW(vi, b0, b1, b2, b3);
+      sw.setXYZW(vi, w0, w1, w2, w3);
+    }
+  }
+  si.needsUpdate = true;
+  sw.needsUpdate = true;
+  return geo;
+}
+
 /* ---------- Loop subdivision for skinned mesh ---------- */
-function loopSubdivide(geo) {
+export function loopSubdivide(geo) {
   const pos = geo.attributes.position, uvA = geo.attributes.uv, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
   const index = geo.index.array;
   const nV = pos.count;
@@ -329,13 +841,13 @@ function loopSubdivide(geo) {
   const acc = new Map(), k2 = (i) => `${Math.round(p2.getX(i) * 1e5)},${Math.round(p2.getY(i) * 1e5)},${Math.round(p2.getZ(i) * 1e5)}`;
   for (let i = 0; i < p2.count; i++) { const k = k2(i); const v = acc.get(k) || new THREE.Vector3(); v.x += n.getX(i); v.y += n.getY(i); v.z += n.getZ(i); acc.set(k, v); }
   for (let i = 0; i < p2.count; i++) { const v = acc.get(k2(i)).clone().normalize(); n.setXYZ(i, v.x, v.y, v.z); }
-  return g;
+  return smoothSkinWeights(g, 3, 0.44);
 }
 
 /* ---------- Bind-Pose Anatomical Hand Sculpt ----------
    Adds plump Thenar (大鱼际) & Hypothenar (小鱼际) muscular pads, central palmar hollow,
    natural phalanx taper, dorsal metacarpal knuckles and extensor tendons before Loop subdivision. */
-function sculptAnatomicalHand(geo, skinned, chains, palmarBind, dorsalBind) {
+export function sculptAnatomicalHand(geo, skinned, chains, palmarBind, dorsalBind) {
   const P0 = geo.attributes.position;
   const sIdx = geo.attributes.skinIndex, sWt = geo.attributes.skinWeight;
   const bl0 = skinned.skeleton.bones, binv0 = skinned.skeleton.boneInverses;
@@ -397,12 +909,27 @@ function sculptAnatomicalHand(geo, skinned, chains, palmarBind, dorsalBind) {
       if (d2 < 0.0008) v.addScaledVector(palmarBind, -0.0011 * Math.exp(-d2 / 0.00024));
     }
 
-    // 3. Dorsal knuckle definition over metacarpal heads
+    // 3. Dorsal knuckle definition over metacarpal heads & extensor digitorum tendons
     for (let m = 0; m < mcps.length; m++) {
       const d2 = v.distanceToSquared(mcps[m]);
       if (d2 < 0.00035) {
         const onBack = Math.max(0, v.clone().sub(mcps[m]).dot(dorsalBind) / 0.012);
         v.addScaledVector(dorsalBind, 0.0014 * onBack * Math.exp(-d2 / 0.00010));
+      }
+      const mBase = bMap[FINGERS[m] + '-metacarpal'];
+      if (mBase) {
+        u.subVectors(mcps[m], mBase);
+        const L2 = u.lengthSq() || 1e-9;
+        w.subVectors(v, mBase);
+        const t = Math.max(0, Math.min(1, w.dot(u) / L2));
+        if (t > 0.12 && t < 0.92) {
+          w.addScaledVector(u, -t);
+          const dorH = w.dot(dorsalBind);
+          if (dorH > 0.003) {
+            const lat2 = Math.max(0, w.lengthSq() - dorH * dorH);
+            if (lat2 < 0.000045) v.addScaledVector(dorsalBind, 0.00065 * Math.sin(Math.PI * t) * Math.exp(-lat2 / 0.000016));
+          }
+        }
       }
     }
 
@@ -416,6 +943,7 @@ function sculptAnatomicalHand(geo, skinned, chains, palmarBind, dorsalBind) {
 const standSkin = () => new THREE.MeshPhysicalMaterial({ color: 0xc8967a, roughness: 0.48, sheen: 0.5, sheenColor: new THREE.Color(0xe6846c), sheenRoughness: 0.48, clearcoat: 0.08, clearcoatRoughness: 0.55 });
 
 function sleeveTexture(color = '#3b4844') {
+  if (typeof document === 'undefined') return headlessTex(59, 72, 68, true);
   const c = document.createElement('canvas'); c.width = 256; c.height = 256;
   const g = c.getContext('2d');
   g.fillStyle = color; g.fillRect(0, 0, 256, 256);
@@ -470,29 +998,32 @@ function hand(side, mats) {
   thumb.root.rotation.set(0.25, 0.85 * side, 0.6 * side);
   g.add(thumb.root);
 
-  /* Compact recessed wrist gasket right at the carpal joint (z = -0.074 .. -0.052):
-     replaces the old 90 mm rigid knit pipe that caused visible wrist leverage kinks,
-     bridging cleanly inside the jacket sleeve's Velcro cuff! */
+  /* Compact recessed wrist gasket deep inside the jacket sleeve's Velcro storm seal (z = -0.082 .. -0.058):
+     never protrudes onto the bare wrist while sealing out any daylight gap under deep flexion! */
   const cuffG = new THREE.Group();
   {
     const prof = [
-      [-0.076, 0.0252, 0.0190, 0.011],
-      [-0.066, 0.0268, 0.0202, 0.011],
-      [-0.057, 0.0262, 0.0196, 0.010],
-      [-0.051, 0.0242, 0.0178, 0.009]
+      [-0.082, 0.0254, 0.0192, 0.011],
+      [-0.072, 0.0266, 0.0200, 0.011],
+      [-0.064, 0.0256, 0.0190, 0.010],
+      [-0.058, 0.0238, 0.0174, 0.009]
     ];
-    const m = new THREE.Mesh(ribbedCuff(prof, { wales: 24, depth: 0.00025 }), mats.band);
+    const m = new THREE.Mesh(ribbedCuff(prof, { wales: 24, depth: 0.00022 }), mats.band);
     m.castShadow = true; m.receiveShadow = true;
     cuffG.add(m);
     g.add(cuffG);
   }
   const stand = [...g.children].filter((o) => o !== cuffG);
   const bones = {};
-  let rest = null, skinned = null;
+  let rest = null, skinned = null, palmPMesh = null, palmNMesh = null;
   const boneR = {};
   let boneOfVertex = null, boneNames = null;
   let handToHolder = new THREE.Matrix4();
   const axes = {}, chains = [], relRest = {}, angle = {};
+  const readDefaultGlove = () => (((profile && profile.settings && profile.settings.handStyle) || 'glove') === 'bare' ? 0.0 : 1.0);
+  let gloveOverride = null;
+  const uGlove = { value: readDefaultGlove() };
+  const uJointFlex = { value: new Float32Array(14) };
 
   loadHand(side).then((src) => {
     const sc = cloneSkinned(src);
@@ -513,15 +1044,24 @@ function hand(side, mats) {
     for (const f of FINGERS) chains.push([f + '-metacarpal', ...PHAL.map((ph) => f + '-' + ph), f + '-tip'].filter((n) => bones[n]));
     chains.push(['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'].filter((n) => bones[n]));
 
-    // Gather bind-space anatomical landmarks for subsurface skin + 5-digit nails
+    // Gather bind-space anatomical landmarks for subsurface skin, 5-digit nails & half-finger angler glove
     const toMesh = new THREE.Matrix4().copy(skinned.matrixWorld).invert();
     const pTo = (v) => v.clone().applyMatrix4(toMesh);
     const nTo = (v) => v.clone().transformDirection(toMesh).normalize();
-    const knuckles = [];
+    const knuckles = [], proxA = [], proxB = [];
     for (const f of FINGERS) {
-      knuckles.push(pTo(wp(f + '-phalanx-proximal')), pTo(wp(f + '-phalanx-intermediate')), pTo(wp(f + '-phalanx-distal')));
+      const pMcp = pTo(wp(f + '-phalanx-proximal'));
+      const pPip = pTo(wp(f + '-phalanx-intermediate'));
+      const pDip = pTo(wp(f + '-phalanx-distal'));
+      knuckles.push(pMcp, pPip, pDip);
+      proxA.push(pMcp);
+      proxB.push(pPip);
     }
-    knuckles.push(pTo(wp('thumb-phalanx-proximal')), pTo(wp('thumb-phalanx-distal')));
+    const tMcp = pTo(wp('thumb-phalanx-proximal'));
+    const tIp = pTo(wp('thumb-phalanx-distal'));
+    knuckles.push(tMcp, tIp);
+    proxA.push(tMcp);
+    proxB.push(tIp);
 
     const nailA = [], nailB = [], nailN = [];
     for (const f of FINGERS) {
@@ -539,15 +1079,21 @@ function hand(side, mats) {
       nailA.push(pTo(ta)); nailB.push(pTo(tb)); nailN.push(nTo(tOut));
     }
 
+    palmPMesh = pTo(wp('wrist').lerp(wp('middle-finger-phalanx-proximal'), 0.52));
+    palmNMesh = nTo(palmar);
     skinned.material = humanSkinMaterial({
-      palmP: pTo(wp('wrist').lerp(wp('middle-finger-phalanx-proximal'), 0.52)),
-      palmN: nTo(palmar),
+      palmP: palmPMesh,
+      palmN: palmNMesh,
       across: nTo(across),
       distal: nTo(distal),
       knuckles,
+      proxA,
+      proxB,
       nailA,
       nailB,
-      nailN
+      nailN,
+      uGlove,
+      uJointFlex
     });
     skinned.castShadow = true;
     skinned.frustumCulled = false;
@@ -628,7 +1174,7 @@ function hand(side, mats) {
       const ix = jointLocal('index-finger-phalanx-proximal', new THREE.Vector3()), px = jointLocal('pinky-finger-phalanx-proximal', new THREE.Vector3());
       H.sigma = Math.sign(ix.x - px.x) || 1;
     }
-    fitter = createFitter({ skinned, bones, rest, relRest, chains, axes, handToHolder, side, fingers: FINGERS });
+    fitter = createFitter({ skinned, bones, rest, relRest, chains, axes, handToHolder, side, fingers: FINGERS, palmP: palmPMesh, palmN: palmNMesh });
     H.fitter = fitter;
     H.loaded = true;
     contacts.clear();
@@ -645,6 +1191,23 @@ function hand(side, mats) {
     qy.setFromAxisAngle(a[2] === 'palmar' ? A.spread : A.flex, a[1] * side * (a[2] === 'palmar' ? -1 : 1));
     return mR.makeRotationFromQuaternion(qy.multiply(qx));
   }
+  function syncShaderState() {
+    uGlove.value = gloveOverride != null ? gloveOverride : readDefaultGlove();
+    if (suedeCarrierMat && skinned && skinned.material && skinned.material.userData.uSuedeMap) {
+      skinned.material.userData.uSuedeMap.value = suedeCarrierMat.map;
+    }
+    const jf = uJointFlex.value;
+    for (let fi = 0; fi < 4; fi++) {
+      const f = FINGERS[fi];
+      const a0 = angle[f + '-phalanx-proximal'], a1 = angle[f + '-phalanx-intermediate'], a2 = angle[f + '-phalanx-distal'];
+      jf[fi * 3] = clamp((a0 ? a0[0] : 0) / 1.35, 0, 1);
+      jf[fi * 3 + 1] = clamp((a1 ? a1[0] : 0) / 1.55, 0, 1);
+      jf[fi * 3 + 2] = clamp((a2 ? a2[0] : 0) / 1.15, 0, 1);
+    }
+    const tm = angle['thumb-phalanx-proximal'], ti = angle['thumb-phalanx-distal'];
+    jf[12] = clamp((tm ? tm[0] : 0) / 0.95, 0, 1);
+    jf[13] = clamp((ti ? ti[0] : 0) / 0.95, 0, 1);
+  }
   function solve() {
     for (const c of chains) {
       mP.copy(rest[c[0]]).multiply(local(c[0]));
@@ -654,6 +1217,7 @@ function hand(side, mats) {
         mP.decompose(bones[c[i]].position, bones[c[i]].quaternion, sc1);
       }
     }
+    syncShaderState();
   }
 
   /* Anatomical poses with physiological tendon coupling (θ_DIP ≈ 0.68 θ_PIP) and natural cascade */
@@ -729,9 +1293,16 @@ function hand(side, mats) {
   };
 
   const H = {
-    group: g, fingers, thumb, kind: null, loaded: false, sigma: side, boneR,
+    group: g, fingers, thumb, kind: null, loaded: false, sigma: side, boneR, uGlove, uJointFlex,
     wristLocal: new THREE.Vector3(0, 0.006, -0.064),
     shift: new THREE.Vector3(),
+    setGlove(v) {
+      if (v === 'glove') gloveOverride = 1.0;
+      else if (v === 'bare') gloveOverride = 0.0;
+      else if (v == null) gloveOverride = null;
+      else gloveOverride = clamp(+v, 0, 1);
+      uGlove.value = gloveOverride != null ? gloveOverride : readDefaultGlove();
+    },
     contact(kind, r = 0) {
       if (!H.loaded) return kind === 'grip' || kind === 'wrap' || kind === 'sabre' ? new THREE.Vector3(0, -0.024, 0.03) : kind === 'pinch' || kind === 'line' ? new THREE.Vector3(0.02 * side, -0.02, 0.072) : new THREE.Vector3();
       if ((kind === 'grip' || kind === 'crank' || kind === 'wrap' || kind === 'sabre') && r > 0) return fistCentre(kind, r);
@@ -778,7 +1349,7 @@ function hand(side, mats) {
       const rk = key.split('|').slice(0, 2).join('|');
       const prevR = lastRefit.get(rid);
       const nowR = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-      if (!F && prevR && prevR.k === rk && nowR - prevR.t < 120) {
+      if (!F && !opts.force && prevR && prevR.k === rk && nowR - prevR.t < 120) {
         const F0 = fitCache.get(prevR.key);
         if (F0) F = F0;
       }
@@ -879,10 +1450,63 @@ function hand(side, mats) {
     skinCheck(shapes) {
       if (!skinned) return null;
       g.updateMatrixWorld(true);
-      const out = {}, v = new THREE.Vector3();
+      const bl = skinned.skeleton.bones, binv = skinned.skeleton.boneInverses, nB = bl.length;
+      const dqArr = new Float64Array(nB * 9), lbsArr = new Float64Array(nB * 12);
+      const bm = new THREE.Matrix4();
+      for (let b = 0; b < nB; b++) {
+        bm.multiplyMatrices(bl[b].matrixWorld, binv[b]);
+        mat4ToDualQuat(bm.elements, dqArr, b * 9, lbsArr, b * 12);
+      }
+      const pos = skinned.geometry.attributes.position, si = skinned.geometry.attributes.skinIndex, sw = skinned.geometry.attributes.skinWeight;
+      const out = {}, v = new THREE.Vector3(), vRaw = new THREE.Vector3();
       for (let i = 0; i < boneOfVertex.length; i++) {
         const nm = boneNames[boneOfVertex[i]];
-        skinned.getVertexPosition(i, v); v.applyMatrix4(skinned.matrixWorld);
+        vRaw.fromBufferAttribute(pos, i);
+        v.copy(vRaw).applyMatrix4(skinned.bindMatrix);
+        let pMix = 0;
+        if (palmPMesh && palmNMesh) {
+          const t = clamp(((vRaw.x - palmPMesh.x) * palmNMesh.x + (vRaw.y - palmPMesh.y) * palmNMesh.y + (vRaw.z - palmPMesh.z) * palmNMesh.z + 0.004) / 0.009, 0, 1);
+          pMix = 0.18 * t * t * (3 - 2 * t);
+        }
+        const b0 = si.getComponent(i, 0), w0 = sw.getComponent(i, 0), d0 = b0 * 9;
+        const r0x = dqArr[d0], r0y = dqArr[d0 + 1], r0z = dqArr[d0 + 2], r0w = dqArr[d0 + 3];
+        let qrx = r0x * w0, qry = r0y * w0, qrz = r0z * w0, qrw = r0w * w0;
+        let qdx = dqArr[d0 + 4] * w0, qdy = dqArr[d0 + 5] * w0, qdz = dqArr[d0 + 6] * w0, qdw = dqArr[d0 + 7] * w0;
+        let sc = dqArr[d0 + 8] * w0;
+        for (let c = 1; c < 4; c++) {
+          let wc = sw.getComponent(i, c);
+          if (wc <= 0) continue;
+          const dc = si.getComponent(i, c) * 9;
+          if (r0x * dqArr[dc] + r0y * dqArr[dc + 1] + r0z * dqArr[dc + 2] + r0w * dqArr[dc + 3] < 0) wc = -wc;
+          qrx += dqArr[dc] * wc; qry += dqArr[dc + 1] * wc; qrz += dqArr[dc + 2] * wc; qrw += dqArr[dc + 3] * wc;
+          qdx += dqArr[dc + 4] * wc; qdy += dqArr[dc + 5] * wc; qdz += dqArr[dc + 6] * wc; qdw += dqArr[dc + 7] * wc;
+          sc += dqArr[dc + 8] * Math.abs(wc);
+        }
+        const invL = 1 / (Math.hypot(qrx, qry, qrz, qrw) || 1);
+        qrx *= invL; qry *= invL; qrz *= invL; qrw *= invL;
+        qdx *= invL; qdy *= invL; qdz *= invL; qdw *= invL;
+        const rd = qrx * qdx + qry * qdy + qrz * qdz + qrw * qdw;
+        qdx -= qrx * rd; qdy -= qry * rd; qdz -= qrz * rd; qdw -= qrw * rd;
+        const svx = v.x * sc, svy = v.y * sc, svz = v.z * sc;
+        const cx1 = qry * svz - qrz * svy + qrw * svx;
+        const cy1 = qrz * svx - qrx * svz + qrw * svy;
+        const cz1 = qrx * svy - qry * svx + qrw * svz;
+        let wx = svx + 2 * (qry * cz1 - qrz * cy1) + 2 * (qrw * qdx - qdw * qrx + qry * qdz - qrz * qdy);
+        let wy = svy + 2 * (qrz * cx1 - qrx * cz1) + 2 * (qrw * qdy - qdw * qry + qrz * qdx - qrx * qdz);
+        let wz = svz + 2 * (qrx * cy1 - qry * cx1) + 2 * (qrw * qdz - qdw * qrz + qrx * qdy - qry * qdx);
+        if (pMix > 1e-4 && sw.getComponent(i, 1) > 1e-4) {
+          let lx = 0, ly = 0, lz = 0;
+          for (let c = 0; c < 4; c++) {
+            const wc = sw.getComponent(i, c);
+            if (wc <= 0) continue;
+            const lo = si.getComponent(i, c) * 12;
+            lx += wc * (lbsArr[lo] * v.x + lbsArr[lo + 3] * v.y + lbsArr[lo + 6] * v.z + lbsArr[lo + 9]);
+            ly += wc * (lbsArr[lo + 1] * v.x + lbsArr[lo + 4] * v.y + lbsArr[lo + 7] * v.z + lbsArr[lo + 10]);
+            lz += wc * (lbsArr[lo + 2] * v.x + lbsArr[lo + 5] * v.y + lbsArr[lo + 8] * v.z + lbsArr[lo + 11]);
+          }
+          wx += (lx - wx) * pMix; wy += (ly - wy) * pMix; wz += (lz - wz) * pMix;
+        }
+        v.set(wx, wy, wz);
         const d = sdMin(v, shapes);
         const o = out[nm] || (out[nm] = { pen: 0, gap: 1e9 });
         if (-d > o.pen) o.pen = -d;
@@ -911,7 +1535,7 @@ function solveStandaloneArm(side, sleeveColor) {
     r0: 0.056, r1: 0.049, r2: 0.0355, corner: 0.095,
     joint: 0.0082, jointLen: 0.032, jointSpan: 0.082,
     stack: 0.0034, stackLen: 0.018, stackSpan: 0.095, bag: 0.008, twist: 0.0024,
-    hem: [1.04, 0.99], lip: 0.029, endBack: 0.004, endLeg: 0.038, flat: 0.17, seamJ: 7,
+    hem: [1.04, 0.99], lip: 0.029, endBack: 0.002, endLeg: 0.038, flat: 0.17, seamJ: 7,
     patch: { at: 0.0, len: 0.068, wide: 0.048, round: 0.024 }
   });
   const velcroCuff = makeVelcroCuff(side, jacketMat);
@@ -1027,8 +1651,17 @@ export function createArms(scene, { sleeve = '#3b4844' } = {}) {
       right.group.visible = A.visible;
       left.group.visible = A.visible;
     },
-    update(cam, rod, kind, { t = 0, lift = 0 } = {}) {
+    setHandStyle(style) {
+      const v = style === 'bare' ? 0.0 : style === 'glove' ? 1.0 : null;
+      right.hand.setGlove(v);
+      left.hand.setGlove(v);
+    },
+    update(cam, rod, kind, { t = 0, lift = 0, handStyle = null } = {}) {
       if (!A.visible) { right.group.visible = false; left.group.visible = false; return; }
+      const hs = handStyle || (profile && profile.settings && profile.settings.handStyle) || 'glove';
+      const gv = hs === 'bare' ? 0.0 : 1.0;
+      right.hand.setGlove(gv);
+      left.hand.setGlove(gv);
       const camRight = V[5].set(1, 0, 0).applyQuaternion(cam.quaternion);
       const camUp = V[6].set(0, 1, 0).applyQuaternion(cam.quaternion);
       const camFwd = V[7].set(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -1056,8 +1689,12 @@ export function createArms(scene, { sleeve = '#3b4844' } = {}) {
       }
       right.group.visible = A.visible;
     },
-    free(cam, { right: r = null, left: l = null } = {}) {
+    free(cam, { right: r = null, left: l = null, handStyle = null } = {}) {
       if (!A.visible) { right.group.visible = false; left.group.visible = false; return; }
+      const hs = handStyle || (profile && profile.settings && profile.settings.handStyle) || 'glove';
+      const gv = hs === 'bare' ? 0.0 : 1.0;
+      right.hand.setGlove(gv);
+      left.hand.setGlove(gv);
       const camRight = V[5].set(1, 0, 0).applyQuaternion(cam.quaternion);
       const camUp = V[6].set(0, 1, 0).applyQuaternion(cam.quaternion);
       const camFwd = V[7].set(0, 0, -1).applyQuaternion(cam.quaternion);

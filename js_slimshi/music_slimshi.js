@@ -1,150 +1,654 @@
-/* A generative score that follows the fishing. Everything is synthesised:
-   - calm: a guzheng-like pluck (Karplus–Strong) wandering a pentatonic scale over a soft
-     pad, with a bamboo-flute phrase now and then; sparser and lower at night;
-   - bite: the pad drops away, a low drone swells, a held breath;
-   - fight: taiko on the beat, a fast plucked ostinato in a minor mode, tempo rising with
-     the tension on the line;
-   - win: a bright run up the scale and a gong;
-   - lost: the ostinato falls away down the scale over a sinking low note, and the place
-     comes back.
-   The fight builds: it starts with a heartbeat drum and a quiet ostinato and adds voices as
-   the excitement rises (a run, line leaving the spool, the fish near the end), and the whole
-   score steps back a little while the drag is screaming so the reel is heard.
-   The mood crossfades; nothing loops audibly because every bar is rolled fresh. */
+/* 3A Dynamic Acoustic Instrumental Score for Fida:
+   - Physical Plucked String Synthesis: Karplus-Strong with Pluck-Position Comb Filtering,
+     Flesh Fingerpad Softness Lowpass, 4-Stage Cedar/Paulownia Wood Body Formant Resonators
+     (108 Hz, 228 Hz, 475 Hz, 960 Hz), and delicate Guzheng Pitch Vibrato & Grace Bends (吟揉微滑音);
+   - Breathy Bamboo Xiao / Dizi with onset embouchure chiff & delayed abdominal vibrato,
+     floating over a warm bowed Cello & Natural Harmonics ensemble pad;
+   - Authored Multi-Bar Themes + 6-12s RDR2/BotW Outdoor Nature Breathing Silence in `calm`,
+     switching organically between Jiangnan Guzheng/Xiao, Lakeside Cedar Fingerstyle Guitar,
+     and Frozen-Lake Crystalline Harmonics by spot, mode, and day/night;
+   - `bite`: Tianyuan Deng Gang "black-float breath-hold" (-9 dB instant hush + faint heartbeat harmonic);
+   - `fight`: Layered low drum pulse + syncopated Pipa/Guitar tremolo drive + -5 dB dynamic
+     mid-high sidechain ducking whenever reel drag screams or taut line slices/whistles;
+   - `win`: Warm radiant acoustic harmonic arpeggio & wide cello chord bloom (zero harsh gong). */
 
 import { audioCtx, setFightState, setRig, fightMix } from './audio_slimshi.js';
 import { clamp, rand, pick, bus as events } from './core_slimshi.js';
 
 const LOST = new Set(['snap', 'unhook', 'spooled', 'straighten', 'lurker']);
 
-const MAJ = [0, 2, 4, 7, 9];          // gong-shang-jue-zhi-yu
-const MIN = [0, 3, 5, 7, 10];
-const ROOT = 50;                       // D3
-const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const MAJ = [0, 2, 4, 7, 9];          // D Gong pentatonic: D E F# A B
+const MIN = [0, 3, 5, 7, 10];         // D Minor pentatonic: D F G A C
+const ROOT = 50;                      // D3 (146.83 Hz)
+
+const fin = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+const finClamp = (v, lo, hi, fb = lo) => clamp(Number.isFinite(v) ? v : fb, lo, hi);
+const hz = (m) => 440 * Math.pow(2, (finClamp(m, 24, 102, 50) - 69) / 12);
+
+/* Hand-authored 3-5 bar outdoor acoustic themes in D (8 eighth-note steps per 4/4 bar).
+   Note tuple: [stepOffset, midiNote, velocity(0..1), brightness(0..1), ornament(null|'slide'|'vib'|'harm')] */
+const THEMES = [
+  // 0: Lakeside Morning Cedar Fingerstyle Guitar (NDYakAngler / RDR2 Drop-D Travis-picked warmth, 4 bars)
+  {
+    id: 'lakeside_guitar', style: 'guitar', bars: 4,
+    chords: [
+      [0,  [38, 45, 54, 57]], // D (D2 A2 F#3 A3)
+      [8,  [43, 47, 50, 57]], // G6/B
+      [16, [45, 52, 55, 57]], // A7sus4
+      [24, [38, 45, 50, 54]]  // Dadd9
+    ],
+    notes: [
+      // Bar 1: Dadd9 warm thumb-and-finger motif
+      [0, 38, 0.56, 0.42, null], [1, 57, 0.34, 0.48, null], [2, 66, 0.52, 0.62, 'slide'], [3, 50, 0.30, 0.40, null],
+      [4, 45, 0.44, 0.40, null], [5, 64, 0.42, 0.56, null], [6, 62, 0.48, 0.58, null],    [7, 57, 0.28, 0.44, null],
+      // Bar 2: Gmaj6 gentle lift
+      [8, 43, 0.54, 0.40, null], [9, 55, 0.32, 0.45, null], [10, 62, 0.50, 0.60, null],   [11, 66, 0.44, 0.64, null],
+      [12, 50, 0.40, 0.42, null],[14, 69, 0.52, 0.66, 'vib'], [15, 66, 0.34, 0.52, null],
+      // Bar 3: Asus4 -> Aadd9 answer
+      [16, 45, 0.54, 0.42, null],[17, 57, 0.32, 0.46, null], [18, 64, 0.50, 0.58, null],  [19, 62, 0.42, 0.54, null],
+      [20, 52, 0.38, 0.42, null],[22, 59, 0.46, 0.56, 'slide'],[23, 57, 0.32, 0.45, null],
+      // Bar 4: Dadd9 open resolution + natural harmonic bell
+      [24, 38, 0.58, 0.42, null],[25, 50, 0.34, 0.45, null], [26, 54, 0.46, 0.54, null],  [28, 62, 0.44, 0.58, 'vib'],
+      [30, 74, 0.32, 0.78, 'harm']
+    ],
+    flute: null
+  },
+
+  // 1: Misty Jiangnan Guzheng & Dongxiao Dialogue (烟波渔唱 · 古筝洞箫应答, 4 bars)
+  {
+    id: 'jiangnan_guzheng', style: 'guzheng', bars: 4,
+    chords: [
+      [0,  [38, 45, 50, 54]], // D Gong
+      [8,  [47, 54, 57, 62]], // B Yu
+      [16, [43, 50, 55, 59]], // G
+      [24, [38, 45, 50, 57]]  // D
+    ],
+    notes: [
+      // Bar 1: Cascading paulownia guzheng arpeggio with 吟揉 vibrato
+      [0, 50, 0.52, 0.62, null], [1, 57, 0.38, 0.64, null], [2, 62, 0.46, 0.68, null], [3, 66, 0.56, 0.74, 'vib'],
+      [5, 69, 0.44, 0.72, 'slide'], [6, 66, 0.40, 0.66, null],
+      // Bar 2: Tender descent into B Yu
+      [8, 47, 0.48, 0.56, null], [9, 54, 0.36, 0.60, null], [10, 62, 0.50, 0.70, 'vib'], [12, 59, 0.46, 0.66, null],
+      [14, 57, 0.42, 0.62, null],
+      // Bar 3: Sparse accompaniment making space for Dongxiao answer
+      [16, 43, 0.48, 0.54, null],[18, 50, 0.34, 0.56, null], [20, 59, 0.40, 0.64, 'slide'],
+      // Bar 4: Warm octave cadence ("珠落玉盘")
+      [24, 38, 0.54, 0.54, null],[25, 50, 0.38, 0.58, null], [26, 57, 0.42, 0.62, null], [27, 62, 0.48, 0.68, 'vib'],
+      [29, 74, 0.34, 0.80, 'harm']
+    ],
+    flute: [
+      [16.5, 69, 2.4, 0.85], // A4 gentle breath entry
+      [20.5, 71, 1.3, 0.78], // B4 grace lift
+      [22.5, 66, 3.2, 0.90]  // F#4 warm lingering sigh
+    ]
+  },
+
+  // 2: Mountain Stream Open-Tuning Guitar (山溪清流指弹, 4 bars)
+  {
+    id: 'stream_fingerstyle', style: 'guitar', bars: 4,
+    chords: [
+      [0,  [38, 45, 52, 57]], // Dsus2
+      [8,  [43, 50, 54, 59]], // Gmaj7
+      [16, [40, 47, 52, 55]], // Em7
+      [24, [38, 45, 50, 54]]  // D
+    ],
+    notes: [
+      [0, 38, 0.54, 0.44, null], [1, 57, 0.34, 0.50, null], [2, 64, 0.50, 0.62, null], [3, 66, 0.52, 0.66, 'slide'],
+      [4, 50, 0.36, 0.44, null], [6, 69, 0.48, 0.65, 'vib'],[7, 64, 0.34, 0.52, null],
+      [8, 43, 0.52, 0.42, null], [9, 55, 0.34, 0.48, null], [10, 59, 0.46, 0.58, null],[11, 62, 0.50, 0.62, null],
+      [13, 66, 0.44, 0.64, null],[15, 62, 0.32, 0.52, null],
+      [16, 40, 0.50, 0.40, null],[17, 52, 0.34, 0.46, null],[18, 59, 0.48, 0.58, 'slide'],[20, 45, 0.48, 0.42, null],
+      [21, 57, 0.34, 0.48, null],[22, 64, 0.46, 0.60, null],
+      [24, 38, 0.56, 0.44, null],[25, 50, 0.36, 0.46, null],[26, 57, 0.42, 0.52, null],[27, 66, 0.50, 0.64, 'vib'],
+      [30, 69, 0.30, 0.76, 'harm']
+    ],
+    flute: null
+  },
+
+  // 3: Sunset Reservoir Pastoral (落日归舟 · 五小节抒情慢板, 5 bars)
+  {
+    id: 'sunset_reservoir', style: 'guzheng', bars: 5,
+    chords: [
+      [0,  [38, 45, 50, 54]], // D
+      [8,  [42, 49, 54, 57]], // F#m7
+      [16, [43, 50, 55, 59]], // G
+      [24, [45, 52, 57, 62]], // Asus4
+      [32, [38, 45, 50, 54]]  // D
+    ],
+    notes: [
+      [0, 50, 0.50, 0.58, null], [2, 57, 0.40, 0.60, null], [3, 66, 0.54, 0.70, 'slide'], [5, 64, 0.42, 0.64, null], [6, 62, 0.46, 0.66, 'vib'],
+      [8, 42, 0.46, 0.50, null], [10, 57, 0.42, 0.60, null],[11, 69, 0.54, 0.74, 'vib'],  [14, 66, 0.44, 0.66, null],
+      [16, 43, 0.50, 0.52, null],[18, 55, 0.38, 0.58, null],[19, 62, 0.50, 0.68, 'slide'],[21, 59, 0.42, 0.62, null],[22, 57, 0.40, 0.60, null],
+      [24, 45, 0.50, 0.52, null],[26, 57, 0.40, 0.60, null],[27, 64, 0.50, 0.68, null],   [29, 62, 0.44, 0.64, null],
+      [32, 38, 0.56, 0.54, null],[33, 50, 0.38, 0.58, null],[34, 54, 0.44, 0.62, null],   [36, 62, 0.50, 0.70, 'vib'],
+      [38, 74, 0.32, 0.82, 'harm']
+    ],
+    flute: [
+      [9.0,  66, 2.6, 0.78],
+      [25.0, 64, 2.2, 0.75],
+      [33.0, 62, 3.4, 0.85]
+    ]
+  },
+
+  // 4: Coastal Breeze Guitar Ballad (海风礁岸指弹, 4 bars)
+  {
+    id: 'coastal_guitar', style: 'guitar', bars: 4,
+    chords: [
+      [0,  [38, 45, 50, 54]], // D
+      [8,  [47, 54, 57, 62]], // Bm7
+      [16, [43, 50, 55, 57]], // G6
+      [24, [45, 52, 57, 61]]  // A -> D
+    ],
+    notes: [
+      [0, 38, 0.56, 0.44, null], [1, 50, 0.34, 0.46, null], [2, 57, 0.42, 0.52, null], [3, 66, 0.52, 0.62, null],
+      [5, 62, 0.40, 0.56, null], [6, 57, 0.34, 0.48, null],
+      [8, 47, 0.52, 0.42, null], [9, 54, 0.34, 0.46, null], [10, 62, 0.48, 0.58, 'slide'],[12, 66, 0.50, 0.62, 'vib'],
+      [14, 62, 0.36, 0.52, null],
+      [16, 43, 0.54, 0.42, null],[17, 50, 0.34, 0.46, null],[18, 59, 0.48, 0.58, null],  [20, 62, 0.46, 0.60, null],
+      [22, 59, 0.38, 0.54, null],
+      [24, 45, 0.50, 0.42, null],[25, 52, 0.34, 0.46, null],[26, 64, 0.48, 0.58, null],  [28, 38, 0.56, 0.44, null],
+      [29, 54, 0.42, 0.54, null],[30, 62, 0.48, 0.62, 'vib']
+    ],
+    flute: [
+      [17.0, 67, 2.2, 0.72],
+      [26.0, 66, 2.8, 0.78]
+    ]
+  },
+
+  // 5: Frozen Lake Crystalline Harmonics & Warm Cello (寒江独钓 · 冰湖空灵泛音, 3 bars)
+  {
+    id: 'ice_harmonics', style: 'harmonic', bars: 3,
+    chords: [
+      [0,  [38, 45, 54, 62]], // Dmaj
+      [8,  [43, 50, 57, 66]], // Gmaj9
+      [16, [38, 45, 52, 62]]  // Dadd9
+    ],
+    notes: [
+      [0, 50, 0.42, 0.76, 'harm'], [2, 62, 0.38, 0.82, 'harm'], [4, 69, 0.44, 0.86, 'harm'], [6, 66, 0.40, 0.82, 'harm'],
+      [8, 43, 0.44, 0.52, null],   [10, 62, 0.38, 0.80, 'harm'],[12, 74, 0.42, 0.88, 'harm'],[14, 69, 0.36, 0.82, 'harm'],
+      [16, 38, 0.48, 0.50, null],  [18, 57, 0.36, 0.78, 'harm'],[20, 66, 0.42, 0.84, 'harm'],[22, 74, 0.36, 0.88, 'harm']
+    ],
+    flute: [
+      [4.0, 74, 3.0, 0.62]
+    ]
+  },
+
+  // 6: Moonlit Water Nocturne (月夜听水 · 夜钓静谧低吟, 3 bars)
+  {
+    id: 'moonlit_nocturne', style: 'guitar', bars: 3,
+    chords: [
+      [0,  [38, 45, 50, 54]], // D
+      [8,  [43, 50, 55, 59]], // G
+      [16, [38, 45, 52, 54]]  // Dadd9
+    ],
+    notes: [
+      [0, 38, 0.46, 0.34, null], [2, 50, 0.34, 0.38, null], [4, 57, 0.42, 0.44, 'vib'], [7, 54, 0.32, 0.38, null],
+      [8, 43, 0.44, 0.34, null], [10, 50, 0.32, 0.38, null],[12, 59, 0.40, 0.46, 'slide'],[15, 57, 0.30, 0.40, null],
+      [16, 38, 0.48, 0.34, null],[18, 45, 0.34, 0.36, null],[20, 54, 0.42, 0.44, 'vib'], [22, 62, 0.28, 0.70, 'harm']
+    ],
+    flute: [
+      [10.0, 62, 3.2, 0.64]
+    ]
+  }
+];
 
 export function createMusic() {
   const M = { mood: 'calm', target: 'calm', tension: 0, excite: 0, night: 0, on: true, vol: 0.4 };
-  let A = null, bus = null, rev = null, padBus = null, next = 0, beat = 0, bar = 0, pads = [], drone = null, timer = null, breathBuf = null;
+  let A = null, bus = null, duckFilter = null, bodyBus = null, rev = null, padBus = null;
+  let next = 0, beat = 0, bar = 0, pads = [], timer = null, breathBuf = null;
+  let spotId = 'reservoir', curModeId = 'tai';
+
+  // Calm phrase & breathing-rest state machine
+  let calmPhase = 'play'; // 'play' | 'rest'
+  let curTheme = THEMES[0], themeStep = 0, restUntil = 0, lastThemeIdx = -1;
+  let winT = 0, lostT = 0;
 
   function init() {
     const a = audioCtx();
     if (!a || A) return !!A;
     A = a.ctx;
-    bus = A.createGain(); bus.gain.value = M.on ? M.vol : 0;
-    // a simple reverb from a decaying noise impulse
+    bus = A.createGain();
+    bus.gain.value = M.on ? M.vol : 0;
+
+    // Dynamic mid-high sidechain ducking shelf/bell (850 Hz - 6 kHz, ducks up to -5.2 dB when
+    // reel drag screams or taut fishing line slices/whistles so Foley stays crystal clear!)
+    duckFilter = A.createBiquadFilter();
+    duckFilter.type = 'highshelf';
+    duckFilter.frequency.value = 880;
+    duckFilter.gain.value = 0;
+
+    // Steep 65 Hz sub-sonic cleanup so acoustic bass & cello stay tight and never muddy water thuds
+    const hp1 = A.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = 62; hp1.Q.value = 0.707;
+    const hp2 = A.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 62; hp2.Q.value = 0.707;
+    bus.connect(duckFilter);
+    duckFilter.connect(hp1);
+    hp1.connect(hp2);
+    hp2.connect(a.master);
+
+    // Warm lakeside / canyon acoustic convolution space (smooth HF air absorption, zero metallic tail)
     rev = A.createConvolver();
-    const len = A.sampleRate * 2.6, ir = A.createBuffer(2, len, A.sampleRate);
-    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+    const len = Math.floor(A.sampleRate * 2.8), ir = A.createBuffer(2, len, A.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const u = i / len;
+        const env = Math.pow(1 - u, 3.1) * (i < 320 ? i / 320 : 1);
+        const raw = (Math.random() * 2 - 1) * env;
+        const dampA = 0.32 + 0.52 * u; // high frequencies decay faster like real humid lake air
+        lp = (1 - dampA) * raw + dampA * lp;
+        d[i] = lp;
+      }
+    }
     rev.buffer = ir;
-    const wet = A.createGain(); wet.gain.value = 0.35;
+    const wet = A.createGain(); wet.gain.value = 0.32;
     rev.connect(wet); wet.connect(bus);
-    // nothing in the score belongs below ~65 Hz; a steep high-pass keeps it from adding a hum
-    const hp1 = A.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = 65; hp1.Q.value = 0.7;
-    const hp2 = A.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 65; hp2.Q.value = 0.7;
-    bus.connect(hp1); hp1.connect(hp2); hp2.connect(a.master);
-    padBus = A.createGain(); padBus.gain.value = 0; padBus.connect(bus); padBus.connect(rev);
-    timer = setInterval(schedule, 90);
+
+    // 4-Stage Cedar / Paulownia (雪松木 / 梧桐木) Acoustic Soundboard Body Formant Resonator Bank:
+    // 108 Hz (Helmholtz cavity), 228 Hz (main top plate), 475 Hz (cross-grain wood), 960 Hz (bridge projection)
+    const f108 = A.createBiquadFilter(); f108.type = 'peaking'; f108.frequency.value = 108; f108.Q.value = 2.4; f108.gain.value = 4.2;
+    const f228 = A.createBiquadFilter(); f228.type = 'peaking'; f228.frequency.value = 228; f228.Q.value = 2.1; f228.gain.value = 3.6;
+    const f475 = A.createBiquadFilter(); f475.type = 'peaking'; f475.frequency.value = 475; f475.Q.value = 1.9; f475.gain.value = 2.8;
+    const f960 = A.createBiquadFilter(); f960.type = 'peaking'; f960.frequency.value = 960; f960.Q.value = 1.6; f960.gain.value = 2.1;
+    const bodyWarmLP = A.createBiquadFilter(); bodyWarmLP.type = 'lowpass'; bodyWarmLP.frequency.value = 5400; bodyWarmLP.Q.value = 0.55;
+
+    bodyBus = A.createGain(); bodyBus.gain.value = 1.0;
+    const bodyRevSend = A.createGain(); bodyRevSend.gain.value = 0.42;
+    bodyBus.connect(f108); f108.connect(f228); f228.connect(f475); f475.connect(f960); f960.connect(bodyWarmLP);
+    bodyWarmLP.connect(bus);
+    bodyWarmLP.connect(bodyRevSend); bodyRevSend.connect(rev);
+
+    padBus = A.createGain(); padBus.gain.value = 0;
+    padBus.connect(bus);
+    const padRev = A.createGain(); padRev.gain.value = 0.48;
+    padBus.connect(padRev); padRev.connect(rev);
+
+    pickNextTheme(true);
+    timer = setInterval(schedule, 85);
     return true;
   }
 
-  /* guzheng-ish pluck. Karplus–Strong computed in JS into a buffer, once per note and
-     brightness: a Web Audio feedback loop through a DelayNode is clamped to at least one
-     render quantum (128 samples), which drags every note down to a ~40 Hz buzz. */
+  /* Select the poetic theme best matching current spot, fishing mode, and time of day */
+  function pickNextTheme(initial = false) {
+    let pool;
+    if (spotId === 'ice' || curModeId === 'ice') {
+      pool = [5, 0, 6];
+    } else if (M.night > 0.55) {
+      pool = [6, 0, 1, 5];
+    } else if (spotId === 'stream' || spotId === 'coast' || spotId === 'harbor' || curModeId === 'fly' || curModeId === 'sea') {
+      pool = [0, 2, 4, 3];
+    } else if (spotId === 'villa' || spotId === 'reservoir' || spotId === 'surge' || curModeId === 'tai') {
+      pool = [1, 3, 0, 2];
+    } else {
+      pool = [0, 1, 2, 3, 4];
+    }
+    let idx = pool[Math.floor(Math.random() * pool.length)];
+    if (!initial && pool.length > 1 && idx === lastThemeIdx) {
+      idx = pool[(pool.indexOf(idx) + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length];
+    }
+    lastThemeIdx = idx;
+    curTheme = THEMES[idx] || THEMES[0];
+    themeStep = 0;
+    calmPhase = 'play';
+  }
+
+  /* Physical Plucked String Synthesis (Karplus-Strong + Pluck-Position Comb + Flesh Fingerpad Softness):
+     - variant 'guitar': warm thumb/flesh fingerpicking at 19% string length (round cedar tone);
+     - variant 'guzheng': luminous paulownia pluck at 12% string length ("珠落玉盘" jade clarity);
+     - variant 'pipa': crisp driving lute/pick attack for fight syncopated ostinato & tremolo;
+     - variant 'harm': pure bell-like 12th-fret natural string harmonic ("泛音"). */
   const plucks = new Map();
-  function pluckBuffer(m, bright) {
-    const key = `${m}|${bright > 0.65 ? 1 : 0}`;
+  function pluckBuffer(mRaw, variant = 'guitar') {
+    const m = Math.round(finClamp(mRaw, 32, 92, 50));
+    const key = `${m}|${variant}`;
     if (plucks.has(key)) return plucks.get(key);
+
     const sr = A.sampleRate, f = hz(m);
-    const len = Math.floor(sr * 2.6);
+    const durS = variant === 'pipa' ? 1.9 : (m < 48 ? 3.4 : 2.8);
+    const len = Math.floor(sr * durS);
     const buf = A.createBuffer(1, len, sr);
     const out = buf.getChannelData(0);
-    const P = sr / f - 0.5, N = Math.floor(P), frac = P - N;      // the averaging adds half a sample of delay
-    const ring = new Float32Array(N + 2);
-    for (let i = 0; i < ring.length; i++) ring[i] = Math.random() * 2 - 1;
-    // the averaging loop keeps DC almost forever, so a random excitation with a non-zero mean
-    // turns every note into a low thump at its start and end: remove the mean first
-    let mean = 0; for (let i = 0; i < ring.length; i++) mean += ring[i]; mean /= ring.length;
-    for (let i = 0; i < ring.length; i++) ring[i] -= mean;
-    // decay per period so high notes do not ring forever and low ones not too short
-    const decay = Math.pow(0.001, 1 / (f * (2.2 - (m - 50) * 0.02)));
-    const mix = bright > 0.65 ? 0.35 : 0.5;          // more averaging = darker tone
+
+    if (variant === 'harm') {
+      // Natural flautando string harmonic: pure fundamental + soft octave chime with velvety finger release
+      const w1 = 2 * Math.PI * f / sr;
+      const w2 = 2 * Math.PI * (f * 2.001) / sr;
+      const tau = 1.45 - clamp((m - 50) * 0.012, 0, 0.55);
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const att = i < 180 ? (0.5 - 0.5 * Math.cos(Math.PI * i / 180)) : 1;
+        const env = att * Math.exp(-t / Math.max(0.35, tau));
+        out[i] = env * (0.76 * Math.sin(w1 * i) + 0.19 * Math.sin(w2 * i) * Math.exp(-t * 2.4));
+      }
+      for (let i = 0; i < 1600 && i < len; i++) out[len - 1 - i] *= i / 1600;
+      plucks.set(key, buf);
+      return buf;
+    }
+
+    const P = Math.max(4, sr / f - 0.5);
+    const N = Math.floor(P), frac = P - N;
+    const L = N + 2;
+    const raw = new Float32Array(L);
+    for (let i = 0; i < L; i++) raw[i] = Math.random() * 2 - 1;
+
+    // 1) Pluck-Position Comb Filter: notches harmonics at the finger contact point along the string
+    const pluckPos = variant === 'guitar' ? 0.19 : variant === 'guzheng' ? 0.125 : 0.095;
+    const combD = Math.max(2, Math.min(L - 2, Math.floor(L * pluckPos)));
+    const ring = new Float32Array(L);
+    for (let i = 0; i < L; i++) {
+      // Blend plucked triangle-displacement slope with comb-filtered excitation for woody bass body
+      const u = i / L;
+      const triSlope = u < pluckPos ? (u / pluckPos) : ((1 - u) / Math.max(0.05, 1 - pluckPos));
+      ring[i] = (raw[i] - 0.86 * raw[(i - combD + L) % L]) * 0.62 + (triSlope - 0.5) * 0.55;
+    }
+
+    // 2) Flesh Fingerpad Softness Lowpass (eliminates harsh white-noise static burst!)
+    const softAlpha = variant === 'guitar' ? 0.56 : variant === 'guzheng' ? 0.36 : 0.24;
+    const passes = variant === 'guitar' ? 3 : 2;
+    for (let pass = 0; pass < passes; pass++) {
+      let py = ring[L - 1];
+      for (let i = 0; i < L; i++) {
+        py = (1 - softAlpha) * ring[i] + softAlpha * py;
+        ring[i] = py;
+      }
+    }
+
+    // Remove DC strictly so notes never thump or drift
+    let mean = 0;
+    for (let i = 0; i < L; i++) mean += ring[i];
+    mean /= L;
+    let peakExc = 0;
+    for (let i = 0; i < L; i++) {
+      ring[i] -= mean;
+      peakExc = Math.max(peakExc, Math.abs(ring[i]));
+    }
+    if (peakExc > 1e-5) {
+      const normK = 0.85 / peakExc;
+      for (let i = 0; i < L; i++) ring[i] *= normK;
+    }
+
+    // 3) Extended Karplus-Strong waveguide loop with warm frequency-dependent damping
+    const rt60 = variant === 'pipa'
+      ? clamp(1.55 - (m - 50) * 0.018, 0.65, 1.9)
+      : clamp(2.85 - (m - 45) * 0.024, 1.15, 3.25);
+    const decay = Math.pow(0.001, 1 / Math.max(20, f * rt60));
+    const dampMix = variant === 'guitar'
+      ? clamp(0.46 - (m - 50) * 0.004, 0.28, 0.54)
+      : variant === 'guzheng'
+        ? clamp(0.32 - (m - 50) * 0.003, 0.19, 0.40)
+        : 0.24;
+
     let idx = 0, prev = 0;
     for (let i = 0; i < len; i++) {
-      const a = ring[idx], b = ring[(idx + 1) % ring.length];
-      const v = (a * (1 - frac) + b * frac);
-      const y = ((1 - mix) * v + mix * prev) * decay;
+      const a = ring[idx], b = ring[(idx + 1) % L];
+      const v = a * (1 - frac) + b * frac;
+      const y = ((1 - dampMix) * v + dampMix * prev) * decay;
       prev = v;
       ring[idx] = y;
       out[i] = v;
-      idx = (idx + 1) % ring.length;
+      idx = (idx + 1) % L;
     }
-    // a soft attack click removed, and a slight fade at the very end
-    for (let i = 0; i < 64; i++) out[i] *= i / 64;
-    for (let i = 0; i < 2000; i++) out[len - 1 - i] *= i / 2000;
+
+    // Smooth flesh-pad attack & clean tail fade
+    const attSamples = variant === 'guitar' ? 96 : 56;
+    for (let i = 0; i < attSamples && i < len; i++) out[i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / attSamples);
+    for (let i = 0; i < 2000 && i < len; i++) out[len - 1 - i] *= i / 2000;
     plucks.set(key, buf);
     return buf;
   }
-  function pluck(m, t, vel = 0.5, bright = 0.6) {
+
+  /* Trigger an expressive plucked note through the 4-stage wooden body resonator bank,
+     with optional Guzheng/Guitar grace bend (滑音) or left-hand string vibrato (吟揉) */
+  function pluck(mRaw, tRaw, velRaw = 0.5, brightRaw = 0.6, { style = null, ornament = null } = {}) {
+    if (!A || !bodyBus) return;
+    const m = Math.round(finClamp(mRaw, 32, 90, 50));
+    const t = Math.max(A.currentTime, fin(tRaw, A.currentTime));
+    const vel = finClamp(velRaw, 0.02, 1.2, 0.45);
+    const bright = finClamp(brightRaw, 0.05, 1.0, 0.55);
+
+    const activeStyle = ornament === 'harm'
+      ? 'harm'
+      : (style || (curTheme && M.mood === 'calm' ? (curTheme.style === 'harmonic' ? (m >= 58 ? 'harm' : 'guitar') : curTheme.style) : 'guitar'));
+
     const src = A.createBufferSource();
-    src.buffer = pluckBuffer(m, bright);
-    const lp = A.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1800 + bright * 4000;
-    const out = A.createGain(); out.gain.value = vel * 0.32;
-    const pan = A.createStereoPanner(); pan.pan.value = clamp((m - 62) / 24, -0.6, 0.6);
-    src.connect(lp); lp.connect(out); out.connect(pan); pan.connect(bus); pan.connect(rev);
+    src.buffer = pluckBuffer(m, activeStyle);
+
+    // Subtle human micro-tuning & Guzheng 吟揉微滑音 (Pitch Vibrato & Grace Bend)
+    let vibOsc = null, vibGain = null;
+    const detuneRate = 1 + (Math.random() - 0.5) * 0.0024;
+    const orn = ornament || (activeStyle === 'guzheng' && m >= 62 && Math.random() < 0.32 ? (Math.random() < 0.45 ? 'slide' : 'vib') : null);
+
+    if (orn === 'slide' && activeStyle !== 'harm') {
+      // Expressive upward grace bend (-105 cents -> 0 over ~105 ms)
+      const startRate = detuneRate * (activeStyle === 'guzheng' ? 0.938 : 0.956);
+      src.playbackRate.setValueAtTime(startRate, t);
+      src.playbackRate.exponentialRampToValueAtTime(detuneRate, t + (activeStyle === 'guzheng' ? 0.115 : 0.085));
+    } else {
+      src.playbackRate.setValueAtTime(detuneRate, t);
+    }
+
+    if (orn === 'vib' && m >= 57 && activeStyle !== 'harm') {
+      vibOsc = A.createOscillator();
+      vibOsc.type = 'sine';
+      vibOsc.frequency.value = activeStyle === 'guzheng' ? 4.65 : 4.2;
+      vibGain = A.createGain();
+      const depth = activeStyle === 'guzheng' ? 0.0082 : 0.0042;
+      vibGain.gain.setValueAtTime(0.0001, t);
+      vibGain.gain.linearRampToValueAtTime(0.0001, t + 0.18);
+      vibGain.gain.linearRampToValueAtTime(depth, t + 0.42);
+      vibGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.85);
+      vibOsc.connect(vibGain);
+      vibGain.connect(src.playbackRate);
+      vibOsc.start(t);
+      vibOsc.stop(t + 2.0);
+    }
+
+    const lp = A.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = finClamp(1450 + bright * 3800 + vel * 900, 800, 6800, 3200);
+    lp.Q.value = 0.55;
+
+    const out = A.createGain();
+    out.gain.value = vel * (activeStyle === 'harm' ? 0.24 : activeStyle === 'pipa' ? 0.27 : 0.30);
+
+    const pan = A.createStereoPanner ? A.createStereoPanner() : null;
+    src.connect(lp); lp.connect(out);
+    if (pan) {
+      pan.pan.value = finClamp((m - 58) / 28 + (Math.random() - 0.5) * 0.08, -0.58, 0.58, 0);
+      out.connect(pan);
+      pan.connect(bodyBus);
+    } else {
+      out.connect(bodyBus);
+    }
+
+    src.onended = () => {
+      try {
+        src.disconnect(); lp.disconnect(); out.disconnect();
+        if (pan) pan.disconnect();
+        if (vibOsc) vibOsc.disconnect();
+        if (vibGain) vibGain.disconnect();
+      } catch (_) {}
+    };
     src.start(t);
   }
 
-  /* bamboo flute: a sine with breath, a slow vibrato and a soft attack */
-  function flute(m, t, dur) {
-    const o = A.createOscillator(); o.type = 'sine'; o.frequency.value = hz(m);
-    const v = A.createOscillator(); v.frequency.value = 5.2; const vg = A.createGain(); vg.gain.value = hz(m) * 0.008;
-    v.connect(vg); vg.connect(o.frequency);
-    const g = A.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.18); g.gain.setValueAtTime(0.08, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    // breath: band-passed noise riding the note
-    if (!breathBuf) { const len = A.sampleRate * 2; breathBuf = A.createBuffer(1, len, A.sampleRate); const d = breathBuf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; }
+  /* Pipa / Acoustic Guitar rapid tremolo roll ("切分轮指驱动") for thrilling big-fish fights */
+  function tremoloRoll(mRaw, tRaw, stepDur, vel = 0.36, bright = 0.72) {
+    const strokes = 4;
+    const dtS = Math.max(0.028, (stepDur * 0.88) / strokes);
+    for (let k = 0; k < strokes; k++) {
+      const accent = k === 0 ? 1.0 : (0.62 + 0.12 * (k % 2));
+      pluck(mRaw, tRaw + k * dtS, vel * accent, bright * (k === 0 ? 1 : 0.88), { style: 'pipa' });
+    }
+  }
+
+  /* Dongxiao / Bamboo Flute (紫竹洞箫):
+     Onset embouchure chiff + warm bamboo bore harmonics + delayed diaphragmatic vibrato */
+  function flute(mRaw, tRaw, durRaw, levelK = 0.85) {
+    if (!A || !bus) return;
+    const m = finClamp(mRaw, 48, 86, 66);
+    const t = Math.max(A.currentTime, fin(tRaw, A.currentTime));
+    const dur = finClamp(durRaw, 0.5, 6.0, 2.2);
+    const f0 = hz(m);
+    const lv = finClamp(levelK, 0.15, 1.25, 0.85);
+
+    // Warm bamboo bore: fundamental + soft 2nd & 3rd cylindrical harmonics
+    const o1 = A.createOscillator(); o1.type = 'sine'; o1.frequency.setValueAtTime(f0 * 0.992, t);
+    o1.frequency.exponentialRampToValueAtTime(f0, t + 0.09); // subtle breath pitch settle
+    const o2 = A.createOscillator(); o2.type = 'sine'; o2.frequency.setValueAtTime(f0 * 2.0, t);
+    const o3 = A.createOscillator(); o3.type = 'triangle'; o3.frequency.setValueAtTime(f0 * 3.0, t);
+
+    const g2 = A.createGain(); g2.gain.value = 0.16;
+    const g3 = A.createGain(); g3.gain.value = 0.045;
+    const boreLP = A.createBiquadFilter(); boreLP.type = 'lowpass'; boreLP.frequency.value = Math.min(3600, f0 * 3.6);
+
+    // Delayed abdominal vibrato (腹式气息颤音) blooming smoothly after 0.34 s
+    const vib = A.createOscillator(); vib.type = 'sine'; vib.frequency.value = 4.65;
+    const vg = A.createGain();
+    vg.gain.setValueAtTime(0.0001, t);
+    vg.gain.linearRampToValueAtTime(0.0001, t + Math.min(0.32, dur * 0.25));
+    vg.gain.linearRampToValueAtTime(f0 * 0.0078, t + Math.min(0.75, dur * 0.55));
+    vg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    vib.connect(vg); vg.connect(o1.frequency);
+
+    const gTone = A.createGain();
+    const pk = 0.072 * lv;
+    gTone.gain.setValueAtTime(0.0001, t);
+    gTone.gain.exponentialRampToValueAtTime(pk, t + Math.min(0.24, dur * 0.28));
+    gTone.gain.setValueAtTime(pk * 0.88, t + dur * 0.68);
+    gTone.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    // Bamboo breath noise + onset embouchure chiff ("气声吹口音")
+    if (!breathBuf) {
+      const len = A.sampleRate * 2;
+      breathBuf = A.createBuffer(1, len, A.sampleRate);
+      const d = breathBuf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99 * b0 + w * 0.12;
+        b1 = 0.92 * b1 + w * 0.22;
+        b2 = 0.65 * b2 + w * 0.35;
+        d[i] = (b0 + b1 + b2 + w * 0.25) * 0.28;
+      }
+    }
     const nb = A.createBufferSource(); nb.buffer = breathBuf; nb.loop = true;
-    const bp = A.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = hz(m) * 2; bp.Q.value = 3;
-    const ng = A.createGain(); ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(0.02, t + 0.1); ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    nb.connect(bp); bp.connect(ng); ng.connect(bus); ng.connect(rev);
-    o.connect(g); g.connect(bus); g.connect(rev);
-    o.start(t); v.start(t); nb.start(t); o.stop(t + dur + 0.05); v.stop(t + dur + 0.05); nb.stop(t + dur + 0.05);
+    const bpAir = A.createBiquadFilter(); bpAir.type = 'bandpass'; bpAir.frequency.value = Math.min(5200, f0 * 2.05); bpAir.Q.value = 2.8;
+    const ng = A.createGain();
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.exponentialRampToValueAtTime(0.022 * lv, t + 0.032); // crisp soft onset chiff
+    ng.gain.exponentialRampToValueAtTime(0.0085 * lv, t + 0.16); // settles into gentle breath
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const pan = A.createStereoPanner ? A.createStereoPanner() : null;
+    const revSend = A.createGain(); revSend.gain.value = 0.58;
+
+    o1.connect(boreLP);
+    o2.connect(g2); g2.connect(boreLP);
+    o3.connect(g3); g3.connect(boreLP);
+    boreLP.connect(gTone);
+    nb.connect(bpAir); bpAir.connect(ng);
+
+    if (pan) {
+      pan.pan.value = 0.18;
+      gTone.connect(pan); ng.connect(pan);
+      pan.connect(bus); pan.connect(revSend); revSend.connect(rev);
+    } else {
+      gTone.connect(bus); ng.connect(bus);
+      gTone.connect(revSend); revSend.connect(rev);
+    }
+
+    const stopAt = t + dur + 0.08;
+    o1.start(t); o2.start(t); o3.start(t); vib.start(t); nb.start(t, Math.random() * 1.5);
+    o1.stop(stopAt); o2.stop(stopAt); o3.stop(stopAt); vib.stop(stopAt); nb.stop(stopAt);
   }
 
-  /* taiko: a pitched thump plus a slap */
-  function drum(t, vel = 0.6, low = true) {
+  /* Warm Organic Low Frame/Taiko Drum for `fight` (compact, deep wooden shell, zero harsh click) */
+  function drum(tRaw, velRaw = 0.55, low = true) {
+    if (!A || !bus) return;
+    const t = Math.max(A.currentTime, fin(tRaw, A.currentTime));
+    const vel = finClamp(velRaw, 0.04, 1.1, 0.5);
     const o = A.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(low ? 130 : 200, t); o.frequency.exponentialRampToValueAtTime(low ? 62 : 100, t + 0.16);
-    const g = A.createGain(); g.gain.setValueAtTime(vel * 0.55, t); g.gain.exponentialRampToValueAtTime(0.0008, t + (low ? 0.38 : 0.22));
-    o.connect(g); g.connect(bus); g.connect(rev);
-    o.start(t); o.stop(t + 0.6);
-    const n = A.createBufferSource(); const len = Math.floor(A.sampleRate * 0.05); const b = A.createBuffer(1, len, A.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    n.buffer = b; const hp = A.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = 900; const ng = A.createGain(); ng.gain.value = vel * 0.25;
-    n.connect(hp); hp.connect(ng); ng.connect(bus); n.start(t);
-  }
+    o.frequency.setValueAtTime(low ? 112 : 178, t);
+    o.frequency.exponentialRampToValueAtTime(low ? 58 : 94, t + (low ? 0.15 : 0.10));
+    const g = A.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vel * (low ? 0.44 : 0.28), t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + (low ? 0.34 : 0.19));
+    o.connect(g); g.connect(bus);
+    const drRev = A.createGain(); drRev.gain.value = 0.18;
+    g.connect(drRev); drRev.connect(rev);
+    o.start(t); o.stop(t + 0.42);
 
-  /* gong: inharmonic partials with a long, slightly rising-then-falling shimmer */
-  function gong(t) {
-    for (const [r, a, dcy] of [[1, 0.25, 6], [1.48, 0.12, 4.5], [2.1, 0.08, 3.5], [2.76, 0.06, 2.8], [3.9, 0.04, 2]]) {
-      const o = A.createOscillator(); o.type = 'sine';
-      o.frequency.setValueAtTime(82 * r, t); o.frequency.linearRampToValueAtTime(82 * r * 1.01, t + 0.6); o.frequency.linearRampToValueAtTime(82 * r * 0.995, t + dcy);
-      const g = A.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(a, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + dcy);
-      o.connect(g); g.connect(bus); g.connect(rev); o.start(t); o.stop(t + dcy + 0.1);
+    // Soft felt-mallet / wooden rim skin transient
+    if (breathBuf) {
+      const n = A.createBufferSource(); n.buffer = breathBuf;
+      const bp = A.createBiquadFilter(); bp.type = 'bandpass';
+      bp.frequency.value = low ? 420 : 1120; bp.Q.value = low ? 1.4 : 2.2;
+      const ng = A.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(vel * (low ? 0.12 : 0.16), t + 0.002);
+      ng.gain.exponentialRampToValueAtTime(0.0002, t + (low ? 0.038 : 0.028));
+      n.connect(bp); bp.connect(ng); ng.connect(bus);
+      n.start(t, Math.random()); n.stop(t + 0.06);
     }
   }
 
-  /* pad: two slow detuned voices per chord tone, filtered */
-  function setPad(notes, level, when) {
-    for (const p of pads) { p.g.gain.setTargetAtTime(0.0001, when, 1.2); p.o.stop(when + 6); }
+  /* Warm Bowed Cello & Natural Harmonics Ensemble Pad (大提琴温暖铺底 + 柔和弦乐泛音, zero mud!) */
+  function setPad(notes, levelRaw, whenRaw, { brightCello = false } = {}) {
+    if (!A || !padBus) return;
+    const when = Math.max(A.currentTime, fin(whenRaw, A.currentTime));
+    const level = finClamp(levelRaw, 0.001, 0.25, 0.045);
+
+    for (const p of pads) {
+      try {
+        p.g.gain.setTargetAtTime(0.0001, when, 1.35);
+        p.o.stop(when + 6.2);
+      } catch (_) {}
+    }
     pads = [];
-    for (const m of notes) for (const det of [-3, 3]) {
-      // a soft pad: triangle voices, an octave up from the written chord, gently filtered
-      const o = A.createOscillator(); o.type = 'triangle'; o.frequency.value = hz(Math.max(m + 12, 52)); o.detune.value = det;
-      const f = A.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400; f.Q.value = 0.3;
-      const g = A.createGain(); g.gain.value = 0.0001; g.gain.setTargetAtTime(level, when, 1.6);
-      o.connect(f); f.connect(g); g.connect(padBus);
-      o.start(when);
-      pads.push({ o, g });
-    }
+
+    notes.forEach((mRaw, idx) => {
+      const m = finClamp(mRaw, 34, 84, 50);
+      const isBassCello = idx < 2 || m <= 52;
+      const detunes = isBassCello ? [-3.5, 3.5] : [-4.5, 4.5];
+      detunes.forEach((det, dIdx) => {
+        const o = A.createOscillator();
+        // Low/mid voices: bowed cello sawtooth+triangle warmth; upper voices: pure flautando harmonic
+        o.type = isBassCello ? (dIdx === 0 ? 'sawtooth' : 'triangle') : 'sine';
+        const noteM = isBassCello ? Math.max(38, m) : m + 12;
+        o.frequency.value = hz(noteM);
+        o.detune.value = det;
+
+        // Cello wooden body resonance + steep velvet bow-hair lowpass so sawtooth has zero buzz!
+        const bodyPeak = A.createBiquadFilter();
+        bodyPeak.type = 'peaking';
+        bodyPeak.frequency.value = isBassCello ? 205 : 460;
+        bodyPeak.Q.value = 1.65;
+        bodyPeak.gain.value = 3.2;
+
+        const lp = A.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = isBassCello ? (brightCello ? 680 : 510) : 1350;
+        lp.Q.value = 0.45;
+
+        const g = A.createGain();
+        const voiceLv = level * (isBassCello ? (dIdx === 0 ? 0.52 : 0.72) : 0.36);
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.setTargetAtTime(voiceLv, when, 1.65);
+
+        const pan = A.createStereoPanner ? A.createStereoPanner() : null;
+        o.connect(bodyPeak); bodyPeak.connect(lp); lp.connect(g);
+        if (pan) {
+          pan.pan.value = finClamp((idx - 1.5) * 0.22 + (dIdx ? 0.12 : -0.12), -0.65, 0.65, 0);
+          g.connect(pan); pan.connect(padBus);
+        } else {
+          g.connect(padBus);
+        }
+        o.start(when);
+        pads.push({ o, g });
+      });
+    });
   }
 
   function scaleNote(scale, deg, oct = 0) {
@@ -153,119 +657,327 @@ export function createMusic() {
     return ROOT + scale[((deg % n) + n) % n] + 12 * (o + oct);
   }
 
-  let melDeg = 5, warmIdx = 0;
+  /* Pre-warm common acoustic guitar & guzheng string buffers gradually during idle frames */
+  let warmIdx = 0;
   const WARM_NOTES = [];
-  for (let d = 0; d <= 14; d++) {
-    WARM_NOTES.push([scaleNote(MIN, d, 0), 0], [scaleNote(MIN, d, 0), 1], [scaleNote(MAJ, d, 0), 1]);
+  for (const st of ['guitar', 'guzheng', 'pipa']) {
+    for (let d = -4; d <= 12; d++) WARM_NOTES.push([scaleNote(MAJ, d, 0), st]);
   }
+  for (let d = 0; d <= 10; d++) WARM_NOTES.push([scaleNote(MIN, d, 0), 'pipa']);
+
+  /* Radiant `win` flourish: wide Cello open-chord bloom + sparkling natural harmonic arpeggio (ZERO gong!) */
+  const WIN_ARP = [
+    [38, 0.62, 0.52, 'guitar'], // D2 warm bass root
+    [45, 0.52, 0.56, 'guitar'], // A2 fifth
+    [50, 0.54, 0.62, 'guzheng'],// D3
+    [57, 0.52, 0.68, 'guzheng'],// A3
+    [62, 0.56, 0.72, 'guzheng'],// D4
+    [64, 0.52, 0.76, 'guzheng'],// E4 (9th warmth)
+    [66, 0.60, 0.80, 'guzheng'],// F#4 (major 3rd bloom)
+    [69, 0.54, 0.84, 'harm'],   // A4 crystalline harmonic
+    [74, 0.58, 0.90, 'harm'],   // D5 bell harmonic
+    [78, 0.46, 0.92, 'harm']    // F#5 sunlit crown harmonic
+  ];
+
+  function sink(t) {
+    if (!A || !bus) return;
+    const o = A.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(hz(ROOT - 12), t);
+    o.frequency.exponentialRampToValueAtTime(hz(ROOT - 14), t + 1.8);
+    const f = A.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(520, t);
+    f.frequency.exponentialRampToValueAtTime(160, t + 2.0);
+    const g = A.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.11, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+    o.connect(f); f.connect(g); g.connect(bus); g.connect(rev);
+    o.start(t); o.stop(t + 2.3);
+  }
+
   function schedule() {
     if (!A || A.state !== 'running') return;
     if (M.mood === 'calm' && warmIdx < WARM_NOTES.length) {
-      while (warmIdx < WARM_NOTES.length) {
-        const [wm, wb] = WARM_NOTES[warmIdx++];
-        const wk = `${wm}|${wb}`;
-        if (!plucks.has(wk)) { pluckBuffer(wm, wb ? 0.9 : 0.4); break; }
-      }
+      const [wm, wst] = WARM_NOTES[warmIdx++];
+      pluckBuffer(wm, wst);
     }
+
     const now = A.currentTime;
-    if (next < now) next = now + 0.05;
-    // crossfade the mood
+    if (next < now) next = now + 0.04;
+
+    // Seamless state-driven mood transitions
     if (M.mood !== M.target) {
+      const prevMood = M.mood;
       M.mood = M.target;
       bar = 0; beat = 0;
-      if (M.mood === 'calm') { padBus.gain.setTargetAtTime(M.night > 0.5 ? 0.05 : 0.08, now, 2); setPad([ROOT - 12, ROOT - 5, ROOT + 4], 0.05, now); }
-      if (M.mood === 'bite') { padBus.gain.setTargetAtTime(0.03, now, 0.4); setPad([ROOT - 12, ROOT - 5], 0.06, now); }
-      if (M.mood === 'fight') { padBus.gain.setTargetAtTime(0.05, now, 0.5); setPad([ROOT - 12, ROOT - 9, ROOT - 5], 0.05, now); }
-      if (M.mood === 'win') { padBus.gain.setTargetAtTime(0.09, now, 0.3); setPad([ROOT, ROOT + 4, ROOT + 7, ROOT + 12], 0.05, now); winT = 0; }
-      if (M.mood === 'lost') { padBus.gain.setTargetAtTime(0.04, now, 0.8); setPad([ROOT - 12, ROOT - 9], 0.04, now); lostT = 0; sink(now); }
-    }
-    while (next < now + 0.25) {
-      const t = next;
+
       if (M.mood === 'calm') {
-        const spb = 60 / (M.night > 0.5 ? 52 : 64) / 2;      // eighth notes
-        const dens = M.night > 0.5 ? 0.18 : 0.3;
-        if (Math.random() < dens) {
-          melDeg = clamp(melDeg + pick([-2, -1, -1, 1, 1, 2, 0, 3, -3]), 0, 11);
-          pluck(scaleNote(MAJ, melDeg, M.night > 0.5 ? -1 : 0), t, rand(0.25, 0.5), 0.5);
-          if (Math.random() < 0.18) pluck(scaleNote(MAJ, melDeg - 5, M.night > 0.5 ? -1 : 0), t + spb * 0.5, 0.2, 0.3);   // a grace note below
+        pickNextTheme(prevMood === 'calm');
+        // After a fight/win/bite, give a brief gentle 2.5s breath before starting the next phrase
+        if (prevMood !== 'calm') {
+          calmPhase = 'rest';
+          restUntil = now + rand(2.2, 4.0);
         }
-        if (beat % 32 === 0 && Math.random() < 0.35 && M.night < 0.5) flute(scaleNote(MAJ, pick([7, 8, 9, 10]), 0), t, rand(1.6, 3));
-        if (beat % 64 === 0) setPad(pick([[ROOT - 12, ROOT - 5, ROOT + 4], [ROOT - 15, ROOT - 8, ROOT + 2], [ROOT - 10, ROOT - 3, ROOT + 7]]), 0.05, t);
-        next += spb; beat++;
+        padBus.gain.setTargetAtTime(M.night > 0.5 ? 0.055 : 0.082, now, 1.8);
+        setPad([38, 45, 50, 54], 0.046, now);
       } else if (M.mood === 'bite') {
-        const spb = 0.5;
-        if (beat % 4 === 0) pluck(ROOT - 12, t, 0.18, 0.2);
-        next += spb; beat++;
+        // Tianyuan Deng Gang "black-float breath-hold": instant hush (-9 dB on bus + pad fade)
+        padBus.gain.setTargetAtTime(0.016, now, 0.22);
+        setPad([38, 45], 0.028, now);
       } else if (M.mood === 'fight') {
-        // e: the excitement, 0..1. Tempo, density and register all follow it
-        const e = M.excite;
-        const bpm = 104 + e * 34 + M.tension * 12;
-        const spb = 60 / bpm / 2;
-        const step = beat % 8;
-        if (step === 0) drum(t, 0.3 + e * 0.35, true);
-        if ((step === 3 || step === 6) && e > 0.3) drum(t, 0.22 + e * 0.3, true);
-        if (step === 4 && e > 0.45) drum(t, 0.2 + e * 0.15, false);
-        if (e > 0.75 && step % 2 === 1) drum(t, 0.1 + (e - 0.75) * 0.3, false);
-        // ostinato in the minor mode, climbing with the tension; sparse at first
-        const deg = [0, 2, 3, 2, 4, 3, 2, 1][step] + Math.round(M.tension * 2 + e * 2);
-        if (e > 0.35 || step % 2 === 0) pluck(scaleNote(MIN, deg, 0), t, 0.12 + e * 0.22, 0.45 + e * 0.35);
-        if (step === 0 && bar % 2 === 1 && e > 0.5) pluck(scaleNote(MIN, deg + 5, 0), t, 0.2 + e * 0.15, 0.9);
-        next += spb; beat++; if (step === 7) bar++;
-      } else if (M.mood === 'lost') {
-        // the ostinato's last notes, slowing and falling, then the place again
-        if (lostT < 5) pluck(scaleNote(MIN, 4 - lostT, 0), t, 0.22 - lostT * 0.03, 0.4);
-        lostT++;
-        next += 0.24 + lostT * 0.05;
-        if (lostT > 12) M.target = 'calm';
+        padBus.gain.setTargetAtTime(0.062, now, 0.45);
+        setPad([38, 45, 50, 53], 0.048, now, { brightCello: true });
       } else if (M.mood === 'win') {
-        if (winT < 9) { pluck(scaleNote(MAJ, 5 + winT, 0), t, 0.45, 0.9); if (winT === 0) gong(t); }
-        winT++;
-        next += 0.09;
-        if (winT > 40) M.target = 'calm';
+        winT = 0;
+        padBus.gain.setTargetAtTime(0.115, now, 0.28);
+        // Wide, noble Cello & Viola Dadd9/Dmaj chord bloom!
+        setPad([38, 45, 50, 54, 62, 66], 0.058, now, { brightCello: true });
+        flute(66, now + 0.36, 2.8, 0.82); // soaring warm bamboo flute blessing
+      } else if (M.mood === 'lost') {
+        lostT = 0;
+        padBus.gain.setTargetAtTime(0.036, now, 0.7);
+        setPad([38, 41, 45], 0.038, now);
+        sink(now);
       }
     }
-  }
-  let winT = 0, lostT = 0;
-  /* a lost fish: one low note bending down a tone as it fades — the air going out */
-  function sink(t) {
-    const o = A.createOscillator(); o.type = 'triangle';
-    o.frequency.setValueAtTime(hz(ROOT - 12), t); o.frequency.exponentialRampToValueAtTime(hz(ROOT - 14), t + 1.8);
-    const f = A.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(250, t + 2);
-    const g = A.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
-    o.connect(f); f.connect(g); g.connect(bus); g.connect(rev); o.start(t); o.stop(t + 2.3);
+
+    while (next < now + 0.24) {
+      const t = next;
+
+      if (M.mood === 'calm') {
+        const bpm = M.night > 0.5 ? 52 : (curTheme.style === 'harmonic' ? 54 : 62);
+        const spb = 60 / bpm / 2; // eighth-note grid
+
+        if (calmPhase === 'rest') {
+          // Pure RDR2 / Breath of the Wild outdoor nature breathing silence (6 ~ 12 seconds)!
+          if (t >= restUntil) {
+            pickNextTheme(false);
+            padBus.gain.setTargetAtTime(M.night > 0.5 ? 0.055 : 0.082, t, 1.9);
+          } else {
+            next += 0.25;
+            continue;
+          }
+        }
+
+        const totalSteps = curTheme.bars * 8;
+        const regShift = M.night > 0.65 && curTheme.style !== 'harmonic' ? -12 : 0;
+
+        // Trigger chord changes smoothly on the bowed Cello & Harmonics pad
+        if (curTheme.chords) {
+          for (let ci = 0; ci < curTheme.chords.length; ci++) {
+            if (curTheme.chords[ci][0] === themeStep) {
+              setPad(curTheme.chords[ci][1], M.night > 0.5 ? 0.038 : 0.048, t);
+            }
+          }
+        }
+
+        // Trigger authored melody & fingerpicked accompaniment notes for this step
+        const velNight = M.night > 0.5 ? 0.78 : 1.0;
+        for (let ni = 0; ni < curTheme.notes.length; ni++) {
+          const [st, mNote, vel, br, orn] = curTheme.notes[ni];
+          if (st === themeStep) {
+            const noteM = mNote >= 52 ? mNote + regShift : mNote;
+            const humanOff = st % 2 === 1 ? rand(0.004, 0.016) : rand(0, 0.008);
+            pluck(noteM, t + humanOff, vel * velNight * rand(0.92, 1.06), br * (M.night > 0.5 ? 0.82 : 1), {
+              style: curTheme.style === 'harmonic' ? (orn === 'harm' ? 'harm' : 'guitar') : curTheme.style,
+              ornament: orn
+            });
+          }
+        }
+
+        // Trigger authored Dongxiao / Bamboo Flute counter-phrase if scheduled in this step
+        if (curTheme.flute) {
+          for (let fi = 0; fi < curTheme.flute.length; fi++) {
+            const [fStep, fMidi, fDur, fLv] = curTheme.flute[fi];
+            if (Math.floor(fStep) === themeStep) {
+              const fracOff = (fStep - themeStep) * spb;
+              flute(fMidi + (M.night > 0.65 ? -12 : 0), t + fracOff, fDur * spb, fLv * (M.night > 0.5 ? 0.72 : 0.92));
+            }
+          }
+        }
+
+        themeStep++;
+        next += spb;
+        beat++;
+
+        // End of 3-5 bar phrase -> enter 6-12s pure nature ASMR breathing rest!
+        if (themeStep >= totalSteps) {
+          calmPhase = 'rest';
+          const silenceSec = M.night > 0.5 ? rand(7.8, 13.5) : rand(6.2, 11.8);
+          restUntil = next + silenceSec;
+          // Gently sigh the cello pad down during the nature rest so water & birds shine
+          padBus.gain.setTargetAtTime(M.night > 0.5 ? 0.022 : 0.032, next, 2.4);
+        }
+      } else if (M.mood === 'bite') {
+        // Suspenseful "black-float" breath-hold: sparse low D2 heartbeat harmonic only
+        const spb = 0.52;
+        if (beat % 4 === 0) {
+          pluck(38, t, 0.16, 0.18, { style: 'guitar' });
+          if (beat % 8 === 0) pluck(69, t + 0.14, 0.09, 0.55, { style: 'harm', ornament: 'harm' });
+        }
+        next += spb;
+        beat++;
+      } else if (M.mood === 'fight') {
+        // Progressive big-game battle score: tight frame/taiko pulse + syncopated Pipa/Guitar tremolo drive
+        const e = clamp(M.excite, 0, 1);
+        const tens = clamp(M.tension, 0, 1);
+        const drive = clamp(e * 0.62 + tens * 0.38, 0, 1);
+        const bpm = 106 + drive * 32;
+        const spb = 60 / bpm / 2;
+        const step = beat % 8;
+
+        // 4-chord dramatic modal progression cycling every 2 bars: Dm -> Bbmaj7 -> Gm7 -> Asus4
+        if (step === 0 && bar % 2 === 0) {
+          const progIdx = Math.floor(bar / 2) % 4;
+          const fightChords = [
+            [38, 45, 50, 53], // Dm
+            [34, 41, 46, 50], // Bbadd9
+            [43, 50, 55, 58], // Gm7
+            [45, 52, 57, 62]  // Asus4
+          ];
+          setPad(fightChords[progIdx], 0.044 + drive * 0.022, t, { brightCello: true });
+        }
+
+        const progIdx = Math.floor(bar / 2) % 4;
+        const bassRoots = [38, 34, 43, 45];
+        const rootNow = bassRoots[progIdx];
+
+        // Layer 1: Compact, warm low drum heartbeat & syncopated 3+3+2 pulse
+        if (step === 0) drum(t, 0.28 + drive * 0.32, true);
+        if ((step === 3 || step === 6) && drive > 0.22) drum(t, 0.20 + drive * 0.28, true);
+        if (step === 4 && drive > 0.42) drum(t, 0.16 + drive * 0.18, false);
+        if (drive > 0.72 && (step === 2 || step === 7)) drum(t, 0.11 + (drive - 0.72) * 0.28, false);
+
+        // Layer 2: Syncopated Pipa / Acoustic Guitar ostinato & rapid tremolo rolls ("切分轮指驱动")
+        const ostPattern = [0, 2, 3, 4, 2, 3, 5, 4];
+        const deg = ostPattern[step] + (drive > 0.55 ? 2 : 0);
+        const noteM = scaleNote(MIN, deg, 0);
+
+        if (step === 0) {
+          pluck(rootNow, t, 0.34 + drive * 0.22, 0.46 + drive * 0.25, { style: 'guitar' });
+        }
+        if ((step === 0 || step === 3 || step === 6) && drive > 0.34) {
+          // Signature syncopated Pipa/Guitar tremolo roll on 3+3+2 accents!
+          if (step === 3 || (step === 6 && bar % 2 === 1)) {
+            tremoloRoll(noteM + (drive > 0.65 ? 12 : 0), t, spb, 0.20 + drive * 0.20, 0.62 + drive * 0.30);
+          } else {
+            pluck(noteM, t, 0.24 + drive * 0.22, 0.55 + drive * 0.32, { style: 'pipa' });
+          }
+        } else if (drive > 0.26 || step % 2 === 0) {
+          pluck(noteM, t, 0.14 + drive * 0.18, 0.44 + drive * 0.30, { style: drive > 0.48 ? 'pipa' : 'guitar' });
+        }
+
+        // Layer 3: High-tension octave harmonic answer at peak adrenaline
+        if (step === 6 && bar % 2 === 0 && drive > 0.58) {
+          pluck(scaleNote(MIN, deg + 5, 0), t, 0.22 + drive * 0.16, 0.82, { style: 'guzheng', ornament: 'slide' });
+        }
+
+        next += spb;
+        beat++;
+        if (step === 7) bar++;
+      } else if (M.mood === 'lost') {
+        if (lostT < 5) {
+          pluck(scaleNote(MIN, 4 - lostT, 0), t, 0.22 - lostT * 0.032, 0.36, { style: 'guitar' });
+        }
+        lostT++;
+        next += 0.25 + lostT * 0.055;
+        if (lostT > 11) M.target = 'calm';
+      } else if (M.mood === 'win') {
+        // Warm, glorious acoustic arpeggio & natural harmonics bloom (zero metallic gong!)
+        if (winT < WIN_ARP.length) {
+          const [wm, wv, wb, wst] = WIN_ARP[winT];
+          pluck(wm, t, wv, wb, {
+            style: wst,
+            ornament: wst === 'harm' ? 'harm' : (winT === 6 ? 'slide' : null)
+          });
+        }
+        winT++;
+        next += winT <= WIN_ARP.length ? (0.082 + winT * 0.008) : 0.12;
+        if (winT > 34) M.target = 'calm';
+      }
+    }
   }
 
   M.update = (dt, game) => {
-    // the sound effects need the fight's numbers too (line paid out, how near the end): this
-    // is the one place that sees the game every frame after the fight has stepped
     const m = game.mode, f = m && m.fight;
-    /* the tackle, for the sound of the drag and of the line in the water: a pole has no reel,
-       a jigging outfit is a conventional lever drag, a fly reel is a loud click pawl, and
-       everything else is what the tackle box says. 台钓 and ice fishing are mono, the rest
-       braid (fly is a coated line, which sounds different again). */
     const tk = m && m.tackle, rk = tk && tk.reel ? tk.reel.kind : 'spin';
-    const id = game.modeId;
-    setRig(id === 'tai' ? 'none' : id === 'fly' ? 'fly' : rk,
+    const id = game.modeId || 'tai';
+    curModeId = id;
+    if (game.spotDef && game.spotDef.id) spotId = game.spotDef.id;
+    else if (game.spot && game.spot.id) spotId = game.spot.id;
+
+    setRig(
+      id === 'tai' ? 'none' : id === 'fly' ? 'fly' : rk,
       tk && tk.reel ? tk.reel.size || 1 : 1,
-      id === 'tai' || id === 'ice' ? 'mono' : id === 'fly' ? 'fly' : 'braid');
+      id === 'tai' || id === 'ice' ? 'mono' : id === 'fly' ? 'fly' : 'braid'
+    );
     const fighting = !!(f && m && (m.state === 'fight' || m.state === 'hand' || m.state === 'landing') && game.state === 'play');
-    setFightState(fighting ? { paid: f.paid || 0, tension: f.tension || 0, lineKg: f.lineKg || 1, near: f.close || 0, t: f.t || 0, behaviour: f.behaviour, kg: f.c ? f.c.weightKg : f.kg || 0 } : null);
+    setFightState(fighting ? {
+      paid: f.paid || 0,
+      tension: f.tension || 0,
+      lineKg: f.lineKg || 1,
+      near: f.close || 0,
+      t: f.t || 0,
+      behaviour: f.behaviour,
+      kg: f.c ? f.c.weightKg : f.kg || 0
+    } : null);
+
     if (!init()) return;
-    M.night = game.sky ? game.sky.current.night : 0;
+    M.night = game.sky ? finClamp(game.sky.current.night, 0, 1, 0) : 0;
+
     let target = 'calm';
     if (game.state === 'reveal') target = M.mood === 'win' || M.target === 'win' ? 'win' : 'calm';
-    else if (fighting && m.state !== 'landing' || (m && m.state === 'hand' && f)) { target = 'fight'; M.tension = clamp(f.tension / f.lineKg * 1.3, 0, 1); }
-    else if (fighting) target = 'fight';
-    else if (m && (m.state === 'bite' || (m.signal && ['dun', 'hei', 'song'].includes(m.signal.type)) || (m.rise && m.rise.phase === 'up'))) target = 'bite';
+    else if ((fighting && m.state !== 'landing') || (m && m.state === 'hand' && f)) {
+      target = 'fight';
+      M.tension = clamp(f.tension / Math.max(0.1, f.lineKg) * 1.3, 0, 1);
+    } else if (fighting) {
+      target = 'fight';
+    } else if (m && (
+      m.state === 'bite' ||
+      (m.signal && ['dun', 'hei', 'song', 'zou'].includes(m.signal.type)) ||
+      (m.rise && m.rise.phase === 'up') ||
+      (m.followers && m.followers.some && m.followers.some((fo) => fo && fo.interest > 0.65))
+    )) {
+      target = 'bite';
+    }
+
     if (M.target !== 'win' && !(M.target === 'lost' && target === 'calm')) M.target = target;
+
     const mix = fightMix();
-    M.excite = mix.excite;
-    // step back while line is pouring off the spool, so the drag is what you hear
-    const under = 1 - 0.3 * clamp(mix.pay / 4, 0, 1);
-    bus.gain.setTargetAtTime(M.on ? M.vol * under * (game.view === 'aquarium' ? 0.6 : 1) : 0, A.currentTime, under < 0.95 ? 0.2 : 0.8);
+    M.excite = finClamp(mix.excite, 0, 1, 0);
+
+    // Sidechain ducking:
+    // 1) In `bite` (black-float / visual-follow suspense): drop BGM immediately by -9 dB (0.355x)!
+    // 2) In `fight` when drag screams (`mix.pay`) OR taut line slices/whistles (`mix.slice`, `mix.aeolian`):
+    //    carve -5.2 dB out of 880 Hz+ mid-highs via `duckFilter` AND gently step back overall gain!
+    const now = A.currentTime;
+    const scDrive = clamp(Math.max((mix.pay || 0) / 2.8, (mix.slice || 0) * 1.15, (mix.aeolian || 0) * 1.38), 0, 1);
+    const targetShelfDb = M.mood === 'fight' ? (-5.2 * scDrive) : (M.mood === 'bite' ? -3.5 : 0);
+    const curShelf = duckFilter ? duckFilter.gain.value : 0;
+    if (duckFilter) {
+      duckFilter.gain.setTargetAtTime(fin(targetShelfDb, 0), now, targetShelfDb < curShelf ? 0.055 : 0.34);
+    }
+
+    const biteAtten = (M.mood === 'bite' || M.target === 'bite') ? 0.355 : 1.0; // -9.0 dB breath-hold!
+    const fightDuck = 1 - 0.24 * scDrive;
+    const aqScale = game.view === 'aquarium' ? 0.62 : 1.0;
+    const wantGain = M.on ? finClamp(M.vol * biteAtten * fightDuck * aqScale, 0, 1.2, 0.4) : 0;
+    const tcBus = (biteAtten < 1 || scDrive > 0.2) ? 0.16 : 0.75;
+    bus.gain.setTargetAtTime(wantGain, now, tcBus);
   };
-  events.on('result', (why) => { if (LOST.has(why) && (M.mood === 'fight' || M.target === 'fight')) M.target = 'lost'; });
+
+  events.on('spot-loaded', (ev) => {
+    if (ev && ev.spot && ev.spot.id) spotId = ev.spot.id;
+    if (ev && ev.mode) curModeId = ev.mode;
+    if (M.mood === 'calm') {
+      calmPhase = 'rest';
+      restUntil = A ? A.currentTime + 0.8 : 0;
+    }
+  });
+  events.on('result', (why) => {
+    if (LOST.has(why) && (M.mood === 'fight' || M.target === 'fight')) M.target = 'lost';
+  });
   M.win = () => { M.target = 'win'; };
-  M.setOn = (on) => { M.on = on; };
+  M.setOn = (on) => { M.on = !!on; };
   return M;
 }

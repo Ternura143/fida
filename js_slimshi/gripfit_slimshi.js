@@ -106,33 +106,91 @@ function segSeg(p0, p1, q0, q1) {
 
 /* ctx: { skinned, bones, rest, relRest, chains, axes, handToHolder, side, fingers } */
 export const PROF = [];
+
+function smoothstep01(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/* Convert 4x4 matrix T = M * binv into unit Dual Quaternion + scale + 3x4 affine rows for hybrid DQS/LBS */
+export function mat4ToDualQuat(te, dqOut, dqOff, lbsOut = null, lbsOff = 0) {
+  const sx = Math.hypot(te[0], te[1], te[2]) || 1;
+  const sy = Math.hypot(te[4], te[5], te[6]) || 1;
+  const sz = Math.hypot(te[8], te[9], te[10]) || 1;
+  const invX = 1 / sx, invY = 1 / sy, invZ = 1 / sz;
+  const m00 = te[0] * invX, m10 = te[1] * invX, m20 = te[2] * invX;
+  const m01 = te[4] * invY, m11 = te[5] * invY, m21 = te[6] * invY;
+  const m02 = te[8] * invZ, m12 = te[9] * invZ, m22 = te[10] * invZ;
+  const tx = te[12], ty = te[13], tz = te[14];
+  let qx, qy, qz, qw;
+  const tr = m00 + m11 + m22;
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1.0);
+    qw = 0.25 / s; qx = (m21 - m12) * s; qy = (m02 - m20) * s; qz = (m10 - m01) * s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22);
+    qw = (m21 - m12) / s; qx = 0.25 * s; qy = (m01 + m10) / s; qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22);
+    qw = (m02 - m20) / s; qx = (m01 + m10) / s; qy = 0.25 * s; qz = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11);
+    qw = (m10 - m01) / s; qx = (m02 + m20) / s; qy = (m12 + m21) / s; qz = 0.25 * s;
+  }
+  const qn = 1 / (Math.hypot(qx, qy, qz, qw) || 1);
+  qx *= qn; qy *= qn; qz *= qn; qw *= qn;
+  dqOut[dqOff] = qx; dqOut[dqOff + 1] = qy; dqOut[dqOff + 2] = qz; dqOut[dqOff + 3] = qw;
+  dqOut[dqOff + 4] = 0.5 * (tx * qw + ty * qz - tz * qy);
+  dqOut[dqOff + 5] = 0.5 * (ty * qw + tz * qx - tx * qz);
+  dqOut[dqOff + 6] = 0.5 * (tz * qw + tx * qy - ty * qx);
+  dqOut[dqOff + 7] = -0.5 * (tx * qx + ty * qy + tz * qz);
+  dqOut[dqOff + 8] = (sx + sy + sz) / 3;
+  if (lbsOut) {
+    lbsOut[lbsOff] = te[0]; lbsOut[lbsOff + 1] = te[1]; lbsOut[lbsOff + 2] = te[2];
+    lbsOut[lbsOff + 3] = te[4]; lbsOut[lbsOff + 4] = te[5]; lbsOut[lbsOff + 5] = te[6];
+    lbsOut[lbsOff + 6] = te[8]; lbsOut[lbsOff + 7] = te[9]; lbsOut[lbsOff + 8] = te[10];
+    lbsOut[lbsOff + 9] = tx; lbsOut[lbsOff + 10] = ty; lbsOut[lbsOff + 11] = tz;
+  }
+}
+
 export function createFitter(ctx) {
-  const { skinned, bones, rest, relRest, chains, axes, handToHolder, side, fingers: FINGERS } = ctx;
+  const { skinned, bones, rest, relRest, chains, axes, handToHolder, side, fingers: FINGERS, palmP = null, palmN = null } = ctx;
   const bl = skinned.skeleton.bones;
   const nB = bl.length;
   const boneIdx = Object.fromEntries(bl.map((b, i) => [b.name, i]));
   const base = bl.map((b) => new THREE.Matrix4().copy(handToHolder).multiply(rest[b.name] || b.matrix));
   const M = base.map((m) => m.clone());
 
-  /* ---- skin samples ---- */
+  /* ---- skin samples & volume-preserving DQS state ---- */
   const geo = skinned.geometry, pos = geo.attributes.position, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
   const binv = skinned.skeleton.boneInverses, bindM = skinned.bindMatrix;
+  const DQ = new Float64Array(nB * 9), LBSM = new Float64Array(nB * 12);
+  const TBM = new THREE.Matrix4();
+  const syncDQ = (bi) => {
+    TBM.multiplyMatrices(M[bi], binv[bi]);
+    mat4ToDualQuat(TBM.elements, DQ, bi * 9, LBSM, bi * 12);
+  };
+  for (let bi = 0; bi < nB; bi++) syncDQ(bi);
+
   const owner = new Int16Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
     let k = 0, best = -1;
     for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (w > best) { best = w; k = si.getComponent(i, c); } }
     owner[i] = k;
   }
-  const v = new THREE.Vector3(), q = new THREE.Vector3();
+  const v = new THREE.Vector3(), vRaw = new THREE.Vector3();
   function pack(list, max) {
     const pick = list.length <= max ? list : list.filter((_, j) => j % Math.ceil(list.length / max) === 0);
-    const out = new Float32Array(pick.length * 20);
+    const out = new Float32Array(pick.length * 12);
     pick.forEach((i, j) => {
-      v.fromBufferAttribute(pos, i).applyMatrix4(bindM);
+      vRaw.fromBufferAttribute(pos, i);
+      v.copy(vRaw).applyMatrix4(bindM);
+      const pSide = palmP && palmN ? smoothstep01(-0.004, 0.005, (vRaw.x - palmP.x) * palmN.x + (vRaw.y - palmP.y) * palmN.y + (vRaw.z - palmP.z) * palmN.z) : 0;
+      const off = j * 12;
+      out[off] = v.x; out[off + 1] = v.y; out[off + 2] = v.z; out[off + 3] = 0.18 * pSide;
       for (let c = 0; c < 4; c++) {
-        const b = si.getComponent(i, c), w = sw.getComponent(i, c);
-        q.copy(v).applyMatrix4(binv[b]);
-        out.set([b, w, q.x, q.y, q.z], j * 20 + c * 5);
+        out[off + 4 + c * 2] = si.getComponent(i, c);
+        out[off + 5 + c * 2] = sw.getComponent(i, c);
       }
     });
     return out;
@@ -162,14 +220,14 @@ export function createFitter(ctx) {
     S[key] = { coarse: pack(ids, nC), fine: pack(ids, nF), n: ids.length };
   };
   FINGERS.forEach((f) => {
-    add(f + '/0', [f + '-phalanx-proximal'], 16, 44);
-    add(f + '/1', [f + '-phalanx-intermediate'], 12, 32);
-    add(f + '/2', [f + '-phalanx-distal', f + '-tip'], 14, 40);
+    add(f + '/0', [f + '-phalanx-proximal'], 18, 260);
+    add(f + '/1', [f + '-phalanx-intermediate'], 16, 260);
+    add(f + '/2', [f + '-phalanx-distal', f + '-tip'], 18, 320);
   });
-  add('thumb/m', ['thumb-metacarpal'], 18, 48);
-  add('thumb/0', ['thumb-phalanx-proximal'], 14, 36);
-  add('thumb/1', ['thumb-phalanx-distal', 'thumb-tip'], 14, 40);
-  add('palm', ['wrist', ...FINGERS.map((f) => f + '-metacarpal')], 36, 120);
+  add('thumb/m', ['thumb-metacarpal'], 18, 240);
+  add('thumb/0', ['thumb-phalanx-proximal'], 16, 240);
+  add('thumb/1', ['thumb-phalanx-distal', 'thumb-tip'], 18, 280);
+  add('palm', ['wrist', ...FINGERS.map((f) => f + '-metacarpal')], 38, 360);
 
   const medR = {};
   {
@@ -210,35 +268,73 @@ export function createFitter(ctx) {
     const arch = metaArch(fi, ang[0], ang[1]);
     FM.copy(handToHolder).multiply(rest[c[0]]);
     if (arch[0] || arch[1]) FM.multiply(rot(c[0], arch[0], arch[1], 'palmar'));
-    M[boneIdx[c[0]]].copy(FM);
-    FM.multiply(relRest[c[1]]).multiply(rot(c[1], ang[0], ang[3], 'palmar')); M[boneIdx[c[1]]].copy(FM);
-    FM.multiply(relRest[c[2]]).multiply(rot(c[2], ang[1], 0)); M[boneIdx[c[2]]].copy(FM);
-    FM.multiply(relRest[c[3]]).multiply(rot(c[3], ang[2], 0)); M[boneIdx[c[3]]].copy(FM);
-    if (c[4]) { FM.multiply(relRest[c[4]]); M[boneIdx[c[4]]].copy(FM); }
+    const b0 = boneIdx[c[0]], b1 = boneIdx[c[1]], b2 = boneIdx[c[2]], b3 = boneIdx[c[3]];
+    M[b0].copy(FM); syncDQ(b0);
+    FM.multiply(relRest[c[1]]).multiply(rot(c[1], ang[0], ang[3], 'palmar')); M[b1].copy(FM); syncDQ(b1);
+    FM.multiply(relRest[c[2]]).multiply(rot(c[2], ang[1], 0)); M[b2].copy(FM); syncDQ(b2);
+    FM.multiply(relRest[c[3]]).multiply(rot(c[3], ang[2], 0)); M[b3].copy(FM); syncDQ(b3);
+    if (c[4]) { const b4 = boneIdx[c[4]]; FM.multiply(relRest[c[4]]); M[b4].copy(FM); syncDQ(b4); }
   }
   /* the thumb: [meta, prox, dist, tip]; ang = [tm, ts, t1, t2] */
   function fkThumb(c, ang) {
-    FM.copy(handToHolder).multiply(rest[c[0]]).multiply(rot(c[0], ang[0], ang[1], 'palmar')); M[boneIdx[c[0]]].copy(FM);
-    FM.multiply(relRest[c[1]]).multiply(rot(c[1], ang[2], 0)); M[boneIdx[c[1]]].copy(FM);
-    FM.multiply(relRest[c[2]]).multiply(rot(c[2], ang[3], 0)); M[boneIdx[c[2]]].copy(FM);
-    if (c[3]) { FM.multiply(relRest[c[3]]); M[boneIdx[c[3]]].copy(FM); }
+    const b0 = boneIdx[c[0]], b1 = boneIdx[c[1]], b2 = boneIdx[c[2]];
+    FM.copy(handToHolder).multiply(rest[c[0]]).multiply(rot(c[0], ang[0], ang[1], 'palmar')); M[b0].copy(FM); syncDQ(b0);
+    FM.multiply(relRest[c[1]]).multiply(rot(c[1], ang[2], 0)); M[b1].copy(FM); syncDQ(b1);
+    FM.multiply(relRest[c[2]]).multiply(rot(c[2], ang[3], 0)); M[b2].copy(FM); syncDQ(b2);
+    if (c[3]) { const b3 = boneIdx[c[3]]; FM.multiply(relRest[c[3]]); M[b3].copy(FM); syncDQ(b3); }
   }
   const jp = (n, out) => out.setFromMatrixPosition(M[boneIdx[n]]);
 
-  /* ---- scoring a sample set ---- */
+  /* ---- scoring a sample set using Volume-Preserving DQS + Palmar Crease Compliance ---- */
   const OFF = new THREE.Vector3();
   function scan(packArr, list, res) {
     let mn = 1e9, pen2 = 0, n = 0;
-    for (let j = 0; j < packArr.length; j += 20) {
-      let x = 0, y = 0, z = 0;
-      for (let c = 0; c < 20; c += 5) {
-        const w = packArr[j + c + 1];
-        if (w <= 0) continue;
-        const e = M[packArr[j + c]].elements, qx = packArr[j + c + 2], qy = packArr[j + c + 3], qz = packArr[j + c + 4];
-        x += w * (e[0] * qx + e[4] * qy + e[8] * qz + e[12]);
-        y += w * (e[1] * qx + e[5] * qy + e[9] * qz + e[13]);
-        z += w * (e[2] * qx + e[6] * qy + e[10] * qz + e[14]);
+    for (let j = 0; j < packArr.length; j += 12) {
+      const vx = packArr[j], vy = packArr[j + 1], vz = packArr[j + 2], pMix = packArr[j + 3];
+      const b0 = packArr[j + 4] | 0, w0 = packArr[j + 5];
+      const d0 = b0 * 9;
+      const r0x = DQ[d0], r0y = DQ[d0 + 1], r0z = DQ[d0 + 2], r0w = DQ[d0 + 3];
+      let qrx = r0x * w0, qry = r0y * w0, qrz = r0z * w0, qrw = r0w * w0;
+      let qdx = DQ[d0 + 4] * w0, qdy = DQ[d0 + 5] * w0, qdz = DQ[d0 + 6] * w0, qdw = DQ[d0 + 7] * w0;
+      let sc = DQ[d0 + 8] * w0;
+      for (let c = 1; c < 4; c++) {
+        let wc = packArr[j + 5 + c * 2];
+        if (wc <= 0) continue;
+        const dc = (packArr[j + 4 + c * 2] | 0) * 9;
+        if (r0x * DQ[dc] + r0y * DQ[dc + 1] + r0z * DQ[dc + 2] + r0w * DQ[dc + 3] < 0) wc = -wc;
+        qrx += DQ[dc] * wc; qry += DQ[dc + 1] * wc; qrz += DQ[dc + 2] * wc; qrw += DQ[dc + 3] * wc;
+        qdx += DQ[dc + 4] * wc; qdy += DQ[dc + 5] * wc; qdz += DQ[dc + 6] * wc; qdw += DQ[dc + 7] * wc;
+        sc += DQ[dc + 8] * Math.abs(wc);
       }
+      const invL = 1 / (Math.hypot(qrx, qry, qrz, qrw) || 1);
+      qrx *= invL; qry *= invL; qrz *= invL; qrw *= invL;
+      qdx *= invL; qdy *= invL; qdz *= invL; qdw *= invL;
+      const rd = qrx * qdx + qry * qdy + qrz * qdz + qrw * qdw;
+      qdx -= qrx * rd; qdy -= qry * rd; qdz -= qrz * rd; qdw -= qrw * rd;
+
+      const svx = vx * sc, svy = vy * sc, svz = vz * sc;
+      const cx1 = qry * svz - qrz * svy + qrw * svx;
+      const cy1 = qrz * svx - qrx * svz + qrw * svy;
+      const cz1 = qrx * svy - qry * svx + qrw * svz;
+      let x = svx + 2 * (qry * cz1 - qrz * cy1) + 2 * (qrw * qdx - qdw * qrx + qry * qdz - qrz * qdy);
+      let y = svy + 2 * (qrz * cx1 - qrx * cz1) + 2 * (qrw * qdy - qdw * qry + qrz * qdx - qrx * qdz);
+      let z = svz + 2 * (qrx * cy1 - qry * cx1) + 2 * (qrw * qdz - qdw * qrz + qrx * qdy - qry * qdx);
+
+      if (pMix > 1e-4 && packArr[j + 7] > 1e-4) {
+        let lx = 0, ly = 0, lz = 0;
+        for (let c = 0; c < 4; c++) {
+          const wc = packArr[j + 5 + c * 2];
+          if (wc <= 0) continue;
+          const lo = (packArr[j + 4 + c * 2] | 0) * 12;
+          lx += wc * (LBSM[lo] * vx + LBSM[lo + 3] * vy + LBSM[lo + 6] * vz + LBSM[lo + 9]);
+          ly += wc * (LBSM[lo + 1] * vx + LBSM[lo + 4] * vy + LBSM[lo + 7] * vz + LBSM[lo + 10]);
+          lz += wc * (LBSM[lo + 2] * vx + LBSM[lo + 5] * vy + LBSM[lo + 8] * vz + LBSM[lo + 11]);
+        }
+        x += (lx - x) * pMix;
+        y += (ly - y) * pMix;
+        z += (lz - z) * pMix;
+      }
+
       const d = sdList(x + OFF.x, y + OFF.y, z + OFF.z, list);
       if (d < mn) mn = d;
       if (d < 0.00015) { const p = (0.00015 - d) * 1000; pen2 += p * p; }
@@ -249,13 +345,13 @@ export function createFitter(ctx) {
     return mn;
   }
   const R1 = { min: 0, pen2: 0 }, R2 = { min: 0, pen2: 0 };
-  const VOL = 26;
+  const VOL = 38;
 
-  /* Strict anti-penetration wall: skin may compress ~0.15 mm on EVA/cork, never sink into blank */
-  const PEN = 260, CLR = 0.5;
-  const penC = (d) => (d < 0.00015 ? PEN * ((0.00015 - d) * 1000) ** 2 + (d < -0.0016 ? 7000 * ((-0.0016 - d) * 1000) ** 2 : 0) : 0);
-  const gapC = (d, w) => (d > 0.00035 ? w * Math.min(((d - 0.00035) * 1000) ** 2, 225) : 0);
-  const clrC = (d) => (d < CLR / 1000 ? 22 * ((CLR / 1000 - d) * 1000) ** 2 : 0);
+  /* Strict anti-penetration wall: skin settles tangentially within ~0.1–0.3 mm, never sinking into blank or knob */
+  const PEN = 560, CLR = 0.6;
+  const penC = (d) => (d < 0.00028 ? PEN * ((0.00028 - d) * 1000) ** 2 + (d < -0.00035 ? 11000 * ((-0.00035 - d) * 1000) ** 2 : 0) : 0);
+  const gapC = (d, w) => (d > 0.00038 ? w * Math.min(((d - 0.00038) * 1000) ** 2, 225) : 0);
+  const clrC = (d) => (d < CLR / 1000 ? 28 * ((CLR / 1000 - d) * 1000) ** 2 : 0);
 
   const WANT = { wrap: [0.95, 1.85, 1.35], hook: [0.18, 1.15, 1.35], pad: [0, 0.12, 1.75], curl: [0, 0, 0], point: [0.85, 0.65, 0.45] };
   // Anatomical priors strictly satisfying θ_DIP ≈ 0.68 θ_PIP
@@ -299,8 +395,8 @@ export function createFitter(ctx) {
     const pr = prior || NAT[role] || NAT.wrap;
     const dipErr = ang[2] - 0.68 * ang[1];
     cost += 24 * dipErr * dipErr * (role === 'point' ? 0.35 : 1);
-    // Prevent fingertip hyperextension or straight stabbing into grips when PIP is flexed
-    if (ang[1] > 0.35 && ang[2] < 0.42 * ang[1]) cost += 80 * (0.42 * ang[1] - ang[2]) ** 2;
+    // Prevent fingertip hyperextension when PIP is flexed (allowing natural passive pad flattening on contact)
+    if (ang[1] > 0.45 && ang[2] < 0.30 * ang[1]) cost += 60 * (0.30 * ang[1] - ang[2]) ** 2;
     cost += (role === 'curl' || role === 'point' ? 6.5 : 0.20) * ((ang[0] - pr[0]) ** 2 + (ang[1] - pr[1]) ** 2 + (ang[2] - pr[2]) ** 2);
     return cost;
   }
@@ -309,10 +405,10 @@ export function createFitter(ctx) {
   function clampAng(a, sp0) {
     a[0] = Math.min(LIM[0][1], Math.max(LIM[0][0], a[0]));
     a[1] = Math.min(LIM[1][1], Math.max(LIM[1][0], a[1]));
-    // Physiological tendon band around 0.68 * θ_PIP (±0.24 rad compliance for pad conformance)
+    // Physiological tendon band around 0.68 * θ_PIP (±0.34 rad passive pad conformance on solid grips)
     const dipMid = 0.68 * a[1];
-    const dipLo = Math.max(LIM[2][0], dipMid - 0.24);
-    const dipHi = Math.min(LIM[2][1], dipMid + 0.24);
+    const dipLo = Math.max(LIM[2][0], dipMid - 0.34);
+    const dipHi = Math.min(LIM[2][1], dipMid + 0.32);
     a[2] = Math.min(dipHi, Math.max(dipLo, a[2]));
     a[3] = Math.min(sp0 + 0.22, Math.max(sp0 - 0.22, a[3]));
     return a;
@@ -356,7 +452,7 @@ export function createFitter(ctx) {
         }
       }
     } else x = warm.slice();
-    return refine(cf, x, warm ? [0.05, 0.06, 0.05, 0.04] : [0.08, 0.09, 0.07, 0.06], quick ? 2 : warm ? 7 : 14, (a) => clampAng(a, sp0));
+    return refine(cf, x, warm ? [0.05, 0.06, 0.05, 0.04] : [0.08, 0.09, 0.07, 0.06], quick ? 3 : warm ? 12 : 18, (a) => clampAng(a, sp0));
   }
 
   const TP = new THREE.Vector3(), TQ = new THREE.Vector3(), TT = new THREE.Vector3();
@@ -422,7 +518,7 @@ export function createFitter(ctx) {
         if (c < best) { best = c; x = t; }
       }
     }
-    return refine(cf, x, warm ? [0.04, 0.04, 0.05, 0.05] : [0.08, 0.08, 0.08, 0.08], quick ? 2 : warm ? 7 : 14, clampT);
+    return refine(cf, x, warm ? [0.04, 0.04, 0.05, 0.05] : [0.08, 0.08, 0.08, 0.08], quick ? 3 : warm ? 12 : 18, clampT);
   }
 
   function palmCost(hold, clear, want, fine) {
@@ -479,7 +575,8 @@ export function createFitter(ctx) {
         prev = { p: [jp(cc[1], new THREE.Vector3()), jp(cc[2], new THREE.Vector3()), jp(cc[3], new THREE.Vector3()), jp(cc[4] || cc[3], new THREE.Vector3())], r: [medR[cc[1]] || 0.009, medR[cc[2]] || 0.0075, medR[cc[3]] || 0.007] };
         if (i === 0) idx = prev;
       }
-      c += thumbCost(best.t, o.thumb, o.hold, o.clear, idx, false);
+      const thumbShiftTgt = o.thumb && o.thumb.point && o.palmWant > 0 ? null : o.thumb;
+      c += thumbCost(best.t, thumbShiftTgt, o.hold, o.clear, idx, false);
       nEval++;
       return c;
     };

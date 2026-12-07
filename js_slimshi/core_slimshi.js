@@ -214,7 +214,10 @@ const AtmosShader = {
         wet = max(drop, max(runner, trail));
       }
       vec3 c = texture2D(tDiffuse, uv).rgb;
-      c = min(c, vec3(60000.0));
+      bvec3 badA = bvec3(!(c.r >= 0.0 && c.r < 60000.0), !(c.g >= 0.0 && c.g < 60000.0), !(c.b >= 0.0 && c.b < 60000.0));
+      c = vec3(badA.r ? 0.0 : c.r, badA.g ? 0.0 : c.g, badA.b ? 0.0 : c.b);
+      // Soft-knee HDR highlight cap so extreme sun-glint spikes never overflow HalfFloat or blotch Bloom
+      c = mix(c, 8.0 + 6.0 * (1.0 - exp(-(max(c - 8.0, vec3(0.0))) / 6.0)), step(vec3(8.0), c));
       // only the drop's rim catches a little light
       if (wet > 0.0) c *= 1.0 - wet * 0.06;
       if (uSunOn > 0.001) {
@@ -226,14 +229,16 @@ const AtmosShader = {
           s -= delta;
           // clamp: the sun disc is thousands of units bright in HDR, and an inf/NaN here would
           // spread through bloom and black out the frame
-          vec3 t = min(texture2D(tDiffuse, clamp(s, 0.0, 1.0)).rgb, vec3(12.0));
+          vec3 ts = texture2D(tDiffuse, clamp(s, 0.0, 1.0)).rgb;
+          bvec3 badS = bvec3(!(ts.r >= 0.0 && ts.r < 60000.0), !(ts.g >= 0.0 && ts.g < 60000.0), !(ts.b >= 0.0 && ts.b < 60000.0));
+          vec3 t = min(vec3(badS.r ? 0.0 : ts.r, badS.g ? 0.0 : ts.g, badS.b ? 0.0 : ts.b), vec3(12.0));
           // only the sun and the sky right round it feed the shafts; the open blue sky is bright
           // in HDR too, and letting it in laid a grey veil over the whole frame
           acc += t * clamp(lum(t) - 4.5, 0.0, 3.0) * decay;
           decay *= 0.962;
         }
         float fall = 1.0 - smoothstep(0.0, 1.0, length((vUv - uSun) * vec2(uAspect, 1.0)) * 0.9);
-        c += min(acc / uSamples * uRayCol * uSunOn * (0.6 + fall), vec3(0.45));
+        c += min(acc / max(uSamples, 1.0) * uRayCol * uSunOn * (0.6 + fall), vec3(0.45));
       }
       if (uFlare > 0.001) {
         // ghosts mirrored through the centre, tinted like coated glass
@@ -252,7 +257,7 @@ const AtmosShader = {
         float dh = length((vUv - uSun) * vec2(uAspect, 1.0));
         c += uRayCol * smoothstep(0.35, 0.0, dh) * uFlare * 0.12;
       }
-      gl_FragColor = vec4(c, 1.0);
+      gl_FragColor = vec4(clamp(c, vec3(0.0), vec3(32.0)), 1.0);
     }`
 };
 
@@ -272,15 +277,19 @@ const GradeShader = {
     uRes: { value: new THREE.Vector2(1280, 720) },
     uBlur: { value: 0 },
     uPulse: { value: 0 }, uSatAdd: { value: 0 }, uCA: { value: 1 }, uRadial: { value: 0 }, uVigAdd: { value: 0 },
-    uFocus: { value: new THREE.Vector3(0.5, 0.5, 0) }, uContrast: { value: 1 }
+    uFocus: { value: new THREE.Vector3(0.5, 0.5, 0) }, uContrast: { value: 1 }, uFilm: { value: 0 }
   },
   vertexShader: /* glsl */`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse; uniform float uTime, uVignette, uGrain, uSat, uUnder, uDanger, uFlash, uBars, uBlur;
-    uniform float uPulse, uSatAdd, uCA, uRadial, uVigAdd, uContrast; uniform vec3 uFocus;
+    uniform float uPulse, uSatAdd, uCA, uRadial, uVigAdd, uContrast, uFilm; uniform vec3 uFocus;
     uniform vec3 uTint, uLift; uniform vec2 uRes;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    vec3 safeLDR(vec3 v){
+      bvec3 bad = bvec3(!(v.r >= 0.0 && v.r <= 4.0), !(v.g >= 0.0 && v.g <= 4.0), !(v.b >= 0.0 && v.b <= 4.0));
+      return clamp(vec3(bad.r ? 0.0 : v.r, bad.g ? 0.0 : v.g, bad.b ? 0.0 : v.b), 0.0, 1.0);
+    }
     void main(){
       vec2 uv = vUv;
       if (uUnder > 0.0) {
@@ -298,9 +307,9 @@ const GradeShader = {
         c = vec3(0.0); float w = 0.0;
         for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) {
           float k = exp(-float(i*i + j*j) / 8.0);
-          c += texture2D(tDiffuse, uv + vec2(float(i), float(j)) * px).rgb * k; w += k;
+          c += safeLDR(texture2D(tDiffuse, uv + vec2(float(i), float(j)) * px).rgb) * k; w += k;
         }
-        c /= w;
+        c /= max(w, 1e-4);
       } else if (uRadial > 0.01) {
         // speed blur toward the centre on a hard run, sharp in the middle
         vec2 dir = (uv - 0.5);
@@ -309,21 +318,33 @@ const GradeShader = {
         for (int i = 0; i < 8; i++) {
           float k = float(i) / 7.0;
           vec2 o = dir * amt * k;
-          c.r += texture2D(tDiffuse, uv - o * (1.0 + 0.04 * uCA)).r;
-          c.g += texture2D(tDiffuse, uv - o).g;
-          c.b += texture2D(tDiffuse, uv - o * (1.0 - 0.04 * uCA)).b;
+          c.r += safeLDR(texture2D(tDiffuse, uv - o * (1.0 + 0.04 * uCA)).rgb).r;
+          c.g += safeLDR(texture2D(tDiffuse, uv - o).rgb).g;
+          c.b += safeLDR(texture2D(tDiffuse, uv - o * (1.0 - 0.04 * uCA)).rgb).b;
         }
         c /= 8.0;
       } else {
         // slight chromatic fringe toward the corners, stronger under strain
         vec2 dir = (uv - 0.5);
         float ca = 0.0012 * uCA * dot(dir, dir) * 4.0;
-        c.r = texture2D(tDiffuse, uv + dir * ca).r;
-        c.g = texture2D(tDiffuse, uv).g;
-        c.b = texture2D(tDiffuse, uv - dir * ca).b;
+        c.r = safeLDR(texture2D(tDiffuse, uv + dir * ca).rgb).r;
+        c.g = safeLDR(texture2D(tDiffuse, uv).rgb).g;
+        c.b = safeLDR(texture2D(tDiffuse, uv - dir * ca).rgb).b;
       }
       c = c * uTint + uLift * (1.0 - c);
       c = (c - 0.5) * uContrast + 0.5;
+      if (uFilm > 0.001) {
+        vec3 x = clamp(c, 0.0, 1.0);
+        // Restrained filmic soft S-curve: grounded shadow toe + silky highlight roll-off
+        // that preserves white fish belly detail and warm xuan-paper whites without clipping
+        vec3 sCurve = x * x * (3.0 - 2.0 * x);
+        vec3 film = mix(x, sCurve, 0.13 * uFilm);
+        film = mix(film, (1.0 - exp(-2.25 * film)) / (1.0 - exp(-2.25)), 0.07 * uFilm);
+        float lumF = dot(film, vec3(0.2126, 0.7152, 0.0722));
+        film += vec3(-0.0025, 0.001, 0.0045) * (1.0 - smoothstep(0.0, 0.40, lumF)) * uFilm;
+        film += vec3(0.0045, 0.002, -0.0025) * smoothstep(0.56, 0.96, lumF) * uFilm;
+        c = film;
+      }
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, uSat + uSatAdd);
       c += vec3(0.10, 0.05, -0.02) * uPulse;
@@ -339,7 +360,7 @@ const GradeShader = {
       c = mix(c, vec3(1.0), uFlash);
       float bars = step(vUv.y, uBars) + step(1.0 - uBars, vUv.y);
       c = mix(c, vec3(0.0), bars);
-      gl_FragColor = vec4(c, 1.0);
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`
 };
 
@@ -364,7 +385,7 @@ class SoftGTAOPass extends GTAOPass {
       if (!m) return;
       // AO is a contact effect: past AO_FAR it is under a pixel at half resolution, so far
       // meshes (the far bank, impostor woods, ridges) stay out of the pre-pass entirely
-      if (o.userData.impostor || o.userData.ridge) { o.visible = false; return; }
+      if (o.userData.impostor || o.userData.ridge || (o.layers && o.layers.mask === 2)) { o.visible = false; return; }
       // parts smaller than an AO texel (rod guides, beads, knots) add nothing to it
       if (o.visible && o.geometry && worldRadius(o) < AO_MIN) { o.visible = false; return; }
       if (o.visible && beyond(o, cam, AO_FAR)) { o.visible = false; return; }
@@ -446,7 +467,11 @@ export function createEngine(canvas, qualityName = 'medium') {
 
   function buildComposer() {
     const q = engine.quality;
-    const dpr = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
+    const coarseMobile = typeof window !== 'undefined'
+      && !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+      && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900;
+    const rawDpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.75) : rawDpr, q.pixelRatio);
     renderer.setPixelRatio(dpr);
     const w = Math.max(2, Math.floor(engine.width * dpr));
     const h = Math.max(2, Math.floor(engine.height * dpr));
@@ -462,22 +487,57 @@ export function createEngine(canvas, qualityName = 'medium') {
        foliage cards, water and the sky are left out of its pre-pass (as solid quads they would
        print black rectangles), so they neither cast nor receive it. Half resolution on medium. */
     if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
+    const isHigh = q.name === 'high';
     if (q.ao > 0 && engine.aoEnabled !== false) {
-      const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * q.ao)), Math.max(2, Math.floor(h * q.ao)));
-      ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: q.name === 'high' ? 12 : 8, distanceFallOff: 1.0, screenSpaceRadius: false });
-      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 8 });
-      ao.blendIntensity = 0.85;
+      const aoScale = isHigh ? 0.56 : q.ao;
+      const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
+      // Tight contact crevice radius & thin-rail thickness so rock seams, yacht stanchions and
+      // tackle boxes sit grounded on the deck/bank without noisy dark halos or silhouette bleed
+      ao.updateGtaoMaterial({
+        radius: isHigh ? 0.34 : 0.38,
+        distanceExponent: 1.85,
+        thickness: isHigh ? 0.46 : 0.55,
+        scale: 0.92,
+        samples: isHigh ? 16 : 8,
+        distanceFallOff: 0.92,
+        screenSpaceRadius: false
+      });
+      ao.updatePdMaterial({
+        lumaPhi: 7.5,
+        depthPhi: 0.85,
+        normalPhi: 3.6,
+        radius: 4,
+        rings: isHigh ? 3 : 2,
+        samples: isHigh ? 12 : 8
+      });
+      ao.blendIntensity = isHigh ? 0.54 : 0.48;
       composer.addPass(ao);
       engine.ao = ao;
     }
     for (const p of engine.extraPasses) composer.addPass(p);
     const atmos = new ShaderPass(AtmosShader);
     atmos.uniforms.uAspect.value = w / h;
-    atmos.uniforms.uSamples.value = q.name === 'low' ? 10 : q.name === 'medium' ? 14 : 22;
+    atmos.uniforms.uSamples.value = q.name === 'low' ? 10 : q.name === 'medium' ? 14 : 24;
     composer.addPass(atmos);
     engine.atmos = atmos;
-    // bloom only for what is really bright (the sun, glints, lamps), not the whole sky
-    const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.26, 0.5, 2.2);
+    // High-tier twilight soft bloom (threshold ~ 1.08): wraps sunset golden ripples, specular water
+    // glints, stone lanterns, and night-glow float tips in a velvety halo while keeping diffuse
+    // white fish scales and xuan-paper surfaces (< 1.0) completely crisp and unblurred.
+    const bloomStrength = isHigh ? 0.24 : 0.20;
+    const bloomRadius = isHigh ? 0.62 : 0.50;
+    const bloomThreshold = isHigh ? 1.08 : 1.48;
+    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(2, w >> 1), Math.max(2, h >> 1)), bloomStrength, bloomRadius, bloomThreshold);
+    if (bloom.materialHighPass && bloom.materialHighPass.fragmentShader && !bloom.materialHighPass.userData._hdrSafe) {
+      bloom.materialHighPass.fragmentShader = bloom.materialHighPass.fragmentShader.replace(
+        'vec4 texel = texture2D( tDiffuse, vUv );',
+        `vec4 texel = texture2D( tDiffuse, vUv );
+        bvec3 _badB = bvec3(!(texel.r >= 0.0 && texel.r < 60000.0), !(texel.g >= 0.0 && texel.g < 60000.0), !(texel.b >= 0.0 && texel.b < 60000.0));
+        texel.rgb = vec3(_badB.r ? 0.0 : texel.r, _badB.g ? 0.0 : texel.g, _badB.b ? 0.0 : texel.b);
+        texel.rgb = mix(texel.rgb, 5.5 + 4.5 * (1.0 - exp(-max(texel.rgb - 5.5, vec3(0.0)) / 4.5)), step(vec3(5.5), texel.rgb));`
+      );
+      bloom.materialHighPass.userData._hdrSafe = true;
+      bloom.materialHighPass.needsUpdate = true;
+    }
     bloom.enabled = q.bloom;
     composer.addPass(bloom);
     const composite = new ShaderPass(CompositeShader);
@@ -488,6 +548,7 @@ export function createEngine(canvas, qualityName = 'medium') {
     engine.composer = composer; engine.renderPass = rp; engine.bloom = bloom;
     engine.composite = composite; engine.grade = grade;
     grade.uniforms.uRes.value.set(w, h);
+    grade.uniforms.uFilm.value = isHigh ? 1.0 : q.name === 'medium' ? 0.35 : 0.0;
     composite.uniforms.uAspect.value = w / h;
     if (engine.pipTarget) engine.pipTarget.dispose();
     engine.pipTarget = new THREE.WebGLRenderTarget(q.pip, q.pip, { type: THREE.HalfFloatType, samples: 0 });
@@ -587,6 +648,9 @@ export function createEngine(canvas, qualityName = 'medium') {
   };
 
   window.addEventListener('resize', engine.resize);
+  if (typeof window !== 'undefined' && window.visualViewport) {
+    window.visualViewport.addEventListener('resize', engine.resize);
+  }
   engine.resize();
   return engine;
 }
@@ -594,6 +658,7 @@ export function createEngine(canvas, qualityName = 'medium') {
 /* ---------- input ---------- */
 
 export function createInput(target) {
+  const coarseMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
   const input = {
     x: 0, y: 0,            // pixels
     nx: 0, ny: 0,          // -1..1, y up
@@ -602,34 +667,82 @@ export function createInput(target) {
     dx: 0, dy: 0, wheel: 0,
     keys: new Set(), keyPressed: new Set(),
     downTime: 0,
-    touch: false,
+    touch: !!(coarseMedia && coarseMedia.matches),
+    gestureLock: false,    // true during 2-finger pinch / pan so single-touch cast never misfires
+    canvasTouchAt: -99,    // timestamp of last direct single-finger press on canvas
     lock: false            // true while a dialog owns the pointer
   };
+  const setTouchMode = (v) => {
+    const next = !!v;
+    if (input.touch !== next) {
+      input.touch = next;
+      bus.emit('touch-mode', next);
+    }
+  };
+  if (coarseMedia && coarseMedia.addEventListener) {
+    coarseMedia.addEventListener('change', (ev) => setTouchMode(ev.matches));
+  }
+  const touchPts = new Map();
+  let primaryTouchId = null;
+
   const setPos = (e) => {
     const r = target.getBoundingClientRect();
+    if (!r.width || !r.height) return;
     input.x = e.clientX - r.left; input.y = e.clientY - r.top;
     input.nx = (input.x / r.width) * 2 - 1;
     input.ny = -((input.y / r.height) * 2 - 1);
   };
   target.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') setTouchMode(false);
+    else if (e.pointerType === 'touch') setTouchMode(true);
     if (input.lock) return;
+    if (e.pointerType === 'touch') {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPts.size >= 2 || input.gestureLock) {
+        // Multi-touch gesture in progress: cancel any pending single-finger down without firing released
+        input.down = false; input.pressed = false; input.released = false;
+        primaryTouchId = null;
+        return;
+      }
+      primaryTouchId = e.pointerId;
+      input.canvasTouchAt = performance.now() * 0.001;
+    }
     setPos(e);
-    input.touch = e.pointerType === 'touch';
     if (e.button === 2) { input.right = true; input.rightPressed = true; }
     else { input.down = true; input.pressed = true; input.downTime = performance.now(); }
     try { target.setPointerCapture(e.pointerId); } catch (_) { /* old browsers */ }
   });
   target.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') setTouchMode(false);
+    else if (e.pointerType === 'touch') {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPts.size >= 2 || input.gestureLock) {
+        input.down = false;
+        return;
+      }
+      if (primaryTouchId !== null && e.pointerId !== primaryTouchId) return;
+    }
     const px = input.x, py = input.y;
     setPos(e);
     if (input.down || input.right) { input.dx += input.x - px; input.dy += input.y - py; }
   });
   const up = (e) => {
+    if (e.pointerType === 'touch') {
+      touchPts.delete(e.pointerId);
+      if (input.gestureLock || (primaryTouchId !== null && e.pointerId !== primaryTouchId)) {
+        if (touchPts.size === 0) primaryTouchId = null;
+        return;
+      }
+      primaryTouchId = null;
+    }
     if (e.button === 2) { if (input.right) input.rightReleased = true; input.right = false; }
     else { if (input.down) input.released = true; input.down = false; }
   };
   target.addEventListener('pointerup', up);
   target.addEventListener('pointercancel', up);
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' && input.touch) setTouchMode(false);
+  }, { passive: true });
   target.addEventListener('contextmenu', (e) => e.preventDefault());
   target.addEventListener('wheel', (e) => { e.preventDefault(); input.wheel += Math.sign(e.deltaY); }, { passive: false });
   window.addEventListener('keydown', (e) => {
@@ -639,7 +752,7 @@ export function createInput(target) {
     if (e.code === 'Space') e.preventDefault();
   });
   window.addEventListener('keyup', (e) => input.keys.delete(e.code));
-  window.addEventListener('blur', () => { input.keys.clear(); input.down = false; input.right = false; });
+  window.addEventListener('blur', () => { touchPts.clear(); primaryTouchId = null; input.keys.clear(); input.down = false; input.right = false; });
   input.endFrame = () => {
     input.pressed = input.released = input.rightPressed = input.rightReleased = false;
     input.dx = input.dy = 0; input.wheel = 0; input.keyPressed.clear();

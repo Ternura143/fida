@@ -7,6 +7,7 @@ import { clamp, lerp, rand, pick } from './core_slimshi.js';
 import { SHARED } from './nature_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { createBlastFx } from './blast_slimshi.js';
+import { createWakeFx } from './wakefx_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -330,6 +331,7 @@ export function createFx(scene) {
       if (fx.blastFx.active) fx.blastFx.update(dt, fx.blastLit, fx.blastShade);
       normal.update(dt, fx.waterAt, time);
       glow.update(dt, fx.waterAt, time);
+      wakeFx.update(dt, time, fx.water);
       // rain fades in and out over a few seconds rather than switching
       fx.rainAmt += ((fx.rainOn || 0) - fx.rainAmt) * (1 - Math.exp(-dt * 0.8));
       // surfaces soak in a minute of rain and dry over several (SHARED.uRainWet)
@@ -358,6 +360,11 @@ export function createFx(scene) {
       }
     }
   };
+  const wakeFx = createWakeFx(scene, fx);
+  fx.lineWake = wakeFx.lineWake;
+  fx.fishWake = wakeFx.fishWake;
+  fx.lureTrail = wakeFx.lureTrail;
+  fx.breachArc = wakeFx.breachArc;
   // the charge: spray sheets, mist, ring and slick (see blast_slimshi.js); sky light is
   // pushed in by the game so the column is lit like everything else
   fx.blastLit = new THREE.Color(1, 1, 1); fx.blastShade = new THREE.Color(0.5, 0.56, 0.6);

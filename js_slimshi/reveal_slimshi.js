@@ -182,29 +182,121 @@ function dialScale() {
   return scale;
 }
 
+function makeDropSprite() {
+  const S = 64;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const cx = S * 0.5, cy = S * 0.5, R = S * 0.44;
+  // Soft refractive water sphere body with dark meniscus rim & lower-right aqua-gold caustic focus
+  const bodyG = g.createRadialGradient(cx + R * 0.16, cy + R * 0.22, R * 0.05, cx, cy, R);
+  bodyG.addColorStop(0.0, 'rgba(210, 250, 255, 0.88)');
+  bodyG.addColorStop(0.38, 'rgba(165, 228, 252, 0.52)');
+  bodyG.addColorStop(0.76, 'rgba(92, 168, 206, 0.34)');
+  bodyG.addColorStop(0.91, 'rgba(255, 226, 168, 0.46)');
+  bodyG.addColorStop(1.0, 'rgba(130, 225, 255, 0.0)');
+  g.fillStyle = bodyG;
+  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  // Crisp upper-left sun/key specular pinpoint glint
+  const specG = g.createRadialGradient(cx - R * 0.30, cy - R * 0.32, 0, cx - R * 0.30, cy - R * 0.32, R * 0.30);
+  specG.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+  specG.addColorStop(0.45, 'rgba(255, 252, 240, 0.62)');
+  specG.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  g.fillStyle = specG;
+  g.beginPath(); g.arc(cx - R * 0.30, cy - R * 0.32, R * 0.30, 0, Math.PI * 2); g.fill();
+  // Secondary cyan-gold rim glint opposite the key
+  const rimG = g.createRadialGradient(cx + R * 0.32, cy + R * 0.30, 0, cx + R * 0.32, cy + R * 0.30, R * 0.22);
+  rimG.addColorStop(0.0, 'rgba(168, 248, 255, 0.78)');
+  rimG.addColorStop(1.0, 'rgba(168, 248, 255, 0.0)');
+  g.fillStyle = rimG;
+  g.beginPath(); g.arc(cx + R * 0.32, cy + R * 0.30, R * 0.22, 0, Math.PI * 2); g.fill();
+  const tx = new THREE.CanvasTexture(c);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  tx.userData.shared = true;
+  return tx;
+}
+
+const DROP_SHADER = {
+  vertexShader: `
+    attribute vec3 aDrop;
+    uniform float uPixScale;
+    varying float vAlpha;
+    varying float vStretch;
+    void main() {
+      vAlpha = aDrop.y;
+      vStretch = aDrop.z;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = aDrop.y > 0.001 ? clamp(aDrop.x * uPixScale / max(0.12, -mv.z), 1.5, 44.0) : 0.0;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    varying float vAlpha;
+    varying float vStretch;
+    void main() {
+      if (vAlpha <= 0.002) discard;
+      vec2 uv = gl_PointCoord - 0.5;
+      uv.x *= 1.0 + vStretch * 0.55;
+      uv += 0.5;
+      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+      vec4 c = texture2D(uMap, uv);
+      if (c.a < 0.02) discard;
+      gl_FragColor = vec4(c.rgb * 1.12, c.a * vAlpha);
+    }
+  `
+};
+
+const revSmooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
 export function createReveal(engine, mainScene) {
+  void mainScene;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.01, 50);
-  const key = new THREE.DirectionalLight(0xfff2e0, 1.3);
-  // off to the side and above: a key straight down the lens turns a wet, glossy flank into a
-  // white sheet and hides the fish's colour
-  key.position.set(-2.0, 2.0, 0.8);
-  const rim = new THREE.DirectionalLight(0xbfd8ff, 0.9);
-  rim.position.set(1.8, 0.8, -1.6);
-  const hemi = new THREE.HemisphereLight(0xdfeaf2, 0x3a3428, 0.45);
-  scene.add(key, rim, hemi);
-  /* A sky probe for the scene. Without one, the fish's clearcoat and iridescence have
-     nothing to reflect but the bare key light, and a wet flank bleaches to white. */
+
+  // 3A Studio Lighting Rig: Raking Key + Warm Golden Sun Rim + Cyan Water-Bounce Kicker + Sky Fill
+  // Carves an unmistakable golden-cyan liquid water-film silhouette around the wet fish & backlit fins
+  const key = new THREE.DirectionalLight(0xfff3e2, 1.36);
+  key.position.set(-2.15, 2.08, 1.28);
+  const warmRim = new THREE.DirectionalLight(0xffcb74, 1.44);
+  warmRim.position.set(1.98, 1.16, -1.78);
+  const cyanRim = new THREE.DirectionalLight(0x5ee4ff, 1.08);
+  cyanRim.position.set(-1.72, -0.82, -1.68);
+  const hemi = new THREE.HemisphereLight(0xd8eeff, 0x463826, 0.56);
+  scene.add(key, warmRim, cyanRim, hemi);
+
+  /* Dedicated waterfront golden-hour + kingfisher-cyan studio PMREM probe so the fish's wet
+     clearcoat and guanine iridescence gleam vividly even during night or foggy sessions. */
+  let studioEnv = null;
   {
     const es = new THREE.Scene();
-    es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.ShaderMaterial({
+    const domeGeo = new THREE.SphereGeometry(10, 32, 18);
+    const domeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'varying vec3 p; void main(){ float y = normalize(p).y; vec3 c = mix(vec3(0.16,0.15,0.13), vec3(0.62,0.70,0.80), smoothstep(-0.3, 0.6, y)); c += vec3(1.6) * smoothstep(0.972, 0.995, dot(normalize(p), normalize(vec3(-0.5,0.7,0.6)))); gl_FragColor = vec4(c,1.0); }'
-    })));
+      fragmentShader: `varying vec3 p;
+        void main(){
+          vec3 d = normalize(p);
+          float y = d.y;
+          vec3 ground = vec3(0.14, 0.16, 0.18);
+          vec3 horizon = vec3(0.86, 0.78, 0.66);
+          vec3 zenith = vec3(0.46, 0.68, 0.88);
+          vec3 c = y < 0.0 ? mix(horizon * 0.55, ground, smoothstep(0.0, -0.55, y))
+                           : mix(horizon, zenith, smoothstep(0.0, 0.68, y));
+          // Key softbox specular strip + golden sun-rim strip + aqua water-surface bounce
+          c += vec3(2.1, 1.98, 1.82) * smoothstep(0.955, 0.994, dot(d, normalize(vec3(-0.62, 0.65, 0.44))));
+          c += vec3(2.0, 1.48, 0.78) * smoothstep(0.945, 0.992, dot(d, normalize(vec3(0.68, 0.38, -0.62))));
+          c += vec3(0.55, 1.45, 1.75) * smoothstep(0.92, 0.988, dot(d, normalize(vec3(-0.54, -0.34, -0.66))));
+          gl_FragColor = vec4(c, 1.0);
+        }`
+    });
+    es.add(new THREE.Mesh(domeGeo, domeMat));
     const pm = new THREE.PMREMGenerator(engine.renderer);
-    scene.environment = pm.fromScene(es, 0.03).texture;
-    scene.environmentIntensity = 0.6;
+    studioEnv = pm.fromScene(es, 0.028).texture;
+    pm.dispose();
+    domeGeo.dispose();
+    domeMat.dispose();
+    scene.environment = studioEnv;
+    scene.environmentIntensity = 0.76;
   }
 
   const pass = new RevealPass(scene, camera);
@@ -231,49 +323,135 @@ export function createReveal(engine, mainScene) {
     return g;
   })();
 
-  // drips
-  const DN = 120;
+  // Zero-GC pre-allocated crystalline droplet particle pool (condense -> slide down wet belly/tail -> free-fall)
+  const DN = 180;
   const dpos = new Float32Array(DN * 3);
+  const dmeta = new Float32Array(DN * 3);
   const dg = new THREE.BufferGeometry();
   dg.setAttribute('position', new THREE.BufferAttribute(dpos, 3).setUsage(THREE.DynamicDrawUsage));
-  const drops = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xdfefff, size: 0.012, transparent: true, opacity: 0.85, depthWrite: false }));
+  dg.setAttribute('aDrop', new THREE.BufferAttribute(dmeta, 3).setUsage(THREE.DynamicDrawUsage));
+  const dropMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: makeDropSprite() },
+      uPixScale: { value: 600 }
+    },
+    vertexShader: DROP_SHADER.vertexShader,
+    fragmentShader: DROP_SHADER.fragmentShader,
+    transparent: true,
+    depthWrite: false
+  });
+  const drops = new THREE.Points(dg, dropMat);
   drops.frustumCulled = false;
   scene.add(drops);
-  const D = Array.from({ length: DN }, () => ({ y: -99, v: 0, x: 0, z: 0, vx: 0, vz: 0 }));
-  let di = 0;
+  // mode: 0 = free-fall, 1 = condensing & sliding along wet belly, 2 = beading on caudal fin tip
+  const D = Array.from({ length: DN }, () => ({
+    active: false, mode: 0, age: 0, cling: 0, u: 0.4, side: 1, lobe: 0,
+    x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, size: 0.012, alpha: 0
+  }));
+  let di = 0, bellyEmitAcc = 0, tailEmitAcc = 0;
+  const _vScratch = new THREE.Vector3();
 
   const R = {
     pass, scene, camera, active: false, t: 0, item: null, kind: null,
-    swing: 0, swingV: 0, yaw: 0.0, yawV: 0, size: 1, shownKg: 0, targetKg: 0, done: false, onReady: null
+    swing: 0, swingV: 0, yaw: 0.0, yawV: 0, pitch: 0, pitchV: 0,
+    hoverYaw: 0, hoverPitch: 0, zoom: 1, zoomTarget: 1, idleT: 0,
+    baseDist: 1.6, baseCy: 0, baseShiftX: 0, baseShiftY: 0,
+    prevNx: null, prevNy: null,
+    size: 1, shownKg: 0, targetKg: 0, done: false, onReady: null
   };
 
-  function drip(at, n = 1, spread = 0.02, burst = 0) {
+  function spawnDropXYZ(x, y, z, n = 1, spread = 0.02, burst = 0, baseSize = 0.011) {
     for (let i = 0; i < n; i++) {
       const d = D[di]; di = (di + 1) % DN;
-      d.x = at.x + rand(-spread, spread); d.y = at.y; d.z = at.z + rand(-spread, spread);
-      d.v = burst ? rand(0.5, 1.5) : 0; d.vx = burst ? rand(-1.2, 1.2) : 0; d.vz = burst ? rand(-1.2, 1.2) : 0;
+      d.active = true; d.mode = 0; d.age = 0; d.cling = 0;
+      d.x = x + rand(-spread, spread);
+      d.y = y + rand(-spread * 0.5, spread * 0.5);
+      d.z = z + rand(-spread, spread);
+      d.vy = burst ? rand(0.35, 1.35) : rand(-0.08, 0.02);
+      d.vx = burst ? rand(-1.05, 1.05) : rand(-0.06, 0.06);
+      d.vz = burst ? rand(-1.05, 1.05) : rand(-0.06, 0.06);
+      d.size = baseSize * rand(0.78, 1.32);
+      d.alpha = rand(0.80, 0.98);
     }
+  }
+
+  function spawnSurfaceBead(mode, kScale) {
+    const d = D[di]; di = (di + 1) % DN;
+    d.active = true; d.mode = mode; d.age = 0;
+    d.cling = mode === 1 ? rand(0.22, 0.48) : rand(0.18, 0.42);
+    d.u = mode === 1 ? rand(0.18, 0.68) : rand(-0.03, 0.03);
+    d.side = Math.random() < 0.5 ? -1 : 1;
+    d.lobe = Math.random() < 0.72 ? (Math.random() < 0.5 ? -1 : 1) : 0;
+    d.vx = 0; d.vy = 0; d.vz = 0;
+    d.size = clamp(kScale * 0.022, 0.0085, 0.0175) * rand(0.82, 1.26);
+    d.alpha = 0.92;
+  }
+
+  // Evaluate exact world-space point on the hanging fish's curved wet belly or caudal fin tip (zero GC)
+  function sampleFishWetPoint(it, d, sagBend, out) {
+    const f = it.fish;
+    const L = f && f.look ? f.look : null;
+    if (!L || L.kind) {
+      // Seafood (crab / shrimp / squid / scallop)
+      const w = (L && L.w) || 0.12, h = (L && L.h) || 0.08;
+      if (d.mode === 1) out.set(d.side * w * 0.45, -0.5 + (d.u - 0.5) * 0.55, h * 0.7);
+      else out.set(d.lobe * w * 0.35, -0.88 + d.u, h * 0.25);
+      return out.applyMatrix4(it.holder.matrixWorld);
+    }
+    if (d.mode === 1) {
+      // Belly & lower flank condensation path sliding down toward the ventral keel / anal fin
+      const u = clamp(d.u, 0.06, 0.78);
+      const fz = lerp(-0.33, 0.5, u);
+      const env = Math.sin(Math.PI * clamp(u / 0.88, 0.08, 0.96));
+      const bot = (L.belly || L.h || 0.12) * (0.35 + 0.65 * env);
+      const wid = (L.w || 0.065) * (0.28 + 0.72 * env);
+      const s = 0.5 - fz, dp = Math.max(0, s - 0.03);
+      const kap = sagBend * 1.8;
+      const sagX = 0.5 * kap * dp * dp;
+      const fx = sagX + d.side * wid * 0.42;
+      const fy = -bot * 0.92;
+      // f.group has rotation.x = -PI/2 and position (0, -0.5, 0): (fx, fy, fz) -> (fx, fz - 0.5, -fy)
+      out.set(fx, fz - 0.5, -fy);
+    } else {
+      // Caudal fin trailing tips & notch meniscus
+      const cf = L.caudal || 'forked';
+      const fz = (cf === 'none' ? -0.36 : cf === 'round' ? -0.47 : -0.525) + d.u * 0.4;
+      const lobeSpan = cf === 'lunate' ? 0.19 : cf === 'forked' ? 0.155 : cf === 'round' ? 0.045 : 0.105;
+      const fy = d.lobe * lobeSpan * rand(0.96, 1.0);
+      const dp = 0.5 - fz - 0.03;
+      const sagX = 0.5 * (sagBend * 1.8) * dp * dp;
+      out.set(sagX, fz - 0.5, -fy);
+    }
+    return out.applyMatrix4(it.holder.matrixWorld);
   }
 
   R.show = (c, onReady) => {
     R.clear();
     R.c = c; R.kind = c.kind; R.t = 0; R.done = false; R.onReady = onReady;
     // hang it with the flank to the lens: a fish seen edge-on is a knife, not a catch
-    R.swing = rand(-0.22, 0.22); R.swingV = 0; R.yaw = -0.35; R.yawV = 0;
+    R.swing = rand(-0.20, 0.20); R.swingV = 0;
+    R.yaw = -0.35; R.yawV = 0; R.pitch = 0; R.pitchV = 0;
+    R.hoverYaw = 0; R.hoverPitch = 0; R.zoom = 1; R.zoomTarget = 1; R.idleT = 0;
+    R.prevNx = null; R.prevNy = null;
+    bellyEmitAcc = 0.9; tailEmitAcc = 0.9;
     R.targetKg = c.weightKg; R.shownKg = 0;
     scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0);
-    scene.environment = mainScene.environment;
+    scene.environment = studioEnv;
     pass.enabled = true; pass.amount = 0; R.active = true;
     if (c.kind === 'fish' || c.kind === 'dead') {
       const f = buildFish(SPECIES[c.id].look);
-      // held 40 cm from the lens the full wet-gloss stack blows out; damp it for the portrait
-      // (buildFish already creates per-fish materials; mutate in place so swimify's shader hook stays intact)
+      const isDead = c.kind === 'dead';
+      // Preserve & enrich the freshly-landed wet mucus clearcoat and lateral-line iridescence
       f.group.traverse((o) => {
         if (!o.isMesh || !o.material || o.material.clearcoat === undefined) return;
-        o.material.clearcoat = Math.min(o.material.clearcoat, 0.45);
-        o.material.clearcoatRoughness = Math.max(o.material.clearcoatRoughness, 0.3);
-        o.material.iridescence = Math.min(o.material.iridescence || 0, 0.12);
-        o.material.roughness = Math.min(1, (o.material.roughness || 0.4) + 0.12);
+        if (isDead) {
+          o.material.clearcoat = Math.min(o.material.clearcoat, 0.55);
+          o.material.clearcoatRoughness = Math.max(o.material.clearcoatRoughness, 0.24);
+        } else {
+          o.material.clearcoat = Math.max(o.material.clearcoat, 0.94);
+          o.material.clearcoatRoughness = Math.min(o.material.clearcoatRoughness, 0.088);
+          o.material.envMapIntensity = 1.05;
+        }
       });
       // fish hang head up from the hook in the lower lip
       const L = 1;      // model is unit length; the camera frames it
@@ -301,21 +479,37 @@ export function createReveal(engine, mainScene) {
     R.layout();
   };
 
+  function applyCameraFraming(inp) {
+    const zMul = R.zoom;
+    const dist = R.baseDist * zMul;
+    const zoomIn = clamp((1 - zMul) / 0.54, 0, 1);
+    let lookY = R.baseCy + R.baseShiftY;
+    let lookX = R.baseShiftX * lerp(1, 0.72, zoomIn);
+    if (zoomIn > 0.001 && R.item && R.item.fish) {
+      const panY = inp ? clamp(inp.ny, -0.85, 0.85) * R.size * 0.24 : 0;
+      const fishMidY = R.item.holder.position.y - R.size * 0.44 + panY;
+      lookY = lerp(lookY, fishMidY, zoomIn * 0.82);
+    }
+    camera.position.set(lookX, lookY, dist);
+    camera.lookAt(lookX, lookY, 0);
+  }
+
   R.layout = () => {
     const aspect = engine.width / engine.height;
     camera.aspect = aspect;
     // frame the catch at its true size: scale on top, the catch below, left of centre
-    const isFish = R.kind === 'fish';
+    const isFish = R.kind === 'fish' || R.kind === 'dead';
     const hFill = R.kind === 'shiba' ? 0.75 : isFish ? R.size + 0.52 : 0.55;
     const cy = R.kind === 'shiba' ? 0.3 : isFish ? 0.36 - (R.size + 0.52) / 2 : -0.12;
     const portrait = aspect < 0.9;
     // in portrait the slip takes the lower half, so frame the catch in the upper half
     const fill = portrait ? 0.42 : 0.78;
-    const dist = hFill / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * fill);
-    const shiftX = aspect > 1.2 ? 0.27 * hFill * aspect * 0.5 : 0;
-    const shiftY = portrait ? -hFill * 0.62 : 0;
-    camera.position.set(shiftX, cy + shiftY, dist);
-    camera.lookAt(shiftX, cy + shiftY, 0);
+    R.baseDist = hFill / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * fill);
+    R.baseShiftX = aspect > 1.2 ? 0.27 * hFill * aspect * 0.5 : 0;
+    R.baseShiftY = portrait ? -hFill * 0.62 : 0;
+    R.baseCy = cy;
+    dropMat.uniforms.uPixScale.value = (engine.height * (engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1)) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    applyCameraFraming(null);
     camera.updateProjectionMatrix();
   };
 
@@ -328,7 +522,12 @@ export function createReveal(engine, mainScene) {
   R.clear = () => {
     grip.visible = false;
     if (R.item) { scene.remove(R.item.holder); disposeTree(R.item.holder); R.item = null; }
-    D.forEach((d) => { d.y = -99; });
+    for (let i = 0; i < DN; i++) {
+      D[i].active = false; D[i].y = -99;
+      dpos[i * 3 + 1] = -99; dmeta[i * 3 + 1] = 0;
+    }
+    dg.attributes.position.needsUpdate = true;
+    dg.attributes.aDrop.needsUpdate = true;
   };
 
   R.update = (dt, inp) => {
@@ -343,56 +542,137 @@ export function createReveal(engine, mainScene) {
     pass.amount = damp(pass.amount, 1, 6, dt);
     const it = R.item;
     if (!it) return;
+
+    // Scroll-wheel macro zoom to inspect scale iridescence & wet slime clearcoat up close
+    if (inp && inp.wheel) {
+      R.zoomTarget = clamp(R.zoomTarget + inp.wheel * 0.12, 0.46, 1.36);
+      R.idleT = 0;
+    }
+    R.zoom = damp(R.zoom, R.zoomTarget, 8.2, dt);
+
+    // 360° interactive rotation (left/right drag for full 360° spin + free mouse-move inspection + silky damping & pose recovery)
+    const dragging = !!(inp && (inp.down || inp.right));
+    let mdx = 0, mdy = 0;
+    if (inp) {
+      if (R.prevNx === null) { R.prevNx = inp.nx; R.prevNy = inp.ny; }
+      mdx = inp.nx - R.prevNx; mdy = inp.ny - R.prevNy;
+      R.prevNx = inp.nx; R.prevNy = inp.ny;
+    }
+    if (dragging) {
+      const dYaw = inp.dx * 0.0068;
+      R.yaw += dYaw * 0.68;
+      R.yawV = lerp(R.yawV, dYaw / Math.max(dt, 0.008), 1 - Math.exp(-dt * 22));
+      const dPit = inp.dy * 0.0040;
+      R.pitch = clamp(R.pitch + dPit * 0.72, -0.50, 0.50);
+      R.pitchV = lerp(R.pitchV, dPit / Math.max(dt, 0.008), 1 - Math.exp(-dt * 18));
+      R.swingV = clamp(R.swingV + inp.dx * 0.0016, -1.5, 1.5);
+      R.idleT = 0;
+    } else {
+      R.yaw += R.yawV * dt;
+      R.yawV *= Math.exp(-dt * 3.4);
+      R.pitch = clamp(R.pitch + R.pitchV * dt, -0.50, 0.50);
+      R.pitchV *= Math.exp(-dt * 4.5);
+      // Free mouse-move turn & parallax over the 3D showcase side (left of the weigh slip card)
+      const overStage = inp && (engine.width / engine.height < 0.9 ? inp.ny > -0.1 : inp.nx < 0.28);
+      if (overStage && Math.abs(mdx) + Math.abs(mdy) > 1e-5) {
+        R.hoverYaw = clamp(R.hoverYaw + mdx * 0.92, -0.62, 0.62);
+        R.hoverPitch = clamp(R.hoverPitch - mdy * 0.36, -0.24, 0.24);
+        R.yawV += mdx * 1.25;
+        R.idleT = 0;
+      } else {
+        R.idleT += dt;
+        if (R.idleT > 1.25 && Math.abs(R.yawV) < 0.18) {
+          const TAU = Math.PI * 2;
+          const heroYaw = -0.35 + TAU * Math.round((R.yaw + 0.35) / TAU);
+          R.yaw = damp(R.yaw, heroYaw, 0.82, dt);
+          R.pitch = damp(R.pitch, 0, 1.8, dt);
+          R.hoverYaw = damp(R.hoverYaw, 0, 1.5, dt);
+          R.hoverPitch = damp(R.hoverPitch, 0, 1.8, dt);
+        }
+      }
+    }
+
+    const breathBlend = dragging ? 0 : revSmooth01(0.35, 1.6, R.idleT);
+    const showYaw = R.yaw + R.hoverYaw + Math.sin(R.t * 0.58) * 0.065 * breathBlend;
+    const showPitch = clamp(0.06 + R.pitch + R.hoverPitch + Math.cos(R.t * 0.46) * 0.022 * breathBlend, -0.52, 0.56);
+
     // hook point at the origin; scale hangs above
     const drop = 1 - Math.exp(-R.t * 5) * Math.cos(R.t * 9);
     const yIn = lerp(0.9, 0, clamp(drop, 0, 1.1));
-    // drag to turn the catch
-    if (inp && inp.down) R.yawV += inp.dx * 0.004;
-    R.yawV *= Math.exp(-dt * 2.5);
-    R.yaw += R.yawV + (inp && !inp.down ? Math.sin(R.t * 0.4) * 0.002 : 0);
     // pendulum swing
     R.swingV += (-12 * R.swing) * dt; R.swingV *= Math.exp(-dt * 0.9); R.swing += R.swingV * dt;
 
+    let sagNow = 0;
     if (it.fish) {
-      // fish hang at true scale relative to the scale; the camera zooms to fit
+      const isDead = R.kind === 'dead';
       const k = R.size;
       it.holder.scale.setScalar(k);
       it.holder.position.set(0, yIn * (0.3 + k), 0);
-      // a little toe-in toward the lens, so both the flank and the eye read
-      it.holder.rotation.set(0.06, Math.PI / 2 + R.yaw, R.swing);
-      const flop = Math.max(0, Math.sin(R.t * 1.7) - 0.75) * 4;
-      if (flop > 0.3 && Math.random() < dt * 4) { R.swingV += rand(-0.8, 0.8); drip(new THREE.Vector3(0, -k * 0.6, 0), 6, 0.05 * k, 1); sfx.splash(0.08); }
+      it.holder.rotation.set(showPitch, Math.PI / 2 + showYaw, R.swing);
+      it.holder.updateMatrixWorld(true);
+
+      const flop = isDead ? 0 : Math.max(0, Math.sin(R.t * 1.7) - 0.75) * 4;
+      if (flop > 0.3 && Math.random() < dt * 4) {
+        R.swingV += rand(-0.8, 0.8);
+        spawnDropXYZ(0, it.holder.position.y - k * 0.58, 0, 7, 0.055 * k, 1, clamp(k * 0.020, 0.009, 0.016));
+        sfx.splash(0.08);
+      }
       // a hanging fish sags: the body curves under its own weight, more the heavier it is
       const sag = clamp(0.1 + R.c.weightKg * 0.035, 0, 0.42);
-      it.fish.animate(R.t, { speed: 0.2, struggle: 0.08 + flop * 0.5, bend: sag * (0.85 + 0.15 * Math.sin(R.t * 0.9)) });
+      sagNow = sag * (0.85 + 0.15 * Math.sin(R.t * 0.9));
+      const wetnessNow = isDead ? 0.65 : lerp(1.06, 1.34, Math.exp(-R.t * 0.30));
+      const gulpNow = isDead ? 0 : 0.30 + 0.34 * Math.exp(-R.t * 0.35) + flop * 0.35;
+      const swayVel = clamp(R.yawV * 0.34 + R.swingV * 0.55, -2.2, 2.2);
+      it.fish.animate(R.t, {
+        speed: isDead ? 0 : 0.22,
+        struggle: isDead ? 0 : 0.08 + flop * 0.5,
+        bend: sagNow,
+        gulp: gulpNow,
+        sway: swayVel,
+        wetness: wetnessNow,
+        dead: isDead
+      });
+
       // the lip grip holds the jaw at the hang point; the scale hangs above the grip's ring
       grip.visible = true;
       grip.position.copy(it.holder.position);
-      grip.rotation.set(0, Math.PI / 2 + R.yaw, R.swing);
+      grip.rotation.set(showPitch * 0.35, Math.PI / 2 + showYaw, R.swing);
       scale.group.position.set(Math.sin(-R.swing) * 0.21, it.holder.position.y + 0.21 + 0.12, 0);
       scale.group.scale.setScalar(1);
-      scale.group.rotation.set(0, R.yaw * 0.3, R.swing * 0.6);
-      if (Math.random() < dt * 8) drip(new THREE.Vector3(Math.sin(R.swing) * k * 0.9, it.holder.position.y - k * 0.95, 0), 1, 0.02);
+      scale.group.rotation.set(0, showYaw * 0.22, R.swing * 0.6);
+
+      // First 3.5s freshly-landed crystalline water droplets condensing & sliding off belly & caudal fin tips
+      if (R.t < 3.5) {
+        const freshFade = 1 - 0.55 * revSmooth01(1.8, 3.5, R.t);
+        bellyEmitAcc += dt * 15.5 * freshFade;
+        tailEmitAcc += dt * 12.5 * freshFade;
+        while (bellyEmitAcc >= 1) { bellyEmitAcc -= 1; spawnSurfaceBead(1, k); }
+        while (tailEmitAcc >= 1) { tailEmitAcc -= 1; spawnSurfaceBead(2, k); }
+      } else if (Math.random() < dt * 2.6) {
+        spawnSurfaceBead(2, k);
+      }
     } else if (it.shiba) {
       grip.visible = false;
       it.holder.position.set(0, -0.15 + Math.max(0, yIn) * 0.6, 0);
-      it.holder.rotation.y = R.yaw * 0.6;
+      it.holder.rotation.set(R.pitch * 0.4, showYaw * 0.75, 0);
       it.shiba.animate(R.t);
       // a shake every few seconds sends water everywhere
       const sh = (R.t % 4) < 0.6 && R.t > 1.2;
       it.shiba.group.rotation.y = sh ? Math.sin(R.t * 40) * 0.25 : 0;
-      if (sh && Math.random() < dt * 30) drip(new THREE.Vector3(0, 0.3, 0), 3, 0.15, 1);
+      if (sh && Math.random() < dt * 30) spawnDropXYZ(0, 0.3, 0, 3, 0.15, 1, 0.013);
       scale.group.position.set(0.45, 0.55, -0.2);
       scale.group.scale.setScalar(1.2);
     } else {
       grip.visible = false;
       it.holder.position.set(0, yIn - 0.03, 0);
-      it.holder.rotation.set(0, R.yaw, R.swing * 1.2);
+      it.holder.rotation.set(R.pitch * 0.6, showYaw, R.swing * 1.2);
       scale.group.position.set(0, yIn + 0.1, 0);
       scale.group.scale.setScalar(1);
-      scale.group.rotation.set(0, R.yaw * 0.3, R.swing);
-      if (Math.random() < dt * 10) drip(new THREE.Vector3(Math.sin(R.swing) * 0.2, yIn - 0.22, 0), 1, 0.03);
+      scale.group.rotation.set(0, showYaw * 0.25, R.swing);
+      if (R.t < 3.5 && Math.random() < dt * 12) spawnDropXYZ(Math.sin(R.swing) * 0.14, yIn - 0.18, 0, 1, 0.03, 0, 0.011);
     }
+
+    applyCameraFraming(inp);
 
     // scale reading counts up, then settles
     if (R.t > 0.6) {
@@ -410,15 +690,58 @@ export function createReveal(engine, mainScene) {
     }
     if (!R.done && R.t > 2.3) { R.done = true; sfx.chime(); if (R.onReady) R.onReady(); }
 
-    // drips fall
-    for (const d of D) {
-      if (d.y < -50) continue;
-      d.v -= 9.8 * dt; d.y += d.v * dt; d.x += d.vx * dt; d.z += d.vz * dt;
-      if (d.y < -3) d.y = -99;
+    // Update crystalline droplets: condense & slide along wet skin, then detach & accelerate under gravity
+    for (let i = 0; i < DN; i++) {
+      const d = D[i];
+      if (!d.active) {
+        dpos[i * 3 + 1] = -99;
+        dmeta[i * 3 + 1] = 0;
+        continue;
+      }
+      d.age += dt;
+      if (d.mode > 0 && it.fish) {
+        const prevX = d.x, prevY = d.y, prevZ = d.z;
+        if (d.mode === 1) {
+          // Slide downward along the curved belly toward the peduncle as the water bead swells
+          d.u -= dt * (0.20 + 0.28 * (d.age / Math.max(0.1, d.cling)));
+        } else {
+          d.u -= dt * 0.04;
+        }
+        sampleFishWetPoint(it, d, sagNow, _vScratch);
+        d.x = _vScratch.x; d.y = _vScratch.y; d.z = _vScratch.z;
+        if (d.age > dt * 1.5 && dt > 1e-4) {
+          d.vx = clamp((d.x - prevX) / dt * 0.35, -0.8, 0.8);
+          d.vy = clamp(Math.min(-0.04, (d.y - prevY) / dt * 0.45), -1.2, 0);
+          d.vz = clamp((d.z - prevZ) / dt * 0.35, -0.8, 0.8);
+        }
+        const grow = revSmooth01(0, d.cling * 0.75, d.age);
+        dpos[i * 3] = d.x; dpos[i * 3 + 1] = d.y; dpos[i * 3 + 2] = d.z;
+        dmeta[i * 3] = d.size * (0.42 + 0.58 * grow);
+        dmeta[i * 3 + 1] = d.alpha * (0.45 + 0.55 * grow);
+        dmeta[i * 3 + 2] = d.mode === 1 ? 0.18 : 0.10;
+        if (d.age >= d.cling || (d.mode === 1 && d.u <= 0.07)) {
+          d.mode = 0;
+          d.vy = Math.min(d.vy, -0.06);
+        }
+      } else {
+        d.vy -= 9.8 * dt;
+        d.vx *= Math.exp(-dt * 1.6);
+        d.vz *= Math.exp(-dt * 1.6);
+        d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+        if (d.y < -3.2) {
+          d.active = false; d.y = -99;
+          dpos[i * 3 + 1] = -99; dmeta[i * 3 + 1] = 0;
+          continue;
+        }
+        const fallFade = revSmooth01(-3.2, -2.1, d.y);
+        dpos[i * 3] = d.x; dpos[i * 3 + 1] = d.y; dpos[i * 3 + 2] = d.z;
+        dmeta[i * 3] = d.size;
+        dmeta[i * 3 + 1] = d.alpha * fallFade;
+        dmeta[i * 3 + 2] = clamp(Math.abs(d.vy) * 0.16, 0, 0.75);
+      }
     }
-    for (let i = 0; i < DN; i++) { dpos[i * 3] = D[i].x; dpos[i * 3 + 1] = D[i].y; dpos[i * 3 + 2] = D[i].z; }
     dg.attributes.position.needsUpdate = true;
-    scene.environment = mainScene.environment;
+    dg.attributes.aDrop.needsUpdate = true;
   };
 
   R.resize = () => { if (R.item) R.layout(); };

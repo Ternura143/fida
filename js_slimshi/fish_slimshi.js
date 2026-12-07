@@ -6,6 +6,66 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
 import { SEAFOOD_LOOKS, buildSeafood } from './seafood_slimshi.js';
+import { applyOptionalCustomStem, customTexRecord, FISH_SKIN_MAP, OPTIONAL_CUSTOM_STEMS } from './customtex_slimshi.js';
+
+const FIN_RAYS_STEM = 'fish_fin_membrane_rays';
+const GILL_DETAIL_STEM = 'fish_gill_operculum_detail';
+
+const SPECIES_SKIN_STEMS = {
+  crucian: 'scale_freshwater_macro',
+  carp: 'scale_freshwater_macro',
+  grasscarp: 'skin_grasscarp_brass',
+  blackcarp: 'skin_blackcarp_obsidian',
+  bream: 'skin_bream_silver_slate',
+  sharpbelly: 'scale_pelagic_silver',
+  loach: 'skin_catfish_eel_mucus',
+  tilapia: 'skin_tilapia_banded',
+  bass: 'skin_bass_pike_olive',
+  culter: 'scale_pelagic_silver',
+  mandarin: 'skin_mandarin_leopard',
+  snakehead: 'skin_snakehead_python',
+  koi: 'skin_koi_kohaku_calico',
+  goldenkoi: 'skin_mahi_dorado_gold',
+  seabass: 'scale_pelagic_silver',
+  seabream: 'skin_snapper_red_gold',
+  grouper: 'skin_grouper_coral_bars',
+  skipjack: 'skin_skipjack_belly_stripes',
+  bluefin: 'scale_pelagic_silver',
+  marlin: 'skin_marlin_cobalt_bars',
+  hairtail: 'skin_hairtail_mirror_chrome',
+  bighead: 'scale_freshwater_macro',
+  rainbow: 'skin_trout_speckled',
+  browntrout: 'skin_trout_speckled',
+  char: 'skin_char_arctic_crimson',
+  salmon: 'skin_salmon_silver_atlantic',
+  pike: 'skin_pike_spotted_green',
+  perch: 'skin_perch_tiger_bars',
+  walleye: 'skin_walleye_gold_olive',
+  burbot: 'skin_burbot_leopard_amber',
+  catfish: 'skin_catfish_eel_mucus',
+  mackerel: 'scale_pelagic_silver',
+  yellowtail: 'skin_mahi_dorado_gold',
+  giant: 'scale_freshwater_macro',
+  topmouth: 'scale_freshwater_macro',
+  sardine: 'scale_pelagic_silver',
+  horsemackerel: 'scale_pelagic_silver'
+};
+
+function resolveOptionalStem(raw) {
+  if (!raw) return null;
+  const clean = String(raw).replace(/\.jpg$/i, '').replace(/_slimshi$/i, '');
+  if (OPTIONAL_CUSTOM_STEMS.has(clean)) return clean;
+  if (OPTIONAL_CUSTOM_STEMS.has(`${clean}_slimshi`)) return `${clean}_slimshi`;
+  return null;
+}
+
+function resolveSkinStem(lookId) {
+  const direct = resolveOptionalStem(`skin_${lookId}`);
+  if (direct) return direct;
+  const mapped = FISH_SKIN_MAP && FISH_SKIN_MAP[lookId] ? resolveOptionalStem(FISH_SKIN_MAP[lookId]) : null;
+  if (mapped && lookId !== 'carp') return mapped;
+  return resolveOptionalStem(SPECIES_SKIN_STEMS[lookId]);
+}
 
 /* ---------- species visuals ---------- */
 
@@ -635,47 +695,72 @@ function paintSkin(id, L, variant = 0) {
   mirror((f) => {
     // smooth head/cheek relief base before adding opercular bone striations
     bg.fillStyle = '#8d8d8d'; bg.fillRect(W * 0.78, f ? H * 0.5 : 0, W * 0.22, H * 0.5);
-    // opercular cheek guanine luster + fine radial bone striations + translucent rear membrane edge
+    // opercular cheek guanine luster + nacreous subopercle plate + radial bone striations + branchiostegal rays
     {
       const vMid = (PLs.vLo + PLs.vHi) * 0.52;
       const mMid = PLs.at(vMid).m, pMid = PLs.at(vMid).p;
-      const cx = W * lerp(mMid, pMid, 0.52), cy = Y(vMid, f), cr = W * 0.042;
-      const cg2 = g.createRadialGradient(cx, cy, cr * 0.08, cx, cy, cr);
-      const opC = L.gold ? '255,218,120' : L.silver > 0.5 ? '230,244,255' : '248,234,206';
-      cg2.addColorStop(0, `rgba(${opC},${(0.10 + L.silver * 0.14).toFixed(3)})`);
+      const cx = W * lerp(mMid, pMid, 0.52), cy = Y(vMid, f), cr = W * 0.044;
+      const cg2 = g.createRadialGradient(cx, cy, cr * 0.06, cx, cy, cr);
+      const opC = L.gold ? '255,220,124' : L.silver > 0.5 ? '228,246,255' : '250,236,208';
+      cg2.addColorStop(0, `rgba(${opC},${(0.14 + L.silver * 0.16).toFixed(3)})`);
+      cg2.addColorStop(0.55, `rgba(210,242,248,${(0.045 + L.silver * 0.07).toFixed(3)})`);
       cg2.addColorStop(1, `rgba(${opC},0)`);
       g.fillStyle = cg2; g.beginPath(); g.arc(cx, cy, cr, 0, Math.PI * 2); g.fill();
+      // subtle crimson-rose gill vascular flush bleeding gently behind the translucent opercular rim
+      for (let v = PLs.vLo + 0.012; v <= PLs.vHi - 0.012; v += 0.005) {
+        const { m } = PLs.at(v);
+        g.fillStyle = 'rgba(168,46,42,0.065)';
+        g.fillRect(W * (m - 0.004), Y(v, f) - (f ? 2.5 : 0), W * 0.009, 2.5);
+      }
       // radial opercular striations fanning from preopercle hinge to free margin
-      for (let k2 = 0; k2 < 9; k2++) {
-        const tv = 0.16 + 0.68 * (k2 / 8);
+      for (let k2 = 0; k2 < 12; k2++) {
+        const tv = 0.12 + 0.76 * (k2 / 11);
         const vv = lerp(PLs.vLo, PLs.vHi, tv);
         const { m, p: pp } = PLs.at(vv);
-        g.strokeStyle = `rgba(255,252,242,${(0.035 + 0.03 * L.silver).toFixed(3)})`;
-        g.lineWidth = 1.2;
-        g.beginPath(); g.moveTo(W * (pp - 0.008), Y(lerp(vv, vMid, 0.35), f)); g.lineTo(W * (m + 0.004), Y(vv, f)); g.stroke();
-        bg.strokeStyle = 'rgba(156,156,156,0.22)'; bg.lineWidth = 1.5;
-        bg.beginPath(); bg.moveTo(W * (pp - 0.008), Y(lerp(vv, vMid, 0.35), f)); bg.lineTo(W * (m + 0.004), Y(vv, f)); bg.stroke();
+        g.strokeStyle = `rgba(255,252,242,${(0.045 + 0.038 * L.silver).toFixed(3)})`;
+        g.lineWidth = 1.15;
+        g.beginPath(); g.moveTo(W * (pp - 0.008), Y(lerp(vv, vMid, 0.35), f)); g.lineTo(W * (m + 0.003), Y(vv, f)); g.stroke();
+        bg.strokeStyle = 'rgba(166,166,166,0.28)'; bg.lineWidth = 1.45;
+        bg.beginPath(); bg.moveTo(W * (pp - 0.008), Y(lerp(vv, vMid, 0.35), f)); g.lineTo(W * (m + 0.003), Y(vv, f)); bg.stroke();
+      }
+      // curved branchiostegal rays sweeping along the ventral gill-membrane throat fold
+      for (let br = 0; br < 4; br++) {
+        const vb0 = PLs.vLo - 0.006 + br * 0.014;
+        const { m: mb, p: pb } = PLs.at(clamp(vb0, PLs.vLo, PLs.vHi));
+        g.strokeStyle = `rgba(250,246,236,${(0.055 + L.silver * 0.03).toFixed(3)})`;
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.moveTo(W * (pb - 0.012), Y(vb0 - 0.014, f));
+        g.quadraticCurveTo(W * lerp(mb, pb, 0.45), Y(vb0 - 0.004, f), W * (mb + 0.002), Y(vb0 + 0.010, f));
+        g.stroke();
+        bg.strokeStyle = 'rgba(170,170,170,0.24)'; bg.lineWidth = 1.3;
+        bg.beginPath();
+        bg.moveTo(W * (pb - 0.012), Y(vb0 - 0.014, f));
+        bg.quadraticCurveTo(W * lerp(mb, pb, 0.45), Y(vb0 - 0.004, f), W * (mb + 0.002), Y(vb0 + 0.010, f));
+        bg.stroke();
       }
       // soft ambient shadow cast by the gill cover onto the shoulder + pale opercular membrane rim
       g.save(); g.filter = 'blur(2.6px)';
       for (let v = PLs.vLo + 0.008; v <= PLs.vHi - 0.008; v += 0.004) {
         const { m } = PLs.at(v);
-        const gr = g.createLinearGradient(W * (m - 0.022), 0, W * (m + 0.004), 0);
+        const gr = g.createLinearGradient(W * (m - 0.022), 0, W * (m + 0.005), 0);
         gr.addColorStop(0, 'rgba(18,12,8,0)');
-        gr.addColorStop(0.72, 'rgba(16,10,6,0.19)');
-        gr.addColorStop(0.9, 'rgba(18,12,8,0.06)');
-        gr.addColorStop(1, 'rgba(245,242,232,0.12)');
-        g.fillStyle = gr; g.fillRect(W * (m - 0.022), Y(v, f) - (f ? 3 : 0), W * 0.026, 3);
+        gr.addColorStop(0.70, 'rgba(16,10,6,0.21)');
+        gr.addColorStop(0.88, 'rgba(18,12,8,0.06)');
+        gr.addColorStop(1, 'rgba(248,245,236,0.18)');
+        g.fillStyle = gr; g.fillRect(W * (m - 0.022), Y(v, f) - (f ? 3 : 0), W * 0.027, 3);
       }
       g.restore();
-      // preopercle crescent crease
-      g.strokeStyle = 'rgba(24,18,12,0.14)'; g.lineWidth = 1.6;
-      g.beginPath();
+      // preopercle crescent crease + raised bony rim in relief map
+      g.strokeStyle = 'rgba(24,18,12,0.16)'; g.lineWidth = 1.6;
+      bg.strokeStyle = 'rgba(184,184,184,0.34)'; bg.lineWidth = 1.8;
+      g.beginPath(); bg.beginPath();
       for (let t2 = 0.12; t2 <= 0.88; t2 += 0.04) {
         const vv = lerp(PLs.vLo, PLs.vHi, t2), pp = PLs.at(vv).p;
-        if (t2 <= 0.13) g.moveTo(W * pp, Y(vv, f)); else g.lineTo(W * pp, Y(vv, f));
+        if (t2 <= 0.13) { g.moveTo(W * pp, Y(vv, f)); bg.moveTo(W * pp, Y(vv, f)); }
+        else { g.lineTo(W * pp, Y(vv, f)); bg.lineTo(W * pp, Y(vv, f)); }
       }
-      g.stroke();
+      g.stroke(); bg.stroke();
     }
     // circumorbital orbital rim shadow & lower orbital highlight around the eye socket
     {
@@ -743,9 +828,9 @@ function paintSkin(id, L, variant = 0) {
      highlight breaks on every scale edge instead of running down the back as one lacquered
      streak, which is what made the fish read as plastic. */
   const nc = document.createElement('canvas'); nc.width = W; nc.height = H;
-  {
+  const ng = nc.getContext('2d', { willReadFrequently: true });
+  const rebuildNormals = () => {
     const src = bg.getImageData(0, 0, W, H).data;
-    const ng = nc.getContext('2d', { willReadFrequently: true });
     const img = ng.createImageData(W, H), d = img.data;
     const hAt = (x, y) => src[(((y + H) % H) * W + ((x + W) % W)) * 4] / 255;
     const k = 2.2;
@@ -756,11 +841,133 @@ function paintSkin(id, L, variant = 0) {
       d[o] = (-dx * il * 0.5 + 0.5) * 255; d[o + 1] = (dy * il * 0.5 + 0.5) * 255; d[o + 2] = (il * 0.5 + 0.5) * 255; d[o + 3] = 255;
     }
     ng.putImageData(img, 0, 0);
-  }
+  };
+  rebuildNormals();
   const normal = new THREE.CanvasTexture(nc);
   normal.anisotropy = 8;
   map.userData.shared = true; bump.userData.shared = true; normal.userData.shared = true;
-  const out = { map, bump, normal };
+  const out = { map, bump, normal, customFused: false, gillFused: false };
+  const customStem = resolveSkinStem(id);
+  if (customStem) {
+    const rec = customTexRecord(`${customStem}_slimshi.jpg`, { srgb: true });
+    const fuse = (baseTex) => {
+      if (out.customFused || !baseTex || !baseTex.image) return;
+      out.customFused = true;
+      const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+      const sg = sc.getContext('2d', { willReadFrequently: true });
+      // Mirror vertically across y = H/2 (dorsal spine) so v: 0 belly -> 0.5 back -> 1 belly aligns seamlessly
+      sg.save(); sg.translate(0, H * 0.5); sg.scale(1, -1); sg.drawImage(baseTex.image, 0, 0, W, H * 0.5); sg.restore();
+      sg.drawImage(baseTex.image, 0, H * 0.5, W, H * 0.5);
+      const sData = sg.getImageData(0, 0, W, H).data;
+      const cImg = g.getImageData(0, 0, W, H), cd = cImg.data;
+      const bImg = bg.getImageData(0, 0, W, H), bd = bImg.data;
+      const xLim = Math.floor(W * 0.78);
+      const rowMean = new Float32Array(H);
+      let globalSum = 0;
+      for (let y = 0; y < H; y++) {
+        let rs = 0;
+        const yOff = y * W * 4;
+        for (let x = 0; x < xLim; x++) {
+          const o = yOff + x * 4;
+          rs += 0.299 * sData[o] + 0.587 * sData[o + 1] + 0.114 * sData[o + 2];
+        }
+        rowMean[y] = rs / xLim;
+        globalSum += rowMean[y];
+      }
+      const globalMean = globalSum / H;
+      const chromaK = id === 'koi' ? 0.05 : 0.16;
+      for (let y = 0; y < H; y++) {
+        const v = y / H, bellyD = Math.min(v, 1 - v);
+        const maskBelly = 0.35 + 0.65 * smooth01(0.02, 0.11, bellyD);
+        const ref = 0.68 * rowMean[y] + 0.32 * globalMean;
+        const yOff = y * W * 4;
+        for (let x = 0; x < xLim; x++) {
+          const u = x / W;
+          const maskHead = u <= 0.67 ? 1 : 1 - smooth01(0.67, 0.78, u);
+          const maskTail = u >= 0.04 ? 1 : smooth01(0.0, 0.04, u);
+          const w = maskHead * maskTail * maskBelly;
+          if (w <= 0.002) continue;
+          const o = yOff + x * 4;
+          const sr = sData[o], sg2 = sData[o + 1], sb = sData[o + 2];
+          const sLum = 0.299 * sr + 0.587 * sg2 + 0.114 * sb;
+          const raw = sLum - ref;
+          const dLum = clamp((raw >= 0 ? raw * 0.30 : raw * 0.20) * w, -16, 26);
+          const cScale = chromaK * w;
+          cd[o] = clamp(cd[o] + dLum + (sr - sLum) * cScale, 0, 255);
+          cd[o + 1] = clamp(cd[o + 1] + dLum + (sg2 - sLum) * cScale, 0, 255);
+          cd[o + 2] = clamp(cd[o + 2] + dLum + (sb - sLum) * cScale, 0, 255);
+          const xm = x > 0 ? o - 4 : o, xp = x + 1 < W ? o + 4 : o;
+          const ym = y > 0 ? o - W * 4 : o, yp = y + 1 < H ? o + W * 4 : o;
+          const nbr = 0.25 * (
+            0.299 * (sData[xm] + sData[xp] + sData[ym] + sData[yp]) +
+            0.587 * (sData[xm + 1] + sData[xp + 1] + sData[ym + 1] + sData[yp + 1]) +
+            0.114 * (sData[xm + 2] + sData[xp + 2] + sData[ym + 2] + sData[yp + 2])
+          );
+          const dRel = clamp(((sLum - nbr) * 0.85 + (sLum - rowMean[y]) * 0.22) * w, -28, 28);
+          const bv = clamp(bd[o] + dRel, 0, 255);
+          bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
+        }
+      }
+      g.putImageData(cImg, 0, 0);
+      bg.putImageData(bImg, 0, 0);
+      rebuildNormals();
+      out.map.needsUpdate = true;
+      out.bump.needsUpdate = true;
+      out.normal.needsUpdate = true;
+    };
+    if (rec.loaded) fuse(rec.tex);
+    else if (!rec.failed) rec.clones.push(fuse);
+  }
+  // Auto-detect optional high-res gill operculum detail map (fish_gill_operculum_detail_slimshi)
+  const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
+  if (gillStem) {
+    const gRec = customTexRecord(`${gillStem}_slimshi.jpg`, { srgb: true });
+    const fuseGill = (gTex) => {
+      if (out.gillFused || !gTex || !gTex.image) return;
+      out.gillFused = true;
+      const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
+      const gg = gc.getContext('2d', { willReadFrequently: true });
+      gg.drawImage(gTex.image, 0, 0, 256, 256);
+      const gd = gg.getImageData(0, 0, 256, 256).data;
+      let gMean = 0;
+      for (let i = 0; i < gd.length; i += 4) gMean += 0.299 * gd[i] + 0.587 * gd[i + 1] + 0.114 * gd[i + 2];
+      gMean /= (256 * 256);
+      const cImg = g.getImageData(0, 0, W, H), cd = cImg.data;
+      const bImg = bg.getImageData(0, 0, W, H), bd = bImg.data;
+      const x0 = Math.floor(W * 0.72), x1 = Math.floor(W * 0.90);
+      for (let y = 0; y < H; y++) {
+        const v = y / H, vr = v > 0.5 ? 1 - v : v;
+        if (vr < PLs.vLo - 0.015 || vr > PLs.vHi + 0.015) continue;
+        const { m, p: pp } = PLs.at(clamp(vr, PLs.vLo, PLs.vHi));
+        const mv = smooth01(PLs.vLo - 0.012, PLs.vLo + 0.025, vr) * (1 - smooth01(PLs.vHi - 0.025, PLs.vHi + 0.012, vr));
+        const ty = clamp(Math.floor(((vr - PLs.vLo) / Math.max(1e-4, PLs.vHi - PLs.vLo)) * 255), 0, 255);
+        for (let x = x0; x <= x1; x++) {
+          const u = x / W;
+          if (u < m - 0.01 || u > pp + 0.01) continue;
+          const mu = smooth01(m - 0.008, m + 0.012, u) * (1 - smooth01(pp - 0.012, pp + 0.008, u));
+          const w = mv * mu;
+          if (w <= 0.01) continue;
+          const tx = clamp(Math.floor(((u - m) / Math.max(1e-4, pp - m)) * 255), 0, 255);
+          const so = (ty * 256 + tx) * 4, o = (y * W + x) * 4;
+          const lum = 0.299 * gd[so] + 0.587 * gd[so + 1] + 0.114 * gd[so + 2];
+          const dl = clamp((lum - gMean) * 0.34 * w, -18, 22);
+          cd[o] = clamp(cd[o] + dl, 0, 255);
+          cd[o + 1] = clamp(cd[o + 1] + dl, 0, 255);
+          cd[o + 2] = clamp(cd[o + 2] + dl, 0, 255);
+          const bv = clamp(bd[o] + (lum - gMean) * 0.55 * w, 0, 255);
+          bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
+        }
+      }
+      g.putImageData(cImg, 0, 0);
+      bg.putImageData(bImg, 0, 0);
+      rebuildNormals();
+      out.map.needsUpdate = true;
+      out.bump.needsUpdate = true;
+      out.normal.needsUpdate = true;
+    };
+    if (gRec.loaded) fuseGill(gRec.tex);
+    else if (!gRec.failed) gRec.clones.push(fuseGill);
+  }
   skinCache.set(key, out);
   return out;
 }
@@ -774,26 +981,39 @@ function finTexture(color, alpha, spiny = false, edge = false) {
   const S = 512;
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d', { willReadFrequently: true });
+  const bc = document.createElement('canvas'); bc.width = bc.height = S;
+  const bg = bc.getContext('2d', { willReadFrequently: true });
+  bg.fillStyle = '#787878'; bg.fillRect(0, 0, S, S);
   const rng = seeded(color.length * 31 + (spiny ? 7 : 3));
   g.fillStyle = color; g.fillRect(0, 0, S, S);
-  // fleshy root pigment fading into a luminous, translucent outer membrane
+  // fleshy root pigment + subtle vascular warmth fading into a crystalline, gossamer outer membrane
   const lg = g.createLinearGradient(0, 0, S, 0);
-  lg.addColorStop(0, 'rgba(10,8,4,0.32)');
-  lg.addColorStop(0.22, 'rgba(12,10,6,0.09)');
-  lg.addColorStop(0.58, 'rgba(255,252,244,0.03)');
-  lg.addColorStop(0.86, 'rgba(255,254,248,0.09)');
-  lg.addColorStop(1, 'rgba(255,255,252,0.14)');
+  lg.addColorStop(0, 'rgba(14,8,4,0.34)');
+  lg.addColorStop(0.16, 'rgba(130,52,36,0.08)');
+  lg.addColorStop(0.32, 'rgba(14,10,6,0.06)');
+  lg.addColorStop(0.62, 'rgba(255,252,244,0.05)');
+  lg.addColorStop(0.86, 'rgba(255,254,248,0.12)');
+  lg.addColorStop(1, 'rgba(255,255,252,0.18)');
   g.fillStyle = lg; g.fillRect(0, 0, S, S);
-  // subtle inter-radial membrane fold sheen between neighbouring rays
+  // fine actinotrichia collagen micro-fibers & inter-radial membrane pleat sheen
   const n = spiny ? 13 : 21;
   for (let i = 0; i < n; i++) {
     const ym = ((i + 0.5) / n) * S;
-    const wg = g.createLinearGradient(S * 0.12, 0, S * 0.92, 0);
+    const wg = g.createLinearGradient(S * 0.10, 0, S * 0.94, 0);
     wg.addColorStop(0, 'rgba(255,255,250,0)');
-    wg.addColorStop(0.5, 'rgba(255,255,250,0.045)');
+    wg.addColorStop(0.48, 'rgba(255,255,250,0.065)');
+    wg.addColorStop(0.82, 'rgba(226,246,255,0.055)');
     wg.addColorStop(1, 'rgba(18,14,10,0.05)');
-    g.strokeStyle = wg; g.lineWidth = Math.max(2, (S / n) * 0.28);
-    g.beginPath(); g.moveTo(S * 0.12, ym); g.lineTo(S * 0.95, ym); g.stroke();
+    g.strokeStyle = wg; g.lineWidth = Math.max(2, (S / n) * 0.30);
+    g.beginPath(); g.moveTo(S * 0.10, ym); g.lineTo(S * 0.96, ym); g.stroke();
+    bg.strokeStyle = 'rgba(96,96,96,0.38)'; bg.lineWidth = Math.max(2, (S / n) * 0.32);
+    bg.beginPath(); bg.moveTo(S * 0.08, ym); bg.lineTo(S * 0.96, ym); bg.stroke();
+    // gossamer outer actinotrichia micro-fibrils fanning near the translucent margin
+    for (let mf = -2; mf <= 2; mf++) {
+      const yf = ym + mf * (S / n) * 0.15;
+      g.strokeStyle = 'rgba(255,254,246,0.055)'; g.lineWidth = 0.65;
+      g.beginPath(); g.moveTo(S * 0.56, yf); g.lineTo(S * 0.97, yf + (rng() - 0.5) * 2.2); g.stroke();
+    }
   }
   // bony fin rays (lepidotrichia / acanthotrichia): dichotomous branching + arthrodial joint segments
   for (let i = 0; i <= n; i++) {
@@ -805,16 +1025,21 @@ function finTexture(color, alpha, spiny = false, edge = false) {
     g.strokeStyle = `rgba(12,10,6,${hard ? 0.74 : 0.48})`;
     g.lineWidth = hard ? 3.4 : 2.2;
     g.beginPath(); g.moveTo(0, y); g.lineTo(xFork, yb); g.stroke();
-    // ivory-lit bony ridge along the shaft
-    g.strokeStyle = `rgba(255,252,238,${hard ? 0.30 : 0.20})`;
-    g.lineWidth = hard ? 1.35 : 1.05;
+    // ivory-lit bony ridge along the shaft + raised cylindrical ray relief
+    g.strokeStyle = `rgba(255,253,240,${hard ? 0.36 : 0.25})`;
+    g.lineWidth = hard ? 1.45 : 1.15;
     g.beginPath(); g.moveTo(S * 0.03, y - 1.2); g.lineTo(xFork, yb - 1.1); g.stroke();
+    bg.strokeStyle = hard ? 'rgba(222,222,222,0.85)' : 'rgba(198,198,198,0.72)';
+    bg.lineWidth = hard ? 3.0 : 2.1;
+    bg.beginPath(); bg.moveTo(0, y); bg.lineTo(xFork, yb); bg.stroke();
     if (hard) {
       // unsegmented spiny ray tapering to a sharp ivory spear point
       g.strokeStyle = 'rgba(24,20,14,0.58)'; g.lineWidth = 1.9;
       g.beginPath(); g.moveTo(xFork, yb); g.lineTo(S * 0.97, yb); g.stroke();
-      g.strokeStyle = 'rgba(255,253,242,0.34)'; g.lineWidth = 0.95;
+      g.strokeStyle = 'rgba(255,253,242,0.38)'; g.lineWidth = 1.0;
       g.beginPath(); g.moveTo(xFork, yb - 0.9); g.lineTo(S * 0.96, yb - 0.4); g.stroke();
+      bg.strokeStyle = 'rgba(216,216,216,0.75)'; bg.lineWidth = 1.8;
+      bg.beginPath(); g.moveTo(0, 0); bg.moveTo(xFork, yb); bg.lineTo(S * 0.97, yb); bg.stroke();
     } else {
       // dichotomous primary & secondary soft-ray forks + transverse arthrodial segment nodes
       const sp1 = (S / n) * 0.21, sp2 = (S / n) * 0.34;
@@ -822,8 +1047,10 @@ function finTexture(color, alpha, spiny = false, edge = false) {
         const yMid = yb + sgn * sp1, yTip = yb + sgn * sp2;
         g.strokeStyle = 'rgba(14,12,8,0.36)'; g.lineWidth = 1.3;
         g.beginPath(); g.moveTo(xFork, yb); g.quadraticCurveTo(S * 0.73, yMid, S, yTip); g.stroke();
-        g.strokeStyle = 'rgba(255,252,240,0.16)'; g.lineWidth = 0.85;
+        g.strokeStyle = 'rgba(255,252,240,0.20)'; g.lineWidth = 0.9;
         g.beginPath(); g.moveTo(xFork, yb - 0.8); g.quadraticCurveTo(S * 0.73, yMid - 0.7, S, yTip - 0.6); g.stroke();
+        bg.strokeStyle = 'rgba(182,182,182,0.58)'; bg.lineWidth = 1.35;
+        bg.beginPath(); bg.moveTo(xFork, yb); bg.quadraticCurveTo(S * 0.73, yMid, S, yTip); bg.stroke();
         // delicate outer forklet near the margin
         const xF2 = S * 0.76, yF2 = lerp(yb, yTip, 0.56);
         g.strokeStyle = 'rgba(18,16,10,0.24)'; g.lineWidth = 0.8;
@@ -836,7 +1063,7 @@ function finTexture(color, alpha, spiny = false, edge = false) {
           const yy = lerp(y, yb, x / xFork);
           g.strokeStyle = 'rgba(12,10,6,0.34)'; g.lineWidth = 1.05;
           g.beginPath(); g.moveTo(x, yy - 1.8); g.lineTo(x, yy + 1.8); g.stroke();
-          g.strokeStyle = 'rgba(255,254,244,0.22)'; g.lineWidth = 0.95;
+          g.strokeStyle = 'rgba(255,254,244,0.24)'; g.lineWidth = 0.95;
           g.beginPath(); g.moveTo(x + 1.4, yy - 1.5); g.lineTo(x + 1.4, yy + 1.5); g.stroke();
         } else {
           const tf = (x - xFork) / (S - xFork);
@@ -844,7 +1071,7 @@ function finTexture(color, alpha, spiny = false, edge = false) {
             const yy = yb + sgn * sp2 * Math.pow(tf, 1.15);
             g.strokeStyle = 'rgba(12,10,6,0.26)'; g.lineWidth = 0.9;
             g.beginPath(); g.moveTo(x, yy - 1.3); g.lineTo(x, yy + 1.3); g.stroke();
-            g.strokeStyle = 'rgba(255,254,244,0.18)'; g.lineWidth = 0.8;
+            g.strokeStyle = 'rgba(255,254,244,0.20)'; g.lineWidth = 0.8;
             g.beginPath(); g.moveTo(x + 1.2, yy - 1.1); g.lineTo(x + 1.2, yy + 1.1); g.stroke();
           }
         }
@@ -856,7 +1083,7 @@ function finTexture(color, alpha, spiny = false, edge = false) {
     eg.addColorStop(0, 'rgba(250,250,245,0.92)'); eg.addColorStop(1, 'rgba(250,250,245,0)');
     g.fillStyle = eg; g.fillRect(0, S * 0.82, S, S * 0.18);
   }
-  // alpha: dense at the fleshy base, gossamer translucent web between rays, naturally scalloped & feathered margin
+  // alpha: dense at the fleshy base, crystalline gossamer web between rays, naturally scalloped & feathered margin
   g.globalCompositeOperation = 'destination-in';
   const img = g.getImageData(0, 0, S, S);
   const d = img.data;
@@ -866,9 +1093,9 @@ function finTexture(color, alpha, spiny = false, edge = false) {
     const margin = 0.955 - (1 - between) * (spiny ? 0.11 : 0.075) - rng() * 0.01;
     for (let x = 0; x < S; x++) {
       const u = x / S;
-      const webFade = 0.94 * (1 - 0.36 * smooth01(0.12, 0.86, u));
+      const webFade = 0.93 * (1 - 0.42 * smooth01(0.10, 0.88, u));
       let a = alpha * webFade;
-      a = a + (1 - a) * onRay * (0.82 - 0.18 * u);
+      a = a + (1 - a) * onRay * (0.85 - 0.16 * u);
       if (u > margin - 0.055) a *= smooth01(margin + 0.012, margin - 0.055, u);
       d[(y * S + x) * 4 + 3] = Math.round(255 * Math.min(1, a) * (d[(y * S + x) * 4 + 3] / 255));
     }
@@ -878,6 +1105,43 @@ function finTexture(color, alpha, spiny = false, edge = false) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   t.userData.shared = true;
+  const finBump = new THREE.CanvasTexture(bc);
+  finBump.anisotropy = 4; finBump.userData.shared = true;
+  t.userData.finBump = finBump;
+  // Auto-detect optional high-res fin membrane & ray detail texture (fish_fin_membrane_rays_slimshi)
+  const finStem = resolveOptionalStem(FIN_RAYS_STEM);
+  if (finStem) {
+    const fRec = customTexRecord(`${finStem}_slimshi.jpg`, { srgb: true });
+    const fuseFin = (fTex) => {
+      if (t.userData.finCustomFused || !fTex || !fTex.image) return;
+      t.userData.finCustomFused = true;
+      const fc = document.createElement('canvas'); fc.width = fc.height = S;
+      const fg = fc.getContext('2d', { willReadFrequently: true });
+      fg.drawImage(fTex.image, 0, 0, S, S);
+      const fd = fg.getImageData(0, 0, S, S).data;
+      let fMean = 0;
+      for (let i = 0; i < fd.length; i += 4) fMean += 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
+      fMean /= (S * S);
+      const cur = g.getImageData(0, 0, S, S), cd = cur.data;
+      const bCur = bg.getImageData(0, 0, S, S), bd = bCur.data;
+      for (let i = 0; i < cd.length; i += 4) {
+        if (cd[i + 3] < 4) continue;
+        const lum = 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
+        const dl = clamp((lum - fMean) * 0.32, -20, 26);
+        cd[i] = clamp(cd[i] + dl, 0, 255);
+        cd[i + 1] = clamp(cd[i + 1] + dl, 0, 255);
+        cd[i + 2] = clamp(cd[i + 2] + dl, 0, 255);
+        const bv = clamp(bd[i] + (lum - fMean) * 0.65, 0, 255);
+        bd[i] = bv; bd[i + 1] = bv; bd[i + 2] = bv;
+      }
+      g.putImageData(cur, 0, 0);
+      bg.putImageData(bCur, 0, 0);
+      t.needsUpdate = true;
+      finBump.needsUpdate = true;
+    };
+    if (fRec.loaded) fuseFin(fRec.tex);
+    else if (!fRec.failed) fRec.clones.push(fuseFin);
+  }
   skinCache.set(key, t);
   return t;
 }
@@ -985,25 +1249,29 @@ const FISH_GLSL = `
       } else if (id < 3.5) {
         q.x += hh * hh * uFinB.x * 1.2 * sin(uPhase * 0.8 - p.z * 6.0 - 0.8);
       } else if (id < 4.5) {
-        // pectoral fin: one-sided soft-limited inward sweep & tuck-attenuated roll so it hugs outer skin, never piercing ribs/belly
-        float ph = uFinA.z + (sd > 0.0 ? 0.0 : 0.9) - w * 1.1;
-        float rawSweep = uFinA.x + 0.42 * uFinA.y * cos(ph) + w * w * 0.10 * uFinA.y * sin(ph - 1.2);
+        // pectoral fin: independent left/right sculling & chordwise silk-fan feathering, soft-limited so it never pierces flank
+        float sidePh = sd > 0.0 ? 0.0 : (1.15 + 0.32 * sin(uFinA.z * 0.27));
+        float ph = uFinA.z + sidePh - w * 1.22 - hh * 0.85;
+        float rawSweep = uFinA.x + 0.44 * uFinA.y * cos(ph) + w * w * 0.14 * uFinA.y * sin(ph - 1.15 - hh * 0.55);
         float sweep = fLim(rawSweep, 0.40, 0.28);
         float tuckK = 1.0 - 0.72 * smoothstep(0.06, 0.26, max(0.0, sweep));
-        float flap = fLim(uFinA.y * sin(ph) * tuckK, 0.22, 0.40);
+        float flap = fLim(uFinA.y * (0.82 + 0.34 * hh) * sin(ph) * tuckK, 0.22, 0.40);
+        float feather = fLim(0.18 * uFinA.y * w * (hh - 0.32) * cos(ph - 0.6), 0.16, 0.16);
         q = fRot(q, vec3(0.0, 1.0, 0.0), sd * sweep); n = fRot(n, vec3(0.0, 1.0, 0.0), sd * sweep);
         q = fRot(q, vec3(0.0, 0.0, 1.0), sd * flap); n = fRot(n, vec3(0.0, 0.0, 1.0), sd * flap);
+        q = fRot(q, vec3(1.0, 0.0, 0.0), feather); n = fRot(n, vec3(1.0, 0.0, 0.0), feather);
       } else if (id < 5.5) {
         // pelvic fin: soft-limited inward sweep; upward (+flap) strictly limited so fin never stabs into ventral belly keel
-        float ph = uPhase * 0.5 + (sd > 0.0 ? 0.0 : 1.3) - w * 1.4;
+        float ph = uPhase * 0.5 + uFinA.z * 0.35 + (sd > 0.0 ? 0.0 : 1.35) - w * 1.4 - hh * 0.6;
         float sweep = fLim(uFinA.x * 0.45, 0.26, 0.20);
         float upCap = 0.06 * (1.0 - 0.85 * smoothstep(0.04, 0.20, max(0.0, sweep)));
-        float flap = fLim(uFinB.z * sin(ph) - 0.10 * max(0.0, uFinA.x), 0.24, max(0.008, upCap));
+        float flap = fLim(uFinB.z * (0.85 + 0.3 * hh) * sin(ph) - 0.10 * max(0.0, uFinA.x), 0.24, max(0.008, upCap));
         q = fRot(q, vec3(0.0, 1.0, 0.0), sd * sweep); n = fRot(n, vec3(0.0, 1.0, 0.0), sd * sweep);
         q = fRot(q, vec3(0.0, 0.0, 1.0), sd * flap); n = fRot(n, vec3(0.0, 0.0, 1.0), sd * flap);
       } else if (id < 6.5) {
-        // operculum: strictly outward (>= 0) one-way breathing flare, never collapsing inward into gill chamber
-        float gillOpen = fLim(max(0.0, uHead.y), 0.0, 0.26);
+        // operculum: strictly outward (>= 0) buccal-opercular breathing flare + ventral branchiostegal wave
+        float respWave = 0.86 + 0.26 * hh * (0.5 + 0.5 * sin(uHead2.w - hh * 1.35));
+        float gillOpen = fLim(max(0.0, uHead.y * respWave), 0.0, 0.28);
         float g = -sd * gillOpen * w;
         q = fRot(q, vec3(0.0, 1.0, 0.0), g); n = fRot(n, vec3(0.0, 1.0, 0.0), g);
       } else if (id < 7.5) {
@@ -1037,14 +1305,17 @@ const FISH_GLSL = `
     float s = 0.5 - p.z;
     float k = uWave.x;
     float ph = uPhase - k * s;
-    if (id > 0.5 && id < 1.5) ph -= uWave.w * w * (1.0 + 3.0 * abs(p.y));
+    float isCaudal = (id > 0.5 && id < 1.5) ? 1.0 : 0.0;
+    if (isCaudal > 0.5) ph -= uWave.w * w * (1.0 + 2.7 * abs(p.y) + 0.45 * hh);
     float sc = clamp(s, 0.0, 1.3);
     float E = uEnv.x + sc * (uEnv.y + sc * (uEnv.z + sc * uEnv.w));
     float dE = uEnv.y + sc * (2.0 * uEnv.z + 3.0 * sc * uEnv.w);
     float Eh = uEnv.x + SH * (uEnv.y + SH * (uEnv.z + SH * uEnv.w));
     float lat = uAmp * (E * sin(ph) - Eh * sin(uPhase - k * SH));
     float dlat = uAmp * (dE * sin(ph) - E * k * cos(ph));
-    n.z += dlat * n.x;
+    // silky caudal fin tip inertial lag & trailing-edge follow-through whip
+    float tailFlex = isCaudal * uFinB.w * w * w * (0.72 + 0.48 * hh);
+    n.z += (dlat + isCaudal * uFinB.w * w * 6.2) * n.x;
     float tl = smoothstep(0.72, 1.05, s);
     p.y += uWave.y * tl * sin(ph + 1.2) + uLift * sc * sc * 0.25;
     // curvature: a circular arc from the hook station back
@@ -1053,7 +1324,7 @@ const FISH_GLSL = `
     float X, Zs;
     if (abs(kap) < 1e-3) { X = 0.5 * kap * dp * dp; Zs = dp; } else { X = (1.0 - cos(th)) / kap; Zs = sin(th) / kap; }
     Zs += min(d, 0.0);
-    float px = p.x + lat;
+    float px = p.x + lat + tailFlex;
     float ct = cos(th), st = sin(th);
     p = vec3(X + px * ct, p.y, (0.5 - SH) - Zs + px * st);
     n = vec3(n.x * ct - n.z * st, n.y, n.x * st + n.z * ct);
@@ -1066,27 +1337,104 @@ const FISH_GLSL = `
     n = normalize(n);
   }
 `;
-const SWIM_KEYS = ['uPhase', 'uAmp', 'uBend', 'uCurl', 'uLift', 'uEnv', 'uWave', 'uKap', 'uFinA', 'uFinB', 'uHead', 'uHead2'];
+const FISH_BODY_FRAG_GLSL = `
+  {
+    vec3 Vd = normalize( geometryViewDir );
+    // Smooth outer liquid mucus clearcoat normal over micro-relief imbricated scale normal
+    vec3 Nfilm = normalize( mix( geometryNormal, normal, 0.24 ) );
+    float NoVf = clamp( dot( Nfilm, Vd ), 0.0, 1.0 );
+    float NoVs = clamp( dot( normal, Vd ), 0.0, 1.0 );
+    float fresnelFilm = pow( 1.0 - NoVf, 4.2 );
+    float fresnelWide = pow( 1.0 - NoVf, 2.3 );
+    float vSym = min( vFishUv.y, 1.0 - vFishUv.y );
+    float flankBand = exp( -pow( ( vSym - 0.27 ) / 0.135, 2.0 ) );
+    float latRibbon = exp( -pow( ( vSym - 0.285 ) / 0.055, 2.0 ) ) * smoothstep( 0.03, 0.10, vFishUv.x ) * ( 1.0 - smoothstep( 0.72, 0.84, vFishUv.x ) );
+    float scaleTilt = length( normal - geometryNormal );
+
+    // 1) Lateral-line & scale guanine spectral iridescence Fresnel
+    float iriAng = smoothstep( 0.08, 0.86, 1.0 - NoVs );
+    float iriPhase = ( 1.0 - NoVs ) * 5.4 + dot( normal - geometryNormal, vec3( 2.1, 2.6, 1.4 ) ) + vFishUv.x * 1.9 + vSym * 3.2;
+    vec3 guanineSpec = 0.5 + 0.5 * cos( iriPhase + vec3( 0.0, 2.094, 4.188 ) );
+    guanineSpec = mix( vec3( 0.92, 0.97, 1.0 ), vec3( 1.05, 0.94, 0.72 ) * 0.45 + guanineSpec * vec3( 0.78, 1.04, 1.12 ), 0.76 );
+    float iriMask = uWet.y * iriAng * ( 0.28 + 0.72 * flankBand + 0.50 * latRibbon ) * ( 0.55 + 0.85 * clamp( scaleTilt * 2.4, 0.0, 1.0 ) );
+    outgoingLight += diffuseColor.rgb * guanineSpec * iriMask * 0.42 + guanineSpec * iriMask * ( 0.042 + 0.078 * latRibbon );
+
+    // 2) Dual-lobe Wet Slime Clearcoat (razor-crisp liquid film glint + scale-edge sparkle + grazing water meniscus)
+    vec3 wetSpec = vec3( 0.0 );
+    #if NUM_DIR_LIGHTS > 0
+    for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+      vec3 Ld = directionalLights[ i ].direction;
+      vec3 Lc = directionalLights[ i ].color;
+      vec3 Hd = normalize( Ld + Vd );
+      float NoLf = max( dot( Nfilm, Ld ), 0.0 );
+      float NoHf = max( dot( Nfilm, Hd ), 0.0 );
+      float NoHs = max( dot( normal, Hd ), 0.0 );
+      float sharpLobe = pow( NoHf, 340.0 ) * 1.32 + pow( NoHs, mix( 90.0, 220.0, uWet.w ) ) * ( 0.40 + 0.55 * uWet.w );
+      float softPool = pow( NoHf, 28.0 ) * 0.082;
+      float rimBack = pow( clamp( dot( -Ld, Vd ) * 0.55 + 0.45, 0.0, 1.0 ), 2.6 ) * fresnelFilm;
+      wetSpec += Lc * ( ( sharpLobe + softPool ) * NoLf * ( 0.30 + 0.70 * fresnelWide + 0.22 ) + rimBack * vec3( 0.86, 0.98, 1.05 ) * 0.44 );
+    }
+    #endif
+    vec3 meniscusTint = mix( vec3( 0.68, 0.93, 1.02 ), vec3( 1.02, 0.90, 0.70 ), smoothstep( 0.18, 0.46, vSym ) );
+    outgoingLight += wetSpec * uWet.x * 0.34 + meniscusTint * fresnelFilm * uWet.x * 0.095;
+  }
+`;
+const FISH_FIN_FRAG_GLSL = `
+  {
+    vec3 Vd = normalize( geometryViewDir );
+    vec3 Nf = normalize( normal );
+    float thin = smoothstep( 0.04, 0.88, vFishUv.x );
+    float webThin = thin * ( 0.55 + 0.65 * ( 1.0 - clamp( diffuseColor.a, 0.0, 1.0 ) ) );
+    vec3 sssTint = mix( diffuseColor.rgb + vec3( 0.06, 0.03, 0.01 ), max( diffuseColor.rgb, vec3( 0.24, 0.14, 0.08 ) ) * vec3( 1.32, 1.02, 0.78 ), 0.48 );
+    vec3 finGlow = vec3( 0.0 );
+    #if NUM_DIR_LIGHTS > 0
+    for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+      vec3 Ld = directionalLights[ i ].direction;
+      vec3 Lc = directionalLights[ i ].color;
+      float trans = pow( clamp( dot( -Ld, Vd ) * 0.62 + 0.38, 0.0, 1.0 ), 2.2 ) * ( 0.35 + 0.65 * ( 1.0 - abs( dot( Nf, Ld ) ) ) );
+      vec3 Hd = normalize( Ld + Vd );
+      float wetRay = pow( max( abs( dot( Nf, Hd ) ), 0.0 ), 120.0 ) * 0.22;
+      finGlow += Lc * ( sssTint * trans * webThin * 0.75 + vec3( 0.95, 0.98, 1.0 ) * wetRay * uWet.x );
+    }
+    #endif
+    float rimF = pow( 1.0 - abs( dot( Nf, Vd ) ), 3.2 );
+    outgoingLight += finGlow * uWet.z + sssTint * rimF * thin * uWet.z * 0.085;
+  }
+`;
+const SWIM_KEYS = ['uPhase', 'uAmp', 'uBend', 'uCurl', 'uLift', 'uEnv', 'uWave', 'uKap', 'uFinA', 'uFinB', 'uHead', 'uHead2', 'uWet'];
 function makeSwimUniforms() {
   return {
     uPhase: { value: 0 }, uAmp: { value: 0 }, uBend: { value: 0 }, uCurl: { value: 0 }, uLift: { value: 0 },
     uEnv: { value: new THREE.Vector4(0.3, -0.9, 1.6, 0) }, uWave: { value: new THREE.Vector4(7, 0, 0, 0) },
     uKap: { value: new THREE.Vector4() }, uFinA: { value: new THREE.Vector4() }, uFinB: { value: new THREE.Vector4() },
-    uHead: { value: new THREE.Vector4() }, uHead2: { value: new THREE.Vector4() }
+    uHead: { value: new THREE.Vector4() }, uHead2: { value: new THREE.Vector4() },
+    uWet: { value: new THREE.Vector4(1.0, 0.55, 0.95, 0.65) }
   };
 }
-function swimify(mat, U) {
+function swimify(mat, U, shadeMode = 'part') {
   mat.userData.u = U;
+  mat.userData.shadeMode = shadeMode;
   mat.onBeforeCompile = (sh) => {
     for (const k of SWIM_KEYS) sh.uniforms[k] = U[k];
+    const needFrag = shadeMode === 'body' || shadeMode === 'fin';
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\n' + FISH_GLSL)
+      .replace('#include <common>', '#include <common>\n' + (needFrag ? 'varying vec2 vFishUv;\n' : '') + FISH_GLSL)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         { vec3 fp = position; fishDeform(fp, objectNormal); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${needFrag ? 'vFishUv = uv;' : ''}
         { vec3 fn = vec3(0.0, 0.0, 1.0); fishDeform(transformed, fn); }`);
+    if (shadeMode === 'body') {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uWet;\nvarying vec2 vFishUv;')
+        .replace('#include <opaque_fragment>', FISH_BODY_FRAG_GLSL + '\n#include <opaque_fragment>');
+    } else if (shadeMode === 'fin') {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uWet;\nvarying vec2 vFishUv;')
+        .replace('#include <opaque_fragment>', FISH_FIN_FRAG_GLSL + '\n#include <opaque_fragment>');
+    }
   };
-  mat.customProgramCacheKey = () => 'fish-swim-r6';
+  mat.customProgramCacheKey = () => `fish-swim-${shadeMode}-r7`;
   return mat;
 }
 
@@ -1720,32 +2068,73 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
   switch (slot) {
     case 'body': {
       const skin = paintSkin(lookId, L, variant);
-      return swimify(new THREE.MeshPhysicalMaterial({
+      const scaleNorm = L.scale > 0 ? 1.05 : 0.38;
+      const bodyMat = swimify(new THREE.MeshPhysicalMaterial({
         map: skin.map, roughnessMap: skin.bump,
-        normalMap: skin.normal, normalScale: new THREE.Vector2(L.scale > 0 ? 1.0 : 0.35, L.scale > 0 ? 1.0 : 0.35),
-        roughness: lerp(0.45, 0.28, L.silver), metalness: L.silver * 0.22,
-        clearcoat: 0.85, clearcoatRoughness: 0.18,
-        clearcoatNormalMap: skin.normal, clearcoatNormalScale: new THREE.Vector2(0.55, 0.55),
-        iridescence: L.silver * 0.45, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 520],
-        sheen: 0.15, sheenColor: new THREE.Color(L.flank), sheenRoughness: 0.5
-      }), U);
+        bumpMap: skin.bump, bumpScale: 0.011,
+        normalMap: skin.normal, normalScale: new THREE.Vector2(scaleNorm, scaleNorm),
+        roughness: lerp(0.40, 0.22, L.silver), metalness: L.silver * 0.25 + (L.gold ? 0.12 : 0),
+        ior: 1.38,
+        clearcoat: 0.94, clearcoatRoughness: L.scale > 0 ? 0.10 : 0.065,
+        clearcoatNormalMap: skin.normal, clearcoatNormalScale: new THREE.Vector2(0.46, 0.46),
+        iridescence: clamp(0.18 + L.silver * 0.48 + (L.gold ? 0.18 : 0), 0.18, 0.78),
+        iridescenceIOR: 1.36, iridescenceThicknessRange: [165, 540],
+        sheen: 0.20, sheenColor: new THREE.Color(L.flank).lerp(new THREE.Color('#dff6ff'), 0.28), sheenRoughness: 0.42
+      }), U, 'body');
+      const customStem = resolveSkinStem(lookId);
+      if (customStem) {
+        applyOptionalCustomStem(bodyMat, 'bumpMap', customStem, {
+          repeat: [1, 2],
+          srgb: false,
+          onApply: (m, t) => {
+            t.wrapS = THREE.RepeatWrapping;
+            t.wrapT = THREE.MirroredRepeatWrapping;
+            t.needsUpdate = true;
+            m.bumpScale = 0.012;
+          }
+        });
+      }
+      return bodyMat;
     }
     case 'finSoft':
-    case 'finSpiny':
-      return swimify(new THREE.MeshPhysicalMaterial({
-        map: finTextureFor(L, slot === 'finSpiny'), transparent: true, side: THREE.DoubleSide, depthWrite: false,
-        roughness: 0.5, clearcoat: 0.6, clearcoatRoughness: 0.2, opacity: 1
-      }), U);
+    case 'finSpiny': {
+      const fTex = finTextureFor(L, slot === 'finSpiny');
+      const finMat = swimify(new THREE.MeshPhysicalMaterial({
+        map: fTex,
+        bumpMap: fTex.userData && fTex.userData.finBump ? fTex.userData.finBump : null,
+        bumpScale: 0.0045,
+        transparent: true, side: THREE.DoubleSide, depthWrite: false,
+        roughness: 0.36, clearcoat: 0.86, clearcoatRoughness: 0.11,
+        iridescence: clamp(0.12 + L.silver * 0.24, 0.12, 0.42), iridescenceIOR: 1.34,
+        opacity: 1
+      }), U, 'fin');
+      const finStem = resolveOptionalStem(FIN_RAYS_STEM);
+      if (finStem) {
+        applyOptionalCustomStem(finMat, 'bumpMap', finStem, {
+          srgb: false,
+          onApply: (m) => { m.bumpScale = 0.006; }
+        });
+      }
+      return finMat;
+    }
     case 'spine':
-      return swimify(new THREE.MeshStandardMaterial({ color: new THREE.Color(L.fin).multiplyScalar(0.7), roughness: 0.45 }), U);
+      return swimify(new THREE.MeshStandardMaterial({ color: new THREE.Color(L.fin).multiplyScalar(0.7), roughness: 0.38 }), U);
     case 'adipose':
-      return swimify(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(L.back), roughness: 0.4, side: THREE.DoubleSide, clearcoat: 1 }), U);
+      return swimify(new THREE.MeshPhysicalMaterial({ color: new THREE.Color(L.back), roughness: 0.32, side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.08 }), U, 'fin');
     case 'finlet':
-      return swimify(new THREE.MeshStandardMaterial({ color: 0xf0c020, roughness: 0.4, side: THREE.DoubleSide, metalness: 0.2 }), U);
-    case 'gill':
-      return swimify(new THREE.MeshPhysicalMaterial({ color: 0x7a1c1e, roughness: 0.42, clearcoat: 0.8, clearcoatRoughness: 0.25, side: THREE.DoubleSide }), U);
-    case 'lam':
-      return swimify(new THREE.MeshPhysicalMaterial({ color: 0xb8302e, roughness: 0.38, clearcoat: 0.6, side: THREE.DoubleSide }), U);
+      return swimify(new THREE.MeshStandardMaterial({ color: 0xf0c020, roughness: 0.34, side: THREE.DoubleSide, metalness: 0.25 }), U);
+    case 'gill': {
+      const gillMat = swimify(new THREE.MeshPhysicalMaterial({ color: 0x7a1c1e, roughness: 0.34, clearcoat: 0.92, clearcoatRoughness: 0.12, side: THREE.DoubleSide }), U);
+      const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
+      if (gillStem) applyOptionalCustomStem(gillMat, 'bumpMap', gillStem, { srgb: false, onApply: (m) => { m.bumpScale = 0.006; } });
+      return gillMat;
+    }
+    case 'lam': {
+      const lamMat = swimify(new THREE.MeshPhysicalMaterial({ color: 0xc4302c, roughness: 0.30, clearcoat: 0.88, clearcoatRoughness: 0.10, side: THREE.DoubleSide }), U, 'fin');
+      const gillStem = resolveOptionalStem(GILL_DETAIL_STEM);
+      if (gillStem) applyOptionalCustomStem(lamMat, 'bumpMap', gillStem, { srgb: false, onApply: (m) => { m.bumpScale = 0.005; } });
+      return lamMat;
+    }
     case 'iris':
       return swimify(new THREE.MeshPhysicalMaterial({ map: eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040'), roughness: 0.25, clearcoat: 0.3, iridescence: L.glassEye ? 0.8 : 0, side: THREE.DoubleSide }), U);
     case 'ball':
@@ -1838,7 +2227,11 @@ function getFishTemplate(lookId, L, hi) {
     sh.quadraticCurveTo(r0 + 0.02, 0, r0, -hy);
     sh.root = [r0 + 0.03, 0];
     const tail = finMesh(sh, fm);
-    tail.userData.rig = (x, y, z, o) => { o.id = 1; o.w = clamp((r0 + 0.01 - z) / 0.22, 0, 1.3); };
+    tail.userData.rig = (x, y, z, o) => {
+      o.id = 1;
+      o.w = clamp((r0 + 0.01 - z) / 0.22, 0, 1.3);
+      o.h = clamp(Math.abs(y) / Math.max(0.05, hy * 1.85), 0, 1.25);
+    };
     group.add(tail);
   }
   // dorsal
@@ -1924,14 +2317,24 @@ function getFishTemplate(lookId, L, hi) {
     pec.rotation.set(0, -side * pecYaw, side * 0.30);
     const root = pec.position.clone();
     group.add(bake(pec));
-    pec.userData.rig = (x, y, z, o) => { o.id = 4; o.side = side; o.w = clamp(Math.hypot(x - root.x, y - root.y, z - root.z) / 0.15, 0, 1.2); o.px = root.x; o.py = root.y; o.pz = root.z; };
+    pec.userData.rig = (x, y, z, o) => {
+      o.id = 4; o.side = side;
+      o.w = clamp(Math.hypot(x - root.x, y - root.y, z - root.z) / 0.15, 0, 1.2);
+      o.h = clamp(1 - (y - (root.y - 0.045)) / 0.095, 0, 1);
+      o.px = root.x; o.py = root.y; o.pz = root.z;
+    };
     const pel = finMesh([[0.014, 0.012], [-0.026, 0.006], [-0.076, -0.034], [-0.040, -0.044], [0.014, -0.016]], fm);
     const F2 = surfaceFrame(L, O, 0.50, side > 0 ? 0.072 : 0.928);
     pel.position.copy(F2.P).addScaledVector(F2.n, -0.006);
     pel.rotation.set(0, -side * 0.38, side * 0.48);
     const root2 = pel.position.clone();
     group.add(bake(pel));
-    pel.userData.rig = (x, y, z, o) => { o.id = 5; o.side = side; o.w = clamp(Math.hypot(x - root2.x, y - root2.y, z - root2.z) / 0.08, 0, 1.2); o.px = root2.x; o.py = root2.y; o.pz = root2.z; };
+    pel.userData.rig = (x, y, z, o) => {
+      o.id = 5; o.side = side;
+      o.w = clamp(Math.hypot(x - root2.x, y - root2.y, z - root2.z) / 0.08, 0, 1.2);
+      o.h = clamp(1 - (y - (root2.y - 0.044)) / 0.060, 0, 1);
+      o.px = root2.x; o.py = root2.y; o.pz = root2.z;
+    };
   }
 
   /* ---- the gill cover: a plate of skin hinged at its front edge under the preopercle ridge.
@@ -1970,7 +2373,7 @@ function getFishTemplate(lookId, L, hi) {
             x -= nx * (gap + 0.0008) * k; y -= ny * (gap + 0.0008) * k; z += 0.0018 * k;
           }
           pos.push(x, y, z); uv2.push(uc, v);
-          R.push(6, 0.35 + 0.65 * (1 - edgeT), side, 0); Pv.push(...pv);
+          R.push(6, 0.35 + 0.65 * (1 - edgeT), side, 1 - t); Pv.push(...pv);
         }
       }
       for (let it = 0; it < NT; it++) for (let ic = 0; ic < cols - 1; ic++) {
@@ -2414,8 +2817,8 @@ export function warmFishLook(lookId, detail = 1) {
   const skin = paintSkin(k, L, 0);
   pushTex(skin.map); pushTex(skin.bump); pushTex(skin.normal);
   for (const p of tpl.parts) {
-    if (p.slot === 'finSoft') pushTex(finTextureFor(L, false));
-    else if (p.slot === 'finSpiny') pushTex(finTextureFor(L, true));
+    if (p.slot === 'finSoft') { const ft = finTextureFor(L, false); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
+    else if (p.slot === 'finSpiny') { const ft = finTextureFor(L, true); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
     else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040'));
     else if (p.slot === 'cavity') pushTex(cavityTexture(L));
   }
@@ -2427,7 +2830,18 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
   const L = LOOKS[k];
   if (L.kind) {
     const sf = buildSeafood(k, L, { variant, detail });
-    if (sf) return sf;
+    if (sf) {
+      sf.group.traverse((o) => {
+        if (!o.isMesh || !o.material || o.material.clearcoat === undefined) return;
+        o.material.clearcoat = Math.max(o.material.clearcoat || 0, 0.90);
+        o.material.clearcoatRoughness = Math.min(o.material.clearcoatRoughness ?? 0.16, 0.095);
+        if (k === 'squid' || k === 'shrimp') {
+          o.material.iridescence = Math.max(o.material.iridescence || 0, k === 'squid' ? 0.36 : 0.24);
+          o.material.iridescenceIOR = 1.35;
+        }
+      });
+      return sf;
+    }
   }
   const hi = detail > 0.5;
   const tpl = getFishTemplate(k, L, hi);
@@ -2435,6 +2849,8 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
   const style = styleOf(L, k);
   U.uEnv.value.set(style.c[0], style.c[1], style.c[2], style.c[3]);
   U.uWave.value.x = (Math.PI * 2) / style.lam;
+  const iriSpecies = clamp(0.26 + L.silver * 0.52 + (L.gold ? 0.24 : 0) + (L.pattern && L.pattern.glow ? 0.16 : 0), 0.24, 0.92);
+  U.uWet.value.set(1.0, iriSpecies, 0.95, L.scale > 0 ? 1.0 : 0.42);
   const group = new THREE.Group();
   const matBySlot = {};
   for (const p of tpl.parts) {
@@ -2450,7 +2866,11 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
 
   /* ---------- the swim: a small state machine driven by speed / struggle / bend ---------- */
   const seed = (hashStr(k) % 997) * 0.013 + (BUILD_N++) * 1.731;
-  const ST = { t: null, ph: seed * 3, pec: seed * 5, resp: seed * 7, f: 1, amp: 0, pfold: 0.2, flap: 0.1, dfold: 0.3, alarm: 0, gape: 0, gill: 0 };
+  const ST = {
+    t: null, ph: seed * 3, pec: seed * 5, resp: seed * 7,
+    f: 1, amp: 0, pfold: 0.2, flap: 0.1, dfold: 0.3, alarm: 0, gape: 0, gill: 0,
+    kapPrev: null, turnPrev: null, tailLag: 0, tailVel: 0
+  };
   const dType = DORSAL_FOLD[L.dorsal] ?? 0.7;
   const stiff = style === STYLES.thunniform;
   // species-adaptive C2 soft-knee curvature ceiling: high-backed deep/thick species (bream, tilapia,
@@ -2527,47 +2947,73 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
       ST.amp += (aT - ST.amp) * k1(D ? 0.04 : 0.2);
       ST.alarm += (Math.max(alarmT, struggle > 0.5 ? struggle : 0) - ST.alarm) * k1(alarmT > ST.alarm ? 0.06 : 1.2);
       if (fresh) ST.ph = Math.PI * 2 * ST.f * t + seed * 3; else ST.ph += Math.PI * 2 * ST.f * dt;
-      // breathing: water in through the mouth, out under the gill covers half a cycle later
-      const gulp = clamp(o.gulp || 0, 0, 1.2);
-      const stress = clamp(Math.max(struggle * 1.1, ST.alarm * 0.8, run * 0.45, gulp), 0, 1);
-      const respF = (0.7 + 1.5 * stress) * clamp(Math.pow(0.4 / len, 0.2), 0.75, 1.35);
+      // breathing: buccal-opercular two-phase pump (water/air in through mouth, out under gill covers ~115 deg later)
+      const isDead = !!o.dead;
+      const gulp = isDead ? 0 : clamp(o.gulp || 0, 0, 1.2);
+      const stress = isDead ? 0 : clamp(Math.max(struggle * 1.1, ST.alarm * 0.8, run * 0.45, gulp), 0, 1);
+      const respF = isDead ? 0 : (0.78 + 1.45 * stress) * clamp(Math.pow(0.4 / len, 0.2), 0.75, 1.35);
       if (fresh) ST.resp = Math.PI * 2 * respF * t + seed * 7; else ST.resp += Math.PI * 2 * respF * dt;
       const r = ST.resp;
-      let gape = (0.05 + 0.26 * stress) * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r)), 1.6);
-      if (gulp > 0) gape = Math.max(gape, gulp * (0.18 + 0.72 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r * 0.8 + 0.5)), 2.2)));
+      // occasional deeper sigh/gasp modulation when breathing slowly or held in air
+      const deepBreath = 1 + 0.24 * Math.pow(Math.max(0, Math.sin(r * 0.25 + seed)), 3);
+      let gape = isDead ? 0.14 : (0.075 + 0.26 * stress) * deepBreath * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r)), 1.5);
+      if (gulp > 0) gape = Math.max(gape, gulp * (0.20 + 0.72 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r * 0.85 + 0.45)), 2.0)));
       if (o.gape != null) gape = Math.max(gape, o.gape);
       gape = clamp(gape, 0, 1);
-      // strictly non-negative outward gill flare so operculum never indents into gill chamber floor
-      const gill = Math.max(0, (0.045 + 0.21 * stress + 0.10 * gulp) * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r - 2.0)), 1.3));
-      // fins: soft-bounded inward fold & struggle flap so paired fins hug the flank/belly without penetrating
-      let pfT = clamp(0.12 + 0.36 * cruise + 0.38 * run - 0.38 * hover + struggle * 0.16, -0.22, 0.88);
+      // strictly non-negative outward gill flare with asymmetric expansion-plateau-settle profile
+      const gillPhase = 0.5 + 0.5 * Math.sin(r - 2.05 + 0.22 * Math.cos(r - 2.05));
+      const gill = isDead
+        ? 0.035
+        : Math.max(0, (0.072 + 0.19 * stress + 0.11 * gulp) * deepBreath * Math.pow(Math.max(0, gillPhase), 1.18));
+      // fins: soft-bounded inward fold & living pectoral sculling/fanning without flank penetration
+      let pfT = isDead ? 0.36 : clamp(0.08 + 0.38 * cruise + 0.38 * run - 0.36 * hover + struggle * 0.16 - gulp * 0.10, -0.22, 0.88);
       if (pf !== null) pfT = Math.min(0.92, pf);
-      ST.pfold += (pfT - ST.pfold) * k1(D ? 0.05 : 0.3);
-      const flapT = (D && D.tau > 0.42 && D.tau < 1.15 ? 0.03 : 0.34 * hover + 0.08 * (1 - hover) * (1 - run) + 0.02) + struggle * 0.18;
-      ST.flap += (flapT - ST.flap) * k1(0.25);
-      const fp = (1.1 + 0.8 * hover + struggle * 2) * Math.sqrt(sz);
+      ST.pfold += (pfT - ST.pfold) * k1(D ? 0.05 : 0.28);
+      const flapT = isDead ? 0 : (D && D.tau > 0.42 && D.tau < 1.15 ? 0.03 : 0.38 * hover + 0.10 * (1 - hover) * (1 - run) + 0.03 + gulp * 0.10) + struggle * 0.20;
+      ST.flap += (flapT - ST.flap) * k1(0.22);
+      const fp = isDead ? 0 : (1.22 + 0.85 * hover + gulp * 0.55 + struggle * 2.1) * Math.sqrt(sz);
       if (fresh) ST.pec = Math.PI * 2 * fp * t + seed * 5; else ST.pec += Math.PI * 2 * fp * dt;
-      let dfT = clamp(0.3 + 0.6 * run - 0.2 * hover - 1.0 * ST.alarm, 0, 1);
+      let dfT = isDead ? 0.55 : clamp(0.3 + 0.6 * run - 0.22 * hover - 1.0 * ST.alarm - gulp * 0.25, 0, 1);
       if (df !== null) dfT = df;
       ST.dfold += (dfT - ST.dfold) * k1(0.15);
       // whole-body motions: adaptive tanh soft saturation prevents high-bodied fish from tail-looping into their flank
       const curl = struggle * (1.2 * Math.sin(Math.PI * 2 * 1.4 * t + seed) + 0.38 * Math.sin(Math.PI * 2 * 3.1 * t + 2 * seed));
-      const micro = hover * (0.12 * Math.sin(0.53 * t + seed) + 0.06 * Math.sin(1.37 * t + 2 * seed));
+      const micro = isDead ? 0 : hover * (0.12 * Math.sin(0.53 * t + seed) + 0.06 * Math.sin(1.37 * t + 2 * seed));
       const kap = softKap(1.8 * bend + curl + kD + micro);
-      const turn = turnD + struggle * 0.18 * Math.sin(Math.PI * 2 * 2.2 * t + seed) + hover * 0.02 * Math.sin(0.41 * t + 3 * seed);
-      const pitch = hover * (0.022 * Math.sin(0.61 * t + seed) + 0.008 * Math.sin(1.9 * t + 4 * seed)) + struggle * 0.055 * Math.sin(Math.PI * 2 * 1.7 * t);
-      const rollA = 0.012 * hover + 0.04 * (1 - hover) * (1 - 0.4 * run) + 0.18 * struggle;
-      const roll = rollA * Math.sin(ST.ph + 1.1) + hover * 0.01 * Math.sin(0.7 * t + seed);
-      const eR = saccade(t, 1), eL = saccade(t, 2), fwd = 0.14 * ST.alarm;
+      const turn = turnD + struggle * 0.18 * Math.sin(Math.PI * 2 * 2.2 * t + seed) + (isDead ? 0 : hover * 0.02 * Math.sin(0.41 * t + 3 * seed));
+      const pitch = isDead ? 0 : hover * (0.022 * Math.sin(0.61 * t + seed) + 0.008 * Math.sin(1.9 * t + 4 * seed)) + struggle * 0.055 * Math.sin(Math.PI * 2 * 1.7 * t);
+      const rollA = isDead ? 0 : 0.012 * hover + 0.04 * (1 - hover) * (1 - 0.4 * run) + 0.18 * struggle;
+      const roll = isDead ? 0 : rollA * Math.sin(ST.ph + 1.1) + hover * 0.01 * Math.sin(0.7 * t + seed);
+      // caudal tip inertial follow-through (underdamped spring driven by body bend/turn/external showcase sway)
+      if (fresh || ST.kapPrev === null) {
+        ST.kapPrev = kap; ST.turnPrev = turn; ST.tailLag = 0; ST.tailVel = 0;
+      } else if (dt > 1e-5) {
+        const dtSafe = Math.min(dt, 0.05);
+        const dKap = (kap - ST.kapPrev) / Math.max(dt, 0.008);
+        const dTurn = (turn - ST.turnPrev) / Math.max(dt, 0.008);
+        const swayImp = clamp(o.sway || 0, -2.5, 2.5);
+        const targetLag = clamp(-dKap * 0.014 - dTurn * 0.020 + swayImp * 0.032, -0.075, 0.075);
+        ST.tailVel += ((targetLag - ST.tailLag) * 88 - ST.tailVel * 11.5) * dtSafe;
+        ST.tailLag = clamp(ST.tailLag + ST.tailVel * dtSafe, -0.085, 0.085);
+        ST.kapPrev = kap; ST.turnPrev = turn;
+      }
+      const tailFlutter = isDead ? 0 : (0.0035 * hover + 0.006 * struggle) * Math.sin(ST.ph - 1.55);
+      const eR = isDead ? [0, 0] : saccade(t, 1), eL = isDead ? [0, 0] : saccade(t, 2), fwd = 0.14 * ST.alarm;
+      if (o.wetness != null) U.uWet.value.x = o.wetness;
       U.uPhase.value = ST.ph;
-      U.uAmp.value = ST.amp;
+      U.uAmp.value = isDead ? 0 : ST.amp;
       U.uBend.value = bend; U.uCurl.value = curl; U.uLift.value = lift;
       U.uWave.value.set((Math.PI * 2) / style.lam, 0.004 * run + 0.004 * struggle, roll, (stiff ? 0.25 : 0.55) + 0.2 * run + lagX);
       U.uKap.value.set(kap, turn, pitch, 0);
       U.uFinA.value.set(ST.pfold * 0.34, ST.flap, ST.pec, ST.dfold * dType * 1.15);
-      U.uFinB.value.set(0.004 + 0.006 * smooth01(0, 1.5, speed) + 0.01 * struggle, 0.012 + 0.008 * speed + 0.02 * struggle, 0.05 + 0.10 * hover + 0.10 * struggle, 0);
+      U.uFinB.value.set(
+        0.005 + 0.006 * smooth01(0, 1.5, speed) + 0.011 * struggle,
+        0.012 + 0.008 * speed + 0.02 * struggle,
+        isDead ? 0 : 0.06 + 0.11 * hover + 0.11 * struggle,
+        ST.tailLag + tailFlutter
+      );
       U.uHead.value.set(gape * tpl.jAng, gill, eR[0] + fwd, eR[1]);
-      U.uHead2.value.set((PROTRUDE[k] || 0) * Math.pow(gape, 0.8), eL[0] + fwd, eL[1], 0);
+      U.uHead2.value.set((PROTRUDE[k] || 0) * Math.pow(gape, 0.8), eL[0] + fwd, eL[1], r);
       ST.gape = gape; ST.gill = gill;
     },
     state: ST,

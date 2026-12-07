@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { tex, clamp, lerp, rand } from './core_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, customTexRecord } from './customtex_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { buildShiba } from './critters_slimshi.js';
 import { bladeClump, foliageMaterial, scatterInstances, rockGeometry, rockMaterial, SHARED } from './nature_slimshi.js';
@@ -55,7 +55,7 @@ function planarDiscGeo(radius, segs = 40) {
   return g;
 }
 
-function buildDriftwoodGroup() {
+function buildDriftwoodGroup(bindCaustic = null) {
   const g = new THREE.Group();
   const barkMat = new THREE.MeshStandardMaterial({
     color: 0x4b3120,
@@ -63,9 +63,10 @@ function buildDriftwoodGroup() {
     map: tex('bark_albedo_slimshi.jpg', { repeat: 2 }),
     normalMap: tex('bark_normal_slimshi.jpg', { srgb: false, repeat: 2 })
   });
+  if (bindCaustic) bindCaustic(barkMat, '0.58, 0.90, 0.78', 'aq-caustic-driftwood-r1', 0.36);
   const branches = [
     [[[-0.65, 0.04, -0.18], [-0.42, 0.19, -0.10], [-0.12, 0.36, -0.04], [0.16, 0.48, 0.05]], 0.042, 0.011],
-    [[[-0.44, 0.17, -0.10], [-0.28, 0.30, 0.10], [-0.08, 0.41, 0.20]], 0.026, 0.008],
+    [[[-0.44, 0.17, -0.10], [-0.28, 0.30, -0.02 + 0.12], [-0.08, 0.41, 0.20]], 0.026, 0.008],
     [[[-0.35, 0.13, -0.12], [-0.52, 0.28, -0.26], [-0.68, 0.42, -0.30]], 0.024, 0.007],
     [[[0.52, 0.04, -0.22], [0.36, 0.16, -0.12], [0.22, 0.26, -0.02]], 0.032, 0.009]
   ];
@@ -88,9 +89,10 @@ function buildDriftwoodGroup() {
   return g;
 }
 
-function buildCoralCluster(seed, mainHex, tipHex, scale = 1) {
+function buildCoralCluster(seed, mainHex, tipHex, scale = 1, bindCaustic = null) {
   const g = new THREE.Group();
   const coralMat = new THREE.MeshStandardMaterial({ color: mainHex, roughness: 0.62, metalness: 0.04 });
+  if (bindCaustic) bindCaustic(coralMat, '0.44, 0.88, 1.00', `aq-caustic-coral-${seed}`, 0.34);
   const polypMat = new THREE.MeshStandardMaterial({ color: tipHex, roughness: 0.48, emissive: tipHex, emissiveIntensity: 0.08 });
   const tipGeo = new THREE.SphereGeometry(0.016, 8, 6);
   tipGeo.userData.shared = true;
@@ -161,36 +163,56 @@ export function createAquarium(engine) {
   lamp.position.set(2.4, 1.95, 1.25);
   scene.add(lamp);
 
-  // Substrates with live caustics: freshwater riverbed pebble-sand vs saltwater aragonite coral-sand
-  const attachCaustics = (mat, rgbVec, key) => {
+  // Shared refractive caustic uniforms (high-res Voronoi tile with SHARED.uCaustic instant fallback)
+  const uAqTime = { value: 0 };
+  const uCausticMap = { value: SHARED.uCaustic.value };
+  const uCausticTopY = { value: TANK.y + TANK.h - 0.065 };
+  const uCausticCol = { value: new THREE.Color(0.58, 0.96, 0.84) };
+  const uPixScale = { value: 720 };
+  const causticRec = customTexRecord('water_caustics_tile_slimshi.jpg', { srgb: false, clampEdge: false });
+  if (causticRec.loaded) uCausticMap.value = causticRec.tex;
+  else if (!causticRec.failed) causticRec.clones.push((t) => { uCausticMap.value = t; });
+
+  // Substrates & submerged hardscape with normal-aware underwater refractive caustics
+  const attachCaustics = (mat, rgbVec, key, strength = 0.44) => {
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = SHARED.uTime; sh.uniforms.uCaustic = SHARED.uCaustic;
+      sh.uniforms.uTime = uAqTime;
+      sh.uniforms.uCaustic = uCausticMap;
+      sh.uniforms.uCausticTopY = uCausticTopY;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * objectNormal);');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uTime; uniform sampler2D uCaustic;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;\nuniform float uTime;\nuniform float uCausticTopY;\nuniform sampler2D uCaustic;')
         .replace('#include <map_fragment>', `#include <map_fragment>
-          float c1 = texture2D(uCaustic, vWp.xz * 1.35 + vec2(uTime * 0.04, uTime * 0.03)).r;
-          float c2 = texture2D(uCaustic, vWp.xz * 1.12 - vec2(uTime * 0.03, -uTime * 0.022)).r;
-          diffuseColor.rgb += vec3(${rgbVec}) * smoothstep(0.12, 0.88, min(c1, c2)) * 0.40;`);
+          {
+            float subMask = smoothstep(uCausticTopY + 0.008, uCausticTopY - 0.045, vWp.y);
+            float upFace = smoothstep(-0.18, 0.82, normalize(vWn).y);
+            vec2 cUvA = vWp.xz * 1.42 + vec2(uTime * 0.044, uTime * 0.031) + vWp.y * 0.18;
+            vec2 cUvB = vWp.xz * 1.16 - vec2(uTime * 0.034, -uTime * 0.024) - vWp.y * 0.14;
+            float c1 = texture2D(uCaustic, cUvA).r;
+            float c2 = texture2D(uCaustic, cUvB).r;
+            float web = smoothstep(0.10, 0.86, min(c1, c2)) + 0.36 * pow(max(0.0, c1 * c2), 1.6);
+            diffuseColor.rgb += vec3(${rgbVec}) * web * (${strength.toFixed(2)}) * subMask * (0.28 + 0.72 * upFace);
+          }`);
     };
     mat.customProgramCacheKey = () => key;
   };
 
   const sandMat = new THREE.MeshStandardMaterial({ map: tex('sand_albedo_slimshi.jpg', { repeat: 0.6 }), roughness: 0.92 });
   applyCustomMap(sandMat, 'map', 'riverbed_pebbles_sand_slimshi.jpg', { repeat: [2.4, 1.1], srgb: true });
-  attachCaustics(sandMat, '0.54, 0.88, 0.82', 'aq-caustic-fresh-r2');
+  attachCaustics(sandMat, '0.58, 0.94, 0.84', 'aq-caustic-fresh-r3', 0.50);
 
   const coralSandMat = new THREE.MeshStandardMaterial({
     color: 0xe8e0cf,
     map: tex('sand_albedo_slimshi.jpg', { repeat: 2.2 }),
     roughness: 0.86
   });
-  attachCaustics(coralSandMat, '0.36, 0.80, 1.00', 'aq-caustic-salt-r2');
+  attachCaustics(coralSandMat, '0.40, 0.86, 1.00', 'aq-caustic-salt-r3', 0.52);
 
   const mossRockMat = rockMaterial(0x8c9288);
   applyCustomMap(mossRockMat, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.5, 1.5], srgb: true });
+  attachCaustics(mossRockMat, '0.56, 0.92, 0.82', 'aq-caustic-mossrock-r1', 0.40);
 
   const basaltRockMat = new THREE.MeshStandardMaterial({
     color: 0x262f3a,
@@ -199,7 +221,10 @@ export function createAquarium(engine) {
     map: tex('concrete_albedo_slimshi.jpg', { repeat: 2 }),
     normalMap: tex('bark_normal_slimshi.jpg', { srgb: false, repeat: 2 })
   });
+  attachCaustics(basaltRockMat, '0.42, 0.86, 1.00', 'aq-caustic-basalt-r1', 0.36);
+
   const corallineRockMat = rockMaterial(0x564868);
+  attachCaustics(corallineRockMat, '0.44, 0.88, 1.00', 'aq-caustic-coralline-r1', 0.42);
 
   /* ======================================================================
      SCENE A: INDOOR GALLERY GIANT TANK ('tank' — fresh Amano vs salt Reef)
@@ -303,7 +328,7 @@ export function createAquarium(engine) {
     rk.castShadow = rk.receiveShadow = true;
     freshTankDecor.add(rk);
   }
-  const driftwood = buildDriftwoodGroup();
+  const driftwood = buildDriftwoodGroup(attachCaustics);
   driftwood.position.y = TANK.y + 0.03;
   freshTankDecor.add(driftwood);
 
@@ -335,7 +360,7 @@ export function createAquarium(engine) {
     [0.82, -0.24, 0xe26488, 0xffc0d0, 0.90]
   ];
   tankCorals.forEach(([cx, cz, c1, c2, sc], idx) => {
-    const cr = buildCoralCluster(20 + idx, c1, c2, sc);
+    const cr = buildCoralCluster(20 + idx, c1, c2, sc, attachCaustics);
     cr.position.set(cx, TANK.y + 0.08, cz);
     saltTankDecor.add(cr);
   });
@@ -348,17 +373,213 @@ export function createAquarium(engine) {
     { x: 1.04, y: TANK.y + 0.05, z: -0.30, s: 1.20 }
   ]));
 
-  // Dual airstone micro-bubble curtain
-  const BN = 96;
+  // Animated Refractive Caustics Light Projection Overlay + Oceanarium Volumetric Light Curtain
+  const causticOverlayGeo = new THREE.PlaneGeometry(TANK.w - 0.036, TANK.d - 0.036, 44, 18);
+  const cop = causticOverlayGeo.attributes.position;
+  for (let i = 0; i < cop.count; i++) {
+    cop.setZ(i, Math.sin(cop.getX(i) * 2.8) * 0.022 + (cop.getY(i) + TANK.d / 2) * 0.10 + 0.008);
+  }
+  causticOverlayGeo.computeVertexNormals();
+  causticOverlayGeo.userData.shared = true;
+
+  const tankCausticMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    uniforms: {
+      uTime: uAqTime,
+      uCaustic: uCausticMap,
+      uCol: uCausticCol,
+      uHalf: { value: new THREE.Vector2(TANK.w * 0.5 - 0.02, TANK.d * 0.5 - 0.02) }
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vWp;
+      varying vec2 vLocalXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWp = wp.xyz;
+        vLocalXZ = vec2(position.x, -position.y);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform float uTime;
+      uniform sampler2D uCaustic;
+      uniform vec3 uCol;
+      uniform vec2 uHalf;
+      varying vec3 vWp;
+      varying vec2 vLocalXZ;
+
+      float waveFilament(vec2 p, float t) {
+        vec2 q = p * 4.6;
+        float w1 = sin(q.x * 1.35 + sin(q.y * 1.45 + t * 1.15) + t * 0.92);
+        float w2 = cos(q.y * 1.55 - sin(q.x * 1.25 - t * 0.88) + t * 1.08);
+        return pow(clamp(1.0 - abs(w1 + w2) * 0.52, 0.0, 1.0), 3.2);
+      }
+
+      void main() {
+        vec2 uvA = vWp.xz * 1.38 + vec2(uTime * 0.046, uTime * 0.032);
+        vec2 uvB = vWp.xz * 1.12 - vec2(uTime * 0.036, -uTime * 0.026);
+        float cA = texture2D(uCaustic, uvA).r;
+        float cB = texture2D(uCaustic, uvB).r;
+        float texNet = smoothstep(0.14, 0.88, min(cA, cB)) + 0.42 * pow(max(0.0, cA * cB), 1.5);
+        float procNet = waveFilament(vWp.xz, uTime) * 0.55 + waveFilament(vWp.xz * 1.42 + 1.7, -uTime * 0.82) * 0.35;
+        float net = clamp(texNet * 0.72 + procNet * 0.62, 0.0, 1.4);
+
+        // Soft tank glass perimeter vignette + overhead spot spotlight falloff
+        vec2 edge = smoothstep(uHalf, uHalf - vec2(0.16, 0.12), abs(vLocalXZ));
+        float spot = 1.0 - smoothstep(0.15, 1.35, length(vLocalXZ * vec2(0.75, 1.15)));
+        float alpha = net * edge.x * edge.y * (0.38 + 0.62 * spot) * 0.34;
+        // Subtle chromatic dispersion warmth along bright caustic crests
+        vec3 rgb = uCol * (0.88 + 0.28 * net) + vec3(0.14, 0.09, 0.02) * pow(clamp(net, 0.0, 1.0), 2.4);
+        gl_FragColor = vec4(rgb * alpha, alpha);
+      }
+    `
+  });
+  const tankCausticOverlay = new THREE.Mesh(causticOverlayGeo, tankCausticMat);
+  tankCausticOverlay.rotation.x = -Math.PI / 2;
+  tankCausticOverlay.position.y = TANK.y + 0.044;
+  tankCausticOverlay.renderOrder = 4;
+  tankGroup.add(tankCausticOverlay);
+
+  // Soft oceanarium overhead refractive light shafts through the indoor giant tank water column
+  const shaftMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: uAqTime,
+      uCaustic: uCausticMap,
+      uCol: uCausticCol
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      varying vec3 vWp;
+      varying vec3 vN;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWp = wp.xyz;
+        vN = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform float uTime;
+      uniform sampler2D uCaustic;
+      uniform vec3 uCol;
+      varying vec2 vUv;
+      varying vec3 vWp;
+      varying vec3 vN;
+      void main() {
+        vec3 V = normalize(cameraPosition - vWp);
+        float face = pow(abs(dot(normalize(vN), V)), 0.65);
+        float s1 = texture2D(uCaustic, vec2(vWp.x * 1.25 + uTime * 0.038, vUv.y * 0.35 - uTime * 0.05)).r;
+        float s2 = texture2D(uCaustic, vec2(vWp.x * 1.85 - uTime * 0.029, vUv.y * 0.28 - uTime * 0.036)).r;
+        float rays = smoothstep(0.22, 0.86, s1 * 0.6 + s2 * 0.55);
+        float vFade = pow(vUv.y, 1.35) * smoothstep(1.0, 0.86, vUv.y);
+        float hFade = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+        float a = rays * vFade * hFade * face * 0.085;
+        gl_FragColor = vec4(uCol * a, a);
+      }
+    `
+  });
+  const shaftGeo = new THREE.PlaneGeometry(TANK.w - 0.18, TANK.h - 0.14);
+  shaftGeo.userData.shared = true;
+  for (const [zOff, tiltX] of [[-0.16, 0.09], [0.06, -0.07]]) {
+    const shMesh = new THREE.Mesh(shaftGeo, shaftMat);
+    shMesh.position.set(0, TANK.y + TANK.h * 0.50, zOff);
+    shMesh.rotation.x = tiltX;
+    shMesh.renderOrder = 5;
+    tankGroup.add(shMesh);
+  }
+
+  // Dual sintered ceramic airstone diffusers + pearlescent micro-bubble curtain (220 multi-scale bubbles)
+  const diffuserMat = new THREE.MeshStandardMaterial({ color: 0x3a464e, roughness: 0.92, metalness: 0.06 });
+  const tubeAirMat = new THREE.MeshPhysicalMaterial({ color: 0xbfd8dc, roughness: 0.2, transparent: true, opacity: 0.42 });
+  const diffuserGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.17, 12);
+  diffuserGeo.rotateZ(Math.PI / 2);
+  diffuserGeo.userData.shared = true;
+  const airTubeGeo = new THREE.CylinderGeometry(0.0035, 0.0035, TANK.h - 0.09, 6);
+  airTubeGeo.userData.shared = true;
+  for (const sx of [-1, 1]) {
+    const stone = new THREE.Mesh(diffuserGeo, diffuserMat);
+    stone.position.set(sx * 1.01, TANK.y + 0.066, -0.32);
+    stone.castShadow = stone.receiveShadow = true;
+    const airTube = new THREE.Mesh(airTubeGeo, tubeAirMat);
+    airTube.position.set(sx * 1.105, TANK.y + (TANK.h - 0.05) * 0.5, -0.335);
+    tankGroup.add(stone, airTube);
+  }
+
+  const BN = 220;
   const bpos = new Float32Array(BN * 3);
+  const bmeta = new Float32Array(BN * 2);
   const bGeo = new THREE.BufferGeometry();
   bGeo.setAttribute('position', new THREE.BufferAttribute(bpos, 3).setUsage(THREE.DynamicDrawUsage));
-  const bubbles = new THREE.Points(bGeo, new THREE.PointsMaterial({ color: 0xeafcff, size: 0.011, transparent: true, opacity: 0.82, depthWrite: false }));
+  bGeo.setAttribute('aMeta', new THREE.BufferAttribute(bmeta, 2).setUsage(THREE.DynamicDrawUsage));
+  const bubbleMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uPixScale: uPixScale,
+      uTint: { value: new THREE.Color(0xeafcff) }
+    },
+    vertexShader: /* glsl */`
+      attribute vec2 aMeta;
+      uniform float uPixScale;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aMeta.y;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aMeta.x * uPixScale / max(0.35, -mv.z), 1.6, 15.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uTint;
+      varying float vAlpha;
+      void main() {
+        vec2 uv = gl_PointCoord * 2.0 - 1.0;
+        float r2 = dot(uv, uv);
+        if (r2 > 1.0) discard;
+        float r = sqrt(r2);
+        float rim = smoothstep(0.22, 0.96, r);
+        vec2 glintD = uv - vec2(-0.32, -0.34);
+        float spec = exp(-dot(glintD, glintD) * 14.0);
+        float bodyA = (0.18 + 0.62 * rim + 0.78 * spec) * (1.0 - smoothstep(0.86, 1.0, r)) * vAlpha;
+        vec3 col = mix(uTint, vec3(1.0), 0.35 * rim + 0.85 * spec);
+        gl_FragColor = vec4(col, bodyA);
+      }
+    `
+  });
+  const bubbles = new THREE.Points(bGeo, bubbleMat);
   bubbles.frustumCulled = false;
+  bubbles.renderOrder = 7;
   tankGroup.add(bubbles);
+
   const B = Array.from({ length: BN }, (_, i) => {
-    const streamX = i % 2 === 0 ? 1.02 : -1.02;
-    return { y: TANK.y + Math.random() * (TANK.h - 0.1), x0: streamX, z0: -0.32, x: streamX, z: -0.32, v: 0.22 + Math.random() * 0.24 };
+    const side = i % 2 === 0 ? 1 : -1;
+    const barOff = ((i % 11) / 10 - 0.5) * 0.155;
+    const x0 = side * 1.01 + barOff;
+    const z0 = -0.32 + ((i % 3) - 1) * 0.008;
+    const sz = 0.0065 + (i % 5) * 0.0021;
+    const ang = (i * 2.39996) % (Math.PI * 2);
+    return {
+      y: TANK.y + 0.07 + Math.random() * (TANK.h - 0.145),
+      x0, z0,
+      x: x0 + rand(-0.012, 0.012),
+      z: z0 + rand(-0.012, 0.012),
+      v: 0.19 + (sz / 0.016) * 0.24 + Math.random() * 0.08,
+      sz,
+      freq: 4.4 + (i % 7) * 0.65,
+      phase: Math.random() * 6.283,
+      sx: Math.cos(ang) * (0.09 + Math.random() * 0.09),
+      szd: Math.sin(ang) * (0.07 + Math.random() * 0.07) + 0.035
+    };
   });
 
   // Brass owner nameplate on cabinet stand
@@ -547,7 +768,7 @@ export function createAquarium(engine) {
     baseRock.receiveShadow = true;
     saltPondDecor.add(baseRock);
 
-    const coral = buildCoralCluster(40 + idx, c1, c2, 0.85 * sc);
+    const coral = buildCoralCluster(40 + idx, c1, c2, 0.85 * sc, attachCaustics);
     coral.position.set(rx, bedY + 0.04, rz);
     saltPondDecor.add(coral);
   });
@@ -617,12 +838,82 @@ export function createAquarium(engine) {
   const camTarget = new THREE.Vector3(0.75, TANK.y + TANK.h * 0.42, 0);
   const desiredTarget = new THREE.Vector3().copy(camTarget);
   const walkIn = { active: false, elapsed: 0, duration: 1.0, snap: false };
+  const _pickVec2 = new THREE.Vector2();
   let _active = false;
+  let _prevItemCount = 0;
+
+  // Zero-GC Courtyard Shiba companion behavioral state & reusable animation struct
+  const SHIBA_HOME_ANG = 2.08;
+  const SHIBA_RX = 2.54;
+  const SHIBA_RZ = 1.84;
+  const shibaMood = { trot: 0, stepPhase: 0, excite: 0, perk: 0, tilt: 0, lookYaw: 0, lookPitch: 0, pant: 0 };
+  const shibaCtrl = {
+    mode: 'idle',      // 'idle' | 'approach' | 'peer' | 'pant' | 'return'
+    timer: 0,
+    curAng: SHIBA_HOME_ANG,
+    curRadMul: 1.03,
+    goalAng: SHIBA_HOME_ANG,
+    goalRadMul: 1.03,
+    focusX: 0,
+    focusZ: 0,
+    yaw: 1.15,
+    tiltSign: 1
+  };
+
+  function angleDiff(target, cur) {
+    let d = (target - cur) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    else if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  function syncShibaHomePose(isPond) {
+    if (!aq.shiba) return;
+    if (isPond) {
+      shibaCtrl.mode = 'idle';
+      shibaCtrl.timer = 0;
+      shibaCtrl.curAng = SHIBA_HOME_ANG;
+      shibaCtrl.curRadMul = 1.03;
+      shibaCtrl.goalAng = SHIBA_HOME_ANG;
+      shibaCtrl.goalRadMul = 1.03;
+      shibaCtrl.yaw = 1.18;
+      const sx = Math.cos(SHIBA_HOME_ANG) * SHIBA_RX * 1.03;
+      const sz = Math.sin(SHIBA_HOME_ANG) * SHIBA_RZ * 1.03;
+      aq.shiba.group.position.set(sx, POND.yTop + 0.08, sz);
+      aq.shiba.group.rotation.y = shibaCtrl.yaw;
+    } else {
+      shibaCtrl.mode = 'idle';
+      shibaCtrl.timer = 0;
+      shibaCtrl.yaw = -0.6;
+      aq.shiba.group.position.set(1.85, 0, 0.9);
+      aq.shiba.group.rotation.y = -0.6;
+    }
+  }
 
   const aq = {
     scene, camera, sceneMode: 'tank', waterType: 'fresh',
     fish: [], allItems: [], shiba: null, focused: null,
     yaw: 0.12, pitch: 0.12, dist: 3.9, t: 0, _waterLocked: false
+  };
+
+  aq.exciteShiba = (fx = 0, fz = 0) => {
+    if (!aq.shiba) return;
+    shibaCtrl.focusX = fx;
+    shibaCtrl.focusZ = fz;
+    shibaCtrl.tiltSign = -shibaCtrl.tiltSign;
+    if (aq.sceneMode === 'pond') {
+      let wantAng = clamp(1.58 - fx * 0.24, 1.36, 1.84);
+      if (Math.abs(wantAng - shibaCtrl.curAng) < 0.20) {
+        wantAng = wantAng > 1.60 ? wantAng - 0.26 : wantAng + 0.26;
+      }
+      shibaCtrl.goalAng = wantAng;
+      shibaCtrl.goalRadMul = 0.985;
+      shibaCtrl.mode = 'approach';
+      shibaCtrl.timer = 2.6;
+    } else {
+      shibaCtrl.mode = 'peer';
+      shibaCtrl.timer = 3.8;
+    }
   };
 
   Object.defineProperty(aq, 'active', {
@@ -643,6 +934,12 @@ export function createAquarium(engine) {
     tankGroup.visible = !isPond;
     pondGroup.visible = isPond;
     tankLight.visible = !isPond;
+
+    // Update submerged waterline cutoff & refractive caustic palette
+    uCausticTopY.value = isPond ? (POND.yTop - 0.015) : (TANK.y + TANK.h - 0.065);
+    if (isSalt) uCausticCol.value.setRGB(0.42, 0.86, 1.00);
+    else uCausticCol.value.setRGB(0.58, 0.96, 0.84);
+    bubbleMat.uniforms.uTint.value.setHex(isSalt ? 0xd8f4ff : 0xeafcff);
 
     // Toggle fresh vs salt sub-scenes
     freshPondDecor.visible = !isSalt;
@@ -672,7 +969,6 @@ export function createAquarium(engine) {
       sun.intensity = isSalt ? 1.85 : 1.65;
       hemi.color.setHex(isSalt ? 0xb8dcff : 0xcfdce6);
       hemi.intensity = isSalt ? 0.88 : 0.78;
-      if (aq.shiba) { aq.shiba.group.position.set(-1.35, POND.yTop + 0.08, 1.25); aq.shiba.group.rotation.y = 0.5; }
     } else {
       scene.background.setHex(isSalt ? 0x101620 : 0x161412);
       lamp.position.set(2.4, 1.95, 1.25);
@@ -682,8 +978,8 @@ export function createAquarium(engine) {
       sun.intensity = 2.1;
       hemi.color.setHex(0xcfdce6);
       hemi.intensity = 0.6;
-      if (aq.shiba) { aq.shiba.group.position.set(1.85, 0, 0.9); aq.shiba.group.rotation.y = -0.6; }
     }
+    syncShibaHomePose(isPond);
   }
 
   aq.playWalkIn = (duration = 1.0) => {
@@ -778,15 +1074,11 @@ export function createAquarium(engine) {
     const nFish = Math.min(MAX_SHOWN, filteredFish.length);
     const crowd = nFish > 5 ? Math.sqrt(5 / nFish) : 1;
 
+    let hasAdoptedShiba = false;
     for (const c of (aq.allItems || [])) {
       if (!c) continue;
       if (c.kind === 'shiba') {
-        if (!wantGuarded && !aq.shiba) {
-          aq.shiba = buildShiba();
-          aq.shiba.group.scale.setScalar(0.9);
-          root.add(aq.shiba.group);
-          applyEnvironment();
-        }
+        hasAdoptedShiba = true;
         continue;
       }
       if (c.kind !== 'fish' || !SPECIES[c.id]) continue;
@@ -809,6 +1101,15 @@ export function createAquarium(engine) {
         phase: Math.random() * 6.28, speed: 0.22 + Math.random() * 0.18, wob: Math.random() * 9,
         pos: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1)
       });
+    }
+
+    // Courtyard pond always features the resident Shiba companion on the stone bank;
+    // indoor gallery also hosts Shiba if the player adopted one from the sea.
+    if (!wantGuarded || hasAdoptedShiba) {
+      aq.shiba = buildShiba();
+      aq.shiba.group.scale.setScalar(0.9);
+      root.add(aq.shiba.group);
+      syncShibaHomePose(!wantGuarded);
     }
     spread();
   }
@@ -861,7 +1162,7 @@ export function createAquarium(engine) {
     const surfY = isPond ? POND.yTop - 0.03 : TANK.y + TANK.h - 0.09;
     const spreadX = isPond ? 0.58 : 0.44;
     const spreadZ = isPond ? 0.38 : 0.18;
-    let spawned = 0;
+    let spawned = 0, sumX = 0, sumZ = 0;
     for (const p of pellets) {
       if (p.active && p.life > 1.5) continue;
       p.active = true;
@@ -870,8 +1171,11 @@ export function createAquarium(engine) {
       p.pos.set(rand(-spreadX, spreadX), surfY, rand(-spreadZ, spreadZ));
       p.mesh.position.copy(p.pos);
       p.mesh.visible = true;
+      sumX += p.pos.x;
+      sumZ += p.pos.z;
       if (++spawned >= 12) break;
     }
+    if (spawned > 0) aq.exciteShiba(sumX / spawned, sumZ / spawned);
     return spawned;
   };
 
@@ -879,6 +1183,7 @@ export function createAquarium(engine) {
     if (target == null) { aq.focused = null; return null; }
     if (typeof target === 'number') aq.focused = aq.fish[target] || null;
     else aq.focused = aq.fish.find((f) => f === target || f.c === target) || null;
+    if (aq.focused) aq.exciteShiba(aq.focused.pos.x, aq.focused.pos.z);
     return aq.focused;
   };
 
@@ -899,7 +1204,10 @@ export function createAquarium(engine) {
   };
 
   aq.fill = (items = []) => {
-    aq.allItems = Array.isArray(items) ? [...items] : [];
+    const nextList = Array.isArray(items) ? [...items] : [];
+    const grewWhileOpen = _active && nextList.length > _prevItemCount;
+    _prevItemCount = nextList.length;
+    aq.allItems = nextList;
     if (!aq._waterLocked) {
       const counts = aq.countsByWater(aq.allItems);
       if (aq.waterType === 'fresh' && counts.fresh === 0 && counts.salt > 0) aq.waterType = 'salt';
@@ -907,6 +1215,7 @@ export function createAquarium(engine) {
     }
     applyEnvironment();
     rebuildFishModels();
+    if (grewWhileOpen) aq.exciteShiba(0, 0);
   };
 
   function spread() {
@@ -946,8 +1255,143 @@ export function createAquarium(engine) {
   }
   const A1 = new THREE.Vector3(), A2 = new THREE.Vector3(), B1 = new THREE.Vector3(), B2 = new THREE.Vector3(), PUSH = new THREE.Vector3();
 
+  function stepShiba(dt, isPond, livePellets, pelCx, pelCz) {
+    if (!aq.shiba) return;
+    const kSmooth = 1 - Math.exp(-dt * 6.5);
+    if (livePellets > 0) {
+      shibaCtrl.focusX = lerp(shibaCtrl.focusX, pelCx, kSmooth);
+      shibaCtrl.focusZ = lerp(shibaCtrl.focusZ, pelCz, kSmooth);
+      if (shibaCtrl.mode === 'idle' || shibaCtrl.mode === 'return') {
+        aq.exciteShiba(pelCx, pelCz);
+      }
+    } else if (aq.focused && aq.fish.includes(aq.focused)) {
+      shibaCtrl.focusX = lerp(shibaCtrl.focusX, aq.focused.pos.x, kSmooth);
+      shibaCtrl.focusZ = lerp(shibaCtrl.focusZ, aq.focused.pos.z, kSmooth);
+    }
+
+    let wantTrot = 0, wantExcite = 0.10, wantPerk = 0.25, wantTilt = 0, wantYaw = 0, wantPitch = 0, wantPant = 0.16;
+
+    if (isPond) {
+      if (shibaCtrl.mode === 'approach') {
+        shibaCtrl.timer -= dt;
+        const diffA = shibaCtrl.goalAng - shibaCtrl.curAng;
+        const stepA = clamp(diffA, -dt * 0.58, dt * 0.58);
+        shibaCtrl.curAng += stepA;
+        shibaCtrl.curRadMul = lerp(shibaCtrl.curRadMul, shibaCtrl.goalRadMul, kSmooth);
+        const dirSign = diffA >= 0 ? 1 : -1;
+        const tx = -Math.sin(shibaCtrl.curAng) * SHIBA_RX * dirSign;
+        const tz = Math.cos(shibaCtrl.curAng) * SHIBA_RZ * dirSign;
+        const travelYaw = Math.atan2(tx, tz);
+        shibaCtrl.yaw += angleDiff(travelYaw, shibaCtrl.yaw) * (1 - Math.exp(-dt * 9.0));
+        shibaMood.stepPhase += dt * 23.0;
+        wantTrot = 1.0;
+        wantExcite = 0.95;
+        wantPerk = 1.0;
+        wantTilt = 0.25 * shibaCtrl.tiltSign;
+        wantPitch = 0.12;
+        wantPant = 0.28;
+        if (Math.abs(diffA) < 0.022 || shibaCtrl.timer <= 0) {
+          shibaCtrl.mode = 'peer';
+          shibaCtrl.timer = 3.8;
+        }
+      } else if (shibaCtrl.mode === 'peer') {
+        shibaCtrl.timer -= dt;
+        const sx = Math.cos(shibaCtrl.curAng) * SHIBA_RX * shibaCtrl.curRadMul;
+        const sz = Math.sin(shibaCtrl.curAng) * SHIBA_RZ * shibaCtrl.curRadMul;
+        const waterYaw = Math.atan2(shibaCtrl.focusX - sx, shibaCtrl.focusZ - sz);
+        shibaCtrl.yaw += angleDiff(waterYaw, shibaCtrl.yaw) * (1 - Math.exp(-dt * 6.5));
+        wantTrot = 0;
+        wantExcite = 1.0;
+        wantPerk = 1.0;
+        wantTilt = Math.sin(aq.t * 2.4) * 0.88 * shibaCtrl.tiltSign;
+        wantYaw = clamp(angleDiff(waterYaw, shibaCtrl.yaw), -0.52, 0.52);
+        wantPitch = 0.28;
+        wantPant = 0.35;
+        if (shibaCtrl.timer <= 0) {
+          shibaCtrl.mode = 'pant';
+          shibaCtrl.timer = 3.5;
+        }
+      } else if (shibaCtrl.mode === 'pant') {
+        shibaCtrl.timer -= dt;
+        const sx = Math.cos(shibaCtrl.curAng) * SHIBA_RX * shibaCtrl.curRadMul;
+        const sz = Math.sin(shibaCtrl.curAng) * SHIBA_RZ * shibaCtrl.curRadMul;
+        // Turn warmly toward a welcoming 3/4 angle between the pond and the player while panting happily
+        const camYaw = Math.atan2(camera.position.x - sx, camera.position.z - sz);
+        shibaCtrl.yaw += angleDiff(camYaw + 0.32, shibaCtrl.yaw) * (1 - Math.exp(-dt * 5.2));
+        wantTrot = 0;
+        wantExcite = 0.44;
+        wantPerk = 0.72;
+        wantTilt = 0.36 * shibaCtrl.tiltSign;
+        wantYaw = 0.12 * Math.sin(aq.t * 1.6);
+        wantPitch = -0.06;
+        wantPant = 1.0;
+        if (shibaCtrl.timer <= 0) {
+          shibaCtrl.mode = 'return';
+          shibaCtrl.goalAng = SHIBA_HOME_ANG;
+          shibaCtrl.goalRadMul = 1.03;
+          shibaCtrl.timer = 3.2;
+        }
+      } else if (shibaCtrl.mode === 'return') {
+        shibaCtrl.timer -= dt;
+        const diffA = SHIBA_HOME_ANG - shibaCtrl.curAng;
+        const stepA = clamp(diffA, -dt * 0.42, dt * 0.42);
+        shibaCtrl.curAng += stepA;
+        shibaCtrl.curRadMul = lerp(shibaCtrl.curRadMul, 1.03, kSmooth);
+        const dirSign = diffA >= 0 ? 1 : -1;
+        const tx = -Math.sin(shibaCtrl.curAng) * SHIBA_RX * dirSign;
+        const tz = Math.cos(shibaCtrl.curAng) * SHIBA_RZ * dirSign;
+        const travelYaw = Math.atan2(tx, tz);
+        shibaCtrl.yaw += angleDiff(travelYaw, shibaCtrl.yaw) * (1 - Math.exp(-dt * 8.0));
+        shibaMood.stepPhase += dt * 18.5;
+        wantTrot = 0.84;
+        wantExcite = 0.42;
+        wantPerk = 0.55;
+        wantPant = 0.52;
+        if (Math.abs(diffA) < 0.022 || shibaCtrl.timer <= 0) {
+          shibaCtrl.curAng = SHIBA_HOME_ANG;
+          shibaCtrl.curRadMul = 1.03;
+          shibaCtrl.mode = 'idle';
+        }
+      } else {
+        shibaCtrl.yaw += angleDiff(1.18, shibaCtrl.yaw) * (1 - Math.exp(-dt * 4.5));
+        wantPerk = 0.30 + 0.20 * Math.max(0, Math.sin(aq.t * 0.7));
+        wantPant = 0.20;
+      }
+
+      const sx = Math.cos(shibaCtrl.curAng) * SHIBA_RX * shibaCtrl.curRadMul;
+      const sz = Math.sin(shibaCtrl.curAng) * SHIBA_RZ * shibaCtrl.curRadMul;
+      aq.shiba.group.position.set(sx, POND.yTop + 0.08, sz);
+      aq.shiba.group.rotation.y = shibaCtrl.yaw;
+    } else {
+      // Indoor gallery companion: perks up, tilts head & wags tail toward the giant tank on feeding/focus
+      if (shibaCtrl.mode === 'peer') {
+        shibaCtrl.timer -= dt;
+        wantExcite = 0.92;
+        wantPerk = 1.0;
+        wantTilt = Math.sin(aq.t * 2.3) * 0.8 * shibaCtrl.tiltSign;
+        wantYaw = 0.24;
+        wantPitch = -0.14;
+        wantPant = 0.65;
+        if (shibaCtrl.timer <= 0) shibaCtrl.mode = 'idle';
+      }
+    }
+
+    const blend = 1 - Math.exp(-dt * 8.0);
+    shibaMood.trot = lerp(shibaMood.trot, wantTrot, blend);
+    shibaMood.excite = lerp(shibaMood.excite, wantExcite, blend);
+    shibaMood.perk = lerp(shibaMood.perk, wantPerk, blend);
+    shibaMood.tilt = lerp(shibaMood.tilt, wantTilt, blend);
+    shibaMood.lookYaw = lerp(shibaMood.lookYaw, wantYaw, blend);
+    shibaMood.lookPitch = lerp(shibaMood.lookPitch, wantPitch, blend);
+    shibaMood.pant = lerp(shibaMood.pant, wantPant, blend);
+    aq.shiba.animate(aq.t, shibaMood);
+  }
+
   aq.update = (dt, inp) => {
     aq.t += dt;
+    uAqTime.value = aq.t;
+    const pr = engine.renderer && engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1;
+    uPixScale.value = Math.max(320, engine.height * pr);
     const isPond = aq.sceneMode === 'pond';
 
     if (inp) {
@@ -961,9 +1405,9 @@ export function createAquarium(engine) {
       aq.dist = clamp(aq.dist + inp.wheel * 0.22, isPond ? 2.4 : 2.1, isPond ? 6.6 : 5.2);
     }
 
-    // Step food pellets
+    // Step food pellets & compute live centroid for zero-GC Shiba gaze tracking
     const floorY = isPond ? POND.yTop - POND.depth + 0.14 : TANK.y + 0.18;
-    let livePellets = 0;
+    let livePellets = 0, pelSumX = 0, pelSumZ = 0;
     for (const p of pellets) {
       if (!p.active) continue;
       p.life -= dt;
@@ -973,8 +1417,12 @@ export function createAquarium(engine) {
         p.pos.x += Math.sin(aq.t * 3 + p.life) * 0.012 * dt;
       }
       p.mesh.position.copy(p.pos);
+      pelSumX += p.pos.x;
+      pelSumZ += p.pos.z;
       livePellets++;
     }
+    const pelCx = livePellets > 0 ? pelSumX / livePellets : 0;
+    const pelCz = livePellets > 0 ? pelSumZ / livePellets : 0;
 
     // Tightened inner stone/glass & vertical depth bounds so fish snouts/tails never clip walls or coral/stone!
     const yLo = isPond ? POND.yTop - POND.depth + 0.21 : TANK.y + 0.23;
@@ -1158,21 +1606,34 @@ export function createAquarium(engine) {
     camera.aspect = engine.width / engine.height;
     camera.updateProjectionMatrix();
 
-    if (aq.shiba) aq.shiba.animate(aq.t);
+    stepShiba(dt, isPond, livePellets, pelCx, pelCz);
+
     if (!isPond) {
+      const surfTop = TANK.y + TANK.h - 0.072;
+      const spreadZone = 0.068;
       for (let i = 0; i < BN; i++) {
         const b = B[i];
-        b.y += b.v * dt;
-        if (b.y > TANK.y + TANK.h - 0.08) {
-          b.y = TANK.y + 0.06;
-          b.x = b.x0 + rand(-0.025, 0.025);
-          b.z = b.z0 + rand(-0.025, 0.025);
+        const nearTop = clamp(1 - (surfTop - b.y) / spreadZone, 0, 1);
+        b.y += b.v * (1 - 0.55 * nearTop) * dt;
+        // Gentle circulation current drift + outward radial dispersion right under the meniscus
+        const currentDrift = Math.sin(aq.t * 0.65 + b.y * 2.4) * 0.012 * dt;
+        b.x += currentDrift + b.sx * nearTop * dt;
+        b.z += b.szd * nearTop * dt;
+        if (b.y > surfTop) {
+          b.y = TANK.y + 0.072 + rand(0, 0.018);
+          b.x = b.x0 + rand(-0.014, 0.014);
+          b.z = b.z0 + rand(-0.010, 0.010);
         }
-        bpos[i * 3] = b.x + Math.sin(aq.t * 6 + i) * 0.006;
+        const wob = Math.sin(aq.t * b.freq + b.phase) * (0.0055 + 0.004 * (1 - nearTop));
+        const wobZ = Math.cos(aq.t * (b.freq * 0.82) + b.phase) * 0.0045;
+        bpos[i * 3] = b.x + wob;
         bpos[i * 3 + 1] = b.y;
-        bpos[i * 3 + 2] = b.z;
+        bpos[i * 3 + 2] = b.z + wobZ;
+        bmeta[i * 2] = b.sz * (1 + 0.25 * nearTop);
+        bmeta[i * 2 + 1] = (1 - nearTop * nearTop) * 0.88;
       }
       bGeo.attributes.position.needsUpdate = true;
+      bGeo.attributes.aMeta.needsUpdate = true;
       tankSurface.material.normalMap.offset.set(aq.t * 0.02, aq.t * 0.015);
     } else {
       pondSurface.material.normalMap.offset.set(aq.t * 0.016, -aq.t * 0.012);
@@ -1181,7 +1642,7 @@ export function createAquarium(engine) {
 
   const ray = new THREE.Raycaster();
   aq.pick = (nx, ny) => {
-    ray.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    ray.setFromCamera(_pickVec2.set(nx, ny), camera);
     let best = null, bd = 1e9;
     for (const f of aq.fish) {
       const d = ray.ray.distanceToPoint(f.pos);

@@ -65,12 +65,22 @@ export function customTexRecord(filename, { srgb = true, clampEdge = false } = {
 
 /* Bind a custom texture (with independent repeat) onto a material property once loaded,
    falling back cleanly to whatever map the material already has until the image arrives. */
-export function applyCustomMap(mat, prop, filename, { repeat = [1, 1], srgb = true, clampEdge = false, onApply = null } = {}) {
-  const rec = customTexRecord(filename, { srgb, clampEdge });
+export function applyCustomMap(mat, prop, filename, {
+  repeat = [1, 1], srgb = true, clampEdge = false, clampS = null, clampT = null, rotation = 0, center = null, onApply = null
+} = {}) {
+  const wrapEdgeAll = clampEdge && clampS === null && clampT === null;
+  const rec = customTexRecord(filename, { srgb, clampEdge: wrapEdgeAll });
   const bind = (baseTex) => {
-    const t = (repeat[0] === 1 && repeat[1] === 1) ? baseTex : baseTex.clone();
-    t.wrapS = t.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    const needClone = repeat[0] !== 1 || repeat[1] !== 1 || rotation !== 0 || clampS !== null || clampT !== null;
+    const t = needClone ? baseTex.clone() : baseTex;
+    const useClampS = clampS !== null ? clampS : clampEdge;
+    const useClampT = clampT !== null ? clampT : clampEdge;
+    t.wrapS = useClampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    t.wrapT = useClampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     t.repeat.set(repeat[0], repeat[1]);
+    if (center) t.center.set(center[0], center[1]);
+    else if (rotation !== 0) t.center.set(0.5, 0.5);
+    t.rotation = rotation;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.anisotropy = 8;
     t.userData.shared = true;
@@ -83,6 +93,282 @@ export function applyCustomMap(mat, prop, filename, { repeat = [1, 1], srgb = tr
   if (rec.loaded) bind(rec.tex);
   else if (!rec.failed) rec.clones.push(bind);
   return mat;
+}
+
+function normalizeCustomFilename(stemOrFile) {
+  if (!stemOrFile) return '';
+  let s = String(stemOrFile).trim();
+  if (s.endsWith('.jpg') || s.endsWith('.png')) s = s.slice(0, -4);
+  if (!s.endsWith('_slimshi')) s += '_slimshi';
+  return `${s}.jpg`;
+}
+
+function drawCutoutFallback(ctx, sz, kind) {
+  ctx.clearRect(0, 0, sz, sz);
+  if (kind === 'lotus') {
+    const r = sz * 0.44, cx = sz * 0.5, cy = sz * 0.5;
+    ctx.fillStyle = 'rgba(54,114,76,1)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0.08, Math.PI * 2 - 0.08);
+    ctx.lineTo(cx, cy);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'willow') {
+    ctx.strokeStyle = 'rgba(92,118,34,0.95)';
+    ctx.lineWidth = Math.max(2, sz * 0.012);
+    for (let k = -2; k <= 2; k++) {
+      ctx.beginPath();
+      ctx.moveTo(sz * (0.5 + k * 0.06), sz * 0.04);
+      ctx.quadraticCurveTo(sz * (0.5 + k * 0.14), sz * 0.48, sz * (0.5 + k * 0.11), sz * 0.88);
+      ctx.stroke();
+    }
+  } else if (kind === 'bamboo') {
+    ctx.fillStyle = 'rgba(68,118,36,0.95)';
+    for (const [ox, oy, ang] of [[0.5, 0.45, -0.4], [0.5, 0.45, 0.4], [0.42, 0.62, -0.7], [0.58, 0.62, 0.7], [0.5, 0.28, 0.08]]) {
+      ctx.save();
+      ctx.translate(sz * ox, sz * oy);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sz * 0.045, sz * 0.19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (kind === 'reed') {
+    ctx.strokeStyle = 'rgba(116,104,54,0.95)';
+    ctx.lineWidth = Math.max(2, sz * 0.014);
+    for (let k = -3; k <= 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(sz * (0.5 + k * 0.05), sz * 0.98);
+      ctx.quadraticCurveTo(sz * (0.5 + k * 0.09), sz * 0.52, sz * (0.5 + k * 0.13), sz * 0.08);
+      ctx.stroke();
+    }
+  } else if (kind === 'net') {
+    const step = sz / 6;
+    ctx.strokeStyle = 'rgba(156,128,84,0.86)';
+    ctx.lineWidth = Math.max(2.5, sz * 0.022);
+    for (let k = -sz; k <= sz * 2; k += step) {
+      ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k + sz, sz); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(k, sz); ctx.lineTo(k - sz, sz); ctx.stroke();
+    }
+  } else if (kind === 'fin') {
+    ctx.fillStyle = 'rgba(176,134,92,0.82)';
+    ctx.fillRect(sz * 0.08, sz * 0.08, sz * 0.84, sz * 0.88);
+  }
+}
+
+/* Convert a black-backed (or dark-recessed) RGB .jpg into an anti-aliased RGBA CanvasTexture
+   with full Color Decontamination (unpremultiplies dark edge fringes + dilates foreground RGB
+   into transparent texels so WebGL mipmaps never produce dark outlines under alphaTest: 0.32~0.35). */
+const CUTOUT_CACHE = new Map();
+export function customCutoutAlphaTex(stem, {
+  size = 512,
+  low = 8,
+  high = 36,
+  chromaWeight = 0.55,
+  bgRGB = null,
+  feather = 0,
+  translucency = 0,
+  clampEdge = true,
+  repeat = [1, 1],
+  srgb = true,
+  fallbackKind = null,
+  onReady = null
+} = {}) {
+  const filename = normalizeCustomFilename(stem);
+  const bgKey = bgRGB ? bgRGB.join(',') : 'auto';
+  const baseKey = `${filename}|${size}|${low}|${high}|${chromaWeight}|${bgKey}|${feather}|${translucency}`;
+
+  let entry = CUTOUT_CACHE.get(baseKey);
+  if (!entry) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const autoKind = fallbackKind || (
+      filename.includes('lotus') ? 'lotus' :
+      filename.includes('willow') ? 'willow' :
+      filename.includes('bamboo') ? 'bamboo' :
+      filename.includes('reed') ? 'reed' :
+      filename.includes('net_') ? 'net' :
+      filename.includes('fin_') ? 'fin' : null
+    );
+    if (autoKind) drawCutoutFallback(ctx, size, autoKind);
+
+    const baseTex = new THREE.CanvasTexture(canvas);
+    baseTex.wrapS = baseTex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    baseTex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    baseTex.minFilter = THREE.LinearMipmapLinearFilter;
+    baseTex.magFilter = THREE.LinearFilter;
+    baseTex.generateMipmaps = true;
+    baseTex.anisotropy = 8;
+    baseTex.userData.shared = true;
+
+    entry = { canvas, baseTex, ready: false, listeners: [] };
+    CUTOUT_CACHE.set(baseKey, entry);
+
+    const rec = customTexRecord(filename, { srgb: true, clampEdge });
+    const decodeIntoRGBA = (srcTex) => {
+      const img = srcTex && srcTex.image;
+      if (!img || !(img.width || img.naturalWidth)) return;
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(img, 0, 0, size, size);
+      const imData = ctx.getImageData(0, 0, size, size);
+      const d = imData.data;
+      const nPx = size * size;
+
+      // 1) Auto-estimate background RGB from 5th-percentile darkest sample if not explicitly given
+      let bgR = 0, bgG = 0, bgB = 0;
+      if (Array.isArray(bgRGB) && bgRGB.length >= 3) {
+        bgR = bgRGB[0]; bgG = bgRGB[1]; bgB = bgRGB[2];
+      } else {
+        const samples = [];
+        const step = Math.max(1, Math.floor(size / 48));
+        for (let y = 0; y < size; y += step) {
+          for (let x = 0; x < size; x += step) {
+            const idx = (y * size + x) * 4;
+            const r = d[idx], g = d[idx + 1], b = d[idx + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            samples.push([lum, r, g, b]);
+          }
+        }
+        samples.sort((a, b) => a[0] - b[0]);
+        const pick = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.05))];
+        if (pick && pick[0] <= 58) {
+          bgR = pick[1]; bgG = pick[2]; bgB = pick[3];
+        }
+      }
+      const bgChroma = Math.max(bgR, bgG, bgB) - Math.min(bgR, bgG, bgB);
+      const invSpan = 1 / Math.max(1, high - low);
+
+      // 2) Compute smoothstep anti-aliased alpha & unpremultiply background color (Color Decontamination)
+      const alphaBuf = new Float32Array(nPx);
+      let sumR = 0, sumG = 0, sumB = 0, fgCount = 0;
+      for (let p = 0; p < nPx; p++) {
+        const i = p * 4;
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        const dr = Math.max(0, r - bgR);
+        const dg = Math.max(0, g - bgG);
+        const db = Math.max(0, b - bgB);
+        const lumDiff = 0.299 * dr + 0.587 * dg + 0.114 * db;
+        const maxDiff = Math.max(dr, dg, db);
+        const chrDiff = Math.max(0, (Math.max(r, g, b) - Math.min(r, g, b)) - bgChroma);
+        const sig = Math.max(lumDiff, maxDiff * 0.85) + chrDiff * chromaWeight;
+        const t = Math.max(0, Math.min(1, (sig - low) * invSpan));
+        let a = t * t * (3 - 2 * t);
+        if (translucency > 0 && a > 0.05) {
+          const rayDensity = Math.max(0, Math.min(1, (lumDiff - 75) / 85));
+          a *= (1 - translucency * (1 - rayDensity));
+        }
+        alphaBuf[p] = a;
+
+        if (a > 0.02 && a < 0.98) {
+          const denom = Math.max(a, 0.38);
+          d[i] = Math.min(255, Math.max(0, Math.round((r - (1 - a) * bgR) / denom)));
+          d[i + 1] = Math.min(255, Math.max(0, Math.round((g - (1 - a) * bgG) / denom)));
+          d[i + 2] = Math.min(255, Math.max(0, Math.round((b - (1 - a) * bgB) / denom)));
+        }
+        if (a > 0.55) {
+          sumR += d[i]; sumG += d[i + 1]; sumB += d[i + 2]; fgCount++;
+        }
+      }
+
+      // Optional 3x3 soft alpha feather pass (eliminates Nyquist moiré on fine elastomer meshes)
+      if (feather > 0) {
+        const tmpA = new Float32Array(alphaBuf);
+        for (let y = 1; y < size - 1; y++) {
+          for (let x = 1; x < size - 1; x++) {
+            const p = y * size + x;
+            alphaBuf[p] = (
+              tmpA[p] * 4 +
+              tmpA[p - 1] + tmpA[p + 1] + tmpA[p - size] + tmpA[p + size]
+            ) / 8;
+          }
+        }
+      }
+
+      // 3) Fill transparent background RGB with mean foreground tone + 2-pass neighbor dilation
+      //    so hardware mipmap downsampling never bleeds dark fringes around cutouts
+      const meanR = fgCount ? Math.round(sumR / fgCount) : 76;
+      const meanG = fgCount ? Math.round(sumG / fgCount) : 108;
+      const meanB = fgCount ? Math.round(sumB / fgCount) : 52;
+      const solidMask = new Uint8Array(nPx);
+      for (let p = 0; p < nPx; p++) {
+        const a = alphaBuf[p];
+        const i = p * 4;
+        d[i + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+        if (a >= 0.32) {
+          solidMask[p] = 1;
+        } else if (a <= 0.03) {
+          d[i] = meanR; d[i + 1] = meanG; d[i + 2] = meanB;
+        }
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let y = 1; y < size - 1; y++) {
+          for (let x = 1; x < size - 1; x++) {
+            const p = y * size + x;
+            if (solidMask[p]) continue;
+            let nr = 0, ng = 0, nb = 0, nc = 0;
+            const nbs = [p - 1, p + 1, p - size, p + size];
+            for (let k = 0; k < 4; k++) {
+              const q = nbs[k];
+              if (solidMask[q]) {
+                const qi = q * 4;
+                nr += d[qi]; ng += d[qi + 1]; nb += d[qi + 2]; nc++;
+              }
+            }
+            if (nc > 0) {
+              const i = p * 4;
+              d[i] = Math.round(nr / nc);
+              d[i + 1] = Math.round(ng / nc);
+              d[i + 2] = Math.round(nb / nc);
+              solidMask[p] = 2;
+            }
+          }
+        }
+        for (let p = 0; p < nPx; p++) if (solidMask[p] === 2) solidMask[p] = 1;
+      }
+
+      ctx.putImageData(imData, 0, 0);
+      entry.ready = true;
+      baseTex.needsUpdate = true;
+      gpuUploadQueue.push(baseTex);
+      for (const fn of entry.listeners) fn(baseTex);
+      entry.listeners.length = 0;
+    };
+
+    if (rec.loaded) decodeIntoRGBA(rec.tex);
+    else if (!rec.failed) rec.clones.push(decodeIntoRGBA);
+  }
+
+  const needClone = repeat[0] !== 1 || repeat[1] !== 1 ||
+    (entry.baseTex.wrapS === THREE.ClampToEdgeWrapping) !== clampEdge ||
+    (entry.baseTex.colorSpace === THREE.SRGBColorSpace) !== srgb;
+
+  if (!needClone) {
+    if (onReady) {
+      if (entry.ready) onReady(entry.baseTex);
+      else entry.listeners.push(onReady);
+    }
+    return entry.baseTex;
+  }
+
+  const outTex = entry.baseTex.clone();
+  outTex.wrapS = outTex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  outTex.repeat.set(repeat[0], repeat[1]);
+  outTex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  outTex.minFilter = THREE.LinearMipmapLinearFilter;
+  outTex.magFilter = THREE.LinearFilter;
+  outTex.generateMipmaps = true;
+  outTex.anisotropy = 8;
+  outTex.userData.shared = true;
+  outTex.needsUpdate = true;
+  const syncClone = () => {
+    outTex.needsUpdate = true;
+    gpuUploadQueue.push(outTex);
+    if (onReady) onReady(outTex);
+  };
+  if (entry.ready) syncClone();
+  else entry.listeners.push(syncClone);
+  return outTex;
 }
 
 const SPOT_CARD_MAP = {
@@ -106,7 +392,7 @@ export const BACKDROP_MAP = {
   ditch: 'backdrop_jiangnan_watertown_slimshi.jpg',
   reservoir: 'backdrop_mist_mountains_slimshi.jpg',
   villa: 'backdrop_jiangnan_watertown_slimshi.jpg',
-  surge: 'backdrop_sunset_lake_islands_slimshi.jpg',
+  surge: 'sky_surge_foggy_dawn_slimshi.jpg',
   stream: 'backdrop_autumn_stream_valley_slimshi.jpg',
   neighbor: 'backdrop_moonlit_bamboo_hills_slimshi.jpg',
   ice: 'backdrop_alpine_snow_slimshi.jpg',
@@ -115,11 +401,18 @@ export const BACKDROP_MAP = {
 };
 
 export function backdropFileFor(spotId, timeName = 'morning', weatherName = 'clear') {
-  if (weatherName === 'storm' && (spotId === 'harbor' || spotId === 'coast')) return 'backdrop_storm_thunderhead_sea_slimshi.jpg';
+  if ((weatherName === 'storm' || weatherName === 'rain') && spotId === 'coast') return 'sky_coast_storm_surf_slimshi.jpg';
+  if (weatherName === 'storm' && spotId === 'harbor') return 'backdrop_storm_thunderhead_sea_slimshi.jpg';
+  if ((weatherName === 'fog' || weatherName === 'mist') && spotId === 'surge') return 'sky_surge_foggy_dawn_slimshi.jpg';
+  if ((weatherName === 'fog' || weatherName === 'mist') && spotId === 'stream') return 'sky_stream_morning_mist_slimshi.jpg';
   if ((weatherName === 'rain' || weatherName === 'storm') && !['ice', 'harbor', 'coast'].includes(spotId)) return 'backdrop_rainy_mist_lake_slimshi.jpg';
   if (timeName === 'night' && spotId === 'ice') return 'backdrop_starry_aurora_ice_slimshi.jpg';
+  if (timeName === 'night' && spotId === 'villa') return 'sky_villa_night_lanterns_slimshi.jpg';
   if (timeName === 'night' && !['ice', 'harbor', 'coast'].includes(spotId)) return 'backdrop_moonlit_bamboo_hills_slimshi.jpg';
   if ((timeName === 'dawn' || timeName === 'morning') && spotId === 'harbor') return 'backdrop_golden_dawn_sea_slimshi.jpg';
+  if ((timeName === 'dawn' || timeName === 'morning') && spotId === 'stream') return 'sky_stream_morning_mist_slimshi.jpg';
+  if ((timeName === 'dawn' || timeName === 'morning') && spotId === 'surge') return 'sky_surge_foggy_dawn_slimshi.jpg';
+  if ((timeName === 'dusk' || timeName === 'evening') && spotId === 'ditch') return 'sky_ditch_dusk_slimshi.jpg';
   if ((timeName === 'dusk' || timeName === 'evening') && ['reservoir', 'surge', 'villa'].includes(spotId)) return 'backdrop_sunset_lake_islands_slimshi.jpg';
   return BACKDROP_MAP[spotId] || 'backdrop_mist_mountains_slimshi.jpg';
 }
@@ -135,28 +428,102 @@ export const DISH_CARD_MAP = {
   hongshao: 'dish_card_braised_fish_slimshi.jpg',
   cishen: 'dish_card_sashimi_boat_slimshi.jpg',
   shanbei: 'dish_card_garlic_scallops_slimshi.jpg',
+  suanrong: 'dish_card_garlic_scallops_slimshi.jpg',
+  suanrongshanbei: 'dish_card_garlic_scallops_slimshi.jpg',
   suancai: 'dish_card_spicy_boiled_fish_slimshi.jpg',
-  kaoyu: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
+  shuizhu: 'dish_card_spicy_boiled_fish_slimshi.jpg',
+  kaoyu: 'dish_card_kaoyu_slimshi.jpg',
   grilled: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
   youmen: 'dish_card_braised_prawns_slimshi.jpg',
+  youmenxia: 'dish_card_braised_prawns_slimshi.jpg',
   songshu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
-  tieban: 'dish_card_takoyaki_squid_slimshi.jpg'
+  tangcu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
+  tieban: 'dish_card_takoyaki_squid_slimshi.jpg',
+  tiebanyouyu: 'dish_card_takoyaki_squid_slimshi.jpg',
+  duojiao: 'dish_card_duojiao_slimshi.jpg',
+  duojiaoyutou: 'dish_card_duojiao_slimshi.jpg',
+  zha: 'dish_card_zha_slimshi.jpg',
+  ganzha: 'dish_card_zha_slimshi.jpg',
+  xiangjian: 'dish_card_xiangjian_slimshi.jpg',
+  baizhuo: 'dish_card_baizhuo_slimshi.jpg',
+  baizhuoxia: 'dish_card_baizhuo_slimshi.jpg',
+  jiaoyanxia: 'dish_card_jiaoyanxia_slimshi.jpg',
+  jiaoyan: 'dish_card_jiaoyanxia_slimshi.jpg',
+  xiangjianxia: 'dish_card_xiangjianxia_slimshi.jpg',
+  qingzhengxie: 'dish_card_qingzhengxie_slimshi.jpg',
+  zhengxie: 'dish_card_qingzhengxie_slimshi.jpg',
+  baochao: 'dish_card_baochao_slimshi.jpg',
+  baochaoyouyu: 'dish_card_baochao_slimshi.jpg',
+  xiangjiandaizi: 'dish_card_xiangjiandaizi_slimshi.jpg',
+  daizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
 };
 
-/* Stems of optional Batch-6+ textures currently ingested on disk (add stems here as new batches land
-   so neither DevTools Network nor pack_slimshi.py ever sees unbacked 404 requests). */
+/* Stems of all 233 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
 export const OPTIONAL_CUSTOM_STEMS = new Set([
-  'dish_card_steamed_fish',
-  'dish_card_milky_soup',
-  'dish_card_braised_fish',
-  'dish_card_sashimi_boat',
-  'dish_card_garlic_scallops',
-  'dish_card_spicy_boiled_fish',
-  'dish_card_grilled_charcoal_fish',
-  'dish_card_braised_prawns',
-  'dish_card_sweet_sour_squirrel',
-  'dish_card_takoyaki_squid'
+  'academy_fly_loop_cast', 'academy_ice_hole_underwater', 'academy_lure_water_columns', 'academy_pump_and_wind',
+  'academy_sea_sonar_layers', 'academy_tai_float_tuning', 'ach_allwater', 'ach_aquarium',
+  'ach_boom', 'ach_champ', 'ach_first', 'ach_flag',
+  'ach_fly', 'ach_giant', 'ach_heipiao', 'ach_ice',
+  'ach_junk', 'ach_lurker', 'ach_master', 'ach_photo',
+  'ach_reviewer', 'ach_rich', 'ach_shiba', 'ach_slacker',
+  'ach_storm', 'ach_surf', 'angler_glove_palm_suede', 'aquarium_rock_root_bg',
+  'backdrop_alpine_snow', 'backdrop_autumn_stream_valley', 'backdrop_coastal_cliffs', 'backdrop_golden_dawn_sea',
+  'backdrop_jiangnan_watertown', 'backdrop_mist_mountains', 'backdrop_moonlit_bamboo_hills', 'backdrop_offshore_storm_horizon',
+  'backdrop_rainy_mist_lake', 'backdrop_starry_aurora_ice', 'backdrop_storm_thunderhead_sea', 'backdrop_sunset_lake_islands',
+  'bait_dough_grain', 'bait_earthworm_cuticle', 'bait_sweetcorn_gloss', 'bamboo_mat',
+  'blade_damascus_forged_steel', 'boat_fiberglass_diamond_nonskid', 'boat_marine_vinyl_leather', 'boat_teak_caulked_deck',
+  'braid_pe8_normal', 'braided_rope_hemp_nylon', 'brass_vintage_engraved', 'broth_braised_amber_gloss',
+  'buff_emblem_calm_float', 'buff_emblem_power_pump', 'buff_emblem_sea_luck', 'buff_emblem_wealth_bounty',
+  'carbon_3k_twill', 'cast_iron_wok_patina', 'ceramic_soup_bowl_glaze', 'chum_pellet_groundbait',
+  'concrete_canal_moss_waterline', 'cook_blue_white_floral_border', 'cook_clay_casserole_glaze', 'cook_red_lacquer_tray',
+  'cork_grip', 'courtyard_bluestone_slab', 'crab_carapace_mottled', 'dex_bass',
+  'dex_bighead', 'dex_blackcarp', 'dex_bluefin', 'dex_bream',
+  'dex_browntrout', 'dex_burbot', 'dex_carp', 'dex_catfish',
+  'dex_char', 'dex_crab', 'dex_crucian', 'dex_culter',
+  'dex_giant', 'dex_goldenkoi', 'dex_grasscarp', 'dex_grouper',
+  'dex_hairtail', 'dex_header_freshwater_scroll', 'dex_header_saltwater_scroll', 'dex_horsemackerel',
+  'dex_koi', 'dex_loach', 'dex_mackerel', 'dex_mandarin',
+  'dex_marlin', 'dex_perch', 'dex_pike', 'dex_prawn',
+  'dex_rainbow', 'dex_salmon', 'dex_sardine', 'dex_scallop',
+  'dex_seabass', 'dex_seabream', 'dex_sharpbelly', 'dex_skipjack',
+  'dex_snakehead', 'dex_squid', 'dex_tilapia', 'dex_topmouth',
+  'dex_walleye', 'dex_yellowtail', 'dish_card_baizhuo', 'dish_card_baochao',
+  'dish_card_braised_fish', 'dish_card_braised_prawns', 'dish_card_duojiao', 'dish_card_garlic_scallops',
+  'dish_card_grilled_charcoal_fish', 'dish_card_jiaoyanxia', 'dish_card_kaoyu', 'dish_card_milky_soup',
+  'dish_card_qingzhengxie', 'dish_card_sashimi_boat', 'dish_card_spicy_boiled_fish', 'dish_card_steamed_fish',
+  'dish_card_sweet_sour_squirrel', 'dish_card_takoyaki_squid', 'dish_card_xiangjian', 'dish_card_xiangjiandaizi',
+  'dish_card_xiangjianxia', 'dish_card_zha', 'eva_camo_foam_grip', 'fish_fin_membrane_rays',
+  'fish_mouth_palate_cartilage', 'fish_operculum_gill_plate', 'float_peacock_quill_body', 'floating_duckweed_carpet',
+  'fly_peacock_herl_dubbing', 'fly_reel_perforated_face', 'foliage_bamboo_leaves_cutout', 'foliage_lotus_pad_veined',
+  'foliage_reed_plume_cutout', 'foliage_willow_branch_cutout', 'hand_skin_subsurface', 'harpoon_bronze_patina',
+  'harpoon_shaft_grip_cord_wrap', 'ice_auger_painted_steel', 'ice_cracked_sapphire', 'jade_carved_medallion_tex',
+  'kitchen_room_jiahua', 'kitchen_room_niuti', 'kitchen_room_siji', 'kitchen_room_taomilao',
+  'kitchen_wood_counter', 'lure_ayu_sweetfish', 'lure_firetiger_chartreuse', 'lure_holo_scale',
+  'lure_laser_sardine_flank', 'lure_pink_glow_jig', 'lure_spinnerbait_hammered_blade', 'map_3d_height_bump',
+  'map_3d_relief_albedo', 'metal_cnc_anodized', 'net_rubber_mesh_closeup', 'outdoor_sleeve_fabric',
+  'pier_pilings_barnacle_timber', 'plate_qinghua', 'pond_banquet_lantern_fabric', 'raid_night_courtyard_mood',
+  'rank_badge_bronze', 'rank_badge_diamond', 'rank_badge_gold', 'rank_badge_master_jade',
+  'rank_badge_silver', 'reel_baitcaster_carbon_handle', 'riverbed_pebbles_sand', 'rod_fuji_sic_guide_ceramic',
+  'rod_guide_epoxy_silk_wrap', 'rod_xwrap_carbon_butt', 'scale_freshwater_macro', 'scale_pelagic_silver',
+  'seabed_coral_reef_rock', 'shore_mud_reeds_footprints', 'skin_bass_pike_olive', 'skin_blackcarp_obsidian',
+  'skin_bream_silver_slate', 'skin_burbot_leopard_amber', 'skin_catfish_eel_mucus', 'skin_char_arctic_crimson',
+  'skin_grasscarp_brass', 'skin_grouper_coral_bars', 'skin_hairtail_mirror_chrome', 'skin_koi_kohaku_calico',
+  'skin_mahi_dorado_gold', 'skin_mandarin_leopard', 'skin_marlin_cobalt_bars', 'skin_perch_tiger_bars',
+  'skin_pike_spotted_green', 'skin_prawn_translucent_amber', 'skin_salmon_silver_atlantic', 'skin_scallop_ribbed_coral',
+  'skin_skipjack_belly_stripes', 'skin_snakehead_python', 'skin_snapper_red_gold', 'skin_squid_chromatophore',
+  'skin_tilapia_banded', 'skin_trout_speckled', 'skin_walleye_gold_olive', 'sky_coast_storm_surf',
+  'sky_ditch_dusk', 'sky_stream_morning_mist', 'sky_surge_foggy_dawn', 'sky_villa_night_lanterns',
+  'slate_platter', 'spinning_spool_gold_knurl', 'spot_coast', 'spot_ditch',
+  'spot_harbor', 'spot_ice', 'spot_neighbor', 'spot_reservoir',
+  'spot_stream', 'spot_surge', 'spot_villa', 'submerged_kelp_frond',
+  'tacklebox_velvet_foam_slit', 'title_hero', 'title_ink_scroll_parchment', 'tourney_banner_champion',
+  'water_caustics_tile', 'water_normal_micro_wave', 'weathered_dock_wood', 'wet_moss_rock',
+  'wood_burl_reelseat'
 ]);
+
+function stemUrl(stem) {
+  return stem && OPTIONAL_CUSTOM_STEMS.has(stem) ? `${DIR}${stem}_slimshi.jpg` : null;
+}
 
 export function applyOptionalCustomStem(mat, prop, stem, opts = {}) {
   if (!OPTIONAL_CUSTOM_STEMS.has(stem)) return mat;
@@ -164,14 +531,123 @@ export function applyOptionalCustomStem(mat, prop, stem, opts = {}) {
 }
 
 export function dishCardUrl(dishId) {
+  if (!dishId) return null;
   const mapped = DISH_CARD_MAP[dishId];
   if (mapped) return `${DIR}${mapped}`;
-  const stem = `dish_card_${dishId}`;
-  return OPTIONAL_CUSTOM_STEMS.has(stem) ? `${DIR}${stem}_slimshi.jpg` : null;
+  const stem = dishId.startsWith('dish_card_') ? dishId : `dish_card_${dishId}`;
+  return stemUrl(stem);
 }
+
 export function dexCardUrl(speciesId) {
-  const stem = `dex_${speciesId}`;
-  return OPTIONAL_CUSTOM_STEMS.has(stem) ? `${DIR}${stem}_slimshi.jpg` : null;
+  if (!speciesId) return null;
+  const stem = speciesId.startsWith('dex_') ? speciesId : `dex_${speciesId}`;
+  return stemUrl(stem);
+}
+
+export function achBadgeUrl(achId) {
+  if (!achId) return null;
+  const stem = achId.startsWith('ach_') ? achId : `ach_${achId}`;
+  return stemUrl(stem);
+}
+
+const RANK_BADGE_STEMS = [
+  'rank_badge_bronze',
+  'rank_badge_silver',
+  'rank_badge_gold',
+  'rank_badge_diamond',
+  'rank_badge_master_jade'
+];
+const RANK_NAME_ALIASES = {
+  bronze: 'rank_badge_bronze',
+  silver: 'rank_badge_silver',
+  gold: 'rank_badge_gold',
+  diamond: 'rank_badge_diamond',
+  master: 'rank_badge_master_jade',
+  master_jade: 'rank_badge_master_jade'
+};
+export function rankBadgeUrl(rankIdx) {
+  if (typeof rankIdx === 'number' && Number.isFinite(rankIdx)) {
+    const idx = Math.trunc(rankIdx);
+    if (idx < 0 || idx >= RANK_BADGE_STEMS.length) return null;
+    return stemUrl(RANK_BADGE_STEMS[idx]);
+  }
+  if (typeof rankIdx === 'string' && rankIdx) {
+    const key = rankIdx.startsWith('rank_badge_') ? rankIdx : (RANK_NAME_ALIASES[rankIdx] || `rank_badge_${rankIdx}`);
+    return stemUrl(key);
+  }
+  return null;
+}
+
+const BUFF_EMBLEM_MAP = {
+  calm: 'buff_emblem_calm_float',
+  focus: 'buff_emblem_calm_float',
+  float: 'buff_emblem_calm_float',
+  calm_float: 'buff_emblem_calm_float',
+  power: 'buff_emblem_power_pump',
+  pump: 'buff_emblem_power_pump',
+  strength: 'buff_emblem_power_pump',
+  power_pump: 'buff_emblem_power_pump',
+  sea: 'buff_emblem_sea_luck',
+  luck: 'buff_emblem_sea_luck',
+  rare: 'buff_emblem_sea_luck',
+  sea_luck: 'buff_emblem_sea_luck',
+  wealth: 'buff_emblem_wealth_bounty',
+  gold: 'buff_emblem_wealth_bounty',
+  coin: 'buff_emblem_wealth_bounty',
+  bounty: 'buff_emblem_wealth_bounty',
+  wealth_bounty: 'buff_emblem_wealth_bounty'
+};
+export function buffEmblemUrl(buffKey) {
+  if (!buffKey) return null;
+  const stem = BUFF_EMBLEM_MAP[buffKey] || (buffKey.startsWith('buff_emblem_') ? buffKey : `buff_emblem_${buffKey}`);
+  return stemUrl(stem);
+}
+
+export function kitchenRoomUrl(kitchenKey) {
+  if (!kitchenKey) return null;
+  const stem = kitchenKey.startsWith('kitchen_room_') ? kitchenKey : `kitchen_room_${kitchenKey}`;
+  return stemUrl(stem);
+}
+
+const ACADEMY_TOPIC_ALIASES = {
+  tai: 'academy_tai_float_tuning',
+  float: 'academy_tai_float_tuning',
+  tai_float_tuning: 'academy_tai_float_tuning',
+  lure: 'academy_lure_water_columns',
+  lure_water_columns: 'academy_lure_water_columns',
+  sea: 'academy_sea_sonar_layers',
+  sonar: 'academy_sea_sonar_layers',
+  sea_sonar_layers: 'academy_sea_sonar_layers',
+  fly: 'academy_fly_loop_cast',
+  fly_loop_cast: 'academy_fly_loop_cast',
+  ice: 'academy_ice_hole_underwater',
+  ice_hole_underwater: 'academy_ice_hole_underwater',
+  pump: 'academy_pump_and_wind',
+  fight: 'academy_pump_and_wind',
+  pump_and_wind: 'academy_pump_and_wind'
+};
+export function academyCardUrl(topicKey) {
+  if (!topicKey) return null;
+  const stem = ACADEMY_TOPIC_ALIASES[topicKey] || (topicKey.startsWith('academy_') ? topicKey : `academy_${topicKey}`);
+  return stemUrl(stem);
+}
+
+export function dexHeaderUrl(waterType) {
+  if (waterType === 'salt' || waterType === 'saltwater' || waterType === 'sea') {
+    return stemUrl('dex_header_saltwater_scroll');
+  }
+  if (waterType === 'fresh' || waterType === 'freshwater') {
+    return stemUrl('dex_header_freshwater_scroll');
+  }
+  return null;
+}
+
+export function tourneyBannerUrl() {
+  return stemUrl('tourney_banner_champion');
+}
+
+export function raidMoodUrl() {
+  return stemUrl('raid_night_courtyard_mood');
 }
 
 export const FISH_SKIN_MAP = {
@@ -181,6 +657,83 @@ export const FISH_SKIN_MAP = {
   predator: 'skin_bass_pike_olive_slimshi.jpg',
   snapper: 'skin_snapper_red_gold_slimshi.jpg',
   mucus: 'skin_catfish_eel_mucus_slimshi.jpg',
-  crab: 'crab_carapace_mottled_slimshi.jpg'
+  crab: 'crab_carapace_mottled_slimshi.jpg',
+  blackcarp: 'skin_blackcarp_obsidian_slimshi.jpg',
+  bream: 'skin_bream_silver_slate_slimshi.jpg',
+  burbot: 'skin_burbot_leopard_amber_slimshi.jpg',
+  char: 'skin_char_arctic_crimson_slimshi.jpg',
+  grasscarp: 'skin_grasscarp_brass_slimshi.jpg',
+  grouper: 'skin_grouper_coral_bars_slimshi.jpg',
+  marlin: 'skin_marlin_cobalt_bars_slimshi.jpg',
+  perch: 'skin_perch_tiger_bars_slimshi.jpg',
+  pike: 'skin_pike_spotted_green_slimshi.jpg',
+  salmon: 'skin_salmon_silver_atlantic_slimshi.jpg',
+  skipjack: 'skin_skipjack_belly_stripes_slimshi.jpg',
+  snakehead: 'skin_snakehead_python_slimshi.jpg',
+  tilapia: 'skin_tilapia_banded_slimshi.jpg',
+  walleye: 'skin_walleye_gold_olive_slimshi.jpg',
+  prawn: 'skin_prawn_translucent_amber_slimshi.jpg',
+  scallop: 'skin_scallop_ribbed_coral_slimshi.jpg'
 };
+
+/* ---------- Vol.6 Pre-Exported Fish Anatomy & Water Micro-Wave Normal Accessors ---------- */
+export const FISH_ANATOMY_MAPS = {
+  finMembrane: 'fish_fin_membrane_rays_slimshi.jpg',
+  operculum: 'fish_operculum_gill_plate_slimshi.jpg',
+  mouthPalate: 'fish_mouth_palate_cartilage_slimshi.jpg'
+};
+
+/* Back-lit semi-translucent fin membrane with dichotomous bony rays & clean decontaminated RGBA alpha */
+export function fishFinMembraneTex(opts = {}) {
+  return customCutoutAlphaTex('fish_fin_membrane_rays', {
+    size: 512,
+    low: 8,
+    high: 36,
+    chromaWeight: 0.45,
+    translucency: 0.24,
+    clampEdge: true,
+    fallbackKind: 'fin',
+    ...opts
+  });
+}
+
+/* Pearlescent guanine fish operculum (gill-plate) bone surface texture & micro-relief */
+export function fishOperculumTex({ srgb = true, clampEdge = false } = {}) {
+  return customTexRecord(FISH_ANATOMY_MAPS.operculum, { srgb, clampEdge }).tex;
+}
+export function applyFishOperculumMaterial(mat, { repeat = [1, 1], bumpScale = 0.0012 } = {}) {
+  applyCustomMap(mat, 'map', FISH_ANATOMY_MAPS.operculum, { repeat, srgb: true });
+  applyCustomMap(mat, 'bumpMap', FISH_ANATOMY_MAPS.operculum, {
+    repeat, srgb: false, onApply: (m) => { m.bumpScale = bumpScale; }
+  });
+  return mat;
+}
+
+/* Wet inner-mouth palate cartilage & raspy villiform tooth-pad texture */
+export function fishMouthPalateTex({ srgb = true, clampEdge = false } = {}) {
+  return customTexRecord(FISH_ANATOMY_MAPS.mouthPalate, { srgb, clampEdge }).tex;
+}
+export function applyFishMouthPalateMaterial(mat, { repeat = [1, 1], bumpScale = 0.0009 } = {}) {
+  applyCustomMap(mat, 'map', FISH_ANATOMY_MAPS.mouthPalate, { repeat, srgb: true });
+  applyCustomMap(mat, 'bumpMap', FISH_ANATOMY_MAPS.mouthPalate, {
+    repeat, srgb: false, onApply: (m) => { m.bumpScale = bumpScale; }
+  });
+  return mat;
+}
+
+/* Seamless tangent-space capillary micro-wave normal map (linear NoColorSpace + RepeatWrapping) */
+export function waterMicroWaveNormalTex({ repeat = [1, 1] } = {}) {
+  const rec = customTexRecord('water_normal_micro_wave_slimshi.jpg', { srgb: false, clampEdge: false });
+  if (repeat[0] === 1 && repeat[1] === 1) return rec.tex;
+  const t = rec.tex.clone();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat[0], repeat[1]);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 8;
+  t.userData.shared = true;
+  if (rec.loaded) { t.needsUpdate = true; gpuUploadQueue.push(t); }
+  else if (!rec.failed) rec.clones.push(() => { t.needsUpdate = true; gpuUploadQueue.push(t); });
+  return t;
+}
+
 

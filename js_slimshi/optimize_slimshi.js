@@ -22,6 +22,15 @@ export const NOMIRROR = 2;        // seen by the eye, the inset and the sun's sh
 const CELL = 24;                  // merge cell, metres
 const SHADOW_R = 40;              // casters further than this from the angler stop casting
 
+// Module-level reusable scratch math objects (eliminates inner-loop GC churn during spot build & LOD)
+const _OPT_C = new THREE.Vector3();
+const _OPT_V = new THREE.Vector3();
+const _OPT_SZ = new THREE.Vector3();
+const _OPT_BB = new THREE.Box3();
+const _OPT_SPH = new THREE.Sphere();
+const _OPT_MAT4 = new THREE.Matrix4();
+const _OPT_COL = new THREE.Color();
+
 /* the world's quality knobs, set from the engine preset before a swim is built */
 export const WORLDQ = { treeNear: 70, grassNear: 13, rockNear: 24, name: 'medium' };
 export function setWorldQuality(q) {
@@ -72,16 +81,24 @@ function keepPieces(geo, keep) {
   const op = out.attributes.position;
   const idx = geo.index ? geo.index.array : null;
   const tris = [];
-  const c = new THREE.Vector3(), v = new THREE.Vector3(), bb = new THREE.Box3();
-  P.forEach((p, i) => {
-    bb.makeEmpty();
-    for (const k of p.verts) bb.expandByPoint(v.fromBufferAttribute(pos, k));
-    const sc = keep(p, i, bb);
-    if (!sc) return;
-    bb.getCenter(c);
-    if (sc !== 1) for (const k of p.verts) { v.fromBufferAttribute(pos, k).sub(c).multiplyScalar(sc).add(c); op.setXYZ(k, v.x, v.y, v.z); }
-    for (const t of p.tris) tris.push(idx ? idx[t] : t, idx ? idx[t + 1] : t + 1, idx ? idx[t + 2] : t + 2);
-  });
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i];
+    _OPT_BB.makeEmpty();
+    for (const k of p.verts) _OPT_BB.expandByPoint(_OPT_V.fromBufferAttribute(pos, k));
+    const sc = keep(p, i, _OPT_BB);
+    if (!sc) continue;
+    _OPT_BB.getCenter(_OPT_C);
+    if (sc !== 1) {
+      for (const k of p.verts) {
+        _OPT_V.fromBufferAttribute(pos, k).sub(_OPT_C).multiplyScalar(sc).add(_OPT_C);
+        op.setXYZ(k, _OPT_V.x, _OPT_V.y, _OPT_V.z);
+      }
+    }
+    for (let ti = 0; ti < p.tris.length; ti++) {
+      const t = p.tris[ti];
+      tris.push(idx ? idx[t] : t, idx ? idx[t + 1] : t + 1, idx ? idx[t + 2] : t + 2);
+    }
+  }
   out.setIndex(tris);
   out.computeBoundingSphere();
   return out;
@@ -91,8 +108,8 @@ function keepPieces(geo, keep) {
    Coarse but shape-true for a rock seen from thirty metres. */
 export function decimate(geo, cells = 14) {
   geo.computeBoundingBox();
-  const bb = geo.boundingBox, size = new THREE.Vector3(); bb.getSize(size);
-  const step = Math.max(size.x, size.y, size.z) / cells;
+  const bb = geo.boundingBox; bb.getSize(_OPT_SZ);
+  const step = Math.max(_OPT_SZ.x, _OPT_SZ.y, _OPT_SZ.z) / cells;
   const pos = geo.attributes.position;
   const rep = new Map(), map = new Int32Array(pos.count);
   const keepV = [];
@@ -107,7 +124,10 @@ export function decimate(geo, cells = 14) {
     if (name === 'normal') continue;
     const a = geo.attributes[name];
     const arr = new a.array.constructor(keepV.length * a.itemSize);
-    keepV.forEach((src, j) => { for (let c = 0; c < a.itemSize; c++) arr[j * a.itemSize + c] = a.array[src * a.itemSize + c]; });
+    for (let j = 0; j < keepV.length; j++) {
+      const src = keepV[j];
+      for (let c = 0; c < a.itemSize; c++) arr[j * a.itemSize + c] = a.array[src * a.itemSize + c];
+    }
     out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize, a.normalized));
   }
   const idx = geo.index ? geo.index.array : null;
@@ -137,7 +157,7 @@ export function lodFor(geo) {
       // the trunk and the main limbs; twigs inside the crown go
       geo.computeBoundingBox();
       const H = geo.boundingBox.max.y - geo.boundingBox.min.y;
-      out = keepPieces(geo, (p, i, bb) => { const s = new THREE.Vector3(); bb.getSize(s); return Math.max(s.x, s.y, s.z) > H * 0.3 ? 1 : 0; });
+      out = keepPieces(geo, (p, i, bb) => { bb.getSize(_OPT_SZ); return Math.max(_OPT_SZ.x, _OPT_SZ.y, _OPT_SZ.z) > H * 0.3 ? 1 : 0; });
     } else if (kind === 'rock') {
       out = decimate(geo, 12);
     }
@@ -161,7 +181,11 @@ function refsOf(spot) {
     if (!v || typeof v !== 'object' || depth > 2) return;
     if (v.isObject3D) { if (v !== spot.root) out.add(v); return; }
     if (v.isVector3 || v.isColor || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set) return;
-    if (Array.isArray(v)) { v.slice(0, 64).forEach((x) => visit(x, depth + 1)); return; }
+    if (Array.isArray(v)) {
+      const lim = Math.min(64, v.length);
+      for (let i = 0; i < lim; i++) visit(v[i], depth + 1);
+      return;
+    }
     if (Object.getPrototypeOf(v) !== Object.prototype) return;
     for (const k of Object.keys(v)) visit(v[k], depth + 1);
   };
@@ -211,10 +235,10 @@ function sig(g) {
 function toRoot(o, inv) {
   const g = o.geometry.clone();
   for (const k of Object.keys(g.morphAttributes)) delete g.morphAttributes[k];
-  const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-  g.applyMatrix4(m);
+  _OPT_MAT4.multiplyMatrices(inv, o.matrixWorld);
+  g.applyMatrix4(_OPT_MAT4);
   if (!g.index) { const n = g.attributes.position.count; const a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; g.setIndex(new THREE.BufferAttribute(a, 1)); }
-  if (m.determinant() < 0) { const a = g.index.array; for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; } }
+  if (_OPT_MAT4.determinant() < 0) { const a = g.index.array; for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; } }
   g.groups = [];
   return g;
 }
@@ -290,6 +314,8 @@ function mergeStatic(spot, pinned, moving) {
     mesh.castShadow = b.cast; mesh.receiveShadow = b.recv; mesh.layers.mask = b.layers; mesh.renderOrder = b.ro; mesh.frustumCulled = b.fc;
     if (b.depth) mesh.customDepthMaterial = b.depth;
     mesh.userData.merged = { count: b.list.length, maxR: b.maxR };
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     for (const o of b.list) o.removeFromParent();
     root.add(mesh);
     merged++; removed += b.list.length;
@@ -301,11 +327,10 @@ function mergeStatic(spot, pinned, moving) {
 function splitInstanced(im, eye, nearR, sectors) {
   const n = im.count;
   const lod = nearR > 0 ? lodFor(im.geometry) : null;
-  const mat4 = new THREE.Matrix4(), p = new THREE.Vector3(), col = new THREE.Color();
   const bins = new Map();
   for (let i = 0; i < n; i++) {
-    im.getMatrixAt(i, mat4); p.setFromMatrixPosition(mat4);
-    const dx = p.x - eye.x, dz = p.z - eye.z, d = Math.hypot(dx, dz);
+    im.getMatrixAt(i, _OPT_MAT4); _OPT_V.setFromMatrixPosition(_OPT_MAT4);
+    const dx = _OPT_V.x - eye.x, dz = _OPT_V.z - eye.z, d = Math.hypot(dx, dz);
     const far = lod && d > nearR ? 1 : 0;
     const sec = sectors > 1 && d > 10 ? Math.floor(((Math.atan2(dz, dx) + Math.PI) / (Math.PI * 2)) * sectors) % sectors : -1;
     const k = `${far}|${sec}`;
@@ -317,10 +342,11 @@ function splitInstanced(im, eye, nearR, sectors) {
   for (const b of bins.values()) {
     if (!b.list.length) continue;
     const m = new THREE.InstancedMesh(b.far ? lod : im.geometry, im.material, b.list.length);
-    b.list.forEach((src, j) => {
-      im.getMatrixAt(src, mat4); m.setMatrixAt(j, mat4);
-      if (im.instanceColor) { im.getColorAt(src, col); m.setColorAt(j, col); }
-    });
+    for (let j = 0; j < b.list.length; j++) {
+      const src = b.list[j];
+      im.getMatrixAt(src, _OPT_MAT4); m.setMatrixAt(j, _OPT_MAT4);
+      if (im.instanceColor) { im.getColorAt(src, _OPT_COL); m.setColorAt(j, _OPT_COL); }
+    }
     m.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
     m.layers.mask = im.layers.mask;
@@ -328,6 +354,9 @@ function splitInstanced(im, eye, nearR, sectors) {
     if (im.customDepthMaterial) m.customDepthMaterial = im.customDepthMaterial;
     m.renderOrder = im.renderOrder; m.frustumCulled = im.frustumCulled;
     m.userData = { ...im.userData, split: true, far: !!b.far };
+    m.position.copy(im.position); m.quaternion.copy(im.quaternion); m.scale.copy(im.scale);
+    m.updateMatrix();
+    m.matrixAutoUpdate = false;
     m.computeBoundingSphere();
     out.push(m);
   }
@@ -352,9 +381,13 @@ function splitScatters(spot, pinned, moving) {
     if (nearR && sectors === 1) {
       const lod = lodFor(g);
       if (!lod) continue;
-      const m4 = new THREE.Matrix4(), q = new THREE.Vector3(); let nFar = 0;
-      for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m4); q.setFromMatrixPosition(m4); if (Math.hypot(q.x - eye.x, q.z - eye.z) > nearR) nFar++; }
-      if (nFar * (tris - lod.index.count / 3) < 20000 || nFar === im.count && false) continue;
+      let nFar = 0;
+      for (let i = 0; i < im.count; i++) {
+        im.getMatrixAt(i, _OPT_MAT4);
+        _OPT_V.setFromMatrixPosition(_OPT_MAT4);
+        if (Math.hypot(_OPT_V.x - eye.x, _OPT_V.z - eye.z) > nearR) nFar++;
+      }
+      if (nFar * (tris - lod.index.count / 3) < 20000) continue;
     }
     const parts = splitInstanced(im, eye, nearR, sectors);
     if (!parts) continue;
@@ -374,35 +407,46 @@ function worldSphere(o, out) {
   return out.applyMatrix4(o.matrixWorld);
 }
 
+function isSingleMatLit(m) {
+  return !!(m && ((m.emissive && m.emissiveIntensity > 0 && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.05) || m.isMeshBasicMaterial || m.blending === THREE.AdditiveBlending));
+}
+function isLitMaterial(mat) {
+  if (!mat) return false;
+  if (Array.isArray(mat)) {
+    for (let i = 0; i < mat.length; i++) if (isSingleMatLit(mat[i])) return true;
+    return false;
+  }
+  return isSingleMatLit(mat);
+}
+
 function assignLayersAndShadows(spot, pinned) {
   const root = spot.root;
   root.updateMatrixWorld(true);
   const level = spot.water && spot.water.level != null ? spot.water.level : 0;
   const eye = spot.angler;
-  const s = new THREE.Sphere(), box = new THREE.Box3();
   let under = 0, small = 0, noShadow = 0, culled = 0;
   root.traverse((o) => {
     if (!(o.isMesh || o.isInstancedMesh) || !o.geometry || !o.geometry.attributes.position) return;
     if (o.userData.terrain || o.userData.water || o.userData.ridge || pinned.has(o) || o === (spot.water && spot.water.mesh)) return;
-    worldSphere(o, s);
+    worldSphere(o, _OPT_SPH);
     // wholly under the surface: no reflection, no shadow, no AO (seen through water only)
-    if (!o.isInstancedMesh) { const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox(); box.copy(g.boundingBox).applyMatrix4(o.matrixWorld); }
-    else box.setFromCenterAndSize(s.center, new THREE.Vector3(s.radius * 2, s.radius * 2, s.radius * 2));
-    if (!spot.frozen && box.max.y < level - 0.04 && box.max.y > -500) {
+    if (!o.isInstancedMesh) { const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox(); _OPT_BB.copy(g.boundingBox).applyMatrix4(o.matrixWorld); }
+    else { _OPT_SZ.setScalar(_OPT_SPH.radius * 2); _OPT_BB.setFromCenterAndSize(_OPT_SPH.center, _OPT_SZ); }
+    if (!spot.frozen && _OPT_BB.max.y < level - 0.04 && _OPT_BB.max.y > -500) {
       o.layers.set(DETAIL); o.castShadow = false; o.userData.noAO = true; under++;
       return;
     }
     // small things are lost in the soft, low-resolution mirror: keep them out of it
-    const memberR = o.userData.merged ? o.userData.merged.maxR : o.isInstancedMesh ? 0 : s.radius;
+    const memberR = o.userData.merged ? o.userData.merged.maxR : o.isInstancedMesh ? 0 : _OPT_SPH.radius;
     // (except lit things: a lantern's glow is what the water shows from far away)
-    const lit = [].concat(o.material || []).some((m) => m && ((m.emissive && m.emissiveIntensity > 0 && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.05) || m.isMeshBasicMaterial || m.blending === THREE.AdditiveBlending));
+    const lit = isLitMaterial(o.material);
     if (!o.isInstancedMesh && !lit && memberR < 0.7 && o.layers.mask === 1) { o.layers.set(NOMIRROR); small++; }
     if (o.isInstancedMesh && o.userData.scatter && o.userData.smallScatter && o.layers.mask === 1) { o.layers.set(o.castShadow ? NOMIRROR : DETAIL); small++; }
     // grass and reed blades: thin, alpha-free geometry with a lot of triangles; ambient
     // occlusion on them is noise, so they stay out of its pre-pass
     if (o.isInstancedMesh && o.geometry.userData.lodKind === 'blades') o.userData.noAO = true;
     // far from the angler: outside the shadow box anyway
-    const d = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) - s.radius;
+    const d = Math.hypot(_OPT_SPH.center.x - eye.x, _OPT_SPH.center.z - eye.z) - _OPT_SPH.radius;
     if (o.castShadow && d > SHADOW_R) { o.castShadow = false; noShadow++; }
     // small static pieces drop out with distance
     if (!o.isInstancedMesh && !o.userData.noCull) {
@@ -442,10 +486,29 @@ export function finishSpot(spot) {
   a.rigid = rigid;
   const split = splitScatters(spot, pinnedAll, movingAll);
   const b = assignLayersAndShadows(spot, pinnedAll);
-  // everything out in the weather gets wet in the rain
-  let wet = 0;
-  root.traverse((o) => { if (o.material && !Array.isArray(o.material) && !o.userData.water && !o.material.userData.wet && o.material.isMeshStandardMaterial) { makeWettable(o.material); wet++; } });
+  // everything out in the weather gets wet in the rain; freeze static transforms so Three.js
+  // skips per-frame matrix recomposition on unchanging terrain tiles, rocks, trees & merged cells
+  let wet = 0, frozenMats = 0;
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (o.material && !Array.isArray(o.material) && !o.userData.water && !o.material.userData.wet && o.material.isMeshStandardMaterial) {
+      makeWettable(o.material);
+      wet++;
+    }
+    if ((o.isMesh || o.isInstancedMesh) && o !== root && !pinnedAll.has(o) && !movingAll.has(o) && !o.userData.water && o.matrixAutoUpdate) {
+      let dynAnc = false;
+      for (let p = o.parent; p && p !== root; p = p.parent) {
+        if (pinnedAll.has(p) || movingAll.has(p)) { dynAnc = true; break; }
+      }
+      if (!dynAnc) {
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+        frozenMats++;
+      }
+    }
+  });
   b.wet = wet;
+  b.frozenMats = frozenMats;
   spot.userData_finished = true;
   // the pond's mirror render target (framebuffer, depth buffer) is not part of the scene
   // graph, so freeing the tree leaves it on the GPU: free it with the swim

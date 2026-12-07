@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, smooth } from './core_slimshi.js';
+import { customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const T = Array.from({ length: 34 }, () => new THREE.Vector3());
@@ -27,10 +28,10 @@ const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
 const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
 
 // Base UV tiling at s = 1.0 (hoop ~0.60 x 0.62 m, circumference ~1.88 m, arc depth ~0.68 m).
-// getSharedMeshTexture() draws 4 diamond cells per UV unit, so (20, 7.5) gives 80 cells around
-// the rim (~2.3 cm) and 30 cells down the profile (~2.2 cm) with soft anti-aliased rubber strands.
-const BASE_REP_U = 20;
-const BASE_REP_V = 7.5;
+// `net_rubber_mesh_closeup_slimshi.jpg` spans ~5.8 hexagonal silicone cells per tile, so (13.5, 5.0)
+// yields ~78 cells round the rim (~2.4 cm physical cell width) with silky mipmaps and zero Nyquist moiré.
+const BASE_REP_U = 13.5;
+const BASE_REP_V = 5.0;
 
 let sharedMeshTex = null;
 let sharedEvaTex = null;
@@ -170,16 +171,24 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   head.rotation.x = BEND;
   root.add(head);
 
-  // Clone lightweight Texture metadata around the shared canvas so this net owns an independent
-  // repeat transform without duplicating pixel memory or affecting any other net/material.
-  const bagMap = getSharedMeshTexture().clone();
+  // Softly feathered translucent silicone honeycomb mesh cutout (`net_rubber_mesh_closeup_slimshi.jpg`)
+  // with independent per-net repeat transform; castShadow & alphaToCoverage stay strictly disabled for zero moiré.
+  const bagMap = customCutoutAlphaTex('net_rubber_mesh_closeup', {
+    size: 512,
+    low: 10,
+    high: 54,
+    chromaWeight: 0.55,
+    feather: 1,
+    clampEdge: false,
+    repeat: [BASE_REP_U, BASE_REP_V],
+    fallbackKind: 'net'
+  });
   bagMap.wrapS = bagMap.wrapT = THREE.RepeatWrapping;
   bagMap.minFilter = THREE.LinearMipmapLinearFilter;
   bagMap.magFilter = THREE.LinearFilter;
   bagMap.generateMipmaps = true;
   bagMap.anisotropy = 8;
   bagMap.colorSpace = THREE.SRGBColorSpace;
-  bagMap.needsUpdate = true;
   bagMap.userData = { shared: true };
   bagMap.repeat.set(BASE_REP_U, BASE_REP_V);
 
@@ -192,12 +201,14 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     eva: new THREE.MeshStandardMaterial({ map: getSharedEvaTexture(), roughness: 0.92 }),
     bag: new THREE.MeshStandardMaterial({
       map: bagMap,
+      color: 0xe8dfd0,
       transparent: true,
-      opacity: 0.88,
-      alphaTest: 0.08,
+      opacity: 0.86,
+      alphaTest: 0.12,
+      alphaToCoverage: false,
       depthWrite: false,
       side: THREE.DoubleSide,
-      roughness: 0.72,
+      roughness: 0.62,
       metalness: 0
     })
   };

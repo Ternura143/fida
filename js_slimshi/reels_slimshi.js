@@ -91,7 +91,29 @@ const M = {
     applyCustomMap(m, 'map', 'cork_grip_slimshi.jpg', { repeat: [1, 1], srgb: true });
     return m;
   },
-  carbonDrag: () => new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, metalness: 0.35, clearcoat: 0.5 }),
+  carbonHandle: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0x24282e, roughness: 0.26, metalness: 0.34,
+      clearcoat: 0.92, clearcoatRoughness: 0.08
+    });
+    applyCustomMap(m, 'map', 'reel_baitcaster_carbon_handle_slimshi.jpg', {
+      repeat: [2, 3], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xdcdde2); }
+    });
+    applyCustomMap(m, 'bumpMap', 'reel_baitcaster_carbon_handle_slimshi.jpg', {
+      repeat: [2, 3], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00055; }
+    });
+    return m;
+  },
+  carbonDrag: () => {
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.34, metalness: 0.35, clearcoat: 0.55 });
+    applyCustomMap(m, 'map', 'reel_baitcaster_carbon_handle_slimshi.jpg', {
+      repeat: [2, 2], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xc8ccd2); }
+    });
+    return m;
+  },
   rubber: () => new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.7 })
 };
 
@@ -429,13 +451,13 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     // Hex/fluted screw-in drive collar on the left gear hub
     const nut = lathe([[0, 0], [0.0064, 0], [0.0070, 0.0045], [0.0052, 0.0095], [0, 0.010]], am, 24);
     nut.rotation.z = -Math.PI / 2; handle.add(nut);
-    // 3D outward-swept sculpted crank arm (sweeps well clear of the 23.8 mm rotor/bail!)
+    // 3D outward-swept sculpted forged-carbon crank arm (sweeps well clear of the 23.8 mm rotor/bail!)
     const arm3d = sweptCrankArm([
       [0.0075, -0.004, 0.000],
       [0.0125, 0.004, -0.0015],
       [0.0225, 0.019, -0.0020],
       [0.0295, KY, 0.000]
-    ], [0.0024, 0.0042], [0.0020, 0.0032], ch);
+    ], [0.0024, 0.0042], [0.0020, 0.0032], M.carbonHandle());
     handle.add(arm3d);
     const elbowBoss = lathe([[0, 0], [0.0038, 0], [0.0038, 0.0035], [0, 0.004]], am, 16);
     elbowBoss.rotation.z = -Math.PI / 2; elbowBoss.position.set(0.0285, KY, 0); handle.add(elbowBoss);
@@ -744,14 +766,14 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
   const PX = 0.0275, PY = 0.0225, paddles = [];
   {
     handle.add(latheX([[0, 0], [0.0048, 0], [0.0048, 0.0042], [0, 0.0048]], am, 18));
-    // Gull-wing 3D outward-swept crank arm (sweeps outward from x=0.004 to x=0.0145 at ±PY!)
+    // Gull-wing 3D outward-swept forged-carbon crank arm (sweeps outward from x=0.004 to x=0.0145 at ±PY!)
     const gullArm = sweptCrankArm([
       [0.0145, -PY, 0],
       [0.0092, -PY * 0.52, -0.0012],
       [0.0048, 0, 0],
       [0.0092, PY * 0.52, 0.0012],
       [0.0145, PY, 0]
-    ], [0.0019, 0.0044], [0.0019, 0.0044], ch);
+    ], [0.0019, 0.0044], [0.0019, 0.0044], M.carbonHandle());
     handle.add(gullArm);
     for (const sd of [-1, 1]) {
       const stemH = new THREE.Mesh(new THREE.CylinderGeometry(0.0017, 0.0017, PX - 0.0145, 10), st);

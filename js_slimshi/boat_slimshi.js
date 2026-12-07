@@ -21,6 +21,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { clamp, lerp, damp } from './core_slimshi.js';
 import { bakeStatic } from './props_slimshi.js';
 import { profile } from './profile_slimshi.js';
+import { applyCustomMap } from './customtex_slimshi.js';
 
 /* Three selectable boat & swell stabilization modes (profile.settings.seaMotion || 'comfort'):
    - 'comfort' (default): knee-damping low-pass shock absorption + horizon micro-stabilization
@@ -493,6 +494,27 @@ export function sportBoat() {
     rub: new THREE.MeshStandardMaterial({ color: 0x33352f, roughness: 0.7, metalness: 0.1 }),
     stain: new THREE.MeshBasicMaterial({ map: stainMap(), transparent: true, opacity: 0.5, depthWrite: false, color: 0x6a6a54 })
   };
+  // Mount Vol.6 moulded white gelcoat fiberglass diamond non-skid PBR texture onto sole & flush deck hatches
+  applyCustomMap(mats.deck, 'map', 'boat_fiberglass_diamond_nonskid_slimshi.jpg', {
+    repeat: [1.5, 1.5], srgb: true,
+    onApply: (m) => { m.color.setHex(0xd4d5ce); }
+  });
+  applyCustomMap(mats.deck, 'bumpMap', 'boat_fiberglass_diamond_nonskid_slimshi.jpg', {
+    repeat: [1.5, 1.5], srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0038; }
+  });
+  applyCustomMap(mats.deckPlain, 'map', 'boat_fiberglass_diamond_nonskid_slimshi.jpg', {
+    repeat: [1.1, 1.1], srgb: true,
+    onApply: (m) => { m.color.setHex(0xc4c5be); }
+  });
+  applyCustomMap(mats.deckPlain, 'bumpMap', 'boat_fiberglass_diamond_nonskid_slimshi.jpg', {
+    repeat: [1.1, 1.1], srgb: false,
+    onApply: (m) => { m.bumpScale = 0.0034; }
+  });
+  applyCustomMap(mats.cushion, 'map', 'boat_marine_vinyl_leather_slimshi.jpg', {
+    repeat: [2, 1], srgb: true,
+    onApply: (m) => { m.color.setHex(0xdcd7ca); }
+  });
   const hull = new THREE.Mesh(hullGeometry(), mats.hull); hull.castShadow = true; hull.receiveShadow = true;
   g.add(hull, ...linerAndDeck(mats), ...gunwaleCaps(mats));
   // the boot stripe and a thin pinstripe above it, on the topsides

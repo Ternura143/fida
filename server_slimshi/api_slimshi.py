@@ -19,6 +19,7 @@ from rules_slimshi import BALANCE as B, dumps, now
 
 SESSION_TTL = 30 * 86400
 PBKDF2_ITERS = 200000
+ONLINE_WINDOW_S = 180
 
 
 class Bad(Exception):
@@ -56,9 +57,19 @@ class Api:
     def __init__(self, store):
         self.store = store
         self.take = R.limiter()
+        self._presence_mem = {}
+        try:
+            with self.store.tx() as db:
+                db.execute(
+                    'CREATE TABLE IF NOT EXISTS presence '
+                    '(user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL)'
+                )
+        except Exception:
+            pass
         # name -> (handler, needs a signed-in user)
         self.routes = {
             'register': (self.register, False), 'login': (self.login, False),
+            'session_restore': (self.session_restore, False),
             'me': (self.me, True), 'save_pull': (self.save_pull, True), 'save_push': (self.save_push, True),
             'hook': (self.hook, True), 'land': (self.land, True), 'lost': (self.lost, True),
             'pond': (self.pond, False), 'keep': (self.keep, True), 'guard': (self.guard, True),
@@ -67,6 +78,24 @@ class Api:
             'sell': (self.sell, True), 'cook': (self.cook, True), 'eat': (self.eat, True),
             'notices': (self.notices, True), 'seen': (self.seen, True),
         }
+
+    def touch_online(self, uid, force=False):
+        if not uid:
+            return
+        t = now()
+        last = self._presence_mem.get(uid, 0.0)
+        if not force and (t - last) < 15.0:
+            return
+        self._presence_mem[uid] = t
+        try:
+            with self.store.tx() as db:
+                db.execute(
+                    '''INSERT INTO presence (user_id, seen_at) VALUES (?, ?)
+                       ON CONFLICT(user_id) DO UPDATE SET seen_at=excluded.seen_at''',
+                    (uid, t),
+                )
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ sessions
 
@@ -122,6 +151,7 @@ class Api:
             uid = db.execute('INSERT INTO users (name,nkey,salt,hash,iters,created) VALUES (?,?,?,?,?,?)',
                              (name, key, salt, digest, PBKDF2_ITERS, now())).lastrowid
         ctx['token'] = self.issue(uid)
+        self.touch_online(uid, force=True)
         return {'user': {'id': uid, 'name': name}}
 
     def login(self, ctx, body):
@@ -140,7 +170,248 @@ class Api:
         if not hmac.compare_digest(_pbkdf2(pin, row['salt'], row['iters']), row['hash']):
             raise Bad(401, 'wrong', 'Account or password is wrong.')
         ctx['token'] = self.issue(row['id'])
+        self.touch_online(row['id'], force=True)
         return {'user': {'id': row['id'], 'name': row['name']}}
+
+    def _valid_restore_fish(self, item):
+        if not isinstance(item, dict):
+            return None
+        species = _word(item.get('species'))
+        if not species:
+            return None
+        sp = R.CONTENT.species.get(species)
+        if not sp:
+            return None
+        spot, mode = None, None
+        for sp_spot, w in (sp.get('where') or {}).items():
+            if (w or 0) > 0:
+                st_def = R.CONTENT.spots.get(sp_spot)
+                if st_def:
+                    valid_modes = [m for m in (st_def.get('modes') or ()) if m != 'raid']
+                    if valid_modes:
+                        spot, mode = sp_spot, valid_modes[0]
+                        break
+        if not spot or not mode:
+            return None
+        cm = _num(item.get('cm'), 0.5, 500)
+        kg = _num(item.get('kg'), 0.001, 2000)
+        q_raw = item.get('q')
+        has_q = isinstance(q_raw, (int, float)) and not isinstance(q_raw, bool)
+        q = max(0, min(100, int(round(q_raw)))) if has_q else None
+        a_coef = sp.get('a')
+        b_coef = sp.get('b')
+        len_bounds = sp.get('len') or sp.get('cm')
+        if cm is None and kg is not None and a_coef and b_coef:
+            cm = round(((kg * 1000.0) / a_coef) ** (1.0 / b_coef), 1)
+        if kg is None and cm is not None and a_coef and b_coef:
+            kg = round((a_coef * (cm ** b_coef)) / 1000.0, 3)
+        if (cm is None or kg is None) and isinstance(len_bounds, (list, tuple)) and len(len_bounds) >= 2 and a_coef and b_coef:
+            cm = round((float(len_bounds[0]) + float(len_bounds[1])) * 0.5, 1)
+            kg = round((a_coef * (cm ** b_coef)) / 1000.0, 3)
+        if cm is None or kg is None:
+            return None
+        if isinstance(len_bounds, (list, tuple)) and len(len_bounds) >= 2:
+            lo_l, hi_l = float(len_bounds[0]), float(len_bounds[1])
+            q_est = max(0, min(100, int(round(100.0 * (cm - lo_l) / max(0.1, hi_l - lo_l)))))
+        else:
+            q_est = 75
+        if q is None:
+            q = q_est
+        ok, _ = R.check_catch(species, cm, kg, q)
+        if not ok:
+            # Try natural q_est (e.g. dex records that saved bestKg/bestCm without Fida q)
+            ok_q, _ = R.check_catch(species, cm, kg, q_est)
+            if ok_q:
+                q, ok = q_est, True
+        if not ok and a_coef and b_coef:
+            cm_r = round(cm, 1)
+            kg_r = round((a_coef * (cm_r ** b_coef)) / 1000.0, 3)
+            for cand_q in (q, q_est):
+                ok2, _ = R.check_catch(species, cm_r, kg_r, cand_q)
+                if ok2:
+                    cm, kg, q, ok = cm_r, kg_r, cand_q, True
+                    break
+        if not ok:
+            return None
+        return species, round(cm, 1), round(kg, 3), q, spot, mode
+
+    def _populate_restored_account(self, db, uid, key, body, t):
+        sv = body.get('save')
+        if isinstance(sv, dict) and not sv.get('__dev'):
+            sv_copy = dict(sv)
+            sv_copy['cloudUid'] = uid
+            sv_copy['cloudAccount'] = key
+            raw_sv = dumps(sv_copy)
+            if len(raw_sv) <= 240000:
+                db.execute(
+                    '''INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)
+                       ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated=excluded.updated''',
+                    (uid, raw_sv, t),
+                )
+
+        R.CONTENT.reload()
+        distinct_species = set()
+        species_best_kg = {}
+        species_counts = {}
+        pond_inserted = []
+
+        raw_pond = body.get('pond')
+        if isinstance(raw_pond, list):
+            for p_item in raw_pond[:B['pond_max_alive']]:
+                vf = self._valid_restore_fish(p_item)
+                if not vf:
+                    continue
+                species, cm, kg, q, spot, mode = vf
+                idx_val = p_item.get('idx')
+                idx = int(idx_val) if isinstance(idx_val, int) and not isinstance(idx_val, bool) else None
+                want_guard = bool(p_item.get('guarded'))
+                tid = 'rst_' + secrets.token_hex(14)
+                cid = db.execute(
+                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
+                       VALUES (?,?,?,?,?,?,?,?,?,'landed','pond')''',
+                    (uid, tid, species, kg, cm, q, spot, mode, t),
+                ).lastrowid
+                fid = db.execute(
+                    '''INSERT INTO pond (owner_id,catcher_id,catch_id,species,kg,cm,q,kept,state,guarded,guard_at)
+                       VALUES (?,?,?,?,?,?,?,?,'alive',0,0)''',
+                    (uid, uid, cid, species, kg, cm, q, t),
+                ).lastrowid
+                distinct_species.add(species)
+                species_counts[species] = species_counts.get(species, 0) + 1
+                species_best_kg[species] = max(species_best_kg.get(species, 0.0), kg)
+                pond_inserted.append({'idx': idx, 'pondId': fid, 'catchId': cid, 'wantGuard': want_guard})
+
+        total_catches_inserted = len(pond_inserted)
+        max_restore_catches = 120
+        raw_catches = body.get('catches')
+        valid_catches = []
+        if isinstance(raw_catches, list):
+            for c_item in raw_catches[:80]:
+                vf = self._valid_restore_fish(c_item)
+                if not vf:
+                    continue
+                cnt_raw = c_item.get('count', 1)
+                cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) and not isinstance(cnt_raw, bool) else 1
+                valid_catches.append((vf, max(1, min(60, cnt))))
+
+        # Pass 1: guarantee every unlocked species & personal best kg is recorded in catches
+        for (species, cm, kg, q, spot, mode), cnt in valid_catches:
+            if species not in distinct_species or kg > species_best_kg.get(species, 0.0) + 0.005:
+                tid = 'rst_' + secrets.token_hex(14)
+                db.execute(
+                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
+                       VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
+                    (uid, tid, species, kg, cm, q, spot, mode, t),
+                )
+                distinct_species.add(species)
+                species_counts[species] = species_counts.get(species, 0) + 1
+                species_best_kg[species] = max(species_best_kg.get(species, 0.0), kg)
+                total_catches_inserted += 1
+
+        # Pass 2: fill additional career landed counts up to cap
+        for (species, cm, kg, q, spot, mode), cnt in valid_catches:
+            if total_catches_inserted >= max_restore_catches:
+                break
+            extra = min(cnt - species_counts.get(species, 0), max_restore_catches - total_catches_inserted)
+            for _ in range(max(0, extra)):
+                tid = 'rst_' + secrets.token_hex(14)
+                db.execute(
+                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
+                       VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
+                    (uid, tid, species, kg, cm, q, spot, mode, t),
+                )
+                species_counts[species] = species_counts.get(species, 0) + 1
+                total_catches_inserted += 1
+
+        max_slots = int(min(B['protect_max'], B['protect_base'] + len(distinct_species) // B['protect_per_species']))
+        guarded_used = 0
+        pond_map = []
+        for pi in pond_inserted:
+            is_g = False
+            if pi['wantGuard'] and guarded_used < max_slots:
+                db.execute('UPDATE pond SET guarded=1, guard_at=? WHERE id=?', (t, pi['pondId']))
+                guarded_used += 1
+                is_g = True
+            pond_map.append({
+                'idx': pi['idx'],
+                'pondId': pi['pondId'],
+                'catchId': pi['catchId'],
+                'guarded': is_g,
+            })
+        return pond_map, len(distinct_species)
+
+    def session_restore(self, ctx, body):
+        """Self-healing session renewal & ephemeral cold-start account/save/pond/leaderboard recovery."""
+        raw_name = body.get('account') if body.get('account') is not None else body.get('name')
+        raw_pw = body.get('password') if body.get('password') is not None else body.get('pin')
+        if not isinstance(raw_name, str) or not isinstance(raw_pw, str) or len(raw_name) > 40 or len(raw_pw) > 64:
+            raise Bad(400, 'bad', 'Account and password, please.')
+        name, why = R.clean_name(raw_name)
+        if not name:
+            raise Bad(400, 'name', why)
+        key = R.name_key(name)
+        if not self.take('restore-ip', ctx['ip'], 30 / 900, 30) or not self.take('restore-name', key, 12 / 900, 12):
+            raise Bad(429, 'slow', 'Too many tries. Wait a few minutes.')
+
+        row = self.store.one('SELECT id,name,salt,hash,iters FROM users WHERE nkey=?', (key,))
+        if row is not None:
+            if not hmac.compare_digest(_pbkdf2(raw_pw, row['salt'], row['iters']), row['hash']):
+                raise Bad(401, 'wrong', 'Account or password is wrong.')
+            uid = row['id']
+            pond_map = []
+            restored_empty = False
+            has_save = bool(self.store.one('SELECT 1 FROM saves WHERE user_id=?', (uid,)))
+            has_catches = int(self.store.val('SELECT COUNT(*) FROM catches WHERE user_id=?', (uid,), 0) or 0) > 0
+            has_pond = int(self.store.val('SELECT COUNT(*) FROM pond WHERE owner_id=?', (uid,), 0) or 0) > 0
+            if not has_save and not has_catches and not has_pond and (body.get('save') or body.get('pond') or body.get('catches')):
+                t = now()
+                with self.store.tx() as db:
+                    pond_map, _ = self._populate_restored_account(db, uid, key, body, t)
+                restored_empty = True
+            ctx['token'] = self.issue(uid)
+            self.touch_online(uid, force=True)
+            return {
+                'user': {'id': uid, 'name': row['name']},
+                'restored': restored_empty,
+                'renewed': not restored_empty,
+                'pondMap': pond_map,
+            }
+
+        # Account missing (e.g. serverless /tmp reset after git push): recreate account & sync local state
+        if key in {R.name_key(x) for x in R.RESERVED}:
+            raise Bad(409, 'taken', 'That account name is reserved.')
+        pin, why = R.check_pin(raw_pw, name)
+        if not pin:
+            raise Bad(400, 'pin', why)
+        salt = secrets.token_bytes(16)
+        digest = _pbkdf2(pin, salt, PBKDF2_ITERS)
+        t = now()
+        pond_map = []
+        restored_species = 0
+        renewed_existing = False
+        with self.store.tx() as db:
+            existing = db.execute('SELECT id,name,salt,hash,iters FROM users WHERE nkey=?', (key,)).fetchone()
+            if existing:
+                if not hmac.compare_digest(_pbkdf2(pin, existing['salt'], existing['iters']), existing['hash']):
+                    raise Bad(401, 'wrong', 'Account or password is wrong.')
+                uid = existing['id']
+                name = existing['name']
+                renewed_existing = True
+            else:
+                uid = db.execute(
+                    'INSERT INTO users (name,nkey,salt,hash,iters,created) VALUES (?,?,?,?,?,?)',
+                    (name, key, salt, digest, PBKDF2_ITERS, t),
+                ).lastrowid
+                pond_map, restored_species = self._populate_restored_account(db, uid, key, body, t)
+        ctx['token'] = self.issue(uid)
+        self.touch_online(uid, force=True)
+        return {
+            'user': {'id': uid, 'name': name},
+            'restored': not renewed_existing,
+            'renewed': renewed_existing,
+            'pondMap': pond_map,
+            'restoredSpecies': restored_species,
+        }
 
     # ------------------------------------------------------------ what a player is
 
@@ -172,6 +443,7 @@ class Api:
 
     def me(self, ctx, body):
         uid = ctx['uid']
+        self.touch_online(uid)
         u = self.user(uid)
         saved_at = self.store.val('SELECT updated FROM saves WHERE user_id=?', (uid,), None)
         return {'user': {'id': u['id'], 'name': u['name']}, 'all': self.counts(uid),
@@ -213,6 +485,7 @@ class Api:
             db.execute('''INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)
                           ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated=excluded.updated''',
                        (uid, raw, t))
+        self.touch_online(uid)
         return {'ok': True, 'updated': t}
 
     # ------------------------------------------------------------ catches
@@ -344,6 +617,8 @@ class Api:
     def pond(self, ctx, body):
         """A tank: your own when no user is given, otherwise someone's to visit."""
         uid = ctx.get('uid') or 0
+        if uid:
+            self.touch_online(uid)
         if not uid and body.get('user') is None:
             raise Bad(401, 'login', 'Sign in first.')
         owner = uid if body.get('user') in (None, uid) and uid else _id(body.get('user'))
@@ -455,8 +730,11 @@ class Api:
         return {'ok': True}
 
     def ponds(self, ctx, body):
-        """Real registered players directory, closest friends & active anglers first."""
+        """Real registered players directory, online anglers & closest friends first."""
         uid = ctx.get('uid') or 0
+        if uid:
+            self.touch_online(uid)
+        t_now = now()
         include_self = 1 if (isinstance(body, dict) and (body.get('includeSelf') or body.get('all'))) else 0
         rows = self.store.all(
             '''SELECT u.id, u.name, u.created,
@@ -469,15 +747,26 @@ class Api:
                  (SELECT c.species FROM catches c WHERE c.user_id=u.id AND c.state='landed' ORDER BY c.kg DESC, c.id DESC LIMIT 1) bestSpecies,
                  (SELECT COUNT(DISTINCT c.species) FROM catches c WHERE c.user_id=u.id AND c.state='landed') speciesCount,
                  COALESCE((SELECT MAX(c.at) FROM catches c WHERE c.user_id=u.id), 0) lastCatchAt,
-                 COALESCE((SELECT MAX(s.updated) FROM saves s WHERE s.user_id=u.id), 0) lastSaveAt
+                 COALESCE((SELECT MAX(s.updated) FROM saves s WHERE s.user_id=u.id), 0) lastSaveAt,
+                 COALESCE((SELECT seen_at FROM presence pr WHERE pr.user_id=u.id), 0) lastSeenAt
                FROM users u
                WHERE (? = 1 OR (? = 0 OR u.id <> ?))
-               ORDER BY CASE WHEN u.id = ? THEN 0 ELSE 1 END, kin DESC, alive DESC, landed DESC, u.id
+               ORDER BY CASE WHEN u.id = ? THEN 0 ELSE 1 END,
+                        COALESCE((SELECT seen_at FROM presence pr2 WHERE pr2.user_id=u.id), 0) DESC,
+                        kin DESC, alive DESC, landed DESC, u.id
                LIMIT 100''',
-            (now() - B['dish_life_s'], uid, uid, include_self, uid, uid, uid))
+            (t_now - B['dish_life_s'], uid, uid, include_self, uid, uid, uid))
         for r in rows:
-            last_at = max(float(r.pop('created', 0) or 0), float(r.pop('lastCatchAt', 0) or 0), float(r.pop('lastSaveAt', 0) or 0))
-            r['isMe'] = bool(uid and r['id'] == uid)
+            is_me = bool(uid and r['id'] == uid)
+            last_at = max(
+                float(r.pop('created', 0) or 0),
+                float(r.pop('lastCatchAt', 0) or 0),
+                float(r.pop('lastSaveAt', 0) or 0),
+                float(r.pop('lastSeenAt', 0) or 0),
+                t_now if is_me else 0.0,
+            )
+            r['isMe'] = is_me
+            r['online'] = bool(is_me or (last_at > 0 and (t_now - last_at) <= ONLINE_WINDOW_S))
             r['kin'] = round(float(r['kin'] or 0), 1)
             r['bonus'] = R.kin_bonus(r['kin'])
             r['alive'] = int(r['alive'] or 0)
@@ -488,12 +777,18 @@ class Api:
             r['bestSpecies'] = r['bestSpecies'] or None
             r['speciesCount'] = int(r['speciesCount'] or 0)
             r['lastAt'] = round(last_at, 1)
+        rows.sort(key=lambda x: (0 if x['isMe'] else 1, 0 if x['online'] else 1, -x['kin'], -x['alive'], -x['landed'], x['id']))
         total_users = int(self.store.val('SELECT COUNT(*) FROM users', (), 0) or 0)
-        return {'ponds': rows, 'totalUsers': total_users}
+        online_db = int(self.store.val('SELECT COUNT(*) FROM presence WHERE seen_at>=?', (t_now - ONLINE_WINDOW_S,), 0) or 0)
+        online_rows = sum(1 for x in rows if x['online'])
+        online_users = max(online_db, online_rows)
+        return {'ponds': rows, 'totalUsers': total_users, 'onlineUsers': online_users, 'serverTime': round(t_now, 1)}
 
     # ------------------------------------------------------------ boards
 
     def board(self, ctx, body):
+        if ctx.get('uid'):
+            self.touch_online(ctx['uid'])
         kind = body.get('board', 'total')
         scope = body.get('scope', 'all')
         species = body.get('species')
@@ -690,6 +985,7 @@ class Api:
     # ------------------------------------------------------------ notices
 
     def notices(self, ctx, body):
+        self.touch_online(ctx['uid'])
         rows = self.store.all('SELECT id,at,kind,data,seen FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 30', (ctx['uid'],))
         names = {}
         for r in rows:

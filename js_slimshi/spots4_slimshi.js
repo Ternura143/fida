@@ -184,6 +184,56 @@ export function buildCoast(ctx) {
     const sh = scanProp(name, { scale: k, ry, wet: { waterY: 0.3, wet: 1.4, moss: 0.05, grey: 0.6, tint: 0x9a968e } });
     sh.position.set(x, -1.45, zc(x) + dz); root.add(sh);
   }
+  // Weathered coastal mooring timber dolphins (`pier_pilings_barnacle_timber_slimshi.jpg`) in the tidal coves
+  {
+    const pileMat = new THREE.MeshStandardMaterial({
+      map: tex('wood_albedo_slimshi.jpg'),
+      normalMap: tex('wood_normal_slimshi.jpg', { srgb: false }),
+      color: 0xbca992,
+      roughness: 0.88
+    });
+    applyCustomMap(pileMat, 'map', 'pier_pilings_barnacle_timber_slimshi.jpg', {
+      repeat: [1.5, 1], srgb: true, clampS: false, clampT: true,
+      onApply: (mt) => { mt.color.setHex(0xe8e2d8); }
+    });
+    applyCustomMap(pileMat, 'bumpMap', 'pier_pilings_barnacle_timber_slimshi.jpg', {
+      repeat: [1.5, 1], srgb: false, clampS: false, clampT: true,
+      onApply: (mt) => { mt.bumpScale = 0.018; }
+    });
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0x6e5d46, roughness: 0.94 });
+    applyCustomMap(ropeMat, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+      repeat: [3, 2], srgb: true, onApply: (mt) => { mt.color.setHex(0xc8bca8); }
+    });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x8e7c66, roughness: 0.92 });
+    const pilingsGrp = new THREE.Group();
+    const coastPosts = [
+      // West cove 3-pile lashed mooring dolphin (barnacles right in the tidal splash zone)
+      [-15.2, zc(-15.2) - 2.6, 2.45, 0.16, 0.04, 0.03],
+      [-14.6, zc(-15.2) - 3.0, 2.34, 0.15, -0.03, 0.04],
+      [-15.0, zc(-15.2) - 3.4, 2.26, 0.15, 0.03, -0.04],
+      // East cove weathered pier-remnant pilings
+      [18.6, zc(18.6) - 2.8, 2.30, 0.15, -0.03, 0.02],
+      [20.4, zc(20.4) - 3.6, 2.05, 0.14, 0.04, -0.02]
+    ];
+    for (const [px, pz, topY, r, lx, lz] of coastPosts) {
+      const botY = Math.min(h(px, pz) - 0.55, -2.0);
+      const ph = Math.max(1.2, topY - botY);
+      const cyl = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 1.06, ph, 18), pileMat));
+      cyl.position.set(px, (topY + botY) * 0.5, pz);
+      cyl.rotation.set(lx, 0, lz);
+      pilingsGrp.add(cyl);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r * 0.94, 0.035, 16), capMat);
+      cap.position.set(px, topY + 0.016, pz);
+      pilingsGrp.add(cap);
+      for (let k = 0; k < 3; k++) {
+        const wr = new THREE.Mesh(new THREE.TorusGeometry(r * 0.99, 0.014, 7, 18), ropeMat);
+        wr.rotation.x = Math.PI / 2;
+        wr.position.set(px, topY - 0.20 - k * 0.034, pz);
+        pilingsGrp.add(wr);
+      }
+    }
+    root.add(P.bakeStatic(pilingsGrp));
+  }
   // kelp and wrack along the waterline
   const kelpMat = foliageMaterial(null, { sway: 0.5, translucency: 0.5, vertexColors: true, roughness: 0.4 });
   const kelp = bladeClump({ seed: 731, blades: 10, radius: 0.12, hMin: 0.25, hMax: 0.6, wBase: 0.05, lean: 1.6, segs: 4, green: [0.2, 0.16, 0.06], tip: [0.34, 0.28, 0.1], dryShare: 0.0 });
@@ -326,6 +376,7 @@ export function buildCoast(ctx) {
   const coastLandmarks = [
     ...stacks.slice(0, 3).map(([sx, sz, r]) => ({ type: 'reef', kind: 'rocks', x: sx, z: sz, r: r * 1.15, zh: '近海蚀柱暗礁', en: 'Offshore sea stack reef' })),
     { type: 'reef', kind: 'rocks', x: -40, z: zc(-40) - 5, r: 5.5, zh: '西侧海蚀礁盘', en: 'West submerged reef shelf' },
+    { type: 'piling', kind: 'piling', x: -15.0, z: zc(-15.2) - 3.0, r: 2.2, zh: '藤壶老系船木桩', en: 'Barnacled mooring pilings' },
     { type: 'reef', kind: 'rocks', x: 44, z: zc(44) - 6, r: 5.0, zh: '东侧海蚀礁盘', en: 'East submerged reef shelf' },
     { type: 'weeds', kind: 'weeds', x: -16, z: zc(-16) - 4, r: 4.0, zh: '海带丛礁缘', en: 'Kelp reef fringe' }
   ];

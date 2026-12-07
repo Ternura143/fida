@@ -1,8 +1,14 @@
-/* Contact shapes: the surfaces a hand closes on and a sleeve keeps out of, as signed distance
-   functions (negative inside). The rod gives its turned profile (grip, seat, hoods, blank), a reel
-   its body as a few capsules, boxes and cylinders in its own frame. The same shapes drive the
-   finger fit (arms_slimshi.js), the arm solver (body_slimshi.js) and the clipping checks in
-   tools_slimshi, so what is measured is what is fitted.
+/* Contact shapes & World Anti-Clipping Constraints:
+   1. Signed Distance Functions (SDF) for grips, reel seats, hoods, blanks & reel bodies, driving
+      anatomical finger fit (arms_slimshi.js) and sleeve clearance (body_slimshi.js).
+   2. Full-scene anti-clipping solvers (Zero-GC in hot loops):
+      - enforceCameraSafeShell: keeps retracted lures, swung fish, and landing net / gaff / harpoon
+        outside the camera's spherical safety shell (r >= 0.36m) so nothing clips the near plane.
+      - obstacleRodLift: detects yacht cabin/windscreen/leaning-post/outboards and shore walls,
+        pavilion pillars, bridges & cliffs along the rod blank ray, returning a smooth upward pitch
+        lift so a 2–5m rod naturally rises clear of obstacles as the angler looks around.
+      - resolveFishRestHeight: computes exact dry ground / timber platform / yacht non-skid deck
+        elevation + fish half-thickness so landed fish never sink into the floor.
 
    Shapes:
      { t: 'cap', a, b, r }               capsule
@@ -14,6 +20,7 @@
 
 import * as THREE from 'three';
 
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
 const GP = new THREE.Vector3();
 
@@ -114,4 +121,209 @@ export function segSeg(p0, p1, q0, q1) {
   const sc = Math.abs(sN) < 1e-10 ? 0 : sN / sD, tc = Math.abs(tN) < 1e-10 ? 0 : tN / tD;
   const dx = w.x + sc * u.x - tc * v.x, dy = w.y + sc * u.y - tc * v.y, dz = w.z + sc * u.z - tc * v.z;
   return Math.hypot(dx, dy, dz);
+}
+
+/* ---------- Full-Scene Anti-Clipping Solvers (Zero-GC) ---------- */
+
+const CS = new THREE.Vector3();
+const RD = new THREE.Vector3();
+const RP = new THREE.Vector3();
+
+/* 1. Camera Spherical Safety Shell (r >= 0.36m):
+      Guarantees held tackle, retrieved lures, swung fish, and retracted landing gear
+      never enter the near-clipping lens sphere or pass through the player's face. */
+export function enforceCameraSafeShell(pos, eyePos, minRadius = 0.36, fallbackYaw = 0) {
+  if (!pos || !eyePos) return false;
+  const rSafe = Math.max(0.36, minRadius);
+  CS.subVectors(pos, eyePos);
+  const dist = CS.length();
+  if (dist >= rSafe) return false;
+  if (dist > 1e-5) {
+    pos.copy(eyePos).addScaledVector(CS, rSafe / dist);
+  } else {
+    pos.set(
+      eyePos.x - Math.sin(fallbackYaw) * rSafe,
+      eyePos.y - 0.18,
+      eyePos.z - Math.cos(fallbackYaw) * rSafe
+    );
+  }
+  return true;
+}
+
+/* Analytical penetration check of a world point (px, py, pz) against yacht cabin/console/outboards
+   and spot architectural structures, returning vertical clearance deficit (metres > 0 if inside). */
+function pointObstacleDeficit(spot, px, py, pz, margin = 0.06) {
+  if (!spot) return 0;
+  let deficit = 0;
+
+  // A. Offshore Sport-Fishing Yacht (9m center-console: console, windscreen, leaning post, outboards, gunwales)
+  if (spot.boat && spot.boat.hull) {
+    const hull = spot.boat.hull;
+    const lx = px - hull.position.x;
+    const ly = py - hull.position.y;
+    const lz = pz - hull.position.z;
+    const TOE = 0.47;
+
+    // Center console + raked windscreen + grab rail (cz = 1.4, x in [-0.66, 0.66], z in [0.78, 2.02])
+    if (Math.abs(lx) < 0.66 + margin && lz > 0.78 - margin && lz < 2.02 + margin) {
+      const consoleTop = TOE + 1.20 + margin;
+      if (ly < consoleTop) deficit = Math.max(deficit, consoleTop - ly);
+    }
+    // Padded leaning post & backrest (x in [-0.52, 0.52], z in [2.32, 3.00])
+    if (Math.abs(lx) < 0.52 + margin && lz > 2.32 - margin && lz < 3.00 + margin) {
+      const postTop = TOE + 1.12 + margin;
+      if (ly < postTop) deficit = Math.max(deficit, postTop - ly);
+    }
+    // T-top stainless pillars (front x=±0.47 z=0.98; rear x=±0.62 z=2.02) up to canopy y=2.42
+    if (ly < TOE + 2.02) {
+      const dFront = Math.min(Math.hypot(lx - 0.47, lz - 0.98), Math.hypot(lx + 0.47, lz - 0.98));
+      const dRear = Math.min(Math.hypot(lx - 0.62, lz - 2.02), Math.hypot(lx + 0.62, lz - 2.02));
+      if (Math.min(dFront, dRear) < 0.09 + margin) {
+        deficit = Math.max(deficit, (TOE + 1.98) - ly);
+      }
+    }
+    // Transom bench & twin outboard engine cowls (z in [-6.28, -5.12], x in [-1.28, 1.28])
+    if (lz < -5.12 + margin && lz > -6.32 - margin && Math.abs(lx) < 1.28 + margin) {
+      const sternTop = (Math.abs(lx) < 0.76 ? 1.38 : 1.08) + margin;
+      if (ly < sternTop) deficit = Math.max(deficit, sternTop - ly);
+    }
+    // Cockpit deck floor
+    if (lz > -5.45 && lz < 3.30 && Math.abs(lx) < 1.38 && ly < TOE + margin) {
+      deficit = Math.max(deficit, TOE + margin - ly);
+    }
+    return deficit;
+  }
+
+  // B. Shore, Canal & Garden Spots: terrain banks, concrete walls, railings, pavilions & bridges
+  if (typeof spot.heightFn === 'function') {
+    const gy = spot.heightFn(px, pz) + margin;
+    if (py < gy) deficit = Math.max(deficit, gy - py);
+  }
+  if (typeof spot.solidTopAt === 'function') {
+    const sy = spot.solidTopAt(px, pz);
+    if (Number.isFinite(sy) && sy > -50 && py < sy + margin) {
+      deficit = Math.max(deficit, sy + margin - py);
+    }
+  }
+
+  if (spot.id === 'ditch') {
+    // Guardrail & kerb along right-side carriageway (x ≈ 6.2, top y ≈ 2.25) and upstream culvert headwall (z >= 9.9)
+    const Wd = spot.channelHalfW || 3.6;
+    if (px > Wd + 2.35 - margin && px < Wd + 2.85 + margin && py < 2.28 + margin) {
+      deficit = Math.max(deficit, 2.28 + margin - py);
+    }
+    if (pz > 9.85 - margin && Math.abs(px) < Wd + 0.5 && py < 1.65 + margin) {
+      deficit = Math.max(deficit, 1.65 + margin - py);
+    }
+  } else if (spot.id === 'villa') {
+    // Lakeside pavilion pillars/roof (9, -38), west arch bridge (-23.5, -18), & courtyard garden walls
+    const dPav = Math.hypot(px - 9, pz + 38);
+    if (dPav < 3.8 + margin && py < 3.4) deficit = Math.max(deficit, 3.4 - py);
+    if (Math.abs(px + 23.5) < 1.5 + margin && Math.abs(pz + 18) < 3.8 + margin && py < 2.2 + margin) {
+      deficit = Math.max(deficit, 2.2 + margin - py);
+    }
+    // Stone lanterns near the timber deck: (-4, 0.5), (4, 0.5), (-6.5, -0.5), (7, -0.8)
+    if (Math.hypot(px + 4, pz - 0.5) < 0.35 + margin || Math.hypot(px - 4, pz - 0.5) < 0.35 + margin) {
+      if (py < 2.35) deficit = Math.max(deficit, 2.35 - py);
+    }
+  } else if (spot.id === 'reservoir') {
+    // Angler's bankside umbrella at (-2.3, shoreZ + 2.6)
+    const sz = spot.shoreZ || 0;
+    if (Math.hypot(px + 2.3, pz - (sz + 2.6)) < 1.25 + margin && py < 2.35) {
+      deficit = Math.max(deficit, 2.35 - py);
+    }
+  } else if (spot.id === 'surge') {
+    // Chain-link perimeter fence behind angler at z = shoreZ + 5 (height 2.2m)
+    const fz = (spot.shoreZ || 0) + 5.0;
+    if (Math.abs(pz - fz) < 0.35 + margin && Math.abs(px) < 30) {
+      const fy = (spot.heightFn ? spot.heightFn(px, fz) : 1.0) + 2.15 + margin;
+      if (py < fy) deficit = Math.max(deficit, fy - py);
+    }
+  } else if (spot.id === 'neighbor') {
+    // Picket fence at z = 4 (top y ≈ 1.42) & farmhouse at (0, -19)
+    if (Math.abs(pz - 4.0) < 0.28 + margin && Math.abs(px) < 18 && py < 1.46 + margin) {
+      deficit = Math.max(deficit, 1.46 + margin - py);
+    }
+    if (Math.abs(px) < 6.8 + margin && pz < -12.8 + margin && pz > -23.2 - margin && py < 3.8) {
+      deficit = Math.max(deficit, 3.8 - py);
+    }
+  }
+
+  return deficit;
+}
+
+/* 2. Obstacle Rod Lift:
+      Checks whether the held rod blank along (yaw, pitch) from `base` (length `rodLen`)
+      approaches any boat cabin/windscreen/railing or shore wall/pillar/bank, returning the
+      smooth upward pitch offset (0 .. maxLift rad) needed to clear the obstacle cleanly. */
+export function obstacleRodLift(game, base, yaw, pitch, rodLen, maxLift = 0.92) {
+  const spot = game && game.spot;
+  if (!spot || !base || !Number.isFinite(yaw + pitch + rodLen)) return 0;
+  const L = clamp(rodLen || 2.1, 0.7, 6.5);
+
+  const testClear = (pTest) => {
+    const cp = Math.cos(pTest), sp = Math.sin(pTest);
+    RD.set(-Math.sin(yaw) * cp, sp, -Math.cos(yaw) * cp);
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) {
+      const s = L * (i / steps);
+      RP.copy(base).addScaledVector(RD, s);
+      if (pointObstacleDeficit(spot, RP.x, RP.y, RP.z, i === steps ? 0.08 : 0.05) > 0) return false;
+    }
+    return true;
+  };
+
+  if (testClear(pitch)) return 0;
+
+  for (let k = 1; k <= 22; k++) {
+    const lift = (k / 22) * maxLift;
+    if (pitch + lift > 1.38) return Math.max(0, 1.38 - pitch);
+    if (testClear(pitch + lift)) return lift;
+  }
+  return clamp(1.28 - pitch, 0, maxLift);
+}
+
+/* 3. Exact Dry Surface + Fish Half-Thickness Rest Elevation:
+      Ensures a swung/landed fish rests flush on top of terrain, wooden platforms, concrete
+      walkways, or yacht non-skid fiberglass decks without sinking half its body into the floor. */
+export function resolveFishRestHeight(spot, water, surfacesBelowFn, x, z, eyeY, time, fishHalfThickness = 0.035) {
+  const halfT = Math.max(0.018, Number.isFinite(fishHalfThickness) ? fishHalfThickness : 0.035);
+  let topY = -1e9;
+
+  if (spot) {
+    if (typeof spot.heightFn === 'function') {
+      const gy = spot.heightFn(x, z);
+      if (Number.isFinite(gy)) topY = Math.max(topY, gy);
+    }
+    if (typeof spot.solidTopAt === 'function') {
+      const sy = spot.solidTopAt(x, z);
+      if (Number.isFinite(sy) && sy > -50 && sy < eyeY - 0.25) topY = Math.max(topY, sy);
+    }
+    if (spot.boat && spot.boat.hull) {
+      const hull = spot.boat.hull;
+      const lx = x - hull.position.x;
+      const lz = z - hull.position.z;
+      if (lz > -5.35 && lz < 3.15 && Math.abs(lx) < 1.30) {
+        const deckY = hull.position.y + 0.474; // HULL.TOE + hatch pad
+        topY = Math.max(topY, deckY);
+      }
+    }
+  }
+
+  if (typeof surfacesBelowFn === 'function') {
+    const list = surfacesBelowFn(x, z, eyeY + 0.25, 5.5);
+    if (list && list.length) {
+      for (let i = 0; i < list.length; i++) {
+        const y = list[i];
+        if (y < eyeY - 0.30 && y > topY) topY = y;
+      }
+    }
+  }
+
+  const wy = water && water.heightAt ? water.heightAt(x, z, time || 0) : -1e9;
+  return {
+    surfaceY: topY,
+    restY: topY + halfT + 0.008,
+    isDry: topY > wy + 0.025 && topY < eyeY - 0.32 && topY > eyeY - 2.65
+  };
 }

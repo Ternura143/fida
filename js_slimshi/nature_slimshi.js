@@ -51,6 +51,20 @@ export function fbm(x, z, oct = 4, lac = 2.0, gain = 0.5) {
   return s / n;
 }
 
+// Module-level scratch vectors for zero-GC geometry & helper queries
+const _NV0 = new THREE.Vector3();
+const _NV1 = new THREE.Vector3();
+
+/* Evaluate the 0..1 traveling wind-gust wave crest at world (x, z), matching foliageMaterial's
+   spatial wave front so falling bamboo/willow leaves, surface drift, and morning mist surge in phase. */
+export function gustAt(x, z, time = SHARED.uTime.value, wind = SHARED.uWind.value) {
+  const travel = x * 0.062 + z * 0.041 - time * (0.78 + 0.46 * wind);
+  const cross = -x * 0.027 + z * 0.048 - time * 0.43;
+  const wA = 0.5 + 0.5 * Math.sin(travel);
+  const wB = 0.5 + 0.5 * Math.sin(travel * 2.15 + 1.3 + Math.sin(cross) * 0.85);
+  return Math.pow(wA, 1.75) * (0.55 + 0.45 * wB);
+}
+
 /* ---------- wet in the rain ----------
    Any lit material can be made to soak: it darkens and turns glossy as SHARED.uRainWet rises,
    most on faces that point up (a vertical face sheds water). makeWettable(material) chains
@@ -247,8 +261,8 @@ export function terrainTiles(g, cellsX, cellsZ, material, cells = 0, T = 4) {
     for (const name of Object.keys(g.attributes)) tg.setAttribute(name, g.attributes[name]);
     tg.setIndex(new THREE.BufferAttribute(new Uint32Array(L), 1));
     // bounds of this tile's own vertices (not the whole shared buffer)
-    const p = g.attributes.position, bb = new THREE.Box3(), v = new THREE.Vector3();
-    for (let k = 0; k < L.length; k++) bb.expandByPoint(v.fromBufferAttribute(p, L[k]));
+    const p = g.attributes.position, bb = new THREE.Box3();
+    for (let k = 0; k < L.length; k++) bb.expandByPoint(_NV0.fromBufferAttribute(p, L[k]));
     tg.boundingBox = bb; tg.boundingSphere = bb.getBoundingSphere(new THREE.Sphere());
     const mesh = new THREE.Mesh(tg, material);
     mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.terrain = true;
@@ -337,12 +351,19 @@ export function foliageMaterial(map, { color = 0xffffff, sway = 0.25, translucen
         // one number per plant (from where it stands), so a wood turns tree by tree
         vPlantH = fract(sin(dot(floor(ipos.xz * 4.0 + 0.5), vec2(12.9898, 78.233))) * 43758.5453);
         vLeafT = aSway;
-        float ph = dot(wp0.xz, vec2(0.19, 0.27));
-        float gust = 0.6 + 0.4 * sin(uTime * 0.35 + wp0.x * 0.02);
+        // Traveling Wind Gust Wave: sweeping spatial wave front + cross-eddy phase lag across banks & reed beds
+        float ph = dot(wp0.xz, vec2(0.21, 0.29)) + vPlantH * 2.4;
+        float gustTravel = dot(wp0.xz, vec2(0.062, 0.041)) - uTime * (0.78 + 0.46 * uWind);
+        float gustCross = dot(wp0.xz, vec2(-0.027, 0.048)) - uTime * 0.43;
+        float gWaveA = 0.5 + 0.5 * sin(gustTravel);
+        float gWaveB = 0.5 + 0.5 * sin(gustTravel * 2.15 + 1.3 + sin(gustCross) * 0.85);
+        float gustCrest = pow(gWaveA, 1.75) * (0.55 + 0.45 * gWaveB);
+        float gust = 0.42 + 0.96 * gustCrest;
         float s = aSway * aSway * uSwayAmt * uWind * gust;
-        transformed.x += (sin(uTime * 1.6 + ph) * 0.7 + sin(uTime * 3.7 + ph * 2.3) * 0.3) * s;
-        transformed.z += (cos(uTime * 1.3 + ph * 1.3) * 0.5) * s;
-        ${hang ? 'transformed.y += abs(sin(uTime * 1.6 + ph)) * s * 0.15;' : ''}`);
+        float flutter = (0.20 + 0.32 * gustCrest) * sin(uTime * 4.35 + ph * 2.6 + vPlantH * 6.28318);
+        transformed.x += (gustCrest * 0.48 + sin(uTime * 1.62 + ph) * 0.68 + flutter) * s;
+        transformed.z += (gustCrest * 0.32 + cos(uTime * 1.31 + ph * 1.28) * 0.50 + flutter * 0.45) * s;
+        ${hang ? 'transformed.y += abs(sin(uTime * 1.62 + ph)) * s * 0.16;' : ''}`);
     if (sh.fragmentShader.includes('#include <emissivemap_fragment>')) {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
@@ -397,9 +418,18 @@ export function foliageMaterial(map, { color = 0xffffff, sway = 0.25, translucen
         vec3 wp0 = (modelMatrix * vec4(ipos + transformed, 1.0)).xyz;
         vPlantH = fract(sin(dot(floor(ipos.xz * 4.0 + 0.5), vec2(12.9898, 78.233))) * 43758.5453);
         vLeafT = aSway;
-        float ph = dot(wp0.xz, vec2(0.19, 0.27));
-        float s = aSway * aSway * uSwayAmt * uWind;
-        transformed.x += (sin(uTime * 1.6 + ph) * 0.7 + sin(uTime * 3.7 + ph * 2.3) * 0.3) * s;`);
+        float ph = dot(wp0.xz, vec2(0.21, 0.29)) + vPlantH * 2.4;
+        float gustTravel = dot(wp0.xz, vec2(0.062, 0.041)) - uTime * (0.78 + 0.46 * uWind);
+        float gustCross = dot(wp0.xz, vec2(-0.027, 0.048)) - uTime * 0.43;
+        float gWaveA = 0.5 + 0.5 * sin(gustTravel);
+        float gWaveB = 0.5 + 0.5 * sin(gustTravel * 2.15 + 1.3 + sin(gustCross) * 0.85);
+        float gustCrest = pow(gWaveA, 1.75) * (0.55 + 0.45 * gWaveB);
+        float gust = 0.42 + 0.96 * gustCrest;
+        float s = aSway * aSway * uSwayAmt * uWind * gust;
+        float flutter = (0.20 + 0.32 * gustCrest) * sin(uTime * 4.35 + ph * 2.6 + vPlantH * 6.28318);
+        transformed.x += (gustCrest * 0.48 + sin(uTime * 1.62 + ph) * 0.68 + flutter) * s;
+        transformed.z += (gustCrest * 0.32 + cos(uTime * 1.31 + ph * 1.28) * 0.50 + flutter * 0.45) * s;
+        ${hang ? 'transformed.y += abs(sin(uTime * 1.62 + ph)) * s * 0.16;' : ''}`);
     if (kind === 'broadleaf' && sh.fragmentShader.includes('#include <alphatest_fragment>')) {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
@@ -416,7 +446,7 @@ export function foliageMaterial(map, { color = 0xffffff, sway = 0.25, translucen
           #include <alphatest_fragment>`);
     }
   };
-  depth.customProgramCacheKey = () => `foliage-depth-${!!map}-${kind}`;
+  depth.customProgramCacheKey = () => `foliage-depth-${hang}-${!!map}-${kind}`;
   return { mat, depth };
 }
 
@@ -441,8 +471,8 @@ export function cardGeometry(w, h, crossed = 2, { hang = false, bend = 0 } = {})
     const nrm = g.attributes.normal;
     for (let k = 0; k < nrm.count; k++) {
       const x = p.getX(k), z = p.getZ(k);
-      const v = new THREE.Vector3(x * 0.6, 1.0, z * 0.6).normalize();
-      nrm.setXYZ(k, v.x, v.y, v.z);
+      _NV0.set(x * 0.6, 1.0, z * 0.6).normalize();
+      nrm.setXYZ(k, _NV0.x, _NV0.y, _NV0.z);
     }
     parts.push(g);
   }
@@ -621,16 +651,16 @@ function tubeAlong(points, r0, r1, radial = 7, { flare = 0 } = {}) {
   const ring = radial + 1;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    const c = curve.getPointAt(t);
+    curve.getPointAt(t, _NV1);
     let r = lerp(r0, r1, t);
-    if (flare) r *= 1 + flare * smooth(0.7, -0.05, c.y) * (c.y > -0.3 ? 1 : 0.8);
+    if (flare) r *= 1 + flare * smooth(0.7, -0.05, _NV1.y) * (_NV1.y > -0.3 ? 1 : 0.8);
     for (let j = 0; j < ring; j++) {
       const k = i * ring + j;
-      const v = new THREE.Vector3(p.getX(k), p.getY(k), p.getZ(k)).sub(c);
+      _NV0.set(p.getX(k), p.getY(k), p.getZ(k)).sub(_NV1);
       // root buttresses: five lobes round the foot of the trunk
-      const lobe = flare ? 1 + 0.35 * smooth(0.5, 0.0, c.y) * Math.max(0, Math.cos(Math.atan2(v.z, v.x) * 5 + 0.7)) : 1;
-      v.multiplyScalar(r * lobe).add(c);
-      p.setXYZ(k, v.x, v.y, v.z);
+      const lobe = flare ? 1 + 0.35 * smooth(0.5, 0.0, _NV1.y) * Math.max(0, Math.cos(Math.atan2(_NV0.z, _NV0.x) * 5 + 0.7)) : 1;
+      _NV0.multiplyScalar(r * lobe).add(_NV1);
+      p.setXYZ(k, _NV0.x, _NV0.y, _NV0.z);
     }
   }
   g.computeVertexNormals();
@@ -791,8 +821,8 @@ export function pineTemplate(seed = 1, { height = 11 } = {}) {
         const nn = g.attributes.normal;
         for (let q = 0; q < nn.count; q++) {
           const px = pp.getX(q), pz = pp.getZ(q);
-          const v = new THREE.Vector3(px * 0.3, 0.7, pz * 0.3).normalize();
-          nn.setXYZ(q, v.x, v.y, v.z);
+          _NV0.set(px * 0.3, 0.7, pz * 0.3).normalize();
+          nn.setXYZ(q, _NV0.x, _NV0.y, _NV0.z);
         }
         addSway(g, (x, yy, z) => 0.12 + clamp(yy / H, 0, 1) * 0.35);
         cards.push(g);
@@ -845,12 +875,12 @@ export function rockGeometry(seed = 1, detail = 3) {
   const sx = 0.8 + rng() * 0.6, sy = 0.45 + rng() * 0.35, sz = 0.8 + rng() * 0.6;
   const off = rng() * 100;
   for (let i = 0; i < p.count; i++) {
-    const v = new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i));
-    const n = fbm(v.x * 1.3 + off, v.z * 1.3 + v.y * 0.7, 4) * 0.28 + fbm(v.x * 4 + off, v.y * 4, 2) * 0.06;
-    v.multiplyScalar(1 + n);
-    v.x *= sx; v.y *= sy; v.z *= sz;
-    if (v.y < -0.1) v.y *= 0.4;     // flat-ish underside that sits in the ground
-    p.setXYZ(i, v.x, v.y, v.z);
+    _NV0.set(p.getX(i), p.getY(i), p.getZ(i));
+    const n = fbm(_NV0.x * 1.3 + off, _NV0.z * 1.3 + _NV0.y * 0.7, 4) * 0.28 + fbm(_NV0.x * 4 + off, _NV0.y * 4, 2) * 0.06;
+    _NV0.multiplyScalar(1 + n);
+    _NV0.x *= sx; _NV0.y *= sy; _NV0.z *= sz;
+    if (_NV0.y < -0.1) _NV0.y *= 0.4;     // flat-ish underside that sits in the ground
+    p.setXYZ(i, _NV0.x, _NV0.y, _NV0.z);
   }
   g.computeVertexNormals();
   // planar uv for the rock texture

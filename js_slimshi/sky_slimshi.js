@@ -93,6 +93,15 @@ float vhNoise(vec2 p) {
 float vhFbm(vec2 p) {
   return vhNoise(p) * 0.55 + vhNoise(p * 2.13 + 5.7) * 0.30 + vhNoise(p * 4.41 + 11.3) * 0.15;
 }
+// Horizontally periodic value noise (modulo exact integer period per), enabling completely
+// seamless 360-degree lateral silk-ribbon mountain/sea mist advection across vUv.x = 0..1
+float vhNoiseWrap(vec2 p, float per) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float x0 = mod(i.x, per), x1 = mod(i.x + 1.0, per);
+  return mix(mix(vhHash(vec2(x0, i.y)), vhHash(vec2(x1, i.y)), f.x),
+             mix(vhHash(vec2(x0, i.y + 1.0)), vhHash(vec2(x1, i.y + 1.0)), f.x), f.y);
+}
 
 void main() {
   float v = clamp(vUv.y, 0.008, 0.992);
@@ -162,11 +171,29 @@ void main() {
   vec3 skyMatch = mix(uHorizonCol, uSkyTint * uDayLum + uSunCol * mieGlow * 0.35, smoothstep(0.15, 0.85, v));
 
   vec3 col = mix(lit, uHorizonCol, clamp(weatherHaze * 0.72 + lowMist * 0.88, 0.0, 1.0));
+
+  // Delicate slow-drifting horizontal silk-ribbon mountain/sea mist along the mid-lower waist:
+  // two sheared periodic octaves pool in dark ravines while sunlit rocky crests pierce through
+  float layerParallax = 0.72 + uHazeMix * 0.78;
+  float waistBand = smoothstep(0.045, 0.23, v) * (1.0 - smoothstep(0.35, 0.68, v));
+  float driftX1 = (vUv.x + uAzimShift) * 8.0 + uTime * 0.0085 * layerParallax;
+  float silk1 = vhNoiseWrap(vec2(driftX1, v * 20.0 + (mistDrift - 0.5) * 1.35), 8.0);
+  float driftX2 = (vUv.x + uAzimShift * 1.7) * 18.0 + uTime * 0.0145 * layerParallax + silk1 * 0.65;
+  float silk2 = vhNoiseWrap(vec2(driftX2, v * 38.0 - silk1 * 0.9), 18.0);
+  float ribbon = smoothstep(0.43, 0.79, silk1 * 0.58 + silk2 * 0.42) + smoothstep(0.58, 0.88, silk2) * 0.38;
+  float valleyPool = 0.40 + 0.60 * (1.0 - smoothstep(0.26, 0.78, shapedLum));
+  float mistMood = clamp(0.26 + uWarmth * 0.44 + clamp((uFogDensity - 0.0014) * 85.0, 0.0, 0.48) + uGrey * 0.18, 0.20, 0.88);
+  float silkVeil = clamp(ribbon * waistBand * valleyPool * mistMood * 0.62, 0.0, 0.68);
+  vec3 mistCol = uHorizonCol * (1.05 - uNight * 0.16)
+    + uSunCol * (0.12 + 0.44 * mieGlow) * (0.22 + 0.78 * uWarmth) * (1.0 - uNight * 0.85) * (1.0 - uGrey * 0.55)
+    + vec3(0.032, 0.052, 0.092) * uNight;
+  col = mix(col, mistCol, silkVeil);
+
   col = mix(col, skyMatch, highSky * 0.82);
 
   // Sky-region luminance suppression near top so bright sky pixels in JPG dissolve cleanly
   float skyPixelSoft = 1.0 - smoothstep(0.55, 0.88, v) * smoothstep(0.58, 0.92, lum) * 0.45;
-  float alpha = botAlpha * topAlpha * skyPixelSoft * uOpacity;
+  float alpha = clamp(botAlpha * topAlpha * skyPixelSoft * uOpacity + silkVeil * botAlpha * topAlpha * 0.18, 0.0, 1.0);
   // In dense mist/storm, distant vista softens further into the fog bank
   alpha *= 1.0 - clamp((uFogDensity - 0.006) * 28.0, 0.0, 0.55);
 

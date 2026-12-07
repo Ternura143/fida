@@ -65,8 +65,178 @@ export function createFlyMode(game) {
   slackTube.mesh.traverse((o) => { if (o.isMesh || o.isLine) o.layers.set(1); });
   const leader = createLeader(0xe8f0e8, 0.55);
   const fly = createFly(profile.fly || 'dry');
-  scene.add(rod.group, tube.mesh, slackTube.mesh, leader.mesh, fly);
-  R.parts = [rod.group, tube.mesh, slackTube.mesh, leader.mesh, fly];
+
+  /* 3D Silk Luminous Cast Trail + Rod-Tip Sweet-Spot Breathing Halo + Drift Micro-Meniscus:
+     Gives complete beginners zero-barrier visual intuition for the 10-to-2 false-cast rhythm,
+     drag-free stream drift tracking, and trout surface-sip strike timing. */
+  const TRAIL_ROWS = 7;
+  const trailHist = Array.from({ length: TRAIL_ROWS }, () => Array.from({ length: N }, () => new THREE.Vector3()));
+  let trailPrimed = false;
+  const silkGeo = new THREE.BufferGeometry();
+  const silkPosArr = new Float32Array(TRAIL_ROWS * N * 3);
+  const silkUvArr = new Float32Array(TRAIL_ROWS * N * 2);
+  const silkIdx = [];
+  for (let r = 0; r < TRAIL_ROWS; r++) {
+    for (let i = 0; i < N; i++) {
+      const vi = r * N + i;
+      silkUvArr[vi * 2] = i / (N - 1);
+      silkUvArr[vi * 2 + 1] = r / (TRAIL_ROWS - 1);
+      if (r < TRAIL_ROWS - 1 && i < N - 1) {
+        const a = vi, b2 = vi + 1, c2 = vi + N, d2 = vi + N + 1;
+        silkIdx.push(a, c2, b2, b2, c2, d2);
+      }
+    }
+  }
+  silkGeo.setAttribute('position', new THREE.BufferAttribute(silkPosArr, 3));
+  silkGeo.setAttribute('uv', new THREE.BufferAttribute(silkUvArr, 2));
+  silkGeo.setIndex(silkIdx);
+  const silkMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED_TIME,
+      uAlpha: { value: 0 },
+      uSweet: { value: 0 },
+      uOver: { value: 0 },
+      uShoot: { value: 0 }
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uAlpha, uSweet, uOver, uShoot;
+      varying vec2 vUv;
+      void main() {
+        float along = smoothstep(0.0, 0.09, vUv.x) * (1.0 - 0.32 * smoothstep(0.88, 1.0, vUv.x));
+        float across = pow(max(0.0, 1.0 - vUv.y), 1.65);
+        float core = exp(-vUv.y * 5.2);
+        // Subtle silk-thread wave flowing from rod tip toward the unrolling loop
+        float wave = 0.84 + 0.16 * sin(vUv.x * 16.0 - uTime * 7.5);
+        vec3 baseCol = vec3(0.68, 0.82, 0.80);
+        vec3 emeraldGold = mix(vec3(0.28, 0.88, 0.62), vec3(0.96, 0.84, 0.38), smoothstep(0.22, 0.88, vUv.x + 0.12 * sin(uTime * 6.0)));
+        vec3 col = mix(baseCol, emeraldGold, clamp(uSweet + uShoot * 0.75, 0.0, 1.0));
+        col = mix(col, vec3(0.82, 0.46, 0.26), uOver * 0.75);
+        float a = uAlpha * along * (across * 0.22 + core * (0.16 + 0.24 * max(uSweet, uShoot))) * wave * (1.0 - uOver * 0.35);
+        gl_FragColor = vec4(col * a, a);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending
+  });
+  const silkRibbon = new THREE.Mesh(silkGeo, silkMat);
+  silkRibbon.frustumCulled = false;
+  silkRibbon.renderOrder = 4;
+  silkRibbon.visible = false;
+  silkRibbon.userData.noAO = true;
+
+  const tipHaloMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED_TIME,
+      uAlpha: { value: 0 },
+      uProg: { value: 0 },
+      uSweet: { value: 0 },
+      uOver: { value: 0 }
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uAlpha, uProg, uSweet, uOver;
+      varying vec2 vUv;
+      void main() {
+        vec2 d = vUv - 0.5;
+        float r = length(d) * 2.0;
+        if (r > 1.0) discard;
+        float breath = 1.0 + 0.08 * sin(uTime * 11.0) * uSweet;
+        // Contracting outer cadence ring meets the inner sweet-spot ring at uProg -> 0.90
+        float outerR = mix(0.82, 0.38, clamp(uProg / 0.92, 0.0, 1.0)) * breath;
+        float outerRing = exp(-pow((r - outerR) / 0.055, 2.0)) * (0.35 + 0.55 * uSweet);
+        float innerRing = exp(-pow((r - 0.38 * breath) / 0.065, 2.0)) * (0.25 + 0.75 * uSweet);
+        float coreGlow = exp(-r * r * 9.5) * (0.22 + 0.58 * uSweet);
+        vec3 col = mix(vec3(0.68, 0.85, 0.82), mix(vec3(0.30, 0.92, 0.64), vec3(0.98, 0.86, 0.40), 0.45 + 0.35 * sin(uTime * 8.0)), uSweet);
+        col = mix(col, vec3(0.85, 0.45, 0.25), uOver * 0.8);
+        float a = uAlpha * (outerRing + innerRing + coreGlow) * (1.0 - smoothstep(0.86, 1.0, r)) * (1.0 - uOver * 0.4);
+        gl_FragColor = vec4(col * a, a);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending
+  });
+  const tipHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), tipHaloMat);
+  tipHalo.frustumCulled = false;
+  tipHalo.renderOrder = 5;
+  tipHalo.visible = false;
+  tipHalo.userData.noAO = true;
+
+  const meniscusMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED_TIME,
+      uAlpha: { value: 0 },
+      uDrag: { value: 0 },
+      uPreRise: { value: 0 },
+      uSip: { value: 0 },
+      uSipProg: { value: 0 }
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uAlpha, uDrag, uPreRise, uSip, uSipProg;
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vec2 d = (vUv - 0.5) * 0.72; // physical metres across the 0.72 m water patch
+        float r = length(d);
+        if (r > 0.35) discard;
+        float camDist = distance(cameraPosition, vWorld);
+        // Close-up PIP (< 0.85 m) shows only the true 2.2 cm hackle surface-tension dimple;
+        // stream view smoothly adds a delicate sunlit water-film finder ring for instant tracking.
+        float farView = smoothstep(0.75, 2.6, camDist);
+        float dimple = exp(-pow((r - 0.022) / 0.006, 2.0)) * 0.36;
+        float finderR = mix(0.055, 0.135, smoothstep(2.0, 14.0, camDist)) * (1.0 + 0.05 * sin(uTime * 4.2));
+        float finder = exp(-pow((r - finderR) / (0.011 + 0.006 * farView), 2.0)) * farView * (0.44 + 0.18 * uPreRise);
+        float preShadow = exp(-pow((r - (0.045 + 0.02 * sin(uTime * 9.0))) / 0.014, 2.0)) * uPreRise * 0.35;
+
+        // Trout surface-sip concentric ripples & strike-now pulse
+        float r1 = mix(0.025, 0.29, pow(clamp(uSipProg, 0.0, 1.0), 0.72));
+        float r2 = mix(0.015, 0.19, pow(clamp(uSipProg * 1.15 - 0.12, 0.0, 1.0), 0.78));
+        float sipWave = (exp(-pow((r - r1) / 0.014, 2.0)) * (1.0 - uSipProg * 0.65)
+                       + exp(-pow((r - r2) / 0.012, 2.0)) * (1.0 - uSipProg * 0.45)) * uSip * 0.92;
+        float strikeRing = exp(-pow((r - (0.085 + 0.025 * sin(uTime * 18.0))) / 0.016, 2.0)) * uSip * farView * 0.85;
+
+        vec3 cleanCol = mix(vec3(0.76, 0.95, 0.88), vec3(0.98, 0.72, 0.30), clamp(uDrag * 1.4, 0.0, 1.0));
+        vec3 sipCol = mix(vec3(0.45, 0.98, 0.76), vec3(1.0, 0.90, 0.46), 0.5 + 0.5 * sin(uTime * 16.0));
+        vec3 col = mix(cleanCol, sipCol, clamp(uSip * 0.85, 0.0, 1.0));
+        float a = uAlpha * clamp(dimple + finder + preShadow + sipWave + strikeRing, 0.0, 0.95) * (1.0 - smoothstep(0.30, 0.35, r));
+        gl_FragColor = vec4(col * a, a);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending
+  });
+  const flyMeniscus = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), meniscusMat);
+  flyMeniscus.rotation.x = -Math.PI / 2;
+  flyMeniscus.scale.setScalar(0.72);
+  flyMeniscus.frustumCulled = false;
+  flyMeniscus.renderOrder = 3;
+  flyMeniscus.visible = false;
+  flyMeniscus.userData.noAO = true;
+
+  scene.add(rod.group, tube.mesh, slackTube.mesh, leader.mesh, fly, silkRibbon, tipHalo, flyMeniscus);
+  R.parts = [rod.group, tube.mesh, slackTube.mesh, leader.mesh, fly, silkRibbon, tipHalo, flyMeniscus];
   R.rod = rod; R.line = { vib: 0 };
   // the line from the reel, through the catenary slack loop (or line hand), up the guides to the tip-top
   const rodLine = createRodLine(rod, game, { color: 0xd8dfc0 });
@@ -327,7 +497,9 @@ export function createFlyMode(game) {
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
     R.state = 'ready'; R.L = 6; R.casts = 0; R.loopH = 0.6; R.shoot = 0; R.ropeInit = false;
-    R.rise = null; R.dragMode = 0; R.stripPool = 0.08; buttPrimed = false;
+    R.rise = null; R.dragMode = 0; R.stripPool = 0.08; R.sweetSpot = 0; R.inSweetSpot = false; R.risePulse = 0;
+    R._sweetCued = false; trailPrimed = false; buttPrimed = false;
+    silkRibbon.visible = false; tipHalo.visible = false; flyMeniscus.visible = false;
     bus.emit('fly-meter', null);
     bus.emit('hint', 'flyReady');
   };
@@ -340,8 +512,9 @@ export function createFlyMode(game) {
      front travels from the tip to full length; each point of line blends toward that shape,
      so the line peels off the water, rolls over and straightens. dir = -1 back, +1 forward. */
   function startStroke(kind) {
+    if (!['back', 'fwd'].includes(R.state)) trailPrimed = false;
     R.state = kind; R.strokeT = 0; R.overT = 0; R.dropped = false;
-    if (kind === 'back') R.loopH = R.loopH || 0.6;
+    if (kind === 'back') { R.loopH = R.loopH || 0.6; R._sweetCued = false; }
     R.strokeLen = 0.32 + R.L * 0.03;
     sfx.whoosh(0.3 + R.L / 40);
     R.swish = 1;
@@ -382,7 +555,16 @@ export function createFlyMode(game) {
     }
     p[0].copy(rod.tipRing || tip);
     tube.set(p, cam.position);
-    bus.emit('fly-meter', { dir, u, over: R.overT });
+    const sweetRaw = dir < 0
+      ? (u < 0.72 ? 0 : R.overT < 0.35 ? smooth(0.72, 0.94, u) : clamp(1 - (R.overT - 0.35) / 0.25, 0, 1))
+      : 0;
+    R.sweetSpot = sweetRaw;
+    R.inSweetSpot = dir < 0 && u >= 0.75 && R.overT < 0.35;
+    if (dir < 0 && u >= 0.88 && R.overT < 0.15 && !R._sweetCued) {
+      R._sweetCued = true;
+      if (sfx.flySweet) sfx.flySweet(0.45 + R.L / 42);
+    }
+    bus.emit('fly-meter', { dir, u, over: R.overT, sweet: sweetRaw, sweetSpot: R.inSweetSpot });
     return u;
   }
 
@@ -735,6 +917,78 @@ export function createFlyMode(game) {
     leader.set(p[N - 1], end);
     // a streamer's marabou breathes in the current
     if (fly.userData.tail) fly.userData.tail.children.forEach((m, i) => { m.rotation.x = Math.sin(R.t * 7 + i) * 0.12; m.rotation.y = Math.sin(R.t * 5.3 + i * 1.7) * 0.1; });
+
+    /* Update 3D Silk Cast Ribbon & Rod-Tip Sweet-Spot Breathing Halo */
+    const inCastAir = R.state === 'back' || R.state === 'fwd';
+    const castVisTarget = inCastAir ? 1.0 : R.state === 'settle' && R.settleT < 0.35 ? 0.45 : 0.0;
+    R._silkAlpha = damp(R._silkAlpha || 0, castVisTarget, inCastAir ? 14 : 9, dt);
+    if (!inCastAir) { R.sweetSpot = damp(R.sweetSpot || 0, 0, 10, dt); R.inSweetSpot = false; }
+    if (R._silkAlpha > 0.012 && rod.group.visible) {
+      if (!trailPrimed) {
+        for (let r = 0; r < TRAIL_ROWS; r++) for (let i = 0; i < N; i++) trailHist[r][i].copy(p[i]);
+        trailPrimed = true;
+      } else {
+        for (let i = 0; i < N; i++) trailHist[0][i].copy(p[i]);
+        const follow = 1 - Math.exp(-26 * dt);
+        for (let r = 1; r < TRAIL_ROWS; r++) {
+          for (let i = 0; i < N; i++) trailHist[r][i].lerp(trailHist[r - 1][i], follow);
+        }
+      }
+      const sweetAura = (R.sweetSpot || 0) * 0.042 + 0.016;
+      for (let r = 0; r < TRAIL_ROWS; r++) {
+        const rv = r / (TRAIL_ROWS - 1);
+        for (let i = 0; i < N; i++) {
+          const vi = (r * N + i) * 3;
+          const belly = Math.sin(Math.PI * (i / (N - 1)));
+          const src = trailHist[r][i];
+          silkPosArr[vi] = src.x;
+          silkPosArr[vi + 1] = src.y - rv * sweetAura * belly;
+          silkPosArr[vi + 2] = src.z;
+        }
+      }
+      silkGeo.attributes.position.needsUpdate = true;
+      silkMat.uniforms.uAlpha.value = R._silkAlpha;
+      silkMat.uniforms.uSweet.value = R.sweetSpot || 0;
+      silkMat.uniforms.uOver.value = R.state === 'back' ? clamp((R.overT - 0.35) / 0.45, 0, 1) : 0;
+      silkMat.uniforms.uShoot.value = R.state === 'fwd' && (R.lastGrade === 'great' || R.lastGrade === 'good')
+        ? clamp(1 - R.strokeT / Math.max(0.25, R.strokeLen), 0, 1) * (R.lastGrade === 'great' ? 1.0 : 0.65)
+        : 0;
+      silkRibbon.visible = true;
+
+      const tipAnchor = rod.tipRing || rod.tipPos;
+      tipHalo.position.copy(tipAnchor);
+      tipHalo.quaternion.copy(cam.quaternion);
+      const dCam = clamp(cam.position.distanceTo(tipAnchor), 0.5, 3.2);
+      tipHalo.scale.setScalar(0.75 + dCam * 0.22);
+      tipHaloMat.uniforms.uAlpha.value = R._silkAlpha * (R.state === 'back' ? 0.95 : 0.62);
+      tipHaloMat.uniforms.uProg.value = R.state === 'back' ? clamp(R.strokeT / Math.max(0.1, R.strokeLen), 0, 1) : 1.0;
+      tipHaloMat.uniforms.uSweet.value = R.state === 'back' ? (R.sweetSpot || 0) : silkMat.uniforms.uShoot.value;
+      tipHaloMat.uniforms.uOver.value = silkMat.uniforms.uOver.value;
+      tipHalo.visible = true;
+    } else {
+      silkRibbon.visible = false;
+      tipHalo.visible = false;
+      if (R.state !== 'settle') trailPrimed = false;
+    }
+
+    /* Update Drift Micro-Meniscus Water-Tension Halo & Trout Rise Strike Visual Pulse */
+    R.risePulse = Math.max(0, (R.risePulse || 0) - dt * 1.4);
+    const inDrift = R.state === 'drift';
+    R._meniscusAlpha = damp(R._meniscusAlpha || 0, inDrift ? 1.0 : 0.0, inDrift ? 12 : 14, dt);
+    if (R._meniscusAlpha > 0.01 && rod.group.visible) {
+      const wyM = water.heightAt(R.flyPos.x, R.flyPos.z, game.time);
+      flyMeniscus.position.set(R.flyPos.x, wyM + 0.0035, R.flyPos.z);
+      const isSip = !!(R.rise && R.rise.phase === 'sip');
+      const isUp = !!(R.rise && R.rise.phase === 'up');
+      meniscusMat.uniforms.uAlpha.value = R._meniscusAlpha;
+      meniscusMat.uniforms.uDrag.value = R.drag || 0;
+      meniscusMat.uniforms.uPreRise.value = damp(meniscusMat.uniforms.uPreRise.value, isUp ? 1.0 : 0.0, 6, dt);
+      meniscusMat.uniforms.uSip.value = damp(meniscusMat.uniforms.uSip.value, isSip ? 1.0 : (R.risePulse || 0) * 0.5, isSip ? 24 : 9, dt);
+      meniscusMat.uniforms.uSipProg.value = isSip ? clamp(R.rise.t / 0.85, 0, 1) : clamp(1 - (R.risePulse || 0), 0, 1);
+      flyMeniscus.visible = true;
+    } else {
+      flyMeniscus.visible = false;
+    }
   };
 
   /* ---------- rises ---------- */
@@ -769,8 +1023,10 @@ export function createFlyMode(game) {
           r.phase = 'refuse'; r.t = 0; water.addRipple(R.flyPos.x, R.flyPos.z, 0.15);
           bus.emit('cast-grade', 'refuse');
         } else {
-          r.phase = 'sip'; r.t = 0; R.flyNod = 0.14;
-          water.addRipple(R.flyPos.x, R.flyPos.z, 0.55); fx.splash(R.flyPos.x, R.flyPos.z, 0.18);
+          r.phase = 'sip'; r.t = 0; R.flyNod = 0.22; R.risePulse = 1.0;
+          water.addRipple(R.flyPos.x, R.flyPos.z, 0.65);
+          setTimeout(() => { if (water && water.addRipple) water.addRipple(R.flyPos.x, R.flyPos.z, 0.38); }, 95);
+          fx.splash(R.flyPos.x, R.flyPos.z, 0.28);
           fightSfx.gulp(); bus.emit('signal', 'bite');
         }
       }
@@ -844,9 +1100,17 @@ export function createFlyMode(game) {
     pipCam.position.copy(R.flyPos).addScaledVector(fd, 0.32).addScaledVector(side, 0.14);
     pipCam.position.y = water.heightAt(pipCam.position.x, pipCam.position.z, game.time) + 0.05;
     pipCam.lookAt(R.flyPos.x, R.flyPos.y + 0.01, R.flyPos.z);
-    return { camera: pipCam, label: 'fly', hide: [rod.group, tube.mesh, slackTube.mesh], drag: R.drag };
+    return { camera: pipCam, label: 'fly', hide: [rod.group, tube.mesh, slackTube.mesh, silkRibbon, tipHalo], drag: R.drag };
   };
-  R.dispose = () => { R.parts.forEach((o) => scene.remove(o)); if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; } if (R.rise) { scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null; } bus.emit('fly-meter', null); };
+  R.dispose = () => {
+    R.parts.forEach((o) => scene.remove(o));
+    silkGeo.dispose(); silkMat.dispose();
+    tipHalo.geometry.dispose(); tipHaloMat.dispose();
+    flyMeniscus.geometry.dispose(); meniscusMat.dispose();
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    if (R.rise) { scene.remove(R.rise.model.group); disposeTree(R.rise.model.group); R.rise = null; }
+    bus.emit('fly-meter', null);
+  };
   R.reset();
   return R;
 }
@@ -999,7 +1263,125 @@ export function createIceMode(game) {
   R.jigPos = new THREE.Vector3();
   R.jigDepth = 0; R.jigV = 0;
   R.fishers = [];
-  R.flasher = { maxD: 12, bottom: 6, jig: 0, fish: [] };
+  R.flasher = {
+    maxD: 12,
+    bottom: 6,
+    jig: 0,
+    fish: [],
+    inZone: false,
+    mergeLock: false,
+    bite: false,
+    closeness: 0,
+    status: 'scan',
+    promptZh: '',
+    promptEn: ''
+  };
+
+  /* Spring-bobber bead bite pulse + circular flasher dial intuitive status overlay */
+  const bobPulseMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED_TIME, uAlpha: { value: 0 }, uBite: { value: 0 } },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uAlpha, uBite;
+      varying vec2 vUv;
+      void main() {
+        float r = length(vUv - 0.5) * 2.0;
+        if (r > 1.0) discard;
+        float ringR = mix(0.32, 0.78, fract(uTime * 2.6));
+        float ring = exp(-pow((r - ringR) / 0.11, 2.0)) * (1.0 - ringR) * uBite;
+        float core = exp(-r * r * 7.5) * (0.35 + 0.65 * uBite);
+        vec3 col = mix(vec3(1.0, 0.68, 0.24), vec3(1.0, 0.42, 0.12), uBite * 0.6);
+        float a = uAlpha * (core + ring * 1.15) * (1.0 - smoothstep(0.82, 1.0, r));
+        gl_FragColor = vec4(col * a, a);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending
+  });
+  const bobPulse = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.075), bobPulseMat);
+  bobPulse.frustumCulled = false;
+  bobPulse.renderOrder = 5;
+  bobPulse.visible = false;
+  bobPulse.userData.noAO = true;
+  scene.add(bobPulse);
+  R.parts.push(bobPulse);
+
+  let flasherCueEl = null, lastCueKey = '';
+  function hideFlasherCue() {
+    if (flasherCueEl && flasherCueEl.style.opacity !== '0') {
+      flasherCueEl.style.opacity = '0';
+      flasherCueEl.style.transform = 'translateX(-50%) scale(0.95)';
+    }
+    lastCueKey = '';
+  }
+  function syncFlasherCue() {
+    if (typeof document === 'undefined') return;
+    const flEl = document.getElementById('flasher');
+    if (!flEl || flEl.classList.contains('hidden')) { hideFlasherCue(); return; }
+    const rect = flEl.getBoundingClientRect();
+    if (rect.width < 24 || rect.height < 24) { hideFlasherCue(); return; }
+    // Avoid duplicate label if another HUD layer already renders the exact convergence prompt
+    if (flEl.dataset && flEl.dataset.nativeCue === '1') { hideFlasherCue(); return; }
+    const isEn = document.documentElement.lang === 'en' || (profile && profile.lang === 'en');
+    const txt = isEn ? R.flasher.promptEn : R.flasher.promptZh;
+    if (!txt) { hideFlasherCue(); return; }
+    if (!flasherCueEl || !flasherCueEl.isConnected) {
+      flasherCueEl = document.getElementById('ice-flasher-cue') || document.createElement('div');
+      flasherCueEl.id = 'ice-flasher-cue';
+      Object.assign(flasherCueEl.style, {
+        position: 'fixed',
+        zIndex: '28',
+        pointerEvents: 'none',
+        whiteSpace: 'nowrap',
+        padding: '3px 9px',
+        borderRadius: '999px',
+        fontSize: '11.5px',
+        fontWeight: '600',
+        letterSpacing: '0.02em',
+        lineHeight: '1.35',
+        backdropFilter: 'blur(5px)',
+        transition: 'opacity 0.14s ease, transform 0.14s ease, background 0.14s ease, border-color 0.14s ease',
+        opacity: '0',
+        transform: 'translateX(-50%) scale(0.95)'
+      });
+      document.body.appendChild(flasherCueEl);
+    }
+    flasherCueEl.style.left = `${Math.round(rect.left + rect.width * 0.5)}px`;
+    flasherCueEl.style.top = `${Math.max(8, Math.round(rect.top - 24))}px`;
+    const key = `${R.flasher.status}|${txt}`;
+    if (key !== lastCueKey) {
+      lastCueKey = key;
+      flasherCueEl.textContent = txt;
+      if (R.flasher.bite) {
+        Object.assign(flasherCueEl.style, {
+          color: '#fff9eb',
+          background: 'rgba(186, 52, 18, 0.90)',
+          border: '1px solid rgba(255, 212, 118, 0.92)',
+          boxShadow: '0 2px 12px rgba(255, 108, 36, 0.48)'
+        });
+      } else if (R.flasher.mergeLock) {
+        Object.assign(flasherCueEl.style, {
+          color: '#f7fbf4',
+          background: 'rgba(20, 52, 42, 0.88)',
+          border: '1px solid rgba(114, 232, 168, 0.78)',
+          boxShadow: '0 2px 10px rgba(38, 168, 112, 0.32)'
+        });
+      } else {
+        Object.assign(flasherCueEl.style, {
+          color: '#f8f2e4',
+          background: 'rgba(24, 34, 42, 0.84)',
+          border: '1px solid rgba(246, 188, 88, 0.62)',
+          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.28)'
+        });
+      }
+    }
+    const pulseScale = R.flasher.bite ? 1 + 0.04 * Math.sin((R.t || 0) * 16) : 1;
+    flasherCueEl.style.opacity = '1';
+    flasherCueEl.style.transform = `translateX(-50%) scale(${pulseScale.toFixed(3)})`;
+  }
 
   const fwdDir = () => yawDir(game.camYaw, 0, W[3]);
   const rightDir = () => yawRight(game.camYaw, W[4]);
@@ -1024,7 +1406,9 @@ export function createIceMode(game) {
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
     R.state = 'drill'; R.drill = 0; R.crankA = 0; R.augT = 0;
-    hole.visible = false; water.mesh.visible = false;
+    hole.visible = false; water.mesh.visible = false; bobPulse.visible = false;
+    R.flasher.inZone = false; R.flasher.mergeLock = false; R.flasher.bite = false; R.flasher.promptZh = ''; R.flasher.promptEn = '';
+    hideFlasherCue();
     if (spot.cutHole) spot.cutHole(0, 0, 0);
     aug.group.visible = true; aug.group.rotation.set(0, 0, 0);
     R.jigDepth = 0; R.jigV = 0;
@@ -1034,6 +1418,9 @@ export function createIceMode(game) {
   };
   R.resetAfterCatch = () => {
     R.state = 'ready'; R.jigDepth = 0; R.jigV = 0; R.fight = null; R.fish = null;
+    bobPulse.visible = false;
+    R.flasher.inZone = false; R.flasher.mergeLock = false; R.flasher.bite = false; R.flasher.promptZh = ''; R.flasher.promptEn = '';
+    hideFlasherCue();
     rod.group.visible = true; lineMesh.visible = true; jig.visible = true;
     bus.emit('hint', 'iceReady');
   };
@@ -1092,7 +1479,8 @@ export function createIceMode(game) {
     let liftTipAdd = 0;
     if (R.state === 'drill') {
       drillUpdate(dt, inp);
-      rod.group.visible = false; bob.group.visible = false; lineMesh.visible = false; jig.visible = false;
+      rod.group.visible = false; bob.group.visible = false; bobPulse.visible = false; lineMesh.visible = false; jig.visible = false;
+      hideFlasherCue();
       R.camBias = { pitch: -0.62, yaw: 0 };
       return;
     }
@@ -1100,7 +1488,7 @@ export function createIceMode(game) {
     R.camBias = R.state === 'hand' || R.state === 'tipland' ? { pitch: -0.62, yaw: 0 } : { pitch: ih.camPitch, yaw: ih.camYaw };
     // as a fish comes up the bore the angler leans over the hole to see it
     if (R.state === 'fight' && R.holeK > 0.01) R.camBias = { pitch: lerp(ih.camPitch, -0.34, R.holeK), yaw: lerp(ih.camYaw, 0.02, R.holeK) };
-    if (R.state === 'hand' || R.state === 'tipland') { handUpdate(dt, inp); return; }
+    if (R.state === 'hand' || R.state === 'tipland') { bobPulse.visible = false; hideFlasherCue(); handUpdate(dt, inp); return; }
     rod.group.visible = true; bob.group.visible = true; lineMesh.visible = R.state !== 'reveal'; jig.visible = !['fight', 'landing', 'reveal'].includes(R.state);
     if (R.state === 'ready') {
       R.jigDepth = 0;
@@ -1118,7 +1506,8 @@ export function createIceMode(game) {
       }
     } else if (R.state === 'jig' || R.state === 'bite') {
       jigUpdate(dt, inp);
-      liftTipAdd = (R.liftT || 0) * 0.28;
+      const biteTipNod = R.state === 'bite' ? -(0.052 + 0.068 * (R.dipT || 0.7)) : -(R.probeDip || 0) * 0.06;
+      liftTipAdd = (R.liftT || 0) * 0.28 + biteTipNod;
     } else if (R.state === 'fight' || R.state === 'landing') {
       fightUpdate(dt, inp);
       const icePump = pumpInput(game, inp);
@@ -1152,7 +1541,7 @@ export function createIceMode(game) {
       : R.holePos;
     const pull = (R.state === 'fight' || R.state === 'landing')
       ? (R.tension || 0.06) * 9.8
-      : 0.25 + ((R.biteDip || 0) + (R.probeDip || 0) * 0.45) * 1.8;
+      : 0.25 + ((R.biteDip || 0) * 2.35 + (R.probeDip || 0) * 0.55) * 1.95;
     const force = W[7].subVectors(pullTarget, tip);
     if (force.lengthSq() > 1e-6) force.normalize().multiplyScalar(pull);
     else force.set(0, -pull, 0);
@@ -1161,12 +1550,24 @@ export function createIceMode(game) {
     rodLine.update();
     // the spool: the line out is the jig's depth plus the bit above the ice
     if (reel.setLineOut) reel.setLineOut(R.jigDepth + ICE + 0.5);
-    // the spring bobber on the tip
-    R.biteDip = damp(R.biteDip || 0, R.state === 'bite' ? R.dipT : 0, 18, dt);
+    // the spring bobber on the tip: crisp fast-attack downward snap on a bite
+    R.biteDip = damp(R.biteDip || 0, R.state === 'bite' ? R.dipT : 0, R.state === 'bite' ? 32 : 16, dt);
     const fightBob = R.state === 'fight' ? 0.9 : R.state === 'landing' ? clamp((R.tension || 0.06) * 0.75, 0.04, 0.9) : 0;
-    bob.set(tip, rod.axis, clamp((R.biteDip || 0) + (R.probeDip || 0) + fightBob + (R.state === 'drop' ? 0.1 : 0) + Math.sin(R.t * 2.1) * 0.01, 0, 1));
+    bob.set(tip, rod.axis, clamp((R.biteDip || 0) * 1.05 + (R.probeDip || 0) + fightBob + (R.state === 'drop' ? 0.1 : 0) + Math.sin(R.t * 2.1) * 0.01, 0, 1));
     bob.group.updateMatrixWorld(true);
     const bobEnd = bob.endPos(W[8]);
+    // Subtle strike-bead glint on the flat spring bobber eye when a fish probes or bites
+    const wantBobGlow = R.state === 'bite' ? 1.0 : (R.probeDip || 0) > 0.04 ? 0.35 : 0.0;
+    R._bobGlow = damp(R._bobGlow || 0, wantBobGlow, wantBobGlow > 0.5 ? 24 : 10, dt);
+    if (R._bobGlow > 0.02 && bob.group.visible) {
+      bobPulse.position.copy(bobEnd);
+      bobPulse.quaternion.copy(cam.quaternion);
+      bobPulseMat.uniforms.uAlpha.value = R._bobGlow;
+      bobPulseMat.uniforms.uBite.value = R.state === 'bite' ? 1.0 : 0.0;
+      bobPulse.visible = true;
+    } else {
+      bobPulse.visible = false;
+    }
     // the jig on the line
     const target2 = R.state === 'fight' || R.state === 'landing' ? (R.state === 'fight' && R.mouthPos ? R.mouthPos : R.fishPos) : R.jigPos.set(R.holePos.x + Math.sin(R.t * 0.7) * 0.03 * R.jigDepth * 0.2, -ICE - R.jigDepth, R.holePos.z + Math.cos(R.t * 0.5) * 0.03 * R.jigDepth * 0.2);
     // back to just under the hole after a fish: reeled up, not snapped there
@@ -1183,10 +1584,60 @@ export function createIceMode(game) {
     const iceLandSlack = R.state === 'landing' ? smooth(0.20, 0.065, R.tension || 0.06) * 0.028 : 0;
     line.length = Math.max(bobEnd.distanceTo(target2) * 1.002 + iceLandSlack, 0.05);
     line.step(dt, bobEnd, target2, { time: game.time });
-    // the flasher
-    R.flasher.jig = ['drop', 'jig', 'bite'].includes(R.state) ? R.jigDepth : R.state === 'fight' ? clamp(-(R.fishPos.y + ICE), 0, R.bottom) : -1;
-    R.flasher.fish = R.fishers.map((f) => ({ d: clamp(-(f.pos.y + ICE), 0, R.bottom), s: Math.min(1, f.c.weightKg / 3 + 0.3), near: Math.max(0, 1 - Math.hypot(f.pos.x - R.holePos.x, f.pos.z - R.holePos.z) / 2.5) }));
-    if (R.state === 'fight') R.flasher.fish = [{ d: R.flasher.jig, s: 1, near: 1 }];
+    // the circular flasher: mark convergence detection (`inZone` / `mergeLock` / `bite`)
+    const jigD = ['drop', 'jig', 'bite'].includes(R.state)
+      ? clamp(-(R.jigPos.y + ICE), 0, R.bottom)
+      : R.state === 'fight'
+        ? clamp(-(R.fishPos.y + ICE), 0, R.bottom)
+        : -1;
+    let anyInZone = false, anyMerge = false, bestClose = 0;
+    const fishMarks = R.fishers.map((f) => {
+      const fd = clamp(-(f.pos.y + ICE), 0, R.bottom);
+      const near = clamp(1 - Math.hypot(f.pos.x - R.holePos.x, f.pos.z - R.holePos.z) / 2.5, 0, 1);
+      const dd = jigD >= 0 ? Math.abs(fd - jigD) : 99;
+      const inZone = ['jig', 'bite'].includes(R.state) && near > 0.28 && dd < 0.95;
+      const mergeLock = ['jig', 'bite'].includes(R.state) && ((near > 0.58 && dd < 0.34) || (R.state === 'bite' && f === R.biter));
+      const closeness = jigD >= 0 ? clamp(1 - dd / 1.1, 0, 1) * near : 0;
+      if (inZone) anyInZone = true;
+      if (mergeLock) anyMerge = true;
+      if (closeness > bestClose) bestClose = closeness;
+      return {
+        d: fd,
+        s: Math.min(1, f.c.weightKg / 3 + 0.3),
+        near,
+        interest: f.interest,
+        inZone,
+        mergeLock
+      };
+    });
+    const isBite = R.state === 'bite';
+    R.flasher.jig = jigD;
+    R.flasher.fish = R.state === 'fight'
+      ? [{ d: jigD, s: 1, near: 1, interest: 1, inZone: true, mergeLock: true }]
+      : fishMarks;
+    R.flasher.inZone = isBite || anyInZone;
+    R.flasher.mergeLock = isBite || anyMerge;
+    R.flasher.bite = isBite;
+    R.flasher.closeness = isBite ? 1 : bestClose;
+    const nextStatus = isBite ? 'bite' : anyMerge ? 'mergeLock' : anyInZone ? 'inZone' : 'scan';
+    const prevStatus = R.flasher.status;
+    R.flasher.status = nextStatus;
+    R.flasher.promptZh = isBite
+      ? '★ 点头了 · 提竿！'
+      : anyMerge
+        ? '● 鱼饵重合 · 轻抖等顿口'
+        : anyInZone
+          ? '◎ 鱼影靠拢 · 稳住停顿'
+          : '';
+    R.flasher.promptEn = isBite
+      ? '★ Bobber nod · Strike!'
+      : anyMerge
+        ? '● Marks merged · Micro-shimmy & pause'
+        : anyInZone
+          ? '◎ Fish rising · Hold steady'
+          : '';
+    if (nextStatus !== prevStatus) bus.emit('flasher-state', R.flasher);
+    syncFlasherCue();
   };
 
   /* ---------- drilling ---------- */
@@ -1323,32 +1774,34 @@ export function createIceMode(game) {
       const close = fo.pos.distanceTo(R.jigPos) < 0.35;
       // Blind-fishing subtle nibble tremor on spring bobber & orange UL tip when fish probes jig
       if (R.state === 'jig' && close && fo.interest > 0.52) {
-        R.probeDip = Math.max(R.probeDip || 0, (0.08 + 0.10 * Math.abs(Math.sin(R.t * 15))) * fo.interest);
-        rod.tremble = Math.max(rod.tremble || 0, 0.48 + 0.22 * fo.interest);
+        R.probeDip = Math.max(R.probeDip || 0, (0.12 + 0.14 * Math.abs(Math.sin(R.t * 16))) * fo.interest);
+        rod.tremble = Math.max(rod.tremble || 0, 0.48 + 0.24 * fo.interest);
         if (!fo._probed && fo.interest > 0.64) {
           fo._probed = true; sfx.tick();
-          if (water && water.addRipple) water.addRipple(R.holePos.x, R.holePos.z, 0.04);
+          if (water && water.addRipple) water.addRipple(R.holePos.x, R.holePos.z, 0.045);
         }
       }
       if (R.state === 'jig' && close && fo.interest > 0.72 && still > 0.5 && Math.random() < dt * 1.8 * clamp(fit, 0.65, 1.35)) {
-        R.state = 'bite'; R.biteT = 0; R.biter = fo; R.dipT = rand(0.35, 1);
-        R.iceNod = 0.22;
-        if (water && water.addRipple) water.addRipple(R.holePos.x, R.holePos.z, 0.07);
+        R.state = 'bite'; R.biteT = 0; R.biter = fo; R.dipT = 0.98;
+        R.iceNod = 0.38;
+        if (water && water.addRipple) water.addRipple(R.holePos.x, R.holePos.z, 0.10);
         sfx.tick(); bus.emit('signal', 'bite');
       }
       if (fo.interest <= 0.02 || fo.t > 40) { scene.remove(fo.model.group); disposeTree(fo.model.group); R.fishers.splice(i, 1); }
     }
     if (R.state === 'bite') {
       R.biteT += dt;
-      R.dipT = 0.3 + 0.7 * Math.abs(Math.sin(R.biteT * 9));       // the bobber nods
-      rod.tremble = Math.max(rod.tremble || 0, 0.78 + 0.28 * Math.abs(Math.sin(R.biteT * 22)));
-      R.line.vib = 0.014;
-      R.iceNod = Math.max(R.iceNod || 0, 0.10 + 0.14 * R.dipT);
-      if (R.biteT > 0.75 && R.biter && selfHook('ice', 'wait', R.biter.c)) {
+      // Sharp immediate downward spring-bobber nod (cos starts at peak 1.0 on frame 0!)
+      const nodPulse = Math.pow(Math.abs(Math.cos(R.biteT * 11.2)), 0.72);
+      R.dipT = 0.38 + 0.62 * nodPulse;
+      rod.tremble = Math.max(rod.tremble || 0, 0.85 + 0.32 * Math.abs(Math.sin(R.biteT * 24)));
+      R.line.vib = 0.018;
+      R.iceNod = Math.max(R.iceNod || 0, 0.16 + 0.24 * R.dipT);
+      if (R.biteT > 1.0 && R.biter && selfHook('ice', 'wait', R.biter.c)) {
         // nobody struck and it hooked itself on the lift
         bus.emit('result', 'selfHook');
         setHook();
-      } else if (R.biteT > 0.75) {
+      } else if (R.biteT > 1.0) {
         // it let go
         R.state = 'jig'; R.biter.interest *= 0.6; R.biter.missed++; R.biter = null;
         bus.emit('result', 'late');
@@ -1560,7 +2013,15 @@ export function createIceMode(game) {
   };
   R.focus = () => null;
   R.baitPos = () => (['drop', 'jig', 'bite'].includes(R.state) ? R.holePos : null);
-  R.dispose = () => { R.parts.forEach((o) => scene.remove(o)); scene.remove(hole, tipHole, handLine); clearFishers(); if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; } water.mesh.visible = false; };
+  R.dispose = () => {
+    R.parts.forEach((o) => scene.remove(o));
+    bobPulse.geometry.dispose(); bobPulseMat.dispose();
+    if (flasherCueEl && flasherCueEl.parentNode) { flasherCueEl.parentNode.removeChild(flasherCueEl); flasherCueEl = null; }
+    scene.remove(hole, tipHole, handLine);
+    clearFishers();
+    if (R.fish) { scene.remove(R.fish.group); disposeTree(R.fish.group); R.fish = null; }
+    water.mesh.visible = false;
+  };
   R.reset();
   return R;
 }

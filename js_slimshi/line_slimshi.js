@@ -52,11 +52,32 @@ function solveZ(k) {
 /* A rope of length len hanging from a to b under a uniform load along `down` (unit): returns
    { at(S, out) — the point S metres along it from a; sag — how far it falls below the chord }.
    A rope no longer than the chord is straight (at() runs along the chord, clamped to b). */
-const CAT = { a: new THREE.Vector3(), b: new THREE.Vector3(), d: new THREE.Vector3(), e1: new THREE.Vector3() };
-export function catenary(a, b, len, down, store = {}) {
-  const o = store;
-  o.a = (o.a || new THREE.Vector3()).copy(a); o.b = (o.b || new THREE.Vector3()).copy(b);
-  o.d = (o.d || new THREE.Vector3()).copy(down); o.e1 = o.e1 || new THREE.Vector3();
+function evalCatenaryStore(o, S, out) {
+  if (o.straight) {
+    return out.lerpVectors(o.a, o.b, o.chord > 1e-9 ? clamp(S / o.chord) : 0);
+  }
+  const A = o._A;
+  const x = o._x0 + A * Math.asinh(clamp(S, 0, o.len) / A + o._s0);
+  const y = A * (Math.cosh((x - o._x0) / A) - o._c0);
+  return out.copy(o.a).addScaledVector(o.e1, x).addScaledVector(o.d, -y);
+}
+function makeCatenaryStore() {
+  const s = {
+    a: new THREE.Vector3(), b: new THREE.Vector3(), d: new THREE.Vector3(), e1: new THREE.Vector3(),
+    len: 0, chord: 0, straight: true, sag: 0, _A: 1, _x0: 0, _s0: 0, _c0: 1, at: null
+  };
+  s.at = (S, out) => evalCatenaryStore(s, S, out);
+  return s;
+}
+const CAT = makeCatenaryStore();
+export function catenary(a, b, len, down, store) {
+  const o = store || makeCatenaryStore();
+  if (!o.a) o.a = new THREE.Vector3();
+  if (!o.b) o.b = new THREE.Vector3();
+  if (!o.d) o.d = new THREE.Vector3();
+  if (!o.e1) o.e1 = new THREE.Vector3();
+  if (!o.at) o.at = (S, out) => evalCatenaryStore(o, S, out);
+  o.a.copy(a); o.b.copy(b); o.d.copy(down);
   o.len = len;
   const C = T0.subVectors(b, a);
   const chord = C.length();
@@ -64,7 +85,6 @@ export function catenary(a, b, len, down, store = {}) {
   o.straight = !(len > chord * 1.00002) || chord < 1e-6;
   o.sag = 0;
   if (o.straight) {
-    o.at = (S, out) => out.lerpVectors(o.a, o.b, chord > 1e-9 ? clamp(S / chord) : 0);
     return o;
   }
   const vd = C.dot(down);
@@ -81,11 +101,7 @@ export function catenary(a, b, len, down, store = {}) {
   const A = h / (2 * z);
   const x0 = h / 2 - A * Math.asinh(v / (2 * A * Math.sinh(z)));
   const s0 = Math.sinh(-x0 / A), c0 = Math.cosh(-x0 / A);
-  o.at = (S, out) => {
-    const x = x0 + A * Math.asinh(clamp(S, 0, len) / A + s0);
-    const y = A * (Math.cosh((x - x0) / A) - c0);
-    return out.copy(o.a).addScaledVector(o.e1, x).addScaledVector(o.d, -y);
-  };
+  o._A = A; o._x0 = x0; o._s0 = s0; o._c0 = c0;
   // the sag: the furthest the curve falls below the chord (sampled)
   let sag = 0;
   for (let j = 1; j < 24; j++) {
@@ -131,8 +147,12 @@ export const PE_BANDS = [
 ];
 const BAND_M = 10;
 const WHITE_C = new THREE.Color(0xffffff);
+const DEFAULT_PE_OPTS = { withMarks: true, smoothEdge: 0.14 };
+const BAND_OPTS = { withMarks: true, smoothEdge: 0.12 };
 
-export function peBraidColor(sFromEnd, outRGB, offset = 0, { withMarks = true, smoothEdge = 0.14 } = {}) {
+export function peBraidColor(sFromEnd, outRGB, offset = 0, opts = DEFAULT_PE_OPTS) {
+  const withMarks = opts ? opts.withMarks !== false : true;
+  const smoothEdge = opts && opts.smoothEdge != null ? opts.smoothEdge : 0.14;
   const s = Math.max(0, Number.isFinite(sFromEnd) ? sFromEnd : 0);
   const nB = PE_BANDS.length;
   const bandF = s / BAND_M;
@@ -178,7 +198,7 @@ export function peBraidColor(sFromEnd, outRGB, offset = 0, { withMarks = true, s
 }
 
 function bandOf(sFromEnd, arr, o) {
-  peBraidColor(sFromEnd, arr, o, { withMarks: true, smoothEdge: 0.12 });
+  peBraidColor(sFromEnd, arr, o, BAND_OPTS);
 }
 
 export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weight = 0.00012 } = {}) {
@@ -206,8 +226,9 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
   const vibChord = new THREE.Vector3(), vibE1 = new THREE.Vector3(), vibE2 = new THREE.Vector3(), vibDir = new THREE.Vector3();
   const relPrev = new THREE.Vector3(), relNext = new THREE.Vector3(), relMid = new THREE.Vector3(), relSpan = new THREE.Vector3();
   const relBefore = new THREE.Vector3(), relDelta = new THREE.Vector3(), chordDir = new THREE.Vector3(), outDir = new THREE.Vector3();
-  let primed = false, wasWet = false, filmEase = 0;
-  const CA = {}, CW = {};
+  let primed = false, wasWet = false, filmEase = 0, stepTime = 0;
+  const CA = makeCatenaryStore(), CW = makeCatenaryStore();
+  const wyAt = (x, z) => (line.heightAt ? line.heightAt(x, z, stepTime) : line.waterY);
   const line = {
     mesh, p, N, length: 6, waterY: 0, tension: 0, pinEnd: true, pinStart: true, sink: false,
     heightAt: null, wind: new THREE.Vector3(0.6, 0, 0.2), current: null,
@@ -222,11 +243,11 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
     reset(a, b) { for (let i = 0; i < N; i++) { p[i].lerpVectors(a, b, i / (N - 1)); off[i].set(0, 0, 0); } primed = false; wasWet = false; filmEase = 0; },
     // a change of tackle (another rod, another rig): the next frame takes its shape at once
     snap() { primed = false; wasWet = false; filmEase = 0; },
-    step(dt, a, b, { time = 0 } = {}) {
+    step(dt, a, b, stepOpts) {
       if (a && a._rodLine && a === a._rodLine.ring && a._rodLine.syncRingFromRod) a._rodLine.syncRingFromRod();
       if (!Number.isFinite(a.x + a.y + a.z + b.x + b.y + b.z)) return T4.set(0, -1, 0);
+      stepTime = stepOpts ? (stepOpts.time || 0) : 0;
       const dts = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.1);
-      const wyAt = (x, z) => (line.heightAt ? line.heightAt(x, z, time) : line.waterY);
       const span = a.distanceTo(b);
       // the one length: from the tension when a fight knows it, from the mode otherwise
       if (line.loadKg != null) line.length = lengthAtLoad(span, line.loadKg, line.weight * 1.6);
@@ -650,7 +671,8 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
     }
     if (line.groundAt) { const gy = line.groundAt(q.x, q.z); if (gy != null && q.y < gy + 0.006) { q.y = gy + 0.006; moved = true; } }
     if (line.solidTop) { const top = line.solidTop(q.x, q.z, q.y); if (top != null && q.y < top + 0.004) { q.y = top + 0.004; moved = true; } }
-    for (const c of line.colliders) {
+    for (let ci = 0; ci < line.colliders.length; ci++) {
+      const c = line.colliders[ci];
       if (c.fn) { if (c.fn(q, i)) moved = true; continue; }
       let cx, cy, cz;
       if (c.b) {
@@ -732,11 +754,35 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   const rodCumArc = new Float32Array(MAXP);
   const pts = [];
   const tmp = Array.from({ length: 12 }, () => new THREE.Vector3());
-  const caps = [];                    // hand capsules this frame: { a, b, r }
+  // Pre-allocated Zero-GC pools for per-frame guide, hand-capsule, conical-helix & SiC fillet solving
+  const HAND_SIDES = ['right', 'left'];
+  const coarsePool = Array.from({ length: 40 }, () => new THREE.Vector3());
+  let coarseUsed = 0;
+  const takeCoarse = () => (coarseUsed < coarsePool.length ? coarsePool[coarseUsed++] : (coarsePool[coarseUsed++] = new THREE.Vector3()));
+  const handJointPool = Array.from({ length: 64 }, () => new THREE.Vector3());
+  const capPool = Array.from({ length: 56 }, () => ({ a: null, b: null, r: 0 }));
+  let capCount = 0;
+  const fistPool = [{ c: new THREE.Vector3(), r: 0 }, { c: new THREE.Vector3(), r: 0 }];
+  let fistCount = 0;
+  const spinConeState = { active: false, z0: 0, z1: 0, r0: 0, r1: 0, phi0: 0, twist: 0, balloon: 0 };
+  const spanVecPool = Array.from({ length: MAXP }, () => new THREE.Vector3());
+  let spanVecUsed = 0;
+  const takeSpanVec = () => (spanVecUsed < spanVecPool.length ? spanVecPool[spanVecUsed++] : (spanVecPool[spanVecUsed++] = new THREE.Vector3()));
+  const outVecPool = Array.from({ length: MAXP + 32 }, () => new THREE.Vector3());
+  let outVecUsed = 0;
+  const takeOutVec = () => (outVecUsed < outVecPool.length ? outVecPool[outVecUsed++] : (outVecPool[outVecUsed++] = new THREE.Vector3()));
+  const rawOut = [];
+  const coneSpan = [];
+  const spanPts = [];
+  const spanHeld = new Uint8Array(128);
+  const pathOut = [];
+
   // the blank's radius per station, read from its own mesh (ring i, first vertex vs the axis)
-  const blankR = [];
   const bpos = rod.mesh && rod.mesh.geometry ? rod.mesh.geometry.attributes.position : null;
   const segs = rod.P.length - 1, radial = bpos ? Math.round(bpos.count / (segs + 1)) : 0;
+  const blankR = new Float32Array(Math.max(2, segs + 2));
+  const blankRValid = new Uint8Array(Math.max(2, segs + 2));
+  let cachedBend = NaN;
   // where the line leaves the reel is the reel's own business (the line roller as it rides round
   // with the rotor, the spool lip with the bail open, the level-wind, the drum's face): the rod
   // puts that point at the head of its guide line, and this follows it.
@@ -749,35 +795,42 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   };
   let lineSideNow = null;
   function gatherHands() {
-    caps.length = 0;
+    capCount = 0;
+    let hjUsed = 0;
     // the hand that holds the line (a fly caster's line hand) is not an obstacle: the line runs
     // through its fingers by design. Everything else the line must go round.
     let lineSide = null;
     if (rod.lineVia) {
       let bd = 1e9;
-      for (const side of ['right', 'left']) {
+      for (let si = 0; si < 2; si++) {
+        const side = HAND_SIDES[si];
         const a = handBones(side); if (!a) continue;
         const d = a.hand.group.getWorldPosition(T0).distanceTo(rod.lineVia);
         if (d < bd) { bd = d; lineSide = side; }
       }
     }
     lineSideNow = lineSide;
-    for (const side of ['right', 'left']) {
+    for (let si = 0; si < 2; si++) {
+      const side = HAND_SIDES[si];
       if (side === lineSide) continue;
       const a = handBones(side);
       if (!a) continue;
       a.hand.group.updateMatrixWorld(true);
       const sc = a.hand.group.scale.x || 1;
-      for (const f of FINGERS) {
+      for (let fi = 0; fi < FINGERS.length; fi++) {
+        const f = FINGERS[fi];
         let prev = null, pr = 0;
-        JOINTS.forEach((j, k) => {
-          const b = a._lineBones[f + '-' + j];
-          if (!b) return;
-          const p = b.getWorldPosition(new THREE.Vector3());
+        for (let k = 0; k < JOINTS.length; k++) {
+          const b = a._lineBones[f + '-' + JOINTS[k]];
+          if (!b) continue;
+          const p = b.getWorldPosition(handJointPool[hjUsed++]);
           const r = JR[k] * sc;
-          if (prev) caps.push({ a: prev, b: p, r: Math.max(r, pr) * 0.95 });
+          if (prev && capCount < capPool.length) {
+            const cp = capPool[capCount++];
+            cp.a = prev; cp.b = p; cp.r = Math.max(r, pr) * 0.95;
+          }
           prev = p; pr = r;
-        });
+        }
       }
     }
   }
@@ -785,29 +838,40 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
      go, and the straight run between two pushed points can still cut a knuckle. The line runs
      past a gripping hand on the guide side of the blank, so a point inside the ball is lifted
      straight out along that side — a convex push, which the chords between points also clear. */
-  const fists = [];
   function gatherFists() {
-    fists.length = 0;
-    for (const side of ['right', 'left']) {
+    fistCount = 0;
+    for (let si = 0; si < 2; si++) {
+      const side = HAND_SIDES[si];
       const a = handBones(side);
       if (!a || side === lineSideNow) continue;
       const B = a._lineBones;
-      const c = new THREE.Vector3();
+      const fist = fistPool[fistCount];
+      const c = fist.c.set(0, 0, 0);
       let n = 0;
-      for (const f of FINGERS) { const b = B[f + '-phalanx-proximal']; if (b) { c.add(b.getWorldPosition(T0)); n++; } }
-      const w = B.wrist && B.wrist.getWorldPosition(T0);
+      for (let fi = 0; fi < FINGERS.length; fi++) {
+        const b = B[FINGERS[fi] + '-phalanx-proximal'];
+        if (b) { c.add(b.getWorldPosition(T0)); n++; }
+      }
       if (!n) continue;
       c.multiplyScalar(1 / n);
-      if (w) c.lerp(w, 0.25);
+      if (B.wrist) c.lerp(B.wrist.getWorldPosition(T0), 0.25);
       let r = 0;
-      for (const f of FINGERS) for (const j of JOINTS) { const b = B[f + '-' + j]; if (b) r = Math.max(r, c.distanceTo(b.getWorldPosition(T0))); }
-      fists.push({ c: c.clone(), r: r * 0.92 + 0.004 });
+      for (let fi = 0; fi < FINGERS.length; fi++) {
+        const f = FINGERS[fi];
+        for (let ji = 0; ji < JOINTS.length; ji++) {
+          const b = B[f + '-' + JOINTS[ji]];
+          if (b) r = Math.max(r, c.distanceTo(b.getWorldPosition(T0)));
+        }
+      }
+      fist.r = r * 0.92 + 0.004;
+      fistCount++;
     }
   }
   const FD = new THREE.Vector3();
   function pushOutOfFists(q, side) {
     let hit = false;
-    for (const f of fists) {
+    for (let fi = 0; fi < fistCount; fi++) {
+      const f = fistPool[fi];
       const d = FD.subVectors(q, f.c);
       if (d.lengthSq() >= f.r * f.r) continue;
       // along the guide side: solve |d + t·side| = r for t > 0
@@ -820,16 +884,34 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   }
   function pushOutOfHands(q) {
     let hit = false;
-    for (let it = 0; it < 3; it++) for (const c of caps) {
-      const ab = tmp[0].subVectors(c.b, c.a), t = clamp(tmp[1].subVectors(q, c.a).dot(ab) / Math.max(1e-12, ab.lengthSq()));
-      const cp = tmp[2].copy(c.a).addScaledVector(ab, t);
-      const d = q.distanceTo(cp), need = c.r + 0.0012;
-      if (d < need) {
-        if (d < 1e-6) q.y += need; else q.sub(cp).multiplyScalar(need / d).add(cp);
-        hit = true;
+    for (let it = 0; it < 3; it++) {
+      for (let ci = 0; ci < capCount; ci++) {
+        const c = capPool[ci];
+        const ab = tmp[0].subVectors(c.b, c.a), t = clamp(tmp[1].subVectors(q, c.a).dot(ab) / Math.max(1e-12, ab.lengthSq()));
+        const cp = tmp[2].copy(c.a).addScaledVector(ab, t);
+        const d = q.distanceTo(cp), need = c.r + 0.0012;
+        if (d < need) {
+          if (d < 1e-6) q.y += need; else q.sub(cp).multiplyScalar(need / d).add(cp);
+          hit = true;
+        }
       }
     }
     return hit;
+  }
+  function blankRadiusAtIdx(k) {
+    if (!blankRValid[k]) {
+      const vx = bpos.getX(k * radial) - rod.P[k].x;
+      const vy = bpos.getY(k * radial) - rod.P[k].y;
+      const vz = bpos.getZ(k * radial) - rod.P[k].z;
+      blankR[k] = Math.hypot(vx, vy, vz);
+      blankRValid[k] = 1;
+    }
+    return blankR[k];
+  }
+  function radiusAt(st) {
+    if (!bpos) return 0.004;
+    const i = Math.min(segs, Math.max(0, Math.floor(st))), j = Math.min(segs, i + 1), f = st - i;
+    return blankRadiusAtIdx(i) * (1 - f) + blankRadiusAtIdx(j) * f;
   }
   /* nearest blank station to q (index along rod.P, fraction) and the push-out */
   function pushOutOfBlank(q) {
@@ -854,18 +936,6 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
     if (d < 1e-7) return false;
     q.sub(best).multiplyScalar(r / d).add(best);
     return true;
-  }
-  function radiusAt(st) {
-    if (!bpos) return 0.004;
-    const i = Math.min(segs, Math.max(0, Math.floor(st))), j = Math.min(segs, i + 1), f = st - i;
-    const r = (k) => {
-      if (blankR[k] == null || rod._bent !== rod.bend) {
-        const vx = bpos.getX(k * radial) - rod.P[k].x, vy = bpos.getY(k * radial) - rod.P[k].y, vz = bpos.getZ(k * radial) - rod.P[k].z;
-        blankR[k] = Math.hypot(vx, vy, vz);
-      }
-      return blankR[k];
-    };
-    return r(i) * (1 - f) + r(j) * f;
   }
   let drawnCount = 0;
   function paintRodColors(Lout) {
@@ -918,17 +988,23 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       const tipHole = rod.tipRingHole || 0.0011;
       if (rl._hasExitDir) ring.copy(ringCenter).addScaledVector(rlExitDir, tipHole * 0.72);
       else ring.copy(ringCenter);
-      blankR.length = 0;
+      if (rod.bend !== cachedBend) {
+        blankRValid.fill(0);
+        cachedBend = rod.bend;
+      }
       exit.fromBufferAttribute(gp, 0);
       // the coarse path: exit -> [lineVia] -> G_0 (stripper guide) -> G_1 .. G_{k-1} -> tip-top ringCenter
       pts.length = 0;
-      pts.push(exit.clone());
-      if (rod.lineVia) pts.push(rod.lineVia.clone());
+      coarseUsed = 0;
+      spanVecUsed = 0;
+      outVecUsed = 0;
+      pts.push(takeCoarse().copy(exit));
+      if (rod.lineVia) pts.push(takeCoarse().copy(rod.lineVia));
       // a fly line is trapped against the cork under the rod hand's index finger before it reaches
       // the line hand: the second via point makes it run there instead of straight to the guides
-      const via2 = rod.lineVia2 && rod.lineVia2.clone();
+      const via2 = rod.lineVia2 ? takeCoarse().copy(rod.lineVia2) : null;
       if (via2) pts.push(via2);
-      for (let i = 2; i < n; i++) pts.push(new THREE.Vector3().fromBufferAttribute(gp, i));
+      for (let i = 2; i < n; i++) pts.push(takeCoarse().fromBufferAttribute(gp, i));
       pts[pts.length - 1].copy(ringCenter);
 
       gatherHands();
@@ -943,7 +1019,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       const firstGuide = (rod.lineVia ? 1 : 0) + (rod.lineVia2 ? 1 : 0) + 1;
       const isSpinCone = reel.kind === 'spin' && !rod.lineVia && pts.length > firstGuide + 1;
       const gHoles = rod.guideHoles || null;
-      let spinConeCfg = null;
+      spinConeState.active = false;
 
       if (isSpinCone) {
         const g0Center = pts[firstGuide];
@@ -975,7 +1051,10 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           pts[firstGuide].copy(g0Center)
             .addScaledVector(coneE1, Math.cos(phi1) * r1)
             .addScaledVector(coneE2, Math.sin(phi1) * r1);
-          spinConeCfg = { z0, z1: axLen, r0, r1, phi0, twist, balloon };
+          spinConeState.active = true;
+          spinConeState.z0 = z0; spinConeState.z1 = axLen;
+          spinConeState.r0 = r0; spinConeState.r1 = r1;
+          spinConeState.phi0 = phi0; spinConeState.twist = twist; spinConeState.balloon = balloon;
         }
       }
 
@@ -989,26 +1068,29 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           pts[pIdx].addScaledVector(gside, -gHoles[gi] * 0.32 * tens);
         }
       }
-      if (spinConeCfg && firstGuide + 1 < pts.length) {
+      if (spinConeState.active && firstGuide + 1 < pts.length) {
         coneNextDir.subVectors(pts[firstGuide + 1], pts[firstGuide]);
         if (coneNextDir.lengthSq() > 1e-8) coneNextDir.normalize();
         else coneNextDir.copy(coneAxis);
       }
 
       // refine: subdivide each span, push out of hands (reel → first guide) and the blank
-      const rawOut = [pts[0]];
+      rawOut.length = 0;
+      rawOut.push(pts[0]);
       rl.handHits = 0; rl.blankHits = 0;
       for (let s = 0; s + 1 < pts.length; s++) {
         const a = pts[s], b = pts[s + 1];
         const len = a.distanceTo(b);
         const nearHands = s < firstGuide;
-        if (s === 0 && spinConeCfg) {
+        if (s === 0 && spinConeState.active) {
           // Spinning reel -> 1st Stripper Guide: C1-choked conical helix aligned into G_0 -> G_1
           const k = 44;
-          const { z0, z1, r0, r1, phi0, twist, balloon } = spinConeCfg;
-          const dz = z1 - z0;
+          const z0 = spinConeState.z0, dz = spinConeState.z1 - z0;
+          const r0 = spinConeState.r0, r1 = spinConeState.r1;
+          const phi0 = spinConeState.phi0, twist = spinConeState.twist, balloon = spinConeState.balloon;
           coneTangDelta.subVectors(coneNextDir, coneAxis).multiplyScalar(dz * 0.65);
-          const coneSpan = [a];
+          coneSpan.length = 0;
+          coneSpan.push(a);
           let coneHit = false;
           for (let j = 1; j < k; j++) {
             const u = j / k;
@@ -1019,13 +1101,13 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
             const rEnv = r0 * decay + r1 * (1 - decay) + bulge;
             const phi = phi0 - twist * (1 - Math.pow(1 - u, 1.75));
             const h11 = u * u * (u - 1);
-            const q = new THREE.Vector3().copy(coneSpool)
+            const q = takeSpanVec().copy(coneSpool)
               .addScaledVector(coneAxis, z)
               .addScaledVector(coneE1, Math.cos(phi) * rEnv)
               .addScaledVector(coneE2, Math.sin(phi) * rEnv)
               .addScaledVector(coneTangDelta, h11);
             if (pushOutOfFists(q, gside)) { rl.handHits++; coneHit = true; }
-            if (caps.length && pushOutOfHands(q)) { rl.handHits++; coneHit = true; }
+            if (capCount && pushOutOfHands(q)) { rl.handHits++; coneHit = true; }
             if (pushOutOfBlank(q)) { rl.blankHits++; coneHit = true; }
             coneSpan.push(q);
           }
@@ -1036,7 +1118,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
                 tmp[7].copy(coneSpan[j - 1]).add(coneSpan[j + 1]).multiplyScalar(0.5);
                 coneSpan[j].lerp(tmp[7], 0.35);
                 pushOutOfFists(coneSpan[j], gside);
-                if (caps.length) pushOutOfHands(coneSpan[j]);
+                if (capCount) pushOutOfHands(coneSpan[j]);
                 pushOutOfBlank(coneSpan[j]);
               }
             }
@@ -1051,20 +1133,21 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           : Math.min(22, Math.max(1, Math.ceil(len / 0.018)));
         if (k <= 1) { rawOut.push(b); continue; }
 
-        const spanPts = [a];
-        const spanHeld = [true];
+        spanPts.length = 0;
+        spanPts.push(a);
+        spanHeld[0] = 1;
         let spanMoved = false;
         for (let j = 1; j < k; j++) {
-          const q = new THREE.Vector3().lerpVectors(a, b, j / k);
+          const q = takeSpanVec().lerpVectors(a, b, j / k);
           const held = (rod.lineVia && q.distanceTo(rod.lineVia) < 0.035) || (via2 && q.distanceTo(via2) < 0.03);
           if (nearHands && !held && pushOutOfFists(q, gside)) { rl.handHits++; spanMoved = true; }
-          if (nearHands && caps.length && !held && pushOutOfHands(q)) { rl.handHits++; spanMoved = true; }
+          if (nearHands && capCount && !held && pushOutOfHands(q)) { rl.handHits++; spanMoved = true; }
           if (pushOutOfBlank(q)) { rl.blankHits++; spanMoved = true; }
           spanPts.push(q);
-          spanHeld.push(!!held);
+          spanHeld[j] = held ? 1 : 0;
         }
         spanPts.push(b);
-        spanHeld.push(true);
+        spanHeld[k] = 1;
 
         if (spanMoved) {
           // Relax sharp knuckle/blank push-out corners while maintaining obstacle clearance
@@ -1080,15 +1163,13 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
                 spanPts[j].lerp(tmp[9], 0.42);
                 if (nearHands) {
                   pushOutOfFists(spanPts[j], gside);
-                  if (caps.length) pushOutOfHands(spanPts[j]);
+                  if (capCount) pushOutOfHands(spanPts[j]);
                 }
                 pushOutOfBlank(spanPts[j]);
               }
             }
           }
           for (let j = 1; j <= k; j++) rawOut.push(spanPts[j]);
-        } else if (nearHands) {
-          rawOut.push(b);
         } else {
           // Straight taut segment between guides: keep clean endpoints for SiC ring filleting
           rawOut.push(b);
@@ -1097,7 +1178,8 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
 
       // Smooth 3-point quadratic Bezier micro-fillet across loaded running guide rings so bent
       // rods show natural ceramic-insert rounding instead of polygonal guide corners
-      const out = [rawOut[0]];
+      pathOut.length = 0;
+      pathOut.push(rawOut[0]);
       for (let i = 1; i < rawOut.length - 1; i++) {
         const prev = rawOut[i - 1], curr = rawOut[i], next = rawOut[i + 1];
         const held = (rod.lineVia && curr.distanceTo(rod.lineVia) < 0.02) || (via2 && curr.distanceTo(via2) < 0.02);
@@ -1108,59 +1190,59 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
           const cosAng = tmp[7].dot(tmp[8]) / (l0 * l1);
           if (cosAng < 0.994) {
             const rBev = Math.min(0.0038, l0 * 0.22, l1 * 0.22);
-            const pA = curr.clone().addScaledVector(tmp[7], -rBev / l0);
-            const pB = curr.clone().addScaledVector(tmp[8], rBev / l1);
-            const pM = pA.clone().add(pB).multiplyScalar(0.25).addScaledVector(curr, 0.5);
-            out.push(pA, pM, pB);
+            const pA = takeOutVec().copy(curr).addScaledVector(tmp[7], -rBev / l0);
+            const pB = takeOutVec().copy(curr).addScaledVector(tmp[8], rBev / l1);
+            const pM = takeOutVec().copy(pA).add(pB).multiplyScalar(0.25).addScaledVector(curr, 0.5);
+            pathOut.push(pA, pM, pB);
             continue;
           }
         }
-        out.push(curr);
+        pathOut.push(curr);
       }
-      if (rawOut.length > 1) out.push(rawOut[rawOut.length - 1]);
+      if (rawOut.length > 1) pathOut.push(rawOut[rawOut.length - 1]);
 
       // Tip-Top SiC ceramic lip exit transition: convex quadratic Bezier (pStart -> ringCenter -> ring)
       // seated against the inner SiC torus rim in the pull direction, giving inflection-free G1 continuity
-      if (rl._hasExitDir && out.length >= 2) {
-        out.pop(); // remove ringCenter placeholder
+      if (rl._hasExitDir && pathOut.length >= 2) {
+        pathOut.pop(); // remove ringCenter placeholder
         const rFillet = tipHole * 0.72;
-        while (out.length > 1 && out[out.length - 1].distanceTo(ringCenter) < rFillet * 1.5) out.pop();
-        const pPrev = out[out.length - 1];
+        while (pathOut.length > 1 && pathOut[pathOut.length - 1].distanceTo(ringCenter) < rFillet * 1.5) pathOut.pop();
+        const pPrev = pathOut[pathOut.length - 1];
         tmp[7].subVectors(ringCenter, pPrev);
         const segL = tmp[7].length();
         if (segL > rFillet * 1.5) {
           const dIn = tmp[7].multiplyScalar(1 / segL);
           const cosTip = dIn.dot(rlExitDir);
           if (cosTip < 0.998) {
-            const pStart = ringCenter.clone().addScaledVector(dIn, -rFillet);
-            const ctrl = ringCenter.clone();
+            const pStart = takeOutVec().copy(ringCenter).addScaledVector(dIn, -rFillet);
+            const ctrl = tmp[10].copy(ringCenter);
             if (cosTip < -0.5) ctrl.addScaledVector(gside, rFillet * 0.65 * clamp(-0.5 - cosTip, 0, 1));
-            out.push(pStart);
+            pathOut.push(pStart);
             const steps = 8;
             for (let j = 1; j < steps; j++) {
               const u = j / steps, om = 1 - u;
-              const q = new THREE.Vector3()
+              const q = takeOutVec().set(0, 0, 0)
                 .addScaledVector(pStart, om * om)
                 .addScaledVector(ctrl, 2 * om * u)
                 .addScaledVector(ring, u * u);
-              out.push(q);
+              pathOut.push(q);
             }
           }
         }
-        out.push(ring.clone());
-      } else if (out.length >= 1) {
-        out[out.length - 1].copy(ring);
+        pathOut.push(takeOutVec().copy(ring));
+      } else if (pathOut.length >= 1) {
+        pathOut[pathOut.length - 1] = takeOutVec().copy(ring);
       }
 
-      const m = Math.min(MAXP, out.length);
-      if (m > 0 && out.length > MAXP) out[m - 1].copy(ring);
+      const m = Math.min(MAXP, pathOut.length);
+      if (m > 0 && pathOut.length > MAXP) pathOut[m - 1] = takeOutVec().copy(ring);
       drawnCount = m;
       let arc = 0;
       rodCumArc[0] = 0;
       for (let i = 0; i < m; i++) {
-        pos[i * 3] = out[i].x; pos[i * 3 + 1] = out[i].y; pos[i * 3 + 2] = out[i].z;
+        pos[i * 3] = pathOut[i].x; pos[i * 3 + 1] = pathOut[i].y; pos[i * 3 + 2] = pathOut[i].z;
         if (i) {
-          arc += out[i].distanceTo(out[i - 1]);
+          arc += pathOut[i].distanceTo(pathOut[i - 1]);
           rodCumArc[i] = arc;
         }
       }
@@ -1170,7 +1252,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
       paintRodColors(Lout);
       geo.setDrawRange(0, m);
       geo.attributes.position.needsUpdate = true;
-      rl.path = out;
+      rl.path = pathOut;
     }
   };
   ring._rodLine = rl;
@@ -1202,11 +1284,15 @@ export function solidTopSampler(game, { cell = 0.1, depth = 0.35, from = 3, near
       if (game.time !== frame) { frame = game.time; spent = 0; }
       if (spent++ > budget) return null;
       const eyeY = c ? c.y : 2;
-      tops = game.surfacesBelow(ix * cell, iz * cell, eyeY + from, from + 6).slice(0, 4);
+      tops = game.surfacesBelow(ix * cell, iz * cell, eyeY + from, from + 6);
+      if (tops.length > 4) tops.length = 4;
       if (cache.size > 40000) cache.clear();
       cache.set(key, tops);
     }
-    for (const t of tops) if (y < t && y > t - depth) return t;
+    for (let ti = 0; ti < tops.length; ti++) {
+      const t = tops[ti];
+      if (y < t && y > t - depth) return t;
+    }
     return null;
   };
 }
@@ -1221,6 +1307,7 @@ export function collidersFrom(group, { shrink = 0.8, maxR = 0.45 } = {}) {
   if (!group) return out;
   group.updateMatrixWorld(true);
   const m = new THREE.Matrix4(), bb = new THREE.Box3(), sz = new THREE.Vector3(), c = new THREE.Vector3();
+  const ax = new THREE.Vector3(), ls = new THREE.Vector3(), lc = new THREE.Vector3();
   group.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
     const mt = Array.isArray(o.material) ? o.material[0] : o.material;
@@ -1242,18 +1329,20 @@ export function collidersFrom(group, { shrink = 0.8, maxR = 0.45 } = {}) {
     }
     bb.copy(g.boundingBox).applyMatrix4(o.matrixWorld);
     bb.getCenter(c); bb.getSize(sz);
-    const big = Math.max(sz.x, sz.y, sz.z), small = [sz.x, sz.y, sz.z].sort((a, b) => a - b);
+    const big = Math.max(sz.x, sz.y, sz.z);
     if (big < 0.05) return;
-    if (big > small[1] * 2.2) {
+    const sMin = Math.min(sz.x, sz.y, sz.z);
+    const sMid = (sz.x + sz.y + sz.z) - big - sMin;
+    if (big > sMid * 2.2) {
       // a long thing: a capsule from end to end along its long local axis
-      const ax = new THREE.Vector3();
-      const lb = g.boundingBox, ls = lb.getSize(new THREE.Vector3());
-      const lc = lb.getCenter(new THREE.Vector3());
+      const lb = g.boundingBox;
+      lb.getSize(ls);
+      lb.getCenter(lc);
       if (ls.x >= ls.y && ls.x >= ls.z) ax.set(ls.x / 2, 0, 0); else if (ls.y >= ls.z) ax.set(0, ls.y / 2, 0); else ax.set(0, 0, ls.z / 2);
       const a = lc.clone().sub(ax).applyMatrix4(o.matrixWorld), b = lc.clone().add(ax).applyMatrix4(o.matrixWorld);
-      const rad = (small[0] + small[1]) * 0.25 * shrink;
+      const rad = (sMin + sMid) * 0.25 * shrink;
       if (rad <= maxR) out.push({ a, b, r: Math.max(0.02, rad) });
-    } else { const r = (small[0] + small[1]) * 0.25 * shrink; if (r <= maxR) out.push({ c: c.clone(), r }); }
+    } else { const r = (sMin + sMid) * 0.25 * shrink; if (r <= maxR) out.push({ c: c.clone(), r }); }
   });
   return out;
 }

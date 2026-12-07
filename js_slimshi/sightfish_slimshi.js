@@ -1,0 +1,1898 @@
+/* Sight-Fishing & Persistent Wild Fish AI (持久可见浅水真鱼巡游与目视猎鱼 AI 系统).
+   Populates clear shallows, cover edges, stream seams, and boat-side upper waters with
+   persistent 3D wild fish that react to cast splashes, inspect & stalk baits/lures/flies,
+   refuse coarse tackle, and hand off seamlessly into real fights on hookup. */
+
+import * as THREE from 'three';
+import { SPECIES, SPOTS, BAITFISH } from './content_slimshi.js';
+import { profile, makeFish, liveBaitFor } from './profile_slimshi.js';
+import { buildFish } from './fish_slimshi.js';
+import { rigFit, hookFor, hookFit } from './gear_slimshi.js';
+import { hookedModel, lineEntry } from './modes_slimshi.js';
+import { clamp, lerp, damp, rand, smooth, bus, weightedPick } from './core_slimshi.js';
+import { sfx, fightSfx } from './audio_slimshi.js';
+import { disposeTree } from './props_slimshi.js';
+
+const ACTIVE_SPOTS = new Set(['stream', 'reservoir', 'ditch', 'villa', 'surge', 'coast', 'harbor']);
+
+const AMBUSH_SPECIES = new Set([
+  'mandarin', 'bass', 'snakehead', 'pike', 'browntrout', 'grouper', 'catfish', 'walleye'
+]);
+
+// Apex & mid-water predators capable of erupting into Baitfish Scatter / Surface Boils when weightKg >= 2.2
+const PREDATOR_BOIL_SPECIES = new Set([
+  'culter', 'snakehead', 'mandarin', 'bass', 'pike', 'seabass',
+  'yellowtail', 'grouper', 'browntrout', 'rainbow', 'salmon', 'char',
+  'catfish', 'walleye', 'skipjack'
+]);
+
+const STREAM_STATION_SPECIES = new Set([
+  'rainbow', 'browntrout', 'char', 'salmon'
+]);
+
+const CHUM_LOVERS = new Set([
+  'crucian', 'carp', 'grasscarp', 'bream', 'koi', 'goldenkoi',
+  'blackcarp', 'bighead', 'tilapia', 'sharpbelly', 'topmouth'
+]);
+
+const VETERAN_PREF = {
+  stream: new Set(['browntrout', 'rainbow', 'salmon', 'char']),
+  reservoir: new Set(['bass', 'carp', 'culter', 'snakehead', 'mandarin', 'grasscarp', 'pike']),
+  ditch: new Set(['snakehead', 'carp', 'catfish', 'tilapia', 'crucian']),
+  villa: new Set(['goldenkoi', 'koi', 'carp', 'mandarin']),
+  surge: new Set(['blackcarp', 'grasscarp', 'carp', 'bass', 'snakehead', 'bighead']),
+  coast: new Set(['seabass', 'yellowtail', 'grouper']),
+  harbor: new Set(['yellowtail', 'seabass', 'seabream', 'grouper', 'skipjack'])
+};
+
+const SPOT_FISH_COUNT = {
+  ditch: 9,
+  villa: 10,
+  stream: 11,
+  coast: 10,
+  harbor: 10,
+  reservoir: 12,
+  surge: 11
+};
+
+const COS_85_DEG = Math.cos((85 * Math.PI) / 180);
+const TWO_PI = Math.PI * 2;
+const DIRS8 = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.70710678, 0.70710678], [-0.70710678, 0.70710678],
+  [0.70710678, -0.70710678], [-0.70710678, -0.70710678]
+];
+
+// Reusable scratch vectors & pre-allocated structs (100% Zero-GC hot path)
+const V0 = new THREE.Vector3();
+const V1 = new THREE.Vector3();
+const V2 = new THREE.Vector3();
+const V3 = new THREE.Vector3();
+const DEFAULT_ANG = new THREE.Vector3(0, 1.7, 0);
+const DEFAULT_LOOK = new THREE.Vector3(0, -0.15, -1);
+const BOUNDS_RES = { wy: 0, dep: 0, hitBoundary: false, corrX: 0, corrZ: 0 };
+const ANGLER_FRAME = { ax: 0, az: 0, fx: 0, fz: -1, rx: 1, rz: 0 };
+const BAIT_INFO = { pos: V1, modeId: '', m: null, canStrike: false };
+const ANIM_OPTS = { speed: 0.5, bend: 0, alarm: 0, gape: 0, dart: null, dartSide: 1 };
+const TAI_MOUTH_ANIM = { speed: 0.55, bend: 0, alarm: 0.35, gape: 0.32, dart: null, dartSide: 1 };
+
+// Pre-allocated particle descriptors for Baitfish Surface Boil (game.fx copies fields immediately)
+const BOIL_SILVER_COLOR = [0.95, 0.99, 1.0];
+const BOIL_SPRAY_COLOR = [0.87, 0.94, 0.97];
+const BOIL_GLINT_COLOR = [1.35, 1.50, 1.62];
+const BOIL_SILVER_SPEC = {
+  life: 0.56, vx: 0, vy: 1.85, vz: 0, grav: 9.8, drag: 0.34,
+  size: 0.022, grow: -0.15, alpha: 0.94, color: BOIL_SILVER_COLOR, water: 'above'
+};
+const BOIL_SPRAY_SPEC = {
+  life: 0.50, vx: 0, vy: 1.35, vz: 0, grav: 9.8, drag: 0.65,
+  size: 0.015, grow: 0.25, alpha: 0.84, color: BOIL_SPRAY_COLOR, water: 'above'
+};
+const BOIL_MIST_SPEC = {
+  life: 0.78, vx: 0, vy: 0.30, vz: 0, grav: 0.25, drag: 1.45,
+  size: 0.11, grow: 1.4, alpha: 0.24, color: BOIL_SPRAY_COLOR
+};
+const BOIL_GLINT_SPEC = {
+  life: 0.32, vx: 0, vy: 1.48, vz: 0, grav: 9.8, drag: 0.42,
+  size: 0.025, grow: -0.2, alpha: 0.82, color: BOIL_GLINT_COLOR, water: 'above'
+};
+
+function wrapAngle(a) {
+  let x = a;
+  while (x > Math.PI) x -= TWO_PI;
+  while (x < -Math.PI) x += TWO_PI;
+  return x;
+}
+
+function angleLerp(a, b, t) {
+  return a + wrapAngle(b - a) * t;
+}
+
+export function createSightFishing(game) {
+  const group = new THREE.Group();
+  group.name = 'sight-fishing';
+  group.userData.keep = true;
+  group.userData.keepAlive = true;
+  if (game && game.scene && !group.parent) {
+    game.scene.add(group);
+  }
+
+  const agents = [];
+  const activePods = [];
+  const boilZones = Array.from({ length: 4 }, () => ({
+    active: false, x: 0, z: 0, r: 2.85, until: 0, agent: null
+  }));
+  let boilCursor = 0;
+  let currentSpot = null;
+  let currentSpotDef = null;
+  let currentSpotId = '';
+  let surfaceRippleTimer = rand(8, 16);
+  let boilTimer = rand(9, 18);
+  let prevModeState = null;
+  let prevModeRef = null;
+  let lastCastStamp = -99;
+  let wasScared = false;
+
+  function getNow() {
+    return (game && Number.isFinite(game.time)) ? game.time : performance.now() * 0.001;
+  }
+
+  function setAgentVisible(agent, vis) {
+    agent.visible = vis;
+    agent.fish.group.visible = vis;
+    agent.fish.group.userData.keepHidden = !vis;
+  }
+
+  function waterYAt(spot, x, z, now) {
+    const w = (spot && spot.water) || (game && game.water);
+    return (w && typeof w.heightAt === 'function') ? w.heightAt(x, z, now) : 0;
+  }
+
+  function depthAtPoint(spot, x, z, now) {
+    if (!spot) return 1.6;
+    if (typeof spot.depthAt === 'function') {
+      return Math.max(0, spot.depthAt(x, z));
+    }
+    if (typeof spot.heightFn === 'function') {
+      return Math.max(0, waterYAt(spot, x, z, now) - spot.heightFn(x, z));
+    }
+    return 1.6;
+  }
+
+  function keepOutsideHarborHull(spot, p, margin) {
+    if (!spot || spot.id !== 'harbor') return;
+    const hull = spot.boat && spot.boat.hull;
+    const hx = hull ? hull.position.x : 0;
+    const hz = (hull ? hull.position.z : 0) - 0.2;
+    const rx = 2.25 + margin;
+    const rz = 5.15 + margin;
+    const dx = p.x - hx;
+    const dz = p.z - hz;
+    const n = Math.hypot(dx / rx, dz / rz);
+    if (n < 1) {
+      if (n > 1e-4) {
+        p.x = hx + dx / n;
+        p.z = hz + dz / n;
+      } else {
+        p.x = hx - rx;
+      }
+    }
+  }
+
+  function enforceWaterBounds(spot, p, agent, now) {
+    const halfLen = Math.max(0.10, (agent.lengthM || 0.32) * 0.52);
+    const margin = halfLen + 0.16;
+    const prevX = p.x;
+    const prevZ = p.z;
+
+    if (spot && typeof spot.clampInWater === 'function') {
+      spot.clampInWater(p, margin);
+    }
+    keepOutsideHarborHull(spot, p, margin);
+
+    // Keep clear of angler's feet / platform front edge
+    const ang = (spot && spot.angler) || (game && game.camera && game.camera.position);
+    if (ang && spot && spot.id !== 'harbor') {
+      const minAngD = spot.id === 'ditch' ? 1.55 : 1.95 + halfLen * 0.5;
+      const dx = p.x - ang.x;
+      const dz = p.z - ang.z;
+      const d = Math.hypot(dx, dz);
+      if (d < minAngD && d > 1e-4) {
+        p.x = ang.x + (dx / d) * minAngD;
+        p.z = ang.z + (dz / d) * minAngD;
+        if (typeof spot.clampInWater === 'function') spot.clampInWater(p, margin);
+      }
+    }
+
+    // Extra shallow-bank gradient push so snout/tail never poke into gently sloping gravel or mud
+    let wy = waterYAt(spot, p.x, p.z, now);
+    let dep = depthAtPoint(spot, p.x, p.z, now);
+    if (dep < 0.32 && spot && typeof spot.heightFn === 'function') {
+      let bestDx = 0;
+      let bestDz = 0;
+      let bestDep = dep;
+      for (let i = 0; i < DIRS8.length; i++) {
+        const sx = p.x + DIRS8[i][0] * 1.15;
+        const sz = p.z + DIRS8[i][1] * 1.15;
+        const sd = depthAtPoint(spot, sx, sz, now);
+        if (sd > bestDep) {
+          bestDep = sd;
+          bestDx = DIRS8[i][0];
+          bestDz = DIRS8[i][1];
+        }
+      }
+      if (bestDep > dep + 0.03) {
+        p.x += bestDx * 0.36;
+        p.z += bestDz * 0.36;
+        if (typeof spot.clampInWater === 'function') spot.clampInWater(p, margin);
+        wy = waterYAt(spot, p.x, p.z, now);
+        dep = depthAtPoint(spot, p.x, p.z, now);
+      }
+    }
+
+    // Strict vertical submergence: 0.16m below surface .. min(depth - 0.14, 2.2m)
+    const bodyHalfH = Math.max(0.025, (agent.lengthM || 0.32) * (agent.bodyH || 0.13) * 0.85);
+    const minSub = 0.16 + bodyHalfH * 0.45;
+    const maxAllowed = Math.min(Math.max(minSub + 0.02, dep - 0.14 - bodyHalfH * 0.45), 2.2);
+    const sub = clamp(agent.subDepth, minSub, Math.max(minSub, maxAllowed));
+    agent.subDepth = sub;
+    p.y = wy - sub;
+
+    const movedCorr = Math.hypot(p.x - prevX, p.z - prevZ);
+    BOUNDS_RES.wy = wy;
+    BOUNDS_RES.dep = dep;
+    BOUNDS_RES.hitBoundary = movedCorr > 0.018;
+    BOUNDS_RES.corrX = p.x - prevX;
+    BOUNDS_RES.corrZ = p.z - prevZ;
+    return BOUNDS_RES;
+  }
+
+  function sampleAnglerFrame(spot) {
+    const ang = (spot && spot.angler) ? spot.angler : DEFAULT_ANG;
+    const lk = (spot && spot.look) ? spot.look : DEFAULT_LOOK;
+    let fx = lk.x;
+    let fz = lk.z;
+    const fl = Math.hypot(fx, fz);
+    if (fl > 1e-4) {
+      fx /= fl;
+      fz /= fl;
+    } else {
+      fx = 0;
+      fz = -1;
+    }
+    ANGLER_FRAME.ax = ang.x;
+    ANGLER_FRAME.az = ang.z;
+    ANGLER_FRAME.fx = fx;
+    ANGLER_FRAME.fz = fz;
+    ANGLER_FRAME.rx = -fz;
+    ANGLER_FRAME.rz = fx;
+    return ANGLER_FRAME;
+  }
+
+  function findSightWaterPoint(spot, frame, opts = {}) {
+    const now = getNow();
+    const minDist = opts.minDist ?? 4.2;
+    const maxDist = opts.maxDist ?? 21.0;
+    const spread = opts.spread ?? 1.05;
+    const minDep = opts.minDepth ?? 0.38;
+    const maxDep = opts.maxDepth ?? 3.6;
+
+    if (spot.id === 'ditch') {
+      const halfW = (spot.channelHalfW || 3.6) - 0.58;
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const tx = rand(-halfW, halfW);
+        const tz = rand(-24.5, -2.2);
+        V0.set(tx, 0, tz);
+        if (spot.clampInWater) spot.clampInWater(V0, 0.42);
+        const d = depthAtPoint(spot, V0.x, V0.z, now);
+        if (d >= 0.35) return V0.clone();
+      }
+      return new THREE.Vector3(0, 0, -10);
+    }
+
+    if (spot.id === 'harbor') {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const angOff = rand(-1.05, 1.05);
+        const c = Math.cos(angOff);
+        const s = Math.sin(angOff);
+        const dirX = frame.fx * c - frame.fz * s;
+        const dirZ = frame.fx * s + frame.fz * c;
+        const r = rand(4.2, 18.5);
+        V0.set(frame.ax + dirX * r, -0.8, frame.az + dirZ * r);
+        keepOutsideHarborHull(spot, V0, 0.85);
+        if (spot.clampInWater) spot.clampInWater(V0, 0.55);
+        return V0.clone();
+      }
+    }
+
+    let bestPt = null;
+    let bestScore = -1e9;
+    for (let attempt = 0; attempt < 34; attempt++) {
+      const angOff = rand(-spread, spread);
+      const c = Math.cos(angOff);
+      const s = Math.sin(angOff);
+      const dirX = frame.fx * c - frame.fz * s;
+      const dirZ = frame.fx * s + frame.fz * c;
+      const dist = rand(minDist, maxDist);
+      V0.set(frame.ax + dirX * dist, 0, frame.az + dirZ * dist);
+      const rawX = V0.x;
+      const rawZ = V0.z;
+      if (spot.clampInWater) spot.clampInWater(V0, 0.45);
+      const clampShift = Math.hypot(V0.x - rawX, V0.z - rawZ);
+      const dep = depthAtPoint(spot, V0.x, V0.z, now);
+      const inZone = typeof spot.fishZone === 'function' ? spot.fishZone(V0.x, V0.z) : dep >= 0.35;
+      if (dep >= minDep && dep <= maxDep && clampShift < 1.8 && inZone) {
+        return V0.clone();
+      }
+      // Score candidate as fallback if pond is compact or deep
+      let score = -Math.abs(dep - clamp(dep, minDep, maxDep)) * 4 - clampShift * 0.6;
+      if (dep < 0.34) score -= 20;
+      if (inZone) score += 2.5;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPt = V0.clone();
+      }
+    }
+    if (bestPt) return bestPt;
+    V0.set(frame.ax + frame.fx * 9, 0, frame.az + frame.fz * 9);
+    if (spot.clampInWater) spot.clampInWater(V0, 0.5);
+    return V0.clone();
+  }
+
+  function collectCoverAnchors(spot, frame) {
+    const out = [];
+    const now = getNow();
+    const list = Array.isArray(spot.structures) ? spot.structures : [];
+    for (let i = 0; i < list.length; i++) {
+      const st = list[i];
+      if (!st || !Number.isFinite(st.x) || !Number.isFinite(st.z)) continue;
+      const distAng = Math.hypot(st.x - frame.ax, st.z - frame.az);
+      if (distAng > 36) continue;
+      const r = clamp(st.r || 1.8, 0.9, 7.2);
+      out.push({ x: st.x, z: st.z, r, type: st.type || 'cover' });
+    }
+    // In open sea or sparse spots where structures are far offshore, synthesize near-boat/reef shadow anchors
+    if (!out.length) {
+      for (let k = 0; k < 2; k++) {
+        const p = findSightWaterPoint(spot, frame, { minDist: 5.5, maxDist: 15.5, minDepth: 0.45, maxDepth: 999 });
+        const dep = depthAtPoint(spot, p.x, p.z, now);
+        if (dep >= 0.36) {
+          out.push({ x: p.x, z: p.z, r: 1.5, type: 'ledge' });
+        }
+      }
+    }
+    return out;
+  }
+
+  function pickSpotSpeciesPool(spotId) {
+    const entries = [];
+    for (const [id, sp] of Object.entries(SPECIES)) {
+      const w0 = sp && sp.where && sp.where[spotId];
+      if (!w0 || w0 <= 0) continue;
+      if (sp.seafood || sp.market || sp.boss) continue;
+      let w = w0;
+      if (spotId === 'harbor') {
+        // Favor upper/coastal reef & pelagic sight-fish around the hull over abyssal-only species
+        if (id === 'hairtail') w *= 0.12;
+        else if (sp.len[1] > 180) w *= 0.22;
+        else if (id === 'seabass' || id === 'yellowtail' || id === 'seabream' || id === 'grouper') w *= 1.45;
+      }
+      entries.push([id, sp, w]);
+    }
+    return entries;
+  }
+
+  function buildAgentCatch(agent, modeId, m) {
+    const sp = SPECIES[agent.speciesId];
+    const c = makeFish(agent.speciesId, sp, agent.q);
+    // Lock exact visual length & corresponding length-weight curve so what you saw is what you land!
+    c.lengthCm = agent.lengthCm;
+    c.weightKg = agent.weightKg;
+    c.sightFish = true;
+    const hk = hookFor(modeId || 'tai');
+    if (hk && hk.sabiki) c.via = 'sabiki';
+    else if (modeId === 'tai') c.via = liveBaitFor('tai') || profile.bait || 'dough';
+    else if (modeId === 'fly') c.via = profile.fly || 'dry';
+    else if (modeId === 'sea') c.via = m && m.rig === 'live' ? 'live' : m && m.rig === 'topwater' ? 'popper' : 'jig';
+    else c.via = (m && m.lureDef && m.lureDef.id) || profile.lure || 'minnow';
+    return c;
+  }
+
+  function populateForSpot(spot, spotDef = null) {
+    clear();
+    currentSpot = spot || null;
+    if (!spot) return agents;
+
+    const spotId = spot.id || (spotDef && spotDef.id) || '';
+    currentSpotId = spotId;
+    currentSpotDef = spotDef || SPOTS.find((s) => s.id === spotId) || { id: spotId, quality: [25, 85] };
+
+    if (!ACTIVE_SPOTS.has(spotId)) {
+      return agents;
+    }
+
+    if (game && game.scene && !group.parent) {
+      game.scene.add(group);
+    }
+
+    const pool = pickSpotSpeciesPool(spotId);
+    if (!pool.length) return agents;
+
+    const now = getNow();
+    const frame = sampleAnglerFrame(spot);
+    const coverAnchors = collectCoverAnchors(spot, frame);
+    const targetCount = SPOT_FISH_COUNT[spotId] || 10;
+    const veteranCount = Math.random() < 0.55 ? 2 : 1;
+    const vetSet = VETERAN_PREF[spotId] || new Set();
+    const [qLo, qHi] = currentSpotDef.quality || [20, 85];
+
+    // Create 3 smooth 3-waypoint contour loops so shoaling species cruise continuously without endpoint stalls
+    const podCount = 3;
+    const maxCruiseDep = spotId === 'harbor' ? 999 : 2.8;
+    const maxCastR = spotId === 'villa' ? 17.5 : 21.5;
+    for (let i = 0; i < podCount; i++) {
+      const p0 = findSightWaterPoint(spot, frame, { minDist: 4.4, maxDist: maxCastR, minDepth: 0.35, maxDepth: maxCruiseDep });
+      const p1 = findSightWaterPoint(spot, frame, { minDist: 4.8, maxDist: maxCastR, minDepth: 0.35, maxDepth: maxCruiseDep });
+      const p2 = findSightWaterPoint(spot, frame, { minDist: 4.6, maxDist: maxCastR, minDepth: 0.35, maxDepth: maxCruiseDep });
+      activePods.push({
+        pts: [p0, p1, p2],
+        cur: p0.clone(),
+        phase: rand(0, 3),
+        rate: rand(0.045, 0.082)
+      });
+    }
+
+    for (let idx = 0; idx < targetCount; idx++) {
+      const isVeteran = idx < veteranCount;
+      // Ensure idx === 0 strongly favors a >= 2.2 kg apex predator when the spot hosts them,
+      // so veteran anglers can read genuine Baitfish Surface Boils near cover & reed seams!
+      const picked = weightedPick(pool, ([id, sp, w]) => {
+        if (idx === 0 && PREDATOR_BOIL_SPECIES.has(id)) {
+          const maxKg = (sp.a * Math.pow(sp.len[1], sp.b)) / 1000;
+          if (maxKg >= 2.4) return w * (vetSet.has(id) ? 6.5 : 4.2);
+        }
+        if (isVeteran) {
+          const boost = vetSet.has(id) ? 3.4 : sp.rarity >= 2 ? 1.8 : 0.25;
+          return w * boost;
+        }
+        return w * (sp.rarity <= 2 ? 1.15 : 0.75);
+      });
+      if (!picked) continue;
+      const [speciesId, sp] = picked;
+
+      let q = isVeteran
+        ? Math.round(rand(78, 95))
+        : Math.round(clamp(lerp(Math.max(12, qLo), Math.min(72, qHi), Math.pow(Math.random(), 0.95)), 10, 74));
+
+      let sampleC = makeFish(speciesId, sp, q);
+      if (isVeteran && PREDATOR_BOIL_SPECIES.has(speciesId) && sampleC.weightKg < 2.25) {
+        const maxKg = (sp.a * Math.pow(sp.len[1], sp.b)) / 1000;
+        if (maxKg >= 2.35) {
+          q = Math.round(rand(86, 97));
+          sampleC = makeFish(speciesId, sp, q);
+        }
+      }
+      const lengthCm = sampleC.lengthCm;
+      const weightKg = sampleC.weightKg;
+      const lengthM = clamp(lengthCm / 100, 0.08, 1.85);
+
+      if (game && game.warmup && typeof game.warmup.warmLookNow === 'function') {
+        game.warmup.warmLookNow(sp.look);
+      }
+
+      const fish = buildFish(sp.look, { detail: 0.6 });
+      fish.group.scale.setScalar(lengthM);
+      fish.group.frustumCulled = true;
+      fish.group.userData.keep = true;
+      fish.group.traverse((o) => {
+        if (o.isMesh) {
+          o.frustumCulled = true;
+          o.castShadow = false;
+        }
+      });
+      group.add(fish.group);
+
+      // Assign ecological micro-habitat role
+      let habitat = 'cruise';
+      let coverAnchor = null;
+      if (spotId === 'stream' && STREAM_STATION_SPECIES.has(speciesId) && !(speciesId === 'browntrout' && coverAnchors.length && Math.random() < 0.45)) {
+        habitat = 'station';
+      } else if (AMBUSH_SPECIES.has(speciesId) && coverAnchors.length) {
+        habitat = 'ambush';
+        coverAnchor = coverAnchors[idx % coverAnchors.length];
+      }
+
+      const pos = new THREE.Vector3();
+      const home = new THREE.Vector3();
+      let heading = rand(0, TWO_PI);
+      let ambAngle = rand(0, TWO_PI);
+      let ambDist = rand(1.2, 2.8);
+
+      if (habitat === 'ambush' && coverAnchor) {
+        // Hover & patrol 1.2m ~ 2.8m off structure edge facing outward/tangent
+        const baseAng = Math.atan2(frame.ax - coverAnchor.x, frame.az - coverAnchor.z) + rand(-1.35, 1.35);
+        ambAngle = baseAng;
+        ambDist = rand(1.2, 2.8);
+        const rad = coverAnchor.r + ambDist;
+        pos.set(coverAnchor.x + Math.sin(ambAngle) * rad, 0, coverAnchor.z + Math.cos(ambAngle) * rad);
+        if (spot.clampInWater) spot.clampInWater(pos, lengthM * 0.55 + 0.18);
+        home.copy(pos);
+        heading = ambAngle + (Math.random() < 0.5 ? 1.15 : -1.15);
+      } else if (habitat === 'station') {
+        // Stream pool & boulder-cushion lies facing upstream into spot.flowAt
+        let liePt = null;
+        if (coverAnchors.length && Math.random() < 0.62) {
+          const b = coverAnchors[idx % coverAnchors.length];
+          // Downstream/seam cushion behind mossy boulder
+          V0.set(b.x + b.r + rand(0.9, 2.6), 0, b.z + rand(-1.2, 1.2));
+          if (spot.clampInWater) spot.clampInWater(V0, lengthM * 0.55 + 0.2);
+          if (depthAtPoint(spot, V0.x, V0.z, now) >= 0.36) liePt = V0.clone();
+        }
+        if (!liePt) {
+          liePt = findSightWaterPoint(spot, frame, { minDist: 4.5, maxDist: 19.5, minDepth: 0.42, maxDepth: 2.8 });
+        }
+        pos.copy(liePt);
+        home.copy(liePt);
+        if (typeof spot.flowAt === 'function') {
+          const fl = spot.flowAt(pos.x, pos.z);
+          if (fl && (fl.x * fl.x + fl.y * fl.y) > 1e-5) {
+            heading = Math.atan2(-fl.x, -fl.y);
+          }
+        }
+      } else {
+        // Contour cruiser in 0.35m ~ 2.4m visible mid-shallow band
+        const pod = activePods[idx % activePods.length];
+        const u = rand(0.15, 0.85);
+        pos.lerpVectors(pod.pts[0], pod.pts[1], u);
+        pos.x += rand(-1.6, 1.6);
+        pos.z += rand(-1.6, 1.6);
+        if (spot.clampInWater) spot.clampInWater(pos, lengthM * 0.55 + 0.18);
+        keepOutsideHarborHull(spot, pos, lengthM * 0.55 + 0.3);
+        home.copy(pos);
+        heading = Math.atan2(pod.pts[1].x - pod.pts[0].x, pod.pts[1].z - pod.pts[0].z) + rand(-0.4, 0.4);
+      }
+
+      const localDep = Math.max(0.36, depthAtPoint(spot, pos.x, pos.z, now));
+      const spMinD = sp.depth ? sp.depth[0] : 0.35;
+      // Layer preference within visible sight column (0.16m .. min(depth - 0.14, 2.2m))
+      let prefSub;
+      if (speciesId === 'sharpbelly' || speciesId === 'culter' || speciesId === 'snakehead' || speciesId === 'skipjack') {
+        prefSub = rand(0.20, 0.58);
+      } else if (speciesId === 'mandarin' || speciesId === 'loach' || speciesId === 'catfish' || speciesId === 'blackcarp' || speciesId === 'grouper') {
+        prefSub = clamp(Math.min(localDep - 0.18, rand(0.75, 1.95)), 0.24, 2.1);
+      } else if (spMinD >= 1.5) {
+        prefSub = clamp(Math.min(localDep - 0.20, rand(0.65, 1.85)), 0.26, 2.05);
+      } else {
+        prefSub = clamp(rand(0.26, Math.min(1.45, localDep * 0.72)), 0.20, 1.85);
+      }
+
+      const podRef = activePods[idx % activePods.length];
+      const agent = {
+        id: `sf_${spotId}_${idx}`,
+        speciesId,
+        sp,
+        q,
+        isVeteran,
+        lengthCm,
+        weightKg,
+        lengthM,
+        bodyH: (fish.look && fish.look.h) || 0.13,
+        fish,
+        visible: true,
+        habitat,
+        coverAnchor,
+        ambAngle,
+        ambDist,
+        ambDir: Math.random() < 0.5 ? 1 : -1,
+        pod: podRef,
+        podOffset: new THREE.Vector3(rand(-1.35, 1.35), 0, rand(-1.35, 1.35)),
+        pos,
+        home,
+        goal: home.clone(),
+        fleeGoal: home.clone(),
+        heading,
+        pitch: 0,
+        speed: habitat === 'cruise' ? 0.45 : 0.15,
+        cruiseSpeed: clamp(0.32 + (sp.run || 0.5) * 0.34 + rand(-0.06, 0.08), 0.26, 0.92),
+        subDepth: prefSub,
+        prefSub,
+        state: 'patrol',
+        stateT: 0,
+        spookLeft: 0,
+        ignoreUntil: 0,
+        interest: 0,
+        inspectDist: rand(0.38, 0.84),
+        inspectSide: rand(-0.26, 0.26),
+        inspectT: 0,
+        dartAt: null,
+        dartSide: 1,
+        seed: rand(0, 100),
+        flowTimer: 0,
+        flowX: 0.6,
+        flowZ: 0,
+        boilFrenzyUntil: 0,
+        _lastHk: undefined,
+        _hookBlocked: false,
+        hookMode: null,
+        hookCatch: null,
+        respawnLeft: 0
+      };
+
+      enforceWaterBounds(spot, agent.pos, agent, now);
+      fish.group.position.copy(agent.pos);
+      fish.group.lookAt(
+        agent.pos.x + Math.sin(agent.heading),
+        agent.pos.y,
+        agent.pos.z + Math.cos(agent.heading)
+      );
+      ANIM_OPTS.speed = 0.5; ANIM_OPTS.bend = 0; ANIM_OPTS.alarm = 0; ANIM_OPTS.gape = 0; ANIM_OPTS.dart = null; ANIM_OPTS.dartSide = 1;
+      fish.animate(now, ANIM_OPTS);
+      agents.push(agent);
+    }
+
+    surfaceRippleTimer = rand(8, 16);
+    boilTimer = rand(9, 18);
+    return agents;
+  }
+
+  function findActiveBoilAt(x, z, now) {
+    let best = null;
+    let bestD = 1e9;
+    for (let i = 0; i < boilZones.length; i++) {
+      const bz = boilZones[i];
+      if (!bz.active) continue;
+      if (now >= bz.until) { bz.active = false; bz.agent = null; continue; }
+      const d = Math.hypot(x - bz.x, z - bz.z);
+      if (d <= bz.r && d < bestD) {
+        bestD = d;
+        best = bz;
+      }
+    }
+    return best;
+  }
+
+  /* Trigger a realistic Baitfish Scatter / Surface Boil (成群白条小鱼苗惊跳炸水) over a hunting
+     large predator (kg >= 2.2), spraying silver minnow droplets + staggered fleeing ripples
+     and opening a 12s hot intercept zone for anglers who read the water! */
+  function triggerPredatorBoil(pred, spot, w, now) {
+    const lead = Math.max(0.22, pred.lengthM * 0.52);
+    V2.set(
+      pred.pos.x + Math.sin(pred.heading) * lead,
+      0,
+      pred.pos.z + Math.cos(pred.heading) * lead
+    );
+    if (spot.clampInWater) spot.clampInWater(V2, 0.42);
+    keepOutsideHarborHull(spot, V2, 0.65);
+    const bx = V2.x;
+    const bz = V2.z;
+    const wy = waterYAt(spot, bx, bz, now);
+
+    // Predator surges right up beneath the surface boil so polarized glasses catch its dorsal/tail swirl
+    pred.subDepth = Math.max(0.16, Math.min(pred.subDepth, 0.22));
+    pred.speed = Math.max(pred.speed, pred.cruiseSpeed * 2.15);
+    pred.dartAt = now;
+    pred.dartSide = Math.random() < 0.5 ? -1 : 1;
+    pred.boilFrenzyUntil = Math.max(pred.boilFrenzyUntil || 0, now + 12.0);
+
+    // 1. Heavy predator vortex boil + secondary tail-slap swirl
+    const heavy = clamp(0.56 + pred.weightKg * 0.075, 0.68, 1.25);
+    w.addRipple(bx, bz, heavy, 0);
+    w.addRipple(bx, bz, heavy * 0.58, 0.18);
+
+    // 2. Fleeing school of silver whitebait/minnows skittering outward in a forward fan
+    const fx = game && game.fx;
+    const normalPool = fx && fx.normal;
+    const glowPool = fx && fx.glow;
+    const nightAmt = (game && game.sky && game.sky.current) ? (game.sky.current.night || 0) : 0;
+    const nMinnows = 6 + ((Math.random() * 4) | 0);
+    for (let k = 0; k < nMinnows; k++) {
+      const fanAng = pred.heading + rand(-1.08, 1.08);
+      const sA = Math.sin(fanAng), cA = Math.cos(fanAng);
+      const r1 = rand(0.32, 1.15);
+      const r2 = r1 + rand(0.38, 0.78);
+      const delay = 0.04 + k * 0.052;
+      const mx1 = bx + sA * r1, mz1 = bz + cA * r1;
+      const mx2 = bx + sA * r2, mz2 = bz + cA * r2;
+      if (!spot.fishZone || spot.fishZone(mx1, mz1)) {
+        w.addRipple(mx1, mz1, rand(0.14, 0.26), delay);
+      }
+      if (!spot.fishZone || spot.fishZone(mx2, mz2)) {
+        w.addRipple(mx2, mz2, rand(0.09, 0.16), delay + 0.14);
+      }
+      if (normalPool) {
+        const hSpd = rand(1.35, 2.75);
+        BOIL_SILVER_SPEC.life = rand(0.44, 0.68);
+        BOIL_SILVER_SPEC.vx = sA * hSpd;
+        BOIL_SILVER_SPEC.vy = rand(1.45, 2.45);
+        BOIL_SILVER_SPEC.vz = cA * hSpd;
+        BOIL_SILVER_SPEC.size = rand(0.018, 0.028);
+        normalPool.spawn(bx + sA * 0.12, wy + 0.02, bz + cA * 0.12, BOIL_SILVER_SPEC);
+        if (glowPool && nightAmt < 0.65 && (k & 1) === 0) {
+          BOIL_GLINT_SPEC.vx = sA * hSpd * 0.92;
+          BOIL_GLINT_SPEC.vy = BOIL_SILVER_SPEC.vy * 0.95;
+          BOIL_GLINT_SPEC.vz = cA * hSpd * 0.92;
+          glowPool.spawn(bx + sA * 0.14, wy + 0.025, bz + cA * 0.14, BOIL_GLINT_SPEC);
+        }
+      }
+    }
+
+    // 3. Crown of fine boil spray droplets & surface mist puff (Zero-GC pre-allocated descriptors)
+    if (normalPool) {
+      const nSpray = 10 + Math.min(8, Math.round(pred.weightKg * 1.2));
+      for (let s = 0; s < nSpray; s++) {
+        const a = Math.random() * TWO_PI;
+        const sp = rand(0.45, 1.55);
+        BOIL_SPRAY_SPEC.life = rand(0.38, 0.66);
+        BOIL_SPRAY_SPEC.vx = Math.cos(a) * sp;
+        BOIL_SPRAY_SPEC.vy = rand(0.95, 2.15);
+        BOIL_SPRAY_SPEC.vz = Math.sin(a) * sp;
+        BOIL_SPRAY_SPEC.size = rand(0.011, 0.020);
+        normalPool.spawn(bx + Math.cos(a) * 0.06, wy + 0.015, bz + Math.sin(a) * 0.06, BOIL_SPRAY_SPEC);
+      }
+      for (let m = 0; m < 3; m++) {
+        BOIL_MIST_SPEC.vx = rand(-0.22, 0.22);
+        BOIL_MIST_SPEC.vz = rand(-0.22, 0.22);
+        normalPool.spawn(bx + rand(-0.08, 0.08), wy + 0.04, bz + rand(-0.08, 0.08), BOIL_MIST_SPEC);
+      }
+    }
+
+    if (sfx && sfx.splash) {
+      sfx.splash(clamp(0.16 + pred.weightKg * 0.022, 0.18, 0.34));
+    }
+
+    // 4. Register hot Surface Boil Zone (12s intercept aggro bonus for accurate casts!)
+    const slot = boilZones[boilCursor];
+    boilCursor = (boilCursor + 1) % boilZones.length;
+    slot.active = true;
+    slot.x = bx;
+    slot.z = bz;
+    slot.r = 2.85;
+    slot.until = now + 12.0;
+    slot.agent = pred;
+  }
+
+  function resolveBaitInfo(spot, now) {
+    if (!game || !game.mode || game.state === 'idle') return null;
+    const m = game.mode;
+    const modeId = game.modeId || (m.flyPos ? 'fly' : m.lureDef ? 'lure' : m.floatPos ? 'tai' : m.rigs ? 'sea' : '');
+    if (!modeId || modeId === 'raid' || modeId === 'ice') return null;
+    if (m.state === 'fight' || m.state === 'landing' || m.state === 'reveal' || game.scared) return null;
+
+    let activeWait = false;
+    let canStrike = false;
+
+    if (modeId === 'tai') {
+      activeWait = m.state === 'waiting' || (m.state === 'settling' && (m.settleT || 0) > 1.05);
+      canStrike = m.state === 'waiting' && (!m.signal || m.signal.fake || m.signal.type === 'dian');
+      if (!activeWait) return null;
+      const raw = typeof m.baitPos === 'function' ? m.baitPos() : m.floatPos;
+      if (!raw) return null;
+      // Prefer exact underwater twin-hook mesh position (R.parts[4] = bait), else floatPos - tuned depth
+      const hookMesh = Array.isArray(m.parts) && m.parts[4] && m.parts[4].position ? m.parts[4] : null;
+      if (hookMesh && (Math.abs(hookMesh.position.x) > 1e-4 || Math.abs(hookMesh.position.z) > 1e-4)) {
+        V1.copy(hookMesh.position);
+      } else {
+        const wy = waterYAt(spot, raw.x, raw.z, now);
+        const realD = Math.max(0.22, depthAtPoint(spot, raw.x, raw.z, now));
+        const setD = Math.min(realD - 0.03, m.castSetDepth || m.setDepth || realD * 0.85);
+        V1.set(raw.x, wy - Math.max(0.16, setD), raw.z);
+      }
+      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
+      return BAIT_INFO;
+    }
+
+    if (modeId === 'lure') {
+      activeWait = m.state === 'retrieve';
+      canStrike = m.state === 'retrieve';
+      if (!activeWait) return null;
+      const raw = typeof m.baitPos === 'function' ? m.baitPos() : m.lurePos;
+      if (!raw) return null;
+      V1.copy(raw);
+      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
+      return BAIT_INFO;
+    }
+
+    if (modeId === 'fly') {
+      activeWait = m.state === 'drift';
+      canStrike = m.state === 'drift' && !m.rise;
+      if (!activeWait) return null;
+      const raw = (typeof m.baitPos === 'function' ? m.baitPos() : null) || m.flyPos;
+      if (!raw) return null;
+      V1.copy(raw);
+      const flyKind = profile.fly || 'dry';
+      if (flyKind === 'nymph') V1.y -= 0.18;
+      else if (flyKind === 'streamer') V1.y -= 0.24;
+      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
+      return BAIT_INFO;
+    }
+
+    if (modeId === 'sea') {
+      if (m.rig === 'topwater') {
+        activeWait = m.state === 'retrieve';
+        canStrike = m.state === 'retrieve';
+      } else if (m.rig === 'live') {
+        activeWait = m.state === 'soak' && (m.depthM || 0) <= 5.5;
+        canStrike = activeWait && !m.pred && !!(m.bait && !m.bait.eaten);
+      } else {
+        activeWait = m.state === 'jig' && (m.depthM || 0) <= 4.5;
+        canStrike = activeWait;
+      }
+      if (!activeWait) return null;
+      let raw = null;
+      if (m.rig === 'live' && m.bait && !m.bait.eaten && m.bait.pos) raw = m.bait.pos;
+      else if (typeof m.baitPos === 'function') raw = m.baitPos();
+      else raw = m.lurePos || m.sinkerPos || m.jigPos;
+      if (!raw) return null;
+      V1.copy(raw);
+      BAIT_INFO.modeId = modeId; BAIT_INFO.m = m; BAIT_INFO.canStrike = canStrike;
+      return BAIT_INFO;
+    }
+
+    return null;
+  }
+
+  function computeDietAffinity(agent, modeId, m) {
+    const sp = agent.sp;
+    const id = agent.speciesId;
+    if (!sp) return 0;
+
+    const hk = hookFor(modeId);
+    if (hk && hk.sabiki) {
+      return (BAITFISH[id] || sp.rarity === 0) ? 1.35 : 0.02;
+    }
+
+    if (modeId === 'tai') {
+      const live = liveBaitFor('tai');
+      if (live && BAITFISH[live]) {
+        return (BAITFISH[live].eats && BAITFISH[live].eats[id]) || 0;
+      }
+      const baitId = profile.bait || 'dough';
+      return (sp.bait && sp.bait[baitId]) || 0;
+    }
+
+    if (modeId === 'lure') {
+      const lureId = (m && m.lureDef && m.lureDef.id) || profile.lure || 'minnow';
+      return (sp.lure && sp.lure[lureId]) || 0;
+    }
+
+    if (modeId === 'fly') {
+      const flyId = profile.fly || 'dry';
+      return (sp.fly && sp.fly[flyId]) || 0;
+    }
+
+    if (modeId === 'sea') {
+      if (m && m.rig === 'topwater') return (sp.lure && sp.lure.popper) || 0;
+      if (m && m.rig === 'live') {
+        const bId = m.bait && m.bait.c && m.bait.c.id;
+        if (bId && BAITFISH[bId] && BAITFISH[bId].eats && BAITFISH[bId].eats[id]) {
+          return BAITFISH[bId].eats[id];
+        }
+        return (sp.lure && sp.lure.live) || 0;
+      }
+      return (sp.lure && sp.lure.jig) || 0;
+    }
+
+    return 0;
+  }
+
+  function presentationAppeal(agent, modeId, m) {
+    if (modeId === 'lure') {
+      const vmag = m.lureVel ? Math.hypot(m.lureVel.x, m.lureVel.z) : 0;
+      const twitched = m.lastTwitch != null && (m.t - m.lastTwitch) < 0.72;
+      const style = (m.lureDef && m.lureDef.action) || 'twitch';
+      let like = 0.22;
+      if (style === 'twitch') like = twitched ? 1.15 : vmag > 0.16 ? 0.55 : 0.22;
+      else if (style === 'hop') like = m.falling ? 1.25 : twitched ? 1.0 : (m.depth || 0) > 0.45 ? 0.52 : 0.24;
+      else if (style === 'pop') like = twitched ? 1.22 : vmag < 0.12 ? 0.48 : 0.22;
+      else like = vmag > 0.25 ? 0.85 : m.falling ? 0.75 : 0.20;
+      if (m.falling) like = Math.max(like, 1.05);
+      return like;
+    }
+
+    if (modeId === 'fly') {
+      const flyKind = profile.fly || 'dry';
+      const dragAmt = m.drag || 0;
+      if (flyKind === 'streamer') {
+        return dragAmt > 0.15 ? 1.08 : 0.82;
+      }
+      // Natural drag-free drift entices wary trout; heavy line drag puts them down
+      if (dragAmt > 0.30) return -0.55;
+      if (dragAmt > 0.20) return 0.15;
+      return 1.08;
+    }
+
+    if (modeId === 'tai') {
+      const ch = (game && typeof game.chumAt === 'function' && m.floatPos) ? game.chumAt(m.floatPos) : 0;
+      return 0.78 + ch * 0.55;
+    }
+
+    if (modeId === 'sea') {
+      if (m.rig === 'topwater') {
+        const working = (m.t - (m.lastWork || -9)) < 1.0;
+        const vmag = m.lureVel ? Math.hypot(m.lureVel.x, m.lureVel.z) : 0;
+        return working ? 1.20 : vmag > 0.3 ? 0.75 : 0.32;
+      }
+      if (m.rig === 'live' && m.bait) {
+        return 0.75 + (m.bait.vigor || 0.6) * 0.45;
+      }
+      return (m.rhythm || 0) > 0.2 || m.falling ? 0.95 : 0.45;
+    }
+
+    return 0.65;
+  }
+
+  function enterSpook(agent, threatX, threatZ, duration = 8.0, now = getNow()) {
+    const spot = currentSpot;
+    agent.state = 'spook';
+    agent.stateT = 0;
+    agent.spookLeft = Math.max(agent.spookLeft || 0, duration);
+    agent.interest = 0;
+    agent.dartAt = now;
+    agent.dartSide = Math.random() < 0.5 ? -1 : 1;
+
+    // Pick steepest deep-water escape vector away from threat
+    let awayX = agent.pos.x - threatX;
+    let awayZ = agent.pos.z - threatZ;
+    const al = Math.hypot(awayX, awayZ);
+    if (al > 1e-4) {
+      awayX /= al;
+      awayZ /= al;
+    } else {
+      awayX = Math.sin(agent.heading + Math.PI);
+      awayZ = Math.cos(agent.heading + Math.PI);
+    }
+
+    let bestX = agent.pos.x + awayX * 6.5;
+    let bestZ = agent.pos.z + awayZ * 6.5;
+    let bestScore = -1e9;
+    if (spot) {
+      for (let i = 0; i < DIRS8.length; i++) {
+        const dx = DIRS8[i][0];
+        const dz = DIRS8[i][1];
+        const align = dx * awayX + dz * awayZ;
+        if (align < -0.25) continue;
+        V2.set(agent.pos.x + dx * 6.8, 0, agent.pos.z + dz * 6.8);
+        if (spot.clampInWater) spot.clampInWater(V2, agent.lengthM * 0.55 + 0.25);
+        keepOutsideHarborHull(spot, V2, 0.7);
+        const dep = depthAtPoint(spot, V2.x, V2.z, now);
+        const score = Math.min(dep, 4.5) * 1.6 + align * 2.2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = V2.x;
+          bestZ = V2.z;
+        }
+      }
+    }
+
+    agent.fleeGoal.set(bestX, 0, bestZ);
+    agent.heading = Math.atan2(bestX - agent.pos.x, bestZ - agent.pos.z);
+    agent.speed = clamp(2.6 + (agent.sp.run || 0.5) * 1.1, 2.5, 3.9);
+
+    const w = (spot && spot.water) || (game && game.water);
+    if (w && typeof w.addRipple === 'function' && agent.subDepth < 0.95) {
+      w.addRipple(agent.pos.x, agent.pos.z, agent.isVeteran ? 0.30 : 0.18);
+    }
+  }
+
+  function handleCastTouchdown(lx, lz, modeId, now) {
+    if (!currentSpot || !agents.length) return;
+    if (now - lastCastStamp < 0.08) return;
+    lastCastStamp = now;
+
+    const isFly = modeId === 'fly';
+    const m = game && game.mode;
+    const hitBoil = findActiveBoilAt(lx, lz, now);
+
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a.visible || a.state === 'hooked_wait' || a.state === 'spook') continue;
+
+      const dx = lx - a.pos.x;
+      const dz = lz - a.pos.z;
+      const d = Math.hypot(dx, dz);
+
+      // Intercept Aggro Bonus: casting a lure/fly/live-bait right into a fresh Baitfish Surface Boil
+      // triggers an immediate 360-degree reactionary predator charge instead of spooking!
+      const isBoilPred = !!(hitBoil && (a === hitBoil.agent || (PREDATOR_BOIL_SPECIES.has(a.speciesId) && d <= 5.8)));
+      if (isBoilPred && d >= 0.16 && d <= 5.8) {
+        const aff = computeDietAffinity(a, modeId, m);
+        if (aff > 0.12) {
+          a.ignoreUntil = 0;
+          a.boilFrenzyUntil = Math.max(a.boilFrenzyUntil || 0, now + 10.5);
+          a.state = 'curious';
+          a.stateT = 0;
+          a.goal.set(lx, 0, lz);
+          a.heading = d > 1e-4 ? Math.atan2(dx, dz) : a.heading;
+          a.interest = clamp(Math.max(a.interest, 0.68) + 0.28, 0, 0.96);
+          a.dartAt = now;
+          a.dartSide = Math.random() < 0.5 ? -1 : 1;
+          continue;
+        }
+      }
+
+      // Heavy bait/lure crashing < 0.75m directly on top of a wary/big fish spooks it for 8s!
+      if (!isFly && d < 0.75 && (a.isVeteran || a.q >= 52 || a.lengthCm >= 34 || d < 0.45)) {
+        enterSpook(a, lx, lz, 8.0, now);
+        continue;
+      }
+
+      // Feather-light fly landing OR landing in the 1.2 ~ 3.8m Golden Presentation Zone triggers attention!
+      const inGoldenZone = isFly ? (d >= 0.22 && d <= 3.85) : (d >= 1.2 && d <= 3.8);
+      if (inGoldenZone && now >= a.ignoreUntil) {
+        const hx = Math.sin(a.heading);
+        const hz = Math.cos(a.heading);
+        const cosA = d > 1e-4 ? (dx * hx + dz * hz) / d : 1;
+        // Lateral-frontal awareness cone (vision + lateral line pressure wave)
+        if (cosA >= -0.22) {
+          const aff = computeDietAffinity(a, modeId, m);
+          if (aff > 0.15) {
+            a.state = 'curious';
+            a.stateT = 0;
+            a.goal.set(lx, 0, lz);
+            a.interest = clamp(a.interest + (cosA > 0.25 ? 0.36 : 0.24), 0, 0.85);
+          }
+        }
+      }
+    }
+  }
+
+  function triggerHookup(agent, baitInfo, now) {
+    const { modeId, m, pos: baitPos } = baitInfo;
+    const spot = currentSpot;
+    const w = (spot && spot.water) || (game && game.water);
+    const fx = game && game.fx;
+    const catchObj = buildAgentCatch(agent, modeId, m);
+
+    if (modeId === 'lure' && m.state === 'retrieve') {
+      if (m.pendingModel) {
+        if (m.pendingModel.group && m.pendingModel.group.parent && game.scene) {
+          game.scene.remove(m.pendingModel.group);
+        }
+        disposeTree(m.pendingModel.group);
+        m.pendingModel = null;
+      }
+      m.state = 'bite';
+      m.biteT = 0;
+      m.pendingBite = catchObj;
+      m.lureNod = 0.36;
+      if (m.line && w) {
+        const ent = lineEntry(m.line, w, now);
+        if (ent && w.addRipple) w.addRipple(ent.x, ent.z, 0.26);
+      }
+      if ((m.depth || 0) < 0.45) {
+        if (fx && fx.splash) fx.splash(baitPos.x, baitPos.z, 0.58);
+        if (w && w.addRipple) w.addRipple(baitPos.x, baitPos.z, 0.46);
+        if (sfx && sfx.splash) sfx.splash(0.48);
+      }
+      if (sfx && sfx.tick) sfx.tick();
+      bus.emit('hint', 'lureBite');
+      bus.emit('signal', 'bite');
+
+      agent.state = 'hooked_wait';
+      agent.stateT = 0;
+      agent.hookMode = 'lure';
+      agent.hookCatch = catchObj;
+      setAgentVisible(agent, false);
+      return true;
+    }
+
+    if (modeId === 'tai' && m.state === 'waiting') {
+      const spId = agent.speciesId;
+      let mainSig = 'dun';
+      if (catchObj.weightKg >= 1.5) {
+        mainSig = Math.random() < 0.68 ? 'hei' : 'dun';
+      } else if ((spId === 'crucian' || spId === 'bream') && Math.random() < 0.45) {
+        mainSig = 'song';
+      } else {
+        mainSig = Math.random() < 0.62 ? 'dun' : 'hei';
+      }
+
+      if (typeof m.triggerSightBite === 'function') {
+        m.triggerSightBite(catchObj, mainSig);
+      } else {
+        // Cleanly clear any previous non-matching approacher and inject sightCatch into tai's native bite schedule
+        if (m.approach && m.approach.model && m.approach.c !== catchObj) {
+          if (m.approach.model.group && m.approach.model.group.parent) {
+            m.approach.model.group.parent.remove(m.approach.model.group);
+          }
+          disposeTree(m.approach.model.group);
+          m.approach = null;
+        }
+        m.sightCatch = catchObj;
+        m.pending = catchObj;
+        m.nextBiteIn = Math.min(m.nextBiteIn || 1, 0.04);
+        if (Array.isArray(m.schedule)) {
+          m.schedule = [{ type: mainSig, at: (m.t || 0) + 0.02 }];
+        }
+      }
+
+      agent.state = 'hooked_wait';
+      agent.stateT = 0;
+      agent.hookMode = 'tai';
+      agent.hookCatch = catchObj;
+      // Keep visible mouthing the bottom/suspended hook until R.hook transitions to 'fight'!
+      return true;
+    }
+
+    if (modeId === 'fly' && m.state === 'drift' && !m.rise) {
+      const riseModel = hookedModel(game, catchObj);
+      riseModel.group.position.copy(agent.pos);
+      riseModel.group.lookAt(baitPos.x, baitPos.y, baitPos.z);
+      if (game && game.scene) game.scene.add(riseModel.group);
+
+      m.rise = {
+        c: catchObj,
+        model: riseModel,
+        start: agent.pos.clone(),
+        t: 0.125,
+        phase: 'sip'
+      };
+      m.flyNod = 0.16;
+      if (w && w.addRipple) w.addRipple(baitPos.x, baitPos.z, 0.56);
+      if (fx && fx.splash) fx.splash(baitPos.x, baitPos.z, 0.22);
+      if (fightSfx && fightSfx.gulp) fightSfx.gulp();
+      bus.emit('signal', 'bite');
+
+      agent.state = 'hooked_wait';
+      agent.stateT = 0;
+      agent.hookMode = 'fly';
+      agent.hookCatch = catchObj;
+      setAgentVisible(agent, false);
+      return true;
+    }
+
+    if (modeId === 'sea') {
+      if (m.rig === 'topwater' && m.state === 'retrieve') {
+        m.state = 'strike';
+        m.strikeT = 0.17;
+        m.pendingBite = catchObj;
+        const sm = hookedModel(game, catchObj);
+        sm.group.position.copy(baitPos);
+        if (game && game.scene) game.scene.add(sm.group);
+        m.strikeModel = sm;
+        const tipPos = (m.rod && m.rod.tipPos) ? m.rod.tipPos : baitPos;
+        m.strikeDir = new THREE.Vector3().subVectors(baitPos, tipPos).setY(0);
+        if (m.strikeDir.lengthSq() < 1e-4) m.strikeDir.set(-1, 0, -0.4);
+        else m.strikeDir.normalize();
+
+        if (fx && fx.splash) fx.splash(baitPos.x, baitPos.z, 1.25);
+        if (w && w.addRipple) w.addRipple(baitPos.x, baitPos.z, 1.45);
+        if (sfx && sfx.splash) sfx.splash(1.0);
+        if (game) game.shake = Math.max(game.shake || 0, 0.45);
+        bus.emit('signal', 'bite');
+        bus.emit('hint', 'topStrike');
+
+        agent.state = 'hooked_wait';
+        agent.stateT = 0;
+        agent.hookMode = 'sea';
+        agent.hookCatch = catchObj;
+        setAgentVisible(agent, false);
+        return true;
+      }
+
+      if (m.rig === 'live' && m.state === 'soak' && !m.pred && m.bait && !m.bait.eaten) {
+        const pm = hookedModel(game, catchObj);
+        pm.group.position.copy(baitPos);
+        if (game && game.scene) game.scene.add(pm.group);
+        m.pred = {
+          c: catchObj,
+          model: pm,
+          pos: baitPos.clone(),
+          vel: new THREE.Vector3(),
+          t: 0,
+          phase: 'strike',
+          L: catchObj.lengthCm
+        };
+        m.state = 'take';
+        m.takeT = 0.56;
+        m.bait.eaten = true;
+        if (m.bait.model && m.bait.model.group) m.bait.model.group.visible = false;
+        m.takeDir = (m.drift ? m.drift.clone() : new THREE.Vector3(-1, 0, -0.3)).setY(0).normalize();
+        if (sfx && sfx.thud) sfx.thud();
+        bus.emit('signal', 'take');
+        bus.emit('hint', 'liveTake');
+
+        agent.state = 'hooked_wait';
+        agent.stateT = 0;
+        agent.hookMode = 'sea';
+        agent.hookCatch = catchObj;
+        setAgentVisible(agent, false);
+        return true;
+      }
+
+      if (m.rig === 'jig' && m.state === 'jig') {
+        m.state = 'bite';
+        m.biteT = 0;
+        m.jigNod = 0.34;
+        m.pendingBite = catchObj;
+        m.pendingModel = hookedModel(game, catchObj);
+        if (w && w.addRipple) w.addRipple(baitPos.x, baitPos.z, 0.28);
+        if (sfx && sfx.tick) sfx.tick();
+        bus.emit('signal', 'bite');
+        bus.emit('hint', 'lureBite');
+
+        agent.state = 'hooked_wait';
+        agent.stateT = 0;
+        agent.hookMode = 'sea';
+        agent.hookCatch = catchObj;
+        setAgentVisible(agent, false);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  // Event bus listeners for cast touchdown & fight resolution
+  const unsubs = [];
+  unsubs.push(bus.on('cast-landed', (pt) => {
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.z)) {
+      handleCastTouchdown(pt.x, pt.z, (game && game.modeId) || 'tai', getNow());
+    }
+  }));
+
+  unsubs.push(bus.on('landed', (c) => {
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.state === 'hooked_wait' && a.hookCatch && c === a.hookCatch) {
+        // Caught & landed! Schedule a natural ecological replacement from deep water later
+        a.state = 'caught_respawn';
+        a.respawnLeft = rand(28, 48);
+        a.hookCatch = null;
+        setAgentVisible(a, false);
+      }
+    }
+  }));
+
+  unsubs.push(bus.on('result', (why) => {
+    if (why === 'selfHook') return;
+    const now = getNow();
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.state === 'hooked_wait') {
+        // Missed strike, spat hook, or broke off: fish reappears and bolts away!
+        a.hookCatch = null;
+        setAgentVisible(a, true);
+        enterSpook(a, a.pos.x + Math.sin(a.heading), a.pos.z + Math.cos(a.heading), 8.0, now);
+      }
+    }
+  }));
+
+  function updateHookedWait(agent, dt, now) {
+    agent.stateT += dt;
+    const m = game && game.mode;
+    if (!m) {
+      agent.hookCatch = null;
+      setAgentVisible(agent, true);
+      enterSpook(agent, agent.pos.x, agent.pos.z, 8.0, now);
+      return;
+    }
+
+    // If fight or landing has started for our catch, hide our patrol mesh while mode's hookedModel fights
+    if (m.state === 'fight' || m.state === 'landing') {
+      if (m.catch === agent.hookCatch || (m.catch && agent.hookCatch && m.catch.id === agent.speciesId)) {
+        if (agent.visible) setAgentVisible(agent, false);
+        if (m.fishPos) {
+          agent.pos.x = m.fishPos.x;
+          agent.pos.z = m.fishPos.z;
+        }
+        return;
+      }
+    }
+
+    if (m.state === 'reveal') {
+      agent.state = 'caught_respawn';
+      agent.respawnLeft = rand(28, 48);
+      agent.hookCatch = null;
+      setAgentVisible(agent, false);
+      return;
+    }
+
+    // For tai: while waiting on the float signal, mouth the underwater bait visibly!
+    if (agent.hookMode === 'tai') {
+      if (m.state === 'waiting' && m.pending === agent.hookCatch) {
+        const hookMesh = Array.isArray(m.parts) && m.parts[4] ? m.parts[4] : null;
+        const bp = hookMesh ? hookMesh.position : m.floatPos;
+        if (bp) {
+          const backDist = Math.max(0.06, agent.lengthM * 0.42);
+          V2.set(bp.x - Math.sin(agent.heading) * backDist, bp.y, bp.z - Math.cos(agent.heading) * backDist);
+          agent.pos.lerp(V2, 1 - Math.exp(-8 * dt));
+          agent.subDepth = Math.max(0.16, waterYAt(currentSpot, agent.pos.x, agent.pos.z, now) - agent.pos.y);
+          enforceWaterBounds(currentSpot, agent.pos, agent, now);
+          agent.fish.group.position.copy(agent.pos);
+          agent.fish.group.lookAt(bp.x, bp.y, bp.z);
+          agent.fish.animate(now, TAI_MOUTH_ANIM);
+        }
+        return;
+      }
+      if (m.state === 'striking' && m.catch === agent.hookCatch) {
+        setAgentVisible(agent, false);
+        return;
+      }
+      // Float window expired or early/empty strike missed
+      agent.hookCatch = null;
+      setAgentVisible(agent, true);
+      enterSpook(agent, agent.pos.x, agent.pos.z, 8.0, now);
+      return;
+    }
+
+    // Lure / Fly / Sea waiting for hookset
+    const stillBiting = (agent.hookMode === 'lure' && m.state === 'bite' && m.pendingBite === agent.hookCatch)
+      || (agent.hookMode === 'fly' && m.state === 'drift' && m.rise && m.rise.c === agent.hookCatch)
+      || (agent.hookMode === 'sea' && (
+        (m.state === 'strike' && m.pendingBite === agent.hookCatch)
+        || (m.state === 'take' && m.pred && m.pred.c === agent.hookCatch)
+        || (m.state === 'bite' && m.pendingBite === agent.hookCatch)
+      ));
+
+    if (!stillBiting && agent.stateT > 0.05) {
+      agent.hookCatch = null;
+      setAgentVisible(agent, true);
+      enterSpook(agent, agent.pos.x, agent.pos.z, 8.0, now);
+    }
+  }
+
+  function updatePatrolGoal(agent, spot, chumPos, chumActive, dt, now) {
+    // Chum magnet: non-predatory species within 16m drift toward an active groundbait patch
+    if (chumActive && chumPos && CHUM_LOVERS.has(agent.speciesId)) {
+      const dc = Math.hypot(chumPos.x - agent.pos.x, chumPos.z - agent.pos.z);
+      if (dc < 16.5) {
+        const orbitA = now * 0.28 + agent.seed;
+        const orbitR = 0.85 + (agent.seed % 1.9);
+        agent.goal.set(
+          chumPos.x + Math.cos(orbitA) * orbitR,
+          0,
+          chumPos.z + Math.sin(orbitA) * orbitR
+        );
+        return agent.cruiseSpeed * 1.05;
+      }
+    }
+
+    if (agent.habitat === 'ambush' && agent.coverAnchor) {
+      const cov = agent.coverAnchor;
+      agent.ambAngle += dt * 0.14 * agent.ambDir;
+      if (Math.sin(now * 0.27 + agent.seed) > 0.96) agent.ambDir = -agent.ambDir;
+      const r = cov.r + agent.ambDist + Math.sin(now * 0.45 + agent.seed) * 0.28;
+      agent.goal.set(cov.x + Math.sin(agent.ambAngle) * r, 0, cov.z + Math.cos(agent.ambAngle) * r);
+      return agent.cruiseSpeed * 0.42;
+    }
+
+    if (agent.habitat === 'station') {
+      // Upstream station-holding in mountain stream: hover around prime feeding lie facing into current
+      agent.flowTimer -= dt;
+      if (agent.flowTimer <= 0 && typeof spot.flowAt === 'function') {
+        agent.flowTimer = 0.16;
+        const fl = spot.flowAt(agent.pos.x, agent.pos.z);
+        if (fl) {
+          agent.flowX = fl.x;
+          agent.flowZ = fl.y;
+        }
+      }
+      const sway = Math.sin(now * 0.65 + agent.seed) * 0.24;
+      const surge = Math.cos(now * 0.42 + agent.seed * 1.3) * 0.18;
+      const flLen = Math.hypot(agent.flowX, agent.flowZ) || 1;
+      const ux = -agent.flowX / flLen;
+      const uz = -agent.flowZ / flLen;
+      const px = -uz;
+      const pz = ux;
+      agent.goal.set(
+        agent.home.x + ux * surge + px * sway,
+        0,
+        agent.home.z + uz * surge + pz * sway
+      );
+      return clamp(0.18 + Math.hypot(agent.pos.x - agent.goal.x, agent.pos.z - agent.goal.z) * 0.7, 0.12, 0.85);
+    }
+
+    // Cruiser pod patrol along smooth 3-waypoint contour loop
+    const pod = agent.pod;
+    V2.copy(pod.cur).add(agent.podOffset);
+    agent.goal.set(V2.x, 0, V2.z);
+    return agent.cruiseSpeed;
+  }
+
+  function update(dt) {
+    if (!(dt > 0)) return;
+    const stepDt = Math.min(dt, 0.05);
+    const spot = currentSpot || (game && game.spot);
+    if (!spot || !agents.length) return;
+
+    const now = getNow();
+    const w = spot.water || (game && game.water);
+
+    // Detect dynamite blast scare
+    const scaredNow = !!(game && game.scared);
+    if (scaredNow && !wasScared) {
+      const frame = sampleAnglerFrame(spot);
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        if (a.visible) enterSpook(a, frame.ax + frame.fx * 6, frame.az + frame.fz * 6, 8.0, now);
+      }
+    }
+    wasScared = scaredNow;
+
+    // Detect cast touchdown transitions across lure, fly, sea & tai
+    const m = game && game.mode;
+    const modeId = (game && game.modeId) || '';
+    if (m !== prevModeRef) {
+      prevModeRef = m;
+      prevModeState = m ? m.state : null;
+    } else if (m) {
+      const st = m.state;
+      if (prevModeState !== st) {
+        if (modeId === 'lure' && prevModeState === 'casting' && (st === 'retrieve' || st === 'snag') && m.lurePos) {
+          handleCastTouchdown(m.lurePos.x, m.lurePos.z, 'lure', now);
+        } else if (modeId === 'fly' && prevModeState === 'settle' && st === 'drift' && m.flyPos) {
+          handleCastTouchdown(m.flyPos.x, m.flyPos.z, 'fly', now);
+        } else if (modeId === 'sea' && m.rig === 'topwater' && prevModeState === 'cast' && st === 'retrieve' && m.lurePos) {
+          handleCastTouchdown(m.lurePos.x, m.lurePos.z, 'sea', now);
+        } else if (modeId === 'tai' && prevModeState === 'casting' && st === 'settling' && m.floatPos) {
+          handleCastTouchdown(m.floatPos.x, m.floatPos.z, 'tai', now);
+        }
+        prevModeState = st;
+      }
+    }
+
+    // Advance shared cruiser pod contour loops (zero per-frame allocations)
+    for (let i = 0; i < activePods.length; i++) {
+      const pod = activePods[i];
+      pod.phase = (pod.phase + stepDt * pod.rate) % 3;
+      const seg = pod.phase | 0;
+      const frac = pod.phase - seg;
+      const sm = frac * frac * (3 - 2 * frac);
+      pod.cur.lerpVectors(pod.pts[seg], pod.pts[(seg + 1) % 3], sm);
+    }
+
+    // Periodic subtle surface dimple / fish star (every 8 ~ 18s) for blind-fishing natural cues
+    surfaceRippleTimer -= stepDt;
+    if (surfaceRippleTimer <= 0) {
+      surfaceRippleTimer = rand(8, 18);
+      if (w && typeof w.addRipple === 'function' && !scaredNow) {
+        let countC = 0;
+        let chosen = null;
+        for (let i = 0; i < agents.length; i++) {
+          const a = agents[i];
+          if (a.visible && a.state === 'patrol' && a.subDepth <= 1.05) {
+            countC++;
+            if (Math.random() * countC < 1) chosen = a;
+          }
+        }
+        if (chosen) {
+          chosen.subDepth = Math.max(0.16, Math.min(chosen.subDepth, 0.22));
+          w.addRipple(chosen.pos.x, chosen.pos.z, 0.08);
+        }
+      }
+    }
+
+    // Periodic Baitfish Scatter / Surface Boil (every 9 ~ 18s) when a resident big predator (kg >= 2.2)
+    // is actively patrolling near cover/shallows — unmistakable water-reading sign of a monster below!
+    boilTimer -= stepDt;
+    if (boilTimer <= 0) {
+      boilTimer = rand(9, 18);
+      if (w && typeof w.addRipple === 'function' && !scaredNow) {
+        let predCount = 0;
+        let chosenPred = null;
+        for (let i = 0; i < agents.length; i++) {
+          const a = agents[i];
+          if (
+            a.visible
+            && PREDATOR_BOIL_SPECIES.has(a.speciesId)
+            && a.weightKg >= 2.2
+            && (a.state === 'patrol' || a.state === 'curious')
+            && a.subDepth <= 2.25
+          ) {
+            predCount++;
+            if (Math.random() * predCount < 1) chosenPred = a;
+          }
+        }
+        if (chosenPred) {
+          triggerPredatorBoil(chosenPred, spot, w, now);
+        }
+      }
+    }
+
+    // Active chum info
+    const chumObj = game && game.chum;
+    const chumActive = !!(chumObj && chumObj.until > now && chumObj.at);
+    const chumPos = chumActive ? chumObj.at : null;
+
+    // Resolve player bait in water & count active stalkers/strikers
+    const baitInfo = resolveBaitInfo(spot, now);
+    const baitBoilZone = baitInfo ? findActiveBoilAt(baitInfo.pos.x, baitInfo.pos.z, now) : null;
+    let activeStalkers = 0;
+    let activeStriker = null;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a.visible) continue;
+      if (a.state === 'stalk') activeStalkers++;
+      else if (a.state === 'strike') activeStriker = a;
+    }
+
+    // Prevent legacy timer-spawned invisible duplicates while a persistent sight fish is actively closing on the bait
+    if (baitInfo && (activeStalkers > 0 || activeStriker)) {
+      const bm = baitInfo.m;
+      if (baitInfo.modeId === 'lure' && bm.nextFollow != null) {
+        bm.nextFollow = Math.max(bm.nextFollow, 1.4);
+      } else if (baitInfo.modeId === 'fly' && bm.nextRise != null) {
+        bm.nextRise = Math.max(bm.nextRise, 1.6);
+      } else if (baitInfo.modeId === 'tai' && !bm.pending && bm.nextBiteIn != null) {
+        bm.nextBiteIn = Math.max(bm.nextBiteIn, 1.2);
+      }
+    }
+
+    const fitNow = baitInfo ? rigFit(spot.id, baitInfo.modeId) : 1.0;
+
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+
+      if (a.state === 'caught_respawn') {
+        a.respawnLeft -= stepDt;
+        if (a.respawnLeft <= 0) {
+          a.pos.copy(a.home);
+          a.subDepth = a.prefSub;
+          a.state = 'patrol';
+          a.stateT = 0;
+          a.interest = 0;
+          enforceWaterBounds(spot, a.pos, a, now);
+          setAgentVisible(a, true);
+        }
+        continue;
+      }
+
+      if (a.state === 'hooked_wait') {
+        updateHookedWait(a, stepDt, now);
+        continue;
+      }
+
+      a.stateT += stepDt;
+      const prevHeading = a.heading;
+      let wantHeading = a.heading;
+      let wantSpeed = a.cruiseSpeed;
+      let wantSub = a.prefSub + Math.sin(now * 0.55 + a.seed) * 0.05;
+      let turnRate = 2.6;
+      let animAlarm = 0;
+      let animGape = 0;
+      let animSpeedMul = 1.0;
+      const inBoilFrenzy = (a.boilFrenzyUntil > now)
+        || !!(baitBoilZone && (a === baitBoilZone.agent || PREDATOR_BOIL_SPECIES.has(a.speciesId)));
+
+      // Sensory lock check -> transition from patrol / curious into 'stalk'
+      if ((a.state === 'patrol' || a.state === 'curious') && baitInfo && (now >= a.ignoreUntil || inBoilFrenzy) && activeStalkers < 3) {
+        const bp = baitInfo.pos;
+        const dx = bp.x - a.pos.x;
+        const dy = bp.y - a.pos.y;
+        const dz = bp.z - a.pos.z;
+        const dist3 = Math.hypot(dx, dy, dz);
+        const distXZ = Math.hypot(dx, dz);
+        const lockRange = inBoilFrenzy ? 6.0 : 4.2;
+        if (dist3 < lockRange && Math.abs(dy) < 2.45) {
+          const hx = Math.sin(a.heading);
+          const hz = Math.cos(a.heading);
+          const cosCone = distXZ > 1e-4 ? (dx * hx + dz * hz) / distXZ : 1;
+          if (cosCone >= COS_85_DEG || a.state === 'curious' || inBoilFrenzy) {
+            const aff = computeDietAffinity(a, baitInfo.modeId, baitInfo.m);
+            if (aff > 0.15) {
+              a.state = 'stalk';
+              a.stateT = 0;
+              a.inspectT = 0;
+              const baseInt = clamp(0.26 + (aff - 0.15) * 0.18, 0.24, 0.55);
+              a.interest = Math.max(a.interest, inBoilFrenzy ? Math.max(0.72, baseInt + 0.35) : baseInt);
+              activeStalkers++;
+            }
+          }
+        }
+      }
+
+      if (a.state === 'spook') {
+        a.spookLeft -= stepDt;
+        const dx = a.fleeGoal.x - a.pos.x;
+        const dz = a.fleeGoal.z - a.pos.z;
+        const dGoal = Math.hypot(dx, dz);
+        if (dGoal > 0.45) {
+          wantHeading = Math.atan2(dx, dz);
+        }
+        // Burst away for first 1.6s, then sulk deep in cover for remainder of the 8s window
+        const burst = clamp(1 - a.stateT / 1.75, 0, 1);
+        wantSpeed = lerp(0.18, 3.2 + (a.sp.run || 0.5) * 0.9, burst * burst);
+        const curDep = depthAtPoint(spot, a.pos.x, a.pos.z, now);
+        wantSub = Math.min(2.15, Math.max(a.prefSub + 0.45, curDep - 0.22));
+        turnRate = 7.5;
+        animAlarm = 0.85 * burst + 0.25;
+        if (a.spookLeft <= 0) {
+          a.state = 'patrol';
+          a.stateT = 0;
+        }
+      } else if (a.state === 'refuse') {
+        const dx = a.fleeGoal.x - a.pos.x;
+        const dz = a.fleeGoal.z - a.pos.z;
+        if (Math.hypot(dx, dz) > 0.3) wantHeading = Math.atan2(dx, dz);
+        wantSpeed = lerp(1.35, a.cruiseSpeed, clamp(a.stateT / 1.6, 0, 1));
+        wantSub = Math.min(2.0, a.prefSub + 0.28);
+        turnRate = 5.5;
+        animAlarm = 0.35;
+        if (a.stateT > 1.8) {
+          a.state = 'patrol';
+          a.stateT = 0;
+        }
+      } else if (a.state === 'stalk') {
+        if (!baitInfo) {
+          a.state = 'patrol';
+          a.stateT = 0;
+          a.interest *= 0.4;
+        } else {
+          const bp = baitInfo.pos;
+          const aff = computeDietAffinity(a, baitInfo.modeId, baitInfo.m);
+          const dx = bp.x - a.pos.x;
+          const dy = bp.y - a.pos.y;
+          const dz = bp.z - a.pos.z;
+          const dist3 = Math.hypot(dx, dy, dz);
+          const distXZ = Math.hypot(dx, dz);
+
+          if (aff <= 0.15 || dist3 > (inBoilFrenzy ? 6.8 : 5.4) || a.stateT > 11.5) {
+            a.state = 'patrol';
+            a.stateT = 0;
+            a.interest = 0;
+          } else {
+            wantHeading = distXZ > 1e-4 ? Math.atan2(dx, dz) : a.heading;
+            turnRate = inBoilFrenzy ? 7.2 : 5.2;
+            animAlarm = (inBoilFrenzy ? 0.55 : 0.38) + a.interest * 0.35;
+
+            const wyB = waterYAt(spot, a.pos.x, a.pos.z, now);
+            const baitSub = Math.max(0.16, wyB - bp.y);
+            wantSub = lerp(a.subDepth, clamp(baitSub + 0.06, 0.16, 2.18), 0.85);
+
+            // Approach smoothly to 0.35 ~ 0.9m inspection stand-off (tighter & faster in boil frenzy!)
+            const holdR = clamp(a.inspectDist * (1.05 - a.interest * 0.32), 0.35, 0.90) * (inBoilFrenzy ? 0.62 : 1.0);
+            if (distXZ > holdR + 0.08) {
+              const baseSpd = clamp(0.45 + (distXZ - holdR) * 0.55 + a.interest * 0.35, 0.38, 1.65);
+              wantSpeed = inBoilFrenzy ? clamp(baseSpd * 1.48, 0.75, 2.35) : baseSpd;
+            } else {
+              // Hovering close, pectoral fins flared, inspecting the bait
+              wantSpeed = 0.12 + Math.abs(Math.sin(now * 2.1 + a.seed)) * 0.08;
+              a.inspectT += stepDt;
+            }
+
+            const appeal = presentationAppeal(a, baitInfo.modeId, baitInfo.m);
+            let rateGain = appeal * (0.42 + Math.min(1.4, aff) * 0.32) * (0.78 + 0.22 * clamp(fitNow, 0.5, 1.4)) - 0.10;
+            if (inBoilFrenzy) {
+              rateGain = Math.max(0.55, rateGain * 1.72 + 0.46);
+            }
+            a.interest = clamp(a.interest + rateGain * stepDt, 0, 1.05);
+
+            // Coarse-line / dragging-fly refusal on wary high-quality veterans! (Zero-GC cached hookFit)
+            const coarseThresh = inBoilFrenzy ? 0.36 : 0.55;
+            const coarseRefusal = fitNow < coarseThresh && (a.isVeteran || a.q >= 68);
+            const flyDragRefusal = baitInfo.modeId === 'fly' && (baitInfo.m.drag || 0) > 0.28 && (a.isVeteran || a.q >= 55);
+            const hk = hookFor(baitInfo.modeId);
+            if (a._lastHk !== hk) {
+              a._lastHk = hk;
+              a._hookBlocked = !!(hk && !hk.sabiki && hookFit(hk, a.weightKg).take < 0.22);
+            }
+            const hookBlocked = a._hookBlocked;
+
+            if ((coarseRefusal || flyDragRefusal || hookBlocked) && dist3 < 0.92 && a.inspectT > 0.72) {
+              const refuseProb = hookBlocked ? 0.95 : flyDragRefusal ? 0.85 : clamp(0.62 + (coarseThresh - fitNow) * 2.5, 0.55, 0.92);
+              if (Math.random() < refuseProb) {
+                a.state = 'refuse';
+                a.stateT = 0;
+                a.interest = 0;
+                a.ignoreUntil = now + rand(7.5, 12.5);
+                a.dartAt = now;
+                a.dartSide = Math.random() < 0.5 ? -1 : 1;
+                const turnAway = a.heading + Math.PI * (0.72 + rand(-0.2, 0.2)) * a.dartSide;
+                a.fleeGoal.set(a.pos.x + Math.sin(turnAway) * 4.2, 0, a.pos.z + Math.cos(turnAway) * 4.2);
+                if (w && typeof w.addRipple === 'function' && a.subDepth < 0.95) {
+                  w.addRipple(a.pos.x, a.pos.z, a.isVeteran ? 0.24 : 0.16);
+                }
+                if (game && game.fx && game.fx.splash && a.subDepth < 0.42) {
+                  game.fx.splash(a.pos.x, a.pos.z, 0.14);
+                }
+                if (baitInfo.modeId === 'fly' || baitInfo.modeId === 'lure') {
+                  bus.emit('cast-grade', 'refuse');
+                }
+              } else {
+                // Rare bold override: veteran ignores thick leader on an irresistible twitch!
+                a.inspectT = -1.5;
+              }
+            }
+
+            // Commit to intercept strike!
+            if (a.state === 'stalk' && a.interest >= 0.98 && !activeStriker && baitInfo.canStrike) {
+              a.state = 'strike';
+              a.stateT = 0;
+              a.dartAt = now;
+              a.dartSide = Math.random() < 0.5 ? -1 : 1;
+              activeStriker = a;
+            }
+          }
+        }
+      } else if (a.state === 'strike') {
+        if (!baitInfo || !baitInfo.canStrike || a.stateT > 2.8) {
+          a.state = 'patrol';
+          a.stateT = 0;
+          a.interest = 0.25;
+          if (w && typeof w.addRipple === 'function' && a.subDepth < 0.65) {
+            w.addRipple(a.pos.x, a.pos.z, 0.18);
+          }
+        } else {
+          const bp = baitInfo.pos;
+          const dx = bp.x - a.pos.x;
+          const dy = bp.y - a.pos.y;
+          const dz = bp.z - a.pos.z;
+          const dist3 = Math.hypot(dx, dy, dz);
+          const distXZ = Math.hypot(dx, dz);
+
+          if (distXZ > 1e-4) wantHeading = Math.atan2(dx, dz);
+          turnRate = 11.0;
+          wantSpeed = clamp(2.35 + (a.sp.run || 0.6) * 1.35, 2.4, 4.2);
+          const wyS = waterYAt(spot, a.pos.x, a.pos.z, now);
+          wantSub = clamp(wyS - bp.y, 0.16, 2.2);
+          animAlarm = 0.95;
+          animGape = smooth(0.95, 0.24, dist3);
+
+          // Mouth-to-bait distance check (snout leads center by ~0.45 * lengthM)
+          const snoutX = a.pos.x + Math.sin(a.heading) * a.lengthM * 0.42;
+          const snoutZ = a.pos.z + Math.cos(a.heading) * a.lengthM * 0.42;
+          const snoutDist = Math.hypot(bp.x - snoutX, bp.y - a.pos.y, bp.z - snoutZ);
+
+          if (dist3 < 0.28 || snoutDist < 0.26) {
+            if (triggerHookup(a, baitInfo, now)) {
+              continue;
+            } else {
+              a.state = 'patrol';
+              a.stateT = 0;
+              a.interest = 0;
+            }
+          }
+        }
+      } else if (a.state === 'curious') {
+        const dx = a.goal.x - a.pos.x;
+        const dz = a.goal.z - a.pos.z;
+        const dg = Math.hypot(dx, dz);
+        if (dg > 0.5) wantHeading = Math.atan2(dx, dz);
+        wantSpeed = dg > 1.1 ? a.cruiseSpeed * 1.15 : 0.22;
+        turnRate = 4.2;
+        animAlarm = 0.28;
+        if (a.stateT > 3.2) {
+          a.state = 'patrol';
+          a.stateT = 0;
+        }
+      } else {
+        // 'patrol'
+        a.interest = Math.max(0, a.interest - stepDt * 0.15);
+        wantSpeed = updatePatrolGoal(a, spot, chumPos, chumActive, stepDt, now);
+        const dx = a.goal.x - a.pos.x;
+        const dz = a.goal.z - a.pos.z;
+        const dg = Math.hypot(dx, dz);
+
+        if (a.habitat === 'station') {
+          // Face upstream into the flow while drifting gently onto the station lie
+          const flMag = Math.hypot(a.flowX, a.flowZ);
+          const upHeading = flMag > 1e-4 ? Math.atan2(-a.flowX, -a.flowZ) : a.heading;
+          if (dg > 0.85) {
+            // Swim back to lie, then align upstream
+            wantHeading = Math.atan2(dx, dz);
+            wantSpeed = clamp(dg * 0.55, 0.3, 0.95);
+          } else {
+            wantHeading = upHeading + Math.sin(now * 0.8 + a.seed) * 0.08;
+            // Slide subtly toward lie without turning downstream
+            a.pos.x += dx * Math.min(1, stepDt * 1.4);
+            a.pos.z += dz * Math.min(1, stepDt * 1.4);
+            wantSpeed = 0.04;
+            animSpeedMul = clamp(0.55 + flMag * 0.85, 0.5, 1.55);
+          }
+        } else if (a.habitat === 'ambush' && a.coverAnchor) {
+          if (dg > 0.35) {
+            wantHeading = Math.atan2(dx, dz);
+          } else {
+            // Face tangent/outward from cover watching open water
+            const outAng = Math.atan2(a.pos.x - a.coverAnchor.x, a.pos.z - a.coverAnchor.z);
+            wantHeading = outAng + a.ambDir * 0.95;
+            wantSpeed = 0.08;
+          }
+        } else if (dg > 0.35) {
+          wantHeading = Math.atan2(dx, dz) + Math.sin(now * 0.7 + a.seed) * 0.14;
+        }
+      }
+
+      // Smooth kinematics & vertical depth damping
+      const kTurn = 1 - Math.exp(-turnRate * stepDt);
+      a.heading = angleLerp(a.heading, wantHeading, kTurn);
+      a.speed = damp(a.speed, wantSpeed, a.state === 'strike' || a.state === 'spook' ? 9.0 : 4.0, stepDt);
+      const prevY = a.pos.y;
+      a.subDepth = damp(a.subDepth, wantSub, a.state === 'strike' ? 8.5 : 2.6, stepDt);
+
+      a.pos.x += Math.sin(a.heading) * a.speed * stepDt;
+      a.pos.z += Math.cos(a.heading) * a.speed * stepDt;
+
+      const bInfo = enforceWaterBounds(spot, a.pos, a, now);
+      if (bInfo.hitBoundary && a.state !== 'strike') {
+        // Glide tangentially along bank/wall instead of pushing into it
+        const corrAng = Math.atan2(bInfo.corrX, bInfo.corrZ);
+        a.heading = angleLerp(a.heading, corrAng, 0.38);
+        if (a.habitat === 'ambush') a.ambDir = -a.ambDir;
+      }
+
+      // Subtle pitch toward vertical motion
+      const vy = (a.pos.y - prevY) / Math.max(stepDt, 1e-3);
+      const wantPitch = clamp(vy * 0.32, -0.42, 0.48);
+      a.pitch = damp(a.pitch, wantPitch, 6.0, stepDt);
+
+      const g = a.fish.group;
+      g.position.copy(a.pos);
+      V3.set(
+        a.pos.x + Math.sin(a.heading),
+        a.pos.y + Math.sin(a.pitch),
+        a.pos.z + Math.cos(a.heading)
+      );
+      g.lookAt(V3);
+
+      const yawVel = wrapAngle(a.heading - prevHeading) / Math.max(stepDt, 1e-3);
+      const spineBend = clamp(-yawVel * 0.24, -0.62, 0.62);
+      const bodyLenSpd = (a.habitat === 'station' && a.state === 'patrol' && a.speed < 0.15)
+        ? animSpeedMul
+        : clamp((a.speed / Math.max(0.22, a.lengthM * 1.45)) * animSpeedMul, 0.16, 2.8);
+
+      ANIM_OPTS.speed = bodyLenSpd;
+      ANIM_OPTS.bend = spineBend;
+      ANIM_OPTS.alarm = animAlarm;
+      ANIM_OPTS.gape = animGape;
+      ANIM_OPTS.dart = a.dartAt;
+      ANIM_OPTS.dartSide = a.dartSide;
+      a.fish.animate(now, ANIM_OPTS);
+    }
+  }
+
+  function clear() {
+    for (let i = agents.length - 1; i >= 0; i--) {
+      const a = agents[i];
+      if (a && a.fish) {
+        if (a.fish.group && a.fish.group.parent) {
+          a.fish.group.parent.remove(a.fish.group);
+        }
+        if (typeof a.fish.dispose === 'function') a.fish.dispose();
+        else if (a.fish.group) disposeTree(a.fish.group);
+      }
+    }
+    agents.length = 0;
+    activePods.length = 0;
+    for (let i = 0; i < boilZones.length; i++) {
+      boilZones[i].active = false;
+      boilZones[i].agent = null;
+    }
+    currentSpot = null;
+    currentSpotDef = null;
+    currentSpotId = '';
+  }
+
+  function dispose() {
+    clear();
+    for (let i = 0; i < unsubs.length; i++) {
+      if (typeof unsubs[i] === 'function') unsubs[i]();
+    }
+    unsubs.length = 0;
+    if (group.parent) group.parent.remove(group);
+  }
+
+  return {
+    group,
+    agents,
+    boilZones,
+    populateForSpot,
+    update,
+    clear,
+    dispose,
+    spookAt(x, z, duration = 8.0) {
+      const now = getNow();
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        if (!a.visible) continue;
+        if (Math.hypot(a.pos.x - x, a.pos.z - z) < 2.2) {
+          enterSpook(a, x, z, duration, now);
+        }
+      }
+    },
+    get spotId() {
+      return currentSpotId;
+    }
+  };
+}

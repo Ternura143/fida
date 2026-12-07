@@ -5,9 +5,51 @@
 
 import * as THREE from 'three';
 import { bakeStatic, bakeColored, disposeTree } from './props_slimshi.js';
-import { clamp, lerp, damp, rand, pick, V } from './core_slimshi.js';
+import { clamp, lerp, damp, rand, pick } from './core_slimshi.js';
+import { SHARED, gustAt } from './nature_slimshi.js';
 
-const T = Array.from({ length: 10 }, () => new THREE.Vector3());
+const T = Array.from({ length: 12 }, () => new THREE.Vector3());
+
+// Pre-allocated state sets & reusable structs for 100% Zero-GC hot loops
+const ROD_PERCH_STATES = new Set(['ready', 'waiting', 'drift']);
+const BITE_SIG_TYPES = new Set(['dun', 'hei', 'song', 'zou']);
+const DISTURBED_STATES = new Set(['fight', 'casting', 'bite', 'back', 'fwd', 'strike', 'striking', 'landing']);
+const PERCH_RES = { pos: new THREE.Vector3(), kind: 'float' };
+
+// Precomputed circle tables for Zero-GC in-place heron neck tube updates (radial = 7 -> 8 ring verts)
+const NECK_SEGS = 12;
+const NECK_RADIAL = 7;
+const NECK_RING = NECK_RADIAL + 1;
+const NECK_R = 0.026;
+const NECK_COS = new Float32Array(NECK_RING);
+const NECK_SIN = new Float32Array(NECK_RING);
+for (let j = 0; j < NECK_RING; j++) {
+  const a = (j / NECK_RADIAL) * Math.PI * 2;
+  NECK_COS[j] = Math.cos(a);
+  NECK_SIN[j] = Math.sin(a);
+}
+
+// Pre-allocated particle descriptors passed to game.fx.normal.spawn (copied immediately, zero heap churn)
+const MIST_COLOR = [0.90, 0.95, 0.97];
+const MIST_SPEC = {
+  life: 4.8, vx: 0, vy: 0.025, vz: 0, grav: -0.006, drag: 0.32,
+  size: 0.25, grow: 1.85, alpha: 0.062, color: MIST_COLOR, wobble: 0.055
+};
+const DIP_DROP_COLOR = [0.88, 0.95, 0.98];
+const DIP_DROP_SPEC = {
+  life: 0.34, vx: 0, vy: 0.62, vz: 0, grav: 9.8, drag: 0.65,
+  size: 0.006, grow: 0, alpha: 0.72, color: DIP_DROP_COLOR, water: 'above'
+};
+const INSECT_COLOR = [0.94, 0.90, 0.70];
+const INSECT_SPEC = {
+  life: 1.35, vx: 0, vy: 0.07, vz: 0, grav: 0.04, drag: 0.48,
+  size: 0.0085, grow: 0, alpha: 0.76, color: INSECT_COLOR, wobble: 0.28
+};
+const STREAM_BUB_COLOR = [0.82, 0.96, 0.96];
+const STREAM_BUB_SPEC = {
+  life: 1.65, vx: 0, vy: 0.26, vz: 0, grav: -0.18, drag: 0.8,
+  size: 0.009, grow: 0.2, alpha: 0.54, color: STREAM_BUB_COLOR, water: 'below', wobble: 0.14
+};
 
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -128,26 +170,66 @@ export function heronModel() {
   }
   let neck = null;
   const pts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  function evalSplineYZ(u, outVec) {
+    // Open uniform Catmull-Rom over 4 points in x = 0 plane (3 segments)
+    const segF = clamp(u, 0, 1) * 3;
+    const seg = Math.min(2, segF | 0);
+    const t = segF - seg;
+    const p0 = pts[Math.max(0, seg - 1)];
+    const p1 = pts[seg];
+    const p2 = pts[seg + 1];
+    const p3 = pts[Math.min(3, seg + 2)];
+    const t2 = t * t, t3 = t2 * t;
+    const y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+    const z = 0.5 * ((2 * p1.z) + (-p0.z + p2.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3);
+    return outVec.set(0, y, z);
+  }
   function setNeck(reach, down) {
     // reach 0 = coiled S, 1 = stretched forward; down lowers the head toward the water
     pts[0].set(0, 0.86, 0.15);
     pts[1].set(0, 1.02 + reach * 0.05, 0.12 - (1 - reach) * 0.08);
     pts[2].set(0, 1.12 + reach * 0.08 - down * 0.5, 0.22 + reach * 0.3);
     pts[3].set(0, 1.18 + reach * 0.02 - down * 0.95, 0.27 + reach * 0.45 + down * 0.15);
-    // the tube is rebuilt into the same buffers: a new geometry every frame meant a new GPU
-    // buffer every frame
     if (neck && Math.abs(reach - neck.userData.r) < 0.002 && Math.abs(down - neck.userData.d) < 0.002) return;
-    const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.026, 7);
     if (!neck) {
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), NECK_SEGS, NECK_R, NECK_RADIAL, false);
+      tube.attributes.position.setUsage(THREE.DynamicDrawUsage);
+      tube.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       neck = new THREE.Mesh(tube, neckMat);
       neck.castShadow = true;
       neckGroup.add(neck);
     } else {
-      neck.geometry.attributes.position.array.set(tube.attributes.position.array);
-      neck.geometry.attributes.normal.array.set(tube.attributes.normal.array);
-      neck.geometry.attributes.position.needsUpdate = true; neck.geometry.attributes.normal.needsUpdate = true;
-      neck.geometry.computeBoundingSphere();
-      tube.dispose();
+      // Zero-GC in-place vertex & normal update (eliminates per-frame CatmullRomCurve3 + TubeGeometry churn)
+      const posArr = neck.geometry.attributes.position.array;
+      const nrmArr = neck.geometry.attributes.normal.array;
+      for (let i = 0; i <= NECK_SEGS; i++) {
+        const u = i / NECK_SEGS;
+        evalSplineYZ(u, T[8]);
+        const uA = Math.max(0, u - 0.02), uB = Math.min(1, u + 0.02);
+        evalSplineYZ(uA, T[9]);
+        evalSplineYZ(uB, T[10]);
+        let ty = T[10].y - T[9].y, tz = T[10].z - T[9].z;
+        const tl = Math.hypot(ty, tz) || 1;
+        ty /= tl; tz /= tl;
+        // Normal in YZ plane orthogonal to tangent; binormal is (+1, 0, 0)
+        const nyAxisY = -tz, nyAxisZ = ty;
+        const baseIdx = i * NECK_RING * 3;
+        for (let j = 0; j < NECK_RING; j++) {
+          const c = NECK_COS[j], s = NECK_SIN[j];
+          const nx = c;
+          const ny = s * nyAxisY;
+          const nz = s * nyAxisZ;
+          const o = baseIdx + j * 3;
+          posArr[o] = nx * NECK_R;
+          posArr[o + 1] = T[8].y + ny * NECK_R;
+          posArr[o + 2] = T[8].z + nz * NECK_R;
+          nrmArr[o] = nx;
+          nrmArr[o + 1] = ny;
+          nrmArr[o + 2] = nz;
+        }
+      }
+      neck.geometry.attributes.position.needsUpdate = true;
+      neck.geometry.attributes.normal.needsUpdate = true;
     }
     neck.userData.r = reach; neck.userData.d = down;
     head.position.copy(pts[3]);
@@ -204,15 +286,70 @@ export function duckModel(kind = 'mallard', male = true) {
   return { group: g, head };
 }
 
-/* a floating leaf */
+/* a slender willow / bamboo leaf silhouette (shared across swims) */
+let sharedLeafTex = null;
 function leafTexture() {
-  return canvasTex(64, 64, (g) => {
+  if (sharedLeafTex) return sharedLeafTex;
+  const t = canvasTex(64, 64, (g) => {
     g.clearRect(0, 0, 64, 64);
-    g.fillStyle = '#ffffff';
-    g.beginPath(); g.moveTo(32, 4); g.quadraticCurveTo(58, 26, 32, 60); g.quadraticCurveTo(6, 26, 32, 4); g.fill();
-    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(32, 6); g.lineTo(32, 60); g.stroke();
-    for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(32, 16 + i * 8); g.lineTo(20, 10 + i * 8); g.moveTo(32, 16 + i * 8); g.lineTo(44, 10 + i * 8); g.stroke(); }
+    const gr = g.createLinearGradient(0, 4, 0, 60);
+    gr.addColorStop(0, '#f4f6ea');
+    gr.addColorStop(0.55, '#ffffff');
+    gr.addColorStop(1, '#dce2cc');
+    g.fillStyle = gr;
+    // Tapered lanceolate bamboo / willow blade with natural slight curve
+    g.beginPath();
+    g.moveTo(32, 2);
+    g.quadraticCurveTo(47, 22, 33, 62);
+    g.quadraticCurveTo(18, 24, 32, 2);
+    g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.32)';
+    g.lineWidth = 1.2;
+    g.beginPath(); g.moveTo(32, 4); g.quadraticCurveTo(33, 32, 33, 60); g.stroke();
+    g.lineWidth = 0.75;
+    for (let i = 0; i < 5; i++) {
+      const y = 14 + i * 8;
+      g.beginPath();
+      g.moveTo(32.5, y); g.lineTo(25, y - 5);
+      g.moveTo(32.5, y); g.lineTo(40, y - 5);
+      g.stroke();
+    }
   });
+  t.userData.shared = true;
+  sharedLeafTex = t;
+  return t;
+}
+
+/* slender azure/emerald damselflies (豆娘) in 2 instanced draws (body + fluttering wings) */
+let sharedDamselBodyGeo = null;
+let sharedDamselWingGeo = null;
+function createDamselflies(count) {
+  if (!sharedDamselBodyGeo) {
+    const bg = new THREE.CylinderGeometry(0.0018, 0.0010, 0.044, 5);
+    bg.rotateX(Math.PI / 2);
+    sharedDamselBodyGeo = bg;
+    sharedDamselBodyGeo.userData.shared = true;
+  }
+  if (!sharedDamselWingGeo) {
+    const wg = new THREE.PlaneGeometry(0.044, 0.011, 2, 1);
+    wg.rotateX(-Math.PI / 2);
+    sharedDamselWingGeo = wg;
+    sharedDamselWingGeo.userData.shared = true;
+  }
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x18b49a, metalness: 0.55, roughness: 0.25 });
+  const wingMat = new THREE.MeshStandardMaterial({
+    map: wingTexture(), transparent: true, opacity: 0.65,
+    side: THREE.DoubleSide, roughness: 0.15, depthWrite: false
+  });
+  wingMat.forceSinglePass = true;
+  const body = new THREE.InstancedMesh(sharedDamselBodyGeo, bodyMat, count);
+  const wings = new THREE.InstancedMesh(sharedDamselWingGeo, wingMat, count * 2);
+  const c0 = new THREE.Color(0x18b89c), c1 = new THREE.Color(0x2896e0);
+  for (let i = 0; i < count; i++) body.setColorAt(i, i % 2 === 0 ? c0 : c1);
+  if (body.instanceColor) body.instanceColor.needsUpdate = true;
+  body.frustumCulled = false; wings.frustumCulled = false;
+  body.castShadow = false; wings.castShadow = false;
+  return { body, wings };
 }
 
 /* ---------- the life manager ---------- */
@@ -222,24 +359,45 @@ export function createLife2(game, spot) {
   const water = spot.water;
   const cfg = spot.life2 || {};
   const L = { items: [] };
+  const isFresh = !spot.frozen && spot.id !== 'harbor' && spot.id !== 'coast';
   const anglerXZ = new THREE.Vector2(spot.angler.x, spot.angler.z);
   const look = new THREE.Vector2(spot.look.x, spot.look.z).normalize();
   const isWater = (x, z) => (spot.fishZone ? spot.fishZone(x, z) : true) && (spot.depthAt ? spot.depthAt(x, z) > 0.3 : true);
-  // find spots by sampling in front of the angler
-  function findPoint(dMin, dMax, test, tries = 200) {
+  const isShallowMargin = (x, z) => {
+    const d = spot.depthAt ? spot.depthAt(x, z) : 0.6;
+    return d > 0.08 && d < 1.35 && (spot.fishZone ? spot.fishZone(x, z) : true);
+  };
+  const isNearBankCanopy = (x, z) => {
+    if (!spot.depthAt) return isWater(x, z);
+    const d = spot.depthAt(x, z);
+    return d > 0.12 && d < 2.2 && (spot.fishZone ? spot.fishZone(x, z) : true);
+  };
+
+  // Zero-GC point sampler writing directly into `outVec` (returns true if found)
+  function findPointInto(outVec, dMin, dMax, test, tries = 200) {
     for (let i = 0; i < tries; i++) {
       const a = rand(-1.1, 1.1), d = rand(dMin, dMax);
-      const dir = T[0].set(look.x * Math.cos(a) - look.y * Math.sin(a), 0, look.x * Math.sin(a) + look.y * Math.cos(a));
-      const x = anglerXZ.x + dir.x * d, z = anglerXZ.y + dir.z * d;
-      if (test(x, z)) return new THREE.Vector3(x, 0, z);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const dirX = look.x * ca - look.y * sa;
+      const dirZ = look.x * sa + look.y * ca;
+      const x = anglerXZ.x + dirX * d, z = anglerXZ.y + dirZ * d;
+      if (test(x, z)) {
+        outVec.set(x, 0, z);
+        return true;
+      }
     }
-    return null;
+    return false;
+  }
+  function findPoint(dMin, dMax, test, tries = 200) {
+    const out = new THREE.Vector3();
+    return findPointInto(out, dMin, dMax, test, tries) ? out : null;
   }
 
-  /* the dragonfly that visits the tai float tip (or a still rod tip) */
+  /* the dragonfly that skims the water surface and visits the tai float tip (or a still rod tip) */
   game.dragonflyOnFloat = null;
+  const floatPerchState = { weight: 1.0, t: 0 };
   let fly = null;
-  if (cfg.dragonfly !== false && !spot.frozen && spot.id !== 'harbor' && spot.id !== 'coast') {
+  if (cfg.dragonfly !== false && isFresh) {
     // Kingfisher emerald-blue or cardinal crimson-red iridescent dragonfly
     const m = dragonflyModel(pick([0x188cc8, 0xd42e24, 0x1aa084]));
     scene.add(m.group);
@@ -248,11 +406,13 @@ export function createLife2(game, spot) {
       pos: new THREE.Vector3(spot.angler.x + 3, 1.5, spot.angler.z - 6),
       target: new THREE.Vector3(),
       state: 'away',
-      t: rand(6, 14),
+      t: rand(3.5, 8.5),
       perchKind: null,
       perchElapsed: 0,
       hover: 0,
-      lt: 0
+      lt: 0,
+      skimElapsed: 0,
+      dipCooldown: rand(1.5, 3.2)
     };
     fly.m.group.visible = false;
   }
@@ -263,12 +423,15 @@ export function createLife2(game, spot) {
     if (game.modeId === 'tai' && md.float && md.state === 'waiting') {
       const tipL = md.float.tipLocal || T[2].set(0, 0.16, 0);
       md.float.group.updateMatrixWorld(true);
-      const p = md.float.group.localToWorld(T[1].copy(tipL));
-      p.y += 0.006;
-      return { pos: p, kind: 'float' };
+      md.float.group.localToWorld(PERCH_RES.pos.copy(tipL));
+      PERCH_RES.pos.y += 0.006;
+      PERCH_RES.kind = 'float';
+      return PERCH_RES;
     }
-    if (game.modeId !== 'tai' && md.rod && ['ready', 'waiting', 'drift'].includes(md.state)) {
-      return { pos: T[1].copy(md.rod.tipPos), kind: 'rod' };
+    if (game.modeId !== 'tai' && md.rod && ROD_PERCH_STATES.has(md.state)) {
+      PERCH_RES.pos.copy(md.rod.tipPos);
+      PERCH_RES.kind = 'rod';
+      return PERCH_RES;
     }
     return null;
   }
@@ -278,6 +441,13 @@ export function createLife2(game, spot) {
         water.addRipple(fly.pos.x, fly.pos.z, 0.045);
       }
       game.dragonflyOnFloat = null;
+    }
+  }
+  function setFlyWingBeat(wings, time, freq, amp, yRot) {
+    for (let wi = 0; wi < wings.length; wi++) {
+      const w = wings[wi];
+      w.pivot.rotation.z = w.s * Math.sin(time * freq + (w.f > 0 ? 0 : 1.55)) * amp;
+      w.pivot.rotation.y = yRot;
     }
   }
   function updateFly(dt, time, night) {
@@ -291,8 +461,8 @@ export function createLife2(game, spot) {
     const playerStruck = game.input && (game.input.pressed || (game.input.keys && game.input.keys.has('Space')));
     const disturbed = tipMoving
       || (f.state === 'perched' && f.perchKind === 'float' && (playerStruck || game.modeId !== 'tai' || !md || md.state !== 'waiting'))
-      || (md && md.signal && ['dun', 'hei', 'song', 'zou'].includes(md.signal.type))
-      || (md && ['fight', 'casting', 'bite', 'back', 'fwd', 'strike', 'striking', 'landing'].includes(md.state))
+      || (md && md.signal && BITE_SIG_TYPES.has(md.signal.type))
+      || (md && DISTURBED_STATES.has(md.state))
       || game.scared;
 
     if (night > 0.4) {
@@ -307,15 +477,84 @@ export function createLife2(game, spot) {
       clearFloatPerch(false);
       f.m.group.visible = false;
       f.t -= dt;
-      if (f.t <= 0 && perch && !disturbed) {
+      if (f.t <= 0) {
+        if (perch && !disturbed && Math.random() < 0.58) {
+          f.state = 'approach';
+          f.perchKind = perchKind;
+          f.hover = 0;
+          f.lt = 0;
+          f.pos.copy(perch).add(T[3].set(rand(-3.2, 3.2), rand(0.65, 1.45), rand(-3.5, -1.2)));
+          f.target.copy(perch).add(T[3].set(rand(-0.5, 0.5), 0.28, rand(-0.5, 0.5)));
+          f.m.group.position.copy(f.pos);
+          f.m.group.visible = true;
+        } else if (!game.scared && water && findPointInto(T[3], 3.8, 12.5, isWater, 24)) {
+          // Skim low over the water surface, darting and dipping its tail to dimple the film
+          f.state = 'skim';
+          f.skimElapsed = 0;
+          f.t = rand(6.5, 11.5);
+          f.hover = 0;
+          f.dipCooldown = rand(1.2, 2.6);
+          const wy = water.heightAt(T[3].x, T[3].z, time);
+          f.pos.set(T[3].x + rand(-2.2, 2.2), wy + rand(0.25, 0.55), T[3].z + rand(-1.5, 1.5));
+          f.target.set(T[3].x, wy + rand(0.06, 0.18), T[3].z);
+          f.m.group.position.copy(f.pos);
+          f.m.group.visible = true;
+        } else {
+          f.t = rand(3.5, 7.5);
+        }
+      }
+      return;
+    }
+
+    if (f.state === 'skim') {
+      clearFloatPerch(false);
+      if (game.scared) {
+        f.state = 'leave'; f.hover = 0; f.lt = 0;
+        return;
+      }
+      f.t -= dt;
+      f.skimElapsed += dt;
+      f.hover -= dt;
+      f.dipCooldown -= dt;
+      // Transition from water-skimming straight onto a waiting float/rod if available
+      if (f.skimElapsed > 3.2 && perch && !disturbed && Math.random() < dt * 0.45) {
         f.state = 'approach';
         f.perchKind = perchKind;
-        f.hover = 0;
-        f.lt = 0;
-        f.pos.copy(perch).add(T[3].set(rand(-3.2, 3.2), rand(0.65, 1.45), rand(-3.5, -1.2)));
-        f.target.copy(perch).add(T[3].set(rand(-0.5, 0.5), 0.28, rand(-0.5, 0.5)));
-        f.m.group.position.copy(f.pos);
-        f.m.group.visible = true;
+        f.hover = 0.2;
+        return;
+      }
+      if (f.hover <= 0) {
+        f.hover = rand(0.65, 1.55);
+        if (findPointInto(T[3], 3.4, 12.8, isWater, 16)) {
+          const wy = water ? water.heightAt(T[3].x, T[3].z, time) : 0;
+          const willDip = f.dipCooldown <= 0;
+          f.target.set(T[3].x, wy + (willDip ? 0.012 : rand(0.05, 0.22)), T[3].z);
+          if (willDip) f.dipCooldown = rand(2.2, 4.4);
+        }
+      }
+      f.pos.lerp(f.target, 1 - Math.exp(-dt * 4.6));
+      const wyNow = water ? water.heightAt(f.pos.x, f.pos.z, time) : 0;
+      if (f.pos.y < wyNow + 0.016) {
+        f.pos.y = wyNow + 0.014;
+        if (f.dipCooldown > 1.8 && water && water.addRipple) {
+          f.dipCooldown = 1.75;
+          water.addRipple(f.pos.x, f.pos.z, 0.042);
+          if (game.fx && game.fx.normal) {
+            DIP_DROP_SPEC.vx = rand(-0.18, 0.18);
+            DIP_DROP_SPEC.vz = rand(-0.18, 0.18);
+            game.fx.normal.spawn(f.pos.x, wyNow + 0.01, f.pos.z, DIP_DROP_SPEC);
+          }
+          f.target.y = wyNow + rand(0.14, 0.28);
+        }
+      }
+      f.m.group.position.copy(f.pos);
+      f.m.group.position.y += Math.sin(time * 11) * 0.005;
+      T[4].subVectors(f.target, f.pos); T[4].y = 0;
+      if (T[4].lengthSq() > 1e-5) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
+      const glide = Math.sin(time * 2.4) > 0.35 ? 0.18 : 0.56;
+      setFlyWingBeat(f.m.wings, time, 84, glide, 0);
+      if (f.t <= 0) {
+        f.state = 'leave'; f.hover = 0; f.lt = 0;
       }
       return;
     }
@@ -340,7 +579,7 @@ export function createLife2(game, spot) {
         f.m.group.position.y += Math.sin(time * 13) * 0.006;
         T[4].subVectors(perch, f.pos); T[4].y = 0;
         if (T[4].lengthSq() > 1e-5) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
-        f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 88 + (w.f > 0 ? 0 : 1.6)) * 0.55; w.pivot.rotation.y = 0; });
+        setFlyWingBeat(f.m.wings, time, 88, 0.55, 0);
       }
       return;
     }
@@ -358,7 +597,7 @@ export function createLife2(game, spot) {
       f.target.y += (1 - u) * 0.065;
       f.pos.lerp(f.target, 1 - Math.exp(-dt * 9));
       f.m.group.position.copy(f.pos);
-      f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 95 + (w.f > 0 ? 0 : 1.5)) * (0.48 - 0.25 * u); });
+      setFlyWingBeat(f.m.wings, time, 95, 0.48 - 0.25 * u, 0);
       if (f.t <= 0 || f.pos.distanceTo(perch) < 0.015) {
         f.state = 'perched';
         f.perchKind = perchKind;
@@ -386,16 +625,20 @@ export function createLife2(game, spot) {
       f.pos.copy(perch);
       f.m.group.position.copy(perch);
       if (f.perchKind === 'float' && game.modeId === 'tai') {
-        game.dragonflyOnFloat = { weight: 1.0, t: +f.perchElapsed.toFixed(3) };
+        floatPerchState.weight = 1.0;
+        floatPerchState.t = Math.round(f.perchElapsed * 1000) * 0.001;
+        game.dragonflyOnFloat = floatPerchState;
       } else {
         clearFloatPerch(false);
       }
       // Wings settle flat and droop slightly forward, with an occasional crisp twitch
       const flick = Math.sin(time * 42) * Math.max(0, Math.sin(time * 1.15) - 0.92) * 6;
-      f.m.wings.forEach((w) => {
+      const wings = f.m.wings;
+      for (let wi = 0; wi < wings.length; wi++) {
+        const w = wings[wi];
         w.pivot.rotation.z = w.s * (-0.07 + flick * 0.32);
         w.pivot.rotation.y = w.s * (w.f > 0 ? -0.24 : 0.19);
-      });
+      }
       f.m.group.rotation.y += Math.sin(time * 0.8) * 0.0025;
       return;
     }
@@ -412,13 +655,86 @@ export function createLife2(game, spot) {
       f.m.group.position.copy(f.pos);
       T[4].subVectors(f.target, f.pos); T[4].y = 0;
       if (T[4].lengthSq() > 1e-4) f.m.group.lookAt(f.pos.x + T[4].x, f.pos.y, f.pos.z + T[4].z);
-      f.m.wings.forEach((w) => { w.pivot.rotation.z = w.s * Math.sin(time * 105 + (w.f > 0 ? 0 : 1.5)) * 0.62; w.pivot.rotation.y = 0; });
+      setFlyWingBeat(f.m.wings, time, 105, 0.62, 0);
       if (f.lt > 2.2) {
         f.state = 'away';
         f.m.group.visible = false;
-        f.t = game.modeId === 'tai' ? rand(11, 24) : rand(16, 36);
+        f.t = game.modeId === 'tai' ? rand(6, 14) : rand(7, 16);
       }
     }
+  }
+
+  /* slender damselflies (豆娘) skimming reed margins & shallow water film */
+  let damsels = null;
+  const o3 = new THREE.Object3D();
+  if (cfg.damselflies !== false && isFresh) {
+    const N_DAM = 3;
+    const dm = createDamselflies(N_DAM);
+    scene.add(dm.body, dm.wings);
+    const items = [];
+    for (let i = 0; i < N_DAM; i++) {
+      const p0 = findPoint(3.2, 13.5, isShallowMargin, 40) || findPoint(3.5, 13.5, isWater, 40) || new THREE.Vector3(spot.angler.x + 2, 0.3, spot.angler.z - 5);
+      items.push({
+        pos: p0.clone().setY(0.18),
+        goal: p0.clone().setY(0.14),
+        yaw: rand(0, 6.28),
+        t: rand(0.4, 1.8),
+        dipT: rand(2.5, 6.0),
+        seed: rand(0, 20)
+      });
+    }
+    damsels = { mesh: dm, items };
+  }
+  function updateDamselflies(dt, time, night) {
+    if (!damsels) return;
+    const vis = night < 0.38 && !game.scared && (game.sky ? (game.sky.weather.rain || 0) < 0.45 : true);
+    damsels.mesh.body.visible = vis;
+    damsels.mesh.wings.visible = vis;
+    if (!vis) return;
+    const items = damsels.items;
+    for (let i = 0; i < items.length; i++) {
+      const d = items[i];
+      d.t -= dt;
+      d.dipT -= dt;
+      if (d.t <= 0) {
+        d.t = rand(0.85, 2.3);
+        if (findPointInto(T[6], 3.0, 14.0, isShallowMargin, 14) || findPointInto(T[6], 3.5, 13.5, isWater, 12)) {
+          const wy = water ? water.heightAt(T[6].x, T[6].z, time) : 0;
+          const dipNow = d.dipT <= 0;
+          d.goal.set(T[6].x, wy + (dipNow ? 0.014 : rand(0.06, 0.26)), T[6].z);
+          if (dipNow) d.dipT = rand(3.2, 7.2);
+        }
+      }
+      d.pos.lerp(d.goal, 1 - Math.exp(-dt * 3.8));
+      const wy = water ? water.heightAt(d.pos.x, d.pos.z, time) : 0;
+      if (d.pos.y < wy + 0.018) {
+        d.pos.y = wy + 0.015;
+        if (d.dipT > 2.8 && water && water.addRipple) {
+          d.dipT = 2.7;
+          water.addRipple(d.pos.x, d.pos.z, 0.032);
+          d.goal.y = wy + rand(0.12, 0.24);
+        }
+      }
+      const dx = d.goal.x - d.pos.x, dz = d.goal.z - d.pos.z;
+      if (dx * dx + dz * dz > 1e-4) d.yaw = Math.atan2(dx, dz);
+      const bob = Math.sin(time * 9.5 + d.seed) * 0.006;
+      o3.position.set(d.pos.x, d.pos.y + bob, d.pos.z);
+      o3.rotation.set(0, d.yaw, 0);
+      o3.scale.setScalar(1.25);
+      o3.updateMatrix();
+      damsels.mesh.body.setMatrixAt(i, o3.matrix);
+      // Fore & hind delicate fluttering wings
+      for (let wIdx = 0; wIdx < 2; wIdx++) {
+        const flap = Math.sin(time * 68 + d.seed + wIdx * 1.3) * 0.52;
+        o3.position.set(d.pos.x, d.pos.y + bob + 0.003, d.pos.z + (wIdx === 0 ? 0.005 : -0.003));
+        o3.rotation.set(0, d.yaw, flap);
+        o3.scale.setScalar(1.25);
+        o3.updateMatrix();
+        damsels.mesh.wings.setMatrixAt(i * 2 + wIdx, o3.matrix);
+      }
+    }
+    damsels.mesh.body.instanceMatrix.needsUpdate = true;
+    damsels.mesh.wings.instanceMatrix.needsUpdate = true;
   }
 
   /* the heron stalking a shallow margin */
@@ -429,7 +745,7 @@ export function createLife2(game, spot) {
       const m = heronModel();
       m.group.scale.setScalar(1.15);
       scene.add(m.group);
-      heron = { m, pos: p.clone(), home: p.clone(), dir: rand(0, 6.28), state: 'stalk', t: rand(3, 8), reach: 0, down: 0, fly: null };
+      heron = { m, pos: p.clone(), home: p.clone(), dir: rand(0, 6.28), state: 'stalk', t: rand(3, 8), reach: 0, down: 0, flyT: 0, flyDir: new THREE.Vector3() };
       heron.pos.y = water.heightAt(p.x, p.z, 0) - 0.2;
     }
   }
@@ -456,24 +772,32 @@ export function createLife2(game, spot) {
       if (h.t <= 0) { h.state = 'stalk'; h.t = rand(5, 12); h.splashed = false; }
     } else if (h.state === 'flee') {
       // takes off: big slow wingbeats, legs trailing, away from the angler
-      h.fly.t += dt;
-      const u = h.fly.t;
-      h.pos.addScaledVector(h.fly.dir, dt * Math.min(7, 1 + u * 3));
+      h.flyT += dt;
+      const u = h.flyT;
+      h.pos.addScaledVector(h.flyDir, dt * Math.min(7, 1 + u * 3));
       h.pos.y += dt * Math.min(3, 0.6 + u);
-      h.m.wingsOpen.forEach((w, i) => { w.visible = true; w.rotation.z = (i ? -1 : 1) * Math.sin(time * 4.2) * 0.8; });
+      const wOpen = h.m.wingsOpen;
+      for (let wi = 0; wi < wOpen.length; wi++) {
+        wOpen[wi].visible = true;
+        wOpen[wi].rotation.z = (wi ? -1 : 1) * Math.sin(time * 4.2) * 0.8;
+      }
       h.reach = damp(h.reach, 0, 3, dt); h.down = damp(h.down, -0.2, 3, dt);
       if (u > 14) { g.visible = false; }
     }
     h.m.setNeck(h.reach, h.down);
     g.position.copy(h.pos);
-    g.rotation.set(0, h.state === 'flee' ? Math.atan2(h.fly.dir.x, h.fly.dir.z) : h.dir, 0);
+    g.rotation.set(0, h.state === 'flee' ? Math.atan2(h.flyDir.x, h.flyDir.z) : h.dir, 0);
     if (h.state !== 'flee') {
       g.position.y = water.heightAt(h.pos.x, h.pos.z, time) - 0.22;
       // a splash or a cast nearby puts it up
       const md = game.mode;
       const near = md && md.floatPos ? md.floatPos : md && md.lurePos ? md.lurePos : null;
       if ((near && near.distanceTo(h.pos) < 6 && md.state === 'casting') || game.scared) {
-        h.state = 'flee'; h.fly = { t: 0, dir: T[5].set(h.pos.x - spot.angler.x, 0, h.pos.z - spot.angler.z).normalize().clone() };
+        h.state = 'flee';
+        h.flyT = 0;
+        h.flyDir.set(h.pos.x - spot.angler.x, 0, h.pos.z - spot.angler.z);
+        if (h.flyDir.lengthSq() < 1e-4) h.flyDir.set(0, 0, -1);
+        else h.flyDir.normalize();
         game.fx.splash(h.pos.x, h.pos.z, 0.4);
       }
     }
@@ -534,53 +858,190 @@ export function createLife2(game, spot) {
     }
   }
 
-  /* leaves floating on the surface, carried by the current or the wind */
+  /* bamboo & willow leaves drifting on the surface AND occasionally fluttering down from bankside trees with micro-ripples */
   let leaves = null;
-  if (cfg.leaves) {
-    const N = cfg.leaves === true ? 40 : cfg.leaves;
-    const geo = new THREE.PlaneGeometry(0.07, 0.07); geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ map: leafTexture(), transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6, vertexColors: false });
+  const leafCount = cfg.leaves === false || !isFresh
+    ? 0
+    : cfg.leaves === true ? 40 : (typeof cfg.leaves === 'number' ? cfg.leaves : 18);
+  if (leafCount > 0 && water) {
+    const N = leafCount;
+    const geo = new THREE.PlaneGeometry(0.036, 0.088); geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({ map: leafTexture(), transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.58, vertexColors: false });
     const mesh = new THREE.InstancedMesh(geo, mat, N);
-    const cols = [0xd8a030, 0xc86a2a, 0xa8b040, 0x8a5a2a, 0xe0c050];
+    const cols = spot.id === 'villa' || spot.id === 'stream'
+      ? [0x92b44a, 0xb8b844, 0xd8a030, 0x7ea042, 0xc87832]
+      : [0xd8a030, 0xc86a2a, 0xa8b040, 0x88a642, 0xe0c050];
+    const colTmp = new THREE.Color();
     const items = [];
     for (let i = 0; i < N; i++) {
-      mesh.setColorAt(i, new THREE.Color(pick(cols)));
-      const p = findPoint(2, 22, (x, z) => isWater(x, z)) || new THREE.Vector3();
-      items.push({ p, rot: rand(0, 6.28), spin: rand(-0.3, 0.3), s: rand(0.7, 1.4) });
+      mesh.setColorAt(i, colTmp.setHex(pick(cols)));
+      const p = findPoint(2.5, 22, isWater) || new THREE.Vector3(spot.angler.x, 0, spot.angler.z - 8);
+      const startAir = i < Math.min(4, (N * 0.16) | 0);
+      if (startAir) p.y = (water.heightAt ? water.heightAt(p.x, p.z, 0) : 0) + rand(1.4, 3.2);
+      items.push({
+        p,
+        air: startAir,
+        age: rand(0, 18),
+        maxAge: rand(18, 36),
+        rot: rand(0, 6.28),
+        spin: rand(-0.35, 0.35),
+        swayPh: rand(0, 6.28),
+        s: rand(0.72, 1.35)
+      });
     }
     mesh.instanceColor.needsUpdate = true;
     mesh.frustumCulled = false;
     scene.add(mesh);
     leaves = { mesh, items };
   }
-  const o3 = new THREE.Object3D();
+  function respawnLeaf(it, time, wind) {
+    // When a traveling wind gust crests along the bank, ~42% of recycled leaves detach airborne from willow/bamboo canopy
+    const wantAir = Math.random() < (0.28 + 0.24 * clamp(wind, 0, 1.2));
+    if (wantAir && (findPointInto(it.p, 3.5, 20, isNearBankCanopy, 18) || findPointInto(it.p, 4.0, 22, isWater, 16))) {
+      const wy = water.heightAt(it.p.x, it.p.z, time);
+      it.p.y = wy + rand(1.85, 3.55);
+      it.air = true;
+      it.age = 0;
+      it.maxAge = rand(20, 38);
+      it.swayPh = rand(0, 6.28);
+      return;
+    }
+    if (findPointInto(it.p, 3.5, 24, isWater, 20)) {
+      it.p.y = water.heightAt(it.p.x, it.p.z, time) + 0.004;
+    }
+    it.air = false;
+    it.age = 0;
+    it.maxAge = rand(20, 40);
+  }
   function updateLeaves(dt, time) {
     if (!leaves) return;
     const wind = game.sky ? game.sky.weather.wind : 0.5;
-    leaves.items.forEach((it, i) => {
+    const items = leaves.items;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const gust = gustAt(it.p.x, it.p.z, time, wind);
+      if (it.air) {
+        // Gently fluttering airborne willow / bamboo leaf descending onto the water
+        it.swayPh += dt * (2.5 + 0.8 * gust);
+        const swing = Math.sin(it.swayPh);
+        const driftWind = (0.16 + 0.52 * gust) * wind;
+        it.p.x += (driftWind * 0.82 + swing * 0.34) * dt;
+        it.p.z += (driftWind * 0.55 + Math.cos(it.swayPh * 0.78 + i) * 0.24) * dt;
+        it.p.y -= (0.34 - 0.10 * gust + 0.08 * Math.abs(swing)) * dt;
+        it.rot += (it.spin * 2.2 + swing * 0.6) * dt;
+        const wy = water.heightAt(it.p.x, it.p.z, time);
+        if (it.p.y <= wy + 0.005) {
+          it.p.y = wy + 0.004;
+          it.air = false;
+          // Delicate micro-ripple as the falling leaf kisses the surface film
+          if (isWater(it.p.x, it.p.z) && water.addRipple) {
+            water.addRipple(it.p.x, it.p.z, rand(0.032, 0.062));
+          } else {
+            respawnLeaf(it, time, wind);
+          }
+        }
+        o3.position.set(it.p.x, it.p.y, it.p.z);
+        o3.rotation.set(swing * 0.52, it.rot, Math.cos(it.swayPh) * 0.44);
+        o3.scale.setScalar(it.s);
+        o3.updateMatrix();
+        leaves.mesh.setMatrixAt(i, o3.matrix);
+        continue;
+      }
+
+      it.age += dt;
       let vx = 0, vz = 0;
       if (spot.flowAt) { const f = spot.flowAt(it.p.x, it.p.z); vx = f.x; vz = f.y; }
-      vx += Math.sin(time * 0.1 + i) * 0.03 * wind + 0.02 * wind; vz += Math.cos(time * 0.13 + i * 1.7) * 0.03 * wind;
+      const windPush = (0.018 + 0.055 * gust) * wind;
+      vx += Math.sin(time * 0.12 + i) * 0.025 * wind + windPush * 0.82;
+      vz += Math.cos(time * 0.15 + i * 1.7) * 0.025 * wind + windPush * 0.55;
       it.p.x += vx * dt; it.p.z += vz * dt;
-      it.rot += it.spin * dt;
-      if (!isWater(it.p.x, it.p.z) || Math.hypot(it.p.x - spot.angler.x, it.p.z - spot.angler.z) > 40) {
-        const np = findPoint(4, 25, (x, z) => isWater(x, z), 20);
-        if (np) it.p.copy(np);
+      it.rot += (it.spin + gust * 0.18) * dt;
+      if (it.age > it.maxAge || !isWater(it.p.x, it.p.z) || Math.hypot(it.p.x - spot.angler.x, it.p.z - spot.angler.z) > 38) {
+        respawnLeaf(it, time, wind);
       }
-      o3.position.set(it.p.x, water.heightAt(it.p.x, it.p.z, time) + 0.004, it.p.z);
-      o3.rotation.set(Math.sin(time + i) * 0.05, it.rot, 0);
-      o3.scale.setScalar(it.s);
-      o3.updateMatrix();
-      leaves.mesh.setMatrixAt(i, o3.matrix);
-    });
+      if (!it.air) {
+        o3.position.set(it.p.x, water.heightAt(it.p.x, it.p.z, time) + 0.004, it.p.z);
+        o3.rotation.set(Math.sin(time + i) * 0.05, it.rot, 0);
+        o3.scale.setScalar(it.s);
+        o3.updateMatrix();
+        leaves.mesh.setMatrixAt(i, o3.matrix);
+      }
+    }
     leaves.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /* drifting dawn/morning surface mist wisps + midge/mayfly surface dips (triggering fish-star rings in mountain streams) */
+  let mistTimer = rand(0.3, 0.9);
+  let insectTimer = rand(1.4, 3.2);
+  function updateMistAndInsects(dt, time, night) {
+    if (!isFresh || !water || !game.fx || !game.fx.normal) return;
+    const hour = SHARED.uHour.value;
+    const wind = game.sky ? (game.sky.weather.wind || 0.5) : 0.5;
+    const rain = game.sky ? (game.sky.weather.rain || 0) : 0;
+
+    // 1. Morning / mountain gorge drifting surface mist wisps (晨雾随阵风轻拂水面)
+    const morningK = smoothStepWindow(hour, 4.4, 5.8, 8.2, 9.6);
+    const streamMistK = spot.id === 'stream' ? 0.45 : 0;
+    const mistAmt = Math.max(morningK, streamMistK) * clamp(1.15 - wind * 0.65, 0.15, 1);
+    if (mistAmt > 0.08 && night < 0.75) {
+      mistTimer -= dt * (0.6 + mistAmt * 1.3);
+      if (mistTimer <= 0) {
+        mistTimer = rand(0.42, 0.95);
+        if (findPointInto(T[7], 4.5, 24.0, isWater, 14)) {
+          const wy = water.heightAt(T[7].x, T[7].z, time);
+          const g = gustAt(T[7].x, T[7].z, time, wind);
+          MIST_SPEC.vx = (0.10 + 0.28 * g) * wind;
+          MIST_SPEC.vz = (0.06 + 0.18 * g) * wind;
+          MIST_SPEC.alpha = (0.042 + 0.038 * mistAmt);
+          MIST_SPEC.size = rand(0.20, 0.34);
+          game.fx.normal.spawn(T[7].x, wy + rand(0.05, 0.22), T[7].z, MIST_SPEC);
+        }
+      }
+    }
+
+    // 2. Flying insects / mayflies dipping the surface & triggering trout/stream fish-star rings (飞虫点水触发山溪鱼星圈)
+    if (night < 0.52 && rain < 0.35 && !game.scared) {
+      const hatchBoost = (hour >= 5.2 && hour <= 8.5) || (hour >= 16.5 && hour <= 19.5) ? 1.45 : 1.0;
+      insectTimer -= dt * hatchBoost;
+      if (insectTimer <= 0) {
+        insectTimer = spot.id === 'stream' ? rand(1.2, 2.8) : rand(2.2, 4.8);
+        if (findPointInto(T[7], 3.8, 18.5, isWater, 16)) {
+          const ix = T[7].x, iz = T[7].z;
+          const wy = water.heightAt(ix, iz, time);
+          INSECT_SPEC.vx = rand(-0.16, 0.16);
+          INSECT_SPEC.vz = rand(-0.16, 0.16);
+          game.fx.normal.spawn(ix, wy + 0.035, iz, INSECT_SPEC);
+          if (water.addRipple) {
+            // Tiny primary ring where the mayfly/midge touches the water film
+            water.addRipple(ix, iz, 0.034);
+            const dep = spot.depthAt ? spot.depthAt(ix, iz) : 0.8;
+            const riseProb = spot.id === 'stream' ? 0.68 : 0.26;
+            if (dep >= 0.35 && Math.random() < riseProb) {
+              // Delayed fish-star / trout sipping rise ring right underneath the dipped insect!
+              const delay = rand(0.36, 0.76);
+              const rStr = spot.id === 'stream' ? rand(0.15, 0.27) : rand(0.09, 0.16);
+              water.addRipple(ix, iz, rStr, delay);
+              if (spot.id === 'stream') water.addRipple(ix, iz, rStr * 0.55, delay + 0.16);
+              game.fx.normal.spawn(ix + rand(-0.03, 0.03), wy - 0.12, iz + rand(-0.03, 0.03), STREAM_BUB_SPEC);
+            }
+          }
+        }
+      }
+    }
+  }
+  function smoothStepWindow(v, a0, a1, b0, b1) {
+    if (v <= a0 || v >= b1) return 0;
+    if (v < a1) { const u = (v - a0) / (a1 - a0); return u * u * (3 - 2 * u); }
+    if (v > b0) { const u = (b1 - v) / (b1 - b0); return u * u * (3 - 2 * u); }
+    return 1;
   }
 
   /* other anglers: a pole lifted to check the bait now and then; ice anglers jig */
   const poles = [];
   spot.root.traverse((o) => { if (o.userData.anglerPole) poles.push({ o, ...o.userData.anglerPole, next: rand(4, 20), t: -1, ph: Math.random() * 10 }); });
   function updatePoles(dt, time) {
-    for (const p of poles) {
+    for (let i = 0; i < poles.length; i++) {
+      const p = poles[i];
       if (p.kind === 'jig') {
         // lift, flutter down, pause
         const c = (time + p.ph) % 4;
@@ -599,21 +1060,35 @@ export function createLife2(game, spot) {
     }
   }
 
-  L.debug = () => ({ fly: fly && { state: fly.state, t: +fly.t.toFixed(1), pos: fly.pos.toArray().map((v) => +v.toFixed(2)) }, heron: heron && { state: heron.state, pos: heron.pos.toArray().map((v) => +v.toFixed(1)) }, ducks: ducks.length, leaves: leaves ? leaves.items.length : 0 });
-  L.update = (dt, time, { night = 0 } = {}) => {
+  L.debug = () => ({
+    fly: fly && { state: fly.state, t: +fly.t.toFixed(1), pos: fly.pos.toArray().map((v) => +v.toFixed(2)) },
+    damsels: damsels ? damsels.items.length : 0,
+    heron: heron && { state: heron.state, pos: heron.pos.toArray().map((v) => +v.toFixed(1)) },
+    ducks: ducks.length,
+    leaves: leaves ? leaves.items.length : 0
+  });
+  L.update = (dt, time, opts) => {
+    const night = opts ? (opts.night || 0) : 0;
     updateFly(dt, time, night);
+    updateDamselflies(dt, time, night);
     updateHeron(dt, time);
     updateDucks(dt, time);
     updateLeaves(dt, time);
+    updateMistAndInsects(dt, time, night);
     updatePoles(dt, time);
   };
-  L.owns = (o) => (fly && o === fly.m.group) || (heron && o === heron.m.group) || ducks.some((k) => k.d.group === o) || (leaves && o === leaves.mesh);
+  L.owns = (o) => (fly && o === fly.m.group)
+    || (damsels && (o === damsels.mesh.body || o === damsels.mesh.wings))
+    || (heron && o === heron.m.group)
+    || ducks.some((k) => k.d.group === o)
+    || (leaves && o === leaves.mesh);
   L.dispose = () => {
     game.dragonflyOnFloat = null;
     const drop = (o) => { scene.remove(o); disposeTree(o); };
     if (fly) drop(fly.m.group);
+    if (damsels) { drop(damsels.mesh.body); drop(damsels.mesh.wings); }
     if (heron) drop(heron.m.group);
-    ducks.forEach((k) => drop(k.d.group));
+    for (let i = 0; i < ducks.length; i++) drop(ducks[i].d.group);
     if (leaves) drop(leaves.mesh);
   };
   return L;

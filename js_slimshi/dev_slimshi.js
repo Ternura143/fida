@@ -4,6 +4,7 @@
 import { SPOTS, MODES, SPECIES, JUNK, RANKS } from './content_slimshi.js';
 import { profile, save, dev, addXp, setPlayMode, resetProfile, unlockDex } from './profile_slimshi.js';
 import { bus } from './core_slimshi.js';
+import { createDevTour } from './devtour_slimshi.js';
 
 const css = `
 #devpanel { position: fixed; left: 14px; top: 92px; bottom: 14px; width: 300px; z-index: 6; overflow: auto; pointer-events: auto;
@@ -15,6 +16,15 @@ const css = `
 #devpanel button, #devpanel select { background: rgba(255,255,255,.06); color: #e8efe9; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; padding: 3px 7px; font: inherit; cursor: pointer; }
 #devpanel button:hover { background: rgba(143, 208, 192, .2); }
 #devpanel button.on { background: #8fd0c0; color: #0a1012; }
+#devpanel button.tour-launch {
+  width: 100%; margin: 8px 0 2px; padding: 7px 12px; border: 0; border-radius: 999px;
+  background: linear-gradient(135deg, #dff5eb 0%, #e3f0fb 100%); color: #1d3a50;
+  font-weight: 700; font-size: 12.5px; text-align: center;
+  box-shadow: 0 8px 20px -8px rgba(127, 184, 232, .55);
+  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), filter .18s;
+}
+#devpanel button.tour-launch:hover { filter: brightness(1.04); transform: translateY(-1px) scale(1.015); }
+#devpanel button.tour-launch:active { transform: scale(.96); }
 #devpanel .top { display: flex; justify-content: space-between; align-items: center; }
 #devpanel .top b { font-size: 13px; color: #f0d49a; }
 #devpanel input[type=range] { width: 120px; vertical-align: middle; }
@@ -22,7 +32,7 @@ const css = `
   font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #cfe8df; background: rgba(8, 14, 16, .78); padding: 4px 10px; border-radius: 4px; }
 /* a slim tab on the left edge, half way down: the one place no HUD piece is laid out */
 #devchip { position: fixed; left: 0; top: 24%; transform: translateY(-50%); z-index: 6; pointer-events: auto; writing-mode: vertical-rl; font: 600 9px/1 system-ui; letter-spacing: .08em;
-  color: #0a1012; background: rgba(143,208,192,.85); border: 0; border-radius: 0 4px 4px 0; padding: 7px 1px; width: 11px; cursor: pointer; opacity: .7; }
+  color: #0a1012; background: rgba(143,208,192,.85); border: 0; border-radius: 0 4px 4px 0; padding: 7px 1px; width: 11px; cursor: pointer; opacity: .78; }
 #devchip:hover { opacity: 1; }
 `;
 
@@ -31,10 +41,9 @@ export function createDevPanel(game, ui, engine) {
   const panel = document.createElement('div'); panel.id = 'devpanel'; panel.className = 'hidden';
   const stats = document.createElement('div'); stats.id = 'devstats';
   const chip = document.createElement('button'); chip.id = 'devchip'; chip.className = 'tiny-ok'; chip.textContent = 'DEV F2'; chip.title = 'Developer panel (F2)';
-  // the chip is a dev affordance, so it only exists behind ?dev=1; the panel is reachable by F2
-  const devParam = new URLSearchParams(location.search).has('dev') || new URLSearchParams(location.search).has('manual');
-  if (!devParam) chip.style.display = 'none';
+  // Always show #devchip whenever developer mode is active (setActive(on) controls visibility)
   document.body.append(panel, stats, chip);
+  const tour = createDevTour(game, ui, engine);
   let active = true;
   const zh = () => profile.settings.lang !== 'en';
   const t = (a, b) => (zh() ? a : b);
@@ -52,6 +61,12 @@ export function createDevPanel(game, ui, engine) {
     const title = document.createElement('b'); title.textContent = t('开发者模式', 'Developer mode');
     top.append(title, btn(t('收起', 'Hide'), () => panel.classList.add('hidden')));
     panel.append(top);
+
+    const tourBtn = document.createElement('button');
+    tourBtn.className = 'tour-launch';
+    tourBtn.textContent = t('🧭 全功能遍历导览 (F4)', '🧭 16-Stop Feature Tour (F4)');
+    tourBtn.onclick = (e) => { e.stopPropagation(); tour.open(); };
+    panel.append(tourBtn);
 
     panel.append(head(t('钓点与钓法', 'Swim and method')));
     for (const s of SPOTS) {
@@ -197,6 +212,7 @@ export function createDevPanel(game, ui, engine) {
     setActive(on) {
       active = !!on;
       chip.style.display = active ? '' : 'none';
+      tour.setActive(active);
       if (!active) { panel.classList.add('hidden'); stats.style.display = 'none'; }
     },
     update(dt) {

@@ -254,6 +254,10 @@ export function circleHook(size = 1) {
     clearcoat: 1.0,
     clearcoatRoughness: 0.04
   });
+  applyCustomMap(crimsonSnellMat, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
+    repeat: [1, 1], srgb: true, clampS: true, rotation: Math.PI / 2,
+    onApply: (m) => { m.color.setHex(0xffe8e8); }
+  });
   const lumeBeadMat = new THREE.MeshPhysicalMaterial({
     color: 0x6aff7c,
     emissive: 0x2ce850,

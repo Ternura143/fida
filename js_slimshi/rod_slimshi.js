@@ -206,13 +206,50 @@ export const ROD_MAT = {
   knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
   seat: () => new THREE.MeshPhysicalMaterial({ color: 0x1e2124, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
   hood: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.22, metalness: 1 }),
-  frame: () => new THREE.MeshPhysicalMaterial({ color: 0x5c636c, roughness: 0.19, metalness: 1, clearcoat: 0.35, clearcoatRoughness: 0.12 }),
-  // Deep obsidian mirror-polished Fuji SiC ceramic ring
-  insert: () => new THREE.MeshPhysicalMaterial({ color: 0x090c10, roughness: 0.025, metalness: 0.56, clearcoat: 1.0, clearcoatRoughness: 0.015, reflectivity: 1.0, specularIntensity: 1.0 }),
-  // High-build UV-cured glossy epoxy thread wrap
+  frame: () => {
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x5c636c, roughness: 0.21, metalness: 0.96, clearcoat: 0.35, clearcoatRoughness: 0.12 });
+    applyCustomMap(m, 'map', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
+      repeat: [2, 2], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xbcc4ce); }
+    });
+    return m;
+  },
+  // Deep gunmetal-obsidian mirror-polished Fuji SiC ceramic insert ring with subtle rainbow heat sheen
+  insert: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0x11161d, roughness: 0.045, metalness: 0.72,
+      clearcoat: 1.0, clearcoatRoughness: 0.015,
+      iridescence: 0.42, iridescenceIOR: 1.8, iridescenceThicknessRange: [180, 520],
+      reflectivity: 1.0, specularIntensity: 1.0
+    });
+    applyCustomMap(m, 'map', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
+      repeat: [3, 1], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xd6dee8); }
+    });
+    applyCustomMap(m, 'bumpMap', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
+      repeat: [3, 1], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00018; }
+    });
+    return m;
+  },
+  // High-build UV-cured glossy epoxy burgundy silk thread wrap with 24K gold border pinstriping
   wrap: (color) => {
-    const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.13, metalness: 0.06, clearcoat: 1.0, clearcoatRoughness: 0.025, specularIntensity: 1.0, normalMap: wrapSilkNormal() });
-    m.normalScale.set(0.22, 0.22);
+    const tint = new THREE.Color(color || 0x6e141c).lerp(new THREE.Color(0xffffff), 0.76);
+    const m = new THREE.MeshPhysicalMaterial({
+      color: color || 0x4e1018, roughness: 0.12, metalness: 0.08,
+      clearcoat: 1.0, clearcoatRoughness: 0.025, specularIntensity: 1.0,
+      normalMap: wrapSilkNormal()
+    });
+    m.normalScale.set(0.20, 0.20);
+    // Rotate 90° so left/right gold trim bands align with axial wrap ends (v = 0..1) while silk wraps round circumference
+    applyCustomMap(m, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
+      repeat: [1, 1], srgb: true, clampS: true, clampT: false, rotation: Math.PI / 2,
+      onApply: (mat) => { mat.color.copy(tint); }
+    });
+    applyCustomMap(m, 'bumpMap', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
+      repeat: [1, 1], srgb: false, clampS: true, clampT: false, rotation: Math.PI / 2,
+      onApply: (mat) => { mat.bumpScale = 0.00025; }
+    });
     return m;
   },
   // Metallic 24K gold trim band (金色细装饰箍圈)
