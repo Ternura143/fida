@@ -9,7 +9,7 @@ import { clamp, lerp, V } from './core_slimshi.js';
 import { ribbedCuff, knitMaterial, clothMaterial, clothTube, makeVelcroCuff } from './cloth_slimshi.js';
 import { sdMin, moveShapes } from './contact_slimshi.js';
 import { createFitter, metaArch, mat4ToDualQuat } from './gripfit_slimshi.js';
-import { applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customNormalTex } from './customtex_slimshi.js';
 import { profile } from './profile_slimshi.js';
 
 function headlessTex(r, g, b, srgb = true) {
@@ -210,6 +210,14 @@ function getBackGloveCarrier() {
   return backGloveCarrierMat;
 }
 
+let backGloveNormalTex = null;
+function getBackGloveNormalTex() {
+  if (backGloveNormalTex) return backGloveNormalTex;
+  if (typeof document === 'undefined') return (backGloveNormalTex = headlessTex(128, 128, 255, false));
+  backGloveNormalTex = customNormalTex('glove_hex_knit_normal_map', { repeat: [1, 1], clampEdge: false });
+  return backGloveNormalTex;
+}
+
 let procNailTex = null, nailCarrierMat = null;
 function fingernailTexture() {
   if (procNailTex) return procNailTex;
@@ -397,9 +405,11 @@ function humanSkinMaterial(spec) {
 
   const suedeCarrier = getSuedeCarrier();
   const backGloveCarrier = getBackGloveCarrier();
+  const backGloveNormal = getBackGloveNormalTex();
   const nailCarrier = getNailCarrier();
   const uSuedeMap = { value: suedeCarrier.map };
   const uBackGloveMap = { value: backGloveCarrier.map };
+  const uBackGloveNormal = { value: backGloveNormal };
   const uNailMap = { value: nailCarrier.map };
   suedeUniformListeners.add(uSuedeMap);
   backGloveUniformListeners.add(uBackGloveMap);
@@ -408,6 +418,7 @@ function humanSkinMaterial(spec) {
   m.userData.uJointFlex = spec.uJointFlex;
   m.userData.uSuedeMap = uSuedeMap;
   m.userData.uBackGloveMap = uBackGloveMap;
+  m.userData.uBackGloveNormal = uBackGloveNormal;
   m.userData.uNailMap = uNailMap;
 
   m.onBeforeCompile = (sh) => {
@@ -425,6 +436,7 @@ function humanSkinMaterial(spec) {
     sh.uniforms.uGlove = spec.uGlove;                   // 1.0 = half-finger angler glove, 0.0 = bare hand
     sh.uniforms.uSuedeMap = uSuedeMap;
     sh.uniforms.uBackGloveMap = uBackGloveMap;
+    sh.uniforms.uBackGloveNormal = uBackGloveNormal;
     sh.uniforms.uNailMap = uNailMap;
 
     sh.vertexShader = sh.vertexShader
@@ -581,6 +593,7 @@ function humanSkinMaterial(spec) {
       varying float vJointStretch;
       uniform float uGlove;
       uniform sampler2D uBackGloveMap;
+      uniform sampler2D uBackGloveNormal;
       uniform sampler2D uNailMap;
       uniform sampler2D uSuedeMap;
       uniform vec3 uPalmP, uPalmN, uAcross, uDistal;
@@ -906,6 +919,18 @@ function humanSkinMaterial(spec) {
         vec3 gradV = vB2VX * gradB.x + vB2VY * gradB.y + vB2VZ * gradB.z;
         gradV -= normal * dot(gradV, normal);
         normal = normalize(normal - gradV * (1.0 - vNail * 0.88));
+        if (vGloveMask > 0.001 && vSuedeMask < 0.999) {
+          float palmSigned2 = dot(vBind - uPalmP, uPalmN);
+          float palmSide2 = smoothstep(-0.004, 0.005, palmSigned2);
+          float dorsal2 = 1.0 - palmSide2;
+          vec3 relP2 = vBind - uPalmP;
+          vec2 backUv2 = vec2(dot(relP2, uAcross) * 12.0 + 0.5, dot(relP2, uDistal) * 12.0 + 0.5);
+          vec3 knitN = texture2D(uBackGloveNormal, backUv2).xyz * 2.0 - 1.0;
+          float knitAmt = dorsal2 * (1.0 - vSuedeMask) * vGloveMask;
+          vec3 knitV = vB2VX * (knitN.x * 0.24 * knitAmt) + vB2VZ * (knitN.y * 0.24 * knitAmt);
+          knitV -= normal * dot(knitV, normal);
+          normal = normalize(normal - knitV);
+        }
       }`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
       {

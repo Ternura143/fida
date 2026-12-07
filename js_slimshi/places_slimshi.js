@@ -1117,7 +1117,16 @@ export function baitBoxes() {
     lid.position.set(i * 0.18, 0.066, (i % 2) * 0.03);
     g.add(lid);
   });
-  const thermos = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.26, 16), metal(0xc8ccd0, 0.25)));
+  const thermosMat = new THREE.MeshPhysicalMaterial({ color: 0xc8ccd0, metalness: 0.95, roughness: 0.24, clearcoat: 0.62, clearcoatRoughness: 0.12 });
+  applyCustomMap(thermosMat, 'map', 'prop_thermos_brushed_steel_condensation_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe4edf0); }
+  });
+  applyCustomMap(thermosMat, 'bumpMap', 'prop_thermos_brushed_steel_condensation_slimshi.jpg', {
+    repeat: [1, 1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.0021; }
+  });
+  const thermos = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.26, 16), thermosMat));
   thermos.position.set(0.62, 0.13, 0.02);
   const cap = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 16), plastic(0x2a2e30, 0.5)));
   cap.position.set(0.62, 0.29, 0.02);
@@ -1177,6 +1186,14 @@ export function shoppingCart() {
 export function stoneLantern() {
   const g = new THREE.Group();
   const st = new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.95, map: tex('rock_albedo_slimshi.jpg', { repeat: 0.5 }) });
+  applyCustomMap(st, 'map', 'arch_stone_lantern_carved_granite_slimshi.jpg', {
+    repeat: [0.65, 0.65], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd6d2ca); }
+  });
+  applyCustomMap(st, 'bumpMap', 'arch_stone_lantern_carved_granite_slimshi.jpg', {
+    repeat: [0.65, 0.65], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.010; }
+  });
   const parts = [
     [new THREE.CylinderGeometry(0.28, 0.32, 0.12, 6), 0.06], [new THREE.CylinderGeometry(0.08, 0.1, 0.7, 8), 0.47],
     [new THREE.CylinderGeometry(0.24, 0.2, 0.08, 6), 0.86], [new THREE.BoxGeometry(0.3, 0.26, 0.3), 1.03],
@@ -1218,6 +1235,20 @@ const dockWood = (() => {
   };
   return [mk(0xc6b89e), mk(0xd2c4aa), mk(0xb5a48a), mk(0xdcd0b6)];
 })();
+const dockEdgeMat = (() => {
+  const m = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0xb39f84, roughness: 0.82 });
+  m.normalMap = tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 });
+  m.normalScale.set(0.75, 0.75);
+  applyCustomMap(m, 'map', 'prop_wooden_dock_wet_moss_edge_slimshi.jpg', {
+    repeat: [1.2, 1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd9d1bd); }
+  });
+  applyCustomMap(m, 'bumpMap', 'prop_wooden_dock_wet_moss_edge_slimshi.jpg', {
+    repeat: [1.2, 1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.016; }
+  });
+  return m;
+})();
 
 /* a timber member from a to b (a board on edge, or a round post), uv along its length */
 function member(a, b, mat, { w = 0.05, h = 0.1, round = 0 } = {}) {
@@ -1252,7 +1283,8 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   }
   { const s = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), dark); s.rotation.x = -Math.PI / 2; s.position.set(0, height - 0.028, front + depth / 2); g.add(s); }
   for (const [x, z, w, d] of [[0, front + 0.02, width + 0.06, 0.075], [-width / 2 - 0.01, front + depth / 2, 0.07, depth], [width / 2 + 0.01, front + depth / 2, 0.07, depth]]) {
-    const k = shadowed(new THREE.Mesh(new RoundedBoxGeometry(w, 0.055, d, 2, 0.008), dockWood[2]));
+    const edgeMat = Math.abs(z - (front + 0.02)) < 1e-4 ? dockEdgeMat : dockWood[2];
+    const k = shadowed(new THREE.Mesh(new RoundedBoxGeometry(w, 0.055, d, 2, 0.008), edgeMat));
     k.position.set(x, height + 0.004, z); g.add(k);
   }
   /* The frame under the deck: three bearers across, a stringer down each side, round piles

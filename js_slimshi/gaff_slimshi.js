@@ -798,16 +798,31 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     pole: new THREE.MeshPhysicalMaterial({
       map: harpoonWoodCarbonTex(), roughness: 0.34, metalness: 0.08, clearcoat: 0.72, clearcoatRoughness: 0.18
     }),
-    brass: new THREE.MeshPhysicalMaterial({
-      color: 0xd8aa48, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.14
-    }),
+    brass: (() => {
+      const m = new THREE.MeshPhysicalMaterial({
+        color: 0xd8aa48, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.14
+      });
+      applyOptionalCustomStem(m, 'map', 'marine_naval_bronze_machined_patina', {
+        repeat: [1.2, 1.2], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xe0c68e); }
+      });
+      applyOptionalCustomStem(m, 'bumpMap', 'marine_naval_bronze_machined_patina', {
+        repeat: [1.2, 1.2], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0011; }
+      });
+      return m;
+    })(),
     bronzeDart: (() => {
       const m = new THREE.MeshPhysicalMaterial({
         color: 0xa86f30, metalness: 0.91, roughness: 0.20, clearcoat: 0.36, clearcoatRoughness: 0.12
       });
-      applyCustomMap(m, 'map', 'harpoon_bronze_patina_slimshi.jpg', {
+      applyOptionalCustomStem(m, 'map', 'marine_naval_bronze_machined_patina', {
         repeat: [1, 1], srgb: true,
         onApply: (mt) => { mt.color.setHex(0xdcb47e); }
+      });
+      applyOptionalCustomStem(m, 'bumpMap', 'marine_naval_bronze_machined_patina', {
+        repeat: [1, 1], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0012; }
       });
       return m;
     })(),
@@ -817,9 +832,20 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     kevlarLine: new THREE.MeshStandardMaterial({
       map: braidedRopeTex('kevlar'), bumpMap: braidedRopeTex('kevlar'), bumpScale: 0.0016, roughness: 0.78
     }),
-    tailHawser: new THREE.MeshStandardMaterial({
-      map: braidedRopeTex('manila'), bumpMap: braidedRopeTex('manila'), bumpScale: 0.0028, roughness: 0.84
-    }),
+    tailHawser: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        map: braidedRopeTex('manila'), bumpMap: braidedRopeTex('manila'), bumpScale: 0.0028, roughness: 0.84
+      });
+      applyOptionalCustomStem(m, 'map', 'marine_braided_gold_mooring_line', {
+        repeat: [2.4, 6.0], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xf0ddb0); }
+      });
+      applyOptionalCustomStem(m, 'bumpMap', 'marine_braided_gold_mooring_line', {
+        repeat: [2.4, 6.0], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0032; }
+      });
+      return m;
+    })(),
     cordGrip: (() => {
       const m = new THREE.MeshStandardMaterial({
         map: braidedRopeTex('manila'), color: 0x4a4136, roughness: 0.88, metalness: 0.03

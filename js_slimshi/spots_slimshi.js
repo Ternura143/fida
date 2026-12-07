@@ -152,12 +152,12 @@ function cutoutFoliagePair(stem, opts = {}) {
   const pair = foliageMaterial(map, opts);
   if (pair && pair.mat) {
     pair.mat.side = THREE.DoubleSide;
-    pair.mat.alphaTest = 0.32;
+    pair.mat.alphaTest = 0.30;
     pair.mat.needsUpdate = true;
   }
   if (pair && pair.depth) {
     pair.depth.side = THREE.DoubleSide;
-    pair.depth.alphaTest = 0.32;
+    pair.depth.alphaTest = 0.30;
     pair.depth.needsUpdate = true;
   }
   return { map, pair };
@@ -217,6 +217,47 @@ function mountLotusPadCutout(padObj) {
     o.material = baseMat;
   });
   return padObj;
+}
+
+function scatterCutoutCards(stem, points, {
+  width = 1.4,
+  height = 1.8,
+  sway = 0.24,
+  translucency = 0.42,
+  color = 0xdce8d0,
+  tint = 0.24
+} = {}) {
+  if (!points || !points.length) return new THREE.Group();
+  const { pair } = cutoutFoliagePair(stem, { sway, translucency, color });
+  return scatterInstances(cardGeometry(width, height, 3), pair.mat, pair.depth, points, { castShadow: false, tint });
+}
+
+let SHORE_MUD_PATCH_MAT = null;
+function shoreMudPatchMaterial() {
+  if (SHORE_MUD_PATCH_MAT) return SHORE_MUD_PATCH_MAT;
+  const m = new THREE.MeshStandardMaterial({ color: 0xb9a88c, roughness: 0.9 });
+  applyOptionalCustomStem(m, 'map', 'terrain_wet_mud_pebble_shoreline', {
+    repeat: [1.2, 1.2], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe0d1b5); }
+  });
+  applyOptionalCustomStem(m, 'bumpMap', 'terrain_wet_mud_pebble_shoreline', {
+    repeat: [1.2, 1.2], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.016; }
+  });
+  SHORE_MUD_PATCH_MAT = m;
+  return m;
+}
+
+function addShoreMudPatches(root, h, patches) {
+  const mat = shoreMudPatchMaterial();
+  for (const p of patches) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w || 3.0, p.d || 1.6), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = p.ry || 0;
+    m.position.set(p.x, h(p.x, p.z) + 0.035, p.z);
+    m.receiveShadow = true;
+    root.add(m);
+  }
 }
 
 /* Enrich a 3D `PL.bamboo` grove with layered `foliage_bamboo_leaves_cutout` branchlet cards
@@ -606,6 +647,12 @@ export function buildReservoir(ctx) {
     return { y: y - 0.08, ry: r() * 6, s: 0.2 + r() * 0.5 };
   }, rng);
   root.add(scanRocks(rocks.map((p) => ({ ...p, s: p.s * 2.2 })), { kit: 'slabs', waterY: 0, wet: 0.28, moss: 0.18, sink: 0.18, shadow: false }));
+  root.add(scatterCutoutCards('foliage_pine_bough_snow_dusted_cutout', samplePoints(26, { x: -150, z: shoreZ - 180, w: 300, h: 140 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 14 || y > 62) return null;
+    if (fbm(x * 0.03 + 12, z * 0.03, 2) < 0.12) return null;
+    return { x, y: y + 2.8 + r() * 0.8, z, ry: r() * 6, s: 1.0 + r() * 0.7, sy: 0.9 + r() * 0.35 };
+  }, rng), { width: 4.4, height: 3.8, sway: 0.06, translucency: 0.28, color: 0xe6efe8, tint: 0.16 }));
   // boulders and outcrops breaking out of the far bank and the slopes
   const outcrops = samplePoints(Math.round(150 * q.grass), { x: -420, z: -420, w: 840, h: 560 }, (x, z, r) => {
     const y = h(x, z);
@@ -637,6 +684,20 @@ export function buildReservoir(ctx) {
     f.scale.setScalar(0.9 + rng() * 0.4);
     root.add(f);
   }
+  root.add(scatterCutoutCards('foliage_lotus_blossom_petals_cutout', pads.filter((_, i) => i % 12 === 0).map((p, i) => ({
+    x: p.x + (i % 2 ? 0.18 : -0.12), y: 0.08, z: p.z + (i % 3 ? 0.10 : -0.08), ry: i * 0.73, s: 0.75 + (i % 3) * 0.12
+  })), { width: 1.15, height: 1.10, sway: 0.18, translucency: 0.48, color: 0xf7e6ee, tint: 0.12 }));
+  addShoreMudPatches(root, h, [
+    { x: -1.8, z: shoreZ + 0.9, w: 3.8, d: 1.4, ry: 0.06 },
+    { x: 2.3, z: shoreZ - 0.4, w: 3.1, d: 1.2, ry: -0.10 },
+    { x: -12.8, z: shoreZ - 1.8, w: 4.8, d: 1.7, ry: 0.18 }
+  ]);
+  root.add(scatterCutoutCards('foliage_shore_wildflower_sedge_cutout', samplePoints(34, { x: -30, z: shoreZ - 6, w: 60, h: 22 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.18 || y > 2.4) return null;
+    if (Math.abs(x) < 3 && z > shoreZ - 2) return null;
+    return { x, y: y - 0.02, z, ry: r() * 6, s: 0.65 + r() * 0.45, sy: 0.9 + r() * 0.3 };
+  }, rng), { width: 1.5, height: 1.6, sway: 0.2, translucency: 0.45, color: 0xe6dcc4, tint: 0.22 }));
 
   weedBeds(root, h, { x: -70, z: shoreZ - 60, w: 140, h: 58 }, { count: Math.round(700 * Math.max(0.5, q.grass)) });
   // the angler's swim: platform, seat box, rod rest, keepnet, umbrella, bait boxes
@@ -906,6 +967,11 @@ export function buildDitch(ctx) {
     }
     root.add(scatterInstances(cardGeometry(1.25, 2.0, 3), ditchReed.mat, ditchReed.depth, ditchReedPts, { castShadow: false, tint: 0.25 }));
   }
+  root.add(scatterCutoutCards('foliage_shore_wildflower_sedge_cutout', samplePoints(34, { x: -26, z: -124, w: 18, h: 118 }, (x, z, r) => {
+    const y = vergeH(x, z);
+    if (y < TOP - 0.16 || y > TOP + 1.8) return null;
+    return { x, y: y - 0.03, z, ry: r() * 6, s: 0.62 + r() * 0.34, sy: 0.86 + r() * 0.24 };
+  }, rng), { width: 1.20, height: 1.45, sway: 0.16, translucency: 0.44, color: 0xe3d9c2, tint: 0.18 }));
   // drains protruding cleanly from the inner face of the left concrete wall (x = -W + 0.04, zero Z-fighting)
   const trickles = [];
   for (const z of [-14, -46, -88]) {
@@ -1291,6 +1357,15 @@ export function buildVilla(ctx) {
   const pads = samplePoints(90, { x: 8, z: -30, w: 14, h: 18 }, (x, z, r) => (h(x, z) < -0.5 ? { y: 0.012, ry: r() * 6, s: 0.6 + r() * 0.7 } : null), rng);
   root.add(mountLotusPadCutout(lilyPads(pads)));
   for (let i = 0; i < 9; i++) { const p = pads[(i * 7) % pads.length]; const f = P.bakeStatic(lotusFlower(i % 2 ? 0xf3b4c4 : 0xf8eef0)); f.position.set(p.x, 0.04, p.z); root.add(f); }
+  root.add(scatterCutoutCards('foliage_lotus_blossom_petals_cutout', pads.filter((_, i) => i % 10 === 0).map((p, i) => ({
+    x: p.x + (i % 2 ? 0.10 : -0.10), y: 0.078, z: p.z + (i % 3 ? 0.08 : -0.08), ry: i * 0.82, s: 0.72 + (i % 4) * 0.08
+  })), { width: 1.10, height: 1.05, sway: 0.16, translucency: 0.50, color: 0xf9e7ef, tint: 0.10 }));
+  root.add(scatterCutoutCards('foliage_shore_wildflower_sedge_cutout', samplePoints(26, { x: -26, z: -18, w: 52, h: 28 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.22 || y > 1.4) return null;
+    if (Math.hypot(x, z + 18) < 4.5) return null;
+    return { x, y: y - 0.02, z, ry: r() * 6, s: 0.62 + r() * 0.38, sy: 0.85 + r() * 0.28 };
+  }, rng), { width: 1.35, height: 1.48, sway: 0.18, translucency: 0.45, color: 0xe4dcc6, tint: 0.20 }));
   // stone lanterns-on-posts along the path, lit at dusk
   const lamps = [];
   {
@@ -1441,6 +1516,12 @@ export function buildSurge(ctx) {
     });
     root.add(scatterInstances(cardGeometry(1.4, 2.4, 3), surgeReedCard.mat, surgeReedCard.depth, reeds.filter((_, i) => i % 2 === 0), { tint: 0.26 }));
   }
+  root.add(scatterCutoutCards('foliage_shore_wildflower_sedge_cutout', samplePoints(42, { x: -70, z: shoreZ - 10, w: 140, h: 28 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.16 || y > 2.8) return null;
+    if (Math.abs(x) < 5 && z > shoreZ - 3) return null;
+    return { x, y: y - 0.03, z, ry: r() * 6, s: 0.72 + r() * 0.48, sy: 0.88 + r() * 0.32 };
+  }, rng), { width: 1.45, height: 1.60, sway: 0.18, translucency: 0.44, color: 0xe6ddc8, tint: 0.20 }));
   /* Trees: a ring of them round the bank in clumps (a private pond is screened), then
      woodland over the hills behind — the same trees as impostors once they are far off. */
   const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
@@ -2048,10 +2129,19 @@ export function buildNeighbor(ctx) {
   const board = P.sign(owner, { w: 1.4, h: 0.55, post: 0.9, bg: '#f2ead8', fg: '#2a2a24', border: '#6a5a40' });
   board.position.set(-5.5, 0.3, -1); board.rotation.y = 0.5; root.add(board);
   const chair = new THREE.Group();
-  const cm = P.plastic(0xf0f0ea, 0.5);
-  const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.5), cm)); seat.position.y = 0.45; chair.add(seat);
-  const backr = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), cm)); backr.position.set(0, 0.72, -0.23); backr.rotation.x = -0.15; chair.add(backr);
-  for (const x of [-0.22, 0.22]) for (const z of [-0.22, 0.22]) { const l = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), cm)); l.position.set(x, 0.22, z); chair.add(l); }
+  const chairFrame = P.plastic(0xd9ddd6, 0.42);
+  const chairFabric = new THREE.MeshStandardMaterial({ color: 0x7a8568, roughness: 0.88 });
+  applyOptionalCustomStem(chairFabric, 'map', 'camp_chair_ripstop_canvas_olive', {
+    repeat: [1.1, 1.1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xcdd7ba); }
+  });
+  applyOptionalCustomStem(chairFabric, 'bumpMap', 'camp_chair_ripstop_canvas_olive', {
+    repeat: [1.1, 1.1], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.012; }
+  });
+  const seat = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.5), chairFabric)); seat.position.y = 0.45; chair.add(seat);
+  const backr = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), chairFabric)); backr.position.set(0, 0.72, -0.23); backr.rotation.x = -0.15; chair.add(backr);
+  for (const x of [-0.22, 0.22]) for (const z of [-0.22, 0.22]) { const l = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), chairFrame)); l.position.set(x, 0.22, z); chair.add(l); }
   chair.position.set(5, 0.3, -1.2); chair.rotation.y = -0.6; root.add(chair);
   const grassBlade = foliageMaterial(null, { sway: 0.15, translucency: 0.3, vertexColors: true, roughness: 0.8 });
   const gc = bladeClump({ seed: 71, blades: 30, radius: 0.22, hMin: 0.1, hMax: 0.3, wBase: 0.006, lean: 0.4, segs: 3 });
@@ -2081,6 +2171,9 @@ export function buildNeighbor(ctx) {
         fl.scale.setScalar(0.82 + rng() * 0.32);
         freshDecor.add(fl);
       }
+      freshDecor.add(scatterCutoutCards('foliage_lotus_blossom_petals_cutout', padPts.filter((_, i) => i % 7 === 0).map((p, i) => ({
+        x: p.x + (i % 2 ? 0.07 : -0.07), y: 0.078, z: p.z + (i % 3 ? 0.08 : -0.05), ry: i * 0.94, s: 0.68 + (i % 4) * 0.08
+      })), { width: 1.00, height: 0.98, sway: 0.16, translucency: 0.50, color: 0xf8e7ee, tint: 0.10 }));
     }
     // Submerged soft pondweed tufts on the freshwater silt bed
     const fwMat = foliageMaterial(null, { sway: 0.42, translucency: 0.25, vertexColors: true, roughness: 0.65 });
@@ -2101,6 +2194,12 @@ export function buildNeighbor(ctx) {
   }
   freshDecor.traverse((o) => { o.userData.keep = true; });
   root.add(freshDecor);
+  root.add(scatterCutoutCards('foliage_shore_wildflower_sedge_cutout', samplePoints(28, { x: -18, z: -15.5, w: 36, h: 18 }, (x, z, r) => {
+    const y = h(x, z);
+    if (y < 0.26 || y > 0.85) return null;
+    if (Math.hypot(x, z + 1.5) < 5.0) return null;
+    return { x, y: y - 0.02, z, ry: r() * 6, s: 0.60 + r() * 0.32, sy: 0.84 + r() * 0.22 };
+  }, rng), { width: 1.15, height: 1.35, sway: 0.16, translucency: 0.44, color: 0xe5dcc8, tint: 0.18 }));
 
   /* ---------- Zone 2: Saltwater Seafood Pool ('salt') Decor & Coral-Sand Bed ---------- */
   const saltDecor = new THREE.Group();

@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { clamp, lerp, V } from './core_slimshi.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customNormalTex } from './customtex_slimshi.js';
 
 const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3(), tE = new THREE.Vector3();
 const tQ = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
@@ -213,9 +213,9 @@ export const ROD_MAT = {
     const m = new THREE.MeshPhysicalMaterial({
       color, roughness: 0.30, metalness: 0.12,
       clearcoat: 0.94, clearcoatRoughness: 0.09, specularIntensity: 0.92,
-      normalMap: weaveNormal()
+      normalMap: customNormalTex('rod_xwrap_carbon_normal_map', { repeat: [2, 22] })
     });
-    m.normalScale.set(0.38, 0.38);
+    m.normalScale.set(0.44, 0.44);
     applyCustomMap(m, 'map', 'rod_blank_xwrap_toray_carbon_slimshi.jpg', {
       repeat: [2, 22], srgb: true,
       onApply: (mat) => { mat.color.copy(tint); }
@@ -254,12 +254,27 @@ export const ROD_MAT = {
   },
   cork: (len, opts = {}) => {
     const c = corkMaps(len);
-    const m = new THREE.MeshStandardMaterial({ color: opts.color || 0xffffff, map: c.map, normalMap: c.nor, roughness: 0.82 });
+    const m = new THREE.MeshStandardMaterial({
+      color: opts.color || 0xffffff,
+      map: c.map,
+      normalMap: customNormalTex('rod_cork_pits_normal_map', { repeat: [1, Math.max(1, Math.round((len || 0.2) / 0.14))] }),
+      roughness: 0.82
+    });
+    m.normalScale.set(0.58, 0.58);
     const ry = Math.max(1, Math.round((len || 0.2) / 0.14));
     applyCustomMap(m, 'map', 'rod_cork_grip_aaaa_pitted_slimshi.jpg', { repeat: [1, ry], srgb: true });
     return m;
   },
-  knurl: () => { const m = new THREE.MeshPhysicalMaterial({ color: 0x1a1d20, roughness: 0.6, clearcoat: 0.3, normalMap: knurlNormal() }); return m; },
+  knurl: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0x1a1d20,
+      roughness: 0.6,
+      clearcoat: 0.3,
+      normalMap: customNormalTex('reel_diamond_knurl_normal_map', { repeat: [6, 24] })
+    });
+    m.normalScale.set(0.78, 0.78);
+    return m;
+  },
   graphite: (color = 0x171a1d) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.58, metalness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.10 }),
   seat: (color = 0x1e2124) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.28, clearcoat: 0.55, normalMap: threadNormal() }),
   seatCarbon: (color = 0x242930) => {

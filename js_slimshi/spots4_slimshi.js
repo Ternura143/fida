@@ -11,7 +11,7 @@ import {
 import { createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { rockMass, cliffMaterial, groundMaterial, farRidges, terrainFn } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -255,6 +255,22 @@ export function buildCoast(ctx) {
     if (slopeAt(x, z) > 0.45 || slopeAt(x, z - 1.2) > 0.6) return null;
     return { y: h(x, z) - 0.04, ry: r() * 6, s: 0.8 + r() * 0.9 };
   }, rng), { castShadow: false }));
+  {
+    const flowerMap = customCutoutAlphaTex('foliage_shore_wildflower_sedge_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    });
+    const flowerMat = foliageMaterial(flowerMap, { sway: 0.22, translucency: 0.44, color: 0xe8dec4 });
+    flowerMat.mat.side = THREE.DoubleSide; flowerMat.mat.alphaTest = 0.30;
+    if (flowerMat.depth) { flowerMat.depth.side = THREE.DoubleSide; flowerMat.depth.alphaTest = 0.30; }
+    const flowerPts = samplePoints(34, { x: -110, z: 6, w: 220, h: 58 }, (x, z, r) => {
+      const d = z - zc(x);
+      if (d < 12 || d > 32) return null;
+      const y = h(x, z);
+      if (slopeAt(x, z) > 0.52 || y < 2.4 || y > 18) return null;
+      return { x, y: y - 0.03, z, ry: r() * 6, s: 0.66 + r() * 0.34, sy: 0.9 + r() * 0.26 };
+    }, rng);
+    if (flowerPts.length) root.add(scatterInstances(new THREE.PlaneGeometry(1.3, 1.45), flowerMat.mat, flowerMat.depth, flowerPts, { castShadow: false, tint: 0.20 }));
+  }
   // wind-bent pines on the headland
   const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
   const pines = forest(pineTemplate(17, { height: 9 }), foliageMaterial(pineMap, { sway: 0.15, translucency: 0.25, color: 0xb0c0a0 , leaf: 'evergreen' }), samplePoints(30, { x: -120, z: 16, w: 240, h: 50 }, (x, z, r) => {

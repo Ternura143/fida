@@ -17,6 +17,7 @@ import { profile, rollBite, biteRate, lineFor, selfHook } from './profile_slimsh
 import { SPECIES } from './content_slimshi.js';
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
+import { customCutoutAlphaTex } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 /* how far a fly fisher's line hand travels in one strip (an arm's length, near enough) */
@@ -1224,11 +1225,24 @@ export function createIceMode(game) {
     // the water in the bore: dark, a few cm below the ice surface, slush floating on it
     const hw = new THREE.Mesh(new THREE.CircleGeometry(HR * 0.99, 40), new THREE.MeshPhysicalMaterial({ color: 0x050c10, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05 }));
     hw.rotation.x = -Math.PI / 2; hw.position.y = -0.03; g.add(hw);
+    const slushTex = customCutoutAlphaTex('ice_auger_slush_snow_ring_cutout', {
+      size: 512,
+      low: 8,
+      high: 42,
+      chromaWeight: 0.54,
+      clampEdge: true
+    });
     const slushG = new THREE.RingGeometry(HR * 0.62, HR * 0.99, 40, 2);
-    const sp2 = slushG.attributes.position, sc2 = new Float32Array(sp2.count * 4);
-    for (let i = 0; i < sp2.count; i++) { const x = sp2.getX(i), y = sp2.getY(i); const r = Math.hypot(x, y) / HR; const nv = 0.5 + 0.5 * Math.sin(Math.atan2(y, x) * 11) * Math.sin(Math.atan2(y, x) * 4 + 1); sc2.set([0.66, 0.73, 0.76, Math.max(0, (r - 0.62) / 0.38) * (0.25 + 0.75 * nv) * 0.8], i * 4); }
-    slushG.setAttribute('color', new THREE.BufferAttribute(sc2, 4));
-    const slushM = new THREE.Mesh(slushG, new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, roughness: 0.5, depthWrite: false }));
+    const slushM = new THREE.Mesh(slushG, new THREE.MeshStandardMaterial({
+      map: slushTex,
+      alphaMap: slushTex,
+      color: 0xd7e3ea,
+      side: THREE.DoubleSide,
+      transparent: true,
+      alphaTest: 0.10,
+      roughness: 0.5,
+      depthWrite: false
+    }));
     slushM.rotation.x = -Math.PI / 2; slushM.position.y = -0.028; g.add(slushM);
     // a few loose chips on top
     const chipGeo = new THREE.DodecahedronGeometry(0.008, 0); chipGeo.scale(1.3, 0.4, 1);

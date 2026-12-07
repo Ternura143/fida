@@ -117,7 +117,7 @@ function createRibbonMesh() {
   let alphaTex = null;
   if (typeof globalThis !== 'undefined' && typeof globalThis.customCutoutAlphaTex === 'function') {
     try {
-      alphaTex = globalThis.customCutoutAlphaTex('vfx_wake_seafoam_lace_cutout', {
+      alphaTex = globalThis.customCutoutAlphaTex('vfx_splash_droplet_crown_cutout', {
         size: 512,
         low: 6,
         high: 44,

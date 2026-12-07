@@ -236,7 +236,7 @@ export function buildStream(ctx) {
   // set a quarter of their height into the bed, so no underside shows on the gravel
   // Hero mossy river boulders right in the riffles & pool seam using wet_moss_rock_slimshi.jpg
   {
-    const heroRockMat = riverRockMaterial(0xb2ae9e, 0, { moss: 0.72, wet: 0.42 });
+    const heroRockMat = riverRockMaterial(0xb2ae9e, 0, { moss: 0.72, wet: 0.42, stem: 'rock_granite_lichen_moss_boulder' });
     const heroRocks = boulders.slice(0, 8).map((b, idx) => ({
       x: b.x + 0.35, y: h(b.x, b.z) - b.r * 0.32, z: b.z - 0.25,
       ry: idx * 1.37, s: b.r * 0.85, sy: 0.68
@@ -295,6 +295,37 @@ export function buildStream(ctx) {
     return { y: h(x, z) - 0.1, ry: r() * 6, s: 0.8 + r() * 0.3 };
   }, rng);
   root.add(forest(broadleafTemplate(17, { height: 9, crown: 2.4, cards: 90 }), foliageMaterial(birchLeaf, { sway: 0.2, translucency: 0.6, color: 0xc8d890 }), birchNear, birchMaterial()));
+  {
+    const mapleMap = customCutoutAlphaTex('foliage_maple_autumn_branch_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    });
+    const mapleMat = foliageMaterial(mapleMap, { sway: 0.18, translucency: 0.56, color: 0xf0d6b2 });
+    mapleMat.mat.side = THREE.DoubleSide; mapleMat.mat.alphaTest = 0.30;
+    if (mapleMat.depth) { mapleMat.depth.side = THREE.DoubleSide; mapleMat.depth.alphaTest = 0.30; }
+    const maplePts = samplePoints(24, { x: -80, z: -58, w: 150, h: 110 }, (x, z, r) => {
+      const a = Math.abs(z - zc(x)) - wd(x);
+      if (a < 4 || a > 18) return null;
+      const y = h(x, z);
+      if (y < 0.5 || y > 8) return null;
+      return { x, y: y + 2.4 + r() * 1.1, z, ry: r() * 6, s: 0.9 + r() * 0.5, sy: 0.9 + r() * 0.25 };
+    }, rng);
+    if (maplePts.length) root.add(scatterInstances(cardGeometry(3.0, 2.6, 3), mapleMat.mat, mapleMat.depth, maplePts, { castShadow: false, tint: 0.14 }));
+
+    const flowerMap = customCutoutAlphaTex('foliage_shore_wildflower_sedge_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    });
+    const flowerMat = foliageMaterial(flowerMap, { sway: 0.18, translucency: 0.44, color: 0xe8dfc8 });
+    flowerMat.mat.side = THREE.DoubleSide; flowerMat.mat.alphaTest = 0.30;
+    if (flowerMat.depth) { flowerMat.depth.side = THREE.DoubleSide; flowerMat.depth.alphaTest = 0.30; }
+    const flowerPts = samplePoints(38, { x: -70, z: -46, w: 136, h: 88 }, (x, z, r) => {
+      const a = Math.abs(z - zc(x)) - wd(x);
+      if (a < 1.8 || a > 9.5) return null;
+      const y = h(x, z);
+      if (y < 0.12 || y > 2.8) return null;
+      return { x, y: y - 0.02, z, ry: r() * 6, s: 0.62 + r() * 0.34, sy: 0.84 + r() * 0.24 };
+    }, rng);
+    if (flowerPts.length) root.add(scatterInstances(cardGeometry(1.25, 1.45, 3), flowerMat.mat, flowerMat.depth, flowerPts, { castShadow: false, tint: 0.20 }));
+  }
   const fernMat = foliageMaterial(null, { sway: 0.2, translucency: 0.12, vertexColors: true, roughness: 0.7 });
   const fern = bladeClump({ seed: 341, blades: 16, radius: 0.15, hMin: 0.35, hMax: 0.7, wBase: 0.035, lean: 1.2, segs: 5, green: [0.22, 0.38, 0.14], tip: [0.36, 0.52, 0.2], dryShare: 0.1 });
   root.add(scatterInstances(fern, fernMat.mat, fernMat.depth, samplePoints(Math.round(700 * q.grass), { x: -60, z: -40, w: 120, h: 70 }, (x, z, r) => {

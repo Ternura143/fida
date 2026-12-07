@@ -6,14 +6,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  SHARED, fbm, buildTerrain, foliageMaterial, scatterInstances, samplePoints, pineTemplate, forest,
+  SHARED, fbm, buildTerrain, foliageMaterial, cardGeometry, scatterInstances, samplePoints, pineTemplate, forest,
   rockGeometry, rockMaterial
 } from './nature_slimshi.js';
 import { scanRocks, scanProp } from './scan_slimshi.js';
 import { farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
@@ -583,6 +583,21 @@ export function buildIce(ctx) {
     if (s < 0.04 || s > 0.5) return null;
     return { y: h(x, z) - 0.12, ry: r() * 6, s: 0.7 + r() * 0.6 };
   }, rng)));
+  {
+    const snowPineMap = customCutoutAlphaTex('foliage_pine_bough_snow_dusted_cutout', {
+      size: 512, low: 8, high: 38, chromaWeight: 0.56, clampEdge: true
+    });
+    const snowPineMat = foliageMaterial(snowPineMap, { sway: 0.06, translucency: 0.30, color: 0xe6efe8, leaf: 'evergreen' });
+    snowPineMat.mat.side = THREE.DoubleSide; snowPineMat.mat.alphaTest = 0.30;
+    if (snowPineMat.depth) { snowPineMat.depth.side = THREE.DoubleSide; snowPineMat.depth.alphaTest = 0.30; }
+    const snowPinePts = samplePoints(34, { x: -120, z: -132, w: 170, h: 226 }, (x, z, r) => {
+      const s = lakeR(x, z) - 1;
+      if (s < 0.03 || s > 0.34) return null;
+      const y = h(x, z);
+      return { x, y: y + 2.4 + r() * 1.0, z, ry: r() * 6, s: 0.85 + r() * 0.6, sy: 0.9 + r() * 0.3 };
+    }, rng);
+    if (snowPinePts.length) root.add(scatterInstances(cardGeometry(3.8, 3.4, 3), snowPineMat.mat, snowPineMat.depth, snowPinePts, { castShadow: false, tint: 0.14 }));
+  }
   // the pines all round the lake: real near the angler's bank, impostors across the water
   root.add(mixedForest({
     heightFn: h, rng, eye: { x: 0, z: 0 }, nearR: 90, shadowR: 0,

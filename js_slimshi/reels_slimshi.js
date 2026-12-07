@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customNormalTex } from './customtex_slimshi.js';
 import { peBraidColor } from './line_slimshi.js';
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
@@ -158,26 +158,53 @@ function walnutTex() {
   walnutFallback.userData.shared = true;
   return walnutFallback;
 }
+
+function applyCncBrushedFinish(mat, { repeat = [1.7, 1.1], tint = null, bumpScale = 0.00065 } = {}) {
+  applyOptionalCustomStem(mat, 'map', 'reel_cnc_brushed_metal_aniso', {
+    repeat,
+    srgb: true,
+    onApply: (m) => { if (tint != null) m.color.setHex(tint); }
+  });
+  applyOptionalCustomStem(mat, 'bumpMap', 'reel_cnc_brushed_metal_aniso', {
+    repeat,
+    srgb: false,
+    onApply: (m) => { m.bumpScale = bumpScale; }
+  });
+  return mat;
+}
+
+function applyDiamondKnurlNormal(mat, { repeat = [1.4, 1.4], scale = 0.8 } = {}) {
+  mat.normalMap = customNormalTex('reel_diamond_knurl_normal_map', { repeat });
+  mat.normalScale.set(scale, scale);
+  return mat;
+}
+
 const M = {
   // metallic paint with flake under a clear coat
   body: (c = 0x1c2024) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.55, roughness: 0.38, roughnessMap: flakeMap(), clearcoat: 1, clearcoatRoughness: 0.06 }),
-  flagshipBody: (c = 0x3b424c) => new THREE.MeshPhysicalMaterial({
-    color: c,
-    metalness: 0.90,
-    roughness: 0.13,
-    roughnessMap: flakeMap(),
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06
-  }),
-  darkGunmetalChrome: (c = 0x2c333d) => new THREE.MeshPhysicalMaterial({
-    color: c,
-    metalness: 0.92,
-    roughness: 0.11,
-    roughnessMap: flakeMap(),
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.045,
-    envMapIntensity: 1.25
-  }),
+  flagshipBody: (c = 0x3b424c) => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: c,
+      metalness: 0.90,
+      roughness: 0.13,
+      roughnessMap: flakeMap(),
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06
+    });
+    return applyCncBrushedFinish(m, { repeat: [1.9, 1.2], tint: c, bumpScale: 0.0006 });
+  },
+  darkGunmetalChrome: (c = 0x2c333d) => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: c,
+      metalness: 0.92,
+      roughness: 0.11,
+      roughnessMap: flakeMap(),
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.045,
+      envMapIntensity: 1.25
+    });
+    return applyCncBrushedFinish(m, { repeat: [1.8, 1.1], tint: c, bumpScale: 0.00055 });
+  },
   anod: (c = 0xb8862e) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.24, clearcoat: 0.45, clearcoatRoughness: 0.12 }),
   champagne: (c = 0xd1a654) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.18, clearcoat: 0.55, clearcoatRoughness: 0.08 }),
   nitrideGold: (c = 0xe0b85a) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 1, roughness: 0.14, clearcoat: 0.72, clearcoatRoughness: 0.05 }),
@@ -948,6 +975,7 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
       srgb: false,
       onApply: (mat) => { mat.bumpScale = 0.00075; }
     });
+    applyDiamondKnurlNormal(ccMat, { repeat: [1.7, 1.7], scale: 0.92 });
     const cc = latheX([[0, 0], [0.0056, 0], [0.0064, -0.0028], [0.0060, -0.0050], [0, -0.0062]], ccMat, 28);
     cc.position.set(-HALF - 0.0078, SY + 0.002, -0.011);
     body.add(cc);
@@ -1480,7 +1508,9 @@ export function flyReel({ lineColor = 0xd6e84a, backing = 0xf2efe6, frameColor =
   for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.5; const p = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0075, 0.0012, 20), M.rubber()); p.rotation.z = Math.PI / 2; p.position.set(-Wd / 2 - 0.0046, CY + Math.cos(a) * 0.027, Math.sin(a) * 0.027); body.add(p); }
   for (const a of [Math.PI * 0.75, Math.PI * 1.25, Math.PI]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, Wd + 0.006, 10), fm); p.rotation.z = Math.PI / 2; p.position.set(0, CY + Math.cos(a) * (R + 0.001), Math.sin(a) * (R + 0.001)); body.add(p); }
   // drag knob on the back plate
-  const dk = latheX([[0, 0], [0.011, 0], [0.012, 0.004], [0.01, 0.008], [0, 0.0085]], am, 28); dk.rotation.z = Math.PI / 2; dk.position.set(-Wd / 2 - 0.004, CY, 0); body.add(dk);
+  const dkMat = M.champagne(accent);
+  applyDiamondKnurlNormal(dkMat, { repeat: [1.6, 1.6], scale: 0.88 });
+  const dk = latheX([[0, 0], [0.011, 0], [0.012, 0.004], [0.01, 0.008], [0, 0.0085]], dkMat, 28); dk.rotation.z = Math.PI / 2; dk.position.set(-Wd / 2 - 0.004, CY, 0); body.add(dk);
   for (let i = 0; i < 3; i++) {
     const trim = new THREE.Mesh(new THREE.TorusGeometry(0.031 + i * 0.0032, 0.00034, 6, 44), am);
     trim.rotation.y = Math.PI / 2;

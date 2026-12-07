@@ -1038,19 +1038,34 @@ export function createLure(kind) {
     const tail = new THREE.Group(); tail.position.z = -0.032;
     const tailRing = splitRing(0.0021); tailRing.rotation.x = Math.PI / 2; tail.add(tailRing);
     const tr = trebleHook(0.75); tr.rotation.x = Math.PI / 2; tr.position.z = -0.002; tail.add(tr);
-    const fm = new THREE.MeshStandardMaterial({ color: 0xf6f3ea, side: THREE.DoubleSide, roughness: 0.9, transparent: true, opacity: 0.92 });
+    const hackleMap = customCutoutAlphaTex('lure_feathered_tail_hackle_cutout', {
+      size: 512,
+      low: 10,
+      high: 44,
+      chromaWeight: 0.58,
+      clampEdge: true
+    });
+    const fm = new THREE.MeshStandardMaterial({
+      map: hackleMap,
+      alphaMap: hackleMap,
+      color: 0xf6f3ea,
+      side: THREE.DoubleSide,
+      roughness: 0.9,
+      transparent: true,
+      alphaTest: 0.12,
+      depthWrite: false
+    });
     const flashM = MAT.gold();
-    for (let i = 0; i < 8; i++) {
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.0038, 0.026, 1, 4), fm);
-      const a = (i / 8) * Math.PI * 2;
-      f.position.set(Math.cos(a) * 0.002, Math.sin(a) * 0.002, -0.013); f.rotation.set(Math.PI / 2 + Math.sin(a) * 0.15, Math.cos(a) * 0.15, a);
+    for (let i = 0; i < 4; i++) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.020, 0.024, 1, 3), fm);
+      const a = (i / 4) * Math.PI * 2;
+      f.position.set(Math.cos(a) * 0.0016, Math.sin(a) * 0.0016, -0.0135);
+      f.rotation.set(Math.PI / 2 + Math.sin(a) * 0.10, Math.cos(a) * 0.12, a * 0.5);
       tail.add(f);
-      if (i % 2 === 0) {
-        const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.00014, 0.00014, 0.028, 4), flashM);
-        fl.rotation.set(Math.PI / 2 + Math.sin(a) * 0.1, 0, Math.cos(a) * 0.1);
-        fl.position.set(Math.cos(a) * 0.0018, Math.sin(a) * 0.0018, -0.015);
-        tail.add(fl);
-      }
+      const fl = new THREE.Mesh(new THREE.CylinderGeometry(0.00014, 0.00014, 0.028, 4), flashM);
+      fl.rotation.set(Math.PI / 2 + Math.sin(a) * 0.1, 0, Math.cos(a) * 0.1);
+      fl.position.set(Math.cos(a) * 0.0018, Math.sin(a) * 0.0018, -0.015);
+      tail.add(fl);
     }
     g.add(body, cup, cupRim, noseEye, tie, swivel, snap, t1, tail);
     let flow = 0;
@@ -1090,7 +1105,31 @@ export function createLure(kind) {
     const tr = trebleHook(0.8); tr.rotation.x = Math.PI / 2; tr.position.z = -0.0022; tailRig.add(tr);
     const dress = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.02, 10, 3, true), new THREE.MeshStandardMaterial({ color: 0xc8402a, side: THREE.DoubleSide, roughness: 1 }));
     dress.rotation.x = -Math.PI / 2; dress.position.z = -0.003; tailRig.add(dress);
-    const skirt = siliconeSkirt(0.0024, 0.024, 24);
+    const skirtMap = customCutoutAlphaTex('lure_silicone_skirt_chartreuse_cutout', {
+      size: 512,
+      low: 10,
+      high: 44,
+      chromaWeight: 0.58,
+      clampEdge: true
+    });
+    const skirt = new THREE.Group();
+    const skirtMat = new THREE.MeshStandardMaterial({
+      map: skirtMap,
+      alphaMap: skirtMap,
+      color: 0xe8f472,
+      side: THREE.DoubleSide,
+      roughness: 0.82,
+      transparent: true,
+      alphaTest: 0.12,
+      depthWrite: false
+    });
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const card = new THREE.Mesh(new THREE.PlaneGeometry(0.022, 0.020, 1, 3), skirtMat);
+      card.position.set(Math.cos(a) * 0.0025, Math.sin(a) * 0.0025, -0.010);
+      card.rotation.set(Math.PI / 2 + Math.sin(a) * 0.12, 0, a);
+      skirt.add(card);
+    }
     skirt.position.z = -0.0054;
     tailRig.add(skirt);
     g.add(wire, eyeLoop, swivel, snap, ...beads, bodyB, bladeArm, rearEye, tailRig);
