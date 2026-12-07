@@ -225,14 +225,14 @@ export function createFightHud(h, game) {
       let urgentPump = false;
       if (f.grinding) {
         wantCls += ' grind';
-        wantTxt = Z ? '⚠ 红区过载 · 松开左键' : '⚠ Red Zone · Release LMB';
+        wantTxt = Z ? '● 红区过载 · 松开左键' : '● Red Zone · Release LMB';
         urgentPump = true;
       } else if (f.dualCoop) {
         wantCls += ' wind';
-        wantTxt = Z ? '⚡ 双键连携 · 自动抽收中' : '⚡ Dual-Hold · Auto Pump & Wind';
+        wantTxt = Z ? '◆ 双键连携 · 自动抽收中' : '◆ Dual-Hold · Auto Pump & Wind';
       } else if (f.windWindow && game.input && game.input.down) {
         wantCls += ' wind';
-        wantTxt = Z ? '↻ 压竿快收 2×' : '↻ Fast Wind 2×';
+        wantTxt = Z ? '▼ 压竿快收 2×' : '▼ Fast Wind 2×';
       } else if (f.pumpTopped || (!f.pumpLift && (f.windWindow || (f.pumpSlack || 0) > 0.025))) {
         wantCls += ' drop';
         wantTxt = Z ? '▼ 松右键 · 按左键快收' : '▼ Drop & Hold LMB';
@@ -285,23 +285,32 @@ export function createFightHud(h, game) {
     const tag = fishbar.querySelector('.txt'), arrow = fishbar.querySelector('.arrow'), key = fishbar.querySelector('.cap.land');
 
     let nextTag = '', nextArrow = '', nextKey = '', urgentTag = false;
+    const isTouch = !!(game.input && game.input.touch);
     if (f.canLand) {
       if (landTool === 'harpoon') {
-        nextTag = Z ? '🔱 巨物翻白 · 投掷青铜鱼叉！' : '🔱 Giant Spent · Throw Bronze Harpoon!';
-        nextKey = game.input.touch ? (Z ? '投鱼叉' : 'Harpoon') : (Z ? '空格' : 'Space');
+        nextTag = isTouch
+          ? (Z ? '【鱼叉】巨物翻白 · 点按钮刺鱼叉' : '[Harpoon] Giant spent · Tap Harpoon')
+          : (Z ? '【鱼叉】巨物翻白 · 按空格刺鱼叉' : '[Harpoon] Giant spent · Press Space');
+        nextKey = isTouch ? (Z ? '投掷鱼叉' : 'Harpoon') : (Z ? '空格' : 'Space');
       } else if (landTool === 'gaff') {
-        nextTag = Z ? '🪝 大鱼靠岸 · 下不锈钢搭钩！' : '🪝 Big Fish Close · Set Steel Gaff!';
-        nextKey = game.input.touch ? (Z ? '下搭钩' : 'Gaff') : (Z ? '空格' : 'Space');
+        nextTag = isTouch
+          ? (Z ? '【搭钩】大鱼靠岸 · 点按钮下搭钩' : '[Gaff] Big fish close · Tap Gaff')
+          : (Z ? '【搭钩】大鱼靠岸 · 按空格下搭钩' : '[Gaff] Big fish close · Press Space');
+        nextKey = isTouch ? (Z ? '下搭钩' : 'Gaff') : (Z ? '空格' : 'Space');
       } else if (landTool === 'swing') {
-        nextTag = Z ? '乏了 · 飞鱼上岸' : 'Spent · Swing in';
-        nextKey = game.input.touch ? (Z ? '点飞鱼' : 'Swing') : (Z ? '空格' : 'Space');
+        nextTag = isTouch
+          ? (Z ? '乏了 · 点按钮飞鱼上岸' : 'Spent · Tap Swing')
+          : (Z ? '乏了 · 按空格飞鱼上岸' : 'Spent · Press Space to swing');
+        nextKey = isTouch ? (Z ? '飞鱼上岸' : 'Swing') : (Z ? '空格' : 'Space');
       } else {
-        nextTag = Z ? '翻白了 · 下抄网' : 'Spent · Net it';
-        nextKey = game.input.touch ? (Z ? '点抄网' : 'Net') : (Z ? '空格' : 'Space');
+        nextTag = isTouch
+          ? (Z ? '翻白了 · 点按钮下抄网' : 'Spent · Tap Net')
+          : (Z ? '翻白了 · 按空格下抄网' : 'Spent · Press Space to net');
+        nextKey = isTouch ? (Z ? '下抄网' : 'Net') : (Z ? '空格' : 'Space');
       }
       urgentTag = true;
     } else if (v > 0.92) {
-      nextTag = Z ? '⚠ 红区！松手放线' : '⚠ Red zone! Ease off';
+      nextTag = Z ? '【红区】拉力过载 · 松手放线' : '[Red Zone] Ease off!';
       urgentTag = true;
     } else if (f.behaviour === 'jump') {
       nextTag = Z ? '跃出水面 · 松手护线' : 'Jumping · Ease off';
@@ -329,7 +338,7 @@ export function createFightHud(h, game) {
     const covActive = !f.canLand && (!!f.coverTarget || !!f.inCover);
     coverAlert.classList.toggle('on', covActive);
     if (covActive) {
-      const dirWord = (f.coverSide || 1) < 0 ? (Z ? '⬅ 鼠标往左带' : '⬅ Pull Left') : (Z ? '➡ 鼠标往右带' : '➡ Pull Right');
+      const dirWord = (f.coverSide || 1) < 0 ? (Z ? '← 鼠标往左带' : '← Pull Left') : (Z ? '→ 鼠标往右带' : '→ Pull Right');
       const liftWord = tai ? (Z ? '按住左键抬竿' : 'Hold LMB') : (Z ? '按住右键扬竿' : 'Hold RMB');
       const alertMsg = f.inCover
         ? (Z ? `${dirWord} + ${liftWord} · 拔出障碍区！` : `${dirWord} + ${liftWord} · Pull clear!`)

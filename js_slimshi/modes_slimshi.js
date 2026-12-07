@@ -1250,7 +1250,7 @@ export function createTai(game) {
       const ck = R.fight ? R.fight.close || 0 : 0;
       pitchT = inp.down ? lerp(0.52, 1.18, ck) : lerp(0.12, 1.0, ck);
     } else if (R.state === 'landing') {
-      pitchT = 0.95;
+      pitchT = 0.74;
     }
     R.pitch = damp(R.pitch, pitchT, R.state === 'casting' || R.state === 'striking' ? 18 : 6, dt);
     const axis = yawDir(R.yaw, R.pitch, V[2]);
@@ -1459,6 +1459,8 @@ export function createTai(game) {
         if (f.result) return R.lose(f.result);
         if (f.canLand) bus.emit('hint', 'land'); else bus.emit('hint', 'taiFight');
         if (f.canLand && inp.space) R.land();
+      } else if (f) {
+        f.tension = damp(f.tension, 0.06, 6, dt);
       }
       // fish position: out from the tip toward its heading, deep or near the surface
       const out = yawDir(R.yaw + f.lateral * 0.6, 0, V[10]);
@@ -1498,8 +1500,22 @@ export function createTai(game) {
       R.lineMode = 'load';
       const footF = V[15].copy(fl).addScaledVector(toTip, -0.12);
       rigBelow(footF, mouthT, false);
-      // rod load points at the fish
-      rodForce.subVectors(fl, tip).normalize().multiplyScalar(f.tension * 9.8);
+      // rod load points at the fish (blended chord + tip direction to prevent tip feedback oscillation)
+      {
+        const dTip = V[3].subVectors(fl, tip);
+        const sp = dTip.length();
+        if (sp > 1e-4) dTip.multiplyScalar(1 / sp); else dTip.set(0, -1, 0);
+        const anch = V[4].copy(rod.base).addScaledVector(rod.axis, poleLen * 0.55);
+        const dCh = V[5].subVectors(fl, anch);
+        const cl = dCh.length();
+        const cw = cl > 1e-4 ? clamp((sp - poleLen * 0.25) / (poleLen * 0.55), 0, 0.5) : 0;
+        if (cw > 0) {
+          dCh.multiplyScalar(1 / cl);
+          rodForce.copy(dTip).lerp(dCh, cw);
+          if (rodForce.lengthSq() < 1e-6) rodForce.copy(dTip); else rodForce.normalize();
+        } else rodForce.copy(dTip);
+        rodForce.multiplyScalar(f.tension * 9.8);
+      }
       R.tension = f.tension;
       if (R.state === 'fight') fightFeel(R, game, f, inp, dt, R.floatPos.copy(fl), 0, 0);
     }
@@ -1508,7 +1524,8 @@ export function createTai(game) {
       rodForce.set(0, -0.3, 0);
       if (R.state === 'ready' || R.state === 'casting') rodForce.set(0, -0.6 - (R.state === 'casting' ? 4 * Math.max(0, 0.4 - (R.castT || 0)) : 0), 0);
     }
-    rod.load(rodForce, (R.state === 'casting' ? clamp(0.35 - (R.castT || 0), 0, 0.3) * 1.5 : 0) + (R.biteNod || 0));
+    const taiFree = R.state === 'ready' || R.state === 'casting' || R.state === 'striking';
+    rod.load(rodForce, (R.state === 'casting' ? clamp(0.35 - (R.castT || 0), 0, 0.3) * 1.5 : 0) + (R.biteNod || 0), taiFree ? { freeImpulse: true } : null);
     rod.update(dt);
     stepLine(dt);
   };
@@ -1521,7 +1538,13 @@ export function createTai(game) {
     const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
     const a = rodLine.ring, span = a.distanceTo(end);
     line.loadKg = null;
-    if (R.lineMode === 'load' && R.fight) line.loadKg = Math.max(0.02, R.fight.tension);
+    if (R.lineMode === 'load' && R.fight) {
+      if (R.state === 'landing' && R.fight.tension <= 0.14) {
+        line.length = span + smooth(0.14, 0.06, R.fight.tension) * 0.036;
+      } else {
+        line.loadKg = Math.max(0.02, R.fight.tension);
+      }
+    }
     else if (R.lineMode === 'set') line.length = Math.max(span, R.lineSet || span);
     else if (R.lineMode === 'fly') line.length = span * 1.02 + 0.03;
     else line.length = span + 0.02;
@@ -1539,6 +1562,7 @@ export function createTai(game) {
 
   R.land = () => {
     R.state = 'landing';
+    setContinuous({});
     R.landPos = R.fishPos.clone();
     R.landPos.y = water.heightAt(R.landPos.x, R.landPos.z, game.time) - 0.05;
     sfx.splash(0.6);
@@ -1735,7 +1759,7 @@ export function createLureMode(game) {
     R.followers = [];
     if (R.pendingModel) { if (R.pendingModel.group.parent) scene.remove(R.pendingModel.group); disposeTree(R.pendingModel.group); R.pendingModel = null; }
     reel.setBail(false);
-    R.pendingBite = null; R.lureNod = 0;
+    R.pendingBite = null; R.lureNod = 0; R.linePullKg = 0; R.tension = 0;
     R.backlash = 0; R.overrun = 0; R.nestT = 0; R.nestSplash = false;
     if (reel.setNest) reel.setNest(0);
     bus.emit('hint', 'lureReady');
@@ -1921,7 +1945,7 @@ export function createLureMode(game) {
       pitchT = inp.down ? 0.55 : 0.2;
       // holding loads the line; a sharp pop (right click) is the classic way to free a hook
       R.snagLoad = clamp(R.snagLoad + (inp.down ? 0.55 : -0.8) * dt, 0, 1.4);
-      R.tension = 0.4 + R.snagLoad * 3.2;
+      R.tension = 0.35 + R.snagLoad * 2.4;
       if (R.line) R.line.vib = Math.max(R.line.vib || 0, R.snagLoad * 0.5);
       setContinuous({ creak: R.snagLoad * 0.6, sing: R.snagLoad * 0.5 });
       if (inp.rightPressed) { sfx.whoosh(0.3); if (Math.random() < 0.28 + (R.snagItem && R.snagItem.weeds ? 0.25 : 0)) return R.unsnag(true); }
@@ -2009,8 +2033,7 @@ export function createLureMode(game) {
       // the first turns of the handle only take up the slack the cast left; the lure moves once
       // the line is tight
       const spanL = rod.tipPos.distanceTo(R.lurePos);
-      const slackNow = Math.max(0, R.lineOut - spanL);
-      const pullK = clamp(1 - (slackNow - 0.03) / 0.25, 0, 1);
+      const pullK = clamp(1 - Math.max(0, R.lineOut - spanL - 0.01) / 0.16, 0, 1);
       R.lureVel.x = damp(R.lureVel.x, toTip.x * speed * pullK, 4, dt);
       R.lureVel.z = damp(R.lureVel.z, toTip.z * speed * pullK, 4, dt);
       if (inp.rightPressed) {
@@ -2118,9 +2141,11 @@ export function createLureMode(game) {
         if (f.result) return R.lose(f.result);
         bus.emit('hint', f.canLand ? 'land' : 'fight');
         if (f.canLand && inp.space) R.land();
+      } else if (f) {
+        f.tension = damp(f.tension, 0.06, 6, dt);
       }
       pitchT = R.state === 'landing'
-        ? 0.95
+        ? 0.72
         : usePump
           ? (pumpLift ? 0.92 : (f.canLand ? 0.76 : (inp.down ? 0.16 : 0.22)))
           : lerp(inp.down ? 0.62 : 0.42, 0.95, f.close || 0);
@@ -2150,7 +2175,7 @@ export function createLureMode(game) {
       // the hook-set: the fish is placed so its jaw is where the lure was — no jump of the line
       if (R.hookAt) { const d = (R._hk || (R._hk = new THREE.Vector3())).subVectors(R.hookAt, mouthL); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); mouthL.add(d); R.hookAt = null; }
       R.lurePos.copy(mouthL);
-      reel.turn(!f.paying && inp.down ? 14 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
+      reel.turn(R.state === 'fight' && !f.paying && inp.down ? 14 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
       { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
       R.tension = f.tension;
       if (R.state === 'fight') fightFeel(R, game, f, inp, dt, lineEntry(line, water, game.time), !f.paying && inp.down ? 0.8 * (inp.gearMul || 1) : 0, f.paying ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.3) + 0.4, 0, 1) : 0);
@@ -2164,21 +2189,75 @@ export function createLureMode(game) {
     finishLure(dt, inp, b, pitchT);
   };
 
+  const LURE_DRAG_KG = { vib: 0.32, spinner: 0.26, minnow: 0.22, popper: 0.18, jig: 0.16, softbait: 0.12 };
   function finishLure(dt, inp, b, pitchT) {
-    const tip = rod.tipPos;
     R.lureNod = Math.max(0, (R.lureNod || 0) - dt * 3.8);
     const pitchRate = R.state === 'casting' ? 22 : R.state === 'ready' && R.charge > 0 ? 11 : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 5.6 : 8.2) : 7;
     R.pitch = damp(R.pitch, pitchT, pitchRate, dt);
     const axis = yawDir(R.yaw, R.pitch, V[10]);
     rod.pose(b, axis);
-    // load the rod with the line
+    // Unified physical line tension (kgf) coupling rod blank bend and line catenary tightness
+    if (R.state === 'fight') {
+      R.linePullKg = R.fight ? R.fight.tension : (R.tension || 0);
+      R.tension = R.linePullKg;
+    } else if (R.state === 'landing') {
+      const landT = damp(R.fight ? R.fight.tension : (R.tension || 0.06), 0.06, 6, dt);
+      if (R.fight) R.fight.tension = landT;
+      R.tension = landT;
+      R.linePullKg = landT;
+    } else if (R.state === 'snag') {
+      R.linePullKg = 0.35 + (R.snagLoad || 0) * 2.4;
+      R.tension = R.linePullKg;
+    } else if (R.state === 'bite') {
+      R.linePullKg = 0.75 + (R.lureNod || 0) * 1.9;
+      R.tension = R.linePullKg;
+    } else if (R.state === 'retrieve') {
+      const spanNow = rod.tipPos.distanceTo(R.lurePos);
+      const pullK = R.bailOpen ? 0 : clamp(1 - Math.max(0, R.lineOut - spanNow - 0.01) / 0.16, 0, 1);
+      const vmagNow = Math.hypot(R.lureVel.x, R.lureVel.z);
+      const dtTw = R.lastTwitch != null ? R.t - R.lastTwitch : 99;
+      const baseDrag = LURE_DRAG_KG[lureDef.id] ?? 0.18;
+      const reelActive = (!R.bailOpen && inp.down) ? 1 : 0;
+      const moveK = Math.max(reelActive * 0.85, clamp((vmagNow - 0.05) / 0.65, 0, 1));
+      const twitchPull = (!R.bailOpen && dtTw >= 0 && dtTw < 0.28) ? (1 - dtTw / 0.28) * (lureDef.id === 'popper' ? 0.22 : 0.16) : 0;
+      const nodPull = (R.lureNod || 0) * 1.05;
+      const rawRetrieveKg = pullK * (baseDrag * moveK + twitchPull + nodPull);
+      R.linePullKg = damp(R.linePullKg || 0, rawRetrieveKg, rawRetrieveKg > (R.linePullKg || 0) ? 18 : 10, dt);
+      if (R.bailOpen || pullK < 0.02 || (rawRetrieveKg < 0.01 && R.linePullKg < 0.055)) R.linePullKg = 0;
+      R.tension = R.linePullKg;
+    } else {
+      R.linePullKg = 0;
+      R.tension = 0;
+    }
+    // Load the rod: free impulse on ready/casting; smooth chord + tip blended pull when line is taut
     const force = V[11];
-    if (R.state === 'fight' || R.state === 'landing' || R.state === 'snag') force.subVectors(R.lurePos, rod.tipPos).normalize().multiplyScalar(R.tension * 9.8);
-    else if (R.state === 'bite') force.subVectors(R.lurePos, rod.tipPos).normalize().multiplyScalar(6.5 + (R.lureNod || 0) * 18);
-    else if (R.state === 'retrieve') force.subVectors(R.lurePos, rod.tipPos).normalize().multiplyScalar((inp.down ? 0.8 : 0.2) + (R.lureNod || 0) * 9);
-    else force.set(0, -0.3, 0);
-    const baseExtra = R.state === 'ready' ? R.charge * 0.25 : R.state === 'casting' && R.castT < 0.2 ? 0.5 : 0;
-    rod.load(force, baseExtra + (R.state === 'retrieve' || R.state === 'bite' ? (R.lureNod || 0) : 0));
+    const freeCast = R.state === 'ready' || R.state === 'casting';
+    if (freeCast) {
+      force.set(0, -0.3, 0);
+      const baseExtra = R.state === 'ready' ? R.charge * 0.25 : R.castT < 0.2 ? 0.5 : 0;
+      rod.load(force, baseExtra, { freeImpulse: true });
+    } else if (R.linePullKg > 0.06) {
+      const dTip = V[0].subVectors(R.lurePos, rod.tipPos);
+      const span = dTip.length();
+      if (span > 1e-4) dTip.multiplyScalar(1 / span); else dTip.set(0, -1, 0);
+      const anchor = V[1].copy(rod.base).addScaledVector(rod.axis, rod.length * 0.55);
+      const dChord = V[2].subVectors(R.lurePos, anchor);
+      const cLen = dChord.length();
+      const cw = cLen > 1e-4 ? clamp((span - rod.length * 0.35) / (rod.length * 0.65), 0, 0.55) : 0;
+      if (cw > 0) {
+        dChord.multiplyScalar(1 / cLen);
+        force.copy(dTip).lerp(dChord, cw);
+        if (force.lengthSq() < 1e-6) force.copy(dTip); else force.normalize();
+      } else {
+        force.copy(dTip);
+      }
+      force.multiplyScalar(R.linePullKg * 9.8);
+      const nodExtra = (R.state === 'retrieve' || R.state === 'bite') ? (R.lureNod || 0) * 0.45 : 0;
+      rod.load(force, nodExtra);
+    } else {
+      force.set(0, -0.25, 0);
+      rod.load(force, 0);
+    }
     rod.update(dt);
     // line
     // the lure: it swims nose first along its motion; paused or sinking it hangs by its weight
@@ -2244,16 +2323,26 @@ export function createLureMode(game) {
     lure.group.rotateY(Math.sin(R.t * 18 + 1.2) * 0.12 * wob + twitchYaw);
     lure.group.updateMatrixWorld(true);
     const tieW = R.state === 'fight' || R.state === 'landing' ? R.lurePos : (R.tieW || (R.tieW = new THREE.Vector3())).copy(lure.tieLocal).applyMatrix4(lure.group.matrixWorld);
-    if (R.state === 'snag') R.lineOut = rod.tipPos.distanceTo(R.lurePos) * (1.0 - R.snagLoad * 0.004);
     // the line runs from the tip-top's ring (posed this frame) to the lure's tie or the jaw
     rodLine.update();
-    const fighting = (R.state === 'fight' || R.state === 'landing') && R.fight;
-    line.loadKg = fighting ? Math.max(0.02, R.fight.tension) : null;
-    if (!fighting) line.length = R.lineOut;
+    const ringSpan = rodLine.ring.distanceTo(tieW);
+    if (R.state === 'snag') R.lineOut = ringSpan;
+    else if (R.state === 'retrieve' && !R.bailOpen && !inp.down && R.linePullKg <= 0.06) {
+      R.lineOut = Math.max(R.lineOut, ringSpan + 0.018);
+    }
+    const landingSoft = R.state === 'landing' && R.linePullKg <= 0.14;
+    line.loadKg = (!landingSoft && R.linePullKg > 0.06) ? R.linePullKg : null;
+    if (line.loadKg == null) {
+      line.length = landingSoft
+        ? ringSpan + smooth(0.14, 0.06, R.linePullKg) * 0.036
+        : Math.max(ringSpan, R.lineOut);
+    }
     line.sink = R.state !== 'casting';
     const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
     line.step(dt, rodLine.ring, endEase.step(tieW, dt, changed), { time: game.time });
-    if (fighting) R.lineOut = line.length;
+    if (R.state === 'fight' || R.state === 'landing' || R.state === 'snag' || R.state === 'bite') {
+      R.lineOut = line.length;
+    }
     // the spool shows what is left on it: the same line-out number the rope is drawn from
     if (reel.setLineOut) reel.setLineOut(R.lineOut);
     if (lure.actionPart) lure.actionPart.rotation.z += dt * 40 * wob;
@@ -2366,6 +2455,7 @@ export function createLureMode(game) {
   };
   R.land = () => {
     R.state = 'landing';
+    setContinuous({});
     R.landPos = R.fishPos.clone();
     R.landPos.y = water.heightAt(R.landPos.x, R.landPos.z, game.time) - 0.05;
     bus.emit('landing', { pos: R.landPos.clone(), c: R.catch });

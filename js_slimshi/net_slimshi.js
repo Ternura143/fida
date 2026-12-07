@@ -9,10 +9,10 @@
    a fish lying curled in it (a bent-spine multi-capsule push-out), so even a 1.2 m+ giant fish
    never pokes tail or fins through the mesh.
 
-   Dynamic sizing: fitTo(lengthM) scales only the hoop & bag (s = clamp(lengthM / 0.52, 0.85, 2.35))
+   Dynamic sizing: fitTo(lengthM) scales only the hoop & bag (s = clamp(effL / 0.50, 0.90, 1.68))
    anchored right at the yoke's clamp nose while keeping the carbon shaft & EVA grip at true
    hand-diameter, and multiplies the bag texture repeat by s so individual rubberized mesh cells
-   stay at ~1.8–2.2 cm physical size rather than coarsening into thick rope.
+   stay at ~2.0–2.4 cm physical size rather than coarsening into thick rope.
 
    Frame: the root sits at the yoke; +z runs up the handle toward the hand; the head lies
    along -z. pose(grip, hoop) places it; update(dt, t, opts) moves the bag. */
@@ -27,14 +27,17 @@ const Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion();
 const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
 
 // Base UV tiling at s = 1.0 (hoop ~0.60 x 0.62 m, circumference ~1.88 m, arc depth ~0.68 m).
-// meshTexture() draws 4 diamond cells per UV unit, so (22, 8.5) gives 88 cells around the rim
-// (~2.13 cm at rim, ~1.85 cm mid-bag) and 34 cells down the profile (~2.00 cm). Multiplying
-// repeat by s keeps physical cell size locked at ~1.8–2.2 cm for every net scale.
-const BASE_REP_U = 22;
-const BASE_REP_V = 8.5;
+// getSharedMeshTexture() draws 4 diamond cells per UV unit, so (20, 7.5) gives 80 cells around
+// the rim (~2.3 cm) and 30 cells down the profile (~2.2 cm) with soft anti-aliased rubber strands.
+const BASE_REP_U = 20;
+const BASE_REP_V = 7.5;
 
 let sharedMeshTex = null;
 let sharedEvaTex = null;
+
+function isFiniteVec3(v) {
+  return !!(v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+}
 
 function getSharedMeshTexture() {
   if (sharedMeshTex) return sharedMeshTex;
@@ -42,19 +45,20 @@ function getSharedMeshTexture() {
   const c = document.createElement('canvas'); c.width = c.height = SZ;
   const g = c.getContext('2d');
   g.clearRect(0, 0, SZ, SZ);
-  // Subtle RGB bleed in transparent texels prevents dark fringes under mipmapping; alpha stays 0
+  // Pre-fill RGB in transparent texels to match rubber strand tone so mipmaps never produce dark/light fringes
   const img = g.createImageData(SZ, SZ);
   const d = img.data;
-  for (let i = 0; i < d.length; i += 4) { d[i] = 28; d[i + 1] = 38; d[i + 2] = 32; d[i + 3] = 0; }
+  for (let i = 0; i < d.length; i += 4) { d[i] = 30; d[i + 1] = 40; d[i + 2] = 35; d[i + 3] = 0; }
   g.putImageData(img, 0, 0);
 
-  // Knotless coated nylon-rubber mesh: two families of rounded strands + subtle moulded node beads
+  // Softly feathered knotless silicone/rubber-coated mesh: multi-pass AA gradient eliminates FBO subpixel noise
   g.lineCap = 'round';
   g.lineJoin = 'round';
   for (const [w, col] of [
-    [22, 'rgba(14,20,17,0.98)'],
-    [13, 'rgba(38,50,43,1.0)'],
-    [5.5, 'rgba(74,92,82,0.92)']
+    [28, 'rgba(22,30,26,0.24)'],
+    [20, 'rgba(26,36,31,0.62)'],
+    [12.5, 'rgba(36,48,41,0.90)'],
+    [5.0, 'rgba(68,84,75,0.48)']
   ]) {
     g.lineWidth = w; g.strokeStyle = col;
     for (let k = -SZ; k <= SZ * 2; k += STEP) {
@@ -62,17 +66,25 @@ function getSharedMeshTexture() {
       g.beginPath(); g.moveTo(k, SZ); g.lineTo(k + SZ, 0); g.stroke();
     }
   }
-  // Flat knotless intersections (slight rubberized cushion at each crossing)
-  g.fillStyle = 'rgba(46,60,52,0.95)';
+  // Soft moulded knotless intersections
   const half = STEP / 2;
-  for (let y = 0; y <= SZ; y += half) {
-    const odd = ((y / half) | 0) & 1;
-    for (let x = odd ? half : 0; x <= SZ; x += STEP) {
-      g.beginPath(); g.arc(x, y, 9.5, 0, Math.PI * 2); g.fill();
+  for (const [rad, col] of [
+    [12.0, 'rgba(28,38,33,0.34)'],
+    [8.2, 'rgba(42,56,48,0.86)']
+  ]) {
+    g.fillStyle = col;
+    for (let y = 0; y <= SZ; y += half) {
+      const odd = ((y / half) | 0) & 1;
+      for (let x = odd ? half : 0; x <= SZ; x += STEP) {
+        g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+      }
     }
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
   t.anisotropy = 8;
   t.colorSpace = THREE.SRGBColorSpace;
   t.userData = { shared: true };
@@ -161,6 +173,12 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   // Clone lightweight Texture metadata around the shared canvas so this net owns an independent
   // repeat transform without duplicating pixel memory or affecting any other net/material.
   const bagMap = getSharedMeshTexture().clone();
+  bagMap.wrapS = bagMap.wrapT = THREE.RepeatWrapping;
+  bagMap.minFilter = THREE.LinearMipmapLinearFilter;
+  bagMap.magFilter = THREE.LinearFilter;
+  bagMap.generateMipmaps = true;
+  bagMap.anisotropy = 8;
+  bagMap.colorSpace = THREE.SRGBColorSpace;
   bagMap.needsUpdate = true;
   bagMap.userData = { shared: true };
   bagMap.repeat.set(BASE_REP_U, BASE_REP_V);
@@ -173,8 +191,14 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     collar: new THREE.MeshStandardMaterial({ color: 0x8c6a2a, metalness: 0.9, roughness: 0.35 }),
     eva: new THREE.MeshStandardMaterial({ map: getSharedEvaTexture(), roughness: 0.92 }),
     bag: new THREE.MeshStandardMaterial({
-      map: bagMap, alphaTest: 0.32, alphaToCoverage: true,
-      side: THREE.DoubleSide, roughness: 0.62, metalness: 0
+      map: bagMap,
+      transparent: true,
+      opacity: 0.88,
+      alphaTest: 0.08,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      roughness: 0.72,
+      metalness: 0
     })
   };
 
@@ -308,7 +332,12 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     return out.set((pos[o0] + pos[o1]) / 2, (pos[o0 + 1] + pos[o1 + 1]) / 2, (pos[o0 + 2] + pos[o1 + 2]) / 2);
   }
 
-  root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  // Only solid aluminum hoop, yoke, and carbon pole cast clean shadows; the fine mesh bag must
+  // never enter the sun shadow map (Nyquist moiré cobwebs) or planar water reflection FBO.
+  root.traverse((o) => { if (o.isMesh && o !== bag) o.castShadow = true; });
+  bag.castShadow = false;
+  bag.receiveShadow = false;
+  bag.userData.noReflect = true;
 
   const net = {
     group: root,
@@ -320,31 +349,32 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     centre,
     maxReach: baseMaxReach,
 
-    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.94..2.68]).
-       Generous hoop diameter & bag depth margin accommodate both long slender predators
-       (hairtail, culter, pike) and deep high-backed species (red seabream, Wuchang bream). */
+    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.90..1.68],
+       up to ~1.0 m hoop span — giants >= 16 kg use heavy gaff / bronze harpoon). */
     fitTo(lengthM = 0.45, opts = null) {
-      const rawL = Math.max(0.15, Number(lengthM) || 0.45);
-      const bodyD = opts && typeof opts === 'object' && opts.bodyDepth ? Number(opts.bodyDepth) : 0;
-      const effL = Math.max(rawL, bodyD * 2.85);
-      const s = clamp(effL / 0.44, 0.94, 2.65);
+      const nLen = Number(lengthM);
+      const rawL = Number.isFinite(nLen) && nLen > 0 ? Math.max(0.15, nLen) : 0.45;
+      const nBodyD = opts && typeof opts === 'object' ? Number(opts.bodyDepth) : 0;
+      const bodyD = Number.isFinite(nBodyD) && nBodyD > 0 ? nBodyD : 0;
+      const effL = Math.max(rawL, bodyD * 2.65);
+      const s = clamp(effL / 0.50, 0.90, 1.68);
       curScale = s;
       net.scale = s;
       curHoopW = baseHoopW * s;
       curHoopL = baseHoopL * s;
-      // Roomy but proportional cradle depth (scales gently by s^0.82 so giant hoops never drag on the ground)
-      const depthScale = Math.pow(s, 0.82) * 1.12;
+      // Roomy but proportional cradle depth (scales gently by s^0.80 so large hoops never drag on the bank)
+      const depthScale = Math.pow(s, 0.80) * 1.08;
       curDepth = baseDepth * depthScale;
       // Tube gauge thickens modestly (sqrt) on heavy specimen hoops without looking bloated
-      const sTube = Math.pow(s, 0.52);
+      const sTube = Math.pow(s, 0.48);
       hoopGroup.scale.set(s, sTube, s);
       for (let i = 0; i < N; i++) {
         rim[i].set(rimBase[i].x * s, 0, NOSE_Z + rimBase[i].z * s);
       }
       centre.set(0, 0, NOSE_Z - curHoopL / 2);
       // Extend reach moderately so a large hoop clears banks and boat gunwales cleanly
-      net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.90;
-      // Scale mesh UV repeat proportionally so single mesh cell stays ~1.8–2.2 cm physically
+      net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.85;
+      // Scale mesh UV repeat proportionally so single mesh cell stays ~2.0–2.4 cm physically
       bagMap.repeat.set(BASE_REP_U * s, BASE_REP_V * depthScale);
       setLength(net.length);
       net.update(0, 0, { sway: 0 });
@@ -480,9 +510,12 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     /* place the net so the hoop's centre is at `hoopWp` and the handle runs to the hand at
        `gripW` (the hand ~18 cm from the butt) */
     pose(gripW, hoopWp) {
+      if (!isFiniteVec3(gripW) || !isFiniteVec3(hoopWp)) return;
       const p = T[0].copy(hoopWp);
       for (let it = 0; it < 3; it++) {
-        const z = T[1].subVectors(gripW, p).normalize();
+        const z = T[1].subVectors(gripW, p);
+        if (z.lengthSq() < 1e-6) z.set(0, 0, 1);
+        else z.normalize();
         let x = T[2].crossVectors(UP, z);
         if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
         x.normalize();
@@ -490,46 +523,65 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         M.makeBasis(x, y, z); root.quaternion.setFromRotationMatrix(M);
         root.position.copy(p); root.updateMatrixWorld(true);
         const c = head.localToWorld(T[4].copy(centre));
-        p.add(T[5].subVectors(hoopWp, c));
+        if (isFiniteVec3(c)) p.add(T[5].subVectors(hoopWp, c));
       }
+      if (!isFiniteVec3(p)) p.copy(hoopWp);
       root.position.copy(p); root.updateMatrixWorld(true);
-      setLength(gripW.distanceTo(p) + 0.18);
+      const span = gripW.distanceTo(p);
+      setLength((Number.isFinite(span) ? span : 1.5) + 0.18);
     },
 
     /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], r } in world space or null */
     update(dt, t, { wet = 0, load = null, sway = 1 } = {}) {
+      const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
+      const swaySafe = Number.isFinite(sway) ? sway : 0;
+      const tSafe = Number.isFinite(t) ? t : 0;
       head.updateMatrixWorld(true);
       Q.copy(head.getWorldQuaternion(Q)).invert();
       const g = T[6].set(0, -1, 0).applyQuaternion(Q);
       const back = T[7].set(0, 0.35, 1).normalize();
-      const dir = T[8].copy(g).multiplyScalar(1 - wet * 0.55).addScaledVector(back, wet * 0.55).normalize();
+      const dir = T[8].copy(g).multiplyScalar(1 - wetSafe * 0.55).addScaledVector(back, wetSafe * 0.55);
+      if (!isFiniteVec3(dir) || dir.lengthSq() < 1e-6) dir.set(0, -1, 0);
+      else dir.normalize();
 
       let la = null, lm = null, lb = null, lArc = null, lr = 0, sag = 1, lmid = null;
-      if (load && load.head && load.tail) {
+      if (load && isFiniteVec3(load.head) && isFiniteVec3(load.tail)) {
         la = head.worldToLocal(T[9].copy(load.head));
         lb = head.worldToLocal(T[10].copy(load.tail));
-        lr = load.r || 0.05;
-        if (load.arc && load.arc.length === 5) {
-          lArc = [
-            head.worldToLocal(T[27].copy(load.arc[0])),
-            head.worldToLocal(T[28].copy(load.arc[1])),
-            head.worldToLocal(T[29].copy(load.arc[2])),
-            head.worldToLocal(T[30].copy(load.arc[3])),
-            head.worldToLocal(T[31].copy(load.arc[4]))
-          ];
-          lm = lArc[2];
-          lmid = T[32].copy(lArc[0]).add(lArc[4]).multiplyScalar(0.25).addScaledVector(lm, 0.5);
-        } else if (load.mid) {
-          lm = head.worldToLocal(T[11].copy(load.mid));
-          lmid = T[32].copy(la).add(lb).multiplyScalar(0.25).addScaledVector(lm, 0.5);
+        lr = Number.isFinite(load.r) && load.r > 0 ? load.r : 0.05;
+        if (isFiniteVec3(la) && isFiniteVec3(lb)) {
+          const validArc = Array.isArray(load.arc) && load.arc.length === 5 && load.arc.every(isFiniteVec3);
+          if (validArc) {
+            lArc = [
+              head.worldToLocal(T[27].copy(load.arc[0])),
+              head.worldToLocal(T[28].copy(load.arc[1])),
+              head.worldToLocal(T[29].copy(load.arc[2])),
+              head.worldToLocal(T[30].copy(load.arc[3])),
+              head.worldToLocal(T[31].copy(load.arc[4]))
+            ];
+            if (lArc.every(isFiniteVec3)) {
+              lm = lArc[2];
+              lmid = T[32].copy(lArc[0]).add(lArc[4]).multiplyScalar(0.25).addScaledVector(lm, 0.5);
+            } else {
+              lArc = null;
+              lmid = T[32].copy(la).lerp(lb, 0.5);
+            }
+          } else if (isFiniteVec3(load.mid)) {
+            lm = head.worldToLocal(T[11].copy(load.mid));
+            lmid = isFiniteVec3(lm)
+              ? T[32].copy(la).add(lb).multiplyScalar(0.25).addScaledVector(lm, 0.5)
+              : T[32].copy(la).lerp(lb, 0.5);
+          } else {
+            lmid = T[32].copy(la).lerp(lb, 0.5);
+          }
+          sag = 1 + Math.min(0.32, (lr / Math.max(0.5, curScale)) * 2.2) * (1 - wetSafe * 0.48);
         } else {
-          lmid = T[32].copy(la).lerp(lb, 0.5);
+          la = null; lb = null; lm = null; lArc = null; lmid = null;
         }
-        sag = 1 + Math.min(0.34, (lr / curScale) * 2.4) * (1 - wet * 0.48);
       }
 
-      const dep = curDepth * (1 - wet * 0.3) * sag;
-      const pocketSigma2 = 0.030 * curScale * curScale;
+      const dep = curDepth * (1 - wetSafe * 0.3) * sag;
+      const pocketSigma2 = Math.max(1e-4, 0.030 * curScale * curScale);
       const skinMargin = 0.018 * Math.min(1.5, Math.max(0.9, curScale));
       const pushed = T[33];
       const arcSegS = [-0.03, 0.26, 0.50, 0.78, 1.10];
@@ -543,7 +595,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         for (let j = 0; j <= S; j++) {
           const rp = rim[j % S];
           let down = down0;
-          if (lmid) {
+          if (lmid && isFiniteVec3(lmid)) {
             const bx = centre.x + (rp.x - centre.x) * rad, bz = centre.z + (rp.z - centre.z) * rad;
             const d2 = (bx - lmid.x) ** 2 + (bz - lmid.z) ** 2;
             down = down0 * (1 + 0.26 * Math.exp(-d2 / pocketSigma2) * v);
@@ -558,9 +610,9 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           const dx0 = x - centre.x, dz0 = z - centre.z;
           x = centre.x + dx0 * (1 + pleat);
           z = centre.z + dz0 * (1 + pleat);
-          const sw = Math.sin(t * 1.7 + j * 0.2) * 0.012 * curScale * v * sway;
+          const sw = Math.sin(tSafe * 1.7 + j * 0.2) * 0.012 * curScale * v * swaySafe;
           x += sw + dx0 * 0.02 * Math.sin(ph) * v;
-          z += Math.cos(t * 1.3 + j * 0.15) * 0.008 * curScale * v * sway;
+          z += Math.cos(tSafe * 1.3 + j * 0.15) * 0.008 * curScale * v * swaySafe;
 
           if (la && i > 0) {
             if (lArc) {
@@ -582,6 +634,12 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
             }
             // Keep stretched mesh rings cleanly below the aluminum hoop tube plane when hanging down
             if (dir.y < -0.3 && y > rp.y - 0.008 * v) y = rp.y - 0.008 * v;
+          }
+
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+            x = Number.isFinite(rp.x) ? centre.x + (rp.x - centre.x) * rad : 0;
+            y = Number.isFinite(down0) ? -down0 : -0.25 * v;
+            z = Number.isFinite(rp.z) ? centre.z + (rp.z - centre.z) * rad : -0.3;
           }
           const o = (i * (S + 1) + j) * 3;
           pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;

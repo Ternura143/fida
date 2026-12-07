@@ -782,16 +782,85 @@ export function createUI(game, engine) {
   bus.on('landing', () => { F.reset(); bus.emit('hint', ''); });
   bus.on('landed', () => { F.reset(); bus.emit('hint', ''); });
   const GRADE = [[90, '极品', 'Prime'], [75, '良品', 'Fine'], [50, '合格', 'Fair'], [25, '次品', 'Poor'], [0, '废料', 'Scrap']];
+  const escSvg = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   function stampSvg(cc, zh) {
-    // the maker's name runs between the two rings, the motto sits inside the inner one;
-    // both are sized to their band, so neither touches a ring
-    const arcFs = zh ? 10.5 : Math.min(9.5, 128 / Math.max(10, cc.stamp.length) * 1.25);
-    const parts = zh ? [cc.stampLine.slice(0, 3), cc.stampLine.slice(3)] : cc.stampLine.split(/(?<=\.)\s+|\s+(?=I am)/);
-    const lineFs = zh ? 12 : 8.5;
-    const lines = parts.filter(Boolean).map((p, i, a) => `<text x="64" y="${66 + (i - (a.length - 1) / 2) * (lineFs + 4)}" text-anchor="middle" font-size="${lineFs}" textLength="${Math.min(70, p.length * lineFs * (zh ? 1.0 : 0.55))}" lengthAdjust="spacingAndGlyphs">${p}</text>`).join('');
-    return `<svg viewBox="0 0 128 128" aria-hidden="true"><circle cx="64" cy="64" r="60" fill="none" stroke="#b3352a" stroke-width="3"/><circle cx="64" cy="64" r="44" fill="none" stroke="#b3352a" stroke-width="1.2"/>` +
-      `<path id="sa" d="M64 64 m-49 0 a49 49 0 1 1 98 0" fill="none"/><text font-size="${arcFs}" letter-spacing="1"><textPath href="#sa" startOffset="50%" text-anchor="middle">${cc.stamp}</textPath></text>` +
-      `${lines}<text x="64" y="${zh ? 98 : 96}" text-anchor="middle" font-size="9">★ ★ ★</text></svg>`;
+    // Double-ring Xuan-paper cinnabar seal: upright horizontal typography (zero textLength
+    // glyph squashing and zero curved <textPath> CJK/Latin baseline collision).
+    const rawTop = String((cc && cc.stamp) || (zh ? '标准过秤' : 'OPUS SCALE')).trim().replace(/\s+/g, ' ');
+    const topLabel = zh
+      ? rawTop.replace(/([A-Za-z])([\u4e00-\u9fff])/g, '$1 $2').slice(0, 12)
+      : rawTop.toUpperCase().slice(0, 22);
+    const topFs = zh
+      ? (topLabel.length > 8 ? 7.8 : topLabel.length > 6 ? 8.6 : 9.6)
+      : (topLabel.length > 16 ? 6.3 : topLabel.length > 12 ? 7.1 : 8.0);
+
+    const rawMotto = String((cc && cc.stampLine) || (zh ? '足秤公道' : 'FAIR WEIGHT')).trim();
+    let parts = [];
+    if (zh) {
+      const cleanZh = rawMotto.replace(/^[，。、·\s]+|[，。、·\s]+$/g, '');
+      const segs = cleanZh.split(/[，。、·\s]+/).filter(Boolean);
+      if (segs.length >= 2 && segs.length <= 3 && segs.every((x) => x.length <= 6)) {
+        parts = segs;
+      } else if (cleanZh.length <= 4) {
+        parts = [cleanZh];
+      } else if (cleanZh.length <= 10) {
+        const mid = Math.ceil(cleanZh.length / 2);
+        parts = [cleanZh.slice(0, mid), cleanZh.slice(mid)];
+      } else {
+        const third = Math.ceil(cleanZh.length / 3);
+        parts = [cleanZh.slice(0, third), cleanZh.slice(third, third * 2), cleanZh.slice(third * 2, third * 3)];
+      }
+    } else {
+      const sentences = rawMotto.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+/).filter(Boolean);
+      const wrapLine = (str, maxCh) => {
+        const out = [];
+        let cur = '';
+        for (const w of str.split(' ').filter(Boolean)) {
+          const next = cur ? `${cur} ${w}` : w;
+          if (next.length <= maxCh || !cur) cur = next;
+          else { out.push(cur); cur = w; }
+        }
+        if (cur) out.push(cur);
+        return out;
+      };
+      if (sentences.length >= 2 && sentences.length <= 3 && sentences.every((s) => s.length <= 18)) {
+        parts = sentences;
+      } else {
+        parts = wrapLine(rawMotto.replace(/\s+/g, ' '), 18).slice(0, 3);
+      }
+    }
+
+    const maxLen = parts.reduce((m, p) => Math.max(m, p.length), 0);
+    const lineFs = zh
+      ? (parts.length === 1 ? 14.2 : maxLen > 5 ? 9.8 : maxLen > 4 ? 10.8 : 12.2)
+      : (parts.length >= 3 || maxLen > 15 ? 7.2 : 8.2);
+    const lineStep = zh ? lineFs + 3.8 : lineFs + 3.0;
+    const centerY = 67.2;
+    const lines = parts.map((p, i, a) => {
+      const y = (centerY + (i - (a.length - 1) / 2) * lineStep).toFixed(1);
+      const ls = zh ? (p.length <= 3 ? '2.0' : '1.0') : '0.35';
+      return `<text x="64" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${lineFs}" letter-spacing="${ls}">${escSvg(p)}</text>`;
+    }).join('');
+
+    const starAt = (cx, cy, rOut, rIn) => {
+      let pts = '';
+      for (let k = 0; k < 10; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI) / 5;
+        const r = k % 2 === 0 ? rOut : rIn;
+        pts += `${(cx + Math.cos(a) * r).toFixed(2)},${(cy + Math.sin(a) * r).toFixed(2)} `;
+      }
+      return `<polygon points="${pts.trim()}" fill="#b3352a"/>`;
+    };
+    const stars = `${starAt(50, 97.5, 3.0, 1.25)}${starAt(64, 99.5, 3.7, 1.55)}${starAt(78, 97.5, 3.0, 1.25)}`;
+
+    return `<svg viewBox="0 0 128 128" aria-hidden="true">` +
+      `<circle cx="64" cy="64" r="59" fill="rgba(179,53,42,0.03)" stroke="#b3352a" stroke-width="2.8"/>` +
+      `<circle cx="64" cy="64" r="53.5" fill="none" stroke="#b3352a" stroke-width="1.1"/>` +
+      `<line x1="26" y1="45.5" x2="102" y2="45.5" stroke="#b3352a" stroke-width="0.9" opacity="0.72"/>` +
+      `<line x1="30" y1="88.5" x2="98" y2="88.5" stroke="#b3352a" stroke-width="0.9" opacity="0.72"/>` +
+      `<g fill="#b3352a" font-family="'Songti SC','STSong','Noto Serif SC',Georgia,serif" font-weight="700">` +
+      `<text x="64" y="36" text-anchor="middle" dominant-baseline="central" font-size="${topFs}" letter-spacing="${zh ? '0.6' : '0.45'}">${escSvg(topLabel)}</text>` +
+      `${lines}</g>${stars}</svg>`;
   }
   function showCard(c) {
     const t = T(), cc = t.catchCard;
@@ -1666,8 +1735,8 @@ export function createUI(game, engine) {
       if (armed) {
         let word;
         if (landReady) {
-          word = landTool === 'harpoon' ? (zh ? '🔱 投鱼叉' : '🔱 Harpoon!')
-            : landTool === 'gaff' ? (zh ? '🪝 下搭钩' : '🪝 Gaff!')
+          word = landTool === 'harpoon' ? (zh ? '投掷鱼叉' : 'Harpoon!')
+            : landTool === 'gaff' ? (zh ? '下搭钩' : 'Gaff!')
               : landTool === 'swing' ? (zh ? '飞鱼上岸' : 'Swing!')
                 : (zh ? '下抄网' : 'Net!');
         } else {
@@ -1704,7 +1773,13 @@ export function createUI(game, engine) {
     // touch buttons follow what the moment needs
     if (game.input.touch && playing && m) {
       let sp = null, tw = null;
-      if (m.fight && m.fight.canLand) sp = game.canSwing(m.fight.c) ? (zh ? '飞鱼' : 'Swing') : (zh ? '抄网' : 'Net');
+      if (m.fight && m.fight.canLand) {
+        const lt = game.landingToolFor ? game.landingToolFor(m.fight.c) : (game.canSwing(m.fight.c) ? 'swing' : 'net');
+        sp = lt === 'harpoon' ? (zh ? '鱼叉' : 'Harpoon')
+          : lt === 'gaff' ? (zh ? '搭钩' : 'Gaff')
+            : lt === 'swing' ? (zh ? '飞鱼' : 'Swing')
+              : (zh ? '抄网' : 'Net');
+      }
       else if (m.state === 'bite' && !armed) sp = zh ? '刺鱼' : 'Set';
       if (game.modeId === 'lure' && m.state === 'retrieve') tw = zh ? '抽竿' : 'Twitch';
       if (game.modeId === 'sea' && (m.state === 'jig' || m.state === 'bite')) tw = zh ? '抽' : 'Jig';

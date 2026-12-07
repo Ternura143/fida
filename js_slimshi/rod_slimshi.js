@@ -20,7 +20,7 @@ import { clamp, lerp, V } from './core_slimshi.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { applyCustomMap } from './customtex_slimshi.js';
 
-const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3();
+const tA = new THREE.Vector3(), tB = new THREE.Vector3(), tC = new THREE.Vector3(), tD = new THREE.Vector3(), tE = new THREE.Vector3();
 const tQ = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), m4 = new THREE.Matrix4();
 
 /* ---------- procedural surface maps ---------- */
@@ -665,48 +665,103 @@ export function createRod(spec) {
   const P = Array.from({ length: ringCount }, () => new THREE.Vector3());
   const T = Array.from({ length: ringCount }, () => new THREE.Vector3());
   const NB = Array.from({ length: ringCount }, () => new THREE.Vector3());
+  // Precompute discrete blank angle gain so tip deflection angle (rad) === bend * tipAnglePerUnit
+  const sStiff = clamp(foreEnd / length, 0, 0.85);
+  let tipAnglePerUnit = 0;
+  for (let i = 1; i <= segs; i++) {
+    const s = i / segs;
+    const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
+    tipAnglePerUnit += 2.0 * Math.pow(sv, 1.5) / segs;
+  }
+  tipAnglePerUnit = Math.max(0.2, tipAnglePerUnit);
   const rod = {
-    group, mesh, length, P, T, kind, power, guidesUp, guideLine,
+    group, mesh, length, P, T, kind, power, guidesUp, guideLine, tipAnglePerUnit,
     base: new THREE.Vector3(), axis: new THREE.Vector3(0, 0.3, -1).normalize(),
     bendDir: new THREE.Vector3(0, -1, 0),
     bend: 0, bendVel: 0, target: 0, sideBend: 0,
+    _maxBendConstraint: 2.0, _thetaMax: null,
     tipPos: new THREE.Vector3(), tipVel: new THREE.Vector3(),
     reelMount: new THREE.Vector3(), reel, foreEnd, reelS,
     guidePoints: parts.map(() => new THREE.Vector3()),
     guideHoles: parts.map((gd) => gd.hole),
     tipRingHole,
     pose(base, axis) { rod.base.copy(base); rod.axis.copy(axis).normalize(); },
-    /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8) */
-    load(force, extra = 0) {
-      const along = force.dot(rod.axis);
-      tA.copy(force).addScaledVector(rod.axis, -along);
+    /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8).
+       Euler-Bernoulli Elastica asymptote: under line tension, tip tangent deflection thetaTip
+       asymptotically approaches but NEVER exceeds thetaMax = acos(dot(rod.axis, fDir)). */
+    load(force, extra = 0, opts = null) {
+      const freeImpulse = !!(opts && opts.freeImpulse);
+      const F = force.length();
+      tA.copy(force);
+      if (!freeImpulse && F > 0.08) tA.y -= 0.15;
+      const along = tA.dot(rod.axis);
+      tA.addScaledVector(rod.axis, -along);
       const mag = tA.length();
-      if (mag > 1e-4) rod.bendDir.lerp(tA.multiplyScalar(1 / mag), 0.35).normalize();
-      // a full working curve (about 1.6 here) at the rod's power; a little more under overload
-      const kg = mag / 9.8 + Math.max(0, along / 9.8) * 0.08;
-      rod.target = clamp(1.6 * kg / power, 0, 1.9) + extra + 0.03;
+      if (mag > 1e-4) {
+        tA.multiplyScalar(1 / mag);
+        rod.bendDir.lerp(tA, freeImpulse ? 0.35 : 0.45);
+        if (rod.bendDir.lengthSq() < 1e-6) rod.bendDir.copy(tA);
+        else rod.bendDir.normalize();
+      }
+      const thetaGrav = 0.022 * Math.sqrt(Math.max(0, 1 - rod.axis.y * rod.axis.y));
+      if (!freeImpulse && F > 0.08) {
+        const fDir = tE.copy(force).multiplyScalar(1 / F);
+        const kg = F / 9.8;
+        const thetaMax = Math.acos(clamp(rod.axis.dot(fDir), -0.95, 1.0));
+        const asymCap = Math.min(1.52, thetaMax * 0.93);
+        const loadFrac = 1 - Math.exp(-1.55 * kg / Math.max(0.15, power));
+        const thetaTarget = clamp(
+          thetaGrav + asymCap * loadFrac + extra * Math.min(0.35, asymCap * 0.45),
+          0,
+          Math.max(thetaGrav + 0.03, thetaMax * 0.94)
+        );
+        rod.target = thetaTarget / tipAnglePerUnit;
+        rod._maxBendConstraint = Math.max(thetaGrav + 0.04, thetaMax * 0.96) / tipAnglePerUnit;
+        rod._thetaMax = thetaMax;
+      } else if (!freeImpulse) {
+        const thetaTarget = thetaGrav + extra * 0.28;
+        rod.target = clamp(thetaTarget / tipAnglePerUnit, 0, 1.9);
+        rod._maxBendConstraint = Math.max(thetaGrav + 0.06 + extra * 0.35, 0.12) / tipAnglePerUnit;
+        rod._thetaMax = null;
+      } else {
+        const alongRaw = force.dot(rod.axis);
+        const transMag = tE.copy(force).addScaledVector(rod.axis, -alongRaw).length();
+        const kg = transMag / 9.8 + Math.max(0, alongRaw / 9.8) * 0.08;
+        rod.target = clamp(1.6 * kg / power, 0, 1.9) + extra + 0.03;
+        rod._maxBendConstraint = 2.0;
+        rod._thetaMax = null;
+      }
     },
     update(dt) {
-      // damped spring toward the static bend; carbon overshoots a little
+      // damped spring toward the static bend; transient overshoot strictly bounded by line asymptote
       const k = 140 * Math.min(2.5, Math.sqrt(stiffness)), c = 2 * Math.sqrt(k) * 0.32;
       rod.bendVel += (k * (rod.target - rod.bend) - c * rod.bendVel) * dt;
       rod.bend += rod.bendVel * dt;
-      rod.bend = clamp(rod.bend, -0.6, 2.0);
+      const maxB = rod._maxBendConstraint != null ? Math.min(2.0, rod._maxBendConstraint) : 2.0;
+      if (rod.bend > maxB) {
+        rod.bend = maxB;
+        if (rod.bendVel > 0) rod.bendVel = 0;
+      }
+      rod.bend = clamp(rod.bend, -0.6, maxB);
       rod.t = (rod.t || 0) + dt;
       const quiver = (rod.tremble || 0) > 0.4 ? Math.sin(rod.t * 63) * 0.012 * (rod.tremble - 0.4) + Math.sin(rod.t * 41) * 0.006 * (rod.tremble - 0.4) : 0;
-      rod.bendShow = rod.bend + quiver;
+      const showCap = rod._thetaMax != null ? Math.max(maxB, (rod._thetaMax * 0.985) / tipAnglePerUnit) : 2.05;
+      rod.bendShow = Math.min(rod.bend + quiver, showCap);
       // integrate the curve: curvature grows toward the tip (fast-action blank); the handle
       // section (inside the grips) stays straight
       const n = segs, ds = length / n;
-      const bd = tB.copy(rod.bendDir).addScaledVector(rod.axis, -rod.bendDir.dot(rod.axis)).normalize();
-      if (!Number.isFinite(bd.x)) bd.set(0, -1, 0);
+      const bd = tB.copy(rod.bendDir).addScaledVector(rod.axis, -rod.bendDir.dot(rod.axis));
+      if (bd.lengthSq() < 1e-8) {
+        bd.set(0, -1, 0).addScaledVector(rod.axis, rod.axis.y);
+        if (bd.lengthSq() < 1e-8) bd.set(0, 0, 1);
+      }
+      bd.normalize();
       const side = V[0].crossVectors(rod.axis, bd).normalize();
       P[0].copy(rod.base);
       let ang = 0;
-      const sStiff = foreEnd / length;
       for (let i = 1; i <= n; i++) {
         const s = i / n;
-        const sv = Math.max(0, (s - sStiff) / (1 - sStiff));
+        const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
         const dAng = rod.bendShow * 2.0 * Math.pow(sv, 1.5) / n;
         ang += dAng;
         tQ.setFromAxisAngle(side, ang);

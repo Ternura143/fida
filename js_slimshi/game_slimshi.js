@@ -693,20 +693,32 @@ export function createGame(engine, input) {
     net.group.visible = tool === 'net';
     gaff.group.visible = tool === 'gaff';
     harpoon.group.visible = tool === 'harpoon';
-    if (tool === 'net' && net.fitTo) net.fitTo(fishLen);
+    const sp = c && c.kind === 'fish' ? SPECIES[c.id] : null;
+    if (tool === 'net' && net.fitTo) {
+      const bodyDepth = sp && sp.bodyDepth ? fishLen * sp.bodyDepth : 0;
+      net.fitTo(fishLen, bodyDepth > 0 ? { bodyDepth } : null);
+    }
 
     const eye = camera.position;
     const dirF = new THREE.Vector3(pos.x - eye.x, 0, pos.z - eye.z);
-    const dist = Math.max(0.5, dirF.length()); dirF.normalize();
+    const dist = Math.max(0.5, dirF.length());
+    if (dirF.lengthSq() < 1e-6) dirF.set(-Math.sin(game.camYaw), 0, -Math.cos(game.camYaw));
+    else dirF.normalize();
+    const sNet = tool === 'net' ? (net.scale || 1) : 1;
+    const sNetExtra = Math.max(0, sNet - 1) * 0.52;
     const reachCap = tool === 'harpoon' ? harpoon.maxReach : tool === 'gaff' ? gaff.maxReach : net.maxReach;
     const wy0 = game.water.heightAt(pos.x, pos.z, game.time);
     const drop = Math.max(0.3, eye.y - 0.4 - wy0);
     const geomMaxH = Math.sqrt(Math.max(0, (reachCap - 0.35) ** 2 - drop * drop));
     const maxH = tool === 'harpoon' ? Math.max(2.6, geomMaxH, Math.min(dist, 3.35))
       : tool === 'gaff' ? Math.max(1.9, geomMaxH, Math.min(dist, 2.45))
-      : Math.max(1.0, geomMaxH);
-    const minIn = onBoat ? 1.85 : tool === 'harpoon' ? 1.75 : tool === 'gaff' ? 1.35 : 1.2;
-    const targetCap = tool === 'harpoon' ? 2.95 : tool === 'gaff' ? 2.35 : 2.6;
+      : Math.max(1.42 + sNetExtra, geomMaxH);
+    const minIn = onBoat
+      ? (tool === 'net' ? 1.88 + sNetExtra * 0.55 : 1.85)
+      : tool === 'harpoon' ? 1.75
+        : tool === 'gaff' ? 1.35
+          : (1.38 + sNetExtra);
+    const targetCap = tool === 'harpoon' ? 2.95 : tool === 'gaff' ? 2.35 : (2.65 + sNetExtra * 0.6);
     let dIn = clamp(dist * (tool === 'harpoon' ? 0.68 : 0.58), minIn, Math.max(minIn, Math.min(targetCap, maxH)));
     const at = new THREE.Vector3();
     let sinkD = 0.22;
@@ -736,20 +748,28 @@ export function createGame(engine, input) {
   function netPoints(a) {
     const u = clamp(a.t / NET_T);
     const eye = camera.position, f = a.dirF;
+    const s = net.scale || 1;
+    const sExtra = Math.max(0, s - 1) * 0.52;
     const r = V[0].set(-f.z, 0, f.x);                                      // right of the reach
-    const body = (s, up, fw, out) => out.copy(eye).addScaledVector(r, a.side * s).add(V[1].set(0, up, 0)).addScaledVector(f, fw);
-    const rest = body(0.32, -0.62, 0.12, V[2]), reach = body(0.2, -0.4, 0.42, V[3]), home = body(0.24, -0.46, 0.3, V[4]);
-    const hoopStart = V[5].copy(eye).addScaledVector(r, a.side * 0.5).addScaledVector(f, 0.6); hoopStart.y = eye.y - 1.1;
+    const body = (lat, up, fw, out) => out.copy(eye).addScaledVector(r, a.side * lat).add(V[1].set(0, up, 0)).addScaledVector(f, fw);
+    const rest = body(0.32, -0.62, 0.14, V[2]), reach = body(0.20, -0.40, 0.44, V[3]), home = body(0.24, -0.48, 0.34, V[4]);
+    const hoopStart = V[5].copy(eye).addScaledVector(r, a.side * (0.50 + sExtra * 0.22)).addScaledVector(f, 0.85 + sExtra * 0.40);
+    hoopStart.y = eye.y - 1.10;
     const above = V[6].copy(a.at); above.y = a.wy + 0.35;
     const sunk = V[7].copy(a.at); sunk.y = a.wy - a.sinkD;
-    const lifted = V[8].copy(a.at).addScaledVector(f, -0.15); lifted.y = a.wy + 0.55;
-    const inFront = V[9].copy(eye).addScaledVector(f, 0.95).addScaledVector(r, a.side * 0.12); inFront.y = Math.max(eye.y - 1.15, a.wy + 0.5);
+    const lifted = V[8].copy(a.at).addScaledVector(f, -0.10);
+    const liftFwd = (lifted.x - eye.x) * f.x + (lifted.z - eye.z) * f.z;
+    const minLiftFwd = 1.35 + sExtra;
+    if (liftFwd < minLiftFwd) lifted.addScaledVector(f, minLiftFwd - liftFwd);
+    lifted.y = a.wy + 0.52;
+    const inFront = V[9].copy(eye).addScaledVector(f, 1.32 + sExtra).addScaledVector(r, a.side * 0.14);
+    inFront.y = Math.min(eye.y - 0.52, Math.max(eye.y - 0.92, a.wy + 0.42));
     let phase;
-    if (u < 0.16) { const k = smooth(0, 1, u / 0.16); netGrip.lerpVectors(rest, reach, k); netHoop.lerpVectors(hoopStart, above, k); netHoop.y += Math.sin(k * Math.PI) * 0.25; phase = 'reach'; }
+    if (u < 0.16) { const k = smooth(0, 1, u / 0.16); netGrip.lerpVectors(rest, reach, k); netHoop.lerpVectors(hoopStart, above, k); netHoop.y += Math.sin(k * Math.PI) * 0.22; phase = 'reach'; }
     else if (u < 0.28) { const k = smooth(0, 1, (u - 0.16) / 0.12); netGrip.copy(reach); netHoop.lerpVectors(above, sunk, k); phase = 'sink'; }
     else if (u < 0.52) { netGrip.copy(reach); netHoop.copy(sunk); phase = 'lead'; }
     else if (u < 0.7) { const k = smooth(0, 1, (u - 0.52) / 0.18); netGrip.copy(reach).y -= 0.06 * k; netHoop.lerpVectors(sunk, lifted, k); phase = 'lift'; }
-    else { const k = smooth(0, 1, (u - 0.7) / 0.3); netGrip.lerpVectors(reach, home, k); netHoop.lerpVectors(lifted, inFront, k); netHoop.y += Math.sin(k * Math.PI) * 0.12; phase = 'home'; }
+    else { const k = smooth(0, 1, (u - 0.7) / 0.3); netGrip.lerpVectors(reach, home, k); netHoop.lerpVectors(lifted, inFront, k); netHoop.y += Math.sin(k * Math.PI) * 0.10; phase = 'home'; }
     // a little life in the hand
     netHoop.y += Math.sin(a.t * 2.1) * 0.01;
     // the hoop must clear banks, rock ledges and the platform: over dry ground it rides above it
@@ -759,8 +779,24 @@ export function createGame(engine, input) {
       if (top !== undefined && top > wy0 - 0.12) netHoop.y = Math.max(netHoop.y, top + 0.22);
     }
     // the hand never lets go: the hoop stays within the handle's reach
-    const span = netHoop.distanceTo(netGrip), maxSpan = net.maxReach - 0.5;
+    const span = netHoop.distanceTo(netGrip), maxSpan = net.maxReach - 0.45;
     if (span > maxSpan) netHoop.sub(netGrip).multiplyScalar(maxSpan / span).add(netGrip);
+    // Spherical camera clearance: guarantee the hoop & mesh bag never crowd or clip the lens
+    const minCamDist = 0.95 + 0.36 * s;
+    const camToHoop = V[1].subVectors(netHoop, eye);
+    if (camToHoop.y > -0.32) {
+      netHoop.y = eye.y - 0.32;
+      camToHoop.y = -0.32;
+    }
+    const camDist = camToHoop.length();
+    if (camDist < minCamDist) {
+      if (camDist > 1e-4) {
+        netHoop.copy(eye).addScaledVector(camToHoop, minCamDist / camDist);
+      } else {
+        netHoop.copy(eye).addScaledVector(f, minCamDist);
+        netHoop.y = eye.y - 0.72;
+      }
+    }
     return { u, phase };
   }
 
@@ -1120,6 +1156,9 @@ export function createGame(engine, input) {
   /* ---------- catch flow ---------- */
 
   bus.on('landed', (c) => {
+    net.group.visible = false;
+    gaff.group.visible = false;
+    harpoon.group.visible = false;
     game.state = 'reveal';
     game.catch = c;
     recordCatch(c);
@@ -1299,12 +1338,12 @@ export function createGame(engine, input) {
         const pTip = Math.atan2(dT.y, Math.hypot(dT.x, dT.z));
         const pFish = Math.atan2(d.y, Math.hypot(d.x, d.z));
         const base = game.camPitch + game.lookPitch;
-        // close to the end the eye drops to the fish in the water at the angler's feet
+        // Frame both the entire curved rod tip-top AND the fish's water inside the viewport (never crop the bent tip off-screen!)
         const close = m.fight && game.modeId !== 'ice' ? m.fight.close || 0 : 0;
-        const mid = lerp(pTip * 0.4 + pFish * 0.6, pFish + 0.06, close * 0.85);
-        fightPitch = clamp(mid - base, lerp(-0.35, -0.9, close), 0.7);
-        const spread = Math.abs(pTip - pFish) * (1 - close * 0.6) + 0.18;
-        fovT = clamp(THREE.MathUtils.radToDeg(spread) * 1.15, lerp(44, 50, close), 62);
+        const mid = lerp(pTip * 0.56 + pFish * 0.44, pFish + 0.08, close * 0.80);
+        fightPitch = clamp(mid - base, lerp(-0.35, -0.9, close), 0.72);
+        const spread = Math.abs(pTip - pFish) * (1 - close * 0.45) + 0.34;
+        fovT = clamp(THREE.MathUtils.radToDeg(spread) * 1.38, lerp(50, 54, close), 66);
       } else fightPitch = -0.05;
       if (!netting) game.shake = Math.max(game.shake, m.fight ? m.fight.danger() * 0.25 : 0);
     } else if (m && m.state === 'ready' && game.modeId === 'lure') {
@@ -1540,11 +1579,12 @@ export function createGame(engine, input) {
     const rPx = r * engine.height;
     // on a tall window the inset sits above mid-screen: the swim name and the fight card live there
     const center = info.center || [1 - (86 + rPx + 16) / engine.width, aspect > 1 ? 0.52 : 0.42];
-    let saved = null;
+    let saved = null, bagVis = null;
     return {
       camera: info.camera, center, radius: r, label: info.label,
       prepare() {
         if (info.hide) info.hide.forEach((o) => { o.visible = false; });
+        if (net.bag) { bagVis = net.bag.visible; net.bag.visible = false; }
         // the planar reflection belongs to the main camera; the inset uses the sky probe
         if (game.water && game.water.uniforms.uUseRefl) { game.water._refl = game.water.uniforms.uUseRefl.value; game.water.uniforms.uUseRefl.value = 0; }
         if (info.under) {
@@ -1569,11 +1609,12 @@ export function createGame(engine, input) {
       },
       restore() {
         motes.visible = false;
+        if (bagVis !== null && net.bag) { net.bag.visible = bagVis; bagVis = null; }
         if (info.hide) info.hide.forEach((o) => { o.visible = true; });
         if (game.water && game.water.uniforms.uUseRefl) game.water.uniforms.uUseRefl.value = game.water._refl;
         if (saved) {
           scene.fog.color.copy(saved.c); scene.fog.near = saved.n; scene.fog.far = saved.f;
-          for (const w of [game.water, ...(game.spot.extraWater || [])]) if (w && w._uf) { w.uniforms.uUnderFog.value.copy(w._uf); w._uf = null; }
+          for (const w of [game.water, ...((game.spot && game.spot.extraWater) || [])]) if (w && w._uf) { w.uniforms.uUnderFog.value.copy(w._uf); w._uf = null; }
         }
       }
     };
@@ -1596,7 +1637,10 @@ export function createGame(engine, input) {
   engine.beforeRender.push((r, s, c) => {
     const reflStride = game.state === 'idle' ? 3 : 2;
     if (game.water && (renderParity % reflStride === 1 || renderParity <= 2)) {
+      const bagWasVis = net.bag && net.bag.visible;
+      if (bagWasVis) net.bag.visible = false;
       game.water.renderReflection(r, s, c, engine.quality, engine.width * r.getPixelRatio(), engine.height * r.getPixelRatio());
+      if (bagWasVis) net.bag.visible = true;
     }
   });
 

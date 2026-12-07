@@ -1545,8 +1545,13 @@ export function createSea(game) {
     }
     // how deep the fish is cannot outrun the line that is out
     R.depthM = vertical ? clamp(f.dist * (0.55 + 0.4 * f.depthFrac), 0.4, R.bottomM) : clamp(0.5 + f.depthFrac * Math.min(20, f.dist * 0.45), 0.4, R.bottomM);
-    rl.turn(!f.paying && inp.down ? 12 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
-    { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0) payOut(dp); }
+    if (R.state === 'landing') {
+      f.tension = damp(f.tension, 0.06, 6, dt);
+      rl.turn(0, dt);
+    } else {
+      rl.turn(!f.paying && inp.down ? 12 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
+      const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0) payOut(dp);
+    }
     R.tension = f.tension;
     let close = f.close || 0;
     if (R.fish) {
@@ -1624,7 +1629,7 @@ export function createSea(game) {
     // never drives the rod tip into #fishbar or the top HUD bar.
     let pitchT;
     if (R.state === 'landing') {
-      pitchT = 0.34;
+      pitchT = 0.70;
     } else if (usePump) {
       const hiP = lerp(0.58, 0.28, smooth(0.25, 0.92, close));
       const loP = lerp(0.10, -0.14, smooth(0.25, 0.92, close));
@@ -1665,7 +1670,7 @@ export function createSea(game) {
     if (!castingOverhead) {
       const qInv = Q.copy(cam.quaternion).invert();
       const halfTan = Math.tan(THREE.MathUtils.degToRad(cam.fov || 50) * 0.5);
-      const maxNdcY = (R.state === 'fight' || R.state === 'landing') ? 0.50 : 0.64;
+      const maxNdcY = R.state === 'fight' ? 0.50 : R.state === 'landing' ? 0.80 : 0.64;
       const tipNdcY = (pTest) => {
         const ax = yawDir(R.yaw, pTest, W[44]).applyAxisAngle(camFwd, rollStabilize);
         const tp = W[45].copy(b).addScaledVector(ax, rod.length).sub(cam.position).applyQuaternion(qInv);
@@ -1729,7 +1734,13 @@ export function createSea(game) {
       tieW.copy(jig.tieLocal).applyMatrix4(jig.group.matrixWorld);
       jig.group.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
       end.copy(R.state === 'ready' || R.state === 'throw' ? tieW : entry);
-      force.set(0, R.state === 'ready' || R.state === 'throw' ? -1.5 : R.state === 'drop' ? -2.2 : R.state === 'bottom' ? -0.2 : R.state === 'bite' ? -48 : -6, 0);
+      if (R.state === 'ready' || R.state === 'throw' || R.state === 'bottom') {
+        force.set(0, R.state === 'bottom' ? -0.25 : -1.5, 0);
+      } else {
+        const jMag = R.state === 'drop' ? 2.2 : R.state === 'bite' ? 48 : 6;
+        force.subVectors(tieW, tip);
+        if (force.lengthSq() > 1e-6) force.normalize().multiplyScalar(jMag); else force.set(0, -jMag, 0);
+      }
       extra = (R.jerkT < 0.2 ? 0.25 : 0) + (R.jigNod || 0);
       if (R.depthM > 0.5 && !fighting) subLine.set(tieW, W[38].copy(tieW).addScaledVector(W[39].subVectors(entry, tieW).normalize(), Math.min(8, R.depthM)));
       subLine.mesh.visible = R.depthM > 0.5 && !fighting && game.state !== 'idle';
@@ -1769,9 +1780,12 @@ export function createSea(game) {
       } else leaderLine.mesh.visible = false;
       for (const o of [rig.sinker, rig.bead, rig.swivel]) o.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
       end.copy(entry);
-      force.set(0, -4.2, 0);
       if (R.state === 'bottom') force.set(0, -0.4, 0);
-      if (R.state === 'take') force.copy(R.takeDir).multiplyScalar(60).add(W[0].set(0, -90, 0));
+      else if (R.state === 'take') force.copy(R.takeDir).multiplyScalar(60).add(W[0].set(0, -90, 0));
+      else {
+        force.subVectors(R.sinkerPos, tip);
+        if (force.lengthSq() > 1e-6) force.normalize().multiplyScalar(4.2); else force.set(0, -4.2, 0);
+      }
       if (R.state === 'take') extra = 0.22 + 0.11 * Math.abs(Math.sin((R.takeT || 0) * 16));
       else if (R.knock > 0) { extra = R.knock; R.knock = Math.max(0, R.knock - dt * 2.2); jigRod.tremble = Math.max(jigRod.tremble || 0, 0.65); }
       else if (bt && R.state === 'soak') extra = Math.max(0, Math.sin(R.t * 3.1) * Math.sin(R.t * 1.7)) * 0.04 * (1 + bt.nervous * 2.2);
@@ -1780,11 +1794,12 @@ export function createSea(game) {
     } else {
       subLine.mesh.visible = false;
       const L = R.lure;
+      let hs = 0;
       if (L) {
         L.group.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
         L.group.position.copy(R.lurePos);
         const head = W[0].copy(R.lureVel); head.y = 0;
-        const hs = head.length();
+        hs = head.length();
         if (hs > 0.05) R.lureHead = (R.lureHead || head.clone().normalize()).lerp(head.multiplyScalar(1 / hs), 1 - Math.exp(-(R.topLure === 'pencil' ? 10 : 6) * dt)).normalize();
         else if (!R.lureHead) R.lureHead = new THREE.Vector3().subVectors(tip, R.lurePos).setY(0).normalize();
         if (R.state === 'ready' || R.state === 'cast') {
@@ -1803,13 +1818,42 @@ export function createSea(game) {
         if (L.update) L.update(dt, clamp(hs, 0, 1), R.hangK);
       }
       end.copy(tieW);
-      if (R.state === 'retrieve') force.subVectors(R.lurePos, tip).normalize().multiplyScalar(inp.down ? 1.2 : 0.3);
-      else if (R.state === 'strike') force.subVectors(R.lurePos, tip).normalize().multiplyScalar(9);
-      else force.set(0, -0.4, 0);
+      if (R.state === 'retrieve') {
+        const spanTop = tip.distanceTo(R.lurePos);
+        const pullKTop = clamp(1 - Math.max(0, (R.lineOut || spanTop) - spanTop - 0.01) / 0.22, 0, 1);
+        const dtWork = R.t - (R.lastWork || -9);
+        const workPull = dtWork >= 0 && dtWork < 0.32 ? (1 - dtWork / 0.32) * 0.35 : 0;
+        const moveKTop = Math.max(inp.down ? 0.85 : 0, clamp((hs - 0.06) / 0.8, 0, 1));
+        const topPullKg = pullKTop * ((R.topLure === 'popper' ? 0.28 : 0.20) * moveKTop + workPull);
+        R.topPullKg = damp(R.topPullKg || 0, topPullKg, topPullKg > (R.topPullKg || 0) ? 18 : 10, dt);
+        if (pullKTop < 0.02 || (topPullKg < 0.01 && R.topPullKg < 0.055)) R.topPullKg = 0;
+        if (R.topPullKg > 0.06) force.subVectors(R.lurePos, tip).normalize().multiplyScalar(R.topPullKg * 9.8);
+        else force.set(0, -0.35, 0);
+      } else if (R.state === 'strike') {
+        R.topPullKg = 1.25;
+        force.subVectors(R.lurePos, tip).normalize().multiplyScalar(R.topPullKg * 9.8);
+      } else {
+        R.topPullKg = 0;
+        force.set(0, -0.4, 0);
+      }
       extra = R.state === 'ready' ? R.charge * 0.25 : R.state === 'cast' && R.castT < 0.2 ? 0.5 : R.state === 'strike' ? (0.26 * Math.exp(-(R.strikeT || 0) * 3) + 0.1 * Math.abs(Math.sin((R.strikeT || 0) * 20))) : 0;
     }
     if (fighting && R.fishPos) end.copy(R.mouthPos || R.fishPos);
-    if (fighting) force.subVectors(end, tip).normalize().multiplyScalar((R.tension || 0) * 9.8);
+    if (fighting) {
+      const dTip = W[0].subVectors(end, tip);
+      const sp = dTip.length();
+      if (sp > 1e-4) dTip.multiplyScalar(1 / sp); else dTip.set(0, -1, 0);
+      const anch = W[1].copy(rod.base).addScaledVector(rod.axis, rod.length * 0.55);
+      const dCh = W[2].subVectors(end, anch);
+      const cl = dCh.length();
+      const cw = cl > 1e-4 ? clamp((sp - rod.length * 0.35) / (rod.length * 0.65), 0, 0.55) : 0;
+      if (cw > 0) {
+        dCh.multiplyScalar(1 / cl);
+        force.copy(dTip).lerp(dCh, cw);
+        if (force.lengthSq() < 1e-6) force.copy(dTip); else force.normalize();
+      } else force.copy(dTip);
+      force.multiplyScalar((R.tension || 0) * 9.8);
+    }
     // under the water the line runs on to the rig itself: the jig's tie, the live rig's swivel
     const hanging = R.state === 'ready' || R.state === 'throw';
     // after the landing the tackle comes back up to the tip (the fish is in the net or on deck)
@@ -1821,7 +1865,8 @@ export function createSea(game) {
     }
     subLine.mesh.visible = false; subLine.mesh.userData.keepHidden = true;   // the line itself goes down now
     updateSchool(dt);
-    rod.load(force, extra);
+    const seaFree = R.rig === 'topwater' && (R.state === 'ready' || R.state === 'cast');
+    rod.load(force, extra, seaFree ? { freeImpulse: true } : null);
     rod.update(dt);
     // the line, after the rod has moved this frame: from the tip-top's ring
     const rl = rod === popRod ? popLine : jigLine;
@@ -1831,8 +1876,22 @@ export function createSea(game) {
     const a = rl.ring, span = a.distanceTo(lineEnd);
     if (hullC) hullC.sync();
     line.current = W[1].copy(R.drift).multiplyScalar(0.35);
-    line.loadKg = fighting ? Math.max(0.02, R.tension) : null;
-    if (!fighting) {
+    const seaLandingSoft = R.state === 'landing' && (R.tension || 0) <= 0.16;
+    if (fighting) {
+      if (seaLandingSoft) {
+        line.loadKg = null;
+        line.length = span + smooth(0.16, 0.06, R.tension || 0.06) * 0.04;
+      } else {
+        line.loadKg = Math.max(0.02, R.tension);
+      }
+    } else if (R.rig === 'topwater' && (R.topPullKg || 0) > 0.06 && (R.state === 'retrieve' || R.state === 'strike')) {
+      line.loadKg = R.topPullKg;
+    } else if (R.rig === 'jig' && R.state === 'bite') {
+      line.loadKg = 2.8;
+    } else if (R.rig === 'live' && R.state === 'take') {
+      line.loadKg = 3.2;
+    } else {
+      line.loadKg = null;
       if (R.rig === 'topwater') line.length = hanging ? span + 0.004 : Math.max(span, R.lineOut || span);
       else if (hanging) line.length = span * 1.002;
       // the spool count: down to the surface, then down to the rig, plus what the thumb let slip
@@ -1882,6 +1941,7 @@ export function createSea(game) {
   };
   R.land = () => {
     R.state = 'landing';
+    setContinuous({});
     R.landPos = R.fishPos.clone();
     R.landPos.y = water.heightAt(R.landPos.x, R.landPos.z, game.time) - 0.1;
     bus.emit('landing', { pos: R.landPos.clone(), c: R.catch });

@@ -541,9 +541,11 @@ export function createFlyMode(game) {
         if (fgt.result) return R.lose(fgt.result);
         bus.emit('hint', fgt.canLand ? 'land' : 'fight');
         if (fgt.canLand && inp.space) R.land();
+      } else if (fgt) {
+        fgt.tension = damp(fgt.tension, 0.06, 6, dt);
       }
       pitchT = R.state === 'landing'
-        ? 0.95
+        ? 0.74
         : usePump
           ? (pumpLift ? 0.92 : (fgt.canLand ? 0.78 : (inp.down ? 0.18 : 0.25)))
           : (inp.down ? 0.85 : 0.62);
@@ -572,11 +574,12 @@ export function createFlyMode(game) {
       // what the strip took comes off the line that is out; the fight's own distance is the
       // floor, so a strip can never pull the fish through the rod tip
       R.stripIn = (R.stripIn || 0) + (R.stripM || 0);
-      R.L = Math.max(2, tip.distanceTo(mouthF) * 1.02);
+      const landSag = R.state === 'landing' ? smooth(0.22, 0.06, fgt.tension) * 0.055 : 0;
+      R.L = Math.max(R.state === 'landing' ? 0.8 : 1.6, tip.distanceTo(mouthF) * 1.015 + landSag);
       stepRope(dt, tip, mouthF, { g: 9.8 });
       R.tension = fgt.tension;
       // Pump + Wind: fly reel spins fast during slack recovery, and reverses on drag payout
-      reel.turn(!fgt.paying && inp.down ? 12 * (inp.gearMul || 1) * (fgt.reelTurnMul || 1) : 0, dt);
+      reel.turn(R.state === 'fight' && !fgt.paying && inp.down ? 12 * (inp.gearMul || 1) * (fgt.reelTurnMul || 1) : 0, dt);
       { const dp = fgt.paid - (R.paid0 || 0); R.paid0 = fgt.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
       if (R.state === 'fight') fightFeel(R, game, fgt, inp, dt, R.fishPos, !fgt.paying && inp.down ? 0.6 * (inp.gearMul || 1) : 0, fgt.paying ? clamp((fgt.tension - fgt.dragKg) / (fgt.dragKg * 0.3) + 0.4, 0, 1) : 0);
     } else if (R.state === 'ready') {
@@ -594,10 +597,34 @@ export function createFlyMode(game) {
     // load: line pull bends the rod; the casting stroke loads it too
     R.flyNod = Math.max(0, (R.flyNod || 0) - dt * 3.5);
     const force = V[11];
-    if (R.state === 'fight' || R.state === 'landing') force.subVectors(R.fishPos, tip).normalize().multiplyScalar(R.tension * 9.8);
-    else if (R.state === 'back' || R.state === 'fwd') force.subVectors(p[N - 1], tip).normalize().multiplyScalar(0.8 + R.L * 0.08);
-    else force.set(0, -0.4 - (R.flyNod || 0) * 8, 0);
-    rod.load(force, (R.state === 'back' ? (R.strokeT < 0.25 ? 0.5 : 0.1) : R.state === 'fwd' ? (R.strokeT < 0.2 ? 0.45 : 0.08) : 0) + (R.flyNod || 0));
+    const flyFree = R.state === 'back' || R.state === 'fwd';
+    if (R.state === 'fight' || R.state === 'landing') {
+      const tgt = R.mouthPos || R.fishPos;
+      const dTip = W[7].subVectors(tgt, tip);
+      const sp = dTip.length();
+      if (sp > 1e-4) dTip.multiplyScalar(1 / sp); else dTip.set(0, -1, 0);
+      const anch = W[8].copy(rod.base).addScaledVector(rod.axis, rod.length * 0.55);
+      const dCh = W[9].subVectors(tgt, anch);
+      const cl = dCh.length();
+      const cw = cl > 1e-4 ? clamp((sp - rod.length * 0.35) / (rod.length * 0.65), 0, 0.55) : 0;
+      if (cw > 0) {
+        dCh.multiplyScalar(1 / cl);
+        force.copy(dTip).lerp(dCh, cw);
+        if (force.lengthSq() < 1e-6) force.copy(dTip); else force.normalize();
+      } else force.copy(dTip);
+      force.multiplyScalar(R.tension * 9.8);
+    } else if (flyFree) {
+      force.subVectors(p[N - 1], tip).normalize().multiplyScalar(0.8 + R.L * 0.08);
+    } else if ((R.flyNod || 0) > 0.01 && R.state === 'drift') {
+      force.subVectors(R.flyPos, tip).normalize().multiplyScalar(0.4 + (R.flyNod || 0) * 8);
+    } else {
+      force.set(0, -0.35, 0);
+    }
+    rod.load(
+      force,
+      (R.state === 'back' ? (R.strokeT < 0.25 ? 0.5 : 0.1) : R.state === 'fwd' ? (R.strokeT < 0.2 ? 0.45 : 0.08) : 0) + (R.flyNod || 0),
+      flyFree ? { freeImpulse: true } : null
+    );
     rod.update(dt);
     // the line hand: the left hand holds the line below the stripping guide. It hauls on
     // each stroke (a short sharp pull down) and strips slack in during the drift and the
@@ -784,6 +811,7 @@ export function createFlyMode(game) {
   R.forceHook = () => { if (R.state === 'drift') R.hook(rollBite({ spotId: spot.id, mode: 'fly', lure: profile.fly || 'dry' })); };
   R.land = () => {
     R.state = 'landing';
+    setContinuous({});
     R.landPos = R.fishPos.clone(); R.landPos.y = water.heightAt(R.landPos.x, R.landPos.z, game.time) - 0.05;
     bus.emit('landing', { pos: R.landPos.clone(), c: R.catch });
     // a fish the tackle easily out-holds is swung out whole; anything near its limit needs the net
@@ -1095,7 +1123,7 @@ export function createIceMode(game) {
       fightUpdate(dt, inp);
       const icePump = pumpInput(game, inp);
       const iceUsePump = ((profile && profile.settings && profile.settings.fightControl) || 'pump') !== 'classic';
-      liftTipAdd = R.state === 'landing' ? 0.48 : iceUsePump ? (icePump ? 0.50 : (inp.down ? 0.06 : 0.14)) : (inp.down ? 0.30 : 0.14);
+      liftTipAdd = R.state === 'landing' ? 0.38 : iceUsePump ? (icePump ? 0.50 : (inp.down ? 0.06 : 0.14)) : (inp.down ? 0.30 : 0.14);
     } else if (R.state === 'reveal') liftTipAdd = 0.12;
     R.liftT = Math.max(0, (R.liftT || 0) - dt * 3.2);
     // Aim diagonally from the raised right-hand grip so the spring bobber's eye hovers cleanly
@@ -1119,8 +1147,15 @@ export function createIceMode(game) {
     R.iceNod = Math.max(0, (R.iceNod || 0) - dt * 3.5);
     R.probeDip = damp(R.probeDip || 0, 0, 8, dt);
     const tip = rod.tipPos;
-    const pull = R.state === 'fight' ? R.tension * 9.8 : 0.25 + ((R.biteDip || 0) + (R.probeDip || 0) * 0.45) * 1.8;
-    const force = W[7].subVectors(R.holePos, tip).normalize().multiplyScalar(pull);
+    const pullTarget = (R.state === 'fight' || R.state === 'landing')
+      ? (R.state === 'fight' && R.mouthPos ? R.mouthPos : (R.fishPos || R.holePos))
+      : R.holePos;
+    const pull = (R.state === 'fight' || R.state === 'landing')
+      ? (R.tension || 0.06) * 9.8
+      : 0.25 + ((R.biteDip || 0) + (R.probeDip || 0) * 0.45) * 1.8;
+    const force = W[7].subVectors(pullTarget, tip);
+    if (force.lengthSq() > 1e-6) force.normalize().multiplyScalar(pull);
+    else force.set(0, -pull, 0);
     rod.load(force, R.iceNod || 0);
     rod.update(dt);
     rodLine.update();
@@ -1128,7 +1163,8 @@ export function createIceMode(game) {
     if (reel.setLineOut) reel.setLineOut(R.jigDepth + ICE + 0.5);
     // the spring bobber on the tip
     R.biteDip = damp(R.biteDip || 0, R.state === 'bite' ? R.dipT : 0, 18, dt);
-    bob.set(tip, rod.axis, clamp((R.biteDip || 0) + (R.probeDip || 0) + (R.state === 'fight' ? 0.9 : 0) + (R.state === 'drop' ? 0.1 : 0) + Math.sin(R.t * 2.1) * 0.01, 0, 1));
+    const fightBob = R.state === 'fight' ? 0.9 : R.state === 'landing' ? clamp((R.tension || 0.06) * 0.75, 0.04, 0.9) : 0;
+    bob.set(tip, rod.axis, clamp((R.biteDip || 0) + (R.probeDip || 0) + fightBob + (R.state === 'drop' ? 0.1 : 0) + Math.sin(R.t * 2.1) * 0.01, 0, 1));
     bob.group.updateMatrixWorld(true);
     const bobEnd = bob.endPos(W[8]);
     // the jig on the line
@@ -1140,12 +1176,12 @@ export function createIceMode(game) {
     }
     jig.position.copy(R.jigPos);
     jig.rotation.set(0.2 + (R.jigV > 0.2 ? -0.6 : R.jigV < -0.2 ? 0.5 : 0), R.t * 0.4 + Math.sin(R.t * 9) * (Math.abs(R.jigV) * 0.6), Math.sin(R.t * 13) * Math.abs(R.jigV) * 0.4);
-    // line: bobber end -> a slight sag -> the hole -> straight down to the jig
     // line: from the bobber's end straight down through the hole to the jig
     const top = W[9].set(bobEnd.x, water.level, bobEnd.z);
     top.x = lerp(top.x, R.holePos.x, 0.5); top.z = lerp(top.z, R.holePos.z, 0.5);
-    // the jig's weight holds it straight; a bite dips the bobber end and the rope follows
-    line.length = Math.max(bobEnd.distanceTo(target2) * 1.002, 0.05);
+    // the jig's weight holds it straight; in landing, soft guide slack drapes cleanly to the fish
+    const iceLandSlack = R.state === 'landing' ? smooth(0.20, 0.065, R.tension || 0.06) * 0.028 : 0;
+    line.length = Math.max(bobEnd.distanceTo(target2) * 1.002 + iceLandSlack, 0.05);
     line.step(dt, bobEnd, target2, { time: game.time });
     // the flasher
     R.flasher.jig = ['drop', 'jig', 'bite'].includes(R.state) ? R.jigDepth : R.state === 'fight' ? clamp(-(R.fishPos.y + ICE), 0, R.bottom) : -1;
@@ -1358,7 +1394,7 @@ export function createIceMode(game) {
       });
       if (f.result) return R.lose(f.result);
       bus.emit('hint', f.canLand ? 'iceLand' : 'fight');
-      if (f.canLand && inp.space) { R.state = 'landing'; R.landT = 0; sfx.splash(0.5); }
+      if (f.canLand && inp.space) { R.state = 'landing'; R.landT = 0; setContinuous({}); sfx.splash(0.5); }
       // under the ice the fish is below the hole, out to the side when it runs
       const vert = Math.min(Math.max(0.15, f.dist), R.bottom - 0.2);
       const horiz = Math.sqrt(Math.max(0, f.dist * f.dist - vert * vert)) + Math.abs(f.lateral) * 0.6;
@@ -1382,7 +1418,10 @@ export function createIceMode(game) {
       { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
       fightFeel(R, game, f, inp, dt, null, !f.paying && inp.down ? 0.6 * (inp.gearMul || 1) : 0, f.paying ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.3) + 0.4, 0, 1) : 0);
     } else {
-      // landing: up through the hole head first, then onto the ice to flop beside it
+      // landing: up through the hole head first, then onto the ice to flop beside it; smoothly unload line tension
+      if (f) f.tension = damp(f.tension, 0.06, 6, dt);
+      R.tension = f ? f.tension : damp(R.tension || 0.2, 0.06, 6, dt);
+      reel.turn(0, dt);
       R.landT += dt;
       const u = R.landT;
       const len = R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.4;
