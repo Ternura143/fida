@@ -148,10 +148,12 @@ export function createGame(engine, input) {
     }
   }
 
+  // Frame intervals are capped (30/60 fps by tier), so a long interval no longer means a slow
+  // device: judge only the measured work time. avgDt is still accepted for the existing callers.
   game.applyRuntimePerfGuard = (avgDt = 0, avgWork = 0) => {
     let level = 0;
-    if (avgDt > 0.031 || avgWork > 23) level = 1;
-    if (avgDt > 0.039 || avgWork > 29) level = 2;
+    if (avgWork > 23) level = 1;
+    if (avgWork > 29) level = 2;
     if (level === game.perfGuardLevel) return level;
     game.perfGuardLevel = level;
     applyPerfGuardToWaters(level);
@@ -2835,6 +2837,7 @@ export function createGame(engine, input) {
 
   let renderParity = 0, lastShadowSpot = null;
   game.render = () => {
+    if (game.skipWorldDraw) return;
     renderParity = (renderParity + 1) & 1023;
     const spotChanged = game.spot !== lastShadowSpot;
     if (spotChanged) lastShadowSpot = game.spot;

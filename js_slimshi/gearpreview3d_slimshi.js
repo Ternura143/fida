@@ -1574,7 +1574,8 @@ function computeFrameSize(size, info) {
   return frame;
 }
 
-function createStudio(renderer) {
+function createStudio(engine) {
+  const { renderer } = engine;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.01, 20);
   camera.position.set(0.98, 0.56, 2.48);
@@ -1789,6 +1790,8 @@ function createStudio(renderer) {
       up: null,
       frameId: 0,
       spinStamp: 0,
+      paintStamp: -Infinity,
+      needsPaint: false,
       resizeObserver: null
     };
 
@@ -1801,6 +1804,10 @@ function createStudio(renderer) {
     }
 
     function paint() {
+      state.needsPaint = true;
+    }
+
+    function drawStage() {
       if (!state.desc || state.view !== '3d') return;
       queue(() => {
         if (!canvas.isConnected || state.view !== '3d') return;
@@ -1825,6 +1832,12 @@ function createStudio(renderer) {
         state.yaw += 0.026;
         state.spinStamp = ts;
         paint();
+      }
+      // Coalesce drag, wheel and resize events into the latest pose at the active tier's cap.
+      if (state.needsPaint && ts - state.paintStamp >= 1000 / engine.quality.fpsCap) {
+        state.needsPaint = false;
+        state.paintStamp = ts;
+        drawStage();
       }
       state.frameId = window.requestAnimationFrame(tick);
     }
@@ -1963,8 +1976,9 @@ function createStudio(renderer) {
 }
 
 export function createGearPreviewStudio(game) {
-  const renderer = game && game.engine && game.engine.renderer;
+  const engine = game && game.engine;
+  const renderer = engine && engine.renderer;
   if (!renderer) return noOpStudio();
-  if (!STUDIO_BY_RENDERER.has(renderer)) STUDIO_BY_RENDERER.set(renderer, createStudio(renderer));
+  if (!STUDIO_BY_RENDERER.has(renderer)) STUDIO_BY_RENDERER.set(renderer, createStudio(engine));
   return STUDIO_BY_RENDERER.get(renderer);
 }

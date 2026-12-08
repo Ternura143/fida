@@ -2298,7 +2298,9 @@ export function createDexGuide(game, ui) {
     let camDist = 1.65;
     let dragId = null;
     let lastX = 0, lastY = 0;
-    let lastRenderAt = 0;
+    let lastRenderAt = -Infinity;
+    let lastSpinAt = 0;
+    let needsRender = true;
     const token = ++specBuildToken;
 
     const loaderWrap = elH('div', { class: 'dg-art-loader' });
@@ -2362,7 +2364,7 @@ export function createDexGuide(game, ui) {
       pitch = Math.max(-0.55, Math.min(0.55, pitch + (e.clientY - lastY) * 0.009));
       lastX = e.clientX;
       lastY = e.clientY;
-      renderOnce(performance.now());
+      needsRender = true;
     };
     const onUp = (e) => {
       if (dragId != null && e.pointerId === dragId) {
@@ -2404,7 +2406,6 @@ export function createDexGuide(game, ui) {
         built.group.position.sub(ctr);
         const maxSpan = Math.max(0.16, sz.x, sz.y * 1.35, sz.z);
         camDist = Math.max(0.42, maxSpan * 1.62);
-        renderOnce(performance.now());
       } catch (err) {
         console.warn('dex 3d specimen failed:', err);
       }
@@ -2427,8 +2428,13 @@ export function createDexGuide(game, ui) {
 
       const loop = (ts) => {
         if (token !== specBuildToken || !cvs.isConnected) return;
-        if (dragId == null && ts - lastRenderAt >= 45) {
+        if (dragId == null && ts - lastSpinAt >= 45) {
           yaw += 0.022;
+          lastSpinAt = ts;
+          needsRender = true;
+        }
+        if (needsRender && ts - lastRenderAt >= 1000 / game.engine.quality.fpsCap) {
+          needsRender = false;
           lastRenderAt = ts;
           renderOnce(ts);
         }
