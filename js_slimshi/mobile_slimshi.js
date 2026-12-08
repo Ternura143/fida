@@ -45,17 +45,91 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Eliminate iOS Safari 300ms double-tap zoom delay on all interactive controls */
+button,
+[role="button"],
+.act,
+a[href],
+label,
+summary,
+.tpill,
+.spot,
+.card-btn {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Coarse-pointer WCAG / Apple HIG >= 44px hit targets + invisible hit-slop cushions */
+@media (pointer: coarse) {
+  #rail .act,
+  #metabar .act {
+    min-height: 42px;
+    min-width: 44px;
+  }
+  #rail .act::before,
+  #metabar .act::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: inherit;
+  }
+  #ui .modal .x,
+  #ui button.x,
+  button.x,
+  .modal .x,
+  .sl-close,
+  .izk-tut-close,
+  .so-raid-alert-close {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  button.x:not(.modal .x),
+  .sl-close {
+    position: relative;
+  }
+  button.x::after,
+  .modal .x::after,
+  .sl-close::after,
+  .izk-tut-close::after,
+  .so-raid-alert-close::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 999px;
+  }
+}
+#hud.coarse #rail .act,
+#hud.coarse #metabar .act {
+  min-height: 42px;
+  min-width: 44px;
+}
+#hud.coarse #rail .act::before,
+#hud.coarse #metabar .act::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+}
+
 /* Safe-area & native momentum scrolling inside modals / drawers */
 .modal {
-  padding: calc(10px + var(--sat)) calc(10px + var(--sar)) calc(10px + var(--sab)) calc(10px + var(--sal));
+  padding: calc(8px + var(--sat)) calc(10px + var(--sar)) calc(8px + var(--sab)) calc(10px + var(--sal));
 }
 .modal > .paper,
 .center > .slip {
-  max-height: calc(100dvh - var(--sat) - var(--sab) - 20px);
+  min-height: 0;
+  min-width: 0;
+  max-height: calc(100dvh - var(--sat) - var(--sab) - 16px);
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   overscroll-behavior: contain;
+  padding-bottom: max(16px, var(--sab));
 }
+#title,
+#card,
+.so-tankp,
+.izk-scroll,
+#map .side .scroll,
 .aq-panel .aq-list,
 .dockmore,
 #cookui.pick .cards {
@@ -142,7 +216,7 @@ html, body {
   gap: 6px 10px;
   border-radius: 16px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), var(--hud-shadow);
-  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+  animation: mobDisclosureIn .15s cubic-bezier(.22, 1, .36, 1);
 }
 #hud.mobile-compact #cond.mob-open .row {
   grid-template-columns: 4.8em 1fr;
@@ -172,7 +246,7 @@ html, body {
   border-radius: 18px;
   background: rgba(249, 251, 253, 0.92);
   box-shadow: 0 18px 44px rgba(9, 16, 28, 0.22);
-  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+  animation: mobDisclosureIn .15s cubic-bezier(.22, 1, .36, 1);
 }
 #hud.mobile-compact #ledger.mob-open .it {
   min-width: 0;
@@ -195,7 +269,7 @@ html, body {
   display: none;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 42px;
   min-width: 44px;
   padding: 0 13px;
   border: 0;
@@ -214,6 +288,13 @@ html, body {
   touch-action: manipulation;
   z-index: 4;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), opacity .18s ease, background .18s ease, box-shadow .18s ease;
+}
+#mob-cond-toggle::after,
+#mob-ledger-toggle::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
 }
 #hud.mobile-compact #mob-cond-toggle,
 #hud.mobile-compact #mob-ledger-toggle {
@@ -244,7 +325,8 @@ html, body {
 #hud.mobile-compact #rail.mob-collapsed {
   display: block !important;
   width: auto;
-  min-width: 0;
+  min-width: 44px;
+  min-height: 42px;
   padding: 0;
   border-radius: 999px;
   overflow: visible;
@@ -253,6 +335,8 @@ html, body {
   box-shadow: var(--hud-shadow);
   backdrop-filter: blur(16px) saturate(145%);
   -webkit-backdrop-filter: blur(16px) saturate(145%);
+  touch-action: manipulation;
+  cursor: pointer;
 }
 #hud.mobile-compact #rail.mob-collapsed .grp {
   display: none !important;
@@ -261,7 +345,7 @@ html, body {
   content: attr(data-fab-label);
   display: flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 42px;
   padding: 0 15px;
   font-family: var(--serif);
   font-size: 13px;
@@ -309,7 +393,7 @@ html, body {
   background: rgba(247, 250, 253, 0.94);
   border: 1px solid rgba(219, 228, 236, 0.84);
   box-shadow: 0 20px 46px rgba(9, 16, 28, 0.22);
-  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+  animation: mobDisclosureIn .15s cubic-bezier(.22, 1, .36, 1);
 }
 #hud.mobile-compact #rail.mob-drawer-open .grp {
   min-width: 0;
@@ -351,7 +435,7 @@ html, body {
   opacity: 1;
   transform: none;
   pointer-events: auto;
-  animation: mobDisclosureIn .34s cubic-bezier(.34, 1.56, .64, 1);
+  animation: mobDisclosureIn .15s cubic-bezier(.22, 1, .36, 1);
 }
 #hud.mobile-compact #metabar.mob-rail-panel .grp {
   padding: 4px;
@@ -403,23 +487,23 @@ html, body {
 }
 #hud.mobile-compact #mob-pills {
   max-width: min(54vw, 224px);
-  gap: 5px;
+  gap: 6px;
 }
 #hud.mobile-compact .mpill {
   min-height: 40px;
-  min-width: 40px;
+  min-width: 42px;
   padding: 5px 10px;
   font-size: 11.5px;
 }
 #hud.mobile-compact .mdrag-btn {
-  min-width: 40px;
+  min-width: 42px;
   min-height: 40px;
 }
 #hud.mobile-compact .mdrag-val {
   font-size: 10.5px;
 }
 #hud.mobile-compact #mob-btns {
-  gap: 8px;
+  gap: 10px;
 }
 #hud.mobile-compact .mbtn.main {
   width: 62px;
@@ -537,7 +621,8 @@ html, body {
   display: none;
 }
 #hud.mobile-compact.short-landscape #mob-pills {
-  max-width: min(46vw, 180px);
+  max-width: min(58vw, 256px);
+  flex-wrap: nowrap;
 }
 #hud.mobile-compact.short-landscape #fight .dialbox,
 #hud.mobile-compact.short-landscape #fight .dial {
@@ -561,18 +646,19 @@ html, body {
   height: 112px;
 }
 @keyframes mobDisclosureIn {
-  0% { opacity: 0; transform: translateY(10px) scale(.94); }
+  0% { opacity: 0.86; transform: translateY(4px) scale(.98); }
   100% { opacity: 1; transform: none; }
 }
 
-/* Responsive single-column drawer & sheet layouts on narrow phones (< 680px) */
-@media (max-width: 680px) {
+/* Responsive single-column drawer & sheet layouts on narrow portrait phones (< 680px) */
+@media (max-width: 680px) and (max-aspect-ratio: 1/1) {
   #title {
     height: 100dvh;
     max-height: 100dvh;
-    padding: calc(52px + var(--sat)) calc(14px + var(--sar)) calc(16px + var(--sab)) calc(14px + var(--sal));
+    padding: calc(52px + var(--sat)) calc(14px + var(--sar)) max(18px, calc(12px + var(--sab))) calc(14px + var(--sal));
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
+    pointer-events: auto;
   }
   #title .title-topbar {
     top: calc(10px + var(--sat));
@@ -580,7 +666,7 @@ html, body {
   }
   #title .title-stage {
     grid-template-columns: minmax(0, 1fr) !important;
-    gap: 14px;
+    gap: 12px;
     max-width: 480px;
   }
   #map {
@@ -588,18 +674,33 @@ html, body {
     max-height: 100dvh;
     overflow: hidden;
     grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 48dvh) minmax(0, 52dvh) !important;
   }
   #map .map-side {
     min-height: 0;
-    padding-bottom: calc(12px + var(--sab));
-    max-height: 48dvh;
+    padding-bottom: max(12px, var(--sab));
+    max-height: none;
     overflow: hidden;
   }
   #map .map-side .scroll {
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
   }
+  .aq-panel {
+    left: calc(8px + var(--sal));
+    right: calc(8px + var(--sar));
+    bottom: calc(8px + var(--sab));
+    max-height: min(56dvh, calc(100dvh - var(--sat) - var(--sab) - 16px));
+  }
+  #hud.revealing #card {
+    max-height: min(56dvh, calc(100dvh - var(--sat) - var(--sab) - 88px));
+    overflow-y: auto;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 680px) {
   .tune-body,
   .so-login,
   [class*="dex-split"],
@@ -637,19 +738,6 @@ html, body {
   }
   #cookui {
     padding: 0 calc(12px + var(--sar)) calc(18px + var(--sab)) calc(12px + var(--sal));
-  }
-  .aq-panel {
-    left: calc(8px + var(--sal));
-    right: calc(8px + var(--sar));
-    bottom: calc(8px + var(--sab));
-    max-height: 48dvh;
-  }
-  #hud.revealing #card {
-    max-height: calc(52dvh - var(--sab));
-    overflow-y: auto;
-    touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
-    margin-bottom: var(--sab);
   }
 }
 
@@ -767,8 +855,16 @@ html, body {
   padding: 0 8px;
   font-size: 12px;
 }
+.hud-drag-handle::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+}
 #mob-right .hud-drag-handle {
-  position: static;
+  position: relative;
+  top: auto;
+  right: auto;
   transform: none;
   min-width: 40px;
   height: 40px;
@@ -944,7 +1040,7 @@ html, body {
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   pointer-events: auto;
 }
 #mob-pills.hidden {
@@ -952,12 +1048,13 @@ html, body {
 }
 
 .mpill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 40px;
-  min-width: 40px;
+  min-height: 42px;
+  min-width: 44px;
   padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid rgba(245, 242, 234, 0.26);
@@ -973,6 +1070,12 @@ html, body {
   touch-action: none;
   cursor: pointer;
   transition: transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1), background 0.16s ease, border-color 0.16s ease;
+}
+.mpill::after {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+  border-radius: 999px;
 }
 .mpill:active, .mpill.held {
   transform: scale(0.92);
@@ -1010,25 +1113,33 @@ html, body {
   backdrop-filter: blur(7px);
   -webkit-backdrop-filter: blur(7px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
-  overflow: hidden;
+  overflow: visible;
   touch-action: none;
 }
 .mdrag-grp.hidden {
   display: none;
 }
 .mdrag-btn {
+  position: relative;
   border: 0;
+  border-radius: 999px;
   background: transparent;
   color: #f5f2ea;
   font-family: var(--sans);
   font-size: 15px;
   font-weight: 700;
-  min-width: 40px;
+  min-width: 42px;
   min-height: 40px;
   padding: 0 9px;
   cursor: pointer;
   touch-action: none;
   transition: background 0.12s ease, transform 0.1s ease;
+}
+.mdrag-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
 }
 .mdrag-btn:active {
   background: rgba(245, 242, 234, 0.2);
@@ -1069,6 +1180,12 @@ html, body {
   touch-action: none;
   cursor: pointer;
   transition: transform 0.16s cubic-bezier(0.22, 1.45, 0.36, 1), border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+.mbtn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
 }
 .mbtn.hidden {
   display: none;
@@ -1280,20 +1397,31 @@ export function createMobileRig(game, ui, engine) {
     }
   });
 
-  /* ---------- 3. Multi-Touch Pinch-to-Zoom & Two-Finger Pan Look Engine ---------- */
+  /* ---------- 3. Multi-Touch Pinch-to-Zoom, Two-Finger Pan & Fast-Tap Rescue ---------- */
   let gesture = null;
   let gestureReleaseTimer = null;
 
-  function isScrollableSheetTarget(t) {
-    if (!t || !(t instanceof Element)) return false;
-    return !!t.closest('.modal, .paper, .slip, .aq-list, .dockmore, #cookui, #title');
+  function isCanvasTarget(t) {
+    return !!(t && t.id === 'gl');
+  }
+
+  function getCanvasTouches(touchList) {
+    const out = [];
+    if (!touchList) return out;
+    for (let i = 0; i < touchList.length; i++) {
+      const t = touchList[i];
+      if (t && isCanvasTarget(t.target)) out.push(t);
+    }
+    return out;
   }
 
   function onTouchStart(e) {
-    if (!e.touches || e.touches.length < 2) return;
+    if (!e.touches) return;
+    const canvasTouches = getCanvasTouches(e.touches);
+    if (canvasTouches.length < 2) return;
     if (ui.screen && ui.screen !== 'aquarium') return;
     if (document.querySelector('.modal')) return;
-    if (e.cancelable) e.preventDefault();
+    if (e.cancelable && isCanvasTarget(e.target)) e.preventDefault();
 
     clearTimeout(gestureReleaseTimer);
     game.input.gestureLock = true;
@@ -1301,7 +1429,7 @@ export function createMobileRig(game, ui, engine) {
     game.input.pressed = false;
     game.input.released = false;
 
-    const t0 = e.touches[0], t1 = e.touches[1];
+    const t0 = canvasTouches[0], t1 = canvasTouches[1];
     gesture = {
       cx: (t0.clientX + t1.clientX) * 0.5,
       cy: (t0.clientY + t1.clientY) * 0.5,
@@ -1311,18 +1439,20 @@ export function createMobileRig(game, ui, engine) {
 
   function onTouchMove(e) {
     if (!e.touches) return;
-    if (e.touches.length < 2) {
-      // Prevent pull-to-refresh rubber-banding when touching non-scrollable game canvas/HUD
-      if (e.touches.length === 1 && !ui.screen && !document.querySelector('.modal') && !isScrollableSheetTarget(e.target)) {
+    const canvasTouches = getCanvasTouches(e.touches);
+    if (canvasTouches.length < 2) {
+      // ONLY prevent rubber-banding when dragging directly on the 3D WebGL canvas (#gl),
+      // NEVER when touching any UI button, HUD pill, rail dock, or modal!
+      if (canvasTouches.length === 1 && isCanvasTarget(e.target) && !ui.screen && !document.querySelector('.modal')) {
         if (e.cancelable) e.preventDefault();
       }
       gesture = null;
       return;
     }
     if ((ui.screen && ui.screen !== 'aquarium') || document.querySelector('.modal')) return;
-    if (e.cancelable) e.preventDefault();
+    if (e.cancelable && isCanvasTarget(e.target)) e.preventDefault();
 
-    const t0 = e.touches[0], t1 = e.touches[1];
+    const t0 = canvasTouches[0], t1 = canvasTouches[1];
     const cx = (t0.clientX + t1.clientX) * 0.5;
     const cy = (t0.clientY + t1.clientY) * 0.5;
     const dist = Math.max(8, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
@@ -1359,9 +1489,10 @@ export function createMobileRig(game, ui, engine) {
   }
 
   function onTouchEnd(e) {
-    if (!e.touches || e.touches.length < 2) {
+    const canvasTouches = getCanvasTouches(e && e.touches);
+    if (canvasTouches.length < 2) {
       gesture = null;
-      if (!e.touches || e.touches.length === 0) {
+      if (canvasTouches.length === 0 && game.input.gestureLock) {
         clearTimeout(gestureReleaseTimer);
         gestureReleaseTimer = setTimeout(() => {
           game.input.gestureLock = false;
@@ -1375,6 +1506,210 @@ export function createMobileRig(game, ui, engine) {
   window.addEventListener('touchend', onTouchEnd, { passive: true });
   window.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
+  /* ---------- 3b. Drift-Tolerant & Re-Render-Proof Mobile Fast-Tap Synthesizer ---------- */
+  const FAST_TAP_DIRECT_SEL = '[data-mob-direct="1"], #mob-left, .hud-drag-handle, #strike, #touchbar .tbtn, [data-cook-action="stage-press"]';
+  const FAST_TAP_SKIP_INPUT_SEL = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]';
+  const FAST_TAP_TARGET_SEL = 'button, [role="button"], a[href], label, summary, .act, .tpill, .spot, .card-btn, .aq-row';
+  const fastTapMap = new Map();
+  let dispatchingSyntheticTap = false;
+  let rescuedClickGuard = null;
+
+  function isBtnDisabled(btn) {
+    if (!btn) return true;
+    if (btn.disabled) return true;
+    if (btn.getAttribute && btn.getAttribute('aria-disabled') === 'true') return true;
+    return false;
+  }
+
+  function buttonIdentity(btn) {
+    if (!btn || !(btn instanceof Element)) return '';
+    if (btn.id) return `#${btn.id}`;
+    const d = btn.dataset || {};
+    const key = d.act || d.id || d.tab || d.cat || d.mode || d.spot || d.acc || d.cookAction || btn.getAttribute('aria-label') || '';
+    const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    return `${btn.tagName}|${key}|${txt}`;
+  }
+
+  function resolveFastTapTarget(rawTarget) {
+    const elem = rawTarget instanceof Element ? rawTarget : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
+    if (!elem || isCanvasTarget(elem)) return null;
+    if (elem.closest(FAST_TAP_DIRECT_SEL)) return null;
+    if (elem.closest(FAST_TAP_SKIP_INPUT_SEL)) return null;
+    const btn = elem.closest(FAST_TAP_TARGET_SEL);
+    if (!btn || btn.closest(FAST_TAP_DIRECT_SEL)) return null;
+    return btn;
+  }
+
+  function withinExpandedRect(btn, x, y, halo = 14) {
+    if (!btn || typeof btn.getBoundingClientRect !== 'function') return false;
+    const r = btn.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) return false;
+    return x >= r.left - halo && x <= r.right + halo && y >= r.top - halo && y <= r.bottom + halo;
+  }
+
+  function resolveLiveTapBtn(rec, upX, upY) {
+    if (rec.btn && rec.btn.isConnected) return rec.btn;
+    // Live HUD / modal innerHTML refresh detached rec.btn mid-tap: recover equivalent live button under finger!
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const hit = document.elementFromPoint(upX, upY);
+    const live = resolveFastTapTarget(hit);
+    if (live && live.isConnected && buttonIdentity(live) === rec.sig) return live;
+    return null;
+  }
+
+  function dispatchFastTapClick(btn, x, y) {
+    dispatchingSyntheticTap = true;
+    try {
+      if (typeof btn.click === 'function') {
+        btn.click();
+      } else {
+        btn.dispatchEvent(new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          clientX: x,
+          clientY: y
+        }));
+      }
+    } finally {
+      dispatchingSyntheticTap = false;
+    }
+  }
+
+  function runFastTapRescue(rec) {
+    fastTapMap.delete(rec.pointerId);
+    if (rec.nativeClicked || (game.input && game.input.gestureLock)) return;
+    const targetBtn = resolveLiveTapBtn(rec, rec.upX, rec.upY);
+    if (!targetBtn || isBtnDisabled(targetBtn)) return;
+    const cs = getComputedStyle(targetBtn);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') return;
+    const modals = document.querySelectorAll('#ui .modal');
+    const topModal = modals.length ? modals[modals.length - 1] : null;
+    if (topModal && !topModal.contains(targetBtn) && !targetBtn.closest('#photo, #cookui')) return;
+    if (!withinExpandedRect(targetBtn, rec.upX, rec.upY, 14)) return;
+
+    rescuedClickGuard = { at: performance.now(), x: rec.upX, y: rec.upY, btn: targetBtn };
+    dispatchFastTapClick(targetBtn, rec.upX, rec.upY);
+  }
+
+  if (!window._fidaFastTapBound) {
+    window._fidaFastTapBound = true;
+    window.addEventListener('pointerdown', (e) => {
+      rescuedClickGuard = null;
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      if (game.input && game.input.gestureLock) return;
+      const btn = resolveFastTapTarget(e.target);
+      if (!btn || isBtnDisabled(btn)) return;
+      const prev = fastTapMap.get(e.pointerId);
+      if (prev && prev.timer) clearTimeout(prev.timer);
+      fastTapMap.set(e.pointerId, {
+        btn,
+        sig: buttonIdentity(btn),
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        maxDist: 0,
+        downAt: performance.now(),
+        nativeClicked: false,
+        lifted: false,
+        upX: e.clientX,
+        upY: e.clientY,
+        timer: null
+      });
+    }, { capture: true, passive: true });
+
+    window.addEventListener('pointermove', (e) => {
+      const rec = fastTapMap.get(e.pointerId);
+      if (!rec || rec.lifted) return;
+      rec.lastX = e.clientX;
+      rec.lastY = e.clientY;
+      const d = Math.hypot(e.clientX - rec.startX, e.clientY - rec.startY);
+      if (d > rec.maxDist) rec.maxDist = d;
+    }, { capture: true, passive: true });
+
+    window.addEventListener('pointerup', (e) => {
+      const rec = fastTapMap.get(e.pointerId);
+      if (!rec) return;
+      const finalDist = Math.max(rec.maxDist, Math.hypot(e.clientX - rec.startX, e.clientY - rec.startY));
+      const dt = performance.now() - rec.downAt;
+      if (rec.nativeClicked || dt >= 550 || finalDist > 22 || (game.input && game.input.gestureLock)) {
+        if (rec.timer) clearTimeout(rec.timer);
+        fastTapMap.delete(e.pointerId);
+        return;
+      }
+      rec.lifted = true;
+      rec.maxDist = finalDist;
+      rec.upX = e.clientX;
+      rec.upY = e.clientY;
+      if (rec.timer) clearTimeout(rec.timer);
+      rec.timer = setTimeout(() => {
+        queueMicrotask(() => runFastTapRescue(rec));
+      }, 0);
+    }, { capture: true, passive: true });
+
+    window.addEventListener('touchend', () => {
+      // Defer any just-lifted pointer rescue past touchend so native browser click always gets first chance
+      for (const rec of fastTapMap.values()) {
+        if (rec.lifted && !rec.nativeClicked) {
+          if (rec.timer) clearTimeout(rec.timer);
+          rec.timer = setTimeout(() => {
+            queueMicrotask(() => runFastTapRescue(rec));
+          }, 0);
+        }
+      }
+    }, { capture: true, passive: true });
+
+    const cancelFastTap = (e) => {
+      const rec = fastTapMap.get(e.pointerId);
+      if (rec) {
+        if (rec.timer) clearTimeout(rec.timer);
+        fastTapMap.delete(e.pointerId);
+      }
+    };
+    window.addEventListener('pointercancel', cancelFastTap, { capture: true, passive: true });
+
+    window.addEventListener('click', (e) => {
+      if (dispatchingSyntheticTap) return;
+      if (e.isTrusted && rescuedClickGuard) {
+        const age = performance.now() - rescuedClickGuard.at;
+        const gBtn = rescuedClickGuard.btn;
+        const hitsGuardedBtn = !gBtn || gBtn === e.target || (gBtn.contains && gBtn.contains(e.target));
+        if (age >= 0 && age < 320 && hitsGuardedBtn && Math.hypot(e.clientX - rescuedClickGuard.x, e.clientY - rescuedClickGuard.y) <= 28) {
+          rescuedClickGuard = null;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+      for (const [pid, rec] of fastTapMap.entries()) {
+        const cx = rec.lifted ? rec.upX : rec.lastX;
+        const cy = rec.lifted ? rec.upY : rec.lastY;
+        const liveBtn = resolveLiveTapBtn(rec, cx, cy);
+        const hitOriginal = !!(rec.btn && rec.btn.isConnected && (rec.btn === e.target || rec.btn.contains(e.target)));
+        const hitLive = !!(liveBtn && (liveBtn === e.target || liveBtn.contains(e.target)));
+        if (hitOriginal || hitLive) {
+          rec.nativeClicked = true;
+          if (rec.timer) clearTimeout(rec.timer);
+          if (rec.lifted) fastTapMap.delete(pid);
+        } else if (
+          e.isTrusted &&
+          liveBtn &&
+          e.target instanceof Element &&
+          e.target.classList.contains('modal') &&
+          e.target.contains(liveBtn) &&
+          rec.maxDist <= 22 &&
+          withinExpandedRect(liveBtn, cx, cy, 14)
+        ) {
+          // Prevent a CommonInclusiveAncestor edge-slip click on .modal backdrop from closing the modal!
+          e.stopPropagation();
+        }
+      }
+    }, { capture: true });
+  }
+
   /* ---------- 4. DOM Elements: Safe-Area Probe, Gaze Reticle, Left Pad, Right Cluster ---------- */
   const probe = el('div', '', '');
   probe.id = 'mob-probe';
@@ -1386,6 +1721,7 @@ export function createMobileRig(game, ui, engine) {
   // Left Virtual Thumbpad
   const mobLeft = el('div', '');
   mobLeft.id = 'mob-left';
+  mobLeft.dataset.mobDirect = '1';
   const mlRing = el('div', 'ml-ring');
   const mlCue = el('div', 'ml-cue');
   const mlArrows = el('div', 'ml-arrows', '<i class="al">◀</i><i class="ar">▶</i>');
@@ -1457,6 +1793,13 @@ export function createMobileRig(game, ui, engine) {
   mobLedgerToggle.id = 'mob-ledger-toggle';
   mobLedgerToggle.type = 'button';
 
+  for (const directEl of [
+    mainBtn, secBtn, pillPol, pillChum, pillGear, pillAuto, pillResetUi, pillLetOut,
+    dragMinus, dragPlus, mobCondToggle, mobLedgerToggle, leftHandle, rightHandle
+  ]) {
+    directEl.dataset.mobDirect = '1';
+  }
+
   /* ---------- 5. Interactive Pointer State for Both Thumbs ---------- */
   let leftPtr = null;
   let leftStartX = 0, leftStartY = 0, leftLastX = 0, leftLastY = 0;
@@ -1466,10 +1809,69 @@ export function createMobileRig(game, ui, engine) {
   let mainHeld = false;
   let mainStartX = 0;
   let mainActionKind = 'cast'; // 'cast' | 'tap' | 'strike' | 'reel' | 'land'
+  let mainHoldOrigin = 'cast';
 
   let secPtr = null;
   let secHeld = false;
   let secActionKind = 'none';  // 'twitch' | 'pump' | 'reel'
+
+  /* Re-evaluates mainActionKind & secActionKind directly from live game.mode on the exact
+     millisecond of pointerdown, so reflex taps on sudden bites or canLand transitions never
+     read last frame's stale state. */
+  function syncActionKinds() {
+    const m = game.mode;
+    if (!m) return;
+    const modeId = game.modeId;
+    const st = m.state;
+    const tai = modeId === 'tai';
+    const fighting = st === 'fight' || st === 'hand';
+    const f = fighting ? (m.fight || m.handFight) : null;
+    const canLand = !!(f && f.canLand);
+    const hasReel = ['lure', 'sea', 'fly', 'ice'].includes(modeId) && st !== 'hand';
+    const canPump = fighting && hasReel && st === 'fight';
+
+    if (fighting) {
+      if (canLand) {
+        mainActionKind = 'land';
+        secActionKind = 'reel';
+      } else {
+        mainActionKind = 'reel';
+        secActionKind = (tai || st === 'hand') ? 'none' : (canPump ? 'pump' : 'none');
+      }
+      return;
+    }
+
+    const seaPending = modeId === 'sea' && (st === 'bite' || st === 'take' || st === 'strike' || !!m.pendingBite);
+    const flySip = modeId === 'fly' && !!(m.rise && m.rise.phase === 'sip');
+    const iceBite = modeId === 'ice' && (st === 'bite' || !!(m.flasher && m.flasher.bite));
+    const lureBite = st === 'bite';
+    const urgentBite = seaPending || flySip || iceBite || lureBite;
+
+    if (modeId === 'raid') {
+      mainActionKind = 'tap';
+      secActionKind = 'none';
+    } else if (urgentBite) {
+      mainActionKind = 'strike';
+      secActionKind = 'none';
+    } else if (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) {
+      const sg = m.signal;
+      const inWin = !!(sg && sg.type !== 'dian' && sg.window && (m.t - sg.t0) >= sg.window[0] && (m.t - sg.t0) <= sg.window[1]);
+      mainActionKind = (inWin || st === 'striking') ? 'strike' : 'tap';
+      secActionKind = 'none';
+    } else if (modeId === 'ice' && (st === 'drill' || st === 'augerOut')) {
+      mainActionKind = 'cast';
+      secActionKind = 'none';
+    } else if (st === 'ready' || (modeId === 'fly' && ['back', 'fwd', 'shoot'].includes(st))) {
+      secActionKind = 'none';
+      mainActionKind = ((modeId === 'sea' && m.rig !== 'topwater') || modeId === 'ice') ? 'tap' : 'cast';
+    } else if ((modeId === 'sea' || modeId === 'ice') && (st === 'drop' || st === 'bottom')) {
+      mainActionKind = 'tap';
+      secActionKind = 'none';
+    } else {
+      mainActionKind = 'reel';
+      secActionKind = 'twitch';
+    }
+  }
 
   let letOutPtr = null;
   let dragRepeatTimer = null;
@@ -1524,8 +1926,18 @@ export function createMobileRig(game, ui, engine) {
       if (leavingCompact) pruneCondBody(cond);
     }
     if (ledger) ledger.classList.remove('mob-open');
-    if (rail) rail.classList.remove('mob-managed', 'mob-collapsed', 'mob-drawer-open', 'has-alert', 'has-gold', 'fight-shy');
-    if (metabar) metabar.classList.remove('mob-rail-panel', 'mob-open');
+    if (rail) {
+      rail.classList.remove('mob-managed', 'mob-collapsed', 'mob-drawer-open', 'has-alert', 'has-gold', 'fight-shy');
+      rail.style.bottom = '';
+      rail.style.maxHeight = '';
+      rail.style.overflowY = '';
+      rail._mobBot = null;
+    }
+    if (metabar) {
+      metabar.classList.remove('mob-rail-panel', 'mob-open');
+      metabar.style.bottom = '';
+      metabar._mobBot = null;
+    }
     mobCondToggle.classList.add('hidden');
     mobLedgerToggle.classList.add('hidden');
     if (hudEl) hudEl.classList.remove('mobile-compact');
@@ -1729,9 +2141,26 @@ export function createMobileRig(game, ui, engine) {
 
   function placeThumb(node, side) {
     const key = side === 'left' ? 'mobleft' : 'mobright';
+    const isDraggingThis = !!(dragState && dragState.id === key);
+    if (!isDraggingThis && !savedLayout[key]) {
+      // Bottom/edge CSS anchoring keeps mainBtn 100% stationary when pills wrap/unwrap across states!
+      const ins = insets();
+      const edge = Math.max(8, Math.round((compactMode ? 10 : 12) + thumbPrefs.inset));
+      const lift = Math.max(8, Math.round((compactMode ? 10 : 14) + thumbPrefs.lift));
+      node.style.top = 'auto';
+      node.style.bottom = `${ins.bottom + lift}px`;
+      if (side === 'left') {
+        node.style.left = `${ins.left + edge}px`;
+        node.style.right = 'auto';
+      } else {
+        node.style.right = `${ins.right + edge}px`;
+        node.style.left = 'auto';
+      }
+      return;
+    }
     const w = node.offsetWidth || (side === 'left' ? 106 : 144);
     const h = node.offsetHeight || 106;
-    const pos = (dragState && dragState.id === key)
+    const pos = isDraggingThis
       ? normalizePos(key, dragState.liveX != null ? dragState.liveX : node.getBoundingClientRect().left, dragState.liveY != null ? dragState.liveY : node.getBoundingClientRect().top, w, h)
       : (resolvedPos(key, w, h) || thumbBase(side));
     node.style.left = `${Math.round(pos.x)}px`;
@@ -1769,6 +2198,7 @@ export function createMobileRig(game, ui, engine) {
   function bindHandle(id, node, handle) {
     if (!node || !handle || handle._dragBound) return;
     handle._dragBound = true;
+    handle.dataset.mobDirect = '1';
     dragTargets.set(id, node);
     handle.addEventListener('pointerdown', (e) => {
       if ((e.pointerType === 'mouse' && e.button !== 0) || ui.modalOpen) return;
@@ -1787,6 +2217,9 @@ export function createMobileRig(game, ui, engine) {
       try { handle.setPointerCapture(e.pointerId); } catch (_) {}
       e.preventDefault();
       e.stopPropagation();
+    });
+    handle.addEventListener('lostpointercapture', () => {
+      if (dragState && dragState.id === id) finishDrag();
     });
   }
 
@@ -1867,6 +2300,10 @@ export function createMobileRig(game, ui, engine) {
       autoDual = false;
       releaseAllVirtual();
     }
+  });
+  window.addEventListener('blur', releaseAllVirtual);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) releaseAllVirtual();
   });
 
   /* --- Left Thumbpad Handlers --- */
@@ -1951,6 +2388,7 @@ export function createMobileRig(game, ui, engine) {
   };
   mobLeft.addEventListener('pointerup', endLeftPad);
   mobLeft.addEventListener('pointercancel', endLeftPad);
+  mobLeft.addEventListener('lostpointercapture', endLeftPad);
 
   /* --- Quick Pills Handlers --- */
   pillPol.addEventListener('pointerdown', (e) => {
@@ -2025,6 +2463,7 @@ export function createMobileRig(game, ui, engine) {
   };
   pillLetOut.addEventListener('pointerup', endLetOut);
   pillLetOut.addEventListener('pointercancel', endLetOut);
+  pillLetOut.addEventListener('lostpointercapture', endLetOut);
 
   function bindDragStep(btn, dir) {
     btn.addEventListener('pointerdown', (e) => {
@@ -2032,6 +2471,7 @@ export function createMobileRig(game, ui, engine) {
       e.preventDefault();
       unlockMobileAudio();
       stopDragRepeat();
+      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
       const step = () => {
         game.mobileDragDelta = (game.mobileDragDelta || 0) + dir;
         vibrate(5, 35);
@@ -2044,6 +2484,7 @@ export function createMobileRig(game, ui, engine) {
     btn.addEventListener('pointerup', stopDragRepeat);
     btn.addEventListener('pointercancel', stopDragRepeat);
     btn.addEventListener('pointerleave', stopDragRepeat);
+    btn.addEventListener('lostpointercapture', stopDragRepeat);
   }
   bindDragStep(dragMinus, -1);
   bindDragStep(dragPlus, +1);
@@ -2054,6 +2495,7 @@ export function createMobileRig(game, ui, engine) {
     e.preventDefault();
     unlockMobileAudio();
     disclosure = { cond: false, ledger: false, rail: false };
+    syncActionKinds();
     secPtr = e.pointerId;
     try { secBtn.setPointerCapture(e.pointerId); } catch (_) {}
     secHeld = true;
@@ -2076,6 +2518,7 @@ export function createMobileRig(game, ui, engine) {
   };
   secBtn.addEventListener('pointerup', endSecBtn);
   secBtn.addEventListener('pointercancel', endSecBtn);
+  secBtn.addEventListener('lostpointercapture', endSecBtn);
 
   /* --- Main Hero Q-Bounce Button (Cast / Strike / Reel / Golden Land) --- */
   mainBtn.addEventListener('pointerdown', (e) => {
@@ -2083,9 +2526,11 @@ export function createMobileRig(game, ui, engine) {
     e.preventDefault();
     unlockMobileAudio();
     disclosure = { cond: false, ledger: false, rail: false };
+    syncActionKinds();
     mainPtr = e.pointerId;
     try { mainBtn.setPointerCapture(e.pointerId); } catch (_) {}
     mainHeld = true;
+    mainHoldOrigin = mainActionKind;
     mainStartX = e.clientX;
     mainBtn.classList.add('held');
 
@@ -2129,7 +2574,7 @@ export function createMobileRig(game, ui, engine) {
 
   mainBtn.addEventListener('pointermove', (e) => {
     if (e.pointerId !== mainPtr || !mainHeld) return;
-    if (mainActionKind === 'cast' && game.mobileAimActive) {
+    if (mainHoldOrigin === 'cast' && mainActionKind === 'cast' && game.mobileAimActive) {
       // Subtle horizontal thumb slide while charging fine-steers cast left/right!
       const dx = e.clientX - mainStartX;
       game.mobileAimNx = clamp(dx / 110, -0.38, 0.38);
@@ -2140,13 +2585,16 @@ export function createMobileRig(game, ui, engine) {
   const endMainBtn = (e) => {
     if (mainPtr !== null && e.pointerId !== mainPtr) return;
     e.stopPropagation();
-    const wasCastOrReel = mainHeld && (mainActionKind === 'cast' || mainActionKind === 'reel');
+    const wasHeld = mainHeld;
+    const origin = mainHoldOrigin;
     mainPtr = null;
     mainHeld = false;
     mainBtn.classList.remove('held', 'reel-on');
-    if (wasCastOrReel) {
-      game.mobileDown = false;
-      if (mainActionKind === 'cast') {
+    if (wasHeld) {
+      if (!(secHeld && secActionKind === 'reel') && !autoDual) {
+        game.mobileDown = false;
+      }
+      if (origin === 'cast') {
         game.mobileReleased = true;
         vibrate(12, 40);
       }
@@ -2154,6 +2602,7 @@ export function createMobileRig(game, ui, engine) {
   };
   mainBtn.addEventListener('pointerup', endMainBtn);
   mainBtn.addEventListener('pointercancel', endMainBtn);
+  mainBtn.addEventListener('lostpointercapture', endMainBtn);
 
   /* ---------- 6. Mount helper & Frame-by-Frame Context Synchronizer ---------- */
   function ensureHudDragTargets() {
@@ -2195,18 +2644,57 @@ export function createMobileRig(game, ui, engine) {
     const rail = document.getElementById('rail');
     if (rail && !rail._mobDisclosureBound) {
       rail._mobDisclosureBound = true;
+      let railFabDown = null;
+      let railLastFabToggleAt = -999;
+      const findVisibleAct = (t) => {
+        if (!t || !(t instanceof Element)) return null;
+        const act = t.closest('.act');
+        if (!act || !act.getClientRects().length) return null;
+        const cs = getComputedStyle(act);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) return null;
+        return act;
+      };
       rail.addEventListener('pointerdown', (e) => {
         if (!compactMode) return;
         if (rail.classList.contains('mob-collapsed')) {
-          e.preventDefault();
+          const visAct = findVisibleAct(e.target);
+          if (visAct) {
+            // User tapped directly on an already-visible .act icon: expand/pulse AND let the .act button execute immediately!
+            unlockMobileAudio();
+            setDisclosure('rail', true);
+            rail.classList.remove('mob-collapsed');
+            rail.classList.add('mob-drawer-open');
+            return;
+          }
           e.stopPropagation();
           unlockMobileAudio();
-          toggleDisclosure('rail');
+          railFabDown = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
         }
       });
+      const finishRailFabTap = (e) => {
+        if (!railFabDown || e.pointerId !== railFabDown.id) return;
+        const down = railFabDown;
+        railFabDown = null;
+        if (!compactMode || !rail.classList.contains('mob-collapsed')) return;
+        if (performance.now() - down.at < 650 && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 26) {
+          e.stopPropagation();
+          railLastFabToggleAt = performance.now();
+          setDisclosure('rail', true);
+        }
+      };
+      rail.addEventListener('pointerup', finishRailFabTap);
+      rail.addEventListener('pointercancel', () => { railFabDown = null; });
       rail.addEventListener('click', (e) => {
         if (!compactMode) return;
-        if (e.target && e.target.closest && e.target.closest('.act')) {
+        const act = e.target && e.target.closest ? e.target.closest('.act') : null;
+        if (rail.classList.contains('mob-collapsed') && !act) {
+          if (performance.now() - railLastFabToggleAt > 300) {
+            railLastFabToggleAt = performance.now();
+            setDisclosure('rail', true);
+          }
+          return;
+        }
+        if (act && performance.now() - railLastFabToggleAt > 180) {
           setTimeout(() => { disclosure.rail = false; }, 0);
         }
       });
@@ -2291,7 +2779,7 @@ export function createMobileRig(game, ui, engine) {
     const modeId = game.modeId;
     const st = m.state;
     const fighting = st === 'fight' || st === 'hand';
-    const f = fighting ? m.fight : null;
+    const f = fighting ? (m.fight || m.handFight) : null;
     const canLand = !!(f && f.canLand);
     const W = info.W || window.innerWidth || 390;
     const H = info.H || window.innerHeight || 844;
@@ -2447,7 +2935,8 @@ export function createMobileRig(game, ui, engine) {
         secActionKind = 'reel';
         secBtn.classList.remove('hidden');
         setBtnCopy(secIcon, secWord, secSub, '🔄', zh ? '收线' : 'Reel', '');
-        const wantReel = (secHeld && secActionKind === 'reel') || autoHoldActive;
+        // Keep reeling smoothly if player was already holding mainBtn from reel before canLand turned true!
+        const wantReel = (secHeld && secActionKind === 'reel') || (mainHeld && mainHoldOrigin === 'reel') || autoHoldActive;
         game.mobileDown = wantReel;
         game.holdPump = false;
         if (game._mobRightHeld) { game.input.right = false; game._mobRightHeld = false; }
@@ -2493,10 +2982,12 @@ export function createMobileRig(game, ui, engine) {
         game._mobRightHeld = false;
       }
 
-      // Detect urgent bite across all methods
-      const seaPending = modeId === 'sea' && (st === 'bite' || !!m.pendingBite);
+      // Detect urgent bite across all methods (including sea live-bait 'take' & topwater 'strike')
+      const seaLiveTake = modeId === 'sea' && st === 'take';
+      const seaTakeEarly = seaLiveTake && (m.takeT || 0) < 0.55;
+      const seaPending = modeId === 'sea' && (st === 'bite' || st === 'take' || st === 'strike' || !!m.pendingBite);
       const flySip = modeId === 'fly' && !!(m.rise && m.rise.phase === 'sip');
-      const iceBite = modeId === 'ice' && !!(m.flasher && m.flasher.bite);
+      const iceBite = modeId === 'ice' && (st === 'bite' || !!(m.flasher && m.flasher.bite));
       const lureBite = st === 'bite';
       const urgentBite = seaPending || flySip || iceBite || lureBite;
 
@@ -2511,15 +3002,20 @@ export function createMobileRig(game, ui, engine) {
         mainActionKind = 'strike';
         secActionKind = 'none';
         secBtn.classList.add('hidden');
-        mainBtn.classList.add('strike-hot');
-        setBtnCopy(mainIcon, mainWord, mainSub, '⚡', zh ? '刺鱼！' : 'Strike!', zh ? '立刻扬竿!' : 'Now!');
+        if (seaTakeEarly) {
+          mainBtn.classList.add('nibble-warn');
+          setBtnCopy(mainIcon, mainWord, mainSub, '⏳', zh ? '让口再提' : 'Let Run...', zh ? '数半秒扬竿' : 'Wait 0.5s');
+        } else {
+          mainBtn.classList.add('strike-hot');
+          setBtnCopy(mainIcon, mainWord, mainSub, '⚡', zh ? '刺鱼！' : 'Strike!', zh ? '立刻扬竿!' : 'Now!');
+        }
       } else if (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) {
-        mainActionKind = 'tap';
-        secActionKind = 'none';
-        secBtn.classList.add('hidden');
         const sg = m.signal;
         const inWin = !!(sg && sg.type !== 'dian' && sg.window && (m.t - sg.t0) >= sg.window[0] && (m.t - sg.t0) <= sg.window[1]);
         const isNib = !!(sg && sg.type === 'dian');
+        mainActionKind = (inWin || st === 'striking') ? 'strike' : 'tap';
+        secActionKind = 'none';
+        secBtn.classList.add('hidden');
         if (inWin || st === 'striking') mainBtn.classList.add('strike-hot');
         else if (isNib) mainBtn.classList.add('nibble-warn');
         setBtnCopy(mainIcon, mainWord, mainSub, '⚡', zh ? '提竿刺鱼' : 'Strike', inWin ? (zh ? '顿口！快提!' : 'Drop! Lift!') : isNib ? (zh ? '小点别动' : 'Wait...') : (zh ? '看漂抓口' : 'Watch float'));
@@ -2577,6 +3073,40 @@ export function createMobileRig(game, ui, engine) {
     if (mainArc._d !== dash) {
       mainArc.style.strokeDasharray = dash;
       mainArc._d = dash;
+    }
+
+    // Re-anchor after pill/button visibility updates so custom-dragged clusters clamp to true live height
+    applyThumbAnchors();
+
+    // Keep #rail FAB / drawer strictly above #mob-right across all phone & short-landscape heights
+    if (compactMode) {
+      const { rail, metabar } = getHudRefs();
+      if (rail) {
+        const ins = insets();
+        const mr = mobRight.getBoundingClientRect();
+        const mrTop = (mr.height > 2) ? mr.top : (H - ins.bottom - 110);
+        const railBottom = Math.max(ins.bottom + 104, Math.round(H - mrTop + 10));
+        if (rail._mobBot !== railBottom) {
+          rail.style.bottom = `${railBottom}px`;
+          rail._mobBot = railBottom;
+        }
+        if (disclosure.rail) {
+          const maxRailH = Math.max(64, Math.round(H - railBottom - (ins.top + 56)));
+          rail.style.maxHeight = `${maxRailH}px`;
+          rail.style.overflowY = 'auto';
+        } else if (rail.style.maxHeight) {
+          rail.style.maxHeight = '';
+          rail.style.overflowY = '';
+        }
+        if (metabar && metabar.classList.contains('mob-rail-panel')) {
+          const rh = rail.offsetHeight || 42;
+          const mbBot = railBottom + rh + 8;
+          if (metabar._mobBot !== mbBot) {
+            metabar.style.bottom = `${mbBot}px`;
+            metabar._mobBot = mbBot;
+          }
+        }
+      }
     }
   }
 

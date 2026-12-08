@@ -1235,6 +1235,13 @@ export function createSightFishing(game) {
         releaseHookedFish(game, m.pendingModel);
         m.pendingModel = null;
       }
+      if (Array.isArray(m.followers) && m.followers.length) {
+        for (let fi = 0; fi < m.followers.length; fi++) {
+          const fo = m.followers[fi];
+          if (fo && fo.model) releaseHookedFish(game, fo.model);
+        }
+        m.followers.length = 0;
+      }
       m.state = 'bite';
       m.biteT = 0;
       m.pendingBite = catchObj;
@@ -1274,8 +1281,8 @@ export function createSightFishing(game) {
       if (typeof m.triggerSightBite === 'function') {
         m.triggerSightBite(catchObj, mainSig);
       } else {
-        // Cleanly clear any previous non-matching approacher and inject sightCatch into tai's native bite schedule
-        if (m.approach && m.approach.model && m.approach.c !== catchObj) {
+        // Cleanly clear any previous non-matching or leaving approacher and inject sightCatch into tai's native bite schedule
+        if (m.approach && m.approach.model && (m.approach.c !== catchObj || m.approach.leaving)) {
           releaseHookedFish(game, m.approach.model);
           m.approach = null;
         }
@@ -1296,6 +1303,10 @@ export function createSightFishing(game) {
     }
 
     if (modeId === 'fly' && m.state === 'drift' && !m.rise) {
+      if (m.rise && m.rise.model) {
+        releaseHookedFish(game, m.rise.model);
+        m.rise = null;
+      }
       const riseModel = hookedModel(game, catchObj);
       riseModel.group.position.copy(agent.pos);
       riseModel.group.lookAt(baitPos.x, baitPos.y, baitPos.z);
@@ -1324,6 +1335,8 @@ export function createSightFishing(game) {
 
     if (modeId === 'sea') {
       if (m.rig === 'topwater' && m.state === 'retrieve') {
+        if (m.pendingModel) { releaseHookedFish(game, m.pendingModel); m.pendingModel = null; }
+        if (m.strikeModel) { releaseHookedFish(game, m.strikeModel); m.strikeModel = null; }
         m.state = 'strike';
         m.strikeT = 0.17;
         m.pendingBite = catchObj;
@@ -1352,6 +1365,8 @@ export function createSightFishing(game) {
       }
 
       if (m.rig === 'live' && m.state === 'soak' && !m.pred && m.bait && !m.bait.eaten) {
+        if (m.pendingModel) { releaseHookedFish(game, m.pendingModel); m.pendingModel = null; }
+        if (m.strikeModel) { releaseHookedFish(game, m.strikeModel); m.strikeModel = null; }
         const pm = hookedModel(game, catchObj);
         pm.group.position.copy(baitPos);
         if (game && game.scene) game.scene.add(pm.group);
@@ -1381,6 +1396,9 @@ export function createSightFishing(game) {
       }
 
       if (m.rig === 'jig' && m.state === 'jig') {
+        if (m.pendingModel) { releaseHookedFish(game, m.pendingModel); m.pendingModel = null; }
+        if (m.strikeModel) { releaseHookedFish(game, m.strikeModel); m.strikeModel = null; }
+        if (m.pred && m.pred.model) { releaseHookedFish(game, m.pred.model); m.pred = null; }
         m.state = 'bite';
         m.biteT = 0;
         m.jigNod = 0.34;

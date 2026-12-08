@@ -28,9 +28,12 @@ const BIG_FIRST = new Set([
   'blackcarp', 'bighead', 'grasscarp', 'pike', 'catfish', 'salmon',
   'mandarin', 'bass', 'seabass', 'seabream', 'skipjack', 'hairtail'
 ]);
-const DOUBLE_POOL_LOOKS = new Set([
-  'bluefin', 'giant', 'marlin', 'yellowtail',
-  'blackcarp', 'pike', 'grouper', 'catfish'
+const TRIPLE_POOL_LOOKS = new Set([
+  'bass', 'mandarin', 'culter', 'pike', 'perch', 'crucian',
+  'carp', 'grasscarp', 'rainbow', 'browntrout', 'seabass',
+  'seabream', 'skipjack', 'yellowtail',
+  'bluefin', 'giant', 'marlin', 'blackcarp', 'bighead',
+  'grouper', 'catfish', 'salmon', 'snakehead', 'koi', 'goldenkoi'
 ]);
 
 const ALL_JUNK_KINDS = Object.keys(JUNK);
@@ -63,7 +66,7 @@ function disableFrustumCull(root) {
   return root;
 }
 
-function addBorrowedProxies(targetGroup, sourceRoot, { allowTransmission = true } = {}) {
+function addBorrowedProxies(targetGroup, sourceRoot, { allowTransmission = true, fallbackInstMat = null } = {}) {
   const proxies = [];
   if (!sourceRoot) return proxies;
   sourceRoot.traverse((o) => {
@@ -79,10 +82,12 @@ function addBorrowedProxies(targetGroup, sourceRoot, { allowTransmission = true 
     } else if (o.isLine) {
       proxy = new THREE.Line(o.geometry, o.material);
     } else if (o.isInstancedMesh) {
-      if ((o.count ?? 0) > 0 && o.instanceMatrix) {
+      const hasLiveInstances = (o.count ?? 0) > 0 && o.instanceMatrix && o.instanceMatrix.count > 0;
+      const instMat = hasLiveInstances ? o.instanceMatrix : fallbackInstMat;
+      if (instMat) {
         const im = new THREE.InstancedMesh(o.geometry, o.material, 0);
-        im.instanceMatrix = o.instanceMatrix;
-        im.instanceColor = o.instanceColor;
+        im.instanceMatrix = instMat;
+        im.instanceColor = (o.instanceColor && o.instanceColor.count > 0) ? o.instanceColor : null;
         im.count = 1;
         im.castShadow = !!o.castShadow;
         im.receiveShadow = !!o.receiveShadow;
@@ -198,6 +203,7 @@ export function createWarmup(game, engine) {
   fishPoolRoot.visible = false;
   fishPoolRoot.userData.keepHidden = true;
   game.scene.add(fishPoolRoot);
+  if (game && game._liveFishPoolMisses == null) game._liveFishPoolMisses = 0;
   const readyPool = new Map();
   const pooledFish = new Map();
   let waitCustomT = 0;
@@ -249,7 +255,8 @@ export function createWarmup(game, engine) {
   }
 
   function poolTargetForLook(lookId) {
-    return (DOUBLE_POOL_LOOKS.has(lookId) || BIG_FIRST.has(lookId)) ? 3 : 2;
+    if (lookId === '__shiba' || (typeof lookId === 'string' && lookId.startsWith('__junk:'))) return 1;
+    return TRIPLE_POOL_LOOKS.has(lookId) ? 3 : 2;
   }
 
   function pooledCountForLook(lookId) {
@@ -299,6 +306,43 @@ export function createWarmup(game, engine) {
     return fish;
   }
 
+  function ensurePooledShiba() {
+    for (const [item, meta] of pooledFish.entries()) {
+      if (meta.lookId === '__shiba' && !meta.stale) return item;
+    }
+    const shiba = buildShiba();
+    disableFrustumCull(shiba.group);
+    optimizeLiveFishGroup(shiba.group);
+    pooledFish.set(shiba, { lookId: '__shiba', busy: false, stale: false, permanent: true });
+    stashPooledFish(shiba);
+    let list = readyPool.get('__shiba');
+    if (!list) {
+      list = [];
+      readyPool.set('__shiba', list);
+    }
+    if (!list.includes(shiba)) list.push(shiba);
+    return shiba;
+  }
+
+  function ensurePooledJunk(jk) {
+    const key = `__junk:${jk}`;
+    for (const [item, meta] of pooledFish.entries()) {
+      if (meta.lookId === key && !meta.stale) return item;
+    }
+    const jg = disableFrustumCull(buildJunk(jk));
+    jg.traverse((o) => { o.userData = o.userData || {}; o.userData.noAO = true; });
+    const item = { group: jg, animate() {}, junk: true, junkKind: jk };
+    pooledFish.set(item, { lookId: key, busy: false, stale: false, permanent: true });
+    stashPooledFish(item);
+    let list = readyPool.get(key);
+    if (!list) {
+      list = [];
+      readyPool.set(key, list);
+    }
+    if (!list.includes(item)) list.push(item);
+    return item;
+  }
+
   function ensurePoolForLooks(lookIds) {
     for (const lookId of lookIds) {
       for (let n = pooledCountForLook(lookId); n < poolTargetForLook(lookId); n++) createPooledFish(lookId);
@@ -315,8 +359,14 @@ export function createWarmup(game, engine) {
   }
 
   function clearFishPool() {
-    readyPool.clear();
-    for (const meta of pooledFish.values()) meta.stale = true;
+    for (const [key] of readyPool.entries()) {
+      if (key === '__shiba' || (typeof key === 'string' && key.startsWith('__junk:'))) continue;
+      readyPool.delete(key);
+    }
+    for (const meta of pooledFish.values()) {
+      if (meta.permanent) continue;
+      meta.stale = true;
+    }
   }
 
   function purgeStaleFreeFish() {
@@ -627,7 +677,7 @@ export function createWarmup(game, engine) {
     const warmProfile = warmupProfile();
     const pooledLookIds = activePoolLookIds();
     for (const lookId of pooledLookIds) {
-      if (pooledCountForLook(lookId) < 1) createPooledFish(lookId);
+      while (pooledCountForLook(lookId) < 2) createPooledFish(lookId);
     }
     const pooledRoots = warmProfile.includePoolWarmups ? pooledFishForLooks(pooledLookIds) : [];
 
@@ -635,19 +685,30 @@ export function createWarmup(game, engine) {
     const ownedRoots = [];
     const ownedMats = [];
 
+    const allowTx = !!(engine.quality && engine.quality.transmission);
     for (const jk of ALL_JUNK_KINDS) {
-      const j = disableFrustumCull(buildJunk(jk));
-      warmScene.add(j);
-      ownedRoots.push(j);
+      const junkItem = ensurePooledJunk(jk);
+      const g = new THREE.Group();
+      const proxies = addBorrowedProxies(g, junkItem.group, {
+        allowTransmission: allowTx,
+        fallbackInstMat: unitInstMat
+      });
+      if (proxies.length > 0) warmScene.add(g);
     }
-    const shiba = buildShiba();
-    disableFrustumCull(shiba.group);
-    warmScene.add(shiba.group);
-    ownedRoots.push(shiba.group);
+    const shiba = ensurePooledShiba();
+    {
+      const g = new THREE.Group();
+      const proxies = addBorrowedProxies(g, shiba.group, {
+        allowTransmission: allowTx,
+        fallbackInstMat: unitInstMat
+      });
+      if (proxies.length > 0) warmScene.add(g);
+    }
     for (const fish of pooledRoots) {
       const g = new THREE.Group();
       const proxies = addBorrowedProxies(g, fish.group, {
-        allowTransmission: !!(engine.quality && engine.quality.transmission)
+        allowTransmission: allowTx,
+        fallbackInstMat: unitInstMat
       });
       if (proxies.length > 0) {
         warmScene.add(g);
@@ -662,7 +723,8 @@ export function createWarmup(game, engine) {
       if (!root) continue;
       const g = new THREE.Group();
       const proxies = addBorrowedProxies(g, root, {
-        allowTransmission: !!(engine.quality && engine.quality.transmission)
+        allowTransmission: allowTx,
+        fallbackInstMat: unitInstMat
       });
       if (proxies.length > 0) {
         warmScene.add(g);
@@ -671,7 +733,8 @@ export function createWarmup(game, engine) {
 
     // Cover every mesh, InstancedMesh, Points and Line in game.scene (both hidden and off-frustum, all layers!)
     addBorrowedProxies(warmScene, game.scene, {
-      allowTransmission: !!(engine.quality && engine.quality.transmission)
+      allowTransmission: allowTx,
+      fallbackInstMat: unitInstMat
     });
 
     // Normal pre-pass material matching SoftGTAOPass
@@ -763,7 +826,7 @@ export function createWarmup(game, engine) {
     const warmReveal = new THREE.Scene();
     const ownedRoots = [];
 
-    const borrowedRev = addBorrowedProxies(warmReveal, game.reveal.scene, { allowTransmission: true });
+    const borrowedRev = addBorrowedProxies(warmReveal, game.reveal.scene, { allowTransmission: true, fallbackInstMat: unitInstMat });
     const cleanRevRig = mirrorSceneEnvAndLights(warmReveal, game.reveal.scene, game.reveal.camera);
 
     // Lightless, fogless post-processing scene matching FullScreenQuad (0 lights!)
@@ -1041,17 +1104,12 @@ export function createWarmup(game, engine) {
     if (game.net && game.net.group) staticEntries.push({ root: game.net.group, scale: 0.90, lift: -0.05 });
     if (game.gaff && game.gaff.group) staticEntries.push({ root: game.gaff.group, scale: 0.90, lift: -0.03 });
     if (game.harpoon && game.harpoon.group) staticEntries.push({ root: game.harpoon.group, scale: 0.86, lift: 0.02 });
-    const shiba = buildShiba();
-    disableFrustumCull(shiba.group);
+    const shiba = ensurePooledShiba();
     staticEntries.push({ root: shiba.group, scale: 0.24, lift: -0.04, animate: () => shiba.animate(game.time) });
-    cleanups.push(() => disposeTree(shiba.group));
-    const junkRoots = [];
     for (const jk of ALL_JUNK_KINDS) {
-      const junk = disableFrustumCull(buildJunk(jk));
-      junkRoots.push(junk);
-      staticEntries.push({ root: junk, scale: 0.20, lift: -0.10 });
+      const junkItem = ensurePooledJunk(jk);
+      staticEntries.push({ root: junkItem.group, scale: 0.20, lift: -0.10 });
     }
-    cleanups.push(() => junkRoots.forEach((root) => disposeTree(root)));
     for (let i = 0; i < staticEntries.length; i += MAIN_BATCH) {
       tasks.push(makeStaticBakeTask(staticEntries.slice(i, i + MAIN_BATCH), tasks.length, Math.max(1, Math.ceil(staticEntries.length / MAIN_BATCH))));
     }
@@ -1083,7 +1141,7 @@ export function createWarmup(game, engine) {
       }
     }
     const extraTex = [];
-    if (pooledCountForLook(lk) < 1) {
+    while (pooledCountForLook(lk) < 2) {
       const f = createPooledFish(lk);
       collectTexturesFromObject(f.group, extraTex);
     }
@@ -1182,6 +1240,21 @@ export function createWarmup(game, engine) {
     status,
     acquireFish,
     releaseFish,
+    acquireShiba() {
+      ensurePooledShiba();
+      return acquireFish('__shiba');
+    },
+    releaseShiba(shiba) {
+      return releaseFish(shiba);
+    },
+    acquireJunk(jk) {
+      if (!jk) return null;
+      ensurePooledJunk(jk);
+      return acquireFish(`__junk:${jk}`);
+    },
+    releaseJunk(item) {
+      return releaseFish(item);
+    },
     warmLookNow(lookId) {
       if (!lookId || warmedLooks.has(lookId)) return;
       const info = warmFishLook(lookId, 1);
@@ -1245,7 +1318,7 @@ export function createWarmup(game, engine) {
             status.warmedCount = warmedLooks.size;
             for (const t of info.textures) enqueueTex(t);
           }
-          if (pooledCountForLook(lookId) < 1) {
+          while (pooledCountForLook(lookId) < 2) {
             const f = createPooledFish(lookId);
             const poolTex = [];
             collectTexturesFromObject(f.group, poolTex);

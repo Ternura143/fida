@@ -20,7 +20,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, smooth } from './core_slimshi.js';
-import { customCutoutAlphaTex } from './customtex_slimshi.js';
+import {
+  PACK_K_MAPS, applyCustomMap, packKSiliconeNetCutoutTex, packKSiliconeNetNormalTex
+} from './customtex_slimshi.js';
 import { sampleNetObstacle } from './contact_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -30,11 +32,67 @@ const M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4(
 const CRADLE_ARC_STATIONS = [-0.06, 0.10, 0.26, 0.42, 0.58, 0.76, 0.96, 1.16];
 const LEGACY_ARC_STATIONS = [-0.03, 0.26, 0.50, 0.78, 1.10];
 
+const _netSpH = new Float64Array(8);
+const _netSpDiag = new Float64Array(8);
+const _netSpUpper = new Float64Array(8);
+const _netSpRhs = new Float64Array(8);
+const _netSpM = new Float64Array(8);
+const _netSpY = new Float64Array(8);
+
+function quinticNet(a, b, x) {
+  const t = clamp((x - a) / Math.max(1e-6, b - a), 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function evalNetSpline1D(knots, vals, n, u) {
+  for (let i = 0; i < n - 1; i++) _netSpH[i] = Math.max(1e-5, knots[i + 1] - knots[i]);
+  _netSpDiag[0] = 2.0;
+  _netSpUpper[0] = 1.0;
+  _netSpRhs[0] = (6.0 * (vals[1] - vals[0])) / (_netSpH[0] * _netSpH[0]);
+  for (let i = 1; i < n - 1; i++) {
+    const hm = _netSpH[i - 1], hp = _netSpH[i];
+    _netSpDiag[i] = 2.0 * (hm + hp);
+    _netSpUpper[i] = hp;
+    _netSpRhs[i] = 6.0 * ((vals[i + 1] - vals[i]) / hp - (vals[i] - vals[i - 1]) / hm);
+  }
+  const hLast = _netSpH[n - 2];
+  _netSpDiag[n - 1] = 2.0;
+  _netSpUpper[n - 1] = 0.0;
+  _netSpRhs[n - 1] = (-6.0 * (vals[n - 1] - vals[n - 2])) / (hLast * hLast);
+  for (let i = 1; i < n; i++) {
+    const sub = i === n - 1 ? 1.0 : _netSpH[i - 1];
+    const w = sub / _netSpDiag[i - 1];
+    _netSpDiag[i] -= w * _netSpUpper[i - 1];
+    _netSpRhs[i] -= w * _netSpRhs[i - 1];
+  }
+  _netSpM[n - 1] = _netSpRhs[n - 1] / _netSpDiag[n - 1];
+  for (let i = n - 2; i >= 0; i--) {
+    _netSpM[i] = (_netSpRhs[i] - _netSpUpper[i] * _netSpM[i + 1]) / _netSpDiag[i];
+  }
+  const uc = clamp(u, knots[0], knots[n - 1]);
+  let k = 0;
+  while (k < n - 2 && uc > knots[k + 1]) k++;
+  const h = _netSpH[k];
+  const a = (knots[k + 1] - uc) / h;
+  const b = (uc - knots[k]) / h;
+  return a * vals[k] + b * vals[k + 1] + ((a * a * a - a) * _netSpM[k] + (b * b * b - b) * _netSpM[k + 1]) * (h * h / 6.0);
+}
+
+function evalNetSpline3D(knots, pts, n, u, outPos) {
+  for (let i = 0; i < n; i++) _netSpY[i] = pts[i].x;
+  outPos.x = evalNetSpline1D(knots, _netSpY, n, u);
+  for (let i = 0; i < n; i++) _netSpY[i] = pts[i].y;
+  outPos.y = evalNetSpline1D(knots, _netSpY, n, u);
+  for (let i = 0; i < n; i++) _netSpY[i] = pts[i].z;
+  outPos.z = evalNetSpline1D(knots, _netSpY, n, u);
+  return outPos;
+}
+
 // Base UV tiling at s = 1.0 (hoop ~0.60 x 0.62 m, circumference ~1.88 m, arc depth ~0.68 m).
-// `net_rubber_mesh_closeup_slimshi.jpg` spans ~5.8 hexagonal silicone cells per tile, so (13.5, 5.0)
-// yields ~78 cells round the rim (~2.4 cm physical cell width) with silky mipmaps and zero Nyquist moiré.
-const BASE_REP_U = 13.5;
-const BASE_REP_V = 5.0;
+// `net_mesh_clear_silicone_honeycomb_cutout_slimshi.png` spans ~6x6 hexagonal clear-silicone cells per tile,
+// so (10, 7) yields ~60 cells round the rim (~3.1 cm physical cell width) with crisp mipmaps and zero moiré.
+const BASE_REP_U = 10.0;
+const BASE_REP_V = 7.0;
 
 let sharedMeshTex = null;
 let sharedEvaTex = null;
@@ -178,14 +236,16 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   head.rotation.x = BEND;
   root.add(head);
 
-  // Softly feathered translucent silicone honeycomb mesh cutout (`net_rubber_mesh_closeup_slimshi.jpg`)
-  // with independent per-net repeat transform; castShadow & alphaToCoverage stay strictly disabled for zero moiré.
-  const bagMap = customCutoutAlphaTex('net_rubber_mesh_closeup', {
+  // Clear knotless silicone honeycomb mesh cutout (`net_mesh_clear_silicone_honeycomb_cutout_slimshi.png`)
+  // + matching tubular silicone rib normal map (`net_mesh_silicone_honeycomb_normal_map_slimshi.jpg`).
+  // castShadow & alphaToCoverage stay strictly disabled for zero shadow-map moiré.
+  const bagMap = packKSiliconeNetCutoutTex({
     size: 512,
-    low: 10,
-    high: 54,
-    chromaWeight: 0.55,
+    low: 8,
+    high: 36,
+    chromaWeight: 0.45,
     feather: 1,
+    bgRGB: [0, 0, 0],
     clampEdge: false,
     repeat: [BASE_REP_U, BASE_REP_V],
     fallbackKind: 'net'
@@ -199,24 +259,42 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   bagMap.userData = { shared: true };
   bagMap.repeat.set(BASE_REP_U, BASE_REP_V);
 
+  const bagNorm = packKSiliconeNetNormalTex({
+    repeat: [BASE_REP_U, BASE_REP_V],
+    clampEdge: false
+  });
+
   const mats = {
     frame: new THREE.MeshStandardMaterial({ color: 0x2b302e, metalness: 0.72, roughness: 0.36 }),
     rim: new THREE.MeshStandardMaterial({ color: 0x1d2a22, roughness: 0.68 }),
     yoke: new THREE.MeshPhysicalMaterial({ color: 0x121416, roughness: 0.45, clearcoat: 0.3 }),
     carbon: new THREE.MeshPhysicalMaterial({ color: 0x17191b, roughness: 0.32, metalness: 0.2, clearcoat: 0.8, clearcoatRoughness: 0.2 }),
-    collar: new THREE.MeshStandardMaterial({ color: 0x8c6a2a, metalness: 0.9, roughness: 0.35 }),
+    collar: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0x8c6a2a, metalness: 0.9, roughness: 0.32,
+        normalScale: new THREE.Vector2(0.78, 0.78)
+      });
+      applyCustomMap(m, 'normalMap', PACK_K_MAPS.tridentCollarKnurlNormal, {
+        repeat: [2, 1],
+        clampT: true,
+        srgb: false
+      });
+      return m;
+    })(),
     eva: new THREE.MeshStandardMaterial({ map: getSharedEvaTexture(), roughness: 0.92 }),
     bag: new THREE.MeshStandardMaterial({
       map: bagMap,
-      color: 0xe8dfd0,
+      normalMap: bagNorm,
+      normalScale: new THREE.Vector2(0.82, 0.82),
+      color: 0xf0f5f7,
       transparent: true,
-      opacity: 0.86,
-      alphaTest: 0.20,
+      opacity: 0.88,
+      alphaTest: 0.22,
       alphaToCoverage: false,
       depthWrite: true,
       side: THREE.DoubleSide,
-      roughness: 0.62,
-      metalness: 0
+      roughness: 0.36,
+      metalness: 0.04
     })
   };
 
@@ -359,6 +437,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
   const net = {
     group: root,
+    root,
     head,
     hoopGroup,
     bag,
@@ -370,7 +449,56 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     water: null,
     gameTime: 0,
     solidTopAt: null,
+    airWeightFrac: 0,
+    pocketSag: 0,
+    wristDipY: 0,
+    _pocketSagVel: 0,
+    _wristDipVel: 0,
+    _prevAirWeight: 0,
     _cachedSceneSpot: null,
+    resetDynamics() {
+      net.airWeightFrac = 0;
+      net.pocketSag = 0;
+      net.wristDipY = 0;
+      net._pocketSagVel = 0;
+      net._wristDipVel = 0;
+      net._prevAirWeight = 0;
+    },
+    /* Advance buoyancy -> gravity wet-weight transfer (0 submerged .. 1 airborne), driving damped
+       silicone pocket sag & wrist/hoop dip with zero per-frame allocations. */
+    stepWetWeight(dt, rawAirFrac = 0, massFactor = 0.45) {
+      const dtSafe = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0;
+      const targetAir = clamp(Number(rawAirFrac) || 0, 0, 1);
+      const mK = clamp(Number(massFactor) || 0.45, 0.08, 1.15);
+      if (dtSafe <= 0) {
+        net.airWeightFrac = targetAir;
+        net._prevAirWeight = targetAir;
+        net.pocketSag = clamp(targetAir * (0.085 + 0.165 * mK), 0, 0.28);
+        net.wristDipY = clamp(targetAir * (0.024 + 0.048 * mK), 0, 0.14);
+        net._pocketSagVel = 0;
+        net._wristDipVel = 0;
+        return net;
+      }
+      const blendAir = 1 - Math.exp(-dtSafe * 9.5);
+      net.airWeightFrac += (targetAir - net.airWeightFrac) * blendAir;
+      const dAirRate = Math.max(0, (net.airWeightFrac - net._prevAirWeight) / dtSafe);
+      net._prevAirWeight = net.airWeightFrac;
+
+      // Damped silicone pocket stretch oscillator (buoyant neutral -> full wet gravity dead-weight)
+      const eqSag = net.airWeightFrac * (0.085 + 0.165 * mK);
+      const sagImpulse = dAirRate * (0.095 + 0.145 * mK);
+      const sagAcc = (eqSag - net.pocketSag) * 34.0 - net._pocketSagVel * 7.6 + sagImpulse;
+      net._pocketSagVel += sagAcc * dtSafe;
+      net.pocketSag = clamp(net.pocketSag + net._pocketSagVel * dtSafe, 0, 0.28);
+
+      // Damped angler wrist / carbon-handle wet-weight dip as catch emerges through waterline
+      const eqDip = net.airWeightFrac * (0.024 + 0.052 * mK);
+      const dipImpulse = dAirRate * (0.14 + 0.22 * mK);
+      const dipAcc = (eqDip - net.wristDipY) * 28.0 - net._wristDipVel * 6.8 + dipImpulse;
+      net._wristDipVel += dipAcc * dtSafe;
+      net.wristDipY = clamp(net.wristDipY + net._wristDipVel * dtSafe, -0.02, 0.15);
+      return net;
+    },
     _resolveEnv(opts) {
       const sp = (opts && opts.spot) || net.spot || (() => {
         const sc = root.parent;
@@ -425,8 +553,15 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       centre.set(0, 0, NOSE_Z - curHoopL / 2);
       // Extend reach moderately so a large hoop clears banks and boat gunwales cleanly
       net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.85;
-      // Scale mesh UV repeat proportionally so single mesh cell stays ~2.0–2.4 cm physically
-      bagMap.repeat.set(BASE_REP_U * s, BASE_REP_V * depthScale);
+      // Scale mesh UV repeat proportionally so single honeycomb cell stays ~2.8–3.2 cm physically
+      const repU = Math.round(BASE_REP_U * s * 20) / 20;
+      const repV = Math.round(BASE_REP_V * depthScale * 20) / 20;
+      bagMap.repeat.set(repU, repV);
+      mats.bag.normalMap = packKSiliconeNetNormalTex({
+        repeat: [repU, repV],
+        clampEdge: false
+      });
+      net.resetDynamics();
       applyLength(net.length);
       net.update(0, 0, { sway: 0 });
       return s;
@@ -481,13 +616,15 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const depthHint = outObj.bodyDepth ? Number(outObj.bodyDepth) : L * 0.32;
       const girthR = Math.max(L * 0.235, depthHint * 0.65, 0.056);
 
-      // Analytical hang direction & unloaded bag pocket (matches net.update exactly, immune to sag feedback)
+      // Analytical hang direction & wet-weight pocket (matches net.update hydrodynamic drag -> air gravity sag)
+      const extraSag = clamp(Number(outObj.extraSag) || 0, 0, 0.28);
       head.updateMatrixWorld(true);
       Q.copy(head.getWorldQuaternion(Q)).invert();
       const gDir = T[6].set(0, -1, 0).applyQuaternion(Q);
-      const backDir = T[7].set(0, 0.35, 1).normalize();
-      const hangDir = T[8].copy(gDir).multiplyScalar(1 - wet * 0.55).addScaledVector(backDir, wet * 0.55).normalize();
-      const effDep = curDepth * (1 - wet * 0.3);
+      const backDir = T[7].set(0, 0.38, 1).normalize();
+      const hydroBlend = wet * 0.62;
+      const hangDir = T[8].copy(gDir).multiplyScalar(1 - hydroBlend).addScaledVector(backDir, hydroBlend).normalize();
+      const effDep = curDepth * (1 - wet * 0.32) * (1 + extraSag * 0.55 * (1 - wet * 0.65));
 
       const depthFrac = clamp(0.58 + 0.10 * smooth(0.40, 1.45, L), 0.58, 0.70);
       const downPocket = Math.sin(depthFrac * Math.PI / 2) * effDep;
@@ -517,7 +654,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       }
 
       // Ensure all 8 spine stations clear Ring 0 (the rigid aluminum hoop plane y = 0) by their full capsule radius + skinMargin
-      if (botLocal.y < -0.12) {
+      {
         const skinM0 = 0.036 * curScale;
         let maxRimOver = 0;
         for (let k = 0; k < arcLocal.length; k++) {
@@ -574,6 +711,8 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
        accounting for the yoke's upward head bend (BEND = 0.32 rad). */
     pose(gripW, hoopWp, opts = null) {
       if (!isFiniteVec3(gripW) || !isFiniteVec3(hoopWp)) return;
+      const rimPitch = opts && Number.isFinite(opts.rimPitchOffset) ? clamp(opts.rimPitchOffset, -0.42, 0.32) : 0;
+      head.rotation.x = BEND + rimPitch;
       const gEff = T[56].copy(gripW);
       const hEff = T[57].copy(hoopWp);
       const solveYoke = (gV, hV) => {
@@ -642,15 +781,21 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
 
     /* wet: 0 in air .. 1 under water; load: { head, [mid], tail, [arc], [arcS], r } in world space or null */
     update(dt, t, opts = {}) {
-      const { wet = 0, load = null, sway = 1 } = opts || {};
+      const { wet = 0, load = null, sway = 1, extraSag = null, airWeightFrac = null } = opts || {};
       const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
+      const airSafe = Number.isFinite(airWeightFrac) ? clamp(airWeightFrac, 0, 1) : clamp(1 - wetSafe, 0, 1);
+      const rawExtra = extraSag != null && Number.isFinite(extraSag)
+        ? extraSag
+        : (load ? Math.max(net.pocketSag || 0, airSafe * 0.14) : 0);
+      const extraSagSafe = clamp(rawExtra, 0, 0.28);
       const swaySafe = Number.isFinite(sway) ? sway : 0;
       const tSafe = Number.isFinite(t) ? t : 0;
       head.updateMatrixWorld(true);
       Q.copy(head.getWorldQuaternion(Q)).invert();
       const g = T[6].set(0, -1, 0).applyQuaternion(Q);
-      const back = T[7].set(0, 0.35, 1).normalize();
-      const dir = T[8].copy(g).multiplyScalar(1 - wetSafe * 0.55).addScaledVector(back, wetSafe * 0.55);
+      const back = T[7].set(0, 0.38, 1).normalize();
+      const hydroBlend = wetSafe * 0.62;
+      const dir = T[8].copy(g).multiplyScalar(1 - hydroBlend).addScaledVector(back, hydroBlend);
       if (!isFiniteVec3(dir) || dir.lengthSq() < 1e-6) dir.set(0, -1, 0);
       else dir.normalize();
 
@@ -683,14 +828,16 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           } else {
             lmid = T[45].copy(la).lerp(lb, 0.5);
           }
-          sag = 1 + Math.min(0.32, (lr / Math.max(0.5, curScale)) * 2.2) * (1 - wetSafe * 0.48);
+          sag = (1 + Math.min(0.32, (lr / Math.max(0.5, curScale)) * 2.2) * (1 - wetSafe * 0.52))
+            * (1 + extraSagSafe * 0.62 * (1 - wetSafe * 0.65));
         } else {
           la = null; lb = null; lm = null; lArc = null; lmid = null;
         }
       }
 
-      const dep = curDepth * (1 - wetSafe * 0.3) * sag;
+      const dep = curDepth * (1 - wetSafe * 0.32) * sag;
       const pocketSigma2 = Math.max(1e-4, 0.030 * curScale * curScale);
+      const pocketStretch = 0.26 + extraSagSafe * 0.55 * (1 - wetSafe * 0.65);
       const skinMargin = 0.032 * curScale;
       const pushed = T[46];
 
@@ -734,7 +881,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
           if (lmid && isFiniteVec3(lmid)) {
             const bx = centre.x + (rp.x - centre.x) * rad, bz = centre.z + (rp.z - centre.z) * rad;
             const d2 = (bx - lmid.x) ** 2 + (bz - lmid.z) ** 2;
-            down = down0 * (1 + 0.26 * Math.exp(-d2 / pocketSigma2) * v);
+            down = down0 * (1 + pocketStretch * Math.exp(-d2 / pocketSigma2) * v);
           }
           let x = centre.x + (rp.x - centre.x) * rad + dir.x * down;
           let y = rp.y * rad + dir.y * down;
@@ -903,9 +1050,10 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       return head.localToWorld(insideLocal(v, out));
     },
     /* estimated world-vertical drop from hoop centre to the lowest loaded mesh belly (including heavy-fish sag) */
-    bagDropDepth(wet = 0) {
+    bagDropDepth(wet = 0, extraSag = 0) {
       const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
-      return curDepth * (1 - wetSafe * 0.22) * 1.28 + 0.06 * curScale;
+      const extraSafe = Number.isFinite(extraSag) ? clamp(extraSag, 0, 0.28) : 0;
+      return curDepth * (1 - wetSafe * 0.24) * (1.28 + extraSafe * 0.58) + 0.06 * curScale;
     },
     /* the dipped front lip where a fish should enter from the water-side */
     frontLip(out = new THREE.Vector3(), rise = 0.04) {
@@ -1019,60 +1167,49 @@ export function landingNetGeometrySelfCheck({ frames = 100 } = {}) {
     }
     return base.set(best.x, best.y, best.z);
   };
+  const knots6 = [0.0, 0.15, 0.27, 0.50, 0.74, 1.0];
+  const gPts = Array.from({ length: 6 }, () => new THREE.Vector3());
+  const hPts = Array.from({ length: 6 }, () => new THREE.Vector3());
   const poseAt = (scenario, spec, u) => {
     const s = net.scale || 1;
     const sExtra = Math.max(0, s - 1) * 0.52;
     const side = scenario.side;
-    const bagDrop = net.bagDropDepth();
+    const bagDrop = net.bagDropDepth(u < 0.54 ? 1 : 0.2, net.pocketSag);
     const at = tmpA.set(side * 0.10, scenario.waterY, -1.86 - spec.length * 0.18);
-    const rest = tmpB.set(eye.x + side * 0.32, eye.y - 0.62, eye.z - 0.14);
-    const reach = tmpC.set(eye.x + side * 0.20, eye.y - 0.40, eye.z - 0.44);
-    const home = new THREE.Vector3(eye.x + side * 0.24, eye.y - 0.48, eye.z - 0.34);
-    const hoopStart = new THREE.Vector3(eye.x + side * (0.50 + sExtra * 0.22), eye.y - 1.10, eye.z - (0.85 + sExtra * 0.40));
-    const above = new THREE.Vector3(at.x, scenario.waterY + 0.35, at.z);
-    const sunk = new THREE.Vector3(at.x, scenario.waterY - scenario.sinkD, at.z);
-    const lifted = safeHover(side, bagDrop, new THREE.Vector3(at.x + side * (0.08 + 0.04 * s), 0, at.z + 0.14 + sExtra * 0.08), scenario, 1.26 + sExtra * 0.45, 0.12 + 0.05 * s);
-    const inFront = safeHover(side, bagDrop, new THREE.Vector3(eye.x + side * (0.18 + 0.06 * s), 0, eye.z - (1.26 + sExtra)), scenario, 1.08 + sExtra * 0.55, 0.18 + 0.06 * s);
-    inFront.y = Math.min(eye.y - 0.50, Math.max(eye.y - 0.92, inFront.y));
+    gPts[0].set(eye.x + side * 0.32, eye.y - 0.58, eye.z - 0.16);
+    gPts[1].set(eye.x + side * 0.22, eye.y - 0.38, eye.z - 0.42);
+    gPts[2].set(eye.x + side * 0.20, eye.y - 0.40, eye.z - 0.46);
+    gPts[3].set(eye.x + side * 0.19, eye.y - 0.41, eye.z - 0.52);
+    gPts[4].set(eye.x + side * 0.22, eye.y - 0.45, eye.z - 0.40);
+    gPts[5].set(eye.x + side * 0.24, eye.y - 0.48, eye.z - 0.34);
 
-    const grip = new THREE.Vector3();
-    const hoop = new THREE.Vector3();
-    let phase = 'reach';
-    if (u < 0.16) {
-      const k = smooth(0, 1, u / 0.16);
-      grip.lerpVectors(rest, reach, k);
-      hoop.lerpVectors(hoopStart, above, k);
-      hoop.y += Math.sin(k * Math.PI) * 0.22;
-      phase = 'reach';
-    } else if (u < 0.28) {
-      const k = smooth(0, 1, (u - 0.16) / 0.12);
-      grip.copy(reach);
-      hoop.lerpVectors(above, sunk, k);
-      phase = 'sink';
-    } else if (u < 0.52) {
-      grip.copy(reach);
-      hoop.copy(sunk);
-      phase = 'lead';
-    } else if (u < 0.7) {
-      const k = smooth(0, 1, (u - 0.52) / 0.18);
-      grip.copy(reach).y -= 0.06 * k;
-      hoop.lerpVectors(sunk, lifted, k);
-      phase = 'lift';
-    } else {
-      const k = smooth(0, 1, (u - 0.7) / 0.3);
-      grip.lerpVectors(reach, home, k);
-      hoop.lerpVectors(lifted, inFront, k);
-      hoop.y += Math.sin(k * Math.PI) * 0.10;
-      phase = 'home';
-    }
-    if (phase === 'lift' || phase === 'home') {
+    hPts[0].set(eye.x + side * (0.48 + sExtra * 0.20), eye.y - 1.02, eye.z - (0.88 + sExtra * 0.38));
+    hPts[1].set(at.x, scenario.waterY + 0.20, at.z + 0.12);
+    hPts[2].set(at.x, scenario.waterY - scenario.sinkD * 0.92, at.z + 0.04);
+    hPts[3].set(at.x, scenario.waterY - scenario.sinkD, at.z - 0.18);
+    const lifted = safeHover(side, bagDrop, hPts[4].set(at.x + side * (0.08 + 0.04 * s), 0, at.z + 0.14 + sExtra * 0.08), scenario, 1.26 + sExtra * 0.45, 0.12 + 0.05 * s);
+    const inFront = safeHover(side, bagDrop, hPts[5].set(eye.x + side * (0.18 + 0.06 * s), 0, eye.z - (1.26 + sExtra)), scenario, 1.08 + sExtra * 0.55, 0.18 + 0.06 * s);
+    lifted.y = Math.max(lifted.y, scenario.waterY + bagDrop + 0.18);
+    inFront.y = Math.min(eye.y - 0.48, Math.max(eye.y - 0.88, inFront.y));
+
+    const grip = evalNetSpline3D(knots6, gPts, 6, u, new THREE.Vector3());
+    const hoop = evalNetSpline3D(knots6, hPts, 6, u, new THREE.Vector3());
+    grip.y -= net.wristDipY * 0.38;
+    hoop.y -= net.wristDipY;
+
+    const phase = u < 0.16 ? 'reach' : u < 0.28 ? 'sink' : u < 0.52 ? 'lead' : u < 0.74 ? 'lift' : 'home';
+    const hoistW = quinticNet(0.54, 0.72, u);
+    if (hoistW > 0) {
       let maxSolidTop = -1e9;
       for (const [fw, lat] of [[0, 0], [0.22 * s, 0], [-0.22 * s, 0], [0, 0.18 * s], [0, -0.18 * s]]) {
         maxSolidTop = Math.max(maxSolidTop, scenario.solidTop(hoop.x + fw, hoop.z + lat));
       }
-      hoop.y = Math.max(hoop.y, maxSolidTop + bagDrop + 0.12, scenario.waterY + bagDrop + 0.16);
+      const reqY = Math.max(maxSolidTop + bagDrop + 0.12, scenario.waterY + bagDrop + 0.16);
+      const floorY = (scenario.waterY - scenario.sinkD - 0.10) * (1 - hoistW) + reqY * hoistW;
+      hoop.y = Math.max(hoop.y, floorY);
     }
-    return { grip, hoop, phase, bagDrop };
+    const rimPitchOffset = -0.24 * Math.sin(quinticNet(0.08, 0.32, u) * Math.PI) + 0.09 * quinticNet(0.56, 0.80, u);
+    return { grip, hoop, phase, bagDrop, rimPitchOffset };
   };
 
   const results = [];
@@ -1086,16 +1223,34 @@ export function landingNetGeometrySelfCheck({ frames = 100 } = {}) {
       let minFishClear = Infinity;
       for (let frame = 0; frame < frames; frame++) {
         const u = frames <= 1 ? 1 : frame / (frames - 1);
+        const dtSim = frames <= 1 ? 0 : 3.6 / (frames - 1);
+        const rawAir = u < 0.48 ? 0 : quinticNet(0.50, 0.68, u);
+        net.stepWetWeight(dtSim, rawAir, clamp(spec.length / 0.9, 0.15, 1.0));
         const pose = poseAt(scenario, spec, u);
-        net.pose(pose.grip, pose.hoop, { solidTopAt: scenario.solidTop, waterY: scenario.waterY });
+        net.pose(pose.grip, pose.hoop, { rimPitchOffset: pose.rimPitchOffset, solidTopAt: scenario.solidTop, waterY: scenario.waterY });
+        const wetTarget = clamp(1 - net.airWeightFrac * 0.82, 0.15, 1);
         let load = null;
-        if (u >= 0.42) {
-          const wet = pose.phase === 'lead' ? 1 : 0.35;
-          load = net.cradlePose(spec.length, { side: scenario.side, bodyDepth: spec.bodyDepth, wet, solidTopAt: scenario.solidTop, waterY: scenario.waterY }).load;
+        if (u >= 0.36) {
+          load = net.cradlePose(spec.length, {
+            side: scenario.side,
+            bodyDepth: spec.bodyDepth,
+            wet: wetTarget,
+            extraSag: net.pocketSag,
+            solidTopAt: scenario.solidTop,
+            waterY: scenario.waterY
+          }).load;
         }
         const bottomPre = net.bottom(tmpA);
-        const wet = clamp((scenario.waterY - bottomPre.y) / 0.25 + (pose.hoop.y < scenario.waterY ? 1 : 0), 0, 1);
-        net.update(1 / 60, u * 4, { wet, load, sway: pose.phase === 'home' ? 0.68 : pose.phase === 'lead' ? 0.56 : 0.82, solidTopAt: scenario.solidTop, waterY: scenario.waterY });
+        const wet = load ? wetTarget : clamp((scenario.waterY - bottomPre.y) / 0.25 + (pose.hoop.y < scenario.waterY ? 1 : 0), 0, 1);
+        net.update(dtSim, u * 3.6, {
+          wet,
+          load,
+          extraSag: net.pocketSag,
+          airWeightFrac: net.airWeightFrac,
+          sway: pose.phase === 'home' ? 0.68 : pose.phase === 'lead' ? 0.56 : 0.82,
+          solidTopAt: scenario.solidTop,
+          waterY: scenario.waterY
+        });
         const bottom = net.bottom(tmpB);
         const groundClear = bottom.y - scenario.solidTop(bottom.x, bottom.z);
         minGroundClear = Math.min(minGroundClear, groundClear);

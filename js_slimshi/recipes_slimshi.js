@@ -10,7 +10,8 @@
    with cookclip_slimshi.js. */
 
 import * as THREE from 'three';
-import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, kettle, shovel, ladle, Stream, tofuCubes, gingerCoins, scallionRings, room, soupVessel } from './recipekit_slimshi.js';
+import { PACK_K_MAPS, applyCustomMap } from './customtex_slimshi.js';
+import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, kettle, shovel, ladle, Stream, tofuCubes, gingerCoins, scallionRings, curledScallionRibbons, gingerThreads, oilDropletGeo, laminarGasFlame, room, soupVessel } from './recipekit_slimshi.js';
 import { scatter, vesselInnerY, vesselInnerRXZ, restVesselPos, boardRestPos, fitFishInSpan, fullFishBox, gojiBerries, shiitakeSlices, bambooSlices, braisedGarlicCloves } from './cookfood_slimshi.js';
 import { lemonSlice } from './recipes2_slimshi.js';
 
@@ -34,17 +35,29 @@ RECIPES.soup = (L, FI, K, kitchen) => {
   const RING_TOP = 0.06;
   const wok = longWok(wr); root.add(wok);
   const wokRest = V3(W.x, RING_TOP, W.z);
-  // blue flames under it
-  const flameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x3a7aff).multiplyScalar(3), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
-  const flames = new THREE.Group(); flames.position.set(W.x, 0.03, W.z); root.add(flames);
-  for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; const f = new THREE.Mesh(new THREE.ConeGeometry(0.007, 0.028, 6, 1, true), flameMat); f.position.set(Math.cos(a) * 0.075, 0.012, Math.sin(a) * 0.075); f.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); f.userData.noClip = true; flames.add(f); }
-  // the liquid in the wok: a film of oil, then the broth; it lives in the wok's frame
-  const soup = K.liquid(wr * 0.6, { color: 0xd8a848, opacity: 0.25, rough: 0.03, ripple: 0.14, env: 0.5, depth: 0.01, meniscus: 0.002 });
+  // Multi-crown laminar gas burner flame under the wok (machined brass cap + feathered cyan/royal-blue crowns)
+  const flames = laminarGasFlame(root, W.x, W.z, 0.088, { y: 0.026 });
+  // the liquid in the wok: a film of oil, then the milky bone broth (`cook_liquid_milky_carp_soup_oilbeads_uv_slimshi.jpg`)
+  const soup = K.liquid(wr * 0.6, { color: 0xdfa844, opacity: 0.26, rough: 0.025, ripple: 0.14, env: 0.65, depth: 0.01, meniscus: 0.002 });
   soup.userData.noClip = true; wok.add(soup);
-  const boil = new K.Bubbles(wok, 120, { r: wr * 0.5, x: 0, y: 0.01, z: 0, color: 0xfff8ec, size: 0.006, opacity: 0.85, rough: 0.05 });
+  applyCustomMap(soup.material, 'map', PACK_K_MAPS.cookLiquidMilkySoup, {
+    repeat: [1.8, 1.8],
+    srgb: true
+  });
+  const boil = new K.Bubbles(wok, 120, { r: wr * 0.5, x: 0, y: 0.01, z: 0, color: 0xfffaf0, size: 0.006, opacity: 0.85, rough: 0.04 });
   boil.mesh.userData.noClip = true;
   const fatBeads = new THREE.Group(); fatBeads.userData.noClip = true; wok.add(fatBeads);
-  for (let i = 0; i < 40; i++) { const b = new THREE.Mesh(new THREE.CircleGeometry(0.0007 + Math.random() * 0.0016, 12), fm('oilBead')); b.rotation.x = -Math.PI / 2; const a = Math.random() * TAU, rr = Math.sqrt(Math.random()) * 0.85; b.userData.o = [Math.cos(a) * rr, Math.sin(a) * rr, Math.random() * 6]; fatBeads.add(b); }
+  {
+    const oGeo = oilDropletGeo();
+    for (let i = 0; i < 44; i++) {
+      const rBead = 0.0008 + Math.pow(Math.random(), 1.8) * 0.0022;
+      const b = new THREE.Mesh(oGeo, fm('oilBead'));
+      b.scale.set(rBead, rBead, rBead * (0.85 + Math.random() * 0.3));
+      const a = Math.random() * TAU, rr = Math.sqrt(Math.random()) * 0.85;
+      b.userData.o = [Math.cos(a) * rr, Math.sin(a) * rr, Math.random() * 6];
+      fatBeads.add(b);
+    }
+  }
   // the kettle, the tofu on a saucer, the ginger and scallion on the board, the bowl
   const ket = kettle(); root.add(ket);
   const KET = V3(0.62, 0, -0.32);
@@ -89,16 +102,43 @@ RECIPES.soup = (L, FI, K, kitchen) => {
   const bowl = soupVessel(K, kitchen, vr); bowl.position.copy(BOWL); root.add(bowl);
   const bowlTop = bowl.userData.top, bowlFloor = bowl.userData.floor;
   const bowlSoupBaseR = bowl.userData.rIn * 0.98;
-  const bowlSoup = K.liquid(bowlSoupBaseR, { color: 0xf1ead8, opacity: 0.94, rough: 0.035, ripple: 0.14, env: 0.82, depth: 0.032, meniscus: 0.003 });
+  const bowlSoup = K.liquid(bowlSoupBaseR, { color: 0xf7f1e2, opacity: 0.96, rough: 0.025, ripple: 0.11, env: 0.92, depth: 0.032, meniscus: 0.0032 });
   bowlSoup.visible = false; bowlSoup.userData.noClip = true; root.add(bowlSoup);
+  applyCustomMap(bowlSoup.material, 'map', PACK_K_MAPS.cookLiquidMilkySoup, {
+    repeat: [1.6, 1.6],
+    srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xfffdf8); }
+  });
   const bowlFat = new THREE.Group(); bowlFat.visible = false; bowlFat.userData.noClip = true; root.add(bowlFat);
-  for (let i = 0; i < 34; i++) {
-    const b = new THREE.Mesh(new THREE.CircleGeometry(0.0008 + Math.random() * 0.0018, 14), fm('oilBead'));
-    b.rotation.x = -Math.PI / 2;
-    const a = Math.random() * TAU, rr = Math.sqrt(Math.random()) * 0.88;
-    b.userData.o = [Math.cos(a) * rr, Math.sin(a) * rr, Math.random() * 6];
-    bowlFat.add(b);
+  {
+    const oGeo = oilDropletGeo();
+    for (let i = 0; i < 52; i++) {
+      // Natural oil-droplet clusters: larger golden collagen drops + tiny satellite micro-droplets
+      const isMain = i % 3 === 0;
+      const rBead = isMain ? (0.0018 + Math.random() * 0.0018) : (0.0006 + Math.random() * 0.0010);
+      const b = new THREE.Mesh(oGeo, fm('oilBead'));
+      b.scale.set(rBead, rBead, rBead * (0.88 + Math.random() * 0.24));
+      const clusterIdx = Math.floor(i / 3);
+      const baseA = (clusterIdx * 2.399) % TAU;
+      const baseR = Math.sqrt((clusterIdx + 0.5) / 18) * 0.82;
+      const jitterX = isMain ? 0 : (Math.random() - 0.5) * 0.07;
+      const jitterZ = isMain ? 0 : (Math.random() - 0.5) * 0.07;
+      b.userData.o = [Math.cos(baseA) * baseR + jitterX, Math.sin(baseA) * baseR + jitterZ, Math.random() * 6];
+      bowlFat.add(b);
+    }
   }
+  // Gracefully curled emerald scallion ribbons & fine translucent golden ginger threads crowning the soup
+  const soupRibbons = [
+    ...curledScallionRibbons(10, 0.036),
+    ...gingerThreads(8, 0.030)
+  ];
+  soupRibbons.forEach((rb, idx) => {
+    rb.visible = false;
+    rb.userData.ry = (idx * 1.93) % TAU;
+    rb.userData.uX = ((idx % 6) / 5 - 0.5) * 0.56;
+    rb.userData.uZ = (((idx * 3) % 5) / 4 - 0.5) * 0.42;
+    root.add(rb);
+  });
   const sh = shovel(); root.add(sh);
   const SH_REST = V3(-0.1, 0.004, 0.06);
   const pourW = new Stream(root, fm('water'), 0.0055);
@@ -168,9 +208,9 @@ RECIPES.soup = (L, FI, K, kitchen) => {
       { t: 10.8, at: [W.x, 0.1, W.z], az: 12, el: 40, d: 0.5, fov: 30 },
       { t: 13.0, at: [W.x - 0.02, 0.1, W.z - 0.04], az: -6, el: 36, d: 0.56, fov: 31 },
       { t: 15.0, at: [(W.x + BOWL.x) / 2, 0.16, (W.z + BOWL.z) / 2], az: 10, el: 34, d: 0.8, fov: 32 },
-      { t: 17.4, at: [BOWL.x, 0.08, BOWL.z], az: 4, el: 30, d: 0.78, fov: 32 },
-      { t: 19.6, at: [BOWL.x, 0.06, BOWL.z], az: -10, el: 30, d: 0.48, fov: 30 },
-      { t: 28.0, at: [BOWL.x, 0.06, BOWL.z], az: 10, el: 26, d: 0.44, fov: 30 }
+      { t: 17.4, at: [BOWL.x, bowlTop * 0.72, BOWL.z], az: 4, el: 40, d: 0.74, fov: 31 },
+      { t: 19.6, at: [BOWL.x, bowlTop * 0.72, BOWL.z], az: -10, el: 42, d: 0.52, fov: 30 },
+      { t: 28.0, at: [BOWL.x, bowlTop * 0.72, BOWL.z], az: 10, el: 38, d: 0.48, fov: 30 }
     ],
     focus(t) { return t < 2.2 ? V3(BOARD.x + 0.1, bt, BOARD.z) : t < 14.6 ? V3(W.x, 0.1, W.z) : V3(BOWL.x, bowlTop * 0.7, BOWL.z); },
     init(F) {
@@ -204,6 +244,7 @@ RECIPES.soup = (L, FI, K, kitchen) => {
       wok.position.copy(wokRest); ket.position.copy(KET); sh.position.copy(SH_REST);
       tofu.forEach((c) => c.position.copy(c.userData.home));
       goji.forEach((gb) => { gb.position.copy(gb.userData.home); gb.visible = false; });
+      soupRibbons.forEach((rb) => { rb.visible = false; });
     },
     anim(t, dt, X) {
       const F = X.F, fs = F._fitScale || F.pivot.scale.x || 1;
@@ -227,20 +268,20 @@ RECIPES.soup = (L, FI, K, kitchen) => {
       soup.scale.setScalar(Math.max(0.001, lvlR / (wr * 0.6)));
       soup.visible = drain < 0.98;
       const sc = soup.material.color;
-      sc.setHex(0xd8a848).lerp(new THREE.Color(0xdcd2b8), water * 0.7).lerp(new THREE.Color(0xf2ead6), white);
-      soup.material.opacity = mix(0.25, 0.56, water) + white * 0.38;
+      sc.setHex(0xdfa844).lerp(new THREE.Color(0xe6dec8), water * 0.65).lerp(new THREE.Color(0xf7f1e2), white);
+      soup.material.opacity = mix(0.25, 0.56, water) + white * 0.39;
       soup.userData.flow(dt, t > 9.4 ? 2.2 + white : 0.8);
       boil.group.position.y = lvlY + 0.0005;
       boil.r = lvlR * 0.9;
       const boiling = t > 10.4 && t < 15.6;
       boil.active = t < 2 ? 0.05 : t < 9.4 ? 0.25 : boiling ? 1 : 0.15;
-      boil.mat.color.setHex(white > 0.3 ? 0xfdfbf6 : 0xffecc0);
+      boil.mat.color.setHex(white > 0.3 ? 0xfffdf8 : 0xffecc0);
       boil.size = mix(0.0025, 0.0042, water);
       boil.hole = { x: 0, z: 0, rx: fl * 0.42, rz: fw * 0.5 };
       fatBeads.visible = t > 11.5 && drain < 0.5;
-      fatBeads.children.forEach((b) => { const [x, z, ph] = b.userData.o; b.position.set(x * lvlR + Math.sin(t * 0.5 + ph) * 0.004, lvlY + 0.0012, z * lvlR + Math.cos(t * 0.4 + ph) * 0.004); });
-      flames.visible = lift < 0.05;
-      flames.children.forEach((f, k) => { f.scale.y = 0.8 + 0.35 * Math.abs(Math.sin(t * 13 + k * 1.7)); });
+      fatBeads.children.forEach((b) => { const [x, z, ph] = b.userData.o; b.position.set(x * lvlR + Math.sin(t * 0.5 + ph) * 0.004, lvlY + 0.0008, z * lvlR + Math.cos(t * 0.4 + ph) * 0.004); });
+      flames.visible = lift < 0.08;
+      flames.userData.tick(t, lift < 0.05 ? (boiling ? 1.15 : 0.9) : 0.1);
       // ---- the fish: carried by the tail into the wok, seared, turned, boiled, tipped out
       const toWok = K.kf(t, [[0, 0], [2.6, 0], [3.6, 1]]);
       const flip = K.kf(t, [[0, 0], [7.0, 0], [7.8, 1]]);
@@ -275,11 +316,11 @@ RECIPES.soup = (L, FI, K, kitchen) => {
         F.pivot.position.copy(p);
         F.pivot.rotation.set(toWok >= 1 ? Math.PI : 0, 0, rz, 'ZYX');
       }
-      // ---- the colour: seared gold, rich collagen gloss after the boil
+      // ---- the colour: appetizing Maillard honey-gold sear, then warm pearlescent collagen gloss in the milky broth
       const sear = K.kf(t, [[0, 0], [3.8, 0], [7.0, 0.7], [7.8, 0.7], [9.4, 1]]);
-      const pale = K.kf(t, [[0, 0], [11, 0], [15, 0.36]]);
-      K.cookFish(F, Math.max(0, sear * 0.82 - pale * 0.18), 0xd49b46, 0.58 + pale * 0.34, sear * 0.22 * (1 - pale * 0.6));
-      F.CU.steam.value = pale * 0.48;
+      const pale = K.kf(t, [[0, 0], [11, 0], [15, 0.45]]);
+      K.cookFish(F, Math.max(0, sear * 0.78 - pale * 0.16), 0xe4aa4e, 0.65 + pale * 0.32, sear * 0.28 * (1 - pale * 0.55));
+      F.CU.steam.value = pale * 0.62;
       // ---- the bowl fills with milky soup: exact inner wall radius so meniscus hugs the bowl wall with 0 gap
       const pourAmt = tipK > 0.4 ? ss(0.4, 0.9, tipK) * (1 - K.smooth(16.8, 17.2, t)) : 0;
       const lip = wok.localToWorld(V3(wr * 0.98, wok.userData.rimY, 0));
@@ -441,10 +482,24 @@ RECIPES.soup = (L, FI, K, kitchen) => {
         }
         r.position.lerpVectors(r.userData.home, onSoup, e); r.position.y += (1 - e) * 0.04 * ss(0, 0.3, e);
       });
-      // ---- steam: sizzle while it sears, a roar in the boil, a column off the bowl
+      // ---- curled julienned scallion ribbons & fine golden ginger threads crowning the milky soup
+      soupRibbons.forEach((rb, idx) => {
+        const t0 = 18.15 + idx * 0.028;
+        rb.visible = t > t0;
+        if (!rb.visible) return;
+        const e = K.smooth(t0, t0 + 0.36, t);
+        const rx = BOWL.x + rb.userData.uX * Math.min(fl * 0.68, bInnerR * 1.25);
+        const rz2 = BOWL.z + rb.userData.uZ * Math.min(fw * 1.15, bInnerR * 1.15);
+        const wy = vesselInnerY(bowl, rx, rz2) ?? bowlFloor;
+        let ry = Math.max(wy + 0.0018, sTop) + bob(t, idx * 1.3, 0.00035);
+        if (F.topWorld && toBowl >= 1) { const fy = F.topWorld(rx, rz2); if (fy != null) ry = Math.max(ry, fy + 0.0012); }
+        rb.position.set(rx, ry + (1 - e) * 0.042, rz2);
+        rb.rotation.set(0, rb.userData.ry, 0);
+      });
+      // ---- steam: sizzle while it sears, a roar in the boil, soft rising gossamer steam plumes off the milky broth
       if (t > 3.6 && t < 9.4 && Math.random() < dt * 10) X.steam.emit(F.pivot.position.x + (Math.random() - 0.5) * fl * 0.6, F.pivot.position.y + 0.01, F.pivot.position.z + (Math.random() - 0.5) * fw, { size: 0.03, life: 1.8, drift: 0.04, alpha: 0.16, rise: 1.2, tint: 0xd8d2c8 });
       if (t > 9.6 && t < 15.6 && Math.random() < dt * (24 + 20 * white)) X.steam.emit(W.x + (Math.random() - 0.5) * wr * 1.1, wokRest.y + lvlY + 0.02, W.z + (Math.random() - 0.5) * wr, { size: 0.06, life: 2.8, drift: 0.04, alpha: 0.36, rise: 1.3 });
-      if (t > 16.4 && Math.random() < dt * 9) X.steam.emit(BOWL.x + (Math.random() - 0.5) * vr, bLvl + 0.03, BOWL.z + (Math.random() - 0.5) * vr * 0.8, { size: 0.05, life: 3.2, drift: 0.03, alpha: 0.26, rise: 1.0 });
+      if (t > 16.4 && Math.random() < dt * 14) X.steam.emit(BOWL.x + (Math.random() - 0.5) * vr * 0.9, bLvl + 0.025, BOWL.z + (Math.random() - 0.5) * vr * 0.75, { size: 0.056, life: 3.5, drift: 0.028, alpha: 0.30, rise: 0.96, tint: 0xf8f3ea });
       if (t > 1.2 && t < 9.2 && Math.random() < dt * 10) spit.spawn(W.x + (Math.random() - 0.5) * fl * 0.6, wokRest.y + 0.02, W.z + (Math.random() - 0.5) * 0.06, 0.01, { burst: 0.5, floor: 0.0 });
       /* ---------------- the cook's hands ---------------- */
       // the ginger, two pinches from above so tucked fingers stay clear of the board
@@ -550,6 +605,7 @@ RECIPES.suancai = (L, FI, K, kitchen) => {
   const slices = [];
   for (let i = 0; i < nSl; i++) {
     const m = new THREE.MeshPhysicalMaterial({ map: fTex, color: 0xf0c0b4, roughness: 0.28, clearcoat: 0.86, clearcoatRoughness: 0.1, transmission: 0.12, thickness: 0.004 });
+    applyCustomMap(m, 'map', PACK_K_MAPS.cookFleshSashimi, { repeat: [1.2, 0.85], srgb: true });
     const s = new THREE.Mesh(sliceGeo, m); s.castShadow = true; s.receiveShadow = true; s.visible = false; s.name = 'slice';
     s.userData.clipFood = 'slice';
     root.add(s); slices.push(s);
@@ -558,6 +614,7 @@ RECIPES.suancai = (L, FI, K, kitchen) => {
   const wr = cl(effBaseL * 0.52, 0.19, 0.26);
   const W = V3(0.16, 0, -0.12);
   const ring = K.gasRing(0.26); ring.position.set(W.x, 0.004, W.z); root.add(ring);
+  const wokFlames = laminarGasFlame(root, W.x, W.z, 0.082, { y: 0.026 });
   const wok = longWok(wr); wok.position.set(W.x, 0.06, W.z); root.add(wok);
   const broth = K.liquid(wr * 0.6, { color: 0xc8a850, opacity: 0.25, rough: 0.03, ripple: 0.14, env: 0.6, depth: 0.012, meniscus: 0.002 });
   broth.userData.noClip = true; wok.add(broth);
@@ -736,6 +793,8 @@ RECIPES.suancai = (L, FI, K, kitchen) => {
       }
       // the wok tipped into the bowl
       const wl2 = K.kf(t, [[0, 0], [14.4, 0], [15.0, 1], [16.0, 1], [16.5, 0]]);
+      wokFlames.visible = wl2 < 0.08;
+      wokFlames.userData.tick(t, wl2 < 0.05 ? 1.0 : 0.1);
       const tip = K.kf(t, [[0, 0], [14.9, 0], [15.4, 1], [15.9, 1], [16.3, 0]]);
       wok.position.lerpVectors(V3(W.x, 0.06, W.z), V3(BOWL.x - wr * 0.85, bTop + 0.065, BOWL.z - 0.02), wl2);
       wok.position.y += bumpf(wl2) * 0.04 * (wl2 < 1 ? 1 : 0);
@@ -844,11 +903,8 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
   const ps = cl(Math.max(L * 4.35, FW * 6.8), 1.08, 1.92);
   const POT = V3(0.12, 0.246, -0.16);
   const stove = K.clayStove(0.175 * ps * 0.86); stove.position.set(POT.x, 0, POT.z); root.add(stove);
-  const brickM = K.mat('clay').clone(); brickM.userData.shared = false; brickM.color.setHex(0x6e5a4e); brickM.roughness = 0.95; brickM.clearcoat = 0;
+  const brickM = K.mat('clay').clone(); brickM.userData.shared = false; brickM.color.setHex(0x7c6456); brickM.roughness = 0.92; brickM.clearcoat = 0.04;
   stove.traverse((o) => { if (o.isMesh && o.material === K.mat('clay')) o.material = brickM; });
-  const embers = new THREE.Mesh(new THREE.CircleGeometry(0.04 * ps, 20, 0, Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff5a10).multiplyScalar(3) }));
-  embers.position.set(POT.x, 0.052, POT.z + stove.userData.mouthZ - 0.004); embers.userData.noClip = true; root.add(embers);
-  const fire = new THREE.PointLight(0xff7a2a, 0.85, 1.2, 1.6); fire.position.set(POT.x, 0.06, POT.z + stove.userData.mouthZ + 0.05); root.add(fire);
   const pot = K.sandPot(0.175 * ps, 0.145 * ps); pot.position.copy(POT); root.add(pot);
   const sandM = K.mat('clay').clone(); sandM.userData.shared = false; sandM.color.setHex(0x9a8478); sandM.roughness = 0.9; sandM.clearcoat = 0.05;
   pot.traverse((o) => { if (o.isMesh) o.material = sandM; });
@@ -878,19 +934,19 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
   const sauceY = BOWL.y + plFloor + 0.002;
   const { rx: sRx0, rz: sRz0 } = vesselInnerRXZ(platter, sauceY);
   const { rx: rimInRx, rz: rimInRz } = vesselInnerRXZ(platter, BOWL.y + plFloor + 0.014);
-  const bowlSauce = K.liquid(sRz0 * 0.985, { color: 0x3e1004, opacity: 0.985, rough: 0.022, ripple: 0.04, env: 0.72, depth: 0.005, meniscus: 0.0018 });
+  const bowlSauce = K.liquid(sRz0 * 0.985, { color: 0x6e1e08, opacity: 0.985, rough: 0.018, ripple: 0.04, env: 0.88, depth: 0.005, meniscus: 0.0018 });
   bowlSauce.scale.set(sRx0 / Math.max(1e-4, sRz0), 1, 1);
   bowlSauce.position.set(BOWL.x, sauceY, BOWL.z); bowlSauce.visible = false; bowlSauce.userData.noClip = true; root.add(bowlSauce);
 
-  // Amber-red oil droplets & braised garnishes (香菇片, 冬笋片, 蒜瓣, 八角) seated on the oval platter curve
+  // Subtle glossy amber-ruby chili-oil sheen accents on the dark mahogany reduction (never polka-dots!)
   const sideGarnish = new THREE.Group(); sideGarnish.visible = false; sideGarnish.userData.noClip = true; root.add(sideGarnish);
   {
-    const om = new THREE.MeshPhysicalMaterial({ color: 0xa62c08, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.76, alphaMap: K.softEdgeTex(), depthWrite: false });
-    for (let i = 0; i < 80; i++) {
-      const a = K.rand(0, TAU), r = Math.sqrt(K.rand(0.2, 0.96));
-      const bx = BOWL.x + Math.cos(a) * r * sRx0 * 0.94, bz = BOWL.z + Math.sin(a) * r * sRz0 * 0.94;
+    const om = new THREE.MeshPhysicalMaterial({ color: 0x822208, roughness: 0.02, clearcoat: 1, clearcoatRoughness: 0.015, transparent: true, opacity: 0.30, alphaMap: K.softEdgeTex(), depthWrite: false });
+    for (let i = 0; i < 20; i++) {
+      const a = K.rand(0, TAU), r = Math.sqrt(K.rand(0.45, 0.94));
+      const bx = BOWL.x + Math.cos(a) * r * sRx0 * 0.92, bz = BOWL.z + Math.sin(a) * r * sRz0 * 0.92;
       const wy = vesselInnerY(platter, bx, bz) ?? (BOWL.y + plFloor);
-      const b = new THREE.Mesh(new THREE.CircleGeometry(K.rand(0.0012, 0.004) * (Math.random() < 0.12 ? 2.0 : 1), 16), om);
+      const b = new THREE.Mesh(new THREE.CircleGeometry(K.rand(0.0018, 0.0048), 16), om);
       b.rotation.x = -Math.PI / 2; b.scale.y = K.rand(0.75, 1.25);
       b.position.set(bx, Math.max(sauceY, wy) + 0.0004, bz);
       sideGarnish.add(b);
@@ -1088,8 +1144,7 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
         const gapX = lw > 0.5 ? POT.x + pr * K.rand(0.35, 0.8) : POT.x + K.rand(-0.6, 0.6) * pr;
         X.steam.emit(gapX, rimY + 0.01, POT.z + K.rand(-0.45, 0.45) * pr, { size: 0.05, life: 3.2, drift: 0.03, alpha: 0.32, rise: 1.2 });
       }
-      fire.intensity = 0.75 + 0.25 * Math.sin(t * 9.1) * Math.sin(t * 3.7 + 1) + 0.1 * Math.sin(t * 23);
-      embers.material.color.setRGB(3 * (0.9 + 0.1 * Math.sin(t * 7)), 0.9 * (0.9 + 0.1 * Math.sin(t * 5)), 0.15);
+      if (stove.userData.breathe) stove.userData.breathe(t);
       if (t > 15.6 && t < 18.4) {
         const k = 1 - K.smooth(16.6, 18.4, t);
         for (let n = 0; n < 6; n++) if (Math.random() < dt * 70 * k) {
@@ -1161,17 +1216,17 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
       const lidMoving = lw > 0.001 && lw < 0.999 ? 1 : 0;
       X.hands.tool('L', lid, lidMoving);
       if (t < 3.0 && sw < 0.1) X.hands.onFish('L', F, -0.1, 0.12, Math.PI - 0.3, K.smooth(0.6, 1.3, t) * (1 - K.smooth(2.5, 2.95, t)), bt);
-      // Deep glossy mahogany red-braise glaze
+      // Deep glossy Jiangnan caramelized rock-sugar soy glaze (浓油赤酱 · 红亮琥珀挂汁)
       const brK = K.kf(t, [[0, 0], [5.0, 0], [14.0, 0.96]]);
-      const glK = K.kf(t, [[0, 0], [5, 0], [8, 0.65], [15.4, 0.98]]);
-      K.cookFish(F, brK, 0x4c1808, glK);
+      const glK = K.kf(t, [[0, 0], [5, 0], [8, 0.68], [15.4, 0.98]]);
+      K.cookFish(F, brK, 0x8e2e10, glK);
       F.CU.braise.value = K.kf(t, [[0, 0], [6, 0], [14, 1]]);
       for (const m of F.mats) {
         if (!m.userData.fin && m.clearcoat !== undefined && glK > 0.2) {
-          m.clearcoat = mix(m.clearcoat, 1.0, glK);
-          m.clearcoatRoughness = mix(m.clearcoatRoughness, 0.035, glK);
-          m.roughness = mix(m.roughness, 0.14, glK * 0.7);
-          m.envMapIntensity = mix(m.envMapIntensity, 1.1, glK * 0.8);
+          m.clearcoat = mix(m.clearcoat, 0.98, glK);
+          m.clearcoatRoughness = mix(m.clearcoatRoughness, 0.04, glK);
+          m.roughness = mix(m.roughness, 0.15, glK * 0.8);
+          m.envMapIntensity = mix(m.envMapIntensity, 1.22, glK * 0.8);
         }
       }
     }
@@ -1215,8 +1270,9 @@ RECIPES.siji = (L, FI, K) => {
   const { rx: plRimInRx, rz: plRimInRz } = vesselInnerRXZ(pl, plateRest.y + wellFloorRel + 0.012);
 
   const ring = K.gasRing(0.24); ring.position.set(-0.62, 0.02, -0.34); root.add(ring);
+  const bgFlame = laminarGasFlame(root, -0.62, -0.34, 0.068, { y: 0.042, withCap: false });
   const wk = K.wok(0.2); wk.position.set(-0.62, 0.07, -0.34); root.add(wk);
-  const wokOil = K.liquid(0.07, { color: 0x6a4410, opacity: 0.8, env: 0.4 }); wokOil.position.set(-0.62, 0.078, -0.34); wokOil.userData.noClip = true; root.add(wokOil);
+  const wokOil = K.liquid(0.07, { color: 0xa86e18, opacity: 0.78, env: 0.65 }); wokOil.position.set(-0.62, 0.078, -0.34); wokOil.userData.noClip = true; root.add(wokOil);
   const knife = K.chefKnife(); root.add(knife);
   const knifeRest = V3(-0.54, 0.0092, BOARD.z + bHalfD + 0.08);
   const tw = K.towel(0.2, 0.26); tw.position.set(0.12, 0, -0.32); tw.rotation.y = 0.2; root.add(tw);
@@ -1225,9 +1281,14 @@ RECIPES.siji = (L, FI, K) => {
   const sp = K.spatula(); sp.scale.setScalar(K.clamp(Math.min(L, 0.52) / 0.34, 0.85, 1.55)); root.add(sp);
   const spRest = V3(0.56, 0.014, 0.64);
 
-  // Seasoned steamed-fish soy fitted strictly to the scaled porcelain well floor (0 hover, 0 rim poke-through)
-  const soy = K.liquid(soyRz0 * 0.96, { color: 0x58280a, opacity: 0.92, rough: 0.018, ripple: 0.05, env: 0.78, depth: 0.003, meniscus: 0.0014 });
+  // Warm Cantonese seasoned steamed-fish soy (`cook_liquid_amber_steamed_soy_scallion_oil_uv_slimshi.jpg`) fitted strictly to the scaled porcelain well floor
+  const soy = K.liquid(soyRz0 * 0.96, { color: 0x78380e, opacity: 0.92, rough: 0.016, ripple: 0.05, env: 0.88, depth: 0.003, meniscus: 0.0014 });
   soy.visible = false; soy.userData.noClip = true; root.add(soy);
+  applyCustomMap(soy.material, 'map', PACK_K_MAPS.cookLiquidAmberSoy, {
+    repeat: [1.5, 1.5],
+    srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xf8ead8); mt.opacity = 0.93; }
+  });
   const soyBeads = new THREE.Group(); soyBeads.visible = false; soyBeads.userData.noClip = true; root.add(soyBeads);
   {
     const om = new THREE.MeshPhysicalMaterial({ color: 0xe0a642, roughness: 0.025, clearcoat: 1, transparent: true, opacity: 0.8, alphaMap: K.softEdgeTex(), depthWrite: false });
@@ -1296,25 +1357,8 @@ RECIPES.siji = (L, FI, K) => {
       st.cuts = [];
       const cutX = [-0.17, -0.02, 0.13].map((k) => k * F.len);
       const SL = Math.tan(0.5);
-      const dark = new THREE.MeshStandardMaterial({ color: 0x3a140e, roughness: 0.45, transparent: true, opacity: 0, depthWrite: false });
-      const lip = new THREE.MeshPhysicalMaterial({ color: 0xf0dccb, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.1, transparent: true, opacity: 0, depthWrite: false });
       cutX.forEach((x0) => {
-        const pts = [], lp = [];
-        for (let j = 0; j <= 14; j++) {
-          const v = (j / 14 - 0.5) * 0.6 * F.w;
-          const x = x0 + v * SL;
-          const y = K.flankY(F, x, v);
-          if (y == null) continue;
-          pts.push(V3(x, y - 0.0004, v));
-          lp.push(V3(x + 0.0028, y + 0.0002, v + 0.0015));
-        }
-        const g = new THREE.Group();
-        if (pts.length >= 4) {
-          const a = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.0014, 6), dark.clone());
-          const b = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lp), 28, 0.0009, 5), lip.clone());
-          a.renderOrder = b.renderOrder = 3;
-          g.add(a, b);
-        }
+        const g = K.garlicScoreCut(F, x0, SL);
         F.pivot.add(g); st.cuts.push(g);
       });
       st.cutX = cutX;
@@ -1383,13 +1427,10 @@ RECIPES.siji = (L, FI, K) => {
       st.cuts.forEach((g, k) => {
         const a = K.smooth(1.75 + k * 0.85 + 0.25, 1.75 + k * 0.85 + 0.72, t);
         const open = K.kf(t, [[0, 0], [10.6, 0], [14.0, 1]]);
-        for (const [j, m] of g.children.entries()) {
-          m.material.opacity = j === 0 ? Math.min(1, a * 1.4) * 0.92 : Math.min(1, a * 1.4) * (0.75 + 0.25 * open);
-          const ix = m.geometry.index;
-          m.geometry.setDrawRange(0, Math.floor(ix.count * K.clamp(a * 1.05) / 6) * 6);
-          if (j === 1) m.material.color.setHex(open > 0.5 ? 0xfaf2e8 : 0xf0dccb);
-        }
+        const soyPool = K.smooth(16.8, 17.8, t);
+        if (g.userData.updateScore) g.userData.updateScore(a, open, soyPool, 0);
       });
+      bgFlame.userData.tick(t, 0.75);
 
       for (const sl of st.slivers) {
         const d = sl.userData;
@@ -1397,7 +1438,8 @@ RECIPES.siji = (L, FI, K) => {
         const homeL = d.homeW.clone().sub(boardP).divideScalar(fs);
         sl.position.lerpVectors(homeL, d.target, e);
         sl.position.y += (K.bump(e) * 0.09) / fs;
-        sl.rotation.set(K.bump(e) * 0.8, K.lerp(d.ry, d.ty, e), 0);
+        sl.rotation.set(K.bump(e) * 0.8 * (1 - e), K.lerp(d.ry, 0.46 + d.ty * 0.25, e), 0);
+        sl.visible = t < 16.85;
       }
 
       const spw = K.kf(t, [[0, 0], [5.65, 0], [6.05, 1], [7.86, 1], [8.25, 0]]);
@@ -1468,7 +1510,7 @@ RECIPES.siji = (L, FI, K) => {
       });
       if (t > 17.2 && t < 18.2) {
         if (Math.random() < dt * 30) X.drips.spawn(pp.x + K.rand(-0.1, 0.1) * ox, pp.y + 0.16, pp.z + K.rand(-0.04, 0.04), 0.004, { floor: pp.y + soyRelY });
-        if (Math.random() < dt * 18) X.steam.emit(pp.x + K.rand(-0.1, 0.1) * ox, pp.y + 0.04, pp.z, { size: 0.03, life: 1.4, drift: 0.03, alpha: 0.3 });
+        if (Math.random() < dt * 16) X.steam.emit(pp.x + K.rand(-0.12, 0.12) * ox, pp.y + 0.035, pp.z + K.rand(-0.04, 0.04), { size: 0.06, life: 2.6, drift: 0.035, alpha: 0.18, rise: 0.95 });
       }
       wokOil.userData.flow(dt, 1.4);
       if (Math.random() < dt * 4) X.steam.emit(-0.62 + K.rand(-0.05, 0.05), 0.1, -0.34, { size: 0.05, life: 3, drift: 0.02, alpha: 0.16 });

@@ -215,9 +215,9 @@ function rodDecalTex(bg, title, sub) {
   const x = decalC.getContext('2d');
   x.fillStyle = bg; x.fillRect(0, 0, 512, 64);
   x.fillStyle = '#c9a050'; x.fillRect(0, 4, 512, 3); x.fillRect(0, 57, 512, 3);
-  x.font = '600 30px "ZCOOL XiaoWei", Georgia, serif'; x.fillStyle = '#d9b870'; x.textBaseline = 'middle';
+  x.font = '400 30px "Ma Shan Zheng", "Noto Serif SC", "STKaiti", serif'; x.fillStyle = '#d9b870'; x.textBaseline = 'middle';
   x.fillText(title, 20, 33);
-  x.font = '22px Georgia, serif'; x.fillStyle = 'rgba(217,184,112,.8)'; x.fillText(sub, 220, 34);
+  x.font = '22px "Fida Formal Serif", "Noto Serif SC", Georgia, serif'; x.fillStyle = 'rgba(217,184,112,.8)'; x.fillText(sub, 220, 34);
   const decalT = new THREE.CanvasTexture(decalC); decalT.colorSpace = THREE.SRGBColorSpace; decalT.anisotropy = 8;
   decalT.wrapS = THREE.RepeatWrapping;
   decalT.userData.shared = true;
@@ -515,7 +515,7 @@ function paintFloatBodyCanvas(x, W, H, quillImg) {
       x.fillRect(x0, y, major ? 22 : 11, major ? 2 : 1.2);
     }
   }
-  x.font = '600 18px Georgia, serif';
+  x.font = '600 18px "Fida Formal Serif", "Noto Serif SC", Georgia, serif';
   x.fillStyle = 'rgba(52,24,10,0.72)';
   x.textBaseline = 'middle';
   x.fillText('FIDA · QUILL 03', 39, Math.round(H * 0.56) + 1);
@@ -1684,7 +1684,7 @@ export function hangingScale() {
   const label = document.createElement('canvas'); label.width = 256; label.height = 64;
   const lx = label.getContext('2d');
   lx.fillStyle = '#24282c'; lx.fillRect(0, 0, 256, 64);
-  lx.fillStyle = '#d9c08a'; lx.font = '600 30px "PingFang SC","Microsoft YaHei",sans-serif'; lx.textAlign = 'center';
+  lx.fillStyle = '#d9c08a'; lx.font = '600 30px "Fida Formal Serif", "Noto Serif SC", "Songti SC", "STSong", "PingFang SC", "Microsoft YaHei", serif'; lx.textAlign = 'center';
   lx.fillText('Opus 标准秤', 128, 42);
   const lt = new THREE.CanvasTexture(label); lt.colorSpace = THREE.SRGBColorSpace;
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.015), new THREE.MeshBasicMaterial({ map: lt }));
@@ -1704,7 +1704,7 @@ export function hangingScale() {
       ctx.fillStyle = '#13201a';
       ctx.font = '700 72px "DS-Digital","Menlo","Consolas",monospace'; ctx.textAlign = 'right';
       ctx.fillText(text, 236, 92);
-      ctx.font = '600 26px "PingFang SC","Microsoft YaHei",sans-serif'; ctx.fillText(sub, 236, 138);
+      ctx.font = '600 26px "Inter", "Noto Serif SC", "Songti SC", "STSong", "PingFang SC", "Microsoft YaHei", serif'; ctx.fillText(sub, 236, 138);
       tx.needsUpdate = true;
     }
   };

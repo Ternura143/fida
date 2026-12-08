@@ -4,12 +4,12 @@
 import * as THREE from 'three';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
-  samplePoints, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, bindRiverbedMap
+  samplePoints, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, bindRiverbedMap, shoreLumps
 } from './nature_slimshi.js';
 import { createPond, createOcean, bakeBed } from './water_slimshi.js';
 import { createVistaHorizon } from './sky_slimshi.js';
 import { populateSpotStructures } from './structure_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 import { groundMaterial, farRidges, terrainFn, gradedTerrain, mixedForest } from './terrain_slimshi.js';
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, rand } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
@@ -105,6 +105,12 @@ export function riverRockMaterial(tint = 0xb4b0a6, waterY = 0, { moss = 0.8, wet
   const m = rockMaterial(tint);
   applyOptionalCustomStem(m, stem, { repeat: [1.8, 1.8], srgb: true });
   applyCustomMap(m, 'map', 'wet_moss_rock_slimshi.jpg', { repeat: [1.8, 1.8] });
+  const cobbleNormal = customNormalTex('shore_wet_stream_cobble_moss_normal_map_slimshi.jpg', { repeat: [1.8, 1.8] });
+  if (cobbleNormal) {
+    m.normalMap = cobbleNormal;
+    if (m.normalScale) m.normalScale.set(0.92, 0.92);
+    else m.normalScale = new THREE.Vector2(0.92, 0.92);
+  }
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWaterY = { value: waterY };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWN; varying vec3 vWP;')
@@ -209,10 +215,59 @@ export function buildStream(ctx) {
     rockSlope: 0.46, sandBand: 0.5, wetBand: 0.5, repeat: 0.24, macro: 0.9, strata: 0.6, rockTop: 90,
     warm: [1.02, 1.0, 0.82], cool: [0.76, 0.86, 0.72]
   }));
-  if (streamBedMat.userData && streamBedMat.userData.u && streamBedMat.userData.u.tGRock) {
-    applyCustomMap(streamBedMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  const streamCobbleNormal = customNormalTex('shore_wet_stream_cobble_moss_normal_map_slimshi.jpg', { repeat: [1, 1] });
+  if (streamBedMat.userData && streamBedMat.userData.u) {
+    if (streamBedMat.userData.u.tGRock) {
+      applyCustomMap(streamBedMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+    }
+    if (streamCobbleNormal) {
+      if (streamBedMat.userData.u.tSBedN) streamBedMat.userData.u.tSBedN.value = streamCobbleNormal;
+      if (streamBedMat.userData.u.tGDirtN) streamBedMat.userData.u.tGDirtN.value = streamCobbleNormal;
+      if (streamBedMat.userData.u.tDetailN) streamBedMat.userData.u.tDetailN.value = streamCobbleNormal;
+    }
   }
   root.add(buildTerrain(h, { x0: -160, z0: -110, w: 320, h: 190, res: 1.2, material: streamBedMat }));
+  // Foreground wet gravel/cobble waterline bank strip along the angler's wading bar (x: -18..28)
+  {
+    const nx = 64, nz = 12;
+    const x0 = -18, x1 = 28, offMin = -0.55, offMax = 2.45;
+    const bankGeo = new THREE.PlaneGeometry(1, 1, nx, nz);
+    const pos = bankGeo.attributes.position;
+    const uv = bankGeo.attributes.uv;
+    for (let j = 0; j <= nz; j++) {
+      const tv = j / nz;
+      const bankOff = lerp(offMin, offMax, tv);
+      for (let i = 0; i <= nx; i++) {
+        const k = j * (nx + 1) + i;
+        const tu = i / nx;
+        const wx = lerp(x0, x1, tu);
+        const wz = zc(wx) + wd(wx) + bankOff;
+        const wy = shoreLumps(wx, h(wx, wz), wz) + 0.016 - Math.pow(Math.abs(tv - 0.5) * 2, 3) * 0.022;
+        pos.setXYZ(k, wx, wy, wz);
+        uv.setXY(k, (wx - x0) / 1.35, (bankOff - offMin) / 1.35);
+      }
+    }
+    bankGeo.computeVertexNormals();
+    const cobbleBankMat = new THREE.MeshStandardMaterial({
+      map: tex('./assets_slimshi/scan/dry_river_pebbles_diff_slimshi.jpg'),
+      normalMap: customNormalTex('shore_wet_stream_cobble_moss_normal_map_slimshi.jpg', { repeat: [1, 1] }),
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      color: 0xa4a296,
+      roughness: 0.42,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    applyCustomMap(cobbleBankMat, 'map', 'bed_stream_wet_cobblestones_slimshi.jpg', {
+      repeat: [1, 1],
+      srgb: true,
+      onApply: (mt) => { mt.color.setHex(0xb8b8ac); }
+    });
+    const cobbleBank = new THREE.Mesh(bankGeo, cobbleBankMat);
+    cobbleBank.receiveShadow = true;
+    root.add(cobbleBank);
+  }
   /* The valley beyond the detailed strip: steep forested walls climbing out of the gorge,
      with a ridge line behind them. The near strip keeps its own mesh, so the stream bed,
      the gravel bars and the angler's footing are untouched. */

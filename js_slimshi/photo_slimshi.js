@@ -202,7 +202,7 @@ function renderCinnabarSealStamp(size, seed = 20261207) {
   sx.textAlign = 'center';
   sx.textBaseline = 'middle';
   const glyphPx = Math.round(s * 0.31);
-  sx.font = `600 ${glyphPx}px "Ma Shan Zheng", "ZCOOL XiaoWei", "STKaiti", "Kaiti SC", serif`;
+  sx.font = `400 ${glyphPx}px "Ma Shan Zheng", "Noto Serif SC", "STKaiti", "Kaiti SC", serif`;
   // Right column (read first): 飞 / 达
   sx.fillText('飞', x0 + s * 0.70, y0 + s * 0.33);
   sx.fillText('达', x0 + s * 0.70, y0 + s * 0.69);
@@ -280,8 +280,11 @@ export function createPhoto(game, engine, ui) {
   const el = document.createElement('div');
   el.id = 'photo';
   el.className = 'paper hidden';
-  el.style.maxHeight = 'calc(100vh - 28px)';
+  el.style.maxHeight = 'calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px)';
   el.style.overflowY = 'auto';
+  el.style.webkitOverflowScrolling = 'touch';
+  el.style.touchAction = 'pan-y';
+  el.style.overscrollBehavior = 'contain';
   el.style.boxSizing = 'border-box';
   document.body.appendChild(el);
 
@@ -942,11 +945,11 @@ export function createPhoto(game, engine, ui) {
       x.textAlign = 'left';
       x.textBaseline = 'middle';
       x.fillStyle = '#1b1a17';
-      x.font = `600 ${titlePx}px "ZCOOL XiaoWei", Georgia, "Times New Roman", serif`;
+      x.font = `400 ${titlePx}px "Ma Shan Zheng", "Noto Serif SC", Georgia, "Times New Roman", serif`;
       x.fillText(`${spotTitle}  ·  FIDA`, textLeftX, footMidY - botH * 0.12);
 
       x.fillStyle = 'rgba(38, 36, 32, 0.62)';
-      x.font = `${subPx}px "ZCOOL XiaoWei", "Helvetica Neue", Georgia, sans-serif`;
+      x.font = `${subPx}px "Inter", "Noto Serif SC", Georgia, serif`;
       x.fillText(`${termLabel} · ${moodLabel} · ${dateStr}`, textLeftX, footMidY + botH * 0.17);
 
       // Right: Optical EXIF specs (Focal mm, Aperture f-stop, Shutter, ISO, Film Stock)
@@ -958,11 +961,11 @@ export function createPhoto(game, engine, ui) {
 
       x.textAlign = 'right';
       x.fillStyle = '#1d1c19';
-      x.font = `600 ${Math.max(12, Math.round(botH * 0.22))}px "SF Pro Display", "Helvetica Neue", Georgia, monospace`;
+      x.font = `600 ${Math.max(12, Math.round(botH * 0.22))}px "Inter", "Noto Serif SC", Georgia, serif`;
       x.fillText(`${mm}mm    ${fn}    ${shutter}    ${iso}`, rightX, footMidY - botH * 0.12);
 
       x.fillStyle = 'rgba(42, 40, 36, 0.54)';
-      x.font = `500 ${Math.max(9, Math.round(botH * 0.145))}px "Helvetica Neue", Arial, sans-serif`;
+      x.font = `500 ${Math.max(9, Math.round(botH * 0.145))}px "Inter", "Noto Serif SC", serif`;
       x.fillText(fStock, rightX, footMidY + botH * 0.17);
 
       // Delicate vertical hairline separator between left & right blocks
@@ -1022,13 +1025,13 @@ export function createPhoto(game, engine, ui) {
         x.shadowBlur = Math.max(3, c.height * 0.005);
 
         x.fillStyle = 'rgba(250, 244, 232, 0.94)';
-        x.font = `${mainFontPx}px "Ma Shan Zheng", "ZCOOL XiaoWei", "STKaiti", Georgia, serif`;
+        x.font = `400 ${mainFontPx}px "Ma Shan Zheng", "Noto Serif SC", "STKaiti", Georgia, serif`;
         x.fillText(`${spotTitle} · ${termLabel}${zh() ? ' · ' : ' · '}${moodLabel}`, colX, by + s * 0.58);
 
         const mm = focalLengthMm(game.camera.fov || P.fov);
         const fn = fStopString(P.aperture);
         x.fillStyle = 'rgba(238, 230, 216, 0.74)';
-        x.font = `${subFontPx}px "ZCOOL XiaoWei", Georgia, serif`;
+        x.font = `${subFontPx}px "Inter", "Noto Serif SC", Georgia, serif`;
         x.fillText(`Fida · ${mm}mm ${fn} · ${dateStr}`, colX, by + s * 0.88);
         x.restore();
       }

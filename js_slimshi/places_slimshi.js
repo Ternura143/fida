@@ -1313,25 +1313,34 @@ export function mooringBollard() {
 const dockWood = (() => {
   const map = tex('wood_albedo_slimshi.jpg', { repeat: 1 });
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  const mk = (color) => {
-    const m = new THREE.MeshStandardMaterial({ map, color, roughness: 0.86, metalness: 0 });
-    applyCustomMap(m, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
-    applyLinearNormal(m, 'arch_weathered_planks_normal_map', [1, 1], 0.82);
+  const mk = (color, cedarTint) => {
+    const m = new THREE.MeshStandardMaterial({ map, color, roughness: 0.84, metalness: 0 });
+    applyCustomMap(m, 'map', 'shore_wet_weathered_cedar_plank_albedo_slimshi.jpg', {
+      repeat: [1, 1],
+      srgb: true,
+      onApply: (mt) => { mt.color.setHex(cedarTint); }
+    });
+    applyLinearNormal(m, 'shore_wet_weathered_cedar_plank_normal_map_slimshi.jpg', [1, 1], 0.90);
     return m;
   };
-  return [mk(0xc6b89e), mk(0xd2c4aa), mk(0xb5a48a), mk(0xdcd0b6)];
+  return [
+    mk(0xc6b89e, 0xf0ebe0),
+    mk(0xd2c4aa, 0xf7f2e7),
+    mk(0xb5a48a, 0xe4dccd),
+    mk(0xdcd0b6, 0xfaf6ee)
+  ];
 })();
 const dockEdgeMat = (() => {
-  const m = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0xb39f84, roughness: 0.82 });
+  const m = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0xb39f84, roughness: 0.80 });
   applyCustomMap(m, 'map', 'prop_wooden_dock_wet_moss_edge_slimshi.jpg', {
     repeat: [1.2, 1], srgb: true,
     onApply: (mt) => { mt.color.setHex(0xd9d1bd); }
   });
   applyCustomMap(m, 'bumpMap', 'prop_wooden_dock_wet_moss_edge_slimshi.jpg', {
     repeat: [1.2, 1], srgb: false,
-    onApply: (mt) => { mt.bumpScale = 0.016; }
+    onApply: (mt) => { mt.bumpScale = 0.014; }
   });
-  applyLinearNormal(m, 'arch_weathered_planks_normal_map', [1.2, 1], 0.88);
+  applyLinearNormal(m, 'shore_wet_weathered_cedar_plank_normal_map_slimshi.jpg', [1.4, 0.24], 0.92);
   return m;
 })();
 
@@ -1357,10 +1366,15 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   for (let i = 0; i < NB; i++) {
     const x = -width / 2 + i * (bw + gap) + bw / 2;
     const geo = new RoundedBoxGeometry(bw, 0.048, depth, 2, 0.007);
-    // per-board uv: grain along the board, a different window on every board
+    // Orientation-preserving (+90 deg, det > 0) per-board UV window onto Pack K6's 4-plank
+    // horizontal cedar map so weathered cedar grain & knots run along each plank at 0.25m!
     const uv = geo.attributes.uv;
-    const su = (depth / 0.55) * 0.3, sv = bw / 0.55, ou = rng() * 4, ov = rng() * 4;
-    for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * su + ou, uv.getY(k) * sv + ov);
+    const su = depth / 1.15, sv = 0.19;
+    const ou = rng() * 2.0, ov = (i % 4) * 0.25 + 0.03;
+    for (let k = 0; k < uv.count; k++) {
+      const rawU = uv.getX(k), rawV = uv.getY(k);
+      uv.setXY(k, (1 - rawV) * su + ou, rawU * sv + ov);
+    }
     const m = shadowed(new THREE.Mesh(geo, dockWood[(rng() * dockWood.length) | 0]));
     m.position.set(x, height, front + depth / 2);
     m.rotation.z = (rng() - 0.5) * 0.006;
@@ -1368,17 +1382,30 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   }
   { const s = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), dark); s.rotation.x = -Math.PI / 2; s.position.set(0, height - 0.028, front + depth / 2); g.add(s); }
   for (const [x, z, w, d] of [[0, front + 0.02, width + 0.06, 0.075], [-width / 2 - 0.01, front + depth / 2, 0.07, depth], [width / 2 + 0.01, front + depth / 2, 0.07, depth]]) {
-    const edgeMat = Math.abs(z - (front + 0.02)) < 1e-4 ? dockEdgeMat : dockWood[2];
-    const k = shadowed(new THREE.Mesh(new RoundedBoxGeometry(w, 0.055, d, 2, 0.008), edgeMat));
+    const isFrontLip = Math.abs(z - (front + 0.02)) < 1e-4;
+    const edgeMat = isFrontLip ? dockEdgeMat : dockWood[2];
+    const trimGeo = new RoundedBoxGeometry(w, 0.055, d, 2, 0.008);
+    if (!isFrontLip) {
+      const tuv = trimGeo.attributes.uv;
+      const tsu = d / 1.15;
+      for (let k = 0; k < tuv.count; k++) {
+        const rawU = tuv.getX(k), rawV = tuv.getY(k);
+        tuv.setXY(k, (1 - rawV) * tsu, rawU * 0.16 + 0.54);
+      }
+    }
+    const k = shadowed(new THREE.Mesh(trimGeo, edgeMat));
     k.position.set(x, height + 0.004, z); g.add(k);
   }
   /* The frame under the deck: three bearers across, a stringer down each side, round piles
      driven into the bed, and X-braces between the piles on every side so the deck cannot
      rack. The piles are dark with age and take a wet band and a green-brown film below the
      waterline from the shader (the same as the rocks), not a painted block. */
-  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0x9c8c74, roughness: 0.92 });
-  applyCustomMap(beamM, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 1] });
-  applyLinearNormal(beamM, 'arch_weathered_planks_normal_map', [1, 1], 0.84);
+  const beamM = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), color: 0x9c8c74, roughness: 0.90 });
+  applyCustomMap(beamM, 'map', 'shore_wet_weathered_cedar_plank_albedo_slimshi.jpg', {
+    repeat: [1, 1], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xd4c8b4); }
+  });
+  applyLinearNormal(beamM, 'shore_wet_weathered_cedar_plank_normal_map_slimshi.jpg', [1, 1], 0.86);
   const pileBase = new THREE.MeshStandardMaterial({ map: tex('wood_albedo_slimshi.jpg', { repeat: 1 }), normalMap: tex('wood_normal_slimshi.jpg', { srgb: false, repeat: 1 }), color: 0x766858, roughness: 0.9 });
   applyCustomMap(pileBase, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
   const pileM = wetRock(pileBase, { waterY: 0, wet: 0.22, moss: 0.0 });

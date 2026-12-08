@@ -33,7 +33,9 @@ const tourCss = `
   inset: 0;
   z-index: 145;
   pointer-events: none;
-  font: 13px/1.55 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--serif, "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif);
+  font-size: 13px;
+  line-height: 1.55;
 }
 #devtour-root.off { display: none !important; }
 #devtour-root.modal-yield .dt-pill,

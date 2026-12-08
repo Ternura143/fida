@@ -28,11 +28,13 @@ import {
   initSlimUI, renderSlimAccentPicker, springPop, syncRangeFill
 } from './slimui_slimshi.js';
 import {
-  createGearPreviewStudio, descriptorBadges, buildCurveBadge, stillAssetForDescriptor
+  createGearPreviewStudio, descriptorBadges, buildCurveBadge, stillAssetForDescriptor, studioToneForUrl
 } from './gearpreview3d_slimshi.js';
 import { gearCoutureCardUrl } from './customtex_slimshi.js';
 
 initSlimUI();
+
+let lastHeroUrl = '';
 
 const METHOD_KEYS = ['tai', 'lure', 'sea', 'fly', 'ice'];
 
@@ -58,11 +60,34 @@ function rigStepCategoryForMode(modeId) {
   return modeId === 'lure' || modeId === 'fly' ? 'lures' : 'hooks';
 }
 
+function categoriesForMode(modeId) {
+  const step3 = rigStepCategoryForMode(modeId);
+  return CATEGORIES.filter(([k]) => k === 'all' || k === 'rods' || k === 'lines' || k === step3 || k === 'baits' || k === 'landing');
+}
+
 function normalizeWorkbenchCategory(modeId, rawCat) {
-  const cat = rawCat || '';
+  const raw = String(rawCat || '').trim().toLowerCase();
+  if (!raw || raw === 'all') return 'all';
+  const aliasMap = {
+    rod: 'rods',
+    reel: 'lines',
+    reels: 'lines',
+    line: 'lines',
+    hook: 'hooks',
+    float: 'hooks',
+    floats: 'hooks',
+    lure: 'lures',
+    fly: 'lures',
+    flies: 'lures',
+    bait: 'baits',
+    bucket: 'baits',
+    chum: 'baits',
+    market: 'baits'
+  };
+  const cat = aliasMap[raw] || raw;
   if (cat === 'hooks' || cat === 'lures') return rigStepCategoryForMode(modeId);
-  const allowed = new Set(['rods', 'lines', rigStepCategoryForMode(modeId), 'baits', 'landing']);
-  return allowed.has(cat) ? cat : 'rods';
+  const allowed = new Set(['all', 'rods', 'lines', rigStepCategoryForMode(modeId), 'baits', 'landing']);
+  return allowed.has(cat) ? cat : 'all';
 }
 
 const FLOAT_PRESETS = [
@@ -101,56 +126,56 @@ const LANDING_MODES = [
     icon: '⚖️',
     shortZh: '智能分级起鱼',
     shortEn: 'Smart Auto-Select',
-    subZh: '小鱼抄网 · 中鱼搭钩 · 巨物鱼叉',
-    subEn: 'Net <5.5kg · Gaff 5.5–16kg · Harpoon ≥16kg',
+    subZh: '小鱼抄网 · 中鱼搭钩 · 巨物三叉',
+    subEn: 'Net <5.5kg · Gaff 5.5–16kg · Trident ≥16kg',
     zh: '智能分级起鱼（推荐）',
     en: 'Smart Auto-Select (Recommended)',
-    specZh: '<5.5kg 自适应抄网 · 5.5–16kg 316海钓搭钩 · ≥16kg 青铜脱镖重型鱼叉',
-    specEn: '<5.5kg Landing Net · 5.5–16kg 316 Sea Gaff · ≥16kg Bronze-Dart Harpoon',
-    descZh: '根据鱼体吨位自动派出最趁手的起鱼装备：中小鱼轻柔抄网入护，中大凶猛掠食鱼下 316 不锈钢搭钩，巨物翻白直接祭出青铜脱镖鱼叉锁鱼！',
-    descEn: 'Automatically dispatches the ideal landing tool by catch weight: net for standard fish, 316 stainless gaff for mid-size predators, and bronze toggle-dart harpoon for ≥16kg giants.'
+    specZh: '<5.5kg 硅胶护鱼抄网 · 5.5–16kg 316海钓搭钩 · ≥16kg 钛金碳纤三叉起鱼器',
+    specEn: '<5.5kg Silicone Net · 5.5–16kg 316 Sea Gaff · ≥16kg Ti-Gold Carbon Trident',
+    descZh: '根据鱼体吨位自动派出最趁手的起鱼装备：中小鱼硅胶软网轻柔入护，中大掠食鱼下 316 不锈钢搭钩，巨物翻白祭出钛金碳纤三叉起鱼器稳锁上岸！',
+    descEn: 'Automatically dispatches the ideal landing tool by catch weight: silicone net for standard fish, 316 stainless gaff for mid-size predators, and Ti-gold carbon trident for ≥16kg giants.'
   },
   {
     id: 'harpoon',
     icon: '🔱',
-    shortZh: '青铜重型鱼叉',
-    shortEn: 'Bronze Harpoon',
-    subZh: '≥5.0kg 大鱼翻白按空格投刺',
-    subEn: 'Thrust bronze dart on ≥5.0kg trophies',
-    zh: '青铜脱镖重型鱼叉优先',
-    en: 'Bronze-Dart Harpoon Priority',
-    specZh: '梣木碳纤复合长柄 · 四棱磷青铜倒刺脱镖 · 凯夫拉主绳 + 麻编尾绳（≥5.0kg 即可投刺！）',
-    specEn: 'Ash/Carbon Shaft · Phosphor-Bronze Toggle Dart · Kevlar Line & Tail Noose (≥5.0kg)',
-    descZh: '开启后，无论远海船钓还是水库/礁石岸钓，凡单尾 ≥5.0 kg 的大鱼翻白时，按【空格】即可亲手刺出青铜脱镖鱼叉，体验破水嵌背与绷绳锁鱼的震撼手感！',
-    descEn: 'Unlocks the heavy bronze toggle-dart harpoon on any ≥5.0 kg trophy catch across boat and shore swims—thrust, detach shaft, and haul in on Kevlar rope!'
+    shortZh: '钛金碳纤三叉',
+    shortEn: 'Ti-Gold Trident',
+    subZh: '≥5.0kg 大鱼翻白按空格稳锁',
+    subEn: 'Deploy Ti-gold trident on ≥5.0kg trophies',
+    zh: '钛金碳纤三叉起鱼器优先',
+    en: 'Ti-Gold Carbon Trident Priority',
+    specZh: '3K 哑光碳纤直柄 · CNC 缎面钛金三叉工作头 · 滚花不锈钢锁紧套（≥5.0kg 即可出击！）',
+    specEn: '3K Matte Carbon Shaft · CNC Satin Ti-Brass Fork Head · Knurled M8 Ferrule (≥5.0kg)',
+    descZh: '开启后，无论远海船钓还是水库/礁石岸钓，凡单尾 ≥5.0 kg 的大鱼翻白时，按【空格】即可出击钛金碳纤三叉起鱼器，利落稳锁巨物！',
+    descEn: 'Deploys the CNC Ti-gold 3K carbon trident on any ≥5.0 kg trophy catch across boat and shore swims for decisive, authoritative landing!'
   },
   {
     id: 'gaff',
     icon: '🪝',
     shortZh: '316海钓搭钩',
     shortEn: '316 Sea Gaff',
-    subZh: '4.5–25kg 鹰嘴钩利落提鱼',
+    subZh: '4.5–25kg 提鱼钩杆利落起鱼',
     subEn: 'Crisp hoist for 4.5–25kg fish',
-    zh: '316 不锈钢海钓搭钩优先',
-    en: '316 Forged Sea Gaff Priority',
-    specZh: '阳极氧化复合长柄 · 防滑 EVA 双握把 · 316 冷锻鹰嘴倒刺钩（4.5–25kg 利落提鱼）',
-    specEn: 'Anodized Composite Shaft · Dual X-Flock Grips · Cold-Forged 316 Hook (4.5–25kg)',
-    descZh: '4.5–25 kg 中大型鱼统一采用 316 不锈钢海钓搭钩精准挂腮利落提上甲板/岸台；超过 25 kg 超巨物自动升级为青铜脱镖鱼叉。',
-    descEn: 'Uses the forged 316 stainless offshore gaff on 4.5–25 kg catches for crisp boatside/shore hoists, escalating to the harpoon above 25 kg.'
+    zh: '316 不锈钢海钓提鱼钩杆优先',
+    en: '316 Marine Hook Pole Priority',
+    specZh: '3K 哑光碳纤直柄 · 防滑热缩握把 · 8mm 冷锻 316 不锈钢提鱼钩头（4.5–25kg 利落提鱼）',
+    specEn: '3K Carbon Pole Shaft · Non-Slip Grip · 8mm Cold-Forged 316 Hook Head (4.5–25kg)',
+    descZh: '4.5–25 kg 中大型鱼统一采用 316 不锈钢海事提鱼钩杆利落提上甲板/岸台；超过 25 kg 超巨物自动升级为钛金碳纤三叉起鱼器。',
+    descEn: 'Uses the forged 316 stainless marine hook pole on 4.5–25 kg catches for crisp boatside/shore hoists, escalating to the Ti-gold trident above 25 kg.'
   },
   {
     id: 'net',
     icon: '🕸️',
     shortZh: '深兜护鱼抄网',
     shortEn: 'Safe Deep Net',
-    subZh: '<40kg 全程无伤护鳞入塘',
-    subEn: 'Gentle scale-safe net up to 40kg',
-    zh: '特大号护鱼深兜抄网优先',
-    en: 'Safe Deep-Cradle Net Priority',
-    specZh: '铝合金水滴大网圈 · 5站点防穿模软胶深网兜（<40kg 全程无伤抄鱼）',
-    specEn: 'Teardrop Alloy Hoop · Deep Fish-Safe Mesh Cradle (<40kg Non-Lethal)',
-    descZh: '40 kg 以下大鱼全程使用自适应放大深兜软网起鱼，温和不伤鱼鳞，最适合准备放进自家庭院鱼塘长期观赏留养的名贵锦鲤与大鱼。',
-    descEn: 'Uses the dynamically scaled deep-cradle landing net up to 40 kg—ideal when keeping prized koi and trophies unharmed for your courtyard pond.'
+    subZh: '<40kg 全程硅胶无伤护鳞入塘',
+    subEn: 'Gentle scale-safe silicone net up to 40kg',
+    zh: '水滴硅胶深兜护鱼抄网优先',
+    en: 'Silicone Cradle Net Priority',
+    specZh: '深枪灰阳极铝水滴网圈 · 清透蜂窝软硅胶护鳞深网兜 · 3K 碳纤柄（<40kg 无伤抄鱼）',
+    specEn: 'Gunmetal Anodized Teardrop Hoop · Clear Hex Silicone Mesh Cradle (<40kg Non-Lethal)',
+    descZh: '40 kg 以下大鱼全程使用清透蜂窝软硅胶深兜抄网起鱼，温和不伤鱼鳞黏液，最适合放进自家庭院鱼塘长期观赏留养的名贵锦鲤与大鱼。',
+    descEn: 'Uses the clear hexagonal fish-safe silicone cradle net up to 40 kg—ideal when keeping prized koi and trophies unharmed for your courtyard pond.'
   }
 ];
 
@@ -159,288 +184,373 @@ function ensureArmoryStyles() {
   const st = document.createElement('style');
   st.id = 'fida-armory-styles';
   st.textContent = `
-    .arm-root {
-      font-family: var(--sl-ui-font, system-ui, sans-serif);
-      color: var(--sl-ink, #1d3a50);
+    #ui .modal > #armory.paper.arm-paper {
+      width: min(1040px, calc(100vw - 24px)) !important;
+      max-width: 1040px;
+      height: min(850px, calc(100dvh - 24px));
+      max-height: calc(100dvh - 24px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 13px 15px 12px;
+      position: relative;
+      box-sizing: border-box;
     }
+    #ui .modal > #armory.arm-paper > .x {
+      position: absolute;
+      top: 9px;
+      right: 11px;
+      float: none;
+      margin: 0;
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      min-height: 40px;
+      display: grid;
+      place-items: center;
+      z-index: 9;
+      border-radius: 50%;
+      line-height: 1;
+    }
+
+    .arm-root {
+      font-family: var(--sl-ui-font, var(--serif));
+      color: var(--sl-ink, #1d3a50);
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      gap: 8px;
+    }
+
+    /* Compact Top Brand & Wallet Header */
     .arm-head {
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 8px 12px;
       flex-wrap: wrap;
-      padding-right: 36px;
-      margin-bottom: 12px;
+      min-width: 0;
+      padding: 0 46px 7px 2px;
+      border-bottom: 1px solid rgba(18, 40, 62, 0.08);
+    }
+    .arm-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 8px 10px;
+      flex-wrap: wrap;
+      min-width: 0;
     }
     .arm-title-wrap h2 {
       margin: 0;
-      font-size: var(--sl-fs-section, 17px);
-      font-weight: var(--sl-fw-section, 650);
-      line-height: 1.4;
-      letter-spacing: -0.01em;
+      font-family: var(--brush);
+      font-size: 24px;
+      font-weight: 400;
+      line-height: 1.32;
+      letter-spacing: 0.02em;
       color: var(--sl-ink, #1d3a50);
-      display: flex;
-      align-items: center;
-      gap: 8px;
+      white-space: nowrap;
     }
-    .arm-sub {
-      font-size: var(--sl-fs-body, 13px);
-      font-weight: var(--sl-fw-body, 500);
-      line-height: 1.5;
+    .arm-spot-meta {
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.36;
       color: var(--sl-ink-2, #3d6487);
-      margin-top: 3px;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .arm-head-right {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
+      min-width: 0;
+    }
+    .arm-head-right .sl-accent-picker {
+      padding: 4px 8px;
+      gap: 6px;
     }
     .arm-head-right .sl-accent-dot {
-      width: 16px;
-      height: 16px;
+      width: 15px;
+      height: 15px;
     }
     .arm-wallet {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 5px 12px;
-      border-radius: var(--r-pill, 999px);
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
       background: var(--apricot-soft, #fdf0e2);
-      border: 1px solid color-mix(in srgb, var(--apricot, #f6cfa8) 65%, #ffffff);
+      border: 1px solid rgba(154, 87, 24, 0.18);
       color: var(--apricot-deep, #9a5718);
-      font-weight: 700;
-      font-size: 13.5px;
-      box-shadow: 0 2px 8px -4px rgba(154, 87, 24, .18);
+      font-weight: 650;
+      font-size: 12.5px;
+      line-height: 1.35;
+      white-space: nowrap;
     }
     .arm-wallet b {
+      font-family: 'Inter', var(--serif);
       font-variant-numeric: tabular-nums;
-      font-size: 14.5px;
+      font-size: 13.5px;
+      line-height: 1.35;
       color: var(--apricot-deep, #9a5718);
     }
 
-    /* Top Dual Bar: Method Capsules + [My Tackle Box | Tackle Shop] Capsule */
+    /* Unified Outer Vertical Scroll Container */
+    .arm-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 2px 2px 16px;
+    }
+
+    /* Sleek Top Dual Bar: Method Capsules + [我的钓箱 | 渔具商店] */
     .arm-top-capsules {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-      padding: 8px 10px;
-      border-radius: var(--r-l, 18px);
+      gap: 8px;
+      min-width: 0;
+      padding: 5px 7px;
+      border-radius: 15px;
       background: var(--sl-paper-2, #f6f9fd);
-      border: 1px solid var(--sl-line, #d4e2ef);
+      border: 1px solid rgba(18, 40, 62, 0.08);
     }
     .arm-methods-group {
       display: flex;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
+      min-width: 0;
+      flex: 1 1 auto;
     }
     .arm-methods-lbl {
-      font-size: var(--sl-fs-meta, 12px);
+      font-size: 12px;
       font-weight: 650;
+      line-height: 1.35;
       color: var(--sl-ink-3, #6b92b8);
-      padding: 0 4px;
+      padding: 0 2px 0 4px;
+      white-space: nowrap;
+      flex: 0 0 auto;
     }
     .arm-method-pills {
-      display: grid;
-      grid-template-columns: repeat(var(--caps-count, 5), minmax(0, 1fr));
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
       gap: 4px;
       padding: 3px;
-      border-radius: var(--r-pill, 999px);
+      border-radius: 999px;
       background: var(--sl-wash, #e6f0fa);
-      border: 1px solid var(--sl-line, #d4e2ef);
-      position: relative;
-      isolation: isolate;
-      overflow: hidden;
+      border: 1px solid rgba(18, 40, 62, 0.06);
+      overflow-x: auto;
+      touch-action: pan-x;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      min-width: 0;
+      max-width: 100%;
     }
-    .arm-method-slider,
-    .arm-mode-slider {
-      position: absolute;
-      top: 3px;
-      bottom: 3px;
-      left: 3px;
-      width: calc((100% - 6px - (var(--caps-count, 2) - 1) * 4px) / var(--caps-count, 2));
-      border-radius: var(--r-pill, 999px);
-      background: var(--sl-paper, #ffffff);
-      box-shadow: 0 3px 12px -4px rgba(29, 58, 80, .16), 0 0 0 1px rgba(183, 217, 244, .72);
-      transform: translateX(calc(var(--caps-index, 0) * (100% + 4px)));
-      transition: transform .26s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), opacity .18s ease;
-      pointer-events: none;
-      z-index: 0;
+    .arm-method-pills::-webkit-scrollbar {
+      display: none;
     }
     .arm-mpill {
+      flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      padding: 5px 12px;
+      gap: 6px;
+      padding: 5px 11px;
+      min-height: 31px;
       border: 0;
-      border-radius: var(--r-pill, 999px);
+      border-radius: 999px;
       background: transparent;
       color: var(--sl-ink-2, #3d6487);
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: var(--sl-fw-meta, 550);
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      white-space: nowrap;
       cursor: pointer;
-      transition: background-color .18s ease, color .18s ease, transform .24s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .18s ease;
-      position: relative;
-      z-index: 1;
+      transition: background-color .18s ease, color .18s ease, box-shadow .2s ease, transform .22s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .arm-mpill:hover {
-      background: rgba(255, 255, 255, .65);
+    .arm-mpill:hover:not(.on) {
+      background: rgba(255, 255, 255, 0.65);
       color: var(--sl-ink, #1d3a50);
     }
     .arm-mpill.on {
-      background: transparent;
+      background: #ffffff;
       color: var(--sl-accent, #2f6fae);
       font-weight: 700;
-      box-shadow: none;
+      box-shadow: 0 2px 8px -2px rgba(20, 42, 64, 0.16), 0 0 0 1px rgba(183, 217, 244, 0.68);
     }
     .arm-mpill-live {
       font-size: 10.5px;
+      line-height: 1.32;
       padding: 1px 6px;
       border-radius: 999px;
       background: var(--mint-soft, #e2f4ed);
       color: var(--mint-deep, #24806a);
       font-weight: 700;
+      white-space: nowrap;
     }
 
     .arm-mode-capsule {
-      display: inline-flex;
+      flex: 0 0 auto;
+      display: inline-grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 4px;
-      padding: 4px;
-      border-radius: var(--r-pill, 999px);
+      padding: 3px;
+      border-radius: 999px;
       background: var(--sl-wash, #e6f0fa);
-      border: 1px solid var(--sl-line, #d4e2ef);
-      position: relative;
-      isolation: isolate;
-      overflow: hidden;
+      border: 1px solid rgba(18, 40, 62, 0.06);
+      min-width: 0;
     }
     .arm-maintab {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      padding: 6px 15px;
+      padding: 5px 13px;
+      min-height: 31px;
       border: 0;
-      border-radius: var(--r-pill, 999px);
+      border-radius: 999px;
       background: transparent;
       color: var(--sl-ink-2, #3d6487);
-      font-size: var(--sl-fs-body, 13px);
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12.5px;
       font-weight: 650;
+      line-height: 1.35;
+      white-space: nowrap;
       cursor: pointer;
-      transition: all .22s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
-      position: relative;
-      z-index: 1;
+      transition: background-color .18s ease, color .18s ease, box-shadow .2s ease, transform .22s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .arm-maintab:hover {
-      background: rgba(255, 255, 255, .65);
+    .arm-maintab:hover:not(.on) {
+      background: rgba(255, 255, 255, 0.65);
     }
     .arm-maintab.on {
-      background: transparent;
+      background: #ffffff;
       color: var(--sl-accent, #2f6fae);
-      box-shadow: none;
+      font-weight: 700;
+      box-shadow: 0 2px 8px -2px rgba(20, 42, 64, 0.16), 0 0 0 1px rgba(183, 217, 244, 0.68);
     }
     .arm-maintab.on.shop-on {
-      color: var(--mint-deep, #24806a);
-      box-shadow: none;
+      color: var(--mint-deep, #1c705b);
+      box-shadow: 0 2px 8px -2px rgba(20, 64, 52, 0.16), 0 0 0 1px rgba(154, 216, 196, 0.72);
     }
 
-    /* Interactive Visual Rig Flow Strip ("一线到底 · 可视化钓组装配链路条") */
+    /* Compact "一线到底" Interactive Rig Breadcrumb Bar */
     .arm-rig-panel {
-      padding: 11px 13px 12px;
-      margin-bottom: 12px;
-      border-radius: var(--r-l, 18px);
-      background: linear-gradient(180deg, var(--sl-paper, #ffffff) 0%, var(--sl-paper-2, #f6f9fd) 100%);
-      border: 1.5px solid var(--sl-line, #d4e2ef);
-      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.12));
+      padding: 8px 10px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, #ffffff 0%, #f6f9fd 100%);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      box-shadow: 0 6px 18px -12px rgba(20, 44, 68, 0.12);
+      min-width: 0;
     }
     .arm-rig-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 10px;
       flex-wrap: wrap;
-      margin-bottom: 9px;
+      margin-bottom: 5px;
+      min-width: 0;
     }
     .arm-rig-heading {
       display: flex;
       align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: var(--sl-fs-body, 13px);
+      gap: 6px 8px;
+      flex-wrap: nowrap;
+      font-size: 12.5px;
       font-weight: 650;
+      line-height: 1.35;
       color: var(--sl-ink, #1d3a50);
+      min-width: 0;
+      white-space: nowrap;
     }
     .arm-rig-hint {
-      font-size: var(--sl-fs-meta, 12px);
+      font-size: 11.5px;
       font-weight: 500;
+      line-height: 1.35;
       color: var(--sl-ink-3, #6b92b8);
+      white-space: nowrap;
     }
     .arm-health-pill {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 4px 11px;
-      border-radius: var(--r-pill, 999px);
-      font-size: var(--sl-fs-meta, 12px);
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
       font-weight: 650;
+      line-height: 1.35;
       border: 1px solid transparent;
-      transition: transform .24s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .arm-health-pill.clickable {
       cursor: pointer;
     }
     .arm-health-pill.clickable:hover {
-      transform: translateY(-1px) scale(1.02);
+      transform: translateY(-1px);
     }
     .arm-health-pill.ok {
       background: var(--ok-soft, #e1f3e7);
       color: var(--ok, #2c7f50);
-      border-color: color-mix(in srgb, var(--ok, #2c7f50) 24%, transparent);
+      border-color: rgba(44, 127, 80, 0.22);
     }
     .arm-health-pill.warn {
       background: var(--warn-soft, #fbf0d6);
       color: var(--warn, #9d6512);
-      border-color: color-mix(in srgb, var(--warn, #9d6512) 32%, transparent);
+      border-color: rgba(157, 101, 18, 0.28);
     }
     .arm-health-pill.bad {
       background: var(--bad-soft, #fbe5e8);
       color: var(--bad, #b83c52);
-      border-color: color-mix(in srgb, var(--bad, #b83c52) 32%, transparent);
+      border-color: rgba(184, 60, 82, 0.28);
     }
-
     .arm-rig-chain {
       display: flex;
       align-items: stretch;
-      gap: 0;
+      gap: 6px;
       overflow-x: auto;
-      padding: 2px 2px 4px;
+      touch-action: pan-x;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding: 2px 1px;
+      min-width: 0;
+    }
+    .arm-rig-chain::-webkit-scrollbar {
+      display: none;
     }
     .arm-rig-card {
-      flex: 1 1 136px;
-      min-width: 128px;
+      flex: 1 0 118px;
+      min-width: 118px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 4px;
       text-align: left;
-      padding: 9px 11px;
-      border-radius: 14px;
-      border: 1.5px solid rgba(255, 255, 255, .85);
+      padding: 7px 9px;
+      border-radius: 12px;
+      border: 1px solid rgba(18, 40, 62, 0.08);
       cursor: pointer;
       position: relative;
-      transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), box-shadow .2s ease, border-color .2s ease;
-      box-shadow: 0 3px 10px -5px rgba(29, 58, 80, .14);
+      transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow .18s ease, border-color .18s ease;
     }
     .arm-rig-card:hover {
-      transform: translateY(-2px) scale(1.02);
-      box-shadow: 0 8px 18px -8px rgba(29, 58, 80, .24);
-    }
-    .arm-rig-card:active {
-      transform: scale(.95);
+      transform: translateY(-1.5px);
+      box-shadow: 0 6px 14px -8px rgba(20, 44, 68, 0.2);
     }
     .arm-rig-card.sky {
       background: var(--sky-soft, #e3f0f9);
@@ -464,67 +574,97 @@ function ensureArmoryStyles() {
     }
     .arm-rig-card.active {
       border-color: var(--rc-deep);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--rc-deep) 24%, transparent), 0 8px 18px -8px rgba(29, 58, 80, .26);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--rc-deep) 20%, transparent), 0 6px 14px -8px rgba(20, 44, 68, 0.22);
     }
+    .arm-rc-step {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+      font-size: 11px;
+      font-weight: 650;
+      line-height: 1.35;
+      color: var(--rc-deep);
+    }
+    .arm-rc-step > span:first-child {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .arm-rc-edit {
+      font-size: 10.5px;
+      font-weight: 700;
+      line-height: 1.32;
+      opacity: .76;
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
+    .arm-rc-main {
+      font-size: 12.5px;
+      font-weight: 650;
+      line-height: 1.36;
+      color: var(--sl-ink, #1d3a50);
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+    .arm-rc-sub {
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Pure Unobstructed #E8ECF0 / #2B313A Industrial Studio Hero Showcase */
     .arm-preview-stage {
       display: grid;
-      grid-template-columns: minmax(260px, 1.05fr) minmax(0, .95fr);
+      grid-template-columns: minmax(280px, 1.12fr) minmax(260px, 0.88fr);
       gap: 16px;
       align-items: stretch;
-      margin: 2px 0 14px;
-      padding: 14px;
-      border-radius: 20px;
-      background: linear-gradient(180deg, rgba(255,255,255,.98) 0%, rgba(241,248,255,.94) 100%);
-      border: 1px solid var(--sl-line, #d4e2ef);
-      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.12));
+      padding: 11px 13px;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #ffffff 0%, #f7fafd 100%);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      box-shadow: 0 8px 22px -14px rgba(20, 44, 68, 0.14);
+      min-width: 0;
     }
     .arm-preview-canvas-wrap {
-      min-height: 228px;
-      border-radius: 18px;
-      overflow: hidden;
       position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      max-height: 285px;
+      max-width: min(100%, calc(285px * 1.6));
+      justify-self: center;
+      align-self: center;
+      border-radius: 14px;
+      overflow: hidden;
       isolation: isolate;
-      background:
-        radial-gradient(circle at 50% 14%, rgba(255,255,255,.18), rgba(255,255,255,0) 28%),
-        radial-gradient(circle at 15% 16%, rgba(255, 215, 164, .14), rgba(255, 215, 164, 0) 22%),
-        linear-gradient(180deg, rgba(12, 21, 31, .98) 0%, rgba(18, 30, 42, .94) 52%, rgba(10, 18, 28, .98) 100%);
-      border: 1px solid color-mix(in srgb, var(--sl-accent-fill, #8cbde8) 28%, rgba(255,255,255,.38));
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.1), inset 0 0 0 1px rgba(255,255,255,.03), 0 18px 34px -18px rgba(9, 20, 32, .58);
+      background: linear-gradient(180deg, #edf1f5 0%, #e4e9ee 100%);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+      transition: background 220ms ease, border-color 220ms ease;
     }
-    .arm-preview-canvas-wrap::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background:
-        radial-gradient(circle at 50% 12%, rgba(255,255,255,.22), rgba(255,255,255,0) 26%),
-        radial-gradient(circle at 50% 72%, rgba(0,0,0,0), rgba(0,0,0,.34) 86%);
-      pointer-events: none;
-      z-index: 1;
+    .arm-preview-canvas-wrap[data-studio-tone="slate"][data-preview-view="still"] {
+      background: #2b313a;
+      border-color: rgba(18, 40, 62, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
     }
-    .arm-preview-canvas-wrap::after {
-      content: '';
-      position: absolute;
-      inset: auto 18px 14px;
-      height: 28px;
-      border-radius: 999px;
-      background: radial-gradient(circle, rgba(219, 180, 103, .3), rgba(95, 144, 190, 0) 72%);
-      pointer-events: none;
-      filter: blur(5px);
-      z-index: 1;
+    .arm-preview-canvas-wrap[data-preview-view="3d"] {
+      background: linear-gradient(180deg, #f2f6fa 0%, #e5ebf2 100%);
+      border-color: rgba(18, 40, 62, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.76);
     }
     .arm-stage-viewport {
       position: absolute;
       inset: 0;
-    }
-    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas,
-    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas:active {
-      opacity: 0;
-      pointer-events: none;
-      cursor: default;
-    }
-    .arm-preview-canvas-wrap[data-preview-view="3d"] .arm-preview-still {
-      opacity: 0;
-      pointer-events: none;
     }
     .arm-preview-still,
     .arm-preview-canvas {
@@ -532,171 +672,319 @@ function ensureArmoryStyles() {
       inset: 0;
       width: 100%;
       height: 100%;
-      transition: opacity .22s ease;
-      z-index: 0;
+      opacity: 1;
+      transform: scale(1);
+      transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 1;
+    }
+    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas,
+    .arm-preview-canvas-wrap[data-preview-view="still"] .arm-preview-canvas:active {
+      opacity: 0;
+      transform: scale(0.985);
+      pointer-events: none;
+      cursor: default;
+    }
+    .arm-preview-canvas-wrap[data-preview-view="3d"] .arm-preview-still {
+      opacity: 0;
+      transform: scale(1.015);
+      pointer-events: none;
     }
     .arm-preview-still {
       display: block;
     }
+    .arm-preview-still-prev,
     .arm-preview-still-img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
-      transform: scale(1.02);
-      filter: saturate(1.04) contrast(1.02) brightness(.98);
     }
-    .arm-preview-still-overlay {
+    .arm-preview-still-prev {
+      z-index: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .arm-preview-still-prev.is-visible {
+      opacity: 1;
+    }
+    .arm-preview-still-img {
+      z-index: 1;
+      opacity: 1;
+      transform: scale(1);
+    }
+    @keyframes armHeroCrossfade {
+      from {
+        opacity: 0;
+        transform: scale(1.035);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+    .arm-preview-still-img.is-entering {
+      animation: armHeroCrossfade 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .arm-cute-loader {
       position: absolute;
       inset: 0;
+      z-index: 4;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 14px;
-      pointer-events: none;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 12px 16px;
       background:
-        linear-gradient(180deg, rgba(6, 12, 18, .16) 0%, rgba(6, 12, 18, 0) 34%),
-        linear-gradient(180deg, rgba(6, 12, 18, 0) 52%, rgba(6, 12, 18, .72) 100%);
-      z-index: 2;
+        radial-gradient(circle at 22% 18%, rgba(255, 236, 206, .42), rgba(255, 236, 206, 0) 44%),
+        radial-gradient(circle at 82% 78%, rgba(182, 224, 246, .38), rgba(182, 224, 246, 0) 48%),
+        linear-gradient(180deg, rgba(252, 249, 242, .96) 0%, rgba(241, 247, 252, .95) 100%);
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1px rgba(196, 178, 146, .34);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity .22s ease, visibility 0s linear .22s;
     }
-    .arm-preview-stage-badges {
+    .arm-cute-loader.is-active {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: none;
+      transition: opacity .18s ease, visibility 0s;
+    }
+    .arm-cute-loader-stage {
+      position: relative;
+      width: min(296px, 90%);
+      height: 68px;
+      pointer-events: none;
+    }
+    .arm-cute-stream {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 6px;
+      height: 15px;
+      border-radius: 999px;
+      background: rgba(195, 223, 242, .45);
+      box-shadow: inset 0 0 0 1px rgba(132, 179, 214, .34);
+      overflow: hidden;
+    }
+    .arm-cute-stream-fill {
+      display: block;
+      height: 100%;
+      width: 15%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #74bce6 0%, #6fd0b8 56%, #f0c27b 100%);
+      position: relative;
+      overflow: hidden;
+      will-change: width;
+    }
+    .arm-cute-stream-waves {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 200%;
+      height: 100%;
+      opacity: .55;
+      background-image: repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,.52) 14px, rgba(255,255,255,0) 28px);
+      animation: arm-cute-wave-flow 1.35s linear infinite;
+    }
+    @keyframes arm-cute-wave-flow {
+      0% { transform: translate3d(-50%, 0, 0); }
+      100% { transform: translate3d(0%, 0, 0); }
+    }
+    .arm-cute-loader-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+    .arm-cute-loader-meta {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      flex-wrap: wrap;
+      width: min(292px, 90%);
+      font-size: 12px;
+      color: var(--sl-ink, #1d3a50);
+      pointer-events: none;
     }
-    .arm-preview-stage-badge,
-    .arm-preview-stage-curve {
+    .arm-cute-loader-copy {
+      font-weight: 650;
+      color: #2c4c66;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .arm-cute-loader-pct {
+      flex: none;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(253, 239, 220, .92);
+      border: 1px solid rgba(214, 168, 108, .45);
+      color: #9a5718;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    /* Compact Single Corner Status Pill on Studio Frame (96%+ Clear Photo) */
+    .arm-visual-pill {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 3;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      min-height: 28px;
-      padding: 0 12px;
-      border-radius: 999px;
-      background: rgba(8, 16, 24, .72);
-      color: #eef6ff;
-      border: 1px solid rgba(255,255,255,.16);
-      box-shadow: 0 10px 24px -16px rgba(0,0,0,.6);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: .04em;
-    }
-    .arm-preview-stage-badge.eyebrow {
-      color: #d7ecff;
-    }
-    .arm-preview-stage-badge.primary {
-      color: #ffe2a8;
-    }
-    .arm-preview-stage-curve {
-      padding: 4px 8px;
-    }
-    .arm-preview-stage-curve svg {
-      width: 58px;
-      height: 24px;
-      display: block;
-    }
-    .arm-preview-stage-copy {
-      display: flex;
-      flex-direction: column;
       gap: 4px;
-      max-width: min(78%, 360px);
-      color: #f4f8fc;
-      text-shadow: 0 2px 12px rgba(0,0,0,.45);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 11px;
+      font-weight: 650;
+      line-height: 1.35;
+      white-space: nowrap;
+      pointer-events: none;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
     }
-    .arm-preview-stage-copy b {
-      font-size: 17px;
-      line-height: 1.2;
-      font-weight: 700;
+    .arm-visual-pill:empty {
+      display: none;
     }
-    .arm-preview-stage-copy span {
-      font-size: 12px;
-      line-height: 1.4;
-      color: rgba(233, 241, 250, .88);
+    .arm-visual-pill.jade {
+      background: rgba(226, 245, 236, 0.92);
+      color: #145e49;
+      border: 1px solid rgba(25, 110, 88, 0.22);
+      box-shadow: 0 4px 10px -6px rgba(14, 58, 44, 0.24);
     }
+    .arm-visual-pill.locked {
+      background: rgba(253, 242, 228, 0.92);
+      color: #8c4d19;
+      border: 1px solid rgba(154, 87, 24, 0.22);
+      box-shadow: 0 4px 10px -6px rgba(96, 52, 12, 0.22);
+    }
+    .arm-gear-visual .arm-visual-pill {
+      top: 8px;
+      right: 8px;
+      padding: 2px 8px;
+      font-size: 10.5px;
+    }
+
+    /* Right-Hand Hero Showcase Info & Telemetry */
     .arm-preview-info {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      min-width: 0;
-    }
-    .arm-preview-head {
-      display: flex;
-      align-items: flex-start;
       justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .arm-preview-head-main {
-      display: flex;
-      flex-direction: column;
       gap: 8px;
       min-width: 0;
-      flex: 1 1 240px;
     }
-    .arm-preview-mode-toggle {
-      display: inline-flex;
+    @keyframes armInfoIn {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .arm-preview-info.is-gliding {
+      animation: armInfoIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .arm-preview-toprow {
+      display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 4px;
-      border-radius: 999px;
-      background: rgba(229, 238, 248, .9);
-      border: 1px solid rgba(179, 197, 216, .5);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
-    }
-    .arm-preview-mode {
-      border: 0;
-      border-radius: 999px;
-      min-height: 34px;
-      padding: 0 12px;
-      background: transparent;
-      color: var(--sl-ink-2, #3d6487);
-      font-size: 12px;
-      font-weight: 650;
-      cursor: pointer;
-      transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .2s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
-    }
-    .arm-preview-mode:hover {
-      transform: translateY(-1px);
-      color: var(--sl-ink, #1d3a50);
-    }
-    .arm-preview-mode.on {
-      background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(246, 250, 254, .96));
-      color: var(--sl-ink, #1d3a50);
-      box-shadow: 0 8px 18px -14px rgba(29,58,80,.44), inset 0 0 0 1px rgba(163, 183, 205, .4);
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
     }
     .arm-preview-kicker {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: var(--sl-fs-meta, 12px);
+      font-size: 11.5px;
       font-weight: 650;
+      line-height: 1.35;
       color: var(--sl-accent, #2f6fae);
       background: var(--sl-accent-soft, #e3f0fb);
-      padding: 5px 10px;
+      padding: 3px 10px;
       border-radius: 999px;
+      white-space: nowrap;
       font-variant-numeric: tabular-nums;
+    }
+    .arm-preview-mode-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--sl-wash, #e6f0fa);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      flex: 0 0 auto;
+    }
+    .arm-preview-mode {
+      border: 0;
+      border-radius: 999px;
+      min-height: 29px;
+      padding: 3px 10px;
+      background: transparent;
+      color: var(--sl-ink-2, #3d6487);
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 11.5px;
+      font-weight: 650;
+      line-height: 1.35;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .arm-preview-mode:hover:not(.on) {
+      color: var(--sl-ink, #1d3a50);
+      background: rgba(255, 255, 255, 0.58);
+    }
+    .arm-preview-mode.on {
+      background: #ffffff;
+      color: var(--sl-ink, #1d3a50);
+      box-shadow: 0 2px 8px -2px rgba(20, 42, 64, 0.16), 0 0 0 1px rgba(163, 183, 205, 0.35);
+    }
+    .arm-preview-head {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
     }
     .arm-preview-head h3 {
       margin: 0;
-      font-size: var(--sl-fs-section, 17px);
-      font-weight: var(--sl-fw-section, 650);
-      line-height: 1.35;
+      font-family: var(--brush);
+      font-size: clamp(19px, 2vw, 24px);
+      font-weight: 400;
+      line-height: 1.34;
+      letter-spacing: 0.02em;
       color: var(--sl-ink, #1d3a50);
+      min-width: 0;
       overflow-wrap: anywhere;
     }
     .arm-preview-sub {
-      font-size: var(--sl-fs-body, 13px);
-      font-weight: var(--sl-fw-body, 500);
-      line-height: 1.5;
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.42;
       color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      flex: 0 0 auto;
+      max-height: calc(1.42em * 2 + 1px);
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
     .arm-preview-callouts {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      gap: 7px;
+      min-width: 0;
     }
     .arm-preview-callouts:empty {
       display: none;
@@ -704,34 +992,62 @@ function ensureArmoryStyles() {
     .arm-preview-callout {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
       min-width: 0;
-      padding: 10px 11px;
-      border-radius: 14px;
-      background: rgba(255,255,255,.84);
-      border: 1px solid color-mix(in srgb, var(--sl-line, #d4e2ef) 82%, #ffffff);
+      padding: 7px 10px;
+      border-radius: 12px;
+      background: #f6f9fc;
+      border: 1px solid rgba(18, 40, 62, 0.07);
     }
     .arm-preview-callout b {
-      font-size: var(--sl-fs-meta, 12px);
+      font-size: 11px;
       font-weight: 650;
-      color: var(--sl-ink, #1d3a50);
+      line-height: 1.34;
+      color: var(--sl-ink-3, #5f82a3);
+      min-width: 0;
     }
     .arm-preview-callout span {
-      font-size: var(--sl-fs-body, 13px);
-      font-weight: var(--sl-fw-body, 500);
-      line-height: 1.45;
-      color: var(--sl-ink-2, #3d6487);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.38;
+      color: var(--sl-ink, #1d3a50);
+      min-width: 0;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      font-variant-numeric: tabular-nums;
     }
-    .arm-preview-tip {
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(227, 240, 251, .78);
-      color: var(--sl-ink-2, #3d6487);
-      font-size: var(--sl-fs-body, 13px);
-      line-height: 1.5;
+    .arm-preview-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid rgba(18, 40, 62, 0.07);
+      min-width: 0;
     }
-    .arm-preview-tip:empty {
-      display: none;
+    .arm-preview-price {
+      font-family: 'Inter', var(--serif);
+      font-variant-numeric: tabular-nums;
+      font-size: 12.5px;
+      font-weight: 650;
+      line-height: 1.36;
+      color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .arm-preview-actions .btn {
+      min-height: 34px;
+      padding: 6px 15px;
+      border-radius: 999px;
+      font-size: 13px;
+      line-height: 1.35;
+      white-space: nowrap;
+      flex: 0 0 auto;
     }
     .arm-preview-canvas {
       cursor: grab;
@@ -740,70 +1056,41 @@ function ensureArmoryStyles() {
     .arm-preview-canvas:active {
       cursor: grabbing;
     }
-    .arm-rc-step {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 4px;
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: 650;
-      color: var(--rc-deep);
-    }
-    .arm-rc-edit {
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: 700;
-      opacity: .72;
-    }
-    .arm-rc-main {
-      font-size: var(--sl-fs-title, 14.5px);
-      font-weight: var(--sl-fw-title, 650);
-      color: var(--sl-ink, #1d3a50);
-      line-height: 1.35;
-      word-break: break-word;
-    }
-    .arm-rc-sub {
-      font-size: var(--sl-fs-body, 13px);
-      color: var(--sl-ink-2, #3d6487);
-      line-height: 1.5;
-    }
-    .arm-rig-arrow {
-      flex: 0 0 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--sl-ink-3, #6b92b8);
-      font-size: 11px;
-      user-select: none;
-      opacity: .78;
-    }
-    .arm-rig-arrow span {
-      display: inline-flex;
-      align-items: center;
-      letter-spacing: -1px;
-      font-weight: 700;
-    }
 
-    /* Category Pills */
+    /* Horizontally Scrollable Category Filter Pills */
     .arm-cats {
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      flex-wrap: nowrap;
       gap: 6px;
-      margin-bottom: 12px;
-      padding-bottom: 9px;
-      border-bottom: 1px solid var(--sl-line-2, #e6eef7);
+      overflow-x: auto;
+      touch-action: pan-x;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding: 2px 1px 7px;
+      border-bottom: 1px solid rgba(18, 40, 62, 0.07);
+      min-width: 0;
+    }
+    .arm-cats::-webkit-scrollbar {
+      display: none;
     }
     .arm-cat {
-      padding: 5px 12px;
-      border-radius: var(--r-pill, 999px);
-      border: 1px solid var(--sl-line, #d4e2ef);
-      background: var(--sl-paper, #ffffff);
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: var(--sl-fw-meta, 550);
+      flex: 0 0 auto;
+      padding: 5px 13px;
+      min-height: 31px;
+      border-radius: 999px;
+      border: 1px solid rgba(18, 40, 62, 0.09);
+      background: #ffffff;
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.35;
       color: var(--sl-ink-2, #3d6487);
+      white-space: nowrap;
       cursor: pointer;
-      transition: all .18s var(--sl-spring, cubic-bezier(.34,1.56,.64,1));
+      transition: background-color .18s ease, color .18s ease, border-color .18s ease, transform .2s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .arm-cat:hover {
+    .arm-cat:hover:not(.on) {
       background: var(--sl-accent-soft, #e3f0fb);
       border-color: var(--sl-accent-pastel, #b7d9f4);
       color: var(--sl-accent, #2f6fae);
@@ -813,114 +1100,139 @@ function ensureArmoryStyles() {
       color: #ffffff;
       border-color: var(--sl-accent, #2f6fae);
       font-weight: 700;
-      box-shadow: 0 3px 10px -3px var(--sl-glow, rgba(64,156,245,.42));
+      box-shadow: 0 3px 10px -3px var(--sl-glow, rgba(64, 156, 245, 0.36));
     }
 
-    /* Section Headers & Grids */
-    .arm-sec {
-      margin: 14px 0 8px;
+    /* Sections & Uniform 16:10 Studio Gear Card Grid */
+    .arm-sections {
       display: flex;
-      align-items: baseline;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .arm-sec {
+      margin: 4px 0 2px;
+      display: flex;
+      align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 10px;
       flex-wrap: wrap;
+      min-width: 0;
     }
     .arm-sec h3 {
       margin: 0;
-      font-size: var(--sl-fs-section, 17px);
-      font-weight: var(--sl-fw-section, 650);
-      line-height: 1.4;
+      font-size: 15.5px;
+      font-weight: 700;
+      line-height: 1.36;
       color: var(--sl-ink, #1d3a50);
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .arm-sec small {
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: var(--sl-fw-meta, 550);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.4;
       color: var(--sl-ink-3, #6b92b8);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .arm-sections .sec {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .arm-jump {
       border: 0;
-      border-radius: var(--r-pill, 999px);
+      border-radius: 999px;
       background: var(--sl-accent-soft, #e3f0fb);
       color: var(--sl-accent, #2f6fae);
-      font-size: var(--sl-fs-meta, 12px);
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12px;
       font-weight: 650;
+      line-height: 1.35;
+      white-space: nowrap;
       cursor: pointer;
-      padding: 4px 11px;
-      transition: transform .2s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), background-color .18s ease;
+      padding: 4px 12px;
+      transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1), background-color .18s ease;
     }
     .arm-jump:hover {
       transform: translateX(2px);
       background: var(--sl-accent-pastel, #b7d9f4);
     }
+
     .arm-card-grid,
-    .arm-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-      gap: 11px;
-    }
+    .arm-grid,
     .arm-wide-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
-      gap: 11px;
+      grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+      gap: 12px;
+      align-items: stretch;
+      min-width: 0;
     }
-    .arm-pill-tag {
-      display: inline-flex;
-      align-items: center;
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: 650;
-      line-height: 1;
-      padding: 4px 8px;
-      border-radius: 999px;
-      background: var(--mint-soft, #e2f4ed);
-      color: var(--mint-deep, #24806a);
-      margin-left: 6px;
-      font-variant-numeric: tabular-nums;
-    }
-    .arm-pill-tag.warn {
-      background: var(--bad-soft, #fbe5e8);
-      color: var(--bad, #b83c52);
+
+    @keyframes armCardIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
     }
     .arm-gear-card {
+      min-height: 0;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      gap: 10px;
-      min-height: 314px;
-      padding: 12px;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 16px;
+      background: #ffffff;
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      box-shadow: 0 6px 18px -12px rgba(20, 44, 68, 0.16);
+      cursor: pointer;
       overflow: hidden;
-      transition: transform .26s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .18s ease, border-color .18s ease, background-color .18s ease;
-      will-change: transform, opacity;
-      box-shadow: 0 10px 24px -16px rgba(29, 58, 80, .22);
+      transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow .18s ease, border-color .18s ease, background-color .18s ease;
+    }
+    .arm-gear-card.is-entering {
+      animation: armCardIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation-delay: calc(min(var(--card-i, 0), 10) * 18ms);
     }
     .arm-gear-card:hover {
-      transform: translateY(-4px) scale(1.012);
-      box-shadow: 0 18px 36px -18px rgba(29, 58, 80, .34);
+      transform: translateY(-2.5px);
+      box-shadow: 0 12px 26px -14px rgba(20, 44, 68, 0.24);
+      border-color: rgba(47, 111, 174, 0.24);
     }
     .arm-gear-card.on {
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sl-accent-fill, #8cbde8) 52%, transparent), 0 18px 36px -18px rgba(29, 58, 80, .32);
+      background: linear-gradient(180deg, #ffffff 0%, #f5fbf8 100%);
+      border-color: rgba(25, 110, 88, 0.28);
     }
+    .arm-gear-card.is-selected {
+      border-color: var(--sl-accent, #2f6fae);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sl-accent, #2f6fae) 22%, transparent), 0 12px 26px -14px rgba(20, 44, 68, 0.24);
+    }
+
     .arm-gear-visual {
       position: relative;
-      min-height: 126px;
+      width: 100%;
       aspect-ratio: 16 / 10;
-      border-radius: 16px;
+      flex: 0 0 auto;
+      border-radius: 11px;
       overflow: hidden;
-      background:
-        radial-gradient(circle at 50% 18%, rgba(255,255,255,.14), rgba(255,255,255,0) 30%),
-        linear-gradient(180deg, rgba(10, 18, 28, .98) 0%, rgba(20, 33, 46, .96) 100%);
-      border: 1px solid color-mix(in srgb, var(--arm-preview-accent, #8cbde8) 18%, rgba(255,255,255,.18));
+      background: linear-gradient(180deg, #edf1f5 0%, #e4e9ee 100%);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
     }
-    .arm-gear-visual::after {
-      content: '';
-      position: absolute;
-      left: 14px;
-      right: 14px;
-      bottom: 8px;
-      height: 18px;
-      border-radius: 999px;
-      background: radial-gradient(circle, rgba(216, 173, 90, .28), rgba(80, 130, 174, 0) 72%);
-      filter: blur(4px);
-      pointer-events: none;
+    .arm-gear-visual[data-studio-tone="slate"] {
+      background: #2b313a;
+      border-color: rgba(18, 40, 62, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .arm-gear-art {
       position: absolute;
@@ -929,220 +1241,289 @@ function ensureArmoryStyles() {
       height: 100%;
       object-fit: cover;
       display: block;
-      transform: scale(1.03);
-      filter: saturate(1.04) contrast(1.03) brightness(.97);
+      transform: scale(1);
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .arm-gear-overlay {
-      position: absolute;
-      inset: 0;
+    .arm-gear-card:hover .arm-gear-art {
+      transform: scale(1.025);
+    }
+
+    .arm-gear-body {
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 10px;
-      background:
-        linear-gradient(180deg, rgba(6,12,18,.18), rgba(6,12,18,0) 36%),
-        linear-gradient(180deg, rgba(6,12,18,0) 52%, rgba(6,12,18,.72) 100%);
-      pointer-events: none;
-    }
-    .arm-gear-badges {
-      display: flex;
-      align-items: flex-start;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .arm-gear-badge,
-    .arm-gear-curve-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 22px;
-      padding: 0 9px;
-      border-radius: 999px;
-      background: rgba(8, 16, 24, .7);
-      border: 1px solid rgba(255,255,255,.12);
-      color: #f1f7fd;
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: .04em;
-      box-shadow: 0 8px 18px -14px rgba(0,0,0,.62);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-    }
-    .arm-gear-badge.primary {
-      color: #ffe2a8;
-    }
-    .arm-gear-curve-badge {
-      padding: 4px 7px;
-    }
-    .arm-gear-curve-badge svg {
-      width: 46px;
-      height: 18px;
-      display: block;
-    }
-    .arm-gear-foot {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      max-width: 86%;
-      color: #f4f8fc;
-      text-shadow: 0 2px 10px rgba(0,0,0,.42);
-    }
-    .arm-gear-foot b {
-      font-size: 13px;
-      line-height: 1.2;
-      font-weight: 700;
-    }
-    .arm-gear-foot span {
-      font-size: 10.5px;
-      line-height: 1.35;
-      color: rgba(233, 241, 250, .84);
-    }
-    .arm-gear-card .t {
-      display: flex;
-      align-items: flex-start;
-      gap: 4px;
-      flex-wrap: wrap;
-      font-size: var(--sl-fs-title, 14.5px);
-      font-weight: var(--sl-fw-title, 650);
-      line-height: 1.35;
-      color: var(--sl-ink, #1d3a50);
-    }
-    .arm-card-metrics {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .arm-metric {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
+      flex: 1 1 auto;
       min-width: 0;
-      padding: 8px 10px;
-      border-radius: 12px;
-      background: color-mix(in srgb, var(--sl-paper-2, #f6f9fd) 92%, #ffffff);
-      border: 1px solid color-mix(in srgb, var(--sl-line, #d4e2ef) 78%, #ffffff);
+      gap: 6px;
     }
-    .arm-metric-lbl {
-      font-size: var(--sl-fs-meta, 12px);
+    .arm-gear-title {
+      font-size: 14.5px;
       font-weight: 650;
-      color: var(--sl-ink-3, #6b92b8);
-      font-variant-numeric: tabular-nums;
-    }
-    .arm-metric-val {
-      font-size: var(--sl-fs-body, 13px);
-      font-weight: 650;
-      line-height: 1.35;
+      line-height: 1.36;
       color: var(--sl-ink, #1d3a50);
+      min-width: 0;
+      flex: 0 0 auto;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .arm-gear-card .s {
-      font-size: var(--sl-fs-body, 13px);
-      font-weight: var(--sl-fw-body, 500);
-      line-height: 1.5;
+    .arm-gear-summary {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.42;
       color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      flex: 0 0 auto;
+      overflow-wrap: anywhere;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
       overflow: hidden;
-      min-height: calc(var(--sl-fs-body, 13px) * 1.5 * 2);
+      min-height: calc(1.42em * 2);
+      max-height: calc(1.42em * 2 + 1px);
     }
-    .arm-gear-card .row {
+    .arm-gear-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 0 0 auto;
+    }
+    .arm-spec-chip,
+    .arm-pill-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f2f7fc;
+      border: 1px solid rgba(18, 40, 62, 0.07);
+      color: var(--sl-ink-2, #3d6487);
+      font-family: 'Inter', var(--serif);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .arm-spec-chip b {
+      font-weight: 600;
+      color: var(--sl-ink-3, #6688a8);
+      line-height: 1.35;
+    }
+    .arm-pill-tag {
+      background: var(--mint-soft, #e2f4ed);
+      color: var(--mint-deep, #1c705b);
+      border-color: rgba(28, 112, 91, 0.16);
+    }
+    .arm-pill-tag.warn {
+      background: var(--bad-soft, #fbe5e8);
+      color: var(--bad, #b83c52);
+      border-color: rgba(184, 60, 82, 0.18);
+    }
+    .arm-root .fskin {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: #f2f7fc;
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      height: 20px;
+      box-sizing: border-box;
+    }
+    .arm-root .fskin i {
+      display: block;
+      width: 4px;
+      height: 10px;
+      border-radius: 1.5px;
+    }
+
+    .arm-gear-footbar {
       margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid rgba(18, 40, 62, 0.06);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-width: 0;
     }
-    .arm-gear-card .price {
-      font-size: var(--sl-fs-meta, 12px);
-      font-weight: 650;
-      color: var(--sl-ink-3, #6b92b8);
+    .arm-gear-footbar .price {
+      font-family: 'Inter', var(--serif);
       font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 650;
+      line-height: 1.35;
+      color: var(--sl-ink-2, #3d6487);
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    @media (max-width: 860px) {
-      .arm-preview-stage {
-        grid-template-columns: 1fr;
-      }
-      .arm-preview-canvas-wrap {
-        min-height: 192px;
-      }
-      .arm-preview-callouts {
-        grid-template-columns: 1fr;
-      }
+    .arm-gear-footbar .btn {
+      min-height: 31px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      line-height: 1.35;
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
+
+    /* Auxiliary Banners & Length Bars */
+    .arm-len-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 14px;
+      background: var(--sl-wash, #e6f0fa);
+      width: fit-content;
+      max-width: 100%;
+    }
+    .arm-len-bar button {
+      border: 0;
+      border-radius: 999px;
+      padding: 5px 13px;
+      min-height: 31px;
+      background: transparent;
+      color: var(--sl-ink-2, #3d6487);
+      font-family: 'Inter', var(--serif);
+      font-size: 12.5px;
+      font-weight: 650;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    .arm-len-bar button.on {
+      background: #ffffff;
+      color: var(--sl-accent, #2f6fae);
+      box-shadow: 0 2px 8px -2px rgba(20, 42, 64, 0.16);
+    }
+    .arm-supply-bar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      flex-wrap: wrap;
+      padding: 11px 14px;
+      border-radius: 15px;
+      background: linear-gradient(180deg, #ffffff 0%, #f6f9fd 100%);
+      border: 1px solid rgba(18, 40, 62, 0.08);
+      min-width: 0;
+    }
+    .arm-supply-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 220px;
+    }
+    .arm-supply-copy b {
+      font-size: 14px;
+      font-weight: 650;
+      line-height: 1.36;
+      color: var(--sl-ink, #1d3a50);
+    }
+    .arm-supply-copy span {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--sl-ink-2, #3d6487);
+      overflow-wrap: anywhere;
+    }
+    .arm-supply-acts {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
     }
 
     /* Crystal Sky-Blue Water Column Float Tuning Bench */
     .arm-tune-card {
-      margin-top: 10px;
-      padding: 14px;
-      border-radius: var(--r-l, 18px);
+      padding: 12px 14px;
+      border-radius: 16px;
       background: linear-gradient(180deg, #f4faff 0%, #eaf5fe 100%);
-      border: 1.5px solid #c9e3f8;
-      box-shadow: 0 8px 24px -12px rgba(47, 111, 174, .2);
+      border: 1px solid #c9e3f8;
+      box-shadow: 0 8px 22px -14px rgba(47, 111, 174, 0.18);
+      min-width: 0;
     }
     .arm-tune-presets {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
+      min-width: 0;
     }
     .arm-preset-pill {
-      flex: 1 1 180px;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 2px;
-      padding: 8px 12px;
-      border-radius: 13px;
-      border: 1.5px solid #cbe2f6;
-      background: rgba(255, 255, 255, .88);
+      gap: 3px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      border: 1px solid #cbe2f6;
+      background: rgba(255, 255, 255, 0.9);
       color: var(--sl-ink, #1d3a50);
       cursor: pointer;
       text-align: left;
-      transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), box-shadow .2s ease, border-color .2s ease, background-color .2s ease;
+      min-width: 0;
+      transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow .18s ease, border-color .18s ease;
     }
     .arm-preset-pill:hover {
-      transform: translateY(-2px);
+      transform: translateY(-1.5px);
       background: #ffffff;
       border-color: #8cc4f0;
     }
     .arm-preset-pill.on {
       background: #ffffff;
       border-color: #3a89c9;
-      box-shadow: 0 0 0 2px rgba(58, 137, 201, .2), 0 6px 16px -6px rgba(47, 111, 174, .25);
+      box-shadow: 0 0 0 2px rgba(58, 137, 201, 0.18);
     }
     .arm-preset-pill b {
       font-size: 13px;
+      line-height: 1.35;
       color: #1e5b94;
+      min-width: 0;
     }
     .arm-preset-pill span {
       font-size: 11.5px;
+      line-height: 1.38;
       color: var(--sl-ink-2, #3d6487);
-      line-height: 1.3;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .arm-tune-wrap {
       display: flex;
       align-items: center;
-      gap: 18px;
+      gap: 14px;
       flex-wrap: wrap;
+      min-width: 0;
     }
     .arm-tune-svg {
-      border-radius: 14px;
+      border-radius: 13px;
       overflow: hidden;
-      border: 1.5px solid #b6daf6;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 6px 18px -8px rgba(34, 98, 158, .28);
+      border: 1px solid #b6daf6;
       background: #e8f5ff;
+      max-width: 100%;
     }
     .arm-tune-svg svg {
       display: block;
-      max-width: 280px;
+      width: 100%;
+      max-width: 256px;
       height: auto;
     }
     .arm-tune-controls {
       flex: 1 1 230px;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1150,724 +1531,280 @@ function ensureArmoryStyles() {
     .arm-slider-row {
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin: 4px 0;
-      font-size: 13px;
+      justify-content: space-between;
+      gap: 8px 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      line-height: 1.36;
       color: var(--sl-ink, #1d3a50);
+      min-width: 0;
     }
     .arm-slider-row input[type=range] {
-      flex: 1;
+      flex: 1 1 140px;
+      min-width: 110px;
       max-width: 220px;
     }
+    .arm-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      font-family: 'Inter', var(--serif);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.35;
+    }
+    .arm-stepper b {
+      min-width: 3.2em;
+      text-align: center;
+      line-height: 1.35;
+    }
     .arm-tune-badge {
-      padding: 9px 12px;
+      padding: 8px 11px;
       border-radius: 12px;
-      background: rgba(255, 255, 255, .82);
+      background: rgba(255, 255, 255, 0.86);
       border: 1px solid #cde3f6;
-      font-size: 12.5px;
-      line-height: 1.45;
+      font-size: 12px;
+      line-height: 1.42;
       color: var(--sl-ink-2, #3d6487);
-    }
-    .arm-paper {
-      width: min(1360px, calc(100vw - 40px));
-      max-width: 1360px;
-      height: min(812px, calc(100vh - 34px));
-      max-height: min(812px, calc(100vh - 34px));
-      overflow-x: hidden;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding: 18px 18px 16px;
-    }
-    .arm-root {
-      height: 100%;
-      padding-right: 34px;
-      display: flex;
-      flex-direction: column;
-    }
-    .arm-shell {
-      flex: 1;
-      min-height: 0;
-      display: grid;
-      grid-template-columns: 236px minmax(0, 1fr);
-      gap: 14px;
-    }
-    .arm-sidebar {
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding: 14px 14px 12px;
-      border-radius: 22px;
-      background: linear-gradient(180deg, color-mix(in srgb, var(--sl-paper-2, #f6f9fd) 92%, #ffffff) 0%, #f4f8fc 100%);
-      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.12));
-    }
-    .arm-side-top {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .arm-side-brand h2 {
-      margin: 0;
-      font-size: 20px;
-      line-height: 1.15;
-      font-weight: 700;
-      color: var(--sl-ink, #1d3a50);
-    }
-    .arm-side-note {
-      margin-top: 5px;
-      font-size: 12px;
-      line-height: 1.45;
-      color: var(--sl-ink-2, #3d6487);
-    }
-    .arm-side-top .arm-mode-capsule {
-      width: 100%;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 4px;
-      padding: 4px;
-    }
-    .arm-side-top .arm-maintab {
-      justify-content: center;
-      padding: 7px 10px;
-      min-height: 32px;
-      font-size: 12.5px;
-    }
-    .arm-side-top .arm-wallet {
-      width: 100%;
-      justify-content: space-between;
-      padding: 6px 11px;
-    }
-    .arm-side-nav {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .arm-side-step {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      text-align: left;
-      padding: 10px 12px;
-      border: 0;
-      border-radius: 16px;
-      cursor: pointer;
-      box-shadow: 0 6px 18px -14px rgba(29, 58, 80, .24);
-      transition: transform .24s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .18s ease, background-color .18s ease;
-    }
-    .arm-side-step:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 10px 24px -16px rgba(29, 58, 80, .3);
-    }
-    .arm-side-step.active {
-      box-shadow: 0 0 0 2px rgba(255,255,255,.82) inset, 0 10px 24px -14px rgba(29, 58, 80, .3);
-    }
-    .arm-side-step.sky { background: var(--sky-soft, #e3f0f9); }
-    .arm-side-step.mint { background: var(--mint-soft, #e2f4ed); }
-    .arm-side-step.apricot { background: var(--apricot-soft, #fdf0e2); }
-    .arm-side-step.iris { background: var(--iris-soft, #eeebfb); }
-    .arm-side-step.blossom { background: var(--blossom-soft, #fcebec); }
-    .arm-side-step .arm-rc-step {
-      font-size: 12px;
-    }
-    .arm-side-step .arm-rc-main {
-      font-size: 14.5px;
-    }
-    .arm-side-step .arm-rc-sub {
-      font-size: 12px;
-      line-height: 1.35;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-    .arm-side-bottom {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding-top: 2px;
-    }
-    .arm-side-bottom .arm-health-pill {
-      width: 100%;
-      justify-content: flex-start;
-      text-align: left;
-      line-height: 1.35;
-    }
-    .arm-side-bottom .sl-accent-picker {
-      width: 100%;
-      justify-content: space-between;
-      padding: 7px 10px;
-    }
-    .arm-side-bottom .sl-accent-lbl {
-      min-width: auto;
-      font-size: 12px;
-      text-align: left;
-      margin-right: 0;
-    }
-    .arm-side-actions {
-      display: flex;
-      justify-content: flex-end;
-    }
-    .arm-mobile-footer {
-      display: none;
-    }
-    .arm-main {
       min-width: 0;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      overflow-wrap: anywhere;
     }
-    .arm-method-rail {
-      margin-bottom: 0;
-      min-height: 42px;
-      height: 42px;
-      padding: 5px 8px;
-      justify-content: flex-start;
-    }
-    .arm-method-rail .arm-methods-group {
-      width: 100%;
-      flex-wrap: nowrap;
-    }
-    .arm-method-rail .arm-methods-lbl {
-      display: none;
-    }
-    .arm-method-rail .arm-method-pills {
-      width: 100%;
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
-    .arm-method-rail .arm-mpill {
-      justify-content: center;
-      padding: 6px 8px;
-      min-height: 30px;
-      font-size: 12px;
-    }
-    .arm-preview-stage {
-      grid-template-columns: minmax(220px, .95fr) minmax(0, 1fr);
-      align-items: stretch;
-      gap: 14px;
-      min-height: 186px;
-      height: auto;
-      margin: 0;
-      padding: 14px;
-    }
-    .arm-preview-canvas-wrap {
-      min-height: 182px;
-      height: auto;
-      border-radius: 16px;
-    }
-    .arm-preview-canvas-wrap::after {
-      inset: auto 14px 10px;
-      height: 16px;
-    }
-    .arm-preview-info {
-      gap: 10px;
-      min-width: 0;
-    }
-    .arm-preview-head h3,
-    .arm-preview-info h3 {
-      font-size: 15px;
-      line-height: 1.3;
-      white-space: normal;
-      overflow: visible;
-    }
-    .arm-preview-kicker {
-      align-self: flex-start;
-      padding: 4px 8px;
-      font-size: 11px;
-    }
-    .arm-preview-sub {
-      font-size: 12px;
-      line-height: 1.45;
-      white-space: normal;
-    }
-    .arm-preview-lines {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      min-width: 0;
-    }
-    .arm-preview-line {
-      font-size: 12.5px;
-      line-height: 1.4;
-      color: var(--sl-ink, #1d3a50);
-      white-space: normal;
-    }
-    .arm-preview-line.muted {
-      color: var(--sl-ink-2, #3d6487);
-    }
-    .arm-content {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding-top: 2px;
-    }
-    .arm-content .arm-sec {
-      margin: 2px 0 0;
-    }
-    .arm-content .sec {
-      margin: 0;
-      font-size: 12px;
-      line-height: 1.4;
-      color: var(--sl-ink-3, #6b92b8);
-    }
-    .arm-card-grid,
-    .arm-grid,
-    .arm-wide-grid {
-      grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
-      gap: 10px;
-    }
-    .arm-gear-card {
-      display: grid;
-      grid-template-columns: 112px minmax(0, 1fr);
-      grid-template-rows: auto auto auto;
-      grid-template-areas:
-        "visual title"
-        "visual metrics"
-        "visual row";
-      column-gap: 10px;
-      row-gap: 6px;
-      align-items: center;
-      min-height: 104px;
-      padding: 10px 12px;
-    }
-    .arm-gear-visual {
-      grid-area: visual;
-      width: 112px;
-      min-width: 112px;
-      min-height: 70px;
-      height: 70px;
-      border-radius: 14px;
-    }
-    .arm-gear-card .t {
-      grid-area: title;
-      min-width: 0;
-      flex-wrap: nowrap;
-      font-size: 14.5px;
-      line-height: 1.2;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .arm-gear-card .t .arm-pill-tag {
-      margin-left: 0;
-      font-size: 11px;
-      padding: 4px 7px;
-    }
-    .arm-card-metrics {
-      grid-area: metrics;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 0 10px;
-      min-height: 26px;
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--sl-paper-2, #f6f9fd) 94%, #ffffff);
-    }
-    .arm-metric {
-      padding: 0;
-      border: 0;
-      background: transparent;
-      flex-direction: row;
-      align-items: center;
-      gap: 4px;
-    }
-    .arm-metric-lbl,
-    .arm-metric-val {
-      font-size: 12.5px;
-      line-height: 1.2;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .arm-metric-val {
-      font-weight: 650;
-    }
-    .arm-gear-card .s {
-      display: none;
-    }
-    .arm-gear-card .row {
-      grid-area: row;
-      margin-top: 0;
-      min-width: 0;
-    }
-    .arm-gear-card .price {
-      font-size: 12px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .arm-gear-card .row .btn {
-      min-height: 28px;
-      padding: 5px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-    }
-    .arm-tune-card {
-      margin-top: 8px;
-      padding: 10px 12px;
-      border-radius: 16px;
-    }
-    .arm-tune-presets {
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-    .arm-preset-pill {
-      flex: 1 1 132px;
-      padding: 7px 10px;
-      border-radius: 12px;
-    }
-    .arm-preset-pill span {
-      font-size: 11px;
-    }
-    .arm-tune-wrap {
-      gap: 12px;
-      align-items: flex-start;
-    }
-    .arm-tune-svg svg {
-      max-width: 224px;
-    }
-    .arm-tune-controls {
-      gap: 6px;
-    }
-    .arm-slider-row {
-      gap: 8px;
-      margin: 0;
-      flex-wrap: wrap;
-      font-size: 12px;
-    }
-    .arm-slider-row input[type=range] {
-      max-width: 170px;
-    }
-    .arm-tune-badge {
-      padding: 8px 10px;
-      font-size: 12px;
-    }
-    @media (max-width: 1180px) {
-      .arm-paper {
-        height: min(860px, calc(100vh - 24px));
-        max-height: min(860px, calc(100vh - 24px));
+
+    /* Short Desktop Viewport (e.g. 1280x600) */
+    @media (max-height: 680px) and (min-width: 641px) {
+      #ui .modal > #armory.paper.arm-paper {
+        height: calc(100dvh - 16px);
+        max-height: calc(100dvh - 16px);
+        padding: 9px 14px 9px;
       }
-      .arm-root {
-        padding-right: 0;
+      .arm-rig-hint,
+      .arm-rc-sub {
+        display: none;
       }
-      .arm-shell {
-        grid-template-columns: 1fr;
+      .arm-rig-panel {
+        padding: 6px 9px;
       }
-      .arm-method-rail {
-        height: auto;
+      .arm-rig-card {
+        padding: 5px 8px;
       }
       .arm-preview-stage {
-        grid-template-columns: minmax(220px, 1fr) minmax(0, 1fr);
-        height: auto;
-        min-height: 176px;
-      }
-      .arm-content {
-        overflow-y: auto;
-      }
-    }
-    @media (max-width: 760px) {
-      .arm-paper {
-        width: 100%;
-        max-width: 100%;
-        height: auto;
-        max-height: 94dvh;
-        align-self: end;
-        padding: 12px 12px calc(88px + env(safe-area-inset-bottom, 0px));
-        border-radius: 22px 22px 0 0;
-        overflow-x: hidden;
-        overflow-y: auto;
-      }
-      .arm-paper::after {
-        inset: 5px 5px calc(5px + env(safe-area-inset-bottom, 0px));
-        border-radius: 18px 18px 0 0;
-      }
-      .arm-root {
-        height: auto;
-        min-height: 0;
-        padding-right: 0;
-        gap: 8px;
-      }
-      .arm-shell {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-      .arm-sidebar {
-        position: sticky;
-        top: 0;
-        z-index: 3;
-        gap: 8px;
-        max-height: min(40dvh, 320px);
-        padding: 10px 10px 8px;
-        border-radius: 18px;
-      }
-      .arm-side-top {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 8px;
-        align-items: start;
-      }
-      .arm-side-brand h2 {
-        font-size: 17px;
-      }
-      .arm-side-note {
-        display: none;
-      }
-      .arm-side-top .arm-mode-capsule {
-        width: auto;
-        display: inline-grid;
-        grid-template-columns: 1fr 1fr;
-        min-width: 148px;
-      }
-      .arm-side-top .arm-maintab {
-        min-height: 34px;
-        padding: 7px 10px;
-      }
-      .arm-side-top .arm-wallet {
-        grid-column: 1 / -1;
-        width: 100%;
-        padding: 6px 10px;
-      }
-      .arm-side-nav {
-        display: flex;
-        flex-direction: row;
-        gap: 8px;
-        overflow-x: auto;
-        padding-bottom: 2px;
-        scroll-snap-type: x proximity;
-        -webkit-overflow-scrolling: touch;
-      }
-      .arm-side-nav::-webkit-scrollbar {
-        display: none;
-      }
-      .arm-side-step {
-        flex: 0 0 auto;
-        min-width: max-content;
-        padding: 8px 11px;
-        border-radius: 999px;
-        align-items: center;
-        gap: 6px;
-        scroll-snap-align: start;
-      }
-      .arm-side-step .arm-rc-step {
-        gap: 6px;
-        font-size: 11px;
-      }
-      .arm-side-step .arm-rc-main {
-        font-size: 13px;
-        line-height: 1.15;
-        white-space: nowrap;
-      }
-      .arm-side-step .arm-rc-edit,
-      .arm-side-step .arm-rc-sub,
-      .arm-method-rail {
-        display: none;
-      }
-      .arm-side-bottom {
-        display: none;
-      }
-      .arm-main {
-        gap: 8px;
-      }
-      .arm-preview-stage {
-        grid-template-columns: 1fr;
-        gap: 10px;
-        min-height: 0;
-        height: auto;
-        padding: 8px 10px;
-        border-radius: 18px;
+        grid-template-columns: minmax(240px, 320px) minmax(260px, 1fr);
+        gap: 14px;
+        padding: 9px 12px;
       }
       .arm-preview-canvas-wrap {
-        min-height: 160px;
-        height: auto;
-        border-radius: 16px;
+        max-height: 200px;
+        max-width: 320px;
       }
-      .arm-preview-canvas-wrap::after {
-        inset: auto 10px 8px;
-        height: 12px;
+    }
+
+    /* ALL Short Landscape Viewports (e.g. 667x375, 844x390 — NO min-width exclusion!) */
+    @media (max-height: 520px) {
+      #ui .modal > #armory.paper.arm-paper {
+        width: calc(100vw - 14px) !important;
+        max-width: 1040px;
+        height: calc(100dvh - 10px);
+        max-height: calc(100dvh - 10px);
+        padding: 8px 12px 8px;
+        border-radius: 18px;
       }
-      .arm-preview-info {
+      #ui .modal > #armory.arm-paper > .x {
+        top: 6px;
+        right: 8px;
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+        min-height: 40px;
+      }
+      .arm-root {
+        gap: 6px;
+      }
+      .arm-head {
+        padding: 0 48px 5px 2px;
+        min-height: 36px;
+      }
+      .arm-title-wrap h2 {
+        font-size: 20px;
+      }
+      .arm-head-right .sl-accent-picker,
+      .arm-methods-lbl,
+      .arm-rig-hint,
+      .arm-rc-sub {
+        display: none;
+      }
+      .arm-scroll {
         gap: 8px;
-        justify-content: flex-start;
-      }
-      .arm-preview-head {
-        flex-direction: column;
-        align-items: stretch;
-      }
-      .arm-preview-head-main,
-      .arm-preview-mode-toggle {
-        width: 100%;
-      }
-      .arm-preview-kicker {
-        font-size: 10.5px;
-        padding: 4px 8px;
-      }
-      .arm-preview-head h3,
-      .arm-preview-info h3 {
-        font-size: 14px;
-      }
-      .arm-preview-sub {
-        font-size: 11.5px;
-        line-height: 1.3;
-      }
-      .arm-preview-callouts {
-        grid-template-columns: 1fr;
-      }
-      .arm-preview-tip {
-        font-size: 11.5px;
-      }
-      .arm-content {
-        overflow-y: auto;
         padding-bottom: 12px;
       }
-      .arm-sec {
-        margin-top: 4px;
+      .arm-rig-panel {
+        padding: 6px 8px;
+      }
+      .arm-rig-top {
+        margin-bottom: 4px;
+      }
+      .arm-rig-card {
+        padding: 5px 8px;
+      }
+      .arm-preview-stage {
+        grid-template-columns: minmax(188px, 256px) minmax(0, 1fr);
+        gap: 12px;
+        padding: 8px 10px;
+      }
+      .arm-preview-canvas-wrap {
+        max-height: 160px;
+        max-width: 256px;
+      }
+      .arm-preview-info {
+        gap: 6px;
+      }
+      .arm-preview-head h3 {
+        font-size: 18px;
+      }
+      .arm-preview-sub {
+        -webkit-line-clamp: 1;
+        font-size: 11.5px;
+      }
+      .arm-preview-callout {
+        padding: 5px 8px;
       }
       .arm-card-grid,
       .arm-grid,
       .arm-wide-grid {
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: 10px;
+      }
+    }
+
+    /* Narrow Portrait Viewports (< 640px, e.g. 360x640, 390x844) */
+    @media (max-width: 640px) and (min-height: 521px) {
+      #ui .modal > #armory.paper.arm-paper {
+        width: 100% !important;
+        max-width: 100%;
+        height: min(94dvh, calc(100dvh - 10px));
+        max-height: min(94dvh, calc(100dvh - 10px));
+        align-self: end;
+        border-radius: 22px 22px 0 0;
+        padding: 11px 11px calc(10px + env(safe-area-inset-bottom, 0px));
+      }
+      #ui .modal > #armory.arm-paper > .x {
+        top: 9px;
+        right: 10px;
+      }
+      .arm-head {
+        padding: 0 44px 6px 2px;
+      }
+      .arm-title-wrap h2 {
+        font-size: 21px;
+      }
+      .arm-spot-meta,
+      .arm-head-right .sl-accent-picker,
+      .arm-methods-lbl,
+      .arm-rig-hint {
+        display: none;
+      }
+      .arm-top-capsules {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 6px;
+      }
+      .arm-mode-capsule {
+        width: 100%;
+      }
+      .arm-methods-group,
+      .arm-method-pills {
+        width: 100%;
+      }
+      .arm-preview-stage {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        padding: 9px 10px;
+      }
+      .arm-preview-canvas-wrap {
+        max-height: 185px;
+        max-width: min(100%, calc(185px * 1.6));
+      }
+      .arm-rc-sub {
+        display: none;
+      }
+      .arm-rig-panel {
+        padding: 6px 8px;
+      }
+      .arm-rig-card {
+        padding: 5px 8px;
+      }
+      .arm-health-pill {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .arm-preview-callout {
+        padding: 5px 8px;
+      }
+      .arm-preview-head h3 {
+        font-size: 18.5px;
+      }
+      .arm-preview-sub {
+        -webkit-line-clamp: 1;
+        max-height: calc(1.42em + 1px);
+      }
+      .arm-card-grid,
+      .arm-grid,
+      .arm-wide-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
       }
       .arm-gear-card {
-        grid-template-columns: 76px minmax(0, 1fr);
-        min-height: 98px;
-        padding: 9px 10px;
-      }
-      .arm-gear-visual {
-        width: 76px;
-        min-width: 76px;
-        height: 68px;
-      }
-      .arm-card-metrics {
+        padding: 8px;
         gap: 6px;
-        padding: 0 8px;
       }
-      .arm-metric-lbl,
-      .arm-metric-val,
-      .arm-gear-card .price,
-      .arm-gear-card .row .btn {
+      .arm-gear-title {
+        font-size: 13.5px;
+      }
+      .arm-gear-summary {
         font-size: 11.5px;
+        min-height: calc(1.42em * 2);
+        max-height: calc(1.42em * 2 + 1px);
       }
-      .arm-gear-card .row .btn {
-        min-height: 36px;
+      .arm-gear-footbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
       }
-      .arm-mobile-footer {
-        position: sticky;
-        bottom: calc(-12px - env(safe-area-inset-bottom, 0px));
-        z-index: 4;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        margin-top: 8px;
-        padding: 10px 2px calc(2px + env(safe-area-inset-bottom, 0px));
-        background: linear-gradient(180deg, rgba(247, 250, 253, 0), rgba(247, 250, 253, 0.96) 24%, rgba(247, 250, 253, 0.99) 100%);
-      }
-      .arm-mobile-footer .arm-health-pill {
-        margin-right: auto;
-        white-space: nowrap;
-      }
-      .arm-mobile-footer .btn {
-        min-height: 44px;
-        padding: 10px 18px;
-        border-radius: 999px;
-        box-shadow: 0 10px 22px -14px rgba(29, 58, 80, .38);
+      .arm-gear-footbar .btn {
+        width: 100%;
+        justify-content: center;
+        min-height: 34px;
       }
     }
-    @media (max-height: 500px) and (min-width: 761px) {
-      .arm-paper {
-        height: min(96dvh, calc(100vh - 18px));
-        max-height: min(96dvh, calc(100vh - 18px));
-        padding: 12px;
-      }
-      .arm-shell {
-        grid-template-columns: 176px minmax(0, 1fr);
-        gap: 10px;
-      }
-      .arm-sidebar {
-        gap: 8px;
-        padding: 11px 10px 10px;
-      }
-      .arm-side-brand h2 {
-        font-size: 18px;
-      }
-      .arm-side-note,
+
+    @media (max-width: 780px) {
+      .arm-head-right .sl-accent-picker,
       .arm-methods-lbl {
         display: none;
       }
-      .arm-side-step {
-        padding: 8px 9px;
-      }
-      .arm-side-step .arm-rc-sub {
-        display: none;
-      }
-      .arm-preview-stage {
-        grid-template-columns: 160px minmax(0, 1fr);
-        min-height: 148px;
-        height: auto;
-      }
-      .arm-preview-canvas-wrap {
-        min-height: 140px;
-        height: auto;
-      }
-      .arm-card-grid,
-      .arm-grid,
-      .arm-wide-grid {
-        grid-template-columns: repeat(auto-fit, minmax(212px, 1fr));
-        gap: 8px;
-      }
-      .arm-gear-card {
-        min-height: 90px;
-        padding: 8px 10px;
-      }
-      .arm-gear-card .row .btn {
-        min-height: 30px;
-      }
     }
+
     @media (pointer: coarse) {
-      #ui .arm-paper .arm-maintab,
-      #ui .arm-paper .arm-mpill,
-      #ui .arm-paper .arm-preview-mode,
-      #ui .arm-paper .arm-jump,
-      #ui .arm-paper .arm-preset-btn,
-      #ui .arm-paper .arm-side-step,
-      #ui .arm-paper .arm-gear-card .row .btn,
       #ui .arm-paper button:not(.sl-accent-dot):not(.sl-accent-auto) {
         min-height: 40px;
-        min-width: 44px;
+        min-width: 40px;
       }
     }
-    .arm-paper,
-    .arm-sidebar,
-    .arm-content {
+
+    .arm-scroll {
       scrollbar-width: thin;
       scrollbar-color: rgba(123, 153, 182, .42) rgba(227, 237, 247, .6);
     }
-    .arm-paper::-webkit-scrollbar,
-    .arm-sidebar::-webkit-scrollbar,
-    .arm-content::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
+    .arm-scroll::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
     }
-    .arm-paper::-webkit-scrollbar-track,
-    .arm-sidebar::-webkit-scrollbar-track,
-    .arm-content::-webkit-scrollbar-track {
+    .arm-scroll::-webkit-scrollbar-track {
       background: rgba(227, 237, 247, .52);
       border-radius: 999px;
     }
-    .arm-paper::-webkit-scrollbar-thumb,
-    .arm-sidebar::-webkit-scrollbar-thumb,
-    .arm-content::-webkit-scrollbar-thumb {
+    .arm-scroll::-webkit-scrollbar-thumb {
       background: linear-gradient(180deg, rgba(142, 175, 206, .68), rgba(113, 147, 181, .54));
       border-radius: 999px;
       border: 2px solid rgba(255,255,255,.5);
@@ -1876,12 +1813,23 @@ function ensureArmoryStyles() {
   document.head.appendChild(st);
 }
 
+export function heroStillForItem(itemKeyOrSpec) {
+  const raw = gearCoutureCardUrl(itemKeyOrSpec);
+  if (!raw) return null;
+  try {
+    return new URL(String(raw).replace(/^\.\//, '../'), import.meta.url).href;
+  } catch (_) {
+    return raw;
+  }
+}
+
 export function openArmory(ui, game, opts = {}, initialCat = '') {
   initSlimUI();
   ensureArmoryStyles();
+  lastHeroUrl = '';
   const h = ui.h;
   let tab = 'mine';
-  let cat = 'rods';
+  let cat = 'all';
   if (typeof opts === 'string') {
     if (opts === 'shop' || opts === 'mine') {
       tab = opts;
@@ -1925,7 +1873,292 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   let previewChrome = null;
   let featuredPreview = null;
   let previewContextSig = '';
-  let previewViewMode = '3d';
+  let previewViewMode = 'still';
+  let isFirstOpenFlourish = true;
+  let koiLoaderState = null;
+  const heroActionsByKey = new Map();
+  let activeHeroTrigger = null;
+  let cardAnimCursor = 0;
+  let shouldAnimateCards = true;
+  let lastListSig = '';
+  let lastRenderedHeroKey = '';
+  let sectionsHostRef = null;
+
+  const stopKoiLoader = () => {
+    if (!koiLoaderState) return;
+    if (koiLoaderState.rafId) cancelAnimationFrame(koiLoaderState.rafId);
+    if (koiLoaderState.revealTimer) clearTimeout(koiLoaderState.revealTimer);
+    if (koiLoaderState.flourishTimer) clearTimeout(koiLoaderState.flourishTimer);
+    if (koiLoaderState.failOpenTimer) clearTimeout(koiLoaderState.failOpenTimer);
+    if (koiLoaderState.cleanupImg) koiLoaderState.cleanupImg();
+    if (koiLoaderState.el) {
+      koiLoaderState.el.classList.remove('is-active');
+      koiLoaderState.el.style.opacity = '0';
+      koiLoaderState.el.style.pointerEvents = 'none';
+      koiLoaderState.el.setAttribute('aria-hidden', 'true');
+    }
+    koiLoaderState.rafId = 0;
+    koiLoaderState.revealTimer = 0;
+    koiLoaderState.flourishTimer = 0;
+    koiLoaderState.failOpenTimer = 0;
+    koiLoaderState.cleanupImg = null;
+  };
+
+  const buildCuteKoiLoaderEl = () => {
+    const wrap = document.createElement('div');
+    wrap.className = 'arm-cute-loader';
+    wrap.setAttribute('role', 'status');
+    wrap.setAttribute('aria-live', 'polite');
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.innerHTML = `
+      <div class="arm-cute-loader-stage">
+        <div class="arm-cute-stream">
+          <i class="arm-cute-stream-fill" style="width:15%"><span class="arm-cute-stream-waves"></span></i>
+        </div>
+        <svg class="arm-cute-loader-svg" viewBox="0 0 320 76" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="armKoiBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fffdf8"/>
+              <stop offset="52%" stop-color="#ffe8d8"/>
+              <stop offset="100%" stop-color="#ffb899"/>
+            </linearGradient>
+            <linearGradient id="armKoiRodGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#5c3d22"/>
+              <stop offset="48%" stop-color="#a8793e"/>
+              <stop offset="100%" stop-color="#dfb56c"/>
+            </linearGradient>
+          </defs>
+          <path d="M4 65 C14 58, 28 58, 40 65 Z" fill="rgba(96, 148, 132, .26)"/>
+          <path d="M10 61 L25 48" stroke="#4f3520" stroke-width="4.2" stroke-linecap="round"/>
+          <path class="arm-koi-rod" d="M24 48.5 Q48 14 82 18" fill="none" stroke="url(#armKoiRodGrad)" stroke-width="2.3" stroke-linecap="round"/>
+          <circle class="arm-koi-tip" cx="82" cy="18" r="1.7" fill="#d97724"/>
+          <g transform="translate(23, 53)">
+            <circle cx="0" cy="1.2" r="4.8" fill="#2c4459" stroke="#d4a259" stroke-width="1.35"/>
+            <g class="arm-koi-crank" transform="translate(0, 1.2) rotate(0)">
+              <line x1="0" y1="0" x2="5.2" y2="0" stroke="#f8fafc" stroke-width="1.35" stroke-linecap="round"/>
+              <circle cx="5.6" cy="0" r="1.4" fill="#e6b35a"/>
+            </g>
+          </g>
+          <path class="arm-koi-line" d="M82 18 Q98 39 108 52" fill="none" stroke="rgba(47, 111, 174, .76)" stroke-width="1.2" stroke-linecap="round"/>
+          <g class="arm-koi-float" transform="translate(96, 38) rotate(8)">
+            <line x1="0" y1="-4.5" x2="0" y2="3.5" stroke="#d94832" stroke-width="1.1" stroke-linecap="round"/>
+            <ellipse cx="0" cy="0.4" rx="1.4" ry="2.5" fill="#fffaf0" stroke="#c53d28" stroke-width=".7"/>
+          </g>
+          <path class="arm-koi-ripple" d="M16 63 Q 56 59 96 63 T 176 63 T 256 63 T 306 63" fill="none" stroke="rgba(68, 146, 198, .42)" stroke-width="1.3" stroke-linecap="round"/>
+          <g class="arm-koi-mover" transform="translate(96, 54)">
+            <g class="arm-koi-tilt">
+              <g class="arm-koi-tail" transform="translate(-13, 0.4)">
+                <path d="M0 0 C-5.5 -4.2, -10 -7.8, -14 -6.4 C-12 -2.2, -12 2.2, -14 6.4 C-10 7.8, -5.5 4.2, 0 0 Z" fill="#f9845b"/>
+              </g>
+              <path d="M-6 -7 C-1.5 -12, 5.5 -11.5, 8.2 -6.5 C3.5 -5.8, -1.8 -5.6, -6 -7 Z" fill="#f27950"/>
+              <path d="M-13.5 0 C-13.5 -7.2, -4.5 -10.4, 5.5 -9.8 C13.2 -9.2, 18.8 -4.8, 19.8 0 C18.8 5.1, 13 9.3, 5 9.6 C-5 10, -13.5 6.8, -13.5 0 Z" fill="url(#armKoiBodyGrad)" stroke="rgba(214, 114, 78, .38)" stroke-width=".75"/>
+              <path d="M-3 -8.8 C2.5 -9.6, 9 -8, 11.4 -4 C7.6 -1.6, 2.2 -2, -2.2 -4.8 Z" fill="#ea5f38" opacity=".9"/>
+              <path d="M-9.5 1.2 C-6.5 -1.4, -2.5 -0.8, -1.2 2.4 C-4.2 4.2, -7.8 3.6, -9.5 1.2 Z" fill="#f59e42" opacity=".82"/>
+              <circle cx="13" cy="-1.8" r="2" fill="#1d3548"/>
+              <circle cx="13.6" cy="-2.4" r=".75" fill="#ffffff"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="arm-cute-loader-meta">
+        <span class="arm-cute-loader-copy">${Z('小鱼正在搬运高清名器展台…', 'Little koi is fetching HD tackle studio…')}</span>
+        <b class="arm-cute-loader-pct">15%</b>
+      </div>
+    `;
+    return wrap;
+  };
+
+  const watchStageHeroImage = (hostEl, { welcomeFlourish = false } = {}) => {
+    if (!hostEl) return;
+    stopKoiLoader();
+    let loaderEl = hostEl.querySelector(':scope > .arm-cute-loader');
+    if (!loaderEl) {
+      loaderEl = buildCuteKoiLoaderEl();
+      hostEl.append(loaderEl);
+    }
+    const copyEl = loaderEl.querySelector('.arm-cute-loader-copy');
+    if (copyEl) copyEl.textContent = Z('小鱼正在搬运高清名器展台…', 'Little koi is fetching HD tackle studio…');
+
+    if (previewViewMode !== 'still') {
+      loaderEl.classList.remove('is-active');
+      loaderEl.style.opacity = '0';
+      loaderEl.setAttribute('aria-hidden', 'true');
+      return;
+    }
+
+    const heroImg = hostEl.querySelector('img.arm-preview-still-img');
+    const imgPending = !heroImg || !heroImg.complete || heroImg.naturalWidth === 0;
+    if (!welcomeFlourish && !imgPending) {
+      loaderEl.classList.remove('is-active');
+      loaderEl.style.opacity = '0';
+      loaderEl.setAttribute('aria-hidden', 'true');
+      return;
+    }
+
+    const fillEl = loaderEl.querySelector('.arm-cute-stream-fill');
+    const pctEl = loaderEl.querySelector('.arm-cute-loader-pct');
+    const rodEl = loaderEl.querySelector('.arm-koi-rod');
+    const tipEl = loaderEl.querySelector('.arm-koi-tip');
+    const crankEl = loaderEl.querySelector('.arm-koi-crank');
+    const lineEl = loaderEl.querySelector('.arm-koi-line');
+    const floatEl = loaderEl.querySelector('.arm-koi-float');
+    const rippleEl = loaderEl.querySelector('.arm-koi-ripple');
+    const moverEl = loaderEl.querySelector('.arm-koi-mover');
+    const tiltEl = loaderEl.querySelector('.arm-koi-tilt');
+    const tailEl = loaderEl.querySelector('.arm-koi-tail');
+
+    const nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    const startAt = nowMs();
+    let lastTs = startAt;
+    let pct = 15;
+    let settled = !imgPending;
+    const minEndAt = welcomeFlourish ? startAt + 240 : startAt;
+
+    const revealLoader = () => {
+      loaderEl.setAttribute('aria-hidden', 'false');
+      loaderEl.style.pointerEvents = 'none';
+      loaderEl.style.opacity = '1';
+      loaderEl.classList.add('is-active');
+    };
+    if (welcomeFlourish) {
+      revealLoader();
+    } else {
+      loaderEl.classList.remove('is-active');
+      loaderEl.style.opacity = '0';
+      loaderEl.setAttribute('aria-hidden', 'true');
+    }
+
+    const renderFrame = (val, ts) => {
+      const clamped = Math.max(15, Math.min(100, val));
+      if (fillEl) fillEl.style.width = `${clamped.toFixed(1)}%`;
+      if (pctEl) pctEl.textContent = `${Math.round(clamped)}%`;
+      const t = (ts - startAt) * 0.001;
+      const p = (clamped - 15) / 85;
+      const hopPhase = (t * 2.15) % 1;
+      const hop = hopPhase < 0.52 ? Math.sin((hopPhase / 0.52) * Math.PI) : 0;
+      const koiX = 86 + p * 196;
+      const koiY = 53.5 - hop * 13.5 + Math.sin(t * 7.5) * 1.6;
+      const tiltDeg = hop > 0.02 ? (hopPhase < 0.26 ? -16 : 14) * hop : Math.cos(t * 7.5) * 4;
+      const tailDeg = Math.sin(t * 18) * (15 + hop * 7);
+      const tug = hop * 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(t * 5.2)) + p * 0.22;
+      const tipX = 76 + p * 18 + tug * 4.8;
+      const tipY = 15.5 + tug * 8.2;
+      if (moverEl) moverEl.setAttribute('transform', `translate(${koiX.toFixed(1)},${koiY.toFixed(1)})`);
+      if (tiltEl) tiltEl.setAttribute('transform', `rotate(${tiltDeg.toFixed(1)})`);
+      if (tailEl) tailEl.setAttribute('transform', `translate(-13,0.4) rotate(${tailDeg.toFixed(1)})`);
+      if (rodEl) rodEl.setAttribute('d', `M24 48.5 Q${(45 + p * 7).toFixed(1)} ${(13.5 - tug * 2).toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}`);
+      if (tipEl) {
+        tipEl.setAttribute('cx', tipX.toFixed(1));
+        tipEl.setAttribute('cy', tipY.toFixed(1));
+      }
+      if (crankEl) crankEl.setAttribute('transform', `translate(0,1.2) rotate(${((t * 320 + p * 260) % 360).toFixed(1)})`);
+      const rad = (tiltDeg * Math.PI) / 180;
+      const mouthX = koiX + Math.cos(rad) * 18.8;
+      const mouthY = koiY + Math.sin(rad) * 18.8;
+      const ctrlX = tipX + (mouthX - tipX) * 0.45;
+      const ctrlY = Math.max(tipY, mouthY) * 0.62 + (tipY + mouthY) * 0.18 + (1 - hop * 0.7) * 8.5;
+      if (lineEl) lineEl.setAttribute('d', `M${tipX.toFixed(1)} ${tipY.toFixed(1)} Q${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${mouthX.toFixed(1)} ${mouthY.toFixed(1)}`);
+      if (floatEl) {
+        const fx = 0.22 * tipX + 0.5 * ctrlX + 0.28 * mouthX;
+        const fy = 0.22 * tipY + 0.5 * ctrlY + 0.28 * mouthY;
+        floatEl.setAttribute('transform', `translate(${fx.toFixed(1)},${fy.toFixed(1)}) rotate(8)`);
+      }
+      if (rippleEl) {
+        const waveShift = Math.sin(t * 6.5) * 2.4;
+        rippleEl.setAttribute('d', `M16 63 Q 56 ${(60.5 + waveShift).toFixed(1)} 96 63 T 176 63 T 256 63 T 306 63`);
+      }
+    };
+
+    const dismissNow = (ts) => {
+      renderFrame(100, ts || nowMs());
+      stopKoiLoader();
+    };
+
+    const state = {
+      el: loaderEl,
+      rafId: 0,
+      revealTimer: 0,
+      flourishTimer: 0,
+      failOpenTimer: 0,
+      cleanupImg: null
+    };
+    koiLoaderState = state;
+    if (!welcomeFlourish && !settled) {
+      state.revealTimer = setTimeout(() => {
+        if (koiLoaderState === state && !settled && previewViewMode === 'still') {
+          revealLoader();
+        }
+      }, 150);
+    }
+
+    const schedulePostFlourishDismiss = () => {
+      const waitMs = Math.max(0, Math.ceil(minEndAt - nowMs()) + 8);
+      if (waitMs <= 10) {
+        dismissNow(nowMs());
+        return;
+      }
+      if (state.flourishTimer) clearTimeout(state.flourishTimer);
+      state.flourishTimer = setTimeout(() => {
+        if (koiLoaderState === state && settled) dismissNow(nowMs());
+      }, waitMs);
+    };
+
+    if (settled) {
+      schedulePostFlourishDismiss();
+    } else if (heroImg && imgPending) {
+      const onImgDone = () => {
+        settled = true;
+        schedulePostFlourishDismiss();
+      };
+      heroImg.addEventListener('load', onImgDone, { once: true });
+      heroImg.addEventListener('error', onImgDone, { once: true });
+      state.cleanupImg = () => {
+        heroImg.removeEventListener('load', onImgDone);
+        heroImg.removeEventListener('error', onImgDone);
+      };
+    }
+
+    // Hard 1400ms fail-open guarantee: never stall or block clicks under hung network
+    state.failOpenTimer = setTimeout(() => {
+      if (koiLoaderState === state) dismissNow(nowMs());
+    }, 1400);
+
+    const step = (rafTs) => {
+      if (koiLoaderState !== state || !loaderEl.isConnected) {
+        stopKoiLoader();
+        return;
+      }
+      const ts = typeof rafTs === 'number' ? rafTs : nowMs();
+      const dt = Math.max(0.004, Math.min(0.06, (ts - lastTs) / 1000));
+      lastTs = ts;
+
+      if (!settled && heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
+        settled = true;
+      }
+
+      if (settled) {
+        if (welcomeFlourish && ts < minEndAt) {
+          const frac = Math.max(0, Math.min(1, (ts - startAt) / 240));
+          pct = Math.max(pct, 15 + frac * 85);
+          renderFrame(pct, ts);
+          state.rafId = requestAnimationFrame(step);
+          return;
+        }
+        dismissNow(ts);
+        return;
+      }
+
+      // Smooth continuous rAF advance while HTTP stream is in flight (never frozen at a static %)
+      const cap = 94;
+      const vel = Math.max((cap - pct) * 2.8, 22);
+      pct = Math.min(cap, pct + vel * dt);
+      renderFrame(pct, ts);
+      state.rafId = requestAnimationFrame(step);
+    };
+
+    renderFrame(15, startAt);
+    state.rafId = requestAnimationFrame(step);
+  };
 
   const deriveLineColor = (line) => {
     const kg = line && line.breakKg ? line.breakKg : 10;
@@ -1968,9 +2201,10 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
 
   const syncCoutureImgInHost = (hostEl, coutureUrl, selector, fallbackClass, altText = '') => {
     if (!hostEl || !coutureUrl) return;
+    hostEl.dataset.studioTone = studioToneForUrl(coutureUrl);
     const existing = hostEl.querySelector(selector);
     if (existing) {
-      existing.src = coutureUrl;
+      if (existing.getAttribute('src') !== coutureUrl) existing.src = coutureUrl;
       return;
     }
     if (!hostEl.querySelector('img, canvas')) {
@@ -1985,7 +2219,9 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   };
 
   const makePreview = (family, key, title, subtitle, callouts, tip, accent, meta = {}, extra = {}) => {
-    const rawCouture = extra.coutureUrl || gearCoutureCardUrl({ family, key, ...(meta || {}) });
+    const resolvedCouture = extra.coutureUrl
+      ? resolveCoutureHref(extra.coutureUrl)
+      : heroStillForItem({ family, key, ...(meta || {}) });
     return {
       family,
       key,
@@ -1995,47 +2231,131 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       tip,
       accent,
       meta,
-      coutureUrl: resolveCoutureHref(rawCouture),
+      coutureUrl: resolvedCouture,
       ...extra
     };
   };
 
-  const previewNarrative = (desc = {}) => {
-    if (!desc) return ['', ''];
-    const bits = (desc.callouts || []).map((item) => item && item.text).filter(Boolean);
-    const feel = desc.heroFeel || bits.slice(0, 2).join(' · ') || desc.subtitle || '';
-    const scene = desc.heroScene || bits.slice(2, 4).join(' · ') || desc.tip || '';
-    return [feel, scene];
+  const kickerForDesc = (desc = {}) => {
+    const fam = desc.family || '';
+    const meta = desc.meta || {};
+    if (fam === 'rod') return Z('① 鱼竿 · 轮座与竿身特写', '① Rod · Blank & Seat');
+    if (fam === 'reel') return meta.stage === 'line' ? Z('② 主线 · 精密线盘', '② Main Line · Spool') : Z('② 渔轮 · 机械机身', '② Reel · CNC Frame');
+    if (fam === 'float' || fam === 'float-rig') return fam === 'float' ? Z('③ 台钓 · 35:1 立漂', '③ Float · 35:1 Taper') : Z('③ 鱼钩 · 裸钩微距', '③ Hook · Bare Macro');
+    if (fam === 'sea-rig' || fam === 'ice-rig' || fam === 'hook') return Z('③ 钩组 · 钢丝与钩尖', '③ Rig · Hook Detail');
+    if (fam === 'lure' || fam === 'fly') return fam === 'fly' ? Z('③ 飞蝇 · 手工毛钩', '③ Stream Fly · Hand-Tied') : Z('③ 拟饵 · 平躺精拍', '③ Lure · Studio Flat-Lay');
+    if (fam === 'bait' || fam === 'live-bait' || fam === 'market' || fam === 'chum') return Z('④ 饵料 · 鲜活与窝料', '④ Bait & Live Tank');
+    if (fam === 'landing') return Z('⑤ 起鱼利器 · 工作头特写', '⑤ Landing Gear · Head');
+    return Z('名匠影棚微距', 'Studio Showcase');
   };
 
-  const applyFeaturedPreview = (desc) => {
+  const syncSelectedCardHighlight = (activeKey) => {
+    if (!sectionsHostRef) return;
+    sectionsHostRef.querySelectorAll('.arm-gear-card.is-selected').forEach((el) => {
+      if (el.dataset.previewKey !== activeKey) el.classList.remove('is-selected');
+    });
+    if (activeKey) {
+      sectionsHostRef.querySelectorAll('.arm-gear-card').forEach((el) => {
+        if (el.dataset.previewKey === activeKey) el.classList.add('is-selected');
+      });
+    }
+  };
+
+  const syncHeroActionChrome = (desc) => {
+    if (!previewChrome) return;
+    const act = (desc && desc._heroAction) || (desc && desc.key && heroActionsByKey.get(desc.key)) || null;
+    if (previewChrome.cornerPill) {
+      const status = act ? act.status : 'equipped';
+      if (status === 'equipped') {
+        previewChrome.cornerPill.className = 'arm-visual-pill jade';
+        previewChrome.cornerPill.textContent = Z('已装备', 'Equipped');
+      } else if (status === 'locked') {
+        previewChrome.cornerPill.className = 'arm-visual-pill locked';
+        previewChrome.cornerPill.textContent = Z('未解锁', 'Locked');
+      } else {
+        previewChrome.cornerPill.className = 'arm-visual-pill';
+        previewChrome.cornerPill.textContent = '';
+      }
+    }
+    if (previewChrome.priceEl) {
+      previewChrome.priceEl.textContent = act && act.priceText ? act.priceText : Z('当前装备中', 'Equipped');
+    }
+    if (previewChrome.ctaBtn) {
+      if (act && act.btnText) {
+        previewChrome.ctaBtn.textContent = act.btnText;
+        previewChrome.ctaBtn.className = act.btnClass || 'btn sm jade';
+        previewChrome.ctaBtn.disabled = !!act.disabled;
+        previewChrome.ctaBtn.style.display = '';
+        activeHeroTrigger = act.disabled ? null : act.onTrigger;
+      } else {
+        previewChrome.ctaBtn.textContent = Z('当前在用', 'Equipped');
+        previewChrome.ctaBtn.className = 'btn sm';
+        previewChrome.ctaBtn.disabled = true;
+        previewChrome.ctaBtn.style.display = '';
+        activeHeroTrigger = null;
+      }
+    }
+  };
+
+  const applyFeaturedPreview = (desc, { welcomeFlourish = false, animateInfo = true } = {}) => {
     featuredPreview = desc;
     if (!desc) return;
-    if (previewStage) previewStage.setDescriptor(desc);
-    if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
-    if (desc.coutureUrl && previewChrome && previewChrome.canvasWrap) {
-      syncCoutureImgInHost(previewChrome.canvasWrap, desc.coutureUrl, 'img.arm-preview-still-img', 'arm-preview-still-img', desc.title);
+    const nextUrl = desc.coutureUrl || stillAssetForDescriptor(desc) || '';
+    const prevUrl = lastHeroUrl;
+    if (previewStage) {
+      previewStage.setDescriptor(desc);
+      if (nextUrl && previewStage.setStillUrl) {
+        previewStage.setStillUrl(nextUrl, desc.title || '');
+      }
+      if (previewStage.setView) previewStage.setView(previewViewMode);
     }
+    if (previewChrome && previewChrome.canvasWrap) {
+      if (nextUrl) {
+        previewChrome.canvasWrap.dataset.studioTone = studioToneForUrl(nextUrl);
+        const prevImg = previewChrome.canvasWrap.querySelector('img.arm-preview-still-prev');
+        const currImg = previewChrome.canvasWrap.querySelector('img.arm-preview-still-img');
+        if (prevImg && currImg && prevUrl && prevUrl !== nextUrl) {
+          if (prevImg.getAttribute('src') !== prevUrl) prevImg.src = prevUrl;
+          prevImg.classList.add('is-visible');
+          if (!currImg.classList.contains('is-entering')) {
+            void currImg.offsetWidth;
+            currImg.classList.add('is-entering');
+          }
+        }
+      }
+      watchStageHeroImage(previewChrome.canvasWrap, { welcomeFlourish });
+    }
+    if (nextUrl) lastHeroUrl = nextUrl;
+
     if (previewChrome) {
-      const [feel, scene] = previewNarrative(desc);
+      const nextKey = desc.key || desc.title || '';
+      const keyChanged = Boolean(lastRenderedHeroKey && lastRenderedHeroKey !== nextKey);
+      lastRenderedHeroKey = nextKey;
+
+      if (previewChrome.kicker) previewChrome.kicker.textContent = kickerForDesc(desc);
       previewChrome.title.textContent = desc.title || '';
       previewChrome.subtitle.textContent = desc.subtitle || '';
-      previewChrome.line1.textContent = feel || '';
-      previewChrome.line2.textContent = scene || desc.tip || '';
       if (previewChrome.callouts) {
         previewChrome.callouts.innerHTML = '';
         (desc.callouts || []).slice(0, 4).forEach((item) => {
           previewChrome.callouts.append(
             h('div', { class: 'arm-preview-callout' },
-              h('b', {}, item && item.label ? item.label : Z('细节', 'Detail')),
+              h('b', {}, item && item.label ? item.label : Z('参数', 'Spec')),
               h('span', {}, item && item.text ? item.text : ''))
           );
         });
       }
-      if (previewChrome.tip) previewChrome.tip.textContent = desc.tip || '';
       if (previewChrome.viewBtns) {
         previewChrome.viewBtns.still.classList.toggle('on', previewViewMode === 'still');
         previewChrome.viewBtns.spin.classList.toggle('on', previewViewMode === '3d');
+      }
+      syncHeroActionChrome(desc);
+      syncSelectedCardHighlight(nextKey);
+
+      if (animateInfo && keyChanged && previewChrome.infoEl) {
+        previewChrome.infoEl.classList.remove('is-gliding');
+        void previewChrome.infoEl.offsetWidth;
+        previewChrome.infoEl.classList.add('is-gliding');
       }
     }
   };
@@ -2043,6 +2363,10 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   const setPreviewViewMode = (mode) => {
     previewViewMode = mode === 'still' ? 'still' : '3d';
     if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
+    if (previewChrome && previewChrome.canvasWrap) {
+      if (previewViewMode === 'still') watchStageHeroImage(previewChrome.canvasWrap, { welcomeFlourish: false });
+      else stopKoiLoader();
+    }
     if (previewChrome && previewChrome.viewBtns) {
       previewChrome.viewBtns.still.classList.toggle('on', previewViewMode === 'still');
       previewChrome.viewBtns.spin.classList.toggle('on', previewViewMode === '3d');
@@ -2053,13 +2377,9 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     if (!desc) return attrs;
     return {
       ...attrs,
-      onmouseenter: (e) => {
-        if (attrs.onmouseenter) attrs.onmouseenter(e);
-        applyFeaturedPreview(desc);
-      },
       onfocusin: (e) => {
         if (attrs.onfocusin) attrs.onfocusin(e);
-        applyFeaturedPreview(desc);
+        applyFeaturedPreview(desc, { welcomeFlourish: false, animateInfo: true });
       }
     };
   };
@@ -2072,29 +2392,53 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     '7.2': { zh: '霁夜星蓝 7.2m', en: '7.2m Midnight-Blue', subZh: '老坑百斤镇场 · 午夜金星蓝涂装', subEn: 'Monster tamer · midnight metallic blue' }
   };
 
+  const LURE_ROD_COUTURE = {
+    UL: { zh: '溪流微物 1K 软木轮座竿', en: 'UL Trout Finesse Cork Seat' },
+    L: { zh: '精细 TVS 镂空分体竿', en: 'L Light-Game TVS Split Grip' },
+    ML: { zh: '3K 碳布泛用软木竿', en: 'ML Versatile 3K Graphite' },
+    M: { zh: '全能 VSS 复合握把主战竿', en: 'M All-Round Fuji VSS' },
+    MH: { zh: '哑光石墨碳布黑鲈主战竿', en: 'MH Matte Graphite Bass Rod' },
+    H: { zh: '四轴交叉碳布重雷强枪柄竿', en: 'H Monster 4-Axis Trigger Rod' }
+  };
+
+  const SEA_ROD_COUTURE = {
+    M: { zh: '深海螺旋碳布慢摇铁板竿', en: 'Offshore Slow-Pitch Jigging Rod' },
+    H: { zh: '远海双锁母重型波爬抛投竿', en: 'GT Offshore Casting Popping Rod' },
+    XH: { zh: 'CNC 全金属轮座立钓金枪船竿', en: 'CNC Channel-Seat Tuna Stand-Up Rod' }
+  };
+
   const buildRodPreview = (mk, base, len, powerObj) => {
     const line = lineFor(mk) || LINES[0];
     const prettyMode = L(MODES[mk]);
+    const actUpper = String(powerObj.id).toUpperCase();
     const taiMeta = mk === 'tai' ? TAI_COUTURE_FINISH[len.toFixed(1)] : null;
-    const isMhBass = mk === 'lure' && String(powerObj.id).toUpperCase() === 'MH';
+    const lureMeta = mk === 'lure' ? LURE_ROD_COUTURE[actUpper] : null;
+    const seaMeta = mk === 'sea' ? SEA_ROD_COUTURE[actUpper] : null;
+    const subNote = taiMeta
+      ? Z(taiMeta.subZh, taiMeta.subEn)
+      : lureMeta
+        ? Z(`${len.toFixed(1)}m · ${lureMeta.zh}`, `${len.toFixed(1)}m · ${lureMeta.en}`)
+        : seaMeta
+          ? Z(`${len.toFixed(1)}m · ${seaMeta.zh}`, `${len.toFixed(1)}m · ${seaMeta.en}`)
+          : mk === 'fly'
+            ? Z(`${len.toFixed(2)}m 祖母绿石墨碳布 · 葡萄牙软木飞蝇轮座`, `${len.toFixed(2)}m forest-graphite blank & Portuguese cork seat`)
+            : mk === 'ice'
+              ? Z(`${len.toFixed(2)}m 精密实心碳素 · 镂空直落轮座冰钓竿`, `${len.toFixed(2)}m precision carbon skeleton-seat ice rod`)
+              : Z(`${len.toFixed(len < 1 ? 2 : 1)}m 工业级单品微距棚拍`, `${len.toFixed(len < 1 ? 2 : 1)}m studio macro showcase`);
     return makePreview(
       'rod',
       `rod:${mk}:${powerObj.id}:${len.toFixed(2)}`,
       taiMeta
         ? Z(`${taiMeta.zh} · ${L(powerObj)}`, `${taiMeta.en} · ${L(powerObj)}`)
         : Z(`${prettyMode} ${L(powerObj)}`, `${prettyMode} ${L(powerObj)}`),
-      taiMeta
-        ? Z(taiMeta.subZh, taiMeta.subEn)
-        : isMhBass
-          ? Z(`${len.toFixed(1)}m 哑光石墨碳布 · MH 全能黑鲈主战竿`, `${len.toFixed(1)}m matte graphite MH bass rod`)
-          : Z(`${len.toFixed(len < 1 ? 2 : 1)}m 手持同源 3D 检视`, `${len.toFixed(len < 1 ? 2 : 1)}m in-engine rod showcase`),
+      subNote,
       [
-        { label: Z('握把', 'Grip'), text: mk === 'sea' ? Z('EVA 重载握把', 'Heavy EVA rear grip') : isMhBass ? Z('分体 EVA + 阳极轮座', 'Split EVA & anodized seat') : Z('软木 / 大漆复合握把', 'Cork/lacquer blended grip') },
-        { label: Z('导环', 'Guides'), text: Z('红金环氧导环斜切特写', 'Red-gold guide wraps & inserts') },
-        { label: Z('竿身', 'Blank'), text: taiMeta ? Z(`${taiMeta.zh} · ${powerObj.id}`, `${taiMeta.en} · ${powerObj.id}`) : Z(`调性 ${powerObj.id} · 碳布涂装`, `${powerObj.id} action carbon blank`) },
-        { label: Z('主线', 'Line'), text: Z(`${line.breakKg}kg 主线实装`, `${line.breakKg}kg line dressed`) }
+        { label: Z('握把', 'Grip'), text: mk === 'sea' ? Z('高密防滑 EVA 重载握把', 'High-density EVA fighting grip') : (mk === 'fly' || mk === 'ice') ? Z('细纹天然葡萄牙软木', 'Fine-grain Portuguese cork') : Z('工业级 Fuji 机械轮座 + 握把', 'Fuji mechanical seat & ergonomic grip') },
+        { label: Z('比例', 'Scale'), text: Z('32cm 真实 1:2.8 竿身握把比', 'True 1:2.8 blank-to-grip scale') },
+        { label: Z('竿身', 'Blank'), text: taiMeta ? Z(`${taiMeta.zh} · ${powerObj.id}`, `${taiMeta.en} · ${powerObj.id}`) : Z(`调性 ${powerObj.id} · 原色碳布`, `${powerObj.id} raw woven carbon`) },
+        { label: Z('主线', 'Line'), text: Z(`${line.breakKg}kg 主线适配`, `${line.breakKg}kg line matched`) }
       ],
-      Z('可切换「高清精拍」鉴赏单品棚拍图，或「3D 细节把玩」360° 旋看竿身涂装。', 'Toggle Still Shot for luxury catalog photography or 3D Inspect to orbit the blank.'),
+      Z('默认展示 1600×1000 工业单反棚拍实图，亦可切换「3D 细节把玩」360° 旋看。', 'Shows 1600×1000 DSLR catalog macro by default; toggle 3D Inspect to orbit.'),
       '#8cbde8',
       {
         mode: mk,
@@ -2110,51 +2454,116 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     );
   };
 
-  const buildReelPreview = (mk, line, reelKind = activeReelKind(mk), stage = 'reel') => makePreview(
-    'reel',
-    `${stage}:${mk}:${reelKind}:${line.id}`,
-    Z(
-      `${reelKind === 'conv' ? '海钓鼓轮' : reelKind === 'bait' ? '水滴轮' : reelKind === 'fly' ? '飞钓轮' : '纺车轮'} · ${line.breakKg}kg`,
-      `${reelKind === 'conv' ? 'Conventional' : reelKind === 'bait' ? 'Baitcaster' : reelKind === 'fly' ? 'Fly Reel' : 'Spinning Reel'} · ${line.breakKg}kg`
-    ),
-    Z('金属线杯 + 缠线细节真实 3D 棚拍', 'In-engine spool and line-lay close-up'),
-    [
-      { label: Z('线杯', 'Spool'), text: Z('CNC 金属线杯层层缠线', 'CNC spool with stacked wraps') },
-      { label: Z('线色', 'Line'), text: Z(`${line.breakKg}kg ${L(line)}`, `${line.breakKg}kg ${L(line)}`) },
-      { label: Z('轮型', 'Style'), text: reelKind === 'bait' ? Z('精准刹车控饵', 'Brake-tuned baitcaster') : reelKind === 'conv' ? Z('远海重载鼓轮', 'Heavy offshore conventional') : reelKind === 'fly' ? Z('大 Arbor 飞轮', 'Large-arbor fly reel') : Z('顺滑纺车出线', 'Smooth spinning layout') },
-      { label: Z('线径', 'Diameter'), text: `${lineDiameter(line.id).toFixed(2)}mm` }
-    ],
-    Z('卡片与顶部橱窗共用同一套真 3D 模型，可继续拖拽旋看轮臂、摇柄与线杯。', 'Cards and showroom share the same 3D model, with drag-to-inspect rotor, handle, and spool.'),
-    '#9dd7c7',
-    {
-      stage,
-      kind: reelKind,
-      lineStrength: line.breakKg,
-      lineColor: deriveLineColor(line),
-      lineId: line.id
-    }
-  );
+  const buildReelPreview = (mk, line, reelKind = activeReelKind(mk), stage = 'reel') => {
+    const isIceInline = mk === 'ice' && stage === 'reel';
+    const reelTitleZh = isIceInline
+      ? '高精直落前打冰钓轮'
+      : reelKind === 'conv'
+        ? 'CNC 窄杯深海慢摇鼓轮'
+        : reelKind === 'bait'
+          ? '低重心 DC 数控水滴轮'
+          : reelKind === 'fly'
+            ? 'CNC 大轴心溪流飞蝇轮'
+            : '2500 型冷锻纺车轮';
+    const reelTitleEn = isIceInline
+      ? 'Inline Free-Fall Ice Reel'
+      : reelKind === 'conv'
+        ? 'CNC Narrow-Spool Jigging Drum'
+        : reelKind === 'bait'
+          ? 'Low-Profile DC Baitcaster'
+          : reelKind === 'fly'
+            ? 'CNC Large-Arbor Fly Reel'
+            : '2500 Cold-Forged Spinning Reel';
+    const isLineStage = stage === 'line';
+    return makePreview(
+      'reel',
+      `${stage}:${mk}:${isIceInline ? 'inline' : reelKind}:${line.id}`,
+      isLineStage
+        ? Z(`${L(line)} · 承重 ${line.breakKg}kg`, `${L(line)} · ${line.breakKg}kg Test`)
+        : Z(`${reelTitleZh} · ${line.breakKg}kg`, `${reelTitleEn} · ${line.breakKg}kg`),
+      isLineStage
+        ? Z(`线径 ${lineDiameter(line.id).toFixed(3)}mm · 平行密绕零售线盘棚拍`, `${lineDiameter(line.id).toFixed(3)}mm precision level-wound retail spool`)
+        : Z('工业级 CNC 金属机身与线杯微距实拍', 'Industrial DSLR macro of CNC frame & spool'),
+      [
+        { label: isLineStage ? Z('盘体', 'Spool') : Z('线杯', 'Spool'), text: isLineStage ? Z('齐整平行卷绕 + 止线带', 'Flush parallel wind & keeper band') : Z('冷锻金属线杯精密排线', 'Cold-forged spool & neat lay') },
+        { label: Z('线规', 'Line'), text: Z(`${line.breakKg}kg ${L(line)}`, `${line.breakKg}kg ${L(line)}`) },
+        { label: isLineStage ? Z('材质', 'Material') : Z('轮型', 'Style'), text: isLineStage ? (line.id === 'l20' ? Z('100% 碳素隐形前导', '100% Fluorocarbon') : line.breakKg >= 20 ? Z('高密多股编织 PE', 'Multi-carrier PE braid') : Z('高透柔软原丝尼龙', 'Supple nylon monofilament')) : reelTitleZh },
+        { label: Z('线径', 'Diameter'), text: `${lineDiameter(line.id).toFixed(3)}mm` }
+      ],
+      Z('六阶线盘与五大旗舰渔轮均配备 1 对 1 工业单反微距精拍。', 'Every line tier and flagship reel features its dedicated 1-to-1 DSLR studio macro.'),
+      '#9dd7c7',
+      {
+        stage,
+        mode: mk,
+        kind: reelKind === 'inline' ? 'spin' : reelKind,
+        reelStyle: isIceInline ? 'inline' : reelKind,
+        lineStrength: line.breakKg,
+        lineColor: deriveLineColor(line),
+        lineId: line.id
+      }
+    );
+  };
+
+  const buildFloatPreview = (skin) => {
+    const isNight = skin.id === 'rg' || skin.id === 'rb';
+    return makePreview(
+      'float',
+      `float:${skin.id}`,
+      isNight
+        ? Z(`光纤夜光立漂 · ${L(skin)}尾`, `Luminous Night Float · ${L(skin)}`)
+        : Z(`孔雀羽漆艺立漂 · ${L(skin)}尾`, `Peacock-Quill Urushi Float · ${L(skin)}`),
+      isNight
+        ? Z('35:1 超细纳米漂身 · 柔光双色电子光纤漂尾', '35:1 slender nano body · dual-tone fiber-optic night antenna')
+        : Z('35:1 严选去壳孔雀羽漂身 · 一目一色高亮玻纤尾', '35:1 stripped peacock quill · segmented high-vis fiberglass antenna'),
+      [
+        { label: Z('细长比', 'Ratio'), text: Z('严格 35:1 竞技细身', 'True 35:1 tournament taper') },
+        { label: Z('漂尾', 'Antenna'), text: `${L(skin)} · 1.0mm` },
+        { label: Z('漂脚', 'Foot'), text: Z('1.2mm 笔直哑光碳脚', '1.2mm straight matte carbon foot') },
+        { label: Z('场景', 'Scene'), text: isNight ? Z('黄昏 / 夜钓高辨识', 'Dusk & night high-vis') : Z('日间清波抓顿口', 'Crisp daytime bite reading') }
+      ],
+      Z('日间孔雀羽立漂与夜间光纤立漂均按 35:1 真实细长比平躺棚拍。', 'Daytime peacock-quill and night fiber-optic floats photographed at true 35:1 slenderness.'),
+      '#f3c998',
+      {
+        skinId: skin.id,
+        mode: 'tai',
+        floatShowcase: true
+      }
+    );
+  };
 
   const buildHookPreview = (mk, hookDef) => {
+    const isSabiki = !!hookDef.sabiki || hookDef.id === 'sabiki';
     if (mk === 'tai') {
+      const isHeavyIseama = !isSabiki && (hookDef.id === 'h8' || hookDef.id === 'h12' || hookDef.max >= 12);
       return makePreview(
         'float-rig',
-        `float:${profile.settings.floatSkin || 'ry'}:${hookDef.id}`,
-        Z('孔雀羽立漂 · 双钩实装', 'Float rig with twin-hook balance'),
-        Z(`${L(hookDef)} 与清透水柱调漂联动`, `${L(hookDef)} tied into the float rig`),
+        `hook:tai:${hookDef.id}`,
+        isSabiki
+          ? Z(`小竹荚纯裸六枚细钩 · ${L(hookDef)}`, `Ko-Aji Bare 6-Hook Row · ${L(hookDef)}`)
+          : isHeavyIseama
+            ? Z(`黑镍锻打伊势尼裸钩 · ${L(hookDef)}`, `Forged Black-Nickel Iseama · ${L(hookDef)}`)
+            : Z(`金袖细条纯裸钩 · ${L(hookDef)}`, `Gold Sode Finesse Bare Hook · ${L(hookDef)}`),
+        isSabiki
+          ? Z('0.75mm 防锈锡银细钢丝 · 专攻白条麦穗入活饵桶', '0.75mm tin-silver fine wire hooks for baitfish')
+          : isHeavyIseama
+            ? Z('1.35mm 扁打强力粗钩条 · 专克老坑大鲤大青', '1.35mm cold-forged heavy wire for trophy carp')
+            : Z('0.65mm 轻盈细钢丝平打柄 · 鲫鱼轻吸即入嘴', '0.65mm light wire spade-end Sode for wary crucian'),
         [
-          { label: Z('漂尾', 'Tip'), text: Z('高亮目数尾段', 'High-visibility tip bands') },
           { label: Z('钩型', 'Hook'), text: L(hookDef) },
-          { label: Z('状态', 'Tune'), text: Z(`调${(profile.floatTune || { tiao: 4 }).tiao} 钓${(profile.floatTune || { diao: 2 }).diao}`, `Set ${(profile.floatTune || { tiao: 4 }).tiao} / Fish ${(profile.floatTune || { diao: 2 }).diao}`) },
-          { label: Z('焦点', 'Focus'), text: Z('浮漂、子线、钩尖一眼看懂', 'Float, leader and hook in one glance') }
+          { label: Z('线径', 'Wire'), text: isSabiki ? '0.75mm Tin' : isHeavyIseama ? '1.35mm Black-Ni' : '0.65mm Satin Gold' },
+          { label: Z('适口', 'Target'), text: `${hookDef.min < 0.05 ? '0.02' : hookDef.min}–${hookDef.max}kg` },
+          { label: Z('状态', 'Tune'), text: Z(`配 调${(profile.floatTune || { tiao: 4 }).tiao}钓${(profile.floatTune || { diao: 2 }).diao}`, `Set ${(profile.floatTune || { tiao: 4 }).tiao} / Fish ${(profile.floatTune || { diao: 2 }).diao}`) }
         ],
-        Z('台钓卡悬停时会同步切到这套立漂小景。', 'Hovering float cards sends the showroom to this tuned float rig.'),
+        Z('100% 纯裸金属鱼钩微距棚拍（零绑线干扰），钩条粗细与弯门一目了然。', '100% bare metal hook DSLR macro for crystal-clear wire gauge and gape comparison.'),
         '#f3c998',
         {
           skinId: profile.settings.floatSkin || 'ry',
-          hookScale: hookDef.sabiki ? 0.58 : hookDef.max > 10 ? 0.98 : hookDef.max > 3 ? 0.86 : 0.74,
+          hookScale: isSabiki ? 0.58 : hookDef.max > 10 ? 0.98 : hookDef.max > 3 ? 0.86 : 0.74,
           hookId: hookDef.id,
+          hookMax: hookDef.max,
           hookName: L(hookDef),
+          sabiki: isSabiki,
+          preferBareHook: true,
           mode: mk
         }
       );
@@ -2162,132 +2571,176 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     if (mk === 'sea') {
       return makePreview(
         'sea-rig',
-        `sea-rig:${hookDef.id}`,
-        Z(`活饵圆钩组 · ${L(hookDef)}`, `Live-bait circle rig · ${L(hookDef)}`),
-        Z('圆钩、夜光珠、活饵前导实景', 'Circle hook, bead and leader detail'),
+        isSabiki ? 'hook:sea:sabiki' : `sea-rig:${hookDef.id}`,
+        isSabiki
+          ? Z(`海钓取饵六枚细钩 · ${L(hookDef)}`, `Saltwater Baitfish Hooks · ${L(hookDef)}`)
+          : Z(`远海内弯重型圆钩 · ${L(hookDef)}`, `Offshore Inline Circle Hook · ${L(hookDef)}`),
+        isSabiki
+          ? Z('0.75mm 锡银防蚀裸钩 · 快速钓获沙丁竹荚活饵', '0.75mm anti-corrosion bare baitfish hooks')
+          : Z('1.8mm 黑镍冷锻圆钩 · 90° 内弯锁死大鱼嘴角', '1.8mm forged inline circle hook locks jaw corner cleanly'),
         [
           { label: Z('钩号', 'Hook'), text: L(hookDef) },
           { label: Z('适口', 'Target'), text: `${hookDef.min < 0.05 ? '0.02' : hookDef.min}–${hookDef.max}kg` },
-          { label: Z('组件', 'Components'), text: Z('夜光珠 + 活饵前导', 'Lume bead + live-bait leader') },
-          { label: Z('用途', 'Use'), text: Z('铁板 / 活饵 / 串钩兼容', 'Jig, live bait, or sabiki-ready') }
+          { label: Z('钢丝', 'Wire'), text: isSabiki ? '0.75mm Ko-Aji' : '1.8mm Mutu Circle' },
+          { label: Z('用途', 'Use'), text: isSabiki ? Z('群钓活沙丁/竹荚', 'Catch live baitfish') : Z('挂活鱼博金枪石斑', 'Live-bait pelagic & reef') }
         ],
-        Z('当切换海钓钩组时，顶部橱窗会切到重型前导和圆钩视角。', 'Sea-hook cards switch the showroom to a heavy offshore rig angle.'),
+        Z('远海重型内弯圆钩与取饵小钩均采用纯裸钩工业微距实拍。', 'Heavy inline circle hooks and Ko-Aji bait hooks shown in bare-metal macro.'),
         '#f3c998',
-        { hookId: hookDef.id, hookName: L(hookDef), mode: mk, sabiki: !!hookDef.sabiki }
+        { hookId: hookDef.id, hookMax: hookDef.max, hookName: L(hookDef), mode: mk, sabiki: isSabiki }
       );
     }
     if (mk === 'ice') {
       return makePreview(
         'ice-rig',
         `ice-rig:${hookDef.id}`,
-        Z(`冰钓弹簧梢 · ${L(hookDef)}`, `Ice spring-bobber rig · ${L(hookDef)}`),
-        Z('弹簧梢与小铁板微景合体', 'Spring bobber and micro jig mini-stage'),
+        Z(`冰钓钨金水滴钩 · ${L(hookDef)}`, `Tungsten Teardrop Ice Jig Hook · ${L(hookDef)}`),
+        Z('4mm 高比重切面钨金头 · 0.70mm 细刺黑镍裸钩', '4mm high-density faceted tungsten head on 0.70mm fine wire'),
         [
-          { label: Z('梢尖', 'Tip'), text: Z('细灵弹簧梢信号', 'Sensitive spring strike signal') },
+          { label: Z('材质', 'Head'), text: Z('高密度钨合金快沉', 'Fast-drop solid tungsten') },
           { label: Z('钩号', 'Hook'), text: L(hookDef) },
-          { label: Z('控层', 'Depth'), text: Z('冰洞垂直细抖', 'Vertical ice cadence') },
-          { label: Z('亮点', 'Focus'), text: Z('停顿瞬间的轻口识别', 'Pause-bite visibility') }
+          { label: Z('适口', 'Target'), text: `${hookDef.min < 0.05 ? '0.02' : hookDef.min}–${hookDef.max}kg` },
+          { label: Z('亮点', 'Focus'), text: Z('严冬轻口一吸即入', 'Effortless winter inhale') }
         ],
-        Z('冰钓卡片会把顶部橱窗切到弹簧梢和小铁板组合。', 'Ice cards highlight the spring tip and micro jig pairing.'),
+        Z('三色哑光钨金水滴冰钓裸钩平躺微距棚拍，直击深冰层河鲈梭鲈。', 'Bare tungsten teardrop micro-jig hooks in brushed tungsten, copper & brass.'),
         '#d0d7ff',
-        { hookId: hookDef.id, hookName: L(hookDef), mode: mk }
+        { hookId: hookDef.id, hookMax: hookDef.max, hookName: L(hookDef), mode: mk }
       );
     }
     return makePreview(
       'hook',
       `hook:${mk}:${hookDef.id}`,
-      Z(`${L(hookDef)} 钩型特写`, `${L(hookDef)} hook detail`),
-      Z('钩门、钩尖与线结角度预览', 'Gap, point and knot angle preview'),
+      Z(`${L(hookDef)} 纯裸钩微距`, `${L(hookDef)} Bare Hook Macro`),
+      Z('高碳钢丝直径、钩门弧度与锥形针尖实拍', 'High-carbon wire gauge, bend & conical point macro'),
       [
         { label: Z('钩号', 'Size'), text: L(hookDef) },
         { label: Z('适口', 'Target'), text: `${hookDef.min < 0.05 ? '0.02' : hookDef.min}–${hookDef.max}kg` },
-        { label: Z('用途', 'Use'), text: hookDef.sabiki ? Z('成串诱小鱼入桶', 'Sabiki for baitfish') : Z('单钩直观展示', 'Single-hook clean view') },
-        { label: Z('结构', 'Build'), text: Z('弯门与刺点便于对比', 'Easy hook-gap comparison') }
+        { label: Z('用途', 'Use'), text: isSabiki ? Z('成串诱小鱼入桶', 'Sabiki for baitfish') : Z('纯裸单钩精密对比', 'Bare single-hook view') },
+        { label: Z('结构', 'Build'), text: Z('内凹微倒刺 + 锥尖', 'Micro-barb & needle point') }
       ],
-      Z('不同钩号会在顶部橱窗保持同视角切换，便于直接比大小。', 'Switching hook sizes keeps the same showroom angle for easy size comparison.'),
+      Z('不同钩号按真实钢丝线径切换金袖细钩或黑镍锻造强力钩。', 'Automatically pairs fine-wire Sode or heavy forged Iseama macro by hook size.'),
       '#f3c998',
       {
         mode: mk,
-        hookScale: hookDef.sabiki ? 0.65 : hookDef.max > 10 ? 1.15 : hookDef.max > 4 ? 0.94 : 0.78,
+        hookScale: isSabiki ? 0.65 : hookDef.max > 10 ? 1.15 : hookDef.max > 4 ? 0.94 : 0.78,
         hookId: hookDef.id,
+        hookMax: hookDef.max,
         hookName: L(hookDef),
-        sabiki: !!hookDef.sabiki
+        sabiki: isSabiki
       }
     );
   };
 
-  const buildLurePreview = (item, kind = 'lure') => {
+  const buildLurePreview = (item, kind = 'lure', modeOverride = null) => {
     const id = item.id;
+    const effMode = modeOverride || targetMode;
     const family = kind === 'fly' ? 'fly' : 'lure';
-    const key = `${family}:${id}`;
+    const key = family === 'lure' && (id === 'pencil' || (id === 'popper' && effMode === 'sea'))
+      ? `lure:sea:${id}`
+      : `${family}:${id}`;
     const callouts = family === 'fly'
       ? [
-        { label: Z('羽材', 'Fibres'), text: id === 'dry' ? Z('干毛翅与鹿毛尾', 'Dry-fly wing & tail') : id === 'nymph' ? Z('若虫金头与配重', 'Weighted bead-head nymph') : Z('飘带与拟小鱼轮廓', 'Streamer profile & tail') },
+        { label: Z('羽材', 'Fibres'), text: id === 'dry' ? Z('#14 灰公鸡颈毛干蝇', '#14 Grizzly hackle Adams dry') : id === 'nymph' ? Z('#12 铜钨珠头雉尾若虫', '#12 Copper tungsten pheasant nymph') : Z('#8 鹿毛白腹拟小鱼流苏', '#8 Olive-white bucktail streamer') },
         { label: Z('目标层', 'Layer'), text: id === 'dry' ? Z('水膜表层', 'Surface film') : id === 'nymph' ? Z('贴底漂流', 'Near-bottom drift') : Z('深潭掠食层', 'Predator depth lane') },
-        { label: Z('亮点', 'Focus'), text: Z('纤维、金葱与钩型细节', 'Fibres, flash, and hook detail') },
-        { label: Z('手感', 'Feel'), text: Z('顶部橱窗支持 360° 看羽材层次', 'Drag the showroom to inspect layered materials') }
+        { label: Z('工艺', 'Craft'), text: Z('手工绑制三联溪流毛钩实拍', 'Hand-tied trout fly trio macro') },
+        { label: Z('视角', 'View'), text: Z('高清棚拍与 3D 羽材双检视', 'DSLR macro & 3D inspect') }
       ]
       : [
-        { label: Z('本体', 'Body'), text: id === 'minnow' ? Z('米诺侧闪反光体', 'Minnow flash flank') : id === 'popper' ? (targetMode === 'sea' ? Z('海钓撞水凹杯波爬', 'Offshore chugger cup') : Z('黑金雷强蛙 / 水面激浪体', 'Black-gold Raigyo frog / topwater body')) : id === 'spinner' ? Z('旋转亮片刀叶', 'Spinner blade & wire arm') : id === 'softbait' ? Z('德州钓组绿南瓜软虫 + 子弹铅', 'Texas-rig green pumpkin worm & bullet weight') : id === 'vib' ? Z('VIB 高频震颤体', 'VIB vibration body') : id === 'jig' ? Z('海钓铁板全息涂层', 'Metal jig holo finish') : Z('立体拟饵局部', '3D lure detail') },
-        { label: Z('钩组', 'Hooks'), text: id === 'softbait' ? Z('曲柄防挂钩藏尖配装', 'Weedless offset worm hook') : id === 'popper' && targetMode !== 'sea' ? Z('贴身双钩专克荷叶草洞黑鱼', 'Twin weedless hooks for snakehead pads') : Z('别针 / 分环 / 三本钩清晰可见', 'Snap, rings, and trebles clearly staged') },
-        { label: Z('泳层', 'Lane'), text: id === 'popper' ? Z('水面草区炸水', 'Topwater strike') : id === 'softbait' ? Z('乱石草底精细跳底', 'Bottom Texas hop') : Z('中层到全层', 'Mid to all water columns') },
-        { label: Z('涂装', 'Finish'), text: Z('高定棚拍精图与 3D 模组双检视', 'Couture still shot & live 3D inspect') }
+        { label: Z('本体', 'Body'), text: id === 'minnow' ? Z('95mm 香鱼鳞片悬浮米诺 + 1.2mm 薄舌板', '95mm Ayu suspending minnow & 1.2mm clear lip') : (id === 'popper' || id === 'pencil') ? (effMode === 'sea' ? Z('150mm 飞鱼红杯波爬 & 170mm 沙丁铅笔双拼', '150mm flying-fish popper & 170mm sardine stickbait') : Z('黑金雷强蛙 · 荷叶草洞防挂体', 'Black-gold Raigyo weedless frog')) : id === 'spinner' ? Z('10.5g 锤纹金柳叶 + 银水滴双亮片复合饵', '3/8oz hammered gold willow & nickel tandem spinnerbait') : id === 'softbait' ? Z('绿南瓜螺纹软虫 · 德州防挂钓组', 'Green-pumpkin ribbed softbait') : id === 'vib' ? Z('70mm 黄铜青鳞扁体无舌板 VIB', '70mm brass-shad flat-sided lipless VIB') : id === 'jig' ? Z('150g 夜光斑马纹 & 180g 银粉双慢摇铁板', '150g luminous zebra & 180g silver-pink slow jigs') : Z('工业级拟饵平躺棚拍', 'Industrial flat-lay lure macro') },
+        { label: Z('钩组', 'Hooks'), text: id === 'softbait' ? Z('曲柄防挂钩藏尖配装', 'Weedless offset worm hook') : id === 'popper' && effMode !== 'sea' ? Z('贴身双钩专克荷叶黑鱼', 'Twin weedless hooks for snakehead') : id === 'jig' ? Z('一体冲压不锈钢八字环眼', 'Integrated stainless figure-8 eyelets') : id === 'spinner' ? Z('#3/0 黑镍锻打单钩 + 转环', 'Forged #3/0 single hook & bearing swivel') : Z('4mm 双圈 + 平躺黑镍三本钩', '4mm split rings & flat-resting #6 trebles') },
+        { label: Z('泳层', 'Lane'), text: (id === 'popper' || id === 'pencil') ? Z('表层炸水诱爆', 'Topwater strike') : id === 'softbait' ? Z('乱石草底精细跳底', 'Bottom hop') : id === 'jig' ? Z('22–95m 深海飘落截杀', 'Deep-water flutter fall') : Z('中层抽停 / 匀速搜索', 'Mid-water search') },
+        { label: Z('呈现', 'Stage'), text: Z('重力自然平躺 · 1:1 真实五金比例', 'Natural gravity flat-lay · true hardware scale') }
       ];
     return makePreview(
       family,
-      `${key}:${targetMode}`,
-      id === 'popper' && targetMode !== 'sea'
-        ? Z(`${L(item)} · 黑金雷强蛙特装`, `${L(item)} · Raigyo Frog Couture`)
+      key,
+      id === 'popper' && effMode !== 'sea'
+        ? Z(`${L(item)} · 黑金雷强蛙`, `${L(item)} · Raigyo Frog`)
         : id === 'softbait'
-          ? Z(`${L(item)} · 德州绿南瓜钓组`, `${L(item)} · Green-Pumpkin Texas Rig`)
+          ? Z(`${L(item)} · 绿南瓜软饵`, `${L(item)} · Green-Pumpkin Softbait`)
           : L(item),
       family === 'fly'
-        ? Z('山溪毛钩微距拆解', 'Stream-fly macro breakdown')
-        : Z('单品高定精拍 / 3D 拟饵双视角', 'Couture macro still & 3D lure showcase'),
+        ? Z('手工绑制干蝇 · 若虫 · 流苏毛钩微距实拍', 'Hand-tied dry, nymph & streamer DSLR macro')
+        : Z('工业单反重力平躺微距实拍 / 3D 双视角', 'True-scale flat-lay DSLR macro & 3D inspect'),
       callouts,
-      Z('悬停不同拟饵时，顶部橱窗会保留同一舞台方便横向比较。', 'Hovering different lures keeps the same showroom stage for fast side-by-side comparison.'),
+      Z('全部硬饵、亮片、软虫、铁板与飞蝇均配备 1 对 1 工业微距精拍。', 'Every hardbait, spinnerbait, softplastic, metal jig and fly has its 1-to-1 DSLR macro.'),
       family === 'fly' ? '#d8c4f4' : '#9fd8ef',
       family === 'fly'
-        ? { flyId: id, mode: targetMode }
-        : { lureId: id, mode: targetMode }
+        ? { flyId: id, mode: effMode }
+        : { lureId: id, mode: effMode }
     );
   };
 
-  const buildBaitPreview = (id, title, extra = {}) => makePreview(
-    extra.live ? 'live-bait' : 'bait',
-    `${extra.live ? 'live' : 'bait'}:${id}:${extra.bucket ? 'bucket' : 'item'}`,
-    title,
-    extra.bucket
-      ? Z('增氧桶与鲜活饵料真实 3D 微景', 'Aerated live-bait 3D micro-scene')
-      : Z('真实 3D 饵料转台缩略图', 'True 3D bait turntable thumbnail'),
+  const buildBaitPreview = (id, title, extra = {}) => {
+    const isMarket = !!extra.market;
+    const isLive = !!extra.live;
+    const family = isMarket ? 'market' : isLive ? 'live-bait' : 'bait';
+    const key = isMarket
+      ? `market:${id}`
+      : isLive
+        ? `live:${id}`
+        : `bait:${extra.bucket ? 'bucket' : id}`;
+    return makePreview(
+      family,
+      key,
+      title,
+      isMarket
+        ? Z('304 不锈钢碎冰海鲜饵盘实拍', 'Brushed 304 stainless crushed-ice seafood tray')
+        : extra.bucket
+          ? Z('清透富氧微泡活饵舱实拍', 'Crystal oxygenated micro-bubble live well')
+          : Z('1:1 垂钓自然饵料微距棚拍', '1-to-1 natural hook-bait DSLR macro'),
+      [
+        { label: Z('形态', 'Form'), text: isMarket ? Z('碎冰保鲜整只海产', 'Whole chilled marine bait on flake ice') : extra.bucket ? Z('打氧微泡 + 鲜活游姿', 'Fine aeration bubbles & lively swim') : Z('真实颗粒纤维微距质感', 'Crisp natural grain & fiber macro') },
+        { label: Z('用途', 'Use'), text: extra.note || Z('挂钩 / 诱聚大物', 'Hook bait & predator magnet') },
+        { label: Z('呈现', 'Studio'), text: Z('1600×1000 单品独立精拍', '1600×1000 dedicated studio shot') },
+        { label: Z('细节', 'Detail'), text: extra.detail || Z('零鱼钩零杂物纯净目录照', 'Clean unhooked catalog presentation') }
+      ],
+      Z('玉米、搓饵、蚯蚓、红虫、活晶虾、海淡活饵舱与海鲜冰盘均已独立单品化。', 'Dedicated 1-to-1 studio macros for sweetcorn, dough, worms, live shrimp, live tanks & seafood.'),
+      isLive ? '#c6dfb2' : '#f3d0aa',
+      {
+        baitId: extra.bucket ? 'bucket' : id,
+        liveId: isLive ? id : null,
+        marketId: isMarket ? id : null,
+        market: isMarket,
+        live: isLive,
+        mode: targetMode,
+        liveLook: isLive && SPECIES[id] ? SPECIES[id].look : null,
+        bucket: !!extra.bucket
+      }
+    );
+  };
+
+  const buildChumPreview = () => makePreview(
+    'chum',
+    'chum',
+    Z('秘制五谷南极虾打窝料', 'Artisan Grain & Krill Groundbait Chum'),
+    Z('甜玉米粒 · 麦麸 · 冻干南极虾粉 · 谷物颗粒打窝勺实拍', 'Sweetcorn, wheat bran, krill flakes & extruded grain pellets in bait scoop'),
     [
-      { label: Z('形态', 'Form'), text: extra.bucket ? Z('桶身半透 + 内部活体', 'Translucent bucket + live contents') : Z('拟真实体质感', 'Physical material fidelity') },
-      { label: Z('用途', 'Use'), text: extra.note || Z('钩饵 / 活饵 / 诱鱼展示', 'Hook bait, live bait, or attractor display') },
-      { label: Z('查看', 'Inspect'), text: Z('橱窗可拖拽 360° 观看', 'The showroom supports 360° drag inspection') },
-      { label: Z('细节', 'Detail'), text: extra.detail || Z('局部纹理更直观', 'Texture reads far more clearly') }
+      { label: Z('配方', 'Blend'), text: Z('整粒甜玉米 + 麦麸 + 虾粉颗粒', 'Whole corn, bran, krill & pellets') },
+      { label: Z('状态', 'Form'), text: Z('打窝勺 + 手捏紧实窝团', 'Angler scoop & compressed groundbait balls') },
+      { label: Z('库存', 'Stock'), text: Z(`当前持有 ×${profile.chum || 0} 团`, `Owned ×${profile.chum || 0} balls`) },
+      { label: Z('功效', 'Effect'), text: Z('快速聚鱼留窝，显著提口', 'Draws & holds big fish over your swim') }
     ],
-    Z('卡片里的 3D 缩略图会缓存，二次打开小铺也能立刻出现。', 'Rendered 3D thumbnails are cached so reopening the shop stays instant.'),
-    extra.live ? '#c6dfb2' : '#f3d0aa',
-    {
-      baitId: extra.bucket ? 'bucket' : id,
-      liveId: extra.live ? id : null,
-      liveLook: extra.live && SPECIES[id] ? SPECIES[id].look : null,
-      bucket: !!extra.bucket
-    }
+    Z('岸边右侧点击「打窝」即可投下五谷腥香窝团快速聚拢底层大鱼。', 'Toss chum balls waterside to concentrate carp and trophy bottom feeders.'),
+    '#f3d0aa',
+    { baitId: 'chum', mode: targetMode }
   );
 
   const buildLandingPreview = (item) => makePreview(
     'landing',
     `landing:${item.id}`,
     `${item.icon} ${Z(item.zh, item.en)}`,
-    Z('起鱼器械 3D 装备检视', 'Landing tool 3D inspection'),
+    item.id === 'harpoon'
+      ? Z('CNC 缎面钛金三叉头 + 22mm 3K 碳纤直柄局部实拍', 'CNC satin Ti-brass 3-prong head & 22mm 3K carbon shaft')
+      : item.id === 'gaff'
+        ? Z('8mm 冷锻 316 不锈钢提鱼钩头 + 3K 碳纤柄实拍', '8mm cold-forged 316 stainless hook head & 3K carbon pole')
+        : Z('深枪灰水滴铝圈 + 清透蜂窝硅胶护鳞深网兜实拍', 'Gunmetal teardrop hoop & clear hex fish-safe silicone mesh'),
     [
       { label: Z('器械', 'Tool'), text: Z(item.shortZh, item.shortEn) },
-      { label: Z('重点', 'Focus'), text: item.id === 'net' ? Z('软胶抄网与深兜轮廓', 'Rubber net and deep cradle') : item.id === 'gaff' ? Z('316 鹰嘴钩与 EVA 握把', 'Forged 316 hook and EVA grips') : Z('青铜脱镖鱼叉与尾绳', 'Bronze dart, shaft, and tail rope') },
+      { label: Z('工作头', 'Head'), text: item.id === 'harpoon' ? Z('13cm 缎面钛金三叉 + M8 锁套', '13cm satin Ti-gold fork & M8 ferrule') : item.id === 'gaff' ? Z('90mm 宽冷锻 316 提鱼弯钩', '90mm wide 316 marine lifting hook') : Z('40cm 水滴铝圈 + 软硅胶深兜', '40cm teardrop hoop & soft silicone bag') },
       { label: Z('策略', 'Strategy'), text: Z(item.subZh, item.subEn) },
-      { label: Z('质感', 'Finish'), text: Z('金属、木柄与织带层次分明', 'Metal, shaft, and wrap textures separated') }
+      { label: Z('竿柄', 'Shaft'), text: Z('22mm 真实比例 3K 哑光碳纤柄', 'True-scale 22mm matte 3K carbon shaft') }
     ],
-    Z('当你切换起鱼方案时，顶部橱窗会同步换成对应利器的大图。', 'Changing landing strategy swaps the showroom to the matching weapon immediately.'),
+    Z('切换起鱼方案时，顶部展台即刻呈现对应工作头与 3K 碳纤直柄微距棚拍。', 'Selecting a landing strategy displays its true-scale working head & 3K carbon shaft macro.'),
     '#f0bad0',
     { kind: item.id }
   );
@@ -2319,85 +2772,150 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     return buildRodPreview(targetMode, base, curLen, curPowObj);
   };
 
-  function renderMetricCell(metric) {
+  function renderSpecChip(metric) {
     if (!metric) return null;
-    return h('div', { class: 'arm-metric' },
-      h('span', { class: 'arm-metric-lbl' }, metric.label),
-      h('span', { class: 'arm-metric-val' }, metric.value));
+    return h('span', { class: 'arm-spec-chip' },
+      h('b', {}, metric.label),
+      metric.value);
   }
 
+  const STATUS_BADGE_RE = /^(当前尺段|Selected|装备中|Equipped|未拥有|Unowned|路亚使用中|Active|标配实装|已装上|当前钩号|水面备饵|Standby|深层主力|Deep Core|当前立漂|已挂别针|Clipped|已绑毛钩|Tied|挂钩中|On Hook|当前启用)$/i;
+
   function renderGearCard({ preview, active = false, title, badges = [], summary = '', metrics = [], price, action }) {
-    const visual = h('div', { class: 'arm-gear-visual', tabindex: 0 });
+    const cleanBadges = (badges || []).filter(Boolean);
+    const hasUnownedWarn = cleanBadges.some((b) => b.classList && b.classList.contains('warn') && /未拥有|Unowned/i.test(b.textContent || ''));
+    const actionTxt = action ? (action.textContent || '').trim() : '';
+    const isBuyUnlock = !active && action && action.classList && action.classList.contains('seal') && /^(购买并|去补买|Buy &|Buy$)/i.test(actionTxt) && !/再买|Spare|\+/i.test(actionTxt);
+    const visualStatus = active ? 'equipped' : (hasUnownedWarn || isBuyUnlock) ? 'locked' : '';
+
+    const visual = h('div', { class: 'arm-gear-visual' });
     if (preview) {
       previewStudio.attachThumbnail(visual, preview);
       if (preview.coutureUrl) {
         syncCoutureImgInHost(visual, preview.coutureUrl, 'img.arm-gear-art', 'arm-gear-art', preview.title || String(title || ''));
       }
     }
-    return h('div', bindPreview({ class: `cell arm-gear-card ${active ? 'on' : ''}`, title: summary || String(title || '') }, preview),
+    if (visualStatus === 'equipped') {
+      visual.append(h('span', { class: 'arm-visual-pill jade' }, Z('已装备', 'Equipped')));
+    } else if (visualStatus === 'locked') {
+      visual.append(h('span', { class: 'arm-visual-pill locked' }, Z('未解锁', 'Locked')));
+    }
+
+    const extraChips = cleanBadges.filter((b) => {
+      if (b.classList && b.classList.contains('fskin')) return true;
+      const txt = (b.textContent || '').trim();
+      return txt && !STATUS_BADGE_RE.test(txt);
+    });
+
+    if (action && action.classList && !action.classList.contains('sm')) {
+      action.classList.add('sm');
+    }
+
+    const previewKey = (preview && (preview.key || preview.title)) || String(title || '');
+    if (preview) {
+      const heroAct = {
+        status: visualStatus,
+        priceText: price ? (price.textContent || '').trim() : '',
+        btnText: actionTxt,
+        btnClass: action ? `${action.className}` : 'btn sm',
+        disabled: action ? !!action.disabled : false,
+        onTrigger: action && !action.disabled ? () => action.click() : null
+      };
+      preview._heroAction = heroAct;
+      if (previewKey) heroActionsByKey.set(previewKey, heroAct);
+    }
+
+    const isSelected = Boolean(featuredPreview && (featuredPreview.key || featuredPreview.title) === previewKey);
+    const cardIdx = cardAnimCursor++;
+    const cardEl = h('div', {
+      class: `cell arm-gear-card ${active ? 'on' : ''} ${isSelected ? 'is-selected' : ''} ${shouldAnimateCards ? 'is-entering' : ''}`.trim(),
+      'data-preview-key': previewKey,
+      tabindex: '0',
+      onclick: (e) => {
+        if (e.target && e.target.closest && e.target.closest('button, a, input')) return;
+        if (preview) {
+          sfx.click();
+          applyFeaturedPreview(preview, { welcomeFlourish: false, animateInfo: true });
+        }
+      },
+      onkeydown: (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === cardEl && preview) {
+          e.preventDefault();
+          sfx.click();
+          applyFeaturedPreview(preview, { welcomeFlourish: false, animateInfo: true });
+        }
+      }
+    },
       visual,
-      h('div', { class: 't' }, title, ...badges),
-      h('div', { class: 'arm-card-metrics' }, metrics.slice(0, 2).map(renderMetricCell)),
-      h('div', { class: 's' }, summary),
-      h('div', { class: 'row' }, price, action));
+      h('div', { class: 'arm-gear-body' },
+        h('div', { class: 'arm-gear-title', title: String(title || '') }, title),
+        h('div', { class: 'arm-gear-summary', title: summary || '' }, summary || ''),
+        h('div', { class: 'arm-gear-tags' }, ...metrics.slice(0, 2).map(renderSpecChip), ...extraChips),
+        h('div', { class: 'arm-gear-footbar' }, price, action))
+    );
+    cardEl.style.setProperty('--card-i', String(cardIdx));
+    return cardEl;
   }
 
   function renderPreviewShowcase() {
     const desc = featuredPreview || fallbackPreviewForState();
     featuredPreview = desc;
-    const [feel, scene] = previewNarrative(desc);
 
-    const canvasWrap = h('div', { class: 'arm-preview-canvas-wrap' });
-    const titleEl = h('h3', {}, desc.title);
+    const canvasWrap = h('div', { class: 'arm-preview-canvas-wrap arm-stage' });
+    const cornerPill = h('span', { class: 'arm-visual-pill' });
+    const kickerEl = h('div', { class: 'arm-preview-kicker' }, kickerForDesc(desc));
+    const titleEl = h('h3', {}, desc.title || '');
     const subtitleEl = h('div', { class: 'arm-preview-sub' }, desc.subtitle || '');
-    const line1El = h('div', { class: 'arm-preview-line' }, feel || '');
-    const line2El = h('div', { class: 'arm-preview-line muted' }, scene || desc.tip || '');
     const calloutsEl = h('div', { class: 'arm-preview-callouts' });
-    const tipEl = h('div', { class: 'arm-preview-tip' }, desc.tip || '');
+    const priceEl = h('span', { class: 'arm-preview-price' }, '');
+    const ctaBtn = h('button', {
+      type: 'button',
+      class: 'btn sm jade',
+      onclick: () => {
+        if (typeof activeHeroTrigger === 'function') activeHeroTrigger();
+      }
+    }, Z('当前在用', 'Equipped'));
     const stillBtn = h('button', {
       type: 'button',
       class: `arm-preview-mode ${previewViewMode === 'still' ? 'on' : ''}`,
+      'data-preview-mode': 'still',
       onclick: () => { sfx.click(); setPreviewViewMode('still'); }
-    }, Z('🖼️ 高清精拍', '🖼️ Still Shot'));
+    }, Z('📷 影棚精拍', '📷 Studio Shot'));
     const spinBtn = h('button', {
       type: 'button',
       class: `arm-preview-mode ${previewViewMode === '3d' ? 'on' : ''}`,
+      'data-preview-mode': '3d',
       onclick: () => { sfx.click(); setPreviewViewMode('3d'); }
-    }, Z('🔄 3D 细节把玩', '🔄 3D Inspect'));
+    }, Z('🔄 3D 微距', '🔄 3D Macro'));
+
     const info = h('div', { class: 'arm-preview-info' },
-      h('div', { class: 'arm-preview-head' },
-        h('div', { class: 'arm-preview-head-main' },
-          h('div', { class: 'arm-preview-kicker' }, '🔍 ', Z('微距名匠视角 / 滚轮可缩放', 'Macro craftsman framing / wheel to zoom')),
-          titleEl,
-          subtitleEl),
+      h('div', { class: 'arm-preview-toprow' },
+        kickerEl,
         h('div', { class: 'arm-preview-mode-toggle', role: 'tablist' }, stillBtn, spinBtn)),
-      h('div', { class: 'arm-preview-lines' }, line1El, line2El),
+      h('div', { class: 'arm-preview-head' },
+        titleEl,
+        subtitleEl),
       calloutsEl,
-      tipEl);
+      h('div', { class: 'arm-preview-actions' }, priceEl, ctaBtn));
 
     const shell = h('div', { class: 'arm-preview-stage' }, canvasWrap, info);
     previewChrome = {
       canvasWrap,
+      cornerPill,
+      infoEl: info,
+      kicker: kickerEl,
       title: titleEl,
       subtitle: subtitleEl,
-      line1: line1El,
-      line2: line2El,
       callouts: calloutsEl,
-      tip: tipEl,
+      priceEl,
+      ctaBtn,
       viewBtns: { still: stillBtn, spin: spinBtn }
     };
-    applyFeaturedPreview(desc);
-    requestAnimationFrame(() => {
-      if (!canvasWrap.isConnected) return;
-      previewStage = previewStudio.mountStage(canvasWrap, featuredPreview || desc);
-      if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
-      const activeDesc = featuredPreview || desc;
-      if (activeDesc && activeDesc.coutureUrl) {
-        syncCoutureImgInHost(canvasWrap, activeDesc.coutureUrl, 'img.arm-preview-still-img', 'arm-preview-still-img', activeDesc.title);
-      }
-    });
+    previewStage = previewStudio.mountStage(canvasWrap, desc);
+    canvasWrap.append(cornerPill);
+    if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
     return shell;
-  };
+  }
 
   const refreshLiveRigIfSafe = () => {
     dirtyLive = true;
@@ -2431,9 +2949,22 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   });
 
   ui.modal((paper, close) => {
+    paper.id = 'armory';
     paper.classList.add('arm-paper');
+    paper.style.removeProperty('width');
     const root = h('div', { class: 'arm-root' });
     paper.append(root);
+
+    const headHost = h('header', { class: 'arm-head' });
+    const scrollBox = h('div', { class: 'arm-scroll' });
+    const topBarHost = h('div', { class: 'arm-topbar-slot' });
+    const rigBarHost = h('div', { class: 'arm-rigbar-slot' });
+    const heroStageEl = renderPreviewShowcase();
+    const catsHost = h('div', { class: 'arm-cats-slot' });
+    const sectionsHost = h('div', { class: 'arm-sections' });
+    sectionsHostRef = sectionsHost;
+    scrollBox.append(topBarHost, rigBarHost, catsHost, heroStageEl, sectionsHost);
+    root.append(headHost, scrollBox);
 
     function getRigSummary(mk) {
       const g = GEAR[mk] || GEAR.tai;
@@ -2615,35 +3146,102 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       return { steps, health };
     }
 
-    function renderRigFlowStrip() {
-      const { steps, health } = getRigSummary(targetMode);
-      const chainNodes = [];
-      steps.forEach((st, idx) => {
-        if (idx > 0) {
-          chainNodes.push(
-            h('div', { class: 'arm-rig-arrow', 'aria-hidden': 'true' },
-              h('span', {}, '┄▶'))
-          );
-        }
-        const isActive = cat === st.cat;
-        chainNodes.push(
+    function renderHeaderBar(spotLabel, modeLabel, coinTxt) {
+      return [
+        h('div', { class: 'arm-title-wrap' },
+          h('h2', {}, Z('🎣 渔具中心', '🎣 Tackle Hub')),
+          h('span', { class: 'arm-spot-meta' }, Z(
+            `当前钓位：${spotLabel}${modeLabel ? ` · 手持 ${modeLabel}` : ''}`,
+            `Spot: ${spotLabel}${modeLabel ? ` · ${modeLabel}` : ''}`
+          ))),
+        h('div', { class: 'arm-head-right' },
+          renderSlimAccentPicker(h, zh),
+          h('div', { class: 'arm-wallet' },
+            h('span', {}, Z('金币', 'Coins')),
+            h('b', {}, `🪙 ${coinTxt}`)))
+      ];
+    }
+
+    function renderTopCapsules() {
+      return h('div', { class: 'arm-top-capsules' },
+        h('div', { class: 'arm-methods-group' },
+          h('span', { class: 'arm-methods-lbl' }, Z('钓法：', 'Method:')),
+          h('div', { class: 'arm-method-pills', role: 'tablist' },
+            METHOD_KEYS.map((mk) => {
+              const isCur = mk === targetMode;
+              const isLive = mk === game.modeId;
+              return h('button', {
+                type: 'button',
+                role: 'tab',
+                'aria-selected': isCur ? 'true' : 'false',
+                class: `arm-mpill ${isCur ? 'on' : ''}`,
+                'data-mk': mk,
+                onclick: () => {
+                  if (targetMode === mk) return;
+                  sfx.click();
+                  targetMode = mk;
+                  cat = normalizeWorkbenchCategory(mk, cat);
+                  featuredPreview = fallbackPreviewForState();
+                  paint({ preserveScroll: true });
+                  const btn = root.querySelector(`.arm-mpill[data-mk="${mk}"]`);
+                  if (btn) springPop(btn, 0.94, 1.04);
+                }
+              },
+              h('span', {}, `${METHOD_ICONS[mk] || ''} ${L(MODES[mk])}`),
+              isLive ? h('span', { class: 'arm-mpill-live' }, Z('手持', 'Live')) : null);
+            }))),
+        h('div', { class: 'arm-mode-capsule', role: 'tablist' },
           h('button', {
             type: 'button',
-            class: `arm-rig-card ${st.pastel} ${isActive ? 'active' : ''}`,
-            'data-rig-step': st.key,
+            class: `arm-maintab ${tab === 'mine' ? 'on' : ''}`,
+            'data-arm-tab': 'mine',
+            role: 'tab',
+            'aria-selected': tab === 'mine' ? 'true' : 'false',
             onclick: () => {
-              sfx.click();
-              cat = st.cat;
-              pendingBounceStep = st.key;
-              paint();
+              if (tab !== 'mine') {
+                sfx.click();
+                tab = 'mine';
+                paint({ preserveScroll: true });
+              }
             }
-          },
-          h('div', { class: 'arm-rc-step' },
-            h('span', {}, st.stepLbl),
-            h('span', { class: 'arm-rc-edit' }, isActive ? Z('查看中', 'Viewing') : Z('点此换 ›', 'Change ›'))),
-          h('div', { class: 'arm-rc-main' }, st.main),
-          h('div', { class: 'arm-rc-sub' }, st.sub))
-        );
+          }, Z('🎒 我的钓箱', '🎒 Tackle Box')),
+          h('button', {
+            type: 'button',
+            class: `arm-maintab ${tab === 'shop' ? 'on shop-on' : ''}`,
+            'data-arm-tab': 'shop',
+            role: 'tab',
+            'aria-selected': tab === 'shop' ? 'true' : 'false',
+            onclick: () => {
+              if (tab !== 'shop') {
+                sfx.click();
+                tab = 'shop';
+                paint({ preserveScroll: true });
+              }
+            }
+          }, Z('🏪 渔具商店', '🏪 Tackle Shop'))));
+    }
+
+    function renderRigFlowStrip() {
+      const { steps, health } = getRigSummary(targetMode);
+      const chainNodes = steps.map((st) => {
+        const isActive = cat === st.cat;
+        return h('button', {
+          type: 'button',
+          class: `arm-rig-card ${st.pastel} ${isActive ? 'active' : ''}`,
+          'data-rig-step': st.key,
+          onclick: () => {
+            sfx.click();
+            cat = st.cat;
+            featuredPreview = fallbackPreviewForState();
+            pendingBounceStep = st.key;
+            paint({ preserveScroll: true });
+          }
+        },
+        h('div', { class: 'arm-rc-step' },
+          h('span', {}, st.stepLbl),
+          h('span', { class: 'arm-rc-edit' }, isActive ? Z('查看中', 'Viewing') : Z('换装 ›', 'Open ›'))),
+        h('div', { class: 'arm-rc-main' }, st.main),
+        h('div', { class: 'arm-rc-sub' }, st.sub));
       });
 
       const healthEl = h(health.jumpCat ? 'button' : 'div', {
@@ -2652,8 +3250,9 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         onclick: health.jumpCat ? () => {
           sfx.click();
           cat = health.jumpCat;
+          featuredPreview = fallbackPreviewForState();
           pendingBounceStep = health.bounceKey;
-          paint();
+          paint({ preserveScroll: true });
         } : undefined
       }, health.text);
 
@@ -2661,129 +3260,30 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         h('div', { class: 'arm-rig-top' },
           h('div', { class: 'arm-rig-heading' },
             h('span', {}, Z(`✨ 一线到底 · ${L(MODES[targetMode])}装配链路`, `✨ Visual Rig Flow · ${L(MODES[targetMode])}`)),
-            h('span', { class: 'arm-rig-hint' }, Z('点击任意环节卡立刻定位换装', 'Click any card to jump & equip'))),
+            h('span', { class: 'arm-rig-hint' }, Z('点任意环节切换分类并同步展台', 'Tap any step to focus & preview'))),
           healthEl),
         h('div', { class: 'arm-rig-chain' }, chainNodes));
     }
 
-    function renderSidebar(spotLabel, modeLabel, coinTxt, close) {
-      const { steps, health } = getRigSummary(targetMode);
-      const healthEl = h(health.jumpCat ? 'button' : 'div', {
-        type: health.jumpCat ? 'button' : undefined,
-        class: `arm-health-pill ${health.tone} ${health.jumpCat ? 'clickable' : ''}`,
-        onclick: health.jumpCat ? () => {
-          sfx.click();
-          cat = health.jumpCat;
-          pendingBounceStep = health.bounceKey;
-          paint();
-        } : undefined
-      }, health.text);
-
-      const nav = h('div', { class: 'arm-side-nav' }, steps.map((st) => {
-        const isActive = cat === st.cat;
+    function renderCategoryPills() {
+      const cats = categoriesForMode(targetMode);
+      return h('div', { class: 'arm-cats', role: 'tablist' }, cats.map(([cKey, zhLbl, enLbl]) => {
+        const isOn = cat === cKey;
         return h('button', {
           type: 'button',
-          class: `arm-side-step ${st.pastel} ${isActive ? 'active' : ''}`,
-          'data-rig-step': st.key,
+          role: 'tab',
+          'aria-selected': isOn ? 'true' : 'false',
+          class: `arm-cat ${isOn ? 'on' : ''}`,
+          'data-arm-cat': cKey,
           onclick: () => {
+            if (cat === cKey) return;
             sfx.click();
-            cat = st.cat;
-            pendingBounceStep = st.key;
-            paint();
+            cat = cKey;
+            featuredPreview = fallbackPreviewForState();
+            paint({ preserveScroll: true });
           }
-        },
-        h('div', { class: 'arm-rc-step' },
-          h('span', {}, st.stepLbl),
-          h('span', { class: 'arm-rc-edit' }, isActive ? Z('查看中', 'Viewing') : Z('点此换', 'Open'))),
-        h('div', { class: 'arm-rc-main' }, st.main),
-        h('div', { class: 'arm-rc-sub' }, st.sub));
+        }, Z(zhLbl, enLbl));
       }));
-
-      return h('aside', { class: 'arm-sidebar' },
-        h('div', { class: 'arm-side-top' },
-          h('div', { class: 'arm-side-brand' },
-            h('h2', {}, Z('🎣 渔具中心', '🎣 Tackle Hub')),
-            h('div', { class: 'arm-side-note' }, Z(
-              `当前钓位：${spotLabel}${modeLabel ? ` · 手持 ${modeLabel}` : ''}`,
-              `Spot: ${spotLabel}${modeLabel ? ` · ${modeLabel}` : ''}`
-            ))),
-          h('div', { class: 'arm-mode-capsule', role: 'tablist', style: { '--caps-count': 2, '--caps-index': tab === 'shop' ? 1 : 0 } },
-            h('span', { class: 'arm-mode-slider', 'aria-hidden': 'true' }),
-            h('button', {
-              type: 'button',
-              class: `arm-maintab ${tab === 'mine' ? 'on' : ''}`,
-              role: 'tab',
-              'aria-selected': tab === 'mine' ? 'true' : 'false',
-              onclick: () => {
-                if (tab !== 'mine') {
-                  sfx.click();
-                  tab = 'mine';
-                  paint();
-                }
-              }
-            }, Z('🎒 装备箱', '🎒 Gear')),
-            h('button', {
-              type: 'button',
-              class: `arm-maintab ${tab === 'shop' ? 'on shop-on' : ''}`,
-              role: 'tab',
-              'aria-selected': tab === 'shop' ? 'true' : 'false',
-              onclick: () => {
-                if (tab !== 'shop') {
-                  sfx.click();
-                  tab = 'shop';
-                  paint();
-                }
-              }
-            }, Z('🏪 商店', '🏪 Shop'))),
-          h('div', { class: 'arm-wallet' },
-            h('span', {}, Z('当前金币', 'Coins')),
-            h('b', {}, `🪙 ${coinTxt}`))),
-        nav,
-        h('div', { class: 'arm-side-bottom' },
-          healthEl,
-          renderSlimAccentPicker(h, zh),
-          h('div', { class: 'arm-side-actions' },
-            h('button', { class: 'btn sm jade', onclick: () => close() }, Z('完成配装', 'Done')))));
-    }
-
-    function renderMethodRail() {
-      return h('div', { class: 'arm-top-capsules arm-method-rail' },
-        h('div', { class: 'arm-methods-group' },
-          h('span', { class: 'arm-methods-lbl' }, Z('钓法：', 'Method:')),
-          h('div', {
-            class: 'arm-method-pills',
-            role: 'tablist',
-            style: { '--caps-count': METHOD_KEYS.length, '--caps-index': Math.max(0, METHOD_KEYS.indexOf(targetMode)) }
-          },
-          h('span', { class: 'arm-method-slider', 'aria-hidden': 'true' }),
-          METHOD_KEYS.map((mk) => {
-            const isCur = mk === targetMode;
-            const isLive = mk === game.modeId;
-            return h('button', {
-              type: 'button',
-              role: 'tab',
-              'aria-selected': isCur ? 'true' : 'false',
-              class: `arm-mpill ${isCur ? 'on' : ''}`,
-              'data-mk': mk,
-              onclick: () => {
-                sfx.click();
-                targetMode = mk;
-                cat = normalizeWorkbenchCategory(mk, cat);
-                paint();
-                const btn = root.querySelector(`.arm-mpill[data-mk="${mk}"]`);
-                if (btn) springPop(btn, 0.93, 1.05);
-              }
-            },
-            h('span', {}, `${METHOD_ICONS[mk] || ''} ${L(MODES[mk])}`),
-            isLive ? h('span', { class: 'arm-mpill-live' }, Z('手持', 'Live')) : null);
-          }))));
-    }
-
-    function renderMobileFooter() {
-      const { health } = getRigSummary(targetMode);
-      return h('div', { class: 'arm-mobile-footer' },
-        h('div', { class: `arm-health-pill ${health.tone}` }, health.text),
-        h('button', { class: 'btn jade', onclick: () => close() }, Z('完成配装', 'Done')));
     }
 
     function renderRodsSection(box) {
@@ -2842,9 +3342,10 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         } else {
           box.append(
             h('div', { class: 'sec' }, `${L(MODES[mk])} · ${Z('竿长一键切换（短竿频快近岸 · 长竿远投守大物）', 'Select Rod Length')}`),
-            h('div', { class: 'seg tkseg', style: { marginBottom: '10px' } }, g.lens.map((len) => {
+            h('div', { class: 'arm-len-bar', style: { marginBottom: '6px' } }, g.lens.map((len) => {
               const lenPreview = buildRodPreview(mk, base, len, curPowObj);
               return h('button', bindPreview({
+                type: 'button',
                 class: Math.abs(len - curLen) < 0.02 ? 'on' : '',
                 onclick: () => {
                   sfx.click();
@@ -2852,7 +3353,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
                   if (mk === game.modeId) refreshLiveRigIfSafe();
                   pendingBounceStep = 'rods';
                   featuredPreview = lenPreview;
-                  paint();
+                  paint({ preserveScroll: true });
                 }
               }, lenPreview), `${len.toFixed(len < 1 ? 2 : 1)} m`);
             }))
@@ -2937,71 +3438,124 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
           ? h('button', { class: 'arm-jump', onclick: () => { sfx.click(); tab = 'shop'; cat = 'lines'; paint(); } }, Z('🏪 去小铺解锁更强主线 →', '🏪 Unlock stronger lines →'))
           : h('small', {}, Z('细线隐蔽性高更易连竿咬口；粗主线抗大鱼冲击，注意别超过鱼竿承重上限', 'Thin line draws more bites; match line strength to your rod rating'))));
 
-      if (tab === 'mine') {
-        const spotId = (game.spotDef && game.spotDef.id) || 'coast';
-        const curReel = ((profile.reelPref || {})[spotId]) || 'spin';
-        const curDragFrac = Math.round(((profile.drag && profile.drag[targetMode]) || 0.55) * 100);
-        const dragLabel = h('b', {}, `${curDragFrac}%`);
+      const reelSpotId = (game.spotDef && game.spotDef.id) || 'coast';
+      const curReel = ((profile.reelPref || {})[reelSpotId]) || 'spin';
+      const curLine = lineFor(targetMode) || LINES[0];
 
-        if (targetMode === 'lure') {
-          box.append(
-            h('div', { class: 'arm-card-grid', style: { marginBottom: '10px' } },
-              ['spin', 'bait'].map((rk) => {
-                const rkDef = REEL_KINDS[rk];
-                const on = curReel === rk;
-                const preview = buildReelPreview(targetMode, lineFor(targetMode) || LINES[0], rk, 'reel');
-                return renderGearCard({
-                  preview,
-                  active: on,
-                  title: L(rkDef),
-                  badges: [on ? h('span', { class: 'arm-pill-tag' }, Z('路亚使用中', 'Active')) : null],
-                  summary: L(rkDef, 'noteZh', 'noteEn'),
-                  metrics: [
-                    { label: Z('轮型', 'Type'), value: rk === 'spin' ? Z('纺车轮', 'Spinning') : Z('水滴轮', 'Baitcaster') },
-                    { label: Z('手感', 'Feel'), value: rk === 'spin' ? Z('顺滑抛投', 'Easy casting') : Z('精准刹车', 'Brake control') }
-                  ],
-                  price: h('span', { class: 'price' }, rk === 'spin' ? Z('顺滑易抛投', 'Easy casting') : Z('精准控饵防炸线', 'Precision brake')),
-                  action: h('button', {
-                    class: `btn ${on ? '' : 'jade'}`,
-                    disabled: on,
-                    onclick: () => {
-                      sfx.click();
-                      profile.reelPref = { ...(profile.reelPref || {}), [spotId]: rk };
-                      save();
-                      if (game.modeId === 'lure') refreshLiveRigIfSafe();
-                      pendingBounceStep = 'lines';
-                      featuredPreview = preview;
-                      paint();
-                    }
-                  }, on ? Z('使用中', 'Equipped') : Z('切换此轮', 'Select'))
-                });
-              })));
-        }
-
-        if (targetMode !== 'tai') {
-          const dragRange = h('input', {
-            type: 'range',
-            min: 20,
-            max: 85,
-            step: 5,
-            value: curDragFrac,
-            oninput: (e) => {
-              const f = (+e.target.value) / 100;
-              profile.drag = { ...(profile.drag || {}), [targetMode]: f };
-              dragLabel.textContent = `${Math.round(f * 100)}%`;
-              syncRangeFill(e.target);
-              save();
+      if (targetMode === 'lure') {
+        box.append(
+          h('div', { class: 'sec' }, Z('路亚旗舰双轮切换（2500 型冷锻纺车轮 · 低重心 DC 水滴轮）', 'Flagship Lure Reels (2500 Spinning · Low-Profile DC Baitcaster)')),
+          h('div', { class: 'arm-card-grid', style: { marginBottom: '10px' } },
+            ['spin', 'bait'].map((rk) => {
+              const rkDef = REEL_KINDS[rk];
+              const on = curReel === rk;
+              const preview = buildReelPreview(targetMode, curLine, rk, 'reel');
+              return renderGearCard({
+                preview,
+                active: on,
+                title: L(rkDef),
+                badges: [on ? h('span', { class: 'arm-pill-tag' }, Z('路亚使用中', 'Active')) : null],
+                summary: L(rkDef, 'noteZh', 'noteEn'),
+                metrics: [
+                  { label: Z('轮型', 'Type'), value: rk === 'spin' ? Z('2500 纺车轮', '2500 Spin') : Z('DC 水滴轮', 'DC Baitcast') },
+                  { label: Z('手感', 'Feel'), value: rk === 'spin' ? Z('顺滑抛投', 'Easy casting') : Z('精准刹车', 'Brake control') }
+                ],
+                price: h('span', { class: 'price' }, rk === 'spin' ? Z('顺滑易抛投', 'Easy casting') : Z('精准控饵防炸线', 'Precision brake')),
+                action: h('button', {
+                  class: `btn ${on ? '' : 'jade'}`,
+                  disabled: on,
+                  onclick: () => {
+                    sfx.click();
+                    profile.reelPref = { ...(profile.reelPref || {}), [reelSpotId]: rk };
+                    save();
+                    if (game.modeId === 'lure') refreshLiveRigIfSafe();
+                    pendingBounceStep = 'lines';
+                    featuredPreview = preview;
+                    paint();
+                  }
+                }, on ? Z('使用中', 'Equipped') : Z('切换此轮', 'Select'))
+              });
+            })));
+      } else if (targetMode === 'sea' || targetMode === 'fly' || targetMode === 'ice') {
+        const specReel = targetMode === 'sea'
+          ? {
+            rk: 'conv',
+            zh: 'CNC 窄杯深海慢摇鼓轮',
+            en: 'CNC Narrow-Spool Jigging Drum',
+            subZh: '整块铝合金一体切削机身，窄杯精密排线，直面蓝鳍与大石斑暴力深冲。',
+            subEn: 'One-piece machined billet frame with narrow spool for heavy pelagic runs.',
+            m1: Z('窄杯鼓轮', 'Jigging Drum'),
+            m2: Z('星型高锁泄力', 'Star Drag')
+          }
+          : targetMode === 'fly'
+            ? {
+              rk: 'fly',
+              zh: 'CNC 大轴心溪流飞蝇轮',
+              en: 'CNC Large-Arbor Fly Reel',
+              subZh: '6061-T6 镂空轻量化铝合金线杯，内置密封顺滑中轴泄力护细子线。',
+              subEn: 'Ported 6061-T6 bar-stock cage with sealed center drag for fine tippets.',
+              m1: Z('大轴心飞轮', 'Large Arbor'),
+              m2: Z('密封中轴刹', 'Sealed Drag')
             }
-          });
-          syncRangeFill(dragRange);
-          box.append(h('div', { class: 'arm-slider-row' },
-            h('span', {}, Z(`${L(MODES[targetMode])} 默认泄力预设（出线护线阈值）：`, `${L(MODES[targetMode])} Drag Preset:`)),
-            dragRange,
-            dragLabel));
-        }
+            : {
+              rk: 'inline',
+              zh: '高精直落前打冰钓轮',
+              en: 'Inline Free-Fall Ice Reel',
+              subZh: '零捻线直落出线结构 + 一键快落扳机，精准直达冰下深层鱼群。',
+              subEn: 'Zero-twist inline spool with instant free-fall drop trigger.',
+              m1: Z('直落冰钓轮', 'Inline Spool'),
+              m2: Z('一键快落杆', 'Drop Trigger')
+            };
+        const specPreview = buildReelPreview(targetMode, curLine, specReel.rk, 'reel');
+        box.append(
+          h('div', { class: 'sec' }, Z(`${L(MODES[targetMode])}专属旗舰渔轮`, `${L(MODES[targetMode])} Dedicated Flagship Reel`)),
+          h('div', { class: 'arm-card-grid', style: { marginBottom: '10px' } },
+            renderGearCard({
+              preview: specPreview,
+              active: true,
+              title: Z(specReel.zh, specReel.en),
+              badges: [h('span', { class: 'arm-pill-tag' }, Z('标配实装', 'Equipped'))],
+              summary: Z(specReel.subZh, specReel.subEn),
+              metrics: [
+                { label: Z('结构', 'Frame'), value: specReel.m1 },
+                { label: Z('制动', 'Brake'), value: specReel.m2 }
+              ],
+              price: h('span', { class: 'price' }, Z('专属旗舰标配', 'Standard Flagship')),
+              action: h('button', {
+                class: 'btn',
+                onclick: () => {
+                  sfx.click();
+                  featuredPreview = specPreview;
+                  applyFeaturedPreview(specPreview);
+                }
+              }, Z('鉴赏精拍', 'Inspect'))
+            })));
       }
 
-      const curLine = lineFor(targetMode);
+      if (tab === 'mine' && targetMode !== 'tai') {
+        const curDragFrac = Math.round(((profile.drag && profile.drag[targetMode]) || 0.55) * 100);
+        const dragLabel = h('b', {}, `${curDragFrac}%`);
+        const dragRange = h('input', {
+          type: 'range',
+          min: 20,
+          max: 85,
+          step: 5,
+          value: curDragFrac,
+          oninput: (e) => {
+            const f = (+e.target.value) / 100;
+            profile.drag = { ...(profile.drag || {}), [targetMode]: f };
+            dragLabel.textContent = `${Math.round(f * 100)}%`;
+            syncRangeFill(e.target);
+            save();
+          }
+        });
+        syncRangeFill(dragRange);
+        box.append(h('div', { class: 'arm-slider-row' },
+          h('span', {}, Z(`${L(MODES[targetMode])} 默认泄力预设（出线护线阈值）：`, `${L(MODES[targetMode])} Drag Preset:`)),
+          dragRange,
+          dragLabel));
+      }
+
       const g = GEAR[targetMode] || GEAR.tai;
       const spotId = (game.spotDef && game.spotDef.id) || 'reservoir';
       const base = (tackleFor(spotId, targetMode) || {}).rod || { length: g.lens[1] || g.lens[0], stiffness: 1 };
@@ -3010,6 +3564,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       const rodKg = rodRatingFor(targetMode, curPowId);
 
       const linesList = tab === 'mine' ? LINES.filter((l) => isDev || profile.lines[l.id]) : LINES;
+      box.append(h('div', { class: 'sec' }, Z('六阶严选主线线盘（0.6号原丝尼龙 → 20号深海重型 PE12）', 'Six-Tier Retail Line Spools (0.6 Nylon -> #20 Offshore PE12)')));
 
       box.append(h('div', { class: 'arm-card-grid' }, linesList.map((l) => {
         const owned = isDev || !!profile.lines[l.id];
@@ -3102,6 +3657,68 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
             }, on ? Z('已绑好', 'Tied On') : Z('换此号钩', 'Tie On'))
           });
         })));
+
+      if (targetMode === 'sea') {
+        const curTop = profile.seaTopLure === 'pencil' ? 'pencil' : 'popper';
+        const seaJigDef = LURES.find((x) => x.id === 'jig') || { id: 'jig', zh: '铁板', en: 'Metal jig', g: 40 };
+        const jigPreview = buildLurePreview(seaJigDef, 'lure', 'sea');
+        box.append(
+          h('div', { class: 'sec' }, Z('海钓水面波爬 / 全息铅笔 & 深海慢摇铁板', 'Offshore Topwater Plugs & Slow-Pitch Metal Jig')),
+          h('div', { class: 'arm-card-grid' },
+            ...[
+              { id: 'popper', zh: '16cm 撞水巨物波爬', en: '16cm Chugger Popper', subZh: '凹杯炸水巨响，沸腾饵球区专诱蓝鳍金枪与鲣鱼。', subEn: 'Deep concave cup throws loud spray over boiling tuna schools.' },
+              { id: 'pencil', zh: '19cm 沙丁全息铅笔', en: '19cm Sardine Pencil', subZh: '修长流线之字走狗泳姿，专克外礁黄条鰤与旗鱼。', subEn: 'Slender walk-the-dog stickbait built for amberjack and marlin.' }
+            ].map((sp) => {
+              const onTop = curTop === sp.id;
+              const topPreview = buildLurePreview({ id: sp.id, zh: sp.zh, en: sp.en }, 'lure', 'sea');
+              return renderGearCard({
+                preview: topPreview,
+                active: onTop,
+                title: Z(sp.zh, sp.en),
+                badges: [onTop ? h('span', { class: 'arm-pill-tag' }, Z('水面备饵', 'Standby')) : null],
+                summary: Z(sp.subZh, sp.subEn),
+                metrics: [
+                  { label: Z('泳层', 'Layer'), value: Z('海面沸水区', 'Surface Boil') },
+                  { label: Z('钩组', 'Trebles'), value: '#2/0 Tin' }
+                ],
+                price: h('span', { class: 'price' }, Z('船钓常备', 'Boat Ready')),
+                action: h('button', {
+                  class: `btn ${onTop ? '' : 'jade'}`,
+                  disabled: onTop,
+                  onclick: () => {
+                    sfx.click();
+                    profile.seaTopLure = sp.id;
+                    save();
+                    if (game.modeId === 'sea') refreshLiveRigIfSafe();
+                    pendingBounceStep = 'rig';
+                    featuredPreview = topPreview;
+                    paint();
+                  }
+                }, onTop ? Z('已备水面竿', 'Equipped') : Z('换水面饵', 'Select'))
+              });
+            }),
+            renderGearCard({
+              preview: jigPreview,
+              active: true,
+              title: Z('夜光斑马纹慢摇铁板', 'Luminous Zebra Slow-Pitch Jig'),
+              badges: [h('span', { class: 'arm-pill-tag' }, Z('深层主力', 'Deep Core'))],
+              summary: Z('150g 不对称落叶切面，自由飘落截杀深礁真鲷、石斑与带鱼。', '150g asymmetric slow-pitch leaf profile deadly on the flutter fall.'),
+              metrics: [
+                { label: Z('克重', 'Weight'), value: '150–180 g' },
+                { label: Z('水深', 'Depth'), value: '22–95 m' }
+              ],
+              price: h('span', { class: 'price' }, Z('船钓标配', 'Standard')),
+              action: h('button', {
+                class: 'btn',
+                onclick: () => {
+                  sfx.click();
+                  featuredPreview = jigPreview;
+                  applyFeaturedPreview(jigPreview);
+                }
+              }, Z('鉴赏精拍', 'Inspect'))
+            })));
+        return;
+      }
 
       if (targetMode !== 'tai') return;
 
@@ -3224,22 +3841,44 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
           : Z('⚖️ 当前【灵钝适中 · 万金油】：下饵躺底、上饵轻触底，顿口与顶漂清晰稳健，全鱼种通杀！', '⚖️ Balanced Classic: one bait resting, one lightly touching — versatile for all species.');
 
       box.append(
-        h('div', { class: 'sec' }, Z('清透天空蓝水柱可视化调漂台（台钓核心）', 'Crystal Sky-Blue Water Float Tuning Bench')),
-        h('div', { class: 'seg tkseg', style: { marginBottom: '8px' } }, FLOAT_SKINS.map((s) => {
+        h('div', { class: 'sec' }, Z('35:1 严选孔雀羽日间立漂 & 光纤夜光立漂（一目一色漂尾切换）', 'True 35:1 Slender Peacock-Quill & Luminous Night Herabuna Floats')),
+        h('div', { class: 'arm-card-grid', style: { marginBottom: '10px' } }, FLOAT_SKINS.map((s) => {
           const hex = (c) => '#' + c.toString(16).padStart(6, '0');
           const sw = h('span', { class: 'fskin' }, ...Array.from({ length: 6 }, (_, i) => h('i', { style: { background: hex(i % 2 ? s.b : s.a) } })));
           const on = (profile.settings.floatSkin || 'ry') === s.id;
-          return h('button', {
-            class: on ? 'on' : '',
-            onclick: () => {
-              sfx.click();
-              profile.settings.floatSkin = s.id;
-              save();
-              if (game.modeId === 'tai') refreshLiveRigIfSafe();
-              paint();
-            }
-          }, sw, h('b', {}, L(s)));
+          const isNight = s.id === 'rg' || s.id === 'rb';
+          const floatPreview = buildFloatPreview(s);
+          return renderGearCard({
+            preview: floatPreview,
+            active: on,
+            title: L(s),
+            badges: [
+              sw,
+              on ? h('span', { class: 'arm-pill-tag' }, Z('当前立漂', 'Equipped')) : null
+            ],
+            summary: isNight
+              ? Z('35:1 纳米漂身配柔光光纤尾，黄昏夜钓顿口一目了然。', '35:1 nano spindle with fiber-optic antenna for crisp night bites.')
+              : Z('35:1 天然去壳孔雀羽漂身，轻灵吃水，日间清波顿感干脆。', '35:1 stripped peacock-quill body for crisp daytime bite signals.'),
+            metrics: [
+              { label: Z('材质', 'Body'), value: isNight ? Z('纳米夜光', 'Nano Lume') : Z('孔雀羽', 'Peacock') },
+              { label: Z('细长比', 'Ratio'), value: '35 : 1' }
+            ],
+            price: h('span', { class: 'price' }, isNight ? Z('夜钓高辨识', 'Night Vis') : Z('日间高灵敏', 'Day Finesse')),
+            action: h('button', {
+              class: `btn ${on ? '' : 'jade'}`,
+              disabled: on,
+              onclick: () => {
+                sfx.click();
+                profile.settings.floatSkin = s.id;
+                save();
+                if (game.modeId === 'tai') refreshLiveRigIfSafe();
+                featuredPreview = floatPreview;
+                paint();
+              }
+            }, on ? Z('使用中', 'Equipped') : Z('换此浮漂', 'Equip'))
+          });
         })),
+        h('div', { class: 'sec' }, Z('清透天空蓝水柱可视化调漂台（台钓核心）', 'Crystal Sky-Blue Water Float Tuning Bench')),
         h('div', { class: 'arm-tune-card' },
           h('div', { class: 'arm-tune-presets' }, FLOAT_PRESETS.map((pr) => {
             const isOn = activePresetId === pr.id;
@@ -3266,14 +3905,16 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
             h('div', { class: 'arm-tune-controls' },
               h('div', { class: 'arm-slider-row' },
                 h('span', {}, Z('✂️ 修剪铅皮（空钩调目）：', '✂️ Trim Lead (Set):')),
-                h('button', { class: 'btn sm', onclick: () => { sfx.click(); tn.tiao = Math.max(1, tn.tiao - 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '−'),
-                h('b', {}, `${tn.tiao} ${Z('目', 'bands')}`),
-                h('button', { class: 'btn sm', onclick: () => { sfx.click(); tn.tiao = Math.min(8, tn.tiao + 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '+')),
+                h('div', { class: 'arm-stepper' },
+                  h('button', { type: 'button', class: 'btn sm', onclick: () => { sfx.click(); tn.tiao = Math.max(1, tn.tiao - 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '−'),
+                  h('b', {}, `${tn.tiao} ${Z('目', 'bands')}`),
+                  h('button', { type: 'button', class: 'btn sm', onclick: () => { sfx.click(); tn.tiao = Math.min(8, tn.tiao + 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '+'))),
               h('div', { class: 'arm-slider-row' },
                 h('span', {}, Z('↕️ 上推浮漂（挂饵钓目）：', '↕️ Slide Float (Fish):')),
-                h('button', { class: 'btn sm', onclick: () => { sfx.click(); tn.diao = Math.max(0, tn.diao - 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '−'),
-                h('b', {}, `${tn.diao} ${Z('目', 'bands')}`),
-                h('button', { class: 'btn sm', onclick: () => { sfx.click(); tn.diao = Math.min(6, tn.diao + 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '+')),
+                h('div', { class: 'arm-stepper' },
+                  h('button', { type: 'button', class: 'btn sm', onclick: () => { sfx.click(); tn.diao = Math.max(0, tn.diao - 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '−'),
+                  h('b', {}, `${tn.diao} ${Z('目', 'bands')}`),
+                  h('button', { type: 'button', class: 'btn sm', onclick: () => { sfx.click(); tn.diao = Math.min(6, tn.diao + 1); save(); refreshLiveRigIfSafe(); pendingBounceStep = 'rig'; paint(); } }, '+'))),
               h('div', { class: 'arm-tune-badge' }, tuneNote)))));
     }
 
@@ -3339,10 +3980,11 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       if (tab === 'mine' && targetMode === 'sea') {
         const curTop = profile.seaTopLure === 'pencil' ? 'pencil' : 'popper';
         box.append(
-          h('div', { class: 'seg tkseg', style: { marginBottom: '8px' } },
+          h('div', { class: 'arm-len-bar', style: { marginBottom: '8px' } },
             [['popper', Z('16cm 撞水巨物波爬（大水花诱金枪）', '16cm GT/Tuna Chugger Popper')],
              ['pencil', Z('19cm 沙丁全息铅笔（之字走狗诱黄条鰤）', '19cm Sardine Stickbait Pencil')]].map(([id, label]) =>
               h('button', {
+                type: 'button',
                 class: curTop === id ? 'on' : '',
                 onclick: () => {
                   sfx.click();
@@ -3350,7 +3992,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
                   save();
                   if (game.modeId === 'sea') refreshLiveRigIfSafe();
                   pendingBounceStep = 'rig';
-                  paint();
+                  paint({ preserveScroll: true });
                 }
               }, label))));
       }
@@ -3475,11 +4117,12 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       } else {
         box.append(
           h('div', { class: 'arm-card-grid' },
-            h('div', { class: 'cell' },
-              h('div', { class: 't' }, Z('免挂真饵模式', 'No Natural Bait Needed')),
-              h('div', { class: 's' }, targetMode === 'fly'
-                ? Z('飞蝇钓主要看毛钩层位与漂流姿态，右侧这一栏主要留给活饵桶和补给。', 'Fly fishing focuses on drift and fly choice, so this panel mainly becomes bucket and supplies.')
-                : Z('路亚直感操控为主，不必上下翻真饵页面；这里只保留活饵桶与补给。', 'Lure fishing stays artificial-first, so this panel focuses on live bait bucket and supplies.')))));
+            h('div', { class: 'arm-supply-bar' },
+              h('div', { class: 'arm-supply-copy' },
+                h('b', {}, Z('免挂真饵模式', 'No Natural Bait Needed')),
+                h('span', {}, targetMode === 'fly'
+                  ? Z('飞蝇钓专注毛钩层位与漂流姿态，此栏专供活饵桶与窝料补给。', 'Fly fishing focuses on drift and fly choice; manage live bucket & supplies below.')
+                  : Z('路亚直感操控免挂真饵，此栏专供增氧活饵桶与窝料补给。', 'Lure fishing stays artificial-first; manage live bucket & supplies below.'))))));
       }
 
       if (tab === 'mine') {
@@ -3487,7 +4130,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         const activeLive = profile.liveBait;
 
         if (rows.length || activeLive) {
-          box.append(h('div', { class: 'row', style: { gap: '8px', marginTop: '0' } },
+          box.append(h('div', { class: 'arm-supply-acts', style: { marginTop: '0' } },
             rows.length > 0 && h('button', {
               class: 'btn sm jade',
               onclick: () => {
@@ -3511,12 +4154,28 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         }
 
         if (!rows.length) {
-          box.append(h('div', { class: 'cell' },
-            h('div', { class: 't' }, Z('🪣 活饵桶空着', '🪣 Bucket Empty')),
-            h('div', { class: 's' }, Z('你可以去小铺买一袋活虾、泥鳅或竹荚鱼，回来一键挂钩。', 'Grab a bag of live bait from the shop, then hook it here in one tap.')),
-            h('div', { class: 'row', style: { marginTop: '8px' } },
-              h('span'),
-              h('button', { class: 'btn seal', onclick: () => { sfx.click(); tab = 'shop'; cat = 'baits'; paint(); } }, Z('🏪 去买活饵', '🏪 Buy Live Bait')))));
+          const emptyBucketPreview = buildBaitPreview(
+            targetMode === 'sea' ? 'sardine' : 'loach',
+            Z('🪣 增氧活饵舱待命', '🪣 Aerated Live-Bait Well'),
+            {
+              live: true,
+              bucket: true,
+              note: Z('打氧微泡保鲜', 'Oxygenated live tank'),
+              detail: Z('前往小铺选购活晶虾、泥鳅或沙丁竹荚鱼即可挂钩诱巨物', 'Stock live shrimp, loach, or sardines from the shop')
+            }
+          );
+          box.append(h('div', { class: 'arm-card-grid' },
+            renderGearCard({
+              preview: emptyBucketPreview,
+              title: Z('🪣 活饵桶空着', '🪣 Bucket Empty'),
+              summary: Z('去小铺买一袋活晶虾、泥鳅或沙丁竹荚鱼，回来一键挂钩博巨物。', 'Grab live shrimp, loach, or sardines from the shop and hook in one tap.'),
+              metrics: [
+                { label: Z('增氧', 'Aeration'), value: '100%' },
+                { label: Z('桶内', 'Count'), value: '×0' }
+              ],
+              price: h('span', { class: 'price' }, Z('待补给', 'Empty')),
+              action: h('button', { class: 'btn seal', onclick: () => { sfx.click(); tab = 'shop'; cat = 'baits'; paint(); } }, Z('🏪 去买活饵', '🏪 Buy Live Bait'))
+            })));
         } else {
           box.append(h('div', { class: 'arm-card-grid' }, rows.slice(0, 6).map((r) => {
             const on = activeLive === r.id;
@@ -3560,14 +4219,23 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
           })));
         }
 
+        const chumMinePreview = buildChumPreview();
         box.append(h('div', { class: 'arm-card-grid' },
-          h('div', { class: 'cell' },
-            h('div', { class: 't' }, Z('秘制打窝料', 'Groundbait Chum')),
-            h('div', { class: 's' }, Z(`当前持有：${profile.chum || 0} 团，岸边右侧可直接打窝聚鱼。`, `Owned: ${profile.chum || 0} balls, ready for quick chumming.`)),
-            h('div', { class: 'row' }, h('span'), h('button', { class: 'btn', onclick: () => { sfx.click(); tab = 'shop'; cat = 'baits'; paint(); } }, Z('补充窝料', 'Buy More')))),
-          h('div', { class: 'cell' },
-            h('div', { class: 't' }, Z('深水雷管', 'Dynamite')),
-            h('div', { class: 's' }, Z(`当前持有：${profile.dynamite || 0} 支，主要通过质检奖励补给。`, `Owned: ${profile.dynamite || 0}, mainly earned from review rewards.`)))));
+          renderGearCard({
+            preview: chumMinePreview,
+            title: Z('秘制五谷打窝料', 'Artisan Groundbait Chum'),
+            summary: Z(`当前持有：${profile.chum || 0} 团，岸边右侧可直接打窝聚鱼。`, `Owned: ${profile.chum || 0} balls, ready for waterside chumming.`),
+            metrics: [
+              { label: Z('配方', 'Blend'), value: Z('五谷南极虾', 'Grain & Krill') },
+              { label: Z('库存', 'Owned'), value: `×${profile.chum || 0}` }
+            ],
+            price: h('span', { class: 'price' }, Z(`持有 ×${profile.chum || 0}`, `Owned ×${profile.chum || 0}`)),
+            action: h('button', { class: 'btn jade', onclick: () => { sfx.click(); tab = 'shop'; cat = 'baits'; featuredPreview = chumMinePreview; paint(); } }, Z('补充窝料', 'Buy More'))
+          }),
+          h('div', { class: 'arm-supply-bar' },
+            h('div', { class: 'arm-supply-copy' },
+              h('b', {}, Z('深水雷管库存', 'Dynamite Stock')),
+              h('span', {}, Z(`当前持有 ×${profile.dynamite || 0} 支，可通过质检桌任务奖励持续补给。`, `Owned ×${profile.dynamite || 0}, earned via review desk milestones.`))))));
       } else {
         const liveShopEntries = Object.entries(BAITFISH).filter(([, b]) => (
           targetMode === 'sea' ? (b.water === 'sea' || b.water === 'both') : b.water !== 'sea'
@@ -3610,53 +4278,66 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         }
 
         if (targetMode === 'sea') {
-          box.append(h('div', { class: 'arm-card-grid' }, MARKET.map((m) => {
-            const preview = buildBaitPreview(m.id, spName(m.id), {
-              note: m.asBait ? Z('海鲜兼活饵', 'Seafood & bait') : Z('食材展示', 'Seafood display'),
-              detail: L(m) + (m.asBait ? Z(' · 亦可作鲜活钓饵', ' · usable as live bait') : '')
-            });
-            return renderGearCard({
-              preview,
-              title: spName(m.id),
-              summary: L(m) + (m.asBait ? Z(' · 亦可作鲜活钓饵', ' · usable as live bait') : ''),
-              metrics: [
-                { label: Z('数量', 'Qty'), value: `×${m.n}` },
-                { label: Z('用途', 'Use'), value: m.asBait ? Z('料理 / 饵用', 'Cook / bait') : Z('料理 / 图鉴', 'Cook / log') }
-              ],
-              price: h('span', { class: 'price' }, `${fmt(m.price)} ${Z('金币', 'coins')}`),
-              action: h('button', {
-                class: 'btn seal',
-                onclick: () => spendCoins(m.price, () => {
-                  if (m.asBait) baitBucket.add(m.id, m.n);
-                  for (let i = 0; i < Math.min(m.n, 3); i++) recordMarket(m.id);
-                  ui.toast(Z(`已买下${spName(m.id)}！`, `Bought ${spName(m.id)}!`));
-                  featuredPreview = preview;
-                  paint();
-                })
-              }, Z('购买', 'Buy'))
-            });
-          })));
+          box.append(
+            h('div', { class: 'sec' }, Z('渔港冰鲜海产摊（点亮扇贝/梭子蟹/鱿鱼图鉴 & 鲜活晶虾钓饵）', 'Harbor Crushed-Ice Seafood Market')),
+            h('div', { class: 'arm-card-grid' }, MARKET.map((m) => {
+              const preview = buildBaitPreview(m.id, spName(m.id), {
+                market: true,
+                live: !!m.asBait,
+                note: m.asBait ? Z('海鲜兼活饵', 'Seafood & live bait') : Z('碎冰海产鲜货', 'Chilled marine catch'),
+                detail: L(m) + (m.asBait ? Z(' · 亦可入增氧舱作鲜活钓饵', ' · usable as live bait') : '')
+              });
+              return renderGearCard({
+                preview,
+                title: spName(m.id),
+                summary: L(m) + (m.asBait ? Z(' · 亦可作鲜活钓饵', ' · usable as live bait') : ''),
+                metrics: [
+                  { label: Z('数量', 'Qty'), value: `×${m.n}` },
+                  { label: Z('用途', 'Use'), value: m.asBait ? Z('料理 / 饵用', 'Cook / bait') : Z('料理 / 图鉴', 'Cook / log') }
+                ],
+                price: h('span', { class: 'price' }, `${fmt(m.price)} ${Z('金币', 'coins')}`),
+                action: h('button', {
+                  class: 'btn seal',
+                  onclick: () => spendCoins(m.price, () => {
+                    if (m.asBait) baitBucket.add(m.id, m.n);
+                    for (let i = 0; i < Math.min(m.n, 3); i++) recordMarket(m.id);
+                    ui.toast(Z(`已买下${spName(m.id)}！`, `Bought ${spName(m.id)}!`));
+                    featuredPreview = preview;
+                    paint();
+                  })
+                }, Z('购买', 'Buy'))
+              });
+            })));
         }
 
+        const chumShopPreview = buildChumPreview();
         box.append(h('div', { class: 'arm-card-grid' },
-          h('div', { class: 'cell' },
-            h('div', { class: 't' }, Z('秘制五谷腥香窝料 ×10', 'Chum Pack ×10')),
-            h('div', { class: 's' }, Z(`当前持有：${profile.chum || 0} 团，补一包就能继续打窝提口。`, `Owned: ${profile.chum || 0}, restock for instant chumming.`)),
-            h('div', { class: 'row' },
-              h('span', { class: 'price' }, `1,500 ${Z('金币', 'coins')}`),
-              h('button', {
-                class: 'btn seal',
-                onclick: () => spendCoins(1500, () => {
-                  profile.chum = (profile.chum || 0) + 10;
-                  pendingBounceStep = 'baits';
-                  paint();
-                })
-              }, Z('买 10 团', 'Buy ×10')))),
-          h('div', { class: 'cell' },
-            h('div', { class: 't' }, Z('模拟钓资补给', 'Free Coin Supply')),
-            h('div', { class: 's' }, Z('一键补充金币测试不同渔具组合，无需离开工作台。', 'Top up test coins without leaving the workbench.')),
-            h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+          renderGearCard({
+            preview: chumShopPreview,
+            title: Z('秘制五谷腥香窝料 ×10', 'Chum Pack ×10'),
+            summary: Z(`当前持有：${profile.chum || 0} 团，补一包就能继续打窝提口。`, `Owned: ${profile.chum || 0}, restock for instant chumming.`),
+            metrics: [
+              { label: Z('每份', 'Pack'), value: '+10' },
+              { label: Z('现有', 'Owned'), value: `×${profile.chum || 0}` }
+            ],
+            price: h('span', { class: 'price' }, `1,500 ${Z('金币', 'coins')}`),
+            action: h('button', {
+              class: 'btn seal',
+              onclick: () => spendCoins(1500, () => {
+                profile.chum = (profile.chum || 0) + 10;
+                pendingBounceStep = 'baits';
+                featuredPreview = buildChumPreview();
+                paint();
+              })
+            }, Z('买 10 团', 'Buy ×10'))
+          }),
+          h('div', { class: 'arm-supply-bar' },
+            h('div', { class: 'arm-supply-copy' },
+              h('b', {}, Z('模拟钓资补给', 'Free Coin Supply')),
+              h('span', {}, Z('一键补充金币测试不同渔具组合，无需离开工作台。', 'Top up test coins without leaving the workbench.'))),
+            h('div', { class: 'arm-supply-acts' },
               ...TOPUPS.map((tp) => h('button', {
+                type: 'button',
                 class: 'btn jade sm',
                 onclick: () => {
                   profile.coins = (profile.coins || 0) + tp.coins;
@@ -3673,7 +4354,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       const cur = (profile.settings && profile.settings.landingGear) || 'auto';
       box.append(
         h('div', { class: 'arm-sec' },
-          h('h3', {}, Z('🔱 ⑤ 起鱼利器（抄网 · 316海钓搭钩 · 青铜脱镖鱼叉）', '🔱 ⑤ Landing Weapons (Net · 316 Gaff · Bronze Harpoon)')),
+          h('h3', {}, Z('🔱 ⑤ 起鱼利器（硅胶深兜抄网 · 316海钓搭钩 · 钛金碳纤三叉起鱼器）', '🔱 ⑤ Landing Weapons (Silicone Net · 316 Gaff · Ti-Gold Carbon Trident)')),
           h('small', {}, Z('三大起鱼重器已为您免费配齐入库！自由指定大鱼翻白后按【空格】使用的起鱼器械', 'All 3 landing rigs unlocked! Choose how big fish are landed on Space'))),
         h('div', { class: 'arm-wide-grid' }, LANDING_MODES.map((item) => {
           const on = cur === item.id;
@@ -3706,41 +4387,70 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         })));
     }
 
-    function paint() {
-      if (previewStage) {
-        previewStage.destroy();
-        previewStage = null;
+    function paint({ preserveScroll = true } = {}) {
+      const savedScrollTop = scrollBox ? scrollBox.scrollTop : 0;
+      cat = normalizeWorkbenchCategory(targetMode, cat);
+
+      const nextListSig = `${tab}|${cat}|${targetMode}`;
+      shouldAnimateCards = nextListSig !== lastListSig;
+      lastListSig = nextListSig;
+
+      if (previewContextSig !== nextListSig) {
+        previewContextSig = nextListSig;
+        if (!featuredPreview) featuredPreview = fallbackPreviewForState();
       }
-      previewChrome = null;
-      const nextPreviewContextSig = `${tab}|${cat}|${targetMode}`;
-      if (previewContextSig !== nextPreviewContextSig) {
-        previewContextSig = nextPreviewContextSig;
-        featuredPreview = null;
-      }
-      root.innerHTML = '';
+
       const spotLabel = game.spotDef ? L(game.spotDef) : Z('营地整备', 'Camp');
       const modeLabel = MODES[game.modeId] ? L(MODES[game.modeId]) : '';
       const coinTxt = isDev && profile.coins >= 99999999 ? '∞' : fmt(profile.coins);
-      cat = normalizeWorkbenchCategory(targetMode, cat);
 
-      const shell = h('div', { class: 'arm-shell' });
-      const main = h('div', { class: 'arm-main' });
-      const content = h('div', { class: 'arm-content' });
+      headHost.innerHTML = '';
+      headHost.append(...renderHeaderBar(spotLabel, modeLabel, coinTxt));
 
-      main.append(renderMethodRail());
-      main.append(renderPreviewShowcase());
+      topBarHost.innerHTML = '';
+      topBarHost.append(renderTopCapsules());
 
-      if (cat === 'rods') renderRodsSection(content);
-      else if (cat === 'lines') renderLinesAndReelsSection(content);
-      else if (cat === 'hooks') renderHooksAndFloatSection(content);
-      else if (cat === 'lures') renderLuresAndFliesSection(content);
-      else if (cat === 'baits') renderBaitsAndBucketSection(content);
-      else renderLandingGearSection(content);
+      rigBarHost.innerHTML = '';
+      rigBarHost.append(renderRigFlowStrip());
 
-      main.append(content);
-      shell.append(renderSidebar(spotLabel, modeLabel, coinTxt, close), main);
-      root.append(shell);
-      root.append(renderMobileFooter());
+      catsHost.innerHTML = '';
+      catsHost.append(renderCategoryPills());
+
+      heroActionsByKey.clear();
+      cardAnimCursor = 0;
+      sectionsHost.innerHTML = '';
+      const step3Cat = rigStepCategoryForMode(targetMode);
+      if (cat === 'all') {
+        renderRodsSection(sectionsHost);
+        renderLinesAndReelsSection(sectionsHost);
+        if (step3Cat === 'lures') renderLuresAndFliesSection(sectionsHost);
+        else renderHooksAndFloatSection(sectionsHost);
+        renderBaitsAndBucketSection(sectionsHost);
+        renderLandingGearSection(sectionsHost);
+      } else if (cat === 'rods') {
+        renderRodsSection(sectionsHost);
+      } else if (cat === 'lines') {
+        renderLinesAndReelsSection(sectionsHost);
+      } else if (cat === 'hooks') {
+        renderHooksAndFloatSection(sectionsHost);
+      } else if (cat === 'lures') {
+        renderLuresAndFliesSection(sectionsHost);
+      } else if (cat === 'baits') {
+        renderBaitsAndBucketSection(sectionsHost);
+      } else {
+        renderLandingGearSection(sectionsHost);
+      }
+
+      const wantWelcome = isFirstOpenFlourish;
+      isFirstOpenFlourish = false;
+      applyFeaturedPreview(featuredPreview || fallbackPreviewForState(), {
+        welcomeFlourish: wantWelcome,
+        animateInfo: !wantWelcome
+      });
+
+      if (preserveScroll && scrollBox) {
+        scrollBox.scrollTop = savedScrollTop;
+      }
 
       // Post-render tactile spring micro-interactions
       if (pendingBounceStep) {
@@ -3757,10 +4467,16 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       }
     }
 
-    paint();
+    paint({ preserveScroll: false });
   }, {
     wide: true,
     onClose: () => {
+      stopKoiLoader();
+      lastHeroUrl = '';
+      if (previewStage) {
+        previewStage.destroy();
+        previewStage = null;
+      }
       if (snapshotSig() !== initialSig && !dirtyLive && game.mode && ['ready', 'retrieve', 'waiting', 'settling', 'jig', 'drift'].includes(game.mode.state)) {
         if (METHOD_KEYS.includes(game.modeId)) game.setMode(game.modeId);
       }

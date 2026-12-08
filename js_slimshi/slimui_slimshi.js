@@ -298,10 +298,15 @@ function injectSlimStyles() {
       --r-xl: 26px;
       --r-pill: 999px;
 
-      --sl-formal-font: var(--formal, "Fida Formal Serif", "Cormorant Garamond", "EB Garamond", "Baskerville", "Palatino Linotype", "Georgia", serif);
-      --sl-title-font: var(--brush, var(--sl-formal-font));
-      --sl-ui-font: var(--serif, var(--sl-formal-font));
-      --sl-num-font: var(--mono, var(--sl-formal-font));
+      --formal: 'Fida Formal Serif', 'Cormorant Garamond', 'EB Garamond', 'Cinzel', 'Baskerville', 'Palatino', 'Palatino Linotype', 'Book Antiqua', 'Georgia', 'Times New Roman', serif;
+      --brush: 'Fida Formal Serif', 'Ma Shan Zheng', 'Noto Serif SC', 'STKaiti', 'Kaiti SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+      --serif: 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+      --sans: 'Inter', 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+      --mono: 'Inter', 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+      --sl-formal-font: var(--formal);
+      --sl-title-font: var(--brush);
+      --sl-ui-font: var(--serif);
+      --sl-num-font: 'Inter', var(--serif);
       --sl-ease: cubic-bezier(.22, .8, .24, 1);
       --sl-spring: cubic-bezier(.34, 1.56, .64, 1);
       --sl-enter: cubic-bezier(.22, 1, .36, 1);
@@ -400,6 +405,11 @@ function injectSlimStyles() {
       --sl-glow: rgba(245, 150, 90, .36);
     }
 
+    html, body {
+      font-synthesis: style;
+      font-synthesis-weight: none;
+    }
+
     html.slim-theming .modal > .paper,
     html.slim-theming .aq-panel,
     html.slim-theming #map .side,
@@ -464,10 +474,20 @@ function injectSlimStyles() {
       animation: slBackdropFade .24s var(--sl-enter) both;
     }
 
-    #ui .modal > .paper {
+    #ui .modal > .paper,
+    .sl-modal {
       --ink: var(--sl-ink);
       --ink-2: var(--sl-ink-2);
       --ink-3: var(--sl-ink-3);
+      min-height: 0;
+      min-width: 0;
+      max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      padding-bottom: max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
       background: linear-gradient(180deg, #ffffff 0%, var(--sl-bg) 100%);
       color: var(--sl-ink);
       font-family: var(--sl-ui-font);
@@ -475,6 +495,18 @@ function injectSlimStyles() {
       box-shadow: var(--sl-modal-shadow);
       animation: slModalSpringIn .34s var(--sl-enter) both;
       font-variant-numeric: tabular-nums lining-nums;
+    }
+
+    .sl-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
     }
 
     #ui .modal > .paper::after {
@@ -604,10 +636,13 @@ function injectSlimStyles() {
     /* Segmented capsule tracks with crisp white thumb feel */
     #ui .modal .seg,
     #ui .aq-panel .seg,
-    #map .modes {
+    #map .modes,
+    .sl-tabs,
+    .sl-seg {
       position: relative;
       display: inline-flex;
       flex-wrap: wrap;
+      max-width: 100%;
       gap: 4px;
       padding: 4px;
       border-radius: 999px;
@@ -616,7 +651,9 @@ function injectSlimStyles() {
     }
     #ui .modal .seg button,
     #ui .aq-panel .seg button,
-    #map .modes button {
+    #map .modes button,
+    .sl-tabs button,
+    .sl-seg button {
       position: relative;
       z-index: 1;
       border: 0;
@@ -629,21 +666,58 @@ function injectSlimStyles() {
       font-variant-numeric: tabular-nums;
       padding: 6px 14px;
       min-height: 34px;
+      white-space: nowrap;
     }
     #ui .modal .seg button:hover:not(.on):not([disabled]),
     #ui .aq-panel .seg button:hover:not(.on):not([disabled]),
-    #map .modes button:hover:not(.on):not([disabled]) {
+    #map .modes button:hover:not(.on):not([disabled]),
+    .sl-tabs button:hover:not(.on):not([disabled]),
+    .sl-seg button:hover:not(.on):not([disabled]) {
       color: var(--sl-ink);
       background: rgba(255, 255, 255, .6);
       transform: translateY(-1px);
     }
     #ui .modal .seg button.on,
     #ui .aq-panel .seg button.on,
-    #map .modes button.on {
+    #map .modes button.on,
+    .sl-tabs button.on,
+    .sl-seg button.on {
       background: #ffffff;
       color: var(--sl-accent);
       font-weight: 600;
       box-shadow: 0 2px 8px -2px rgba(20, 42, 64, .18);
+    }
+    @media (max-width: 680px), (max-height: 500px) {
+      .sl-tabs,
+      .sl-seg,
+      #map .modes,
+      #photo .seg {
+        display: flex;
+        flex-wrap: nowrap;
+        width: fit-content;
+        max-width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-x;
+        scrollbar-width: none;
+        gap: 6px;
+        padding-bottom: 4px;
+        flex-shrink: 0;
+      }
+      .sl-tabs::-webkit-scrollbar,
+      .sl-seg::-webkit-scrollbar,
+      #map .modes::-webkit-scrollbar,
+      #photo .seg::-webkit-scrollbar {
+        display: none;
+      }
+      .sl-tabs > *,
+      .sl-seg > *,
+      #map .modes button,
+      #photo .seg button {
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
     }
 
     /* Soft cards & tables inside modals (no harsh dark borders) */
@@ -877,6 +951,25 @@ function injectSlimStyles() {
 }
 
 let slimObserverInstalled = false;
+let coreFontsWarmed = false;
+
+export function warmCoreGameFonts() {
+  if (coreFontsWarmed || typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') return;
+  coreFontsWarmed = true;
+  const cjkSample = '的钓鱼一中新日月有点网';
+  const specs = [
+    ['400 24px "Ma Shan Zheng"', cjkSample],
+    ['400 16px "Noto Serif SC"', cjkSample],
+    ['600 16px "Noto Serif SC"', cjkSample],
+    ['600 14px "Inter"', '0123456789']
+  ];
+  for (const [spec, sample] of specs) {
+    try {
+      const p = document.fonts.load(spec, sample);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) { /* fail-open: never block boot */ }
+  }
+}
 
 function refreshRangesIn(node) {
   if (!node || node.nodeType !== 1) return;
@@ -893,6 +986,7 @@ export function initSlimUI() {
   accentLocked = saved.locked;
   applyRootAccent(committedAccent, false);
   injectSlimStyles();
+  warmCoreGameFonts();
 
   if (slimObserverInstalled) return;
   slimObserverInstalled = true;

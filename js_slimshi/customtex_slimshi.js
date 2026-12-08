@@ -29,7 +29,7 @@ const deferredMatMutationKeys = new Set();
 let totalCustomReq = 0, doneCustomReq = 0;
 let deferMatMutations = false;
 
-/* Stems of custom *_slimshi.png RGBA overlay, seal & emblem assets verified on disk. */
+/* Stems of custom *_slimshi.png RGBA/cutout overlay, seal & emblem assets verified on disk. */
 export const OPTIONAL_CUSTOM_PNG_STEMS = new Set([
   'gyotaku_ink_wash_edge_overlay', 'gyotaku_vermilion_seal_pack', 'rare_fish_king_crest',
   'night_bistro_courtyard_signboard', 'night_bistro_lantern_cluster', 'social_alert_scroll_strip',
@@ -38,8 +38,10 @@ export const OPTIONAL_CUSTOM_PNG_STEMS = new Set([
   'gyotaku_seal_chenghuai', 'gyotaku_seal_yixing', 'gyotaku_seal_shanshui', 'gyotaku_seal_songfeng',
   'buff_emblem_calm_float_premium', 'buff_emblem_scale_balance_premium', 'buff_emblem_wealth_bounty_premium',
   'buff_emblem_precision_strike_premium', 'buff_emblem_power_pump_premium', 'buff_emblem_night_feast_premium',
-  'buff_emblem_sea_luck_premium'
+  'buff_emblem_sea_luck_premium',
+  'net_mesh_clear_silicone_honeycomb_cutout'
 ]);
+export const KNOWN_PNG_ASSETS = OPTIONAL_CUSTOM_PNG_STEMS;
 
 const customTexPerfHints = {
   mobile: detectCoarseMobile(),
@@ -1129,7 +1131,7 @@ export const DISH_CARD_MAP = {
   daizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
 };
 
-/* Stems of all 415 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
+/* Stems of all 482 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
 export const OPTIONAL_CUSTOM_STEMS = new Set([
   'academy_fly_loop_cast', 'academy_ice_hole_underwater', 'academy_lure_water_columns', 'academy_pump_and_wind',
   'academy_sea_sonar_layers', 'academy_tai_float_tuning', 'ach_allwater', 'ach_aquarium',
@@ -1251,8 +1253,25 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'dish_card_squirrel_cut_fish_premium', 'dish_card_pan_seared_fish_premium',
   'gear_rod_tai_master_bamboo_gold_36m', 'gear_rod_tai_master_inkjade_45m', 'gear_rod_tai_master_crane_silver_54m',
   'gear_rod_tai_master_autumn_red_63m', 'gear_rod_tai_master_midnight_blue_72m', 'gear_rod_lure_bassgraphite_mh',
-  'gear_lure_raigyo_frog_blackgold', 'gear_lure_texas_softbait_greenpumpkin',
+  'gear_rod_lure_troutfinesse_ul', 'gear_rod_lure_lightgame_l', 'gear_rod_lure_versatile_ml', 'gear_rod_lure_allround_m',
+  'gear_rod_lure_monster_h',
+  'gear_rod_sea_slowpitch_ml', 'gear_rod_sea_popping_gt_mh', 'gear_rod_sea_tuna_standup_h',
+  'gear_rod_fly_emerald_spey', 'gear_rod_ice_custom_carbon',
+  'gear_reel_spinning_champagne_2500', 'gear_reel_baitcast_lowprofile_dc', 'gear_reel_sea_cnc_gold_drum',
+  'gear_reel_fly_cnc_largearbor', 'gear_reel_inline_ice_freefall',
+  'gear_line_ultralight_nylon_clear', 'gear_line_nylon_10_emerald_spool', 'gear_line_fluorocarbon_pro_pinkgold',
+  'gear_line_pe4_multicolor_8braid', 'gear_line_pe8_offshore_gold_spool', 'gear_line_pe12_hollowcore_monster',
+  'gear_hook_gold_sode_finesse', 'gear_hook_iseama_blacknickel_heavy', 'gear_hook_sabiki_aurora_skin_rig',
+  'gear_hook_sea_circle_lume_rig', 'gear_hook_ice_spring_tungsten_jig',
+  'gear_float_peacock_urushi_trio', 'gear_float_night_luminous_crystal',
+  'gear_lure_minnow_holo_ayu', 'gear_lure_vib_lipless_goldcraw', 'gear_lure_spinnerbait_hammered_gold',
+  'gear_lure_sea_popper_pencil_duo', 'gear_lure_raigyo_frog_blackgold', 'gear_lure_texas_softbait_greenpumpkin',
+  'gear_fly_artisan_trio_box', 'gear_sea_luminous_zebra_jig_set',
   'gear_bait_nightcrawler_macro', 'gear_bait_bloodworm_cluster_macro', 'gear_bait_corn_dough_pair_macro',
+  'gear_bait_sweetcorn_golden_macro', 'gear_bait_scented_dough_ball_macro',
+  'gear_bait_live_crystal_shrimp', 'gear_bait_live_silver_sardine_mackerel', 'gear_bait_live_freshwater_loach_minnow',
+  'gear_bait_market_seafood_ice_trio', 'gear_chum_artisan_grain_pellets',
+  'gear_trident_tigold_carbon', 'gear_landing_silicone_cradle_net', 'gear_landing_316_marine_hook_pole',
   'hook_forged_gold_platinum_wire_uv', 'tackle_snell_knot_crimson_gold_whip_uv',
   'tackle_snell_knot_whip_normal_map',
   'tackle_barrel_swivel_brass_stainless_uv', 'tackle_sinker_rolled_copper_leadsheet_uv',
@@ -1262,8 +1281,24 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'rod_guide_whipping_epoxy_sic_atlas', 'rod_guide_whipping_epoxy_normal_map',
   'rod_pole_joint_antilock_tamakuchi_uv', 'reel_titanium_bail_roller_rotor_uv',
   'reel_spool_lip_stepped_grooves_normal_map', 'reel_drag_dial_knurl_ticks_uv',
-  'reel_drag_dial_knurl_ticks_normal_map', 'reel_carbon_drag_washer_rivet_atlas'
+  'reel_drag_dial_knurl_ticks_normal_map', 'reel_carbon_drag_washer_rivet_atlas',
+  // Pack K1 ~ K4: 3D Culinary PBR UV & Tangent Normal Maps
+  'cook_skin_steamed_jade_soy_uv', 'cook_skin_braised_mahogany_glaze_uv',
+  'cook_skin_panseared_golden_crisp_uv', 'cook_skin_grilled_spice_blister_normal_map',
+  'cook_flesh_sashimi_translucent_myomere_uv', 'cook_flesh_salmon_trout_marbled_uv',
+  'cook_fillet_squirrel_golden_sweet_sour_uv', 'cook_crosssection_cooked_white_flake_uv',
+  'cook_paste_duojiao_redgreen_garlic_uv', 'cook_paste_duojiao_chopped_normal_map',
+  'cook_sauce_kaoyu_mala_chili_oil_uv', 'cook_tofu_silken_golden_sear_uv',
+  'cook_liquid_milky_carp_soup_oilbeads_uv', 'cook_liquid_amber_steamed_soy_scallion_oil_uv',
+  'cook_ice_crushed_shaved_crystal_bed_uv', 'cook_ice_crushed_crystal_normal_map',
+  // Pack K5: 3D Landing Net Silicone Honeycomb Normal & Trident Ti-Gold / Sapphire Knurl Maps
+  'net_mesh_silicone_honeycomb_normal_map',
+  'trident_tigold_fluted_prong_metal_uv', 'trident_collar_sapphire_diamond_knurl_normal_map',
+  // Pack K6: Water-Edge Foreground Wet Cedar, Mossy Bluestone Curb & Stream Cobble Maps
+  'shore_wet_weathered_cedar_plank_albedo', 'shore_wet_weathered_cedar_plank_normal_map',
+  'shore_wet_mossy_bluestone_curb_albedo', 'shore_wet_stream_cobble_moss_normal_map'
 ]);
+export const KNOWN_JPG_ASSETS = OPTIONAL_CUSTOM_STEMS;
 
 export const GYOTAKU_PAPER_URL = `${DIR}gyotaku_xuan_paper_fiber_base_slimshi.jpg`;
 export const GYOTAKU_INK_EDGE_URL = `${DIR}gyotaku_ink_wash_edge_overlay_slimshi.png`;
@@ -1453,43 +1488,212 @@ export function buffEmblemUrl(buffKey) {
 }
 
 export const GEAR_COUTURE_MAP = {
+  // Tai master poles (5 lengths)
   'tai:3.6': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
+  'rod:tai:3.6': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
   '3.6m': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
   '36m': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
   'tai:4.5': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
+  'rod:tai:4.5': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
   '4.5m': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
   '45m': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
   'tai:5.4': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
+  'rod:tai:5.4': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
   '5.4m': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
   '54m': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
   'tai:6.3': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
+  'rod:tai:6.3': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
   '6.3m': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
   '63m': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
   'tai:7.2': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
+  'rod:tai:7.2': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
   '7.2m': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
   '72m': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
+
+  // Lure rods (all 6 power tiers: UL / L / ML / M / MH / H)
+  'lure:UL': 'gear_rod_lure_troutfinesse_ul_slimshi.jpg',
+  'rod:lure:UL': 'gear_rod_lure_troutfinesse_ul_slimshi.jpg',
+  'rod:lure:ul': 'gear_rod_lure_troutfinesse_ul_slimshi.jpg',
+  'lure:L': 'gear_rod_lure_lightgame_l_slimshi.jpg',
+  'rod:lure:L': 'gear_rod_lure_lightgame_l_slimshi.jpg',
+  'rod:lure:l': 'gear_rod_lure_lightgame_l_slimshi.jpg',
+  'lure:ML': 'gear_rod_lure_versatile_ml_slimshi.jpg',
+  'rod:lure:ML': 'gear_rod_lure_versatile_ml_slimshi.jpg',
+  'rod:lure:ml': 'gear_rod_lure_versatile_ml_slimshi.jpg',
+  'lure:M': 'gear_rod_lure_allround_m_slimshi.jpg',
+  'rod:lure:M': 'gear_rod_lure_allround_m_slimshi.jpg',
+  'rod:lure:m': 'gear_rod_lure_allround_m_slimshi.jpg',
   'lure:MH': 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
   'rod:lure:MH': 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  'rod:lure:mh': 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
   MH: 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
   mh: 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  'lure:H': 'gear_rod_lure_monster_h_slimshi.jpg',
+  'rod:lure:H': 'gear_rod_lure_monster_h_slimshi.jpg',
+  'rod:lure:h': 'gear_rod_lure_monster_h_slimshi.jpg',
+
+  // Offshore sea rods (M / H / XH) + Fly & Ice specialty rods
+  'sea:M': 'gear_rod_sea_slowpitch_ml_slimshi.jpg',
+  'rod:sea:M': 'gear_rod_sea_slowpitch_ml_slimshi.jpg',
+  'rod:sea:m': 'gear_rod_sea_slowpitch_ml_slimshi.jpg',
+  'sea:H': 'gear_rod_sea_popping_gt_mh_slimshi.jpg',
+  'rod:sea:H': 'gear_rod_sea_popping_gt_mh_slimshi.jpg',
+  'rod:sea:h': 'gear_rod_sea_popping_gt_mh_slimshi.jpg',
+  'sea:XH': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
+  'rod:sea:XH': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
+  'rod:sea:xh': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
+  'rod:fly': 'gear_rod_fly_emerald_spey_slimshi.jpg',
+  'rod:fly:w3': 'gear_rod_fly_emerald_spey_slimshi.jpg',
+  'rod:fly:w5': 'gear_rod_fly_emerald_spey_slimshi.jpg',
+  'rod:fly:w8': 'gear_rod_fly_emerald_spey_slimshi.jpg',
+  'rod:ice': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:UL': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:L': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:M': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:ul': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:l': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+  'rod:ice:m': 'gear_rod_ice_custom_carbon_slimshi.jpg',
+
+  // Five flagship reels
+  'reel:spin': 'gear_reel_spinning_champagne_2500_slimshi.jpg',
+  'reel:lure:spin': 'gear_reel_spinning_champagne_2500_slimshi.jpg',
+  'reel:tai:spin': 'gear_reel_spinning_champagne_2500_slimshi.jpg',
+  'reel:bait': 'gear_reel_baitcast_lowprofile_dc_slimshi.jpg',
+  'reel:lure:bait': 'gear_reel_baitcast_lowprofile_dc_slimshi.jpg',
+  'reel:conv': 'gear_reel_sea_cnc_gold_drum_slimshi.jpg',
+  'reel:sea:conv': 'gear_reel_sea_cnc_gold_drum_slimshi.jpg',
+  'reel:fly': 'gear_reel_fly_cnc_largearbor_slimshi.jpg',
+  'reel:fly:fly': 'gear_reel_fly_cnc_largearbor_slimshi.jpg',
+  'reel:inline': 'gear_reel_inline_ice_freefall_slimshi.jpg',
+  'reel:ice': 'gear_reel_inline_ice_freefall_slimshi.jpg',
+  'reel:ice:inline': 'gear_reel_inline_ice_freefall_slimshi.jpg',
+  'reel:ice:spin': 'gear_reel_inline_ice_freefall_slimshi.jpg',
+
+  // Six-tier line spools (1-to-1)
+  'line:l06': 'gear_line_ultralight_nylon_clear_slimshi.jpg',
+  l06: 'gear_line_ultralight_nylon_clear_slimshi.jpg',
+  'line:l10': 'gear_line_nylon_10_emerald_spool_slimshi.jpg',
+  l10: 'gear_line_nylon_10_emerald_spool_slimshi.jpg',
+  'line:l20': 'gear_line_fluorocarbon_pro_pinkgold_slimshi.jpg',
+  l20: 'gear_line_fluorocarbon_pro_pinkgold_slimshi.jpg',
+  'line:l40': 'gear_line_pe4_multicolor_8braid_slimshi.jpg',
+  l40: 'gear_line_pe4_multicolor_8braid_slimshi.jpg',
+  'line:l80': 'gear_line_pe8_offshore_gold_spool_slimshi.jpg',
+  l80: 'gear_line_pe8_offshore_gold_spool_slimshi.jpg',
+  'line:l200': 'gear_line_pe12_hollowcore_monster_slimshi.jpg',
+  l200: 'gear_line_pe12_hollowcore_monster_slimshi.jpg',
+
+  // Pure bare metal hooks & rigs
+  'hook:sode': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:tai:h1': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:tai:h3': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:tai:h5': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:lure:h8': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:lure:h4': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:fly:h18': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:fly:h14': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:fly:h10': 'gear_hook_gold_sode_finesse_slimshi.jpg',
+  'hook:iseama': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:tai:h8': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:tai:h12': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:lure:h1': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:lure:h30': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:fly:h6': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
+  'hook:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
+  'hook:tai:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
+  'hook:lure:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
+  'hook:sea:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
+  sabiki: 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
+  'sea-rig': 'gear_hook_sea_circle_lume_rig_slimshi.jpg',
+  'hook:sea': 'gear_hook_sea_circle_lume_rig_slimshi.jpg',
+  'hook:sea:h20': 'gear_hook_sea_circle_lume_rig_slimshi.jpg',
+  'hook:sea:h50': 'gear_hook_sea_circle_lume_rig_slimshi.jpg',
+  'hook:sea:h80': 'gear_hook_sea_circle_lume_rig_slimshi.jpg',
+  'ice-rig': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
+  'hook:ice': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
+  'hook:ice:h12': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
+  'hook:ice:h8': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
+  'hook:ice:h4': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
+
+  // True 35:1 slender Herabuna floats (day peacock quill vs night fiber-optic)
+  'float:ry': 'gear_float_peacock_urushi_trio_slimshi.jpg',
+  'float:rw': 'gear_float_peacock_urushi_trio_slimshi.jpg',
+  'float:ro': 'gear_float_peacock_urushi_trio_slimshi.jpg',
+  'float:day': 'gear_float_peacock_urushi_trio_slimshi.jpg',
+  'float:rg': 'gear_float_night_luminous_crystal_slimshi.jpg',
+  'float:rb': 'gear_float_night_luminous_crystal_slimshi.jpg',
+  'float:night': 'gear_float_night_luminous_crystal_slimshi.jpg',
+
+  // Hardbaits, softbaits, spinnerbait, sea topwater duo, metal jig & artisan flies
+  minnow: 'gear_lure_minnow_holo_ayu_slimshi.jpg',
+  'lure:minnow': 'gear_lure_minnow_holo_ayu_slimshi.jpg',
+  vib: 'gear_lure_vib_lipless_goldcraw_slimshi.jpg',
+  'lure:vib': 'gear_lure_vib_lipless_goldcraw_slimshi.jpg',
+  spinner: 'gear_lure_spinnerbait_hammered_gold_slimshi.jpg',
+  'lure:spinner': 'gear_lure_spinnerbait_hammered_gold_slimshi.jpg',
   frog: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
   raigyo: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
   'lure:popper': 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
   popper: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
+  'lure:sea:popper': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'lure:sea:pencil': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'lure:pencil': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  pencil: 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'seaTopLure:popper': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'seaTopLure:pencil': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'seatoplure:popper': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
+  'seatoplure:pencil': 'gear_lure_sea_popper_pencil_duo_slimshi.jpg',
   softbait: 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
   'lure:softbait': 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
   texas: 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
+  jig: 'gear_sea_luminous_zebra_jig_set_slimshi.jpg',
+  'lure:jig': 'gear_sea_luminous_zebra_jig_set_slimshi.jpg',
+  fly: 'gear_fly_artisan_trio_box_slimshi.jpg',
+  'fly:dry': 'gear_fly_artisan_trio_box_slimshi.jpg',
+  'fly:nymph': 'gear_fly_artisan_trio_box_slimshi.jpg',
+  'fly:streamer': 'gear_fly_artisan_trio_box_slimshi.jpg',
+
+  // Natural baits, live-bait aerated tanks, seafood market & groundbait chum
   worm: 'gear_bait_nightcrawler_macro_slimshi.jpg',
   'bait:worm': 'gear_bait_nightcrawler_macro_slimshi.jpg',
   nightcrawler: 'gear_bait_nightcrawler_macro_slimshi.jpg',
   red: 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
   'bait:red': 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
   bloodworm: 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
-  corn: 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
-  'bait:corn': 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
-  dough: 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
-  'bait:dough': 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
-  corn_dough: 'gear_bait_corn_dough_pair_macro_slimshi.jpg'
+  corn: 'gear_bait_sweetcorn_golden_macro_slimshi.jpg',
+  'bait:corn': 'gear_bait_sweetcorn_golden_macro_slimshi.jpg',
+  sweetcorn: 'gear_bait_sweetcorn_golden_macro_slimshi.jpg',
+  dough: 'gear_bait_scented_dough_ball_macro_slimshi.jpg',
+  'bait:dough': 'gear_bait_scented_dough_ball_macro_slimshi.jpg',
+  corn_dough: 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
+  'live:prawn': 'gear_bait_live_crystal_shrimp_slimshi.jpg',
+  'market:prawn': 'gear_bait_live_crystal_shrimp_slimshi.jpg',
+  'live:sardine': 'gear_bait_live_silver_sardine_mackerel_slimshi.jpg',
+  'live:horsemackerel': 'gear_bait_live_silver_sardine_mackerel_slimshi.jpg',
+  'live:mackerel': 'gear_bait_live_silver_sardine_mackerel_slimshi.jpg',
+  'live:sea': 'gear_bait_live_silver_sardine_mackerel_slimshi.jpg',
+  'live:loach': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'live:crucian': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'live:sharpbelly': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'live:topmouth': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'live:fresh': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'bait:bucket': 'gear_bait_live_freshwater_loach_minnow_slimshi.jpg',
+  'market:crab': 'gear_bait_market_seafood_ice_trio_slimshi.jpg',
+  'market:squid': 'gear_bait_market_seafood_ice_trio_slimshi.jpg',
+  'market:scallop': 'gear_bait_market_seafood_ice_trio_slimshi.jpg',
+  market: 'gear_bait_market_seafood_ice_trio_slimshi.jpg',
+  chum: 'gear_chum_artisan_grain_pellets_slimshi.jpg',
+  'bait:chum': 'gear_chum_artisan_grain_pellets_slimshi.jpg',
+
+  // Four landing strategies / tools
+  'landing:harpoon': 'gear_trident_tigold_carbon_slimshi.jpg',
+  harpoon: 'gear_trident_tigold_carbon_slimshi.jpg',
+  trident: 'gear_trident_tigold_carbon_slimshi.jpg',
+  'landing:net': 'gear_landing_silicone_cradle_net_slimshi.jpg',
+  'landing:auto': 'gear_landing_silicone_cradle_net_slimshi.jpg',
+  net: 'gear_landing_silicone_cradle_net_slimshi.jpg',
+  'landing:gaff': 'gear_landing_316_marine_hook_pole_slimshi.jpg',
+  gaff: 'gear_landing_316_marine_hook_pole_slimshi.jpg'
 };
 
 export function gearCoutureCardUrl(itemKeyOrSpec) {
@@ -1506,8 +1710,12 @@ export function gearCoutureCardUrl(itemKeyOrSpec) {
     const meta = itemKeyOrSpec.meta && typeof itemKeyOrSpec.meta === 'object'
       ? { ...itemKeyOrSpec, ...itemKeyOrSpec.meta }
       : itemKeyOrSpec;
+    if (meta.key && GEAR_COUTURE_MAP[meta.key]) {
+      return `${DIR}${GEAR_COUTURE_MAP[meta.key]}`;
+    }
     const family = String(meta.family || '');
     const mode = String(meta.mode || '');
+
     if (family === 'rod' || meta.rodSpec || meta.length != null || meta.len != null || meta.powerId || meta.actionId) {
       if (mode === 'tai') {
         const rawLen = Number(meta.length ?? meta.len ?? (meta.rodSpec && meta.rodSpec.length));
@@ -1516,32 +1724,122 @@ export function gearCoutureCardUrl(itemKeyOrSpec) {
             (best, v) => (Math.abs(v - rawLen) < Math.abs(best - rawLen) ? v : best),
             5.4
           );
-          if (Math.abs(snapped - rawLen) <= 0.48) {
-            const f = GEAR_COUTURE_MAP[`tai:${snapped.toFixed(1)}`];
-            if (f) return `${DIR}${f}`;
-          }
+          const f = GEAR_COUTURE_MAP[`tai:${snapped.toFixed(1)}`];
+          if (f) return `${DIR}${f}`;
         }
+        return `${DIR}${GEAR_COUTURE_MAP['tai:5.4']}`;
       }
-      const act = String(meta.powerId || meta.actionId || meta.power || (meta.rodSpec && meta.rodSpec.actionId) || '').toUpperCase();
-      if ((mode === 'lure' || !mode) && act === 'MH') {
-        return `${DIR}${GEAR_COUTURE_MAP['lure:MH']}`;
+      if (mode === 'fly') return `${DIR}${GEAR_COUTURE_MAP['rod:fly']}`;
+      if (mode === 'ice') return `${DIR}${GEAR_COUTURE_MAP['rod:ice']}`;
+      const act = String(meta.powerId || meta.actionId || meta.power || (meta.rodSpec && meta.rodSpec.actionId) || 'M').toUpperCase();
+      if (mode === 'sea') {
+        const seaFile = GEAR_COUTURE_MAP[`rod:sea:${act}`] || GEAR_COUTURE_MAP['rod:sea:M'];
+        return `${DIR}${seaFile}`;
       }
+      const lureFile = GEAR_COUTURE_MAP[`rod:lure:${act}`] || GEAR_COUTURE_MAP['rod:lure:M'];
+      return `${DIR}${lureFile}`;
     }
+
+    if (family === 'reel' || family === 'line') {
+      if (family === 'line' || meta.stage === 'line') {
+        const lid = String(meta.lineId || meta.id || '').toLowerCase();
+        if (GEAR_COUTURE_MAP[`line:${lid}`]) return `${DIR}${GEAR_COUTURE_MAP[`line:${lid}`]}`;
+        const kg = Number(meta.lineStrength || 0);
+        if (kg >= 120) return `${DIR}${GEAR_COUTURE_MAP['line:l200']}`;
+        if (kg >= 35) return `${DIR}${GEAR_COUTURE_MAP['line:l80']}`;
+        if (kg >= 16) return `${DIR}${GEAR_COUTURE_MAP['line:l40']}`;
+        if (kg >= 8) return `${DIR}${GEAR_COUTURE_MAP['line:l20']}`;
+        if (kg >= 4) return `${DIR}${GEAR_COUTURE_MAP['line:l10']}`;
+        return `${DIR}${GEAR_COUTURE_MAP['line:l06']}`;
+      }
+      const rStyle = String(meta.reelStyle || meta.kind || '').toLowerCase();
+      if (mode === 'ice' || rStyle === 'inline') return `${DIR}${GEAR_COUTURE_MAP['reel:ice:inline']}`;
+      if (rStyle === 'conv' || mode === 'sea') return `${DIR}${GEAR_COUTURE_MAP['reel:sea:conv']}`;
+      if (rStyle === 'fly' || mode === 'fly') return `${DIR}${GEAR_COUTURE_MAP['reel:fly:fly']}`;
+      if (rStyle === 'bait') return `${DIR}${GEAR_COUTURE_MAP['reel:lure:bait']}`;
+      return `${DIR}${GEAR_COUTURE_MAP['reel:lure:spin']}`;
+    }
+
+    if (family === 'float' || (family === 'float-rig' && !meta.preferBareHook)) {
+      if (meta.sabiki || String(meta.hookId || '').toLowerCase() === 'sabiki') {
+        return `${DIR}${GEAR_COUTURE_MAP['hook:sabiki']}`;
+      }
+      const skinId = String(meta.skinId || meta.id || 'ry').toLowerCase();
+      const f = GEAR_COUTURE_MAP[`float:${skinId}`] || GEAR_COUTURE_MAP['float:ry'];
+      return `${DIR}${f}`;
+    }
+
+    if (family === 'hook' || family === 'sea-rig' || family === 'ice-rig' || (family === 'float-rig' && meta.preferBareHook)) {
+      const hid = String(meta.hookId || meta.id || '').toLowerCase();
+      if (meta.sabiki || hid === 'sabiki') return `${DIR}${GEAR_COUTURE_MAP['hook:sabiki']}`;
+      if (family === 'sea-rig' || mode === 'sea') return `${DIR}${GEAR_COUTURE_MAP['sea-rig']}`;
+      if (family === 'ice-rig' || mode === 'ice') return `${DIR}${GEAR_COUTURE_MAP['ice-rig']}`;
+      const directHook = GEAR_COUTURE_MAP[`hook:${mode}:${hid}`];
+      if (directHook) return `${DIR}${directHook}`;
+      if (hid === 'h12' || hid === 'h30' || hid === 'h1' || (Number(meta.hookMax || 0) >= 12)) {
+        return `${DIR}${GEAR_COUTURE_MAP['hook:iseama']}`;
+      }
+      return `${DIR}${GEAR_COUTURE_MAP['hook:sode']}`;
+    }
+
+    if (family === 'fly' || meta.flyId) {
+      return `${DIR}${GEAR_COUTURE_MAP.fly}`;
+    }
+
     if (family === 'lure' || meta.lureId) {
       const lid = String(meta.lureId || meta.id || '').toLowerCase();
+      if (lid === 'pencil' || lid === 'sea-popper' || (lid === 'popper' && mode === 'sea')) {
+        return `${DIR}${GEAR_COUTURE_MAP['lure:sea:popper']}`;
+      }
+      if (lid === 'frog' || lid === 'raigyo' || lid === 'popper') {
+        return `${DIR}${GEAR_COUTURE_MAP.frog}`;
+      }
       if (lid === 'softbait' || lid === 'texas') {
         return `${DIR}${GEAR_COUTURE_MAP.softbait}`;
       }
-      if (lid === 'frog' || lid === 'raigyo' || (lid === 'popper' && mode !== 'sea')) {
-        return `${DIR}${GEAR_COUTURE_MAP.frog}`;
+      if (lid === 'spinner' || lid === 'spoon') {
+        return `${DIR}${GEAR_COUTURE_MAP['lure:spinner']}`;
       }
+      if (lid === 'vib') {
+        return `${DIR}${GEAR_COUTURE_MAP['lure:vib']}`;
+      }
+      if (lid === 'jig') {
+        return `${DIR}${GEAR_COUTURE_MAP['lure:jig']}`;
+      }
+      return `${DIR}${GEAR_COUTURE_MAP['lure:minnow']}`;
     }
-    if ((family === 'bait' || meta.baitId) && !meta.live && !meta.liveId && !meta.bucket && meta.baitId !== 'bucket') {
+
+    if (family === 'chum' || meta.baitId === 'chum') {
+      return `${DIR}${GEAR_COUTURE_MAP.chum}`;
+    }
+
+    if (family === 'market' || meta.market) {
+      const mid = String(meta.marketId || meta.baitId || meta.id || '').toLowerCase();
+      return `${DIR}${mid === 'prawn' ? GEAR_COUTURE_MAP['market:prawn'] : GEAR_COUTURE_MAP.market}`;
+    }
+
+    if (family === 'live-bait' || meta.live || meta.liveId || meta.bucket || meta.baitId === 'bucket') {
+      const lv = String(meta.liveId || (meta.baitId !== 'bucket' ? meta.baitId : '') || meta.id || '').toLowerCase();
+      if (lv === 'prawn') return `${DIR}${GEAR_COUTURE_MAP['live:prawn']}`;
+      if (lv === 'sardine' || lv === 'horsemackerel' || lv === 'mackerel' || (!lv && mode === 'sea')) {
+        return `${DIR}${GEAR_COUTURE_MAP['live:sea']}`;
+      }
+      return `${DIR}${GEAR_COUTURE_MAP['live:fresh']}`;
+    }
+
+    if (family === 'bait' || meta.baitId) {
       const bid = String(meta.baitId || meta.id || '').toLowerCase();
       if (GEAR_COUTURE_MAP[`bait:${bid}`]) {
         return `${DIR}${GEAR_COUTURE_MAP[`bait:${bid}`]}`;
       }
     }
+
+    if (family === 'landing') {
+      const lk = String(meta.kind || meta.id || 'auto').toLowerCase();
+      const lf = GEAR_COUTURE_MAP[`landing:${lk}`] || GEAR_COUTURE_MAP['landing:auto'];
+      return `${DIR}${lf}`;
+    }
+
     if (meta.id && GEAR_COUTURE_MAP[meta.id]) {
       return `${DIR}${GEAR_COUTURE_MAP[meta.id]}`;
     }
@@ -1689,6 +1987,116 @@ export function customNormalTex(stem, {
 /* Seamless tangent-space capillary micro-wave normal map (linear NoColorSpace + RepeatWrapping) */
 export function waterMicroWaveNormalTex({ repeat = [1, 1] } = {}) {
   return customNormalTex('water_normal_micro_wave', { repeat, clampEdge: false });
+}
+
+/* ---------- Pack K1 ~ K6 3D Culinary, Landing Gear & Water-Edge PBR Helpers ---------- */
+export const PACK_K_MAPS = {
+  // Pack K1: Cooked fish skins
+  cookSkinSteamed: 'cook_skin_steamed_jade_soy_uv_slimshi.jpg',
+  cookSkinBraised: 'cook_skin_braised_mahogany_glaze_uv_slimshi.jpg',
+  cookSkinPanseared: 'cook_skin_panseared_golden_crisp_uv_slimshi.jpg',
+  cookSkinGrilledNormal: 'cook_skin_grilled_spice_blister_normal_map_slimshi.jpg',
+  // Pack K2: Flesh cuts, sashimi & squirrel fish
+  cookFleshSashimi: 'cook_flesh_sashimi_translucent_myomere_uv_slimshi.jpg',
+  cookFleshSalmon: 'cook_flesh_salmon_trout_marbled_uv_slimshi.jpg',
+  cookFilletSquirrel: 'cook_fillet_squirrel_golden_sweet_sour_uv_slimshi.jpg',
+  cookCrossSectionWhite: 'cook_crosssection_cooked_white_flake_uv_slimshi.jpg',
+  // Pack K3: Toppings, duojiao, kaoyu & silken tofu
+  cookPasteDuojiao: 'cook_paste_duojiao_redgreen_garlic_uv_slimshi.jpg',
+  cookPasteDuojiaoNormal: 'cook_paste_duojiao_chopped_normal_map_slimshi.jpg',
+  cookSauceKaoyu: 'cook_sauce_kaoyu_mala_chili_oil_uv_slimshi.jpg',
+  cookTofuSilken: 'cook_tofu_silken_golden_sear_uv_slimshi.jpg',
+  // Pack K4: Broths, sauces & crushed ice crystal bed
+  cookLiquidMilkySoup: 'cook_liquid_milky_carp_soup_oilbeads_uv_slimshi.jpg',
+  cookLiquidAmberSoy: 'cook_liquid_amber_steamed_soy_scallion_oil_uv_slimshi.jpg',
+  cookIceCrushedAlbedo: 'cook_ice_crushed_shaved_crystal_bed_uv_slimshi.jpg',
+  cookIceCrushedNormal: 'cook_ice_crushed_crystal_normal_map_slimshi.jpg',
+  // Pack K5: Knotless clear silicone honeycomb net & Ti-Gold trident
+  netSiliconeCutout: 'net_mesh_clear_silicone_honeycomb_cutout_slimshi.png',
+  netSiliconeNormal: 'net_mesh_silicone_honeycomb_normal_map_slimshi.jpg',
+  tridentProngMetal: 'trident_tigold_fluted_prong_metal_uv_slimshi.jpg',
+  tridentCollarKnurlNormal: 'trident_collar_sapphire_diamond_knurl_normal_map_slimshi.jpg',
+  // Pack K6: Water-edge foreground micro-textures
+  shoreWetCedarAlbedo: 'shore_wet_weathered_cedar_plank_albedo_slimshi.jpg',
+  shoreWetCedarNormal: 'shore_wet_weathered_cedar_plank_normal_map_slimshi.jpg',
+  shoreWetBluestoneCurb: 'shore_wet_mossy_bluestone_curb_albedo_slimshi.jpg',
+  shoreWetStreamCobbleNormal: 'shore_wet_stream_cobble_moss_normal_map_slimshi.jpg'
+};
+
+/* Knotless clear-silicone honeycomb landing-net cutout RGBA texture (#000000 decontaminated) */
+export function packKSiliconeNetCutoutTex(opts = {}) {
+  return customCutoutAlphaTex(PACK_K_MAPS.netSiliconeCutout, {
+    size: 512,
+    low: 8,
+    high: 36,
+    chromaWeight: 0.45,
+    bgRGB: [0, 0, 0],
+    clampEdge: false,
+    fallbackKind: 'net',
+    ...opts
+  });
+}
+
+/* Linear tangent-space normal map for tubular silicone honeycomb landing-net strands */
+export function packKSiliconeNetNormalTex({ repeat = [1, 1], clampEdge = false, ...rest } = {}) {
+  return customNormalTex(PACK_K_MAPS.netSiliconeNormal, { repeat, clampEdge, ...rest });
+}
+
+/* Bind Pack K6 weathered wet cedar plank albedo + tangent normal map with 1x1 DataTexture placeholders (zero NewProg) */
+export function applyPackK6WetCedarPlank(mat, {
+  repeat = [1, 1],
+  offset = null,
+  normalScale = 0.88,
+  onApply = null
+} = {}) {
+  if (!mat) return mat;
+  applyCustomMap(mat, 'map', PACK_K_MAPS.shoreWetCedarAlbedo, {
+    repeat,
+    offset,
+    srgb: true,
+    onApply
+  });
+  if (mat.normalScale) mat.normalScale.set(normalScale, normalScale);
+  else mat.normalScale = new THREE.Vector2(normalScale, normalScale);
+  applyCustomMap(mat, 'normalMap', PACK_K_MAPS.shoreWetCedarNormal, {
+    repeat,
+    offset,
+    srgb: false
+  });
+  return mat;
+}
+
+/* Bind Pack K6 mossy bluestone water-edge curb albedo (+ optional bump relief) with 1x1 DataTexture placeholders */
+export function applyPackK6BluestoneCurb(mat, {
+  repeat = [1, 1],
+  clampS = null,
+  clampT = null,
+  bumpScale = 0.012,
+  onApply = null
+} = {}) {
+  if (!mat) return mat;
+  applyCustomMap(mat, 'map', PACK_K_MAPS.shoreWetBluestoneCurb, {
+    repeat,
+    srgb: true,
+    clampS,
+    clampT,
+    onApply
+  });
+  if (bumpScale > 0) {
+    applyCustomMap(mat, 'bumpMap', PACK_K_MAPS.shoreWetBluestoneCurb, {
+      repeat,
+      srgb: false,
+      clampS,
+      clampT,
+      onApply: (m) => { m.bumpScale = bumpScale; }
+    });
+  }
+  return mat;
+}
+
+/* Linear tangent-space normal map for wet mossy stream cobblestones along the waterline bank */
+export function packK6StreamCobbleNormalTex({ repeat = [1, 1], clampEdge = false, ...rest } = {}) {
+  return customNormalTex(PACK_K_MAPS.shoreWetStreamCobbleNormal, { repeat, clampEdge, ...rest });
 }
 
 if (typeof globalThis !== 'undefined') {

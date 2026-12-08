@@ -237,6 +237,22 @@ export function makeUnderwaterPipController() {
   };
 }
 
+/* Species with strong benthic / deep-water sounding instinct (`闷头深沉压底`) */
+const DEEP_SINK_SPECIES = new Set([
+  'carp', 'blackcarp', 'bream', 'seabream', 'catfish', 'giant', 'grouper',
+  'bluefin', 'skipjack', 'yellowtail', 'char', 'burbot', 'koi', 'goldenkoi', 'walleye'
+]);
+
+/* Smooth +0.28 rad rod elevation hoist synced to `game.swingAnim` pendulum landing (`飞鱼上岸`) */
+export function swingHoistPitchAdd(game) {
+  const sw = game && game.swingAnim;
+  if (!sw) return 0;
+  const u = clamp((sw.t || 0) / 1.15, 0, 1.25);
+  const rise = smooth(0, 0.26, u);
+  const settle = sw.inHand ? 1 : (1 - 0.32 * smooth(0.80, 1.22, u));
+  return 0.28 * rise * settle;
+}
+
 export function fightAnimParams(f, R, t, { jump = false } = {}) {
   if (!f) return { speed: 0.7, struggle: 0.1, darts: false };
   if (jump) {
@@ -263,44 +279,66 @@ export function fightAnimParams(f, R, t, { jump = false } = {}) {
   }
   const guild = f.guild || fightGuildFor(f.c);
   const stam = clamp(f.stamina ?? 0.6, 0, 1);
+  const kickWave = Math.sin(f.kickPhase != null ? f.kickPhase : t * Math.PI * 2 * 2.6);
+  if (f.behaviour === 'steady_drive') {
+    // 稳扎稳打长冲: slow, powerful, deep rhythmic tail thrusts (1.35-1.85), zero frantic jitter
+    return {
+      speed: lerp(1.35, 1.85, clamp(0.30 + stam * 0.56 + 0.14 * (0.5 + 0.5 * kickWave), 0, 1)),
+      struggle: 0.06,
+      bend: clamp((f.lateral || 0) * 0.28 + kickWave * 0.26 * (0.45 + 0.55 * stam), -0.74, 0.74),
+      alarm: 0.54,
+      darts: false
+    };
+  }
+  if (f.behaviour === 'deep_sink') {
+    // 闷头深沉压底: heavy stubborn downward lean with slow deep caudal beats (0.95-1.30)
+    return {
+      speed: lerp(0.95, 1.30, clamp(0.26 + stam * 0.60 + 0.14 * (0.5 + 0.5 * kickWave), 0, 1)),
+      struggle: 0.04,
+      bend: clamp((f.lateral || 0) * 0.32 + kickWave * 0.22 * (0.40 + 0.60 * stam), -0.68, 0.68),
+      alarm: 0.38,
+      darts: false
+    };
+  }
   if (guild === 'benthic_heavy') {
     const active = f.behaviour === 'run' || f.behaviour === 'dig';
     return {
-      speed: lerp(1.1, 1.6, clamp((active ? 0.55 : 0.15) + stam * 0.55, 0, 1)),
-      struggle: f.behaviour === 'headshake' ? 0.15 : 0.05,
-      bend: clamp((f.lateral || 0) * 0.52 + Math.sin(t * 2.1) * 0.30 * (0.35 + 0.65 * stam), -0.86, 0.86),
+      speed: lerp(1.05, 1.62, clamp((active ? 0.55 : 0.15) + stam * 0.55, 0, 1)),
+      struggle: f.behaviour === 'headshake' ? 0.18 : 0.05,
+      bend: clamp((f.lateral || 0) * 0.44 + kickWave * 0.28 * (0.35 + 0.65 * stam), -0.84, 0.84),
       alarm: 0.42,
       darts: false
     };
   }
   if (guild === 'aerial_predator') {
     return {
-      speed: f.behaviour === 'run' ? 2.65 : f.behaviour === 'rise' ? 2.15 : 1.22,
-      struggle: f.behaviour === 'headshake' ? 0.58 : 0.18,
-      bend: clamp((f.lateral || 0) * 0.38, -0.75, 0.75),
-      alarm: 0.78,
+      speed: f.behaviour === 'run' ? 2.45 : f.behaviour === 'rise' ? 2.10 : 1.18,
+      struggle: f.behaviour === 'headshake' ? 0.58 : 0.14,
+      bend: clamp((f.lateral || 0) * 0.36 + (f.behaviour === 'headshake' ? Math.sin(t * Math.PI * 2 * (f.shakeHz || 6.2)) * 0.28 : kickWave * 0.16), -0.75, 0.75),
+      sway: f.behaviour === 'headshake' ? Math.sin(t * Math.PI * 2 * (f.shakeHz || 6.2)) * 0.95 : 0,
+      alarm: 0.76,
       darts: false
     };
   }
   if (guild === 'cover_ambusher') {
     const checked = !!(f.pumpLift || f.behaviour === 'headshake' || (f.sidePress || 0) > 0.22);
     return {
-      speed: (f.ambushBurst || 0) > 0.15 ? 2.75 : f.behaviour === 'run' ? 2.25 : 1.05,
-      struggle: checked ? 0.96 : 0.26,
-      bend: clamp((f.lateral || 0) * 0.48 + (checked ? Math.sin(t * 13.5) * 0.32 : 0), -0.88, 0.88),
-      alarm: 1.0,
-      gulp: checked ? 0.42 : 0.08,
+      speed: (f.ambushBurst || 0) > 0.15 ? 2.65 : f.behaviour === 'run' ? 2.18 : 1.05,
+      struggle: checked ? 0.88 : 0.22,
+      bend: clamp((f.lateral || 0) * 0.44 + (checked ? Math.sin(t * 13.5) * 0.30 : kickWave * 0.18), -0.86, 0.86),
+      alarm: 0.95,
+      gulp: checked ? 0.40 : 0.08,
       darts: false
     };
   }
   // broadside_bruiser: steady flank power + 4.5-6 Hz head-nod sway
   const hz = f.shakeHz || 5.2;
   return {
-    speed: f.behaviour === 'run' ? 2.15 : 1.15,
-    struggle: f.behaviour === 'headshake' ? 0.42 : 0.14,
-    bend: clamp(-(f.kiteSide || 1) * 0.34 * (0.4 + 0.6 * stam) + (f.lateral || 0) * 0.28, -0.78, 0.78),
+    speed: f.behaviour === 'run' ? 2.05 : 1.15,
+    struggle: f.behaviour === 'headshake' ? 0.42 : 0.12,
+    bend: clamp(-(f.kiteSide || 1) * 0.32 * (0.4 + 0.6 * stam) + (f.lateral || 0) * 0.26 + kickWave * 0.16, -0.76, 0.76),
     sway: f.behaviour === 'headshake' ? Math.sin(t * Math.PI * 2 * hz) * 1.15 : 0,
-    alarm: 0.58,
+    alarm: 0.56,
     darts: false
   };
 }
@@ -427,6 +465,10 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
   const baseRodLen = rodLen || rodLengthFor(gMode, gMode === 'ice' ? 0.86 : gMode === 'fly' ? 2.75 : gMode === 'sea' ? 1.9 : 2.1);
   const W = c.weightKg;
   const power = c.power || 0.3;
+  const fishLenM = clamp(((c && c.lengthCm) || 38) / 100, 0.16, 3.2);
+  const minTurnRadius = Math.max(0.85, fishLenM * 2.1);
+  const maxYawRate = clamp(2.6 / Math.max(0.35, fishLenM * 1.6), 0.75, 3.2);
+  const hasSinkHabit = !!(c && DEEP_SINK_SPECIES.has(c.id));
   const hookQ = clamp(Number.isFinite(hooksetQuality) ? hooksetQuality : 0.76, 0.35, 1);
   const hooksetTier = hookQ >= 0.90 ? 'solid' : hookQ <= 0.58 ? 'shallow' : 'standard';
   const hookHoldGuard = hooksetTier === 'solid' ? 1.35 : hooksetTier === 'shallow' ? 0.78 : 1;
@@ -441,15 +483,18 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       : guild === 'cover_ambusher'
         ? (c && c.id === 'mandarin' ? 0.84 : 0.34)
         : 0.58;
+  const initKite = Math.random() < 0.5 ? -1 : 1;
+  const initHeading = guild === 'cover_ambusher' ? initKite * rand(0.35, 0.85) : initKite * rand(0.15, 0.55);
   const f = {
     c, mode, guild, lineKg, dragKg, maxDist, landDist, rodMode: rod ? gMode : null,
+    fishLenM, minTurnRadius, maxYawRate,
     stamina: 1, tension: 0.2, rawT: 0, dist: 6,
-    heading: guild === 'cover_ambusher' ? rand(-0.95, 0.95) : 0,
+    heading: initHeading, targetHeading: initHeading, driveHeading: initHeading,
     lateral: 0, depthFrac: initDepthFrac,
     fishDepth: initialDepth,
     hooksetQ: hookQ, hooksetTier, hooksetSource, lipTear: 0, lipTearRisk: 0,
-    behaviour: guild === 'benthic_heavy' && Math.random() < 0.48 ? 'dig' : 'run',
-    btime: guild === 'cover_ambusher' ? rand(1.3, 1.9) : 1.2,
+    behaviour: 'run',
+    btime: guild === 'cover_ambusher' ? rand(1.1, 1.55) : rand(0.95, 1.35),
     slack: 0, result: null, canLand: false, jumpT: -1, jumpCount: 0,
     peak, gained: 0, paid: 0, sidePress: 0, t: 0,
     pull: 0, reel: 0, give: 0,
@@ -459,7 +504,14 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
     shakeHz: guild === 'benthic_heavy' ? rand(3.3, 4.3) : guild === 'broadside_bruiser' ? rand(4.5, 6.0) : 5.8,
     airShakeHz: rand(9.5, 12.0),
     shakeT: 0,
-    kiteSide: Math.random() < 0.5 ? -1 : 1,
+    kickHz: clamp(lerp(3.4, 2.2, clamp((fishLenM - 0.22) / 1.15, 0, 1)), 2.2, 3.4),
+    kickPhase: Math.random() * Math.PI * 2,
+    kickPulse: 0,
+    kiteSide: initKite,
+    _kiteFlipCd: 5.5,
+    _didDrive: false,
+    _didSink: false,
+    behaviorsSeen: ['run'],
     ambushBurst: guild === 'cover_ambusher' ? 1.0 : 0,
     wallowK: 0,
     abrasion: 0, coverTarget: null, inCover: false, coverRushes: 0, coverCooldown: 0,
@@ -467,6 +519,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       f.t += dt;
       if (f.result) return;
       sanitizeFightDist(f, 5);
+      f._kiteFlipCd = Math.max(0, (f._kiteFlipCd || 0) - dt);
       if (f.ambushBurst > 0) f.ambushBurst = Math.max(0, f.ambushBurst - dt * 0.65);
       if (Number.isFinite(inp.fishDepth)) f.fishDepth = Math.max(0, inp.fishDepth);
       const canJumpMode = gMode !== 'ice';
@@ -479,74 +532,111 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
         f.shakeT = 0;
       }
 
-      // behaviour changes every second or two; each ichthyological guild fights in its true style
+      const enterSteadyDrive = () => {
+        f.behaviour = 'steady_drive';
+        f.btime = rand(2.4, 4.6);
+        const qSign = Math.abs(f.lateral) > 0.62 ? -Math.sign(f.lateral) : (f.kiteSide || 1);
+        f.kiteSide = qSign;
+        // Lock onto a committed outward (~0°) or 40°–65° (0.70–1.13 rad) quartering vector (zero random flips)
+        f.driveHeading = Math.random() < 0.34 ? rand(-0.18, 0.18) : qSign * rand(0.70, 1.13);
+        f.targetHeading = f.driveHeading;
+        f.kickHz = clamp(lerp(3.4, 2.2, clamp((fishLenM - 0.22) / 1.15, 0, 1)) + rand(-0.12, 0.12), 2.2, 3.4);
+        f._didDrive = true;
+      };
+
+      const enterDeepSink = () => {
+        f.behaviour = 'deep_sink';
+        f.btime = rand(2.0, 3.8);
+        f.targetHeading = clamp(f.heading, -0.78, 0.78);
+        f.kickHz = clamp(lerp(2.05, 1.45, clamp((fishLenM - 0.22) / 1.15, 0, 1)), 1.4, 2.15);
+        f._didSink = true;
+      };
+
+      // behaviour changes with authentic, weighty cadence (steady_drive, deep_sink, run, headshake, hold, jump)
       f.btime -= dt;
       if (f.btime <= 0) {
-        const tired = f.stamina < 0.3;
+        const prevB = f.behaviour;
+        const tired = f.stamina < 0.28;
         const r = Math.random();
         const allowJump = guild !== 'benthic_heavy' && guild !== 'cover_ambusher' && !!c.jump;
-        const wantsJump = allowJump && !tired && f.jumpCount < 3 && (r < c.jump * (guild === 'aerial_predator' ? 0.42 : 0.30) || (f.behaviour === 'rise' && r < 0.78));
-        if (wantsJump && (deepNoJump || !canJumpMode)) {
-          if (Math.random() < 0.62) {
-            f.behaviour = 'headshake'; f.btime = rand(0.95, 1.55); f.shakeHz = rand(5.2, 6.8); f.shakeT = 0;
+        const wantsJump = allowJump && !tired && f.jumpCount < 3 && (r < c.jump * (guild === 'aerial_predator' ? 0.34 : 0.24) || (prevB === 'rise' && r < 0.78));
+
+        if (!tired && !f._didDrive && prevB !== 'steady_drive' && prevB !== 'rise' && r < 0.72) {
+          enterSteadyDrive();
+        } else if (!tired && !f._didSink && prevB !== 'deep_sink' && prevB !== 'rise' && r < (hasSinkHabit || guild === 'benthic_heavy' ? 0.85 : 0.62)) {
+          enterDeepSink();
+        } else if (wantsJump && (deepNoJump || !canJumpMode)) {
+          if (Math.random() < 0.55) {
+            f.behaviour = 'headshake'; f.btime = rand(0.95, 1.50); f.shakeHz = rand(5.2, 6.8); f.shakeT = 0;
           } else {
-            f.behaviour = 'run'; f.btime = rand(0.9, 2.1) * (0.65 + (c.run || 0.5) * 0.5); f.heading = rand(-1.42, 1.42);
+            enterSteadyDrive();
           }
         } else if (wantsJump && shallowCanJump && f.depthFrac < 0.36) {
           f.behaviour = 'jump'; f.btime = 1.1; f.jumpT = 0; f.jumpCount++;
           f.airShakeHz = rand(9.5, 12.0);
           bus.emit('fish-jump');
-        } else if (wantsJump && f.behaviour !== 'rise') {
-          f.behaviour = 'rise'; f.btime = rand(0.95, 1.5);
-        } else if (guild === 'benthic_heavy') {
-          // Benthic heavies root stubbornly toward bottom, bulldozing in slow heavy runs with low-freq thuds
-          if (!tired && W >= 1.5 && r > 0.86) {
-            f.behaviour = 'headshake'; f.btime = rand(0.9, 1.45); f.shakeHz = rand(3.2, 4.3); f.shakeT = 0;
-          } else if (r < (tired ? 0.14 : 0.38 + (c.run || 0.4) * 0.14)) {
-            f.behaviour = 'run'; f.btime = rand(1.1, 2.4) * (0.65 + (c.run || 0.4) * 0.4); f.heading = rand(-1.05, 1.05);
-          } else if (r < (tired ? 0.58 : 0.84)) {
-            f.behaviour = 'dig'; f.btime = rand(1.1, 2.1);
+        } else if (wantsJump && prevB !== 'rise') {
+          f.behaviour = 'rise'; f.btime = rand(0.95, 1.45);
+        } else if (guild === 'benthic_heavy' || hasSinkHabit) {
+          if (!tired && W >= 1.4 && r > 0.86 && prevB !== 'headshake') {
+            f.behaviour = 'headshake'; f.btime = rand(0.9, 1.45); f.shakeHz = rand(3.2, 4.4); f.shakeT = 0;
+          } else if (!tired && r < 0.36 && prevB !== 'steady_drive') {
+            enterSteadyDrive();
+          } else if (r < (tired ? 0.42 : 0.76) && prevB !== 'deep_sink') {
+            enterDeepSink();
+          } else if (!tired && r < 0.86) {
+            f.behaviour = 'run'; f.btime = rand(1.1, 2.1);
+            f.targetHeading = (f.kiteSide || 1) * rand(0.25, 0.92);
           } else {
-            f.behaviour = 'rest'; f.btime = rand(0.7, 1.6) * (tired ? 1.5 : 1);
+            f.behaviour = tired ? 'rest' : 'hold';
+            f.btime = rand(0.85, 1.65) * (tired ? 1.4 : 1);
           }
         } else if (guild === 'broadside_bruiser') {
-          // Broadside bruisers kite flank-on and deliver 4.5-6 Hz sharp head-nods
-          if (Math.random() < 0.25) f.kiteSide = -f.kiteSide;
-          if (!tired && r > 0.72) {
-            f.behaviour = 'headshake'; f.btime = rand(0.85, 1.45); f.shakeHz = rand(4.5, 6.0); f.shakeT = 0;
-          } else if (r < (tired ? 0.16 : 0.42 + (c.run || 0.4) * 0.18)) {
-            f.behaviour = 'run'; f.btime = rand(0.85, 2.1) * (0.65 + (c.run || 0.4) * 0.45);
-            f.heading = (f.kiteSide || 1) * rand(0.75, 1.35);
-          } else if (r < 0.68) {
-            f.behaviour = 'dig'; f.btime = rand(0.9, 1.7);
+          if (f._kiteFlipCd <= 0 && Math.random() < 0.18) { f.kiteSide = -f.kiteSide; f._kiteFlipCd = 6.5; }
+          if (!tired && r > 0.78 && prevB !== 'headshake') {
+            f.behaviour = 'headshake'; f.btime = rand(0.85, 1.40); f.shakeHz = rand(4.5, 6.0); f.shakeT = 0;
+          } else if (!tired && r < 0.38 && prevB !== 'steady_drive') {
+            enterSteadyDrive();
+          } else if (r < (tired ? 0.32 : 0.62) && prevB !== 'deep_sink') {
+            enterDeepSink();
+          } else if (!tired && r < 0.78) {
+            f.behaviour = 'run'; f.btime = rand(1.0, 2.0);
+            f.targetHeading = (f.kiteSide || 1) * rand(0.68, 1.18);
           } else {
-            f.behaviour = 'rest'; f.btime = rand(0.6, 1.5) * (tired ? 1.6 : 1);
+            f.behaviour = tired ? 'rest' : 'hold';
+            f.btime = rand(0.8, 1.55) * (tired ? 1.5 : 1);
           }
         } else if (guild === 'cover_ambusher') {
-          // Cover ambushers bolt explosively, then twist & thrash sharply when checked
-          if (!tired && r > 0.64) {
-            f.behaviour = 'headshake'; f.btime = rand(0.8, 1.35); f.shakeHz = rand(6.2, 8.2); f.shakeT = 0;
-          } else if (r < (tired ? 0.15 : 0.50)) {
-            f.behaviour = 'run'; f.btime = rand(0.85, 1.9); f.heading = rand(-1.35, 1.35);
-          } else if (r < 0.76) {
-            f.behaviour = 'dig'; f.btime = rand(0.8, 1.5);
+          if (!tired && r > 0.72 && prevB !== 'headshake') {
+            f.behaviour = 'headshake'; f.btime = rand(0.8, 1.35); f.shakeHz = rand(6.2, 8.0); f.shakeT = 0;
+          } else if (!tired && r < 0.34 && prevB !== 'steady_drive') {
+            enterSteadyDrive();
+          } else if (!tired && r < 0.56 && prevB !== 'deep_sink') {
+            enterDeepSink();
+          } else if (!tired && r < 0.72) {
+            f.behaviour = 'run'; f.btime = rand(0.95, 1.85);
+            f.targetHeading = (f.kiteSide || 1) * rand(0.45, 1.15);
           } else {
-            f.behaviour = 'rest'; f.btime = rand(0.6, 1.4) * (tired ? 1.5 : 1);
+            f.behaviour = tired ? 'rest' : 'hold';
+            f.btime = rand(0.75, 1.45) * (tired ? 1.45 : 1);
           }
         } else {
-          // aerial_predator: fast wide lateral runs in upper-mid water
-          if (!tired && W >= 0.9 && r > 0.80) {
-            f.behaviour = 'headshake'; f.btime = rand(0.8, 1.35); f.shakeHz = rand(6.0, 7.8); f.shakeT = 0;
-          } else if (r < (tired ? 0.18 : 0.52 + (c.run || 0.5) * 0.22)) {
-            f.behaviour = 'run'; f.btime = rand(0.85, 2.2) * (0.65 + (c.run || 0.5) * 0.5);
-            const sign = Math.random() < 0.5 ? -1 : 1;
-            f.heading = sign * rand(0.65, 1.48);
-          } else if (r < 0.72) {
-            f.behaviour = 'dig'; f.btime = rand(0.7, 1.35);
+          // aerial_predator: wide powerful runs, steady quartering drives, and occasional deep hold
+          if (!tired && W >= 0.9 && r > 0.82 && prevB !== 'headshake') {
+            f.behaviour = 'headshake'; f.btime = rand(0.8, 1.35); f.shakeHz = rand(5.8, 7.6); f.shakeT = 0;
+          } else if (!tired && r < 0.40 && prevB !== 'steady_drive') {
+            enterSteadyDrive();
+          } else if (!tired && r < 0.58 && prevB !== 'deep_sink') {
+            enterDeepSink();
+          } else if (!tired && r < 0.82) {
+            f.behaviour = 'run'; f.btime = rand(0.95, 2.1) * (0.65 + (c.run || 0.5) * 0.45);
+            f.targetHeading = (f.kiteSide || 1) * rand(0.55, 1.22);
           } else {
-            f.behaviour = 'rest'; f.btime = rand(0.6, 1.5) * (tired ? 1.6 : 1);
+            f.behaviour = tired ? 'rest' : 'hold';
+            f.btime = rand(0.75, 1.5) * (tired ? 1.5 : 1);
           }
         }
+        if (!f.behaviorsSeen.includes(f.behaviour)) f.behaviorsSeen.push(f.behaviour);
       }
 
       /* ---------- Pump (Lift) + Wind (Slack Recovery) + Dual-Button Co-op Rhythm ---------- */
@@ -576,25 +666,79 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       else if (pitch < 0.24 && (f.pumpSlack || 0) < 0.01) f.pumpFromHigh = false;
       f.pumpTopped = !dualHold && pumpLift && pitch >= topPitch - 0.07;
 
-      const bmul = ({ run: 1, dig: 0.8, rest: 0.28, jump: 0.55, rise: 0.7, headshake: 0.82 }[f.behaviour]) || 0.75;
+      // Advance rhythmic tail-kick phase (`2.2–3.4 Hz` on steady_drive, `1.45–2.1 Hz` on deep_sink)
+      const activeKickHz = f.behaviour === 'steady_drive'
+        ? (f.kickHz || 2.8)
+        : f.behaviour === 'deep_sink' || f.behaviour === 'dig'
+          ? (f.kickHz || 1.75)
+          : f.behaviour === 'run'
+            ? clamp(lerp(4.8, 3.3, clamp((fishLenM - 0.22) / 1.15, 0, 1)), 3.2, 5.0)
+            : 1.35;
+      f.kickPhase = ((f.kickPhase || 0) + dt * Math.PI * 2 * activeKickHz) % (Math.PI * 200);
+      const kickSin = Math.sin(f.kickPhase);
+      f.kickPulse = f.behaviour === 'steady_drive'
+        ? kickSin
+        : f.behaviour === 'deep_sink' || f.behaviour === 'dig'
+          ? kickSin * 0.72
+          : f.behaviour === 'run'
+            ? kickSin * 0.85
+            : kickSin * 0.22 * f.stamina;
+
+      // Smooth rotational-inertia heading evolution (zero abrupt direction flips!)
+      if (f.behaviour === 'steady_drive') {
+        f.targetHeading = f.driveHeading;
+      }
+      const headStepCap = maxYawRate * (f.behaviour === 'steady_drive' || f.behaviour === 'deep_sink' ? 0.48 : 0.68) * dt;
+      const dHead = clamp(f.targetHeading - f.heading, -headStepCap, headStepCap);
+      f.heading += dHead * Math.min(1, dt * 4.5 + 0.35);
+
+      const isSteady = f.behaviour === 'steady_drive' || f.behaviour === 'deep_sink';
+      const bmulBase = ({
+        run: 1.0,
+        steady_drive: 0.95 + 0.13 * kickSin,
+        deep_sink: 0.91 + 0.08 * kickSin,
+        dig: 0.82,
+        hold: 0.44,
+        rest: 0.28,
+        jump: 0.55,
+        rise: 0.70,
+        headshake: 0.82
+      }[f.behaviour]) || 0.75;
       const burstMul = 1 + (f.ambushBurst || 0) * 0.26;
+      const noiseMod = isSteady ? (0.95 + 0.08 * noise1(f.t * 0.75)) : (0.85 + 0.3 * noise1(f.t * 1.7));
       // a spent fish has almost nothing left: its pull falls to a few per cent of its peak
-      f.pull = peak * (0.05 + 0.95 * Math.pow(f.stamina, 0.8)) * bmul * burstMul * (0.85 + 0.3 * noise1(f.t * 1.7));
+      f.pull = peak * (0.05 + 0.95 * Math.pow(f.stamina, 0.8)) * bmulBase * burstMul * noiseMod;
       if (c.kind === 'lurker') f.pull = 999;
-      // the fish swims: outward on a run, sideways with its heading (aerial predators make 1.35x wider lateral runs)
+
+      // Bound lateral angular rate by minimum turn radius R_min and short-distance orbit guard
       const away = Math.cos(f.heading);
-      const latGuildMul = guild === 'aerial_predator' ? 1.35 : guild === 'broadside_bruiser' ? 1.15 : guild === 'benthic_heavy' ? 0.82 : 1.0;
-      const speed = (f.behaviour === 'run' ? 1.6 : f.behaviour === 'headshake' ? 0.45 : f.behaviour === 'dig' ? 0.5 : f.behaviour === 'rise' ? 0.6 : 0.15) * (0.05 + 0.95 * smooth(0.02, 0.4, f.stamina)) * (0.6 + (c.run || 0.4) * 0.6) * burstMul;
-      const latMax = guild === 'aerial_predator' ? 1.38 : 1.2;
-      f.lateral = clamp(f.lateral + Math.sin(f.heading) * speed * latGuildMul * dt * 0.12, -latMax, latMax);
+      const latGuildMul = guild === 'aerial_predator' ? 1.32 : guild === 'broadside_bruiser' ? 1.12 : guild === 'benthic_heavy' ? 0.80 : 1.0;
+      const rawSpd = f.behaviour === 'run' ? 1.58
+        : f.behaviour === 'steady_drive' ? (1.36 + 0.18 * (0.5 + 0.5 * kickSin))
+        : f.behaviour === 'deep_sink' ? 0.52
+        : f.behaviour === 'headshake' ? 0.38
+        : f.behaviour === 'dig' ? 0.48
+        : f.behaviour === 'rise' ? 0.58
+        : f.behaviour === 'hold' ? 0.22
+        : 0.14;
+      const speed = rawSpd * (0.05 + 0.95 * smooth(0.02, 0.4, f.stamina)) * (0.6 + (c.run || 0.4) * 0.6) * burstMul;
+      const latMax = guild === 'aerial_predator' ? 1.35 : 1.18;
+      const shortDistGuard = clamp(f.dist / Math.max(2.2, minTurnRadius * 2.2), 0.18, 1.0);
+      const maxLatRate = Math.min(maxYawRate * 0.42, (speed + 0.35) / Math.max(1.6, f.dist + minTurnRadius));
+      const dLat = clamp(Math.sin(f.heading) * speed * latGuildMul * 0.11 * shortDistGuard, -maxLatRate, maxLatRate) * dt;
+      f.lateral = clamp(f.lateral + dLat, -latMax, latMax);
+      if (Math.abs(f.lateral) > latMax * 0.90 && f.lateral * f.targetHeading > 0 && f.behaviour !== 'steady_drive') {
+        f.targetHeading *= 0.35;
+      }
       if (f.stamina < 0.35) f.lateral *= 1 - dt * 0.6;
       // side pressure: rod pushed against the way the fish is swimming turns it and tires it
       const side = inp.side || 0;
       f.sidePress = clamp(-side * Math.sign(f.lateral || 1e-3), -1, 1);
-      if (f.sidePress > 0.2) {
-        f.heading = damp(f.heading, -Math.sign(f.lateral) * 0.8, 1.2, dt);
-        if (guild === 'broadside_bruiser' && f.sidePress > 0.45 && Math.abs(f.lateral) > 0.18) {
+      if (f.sidePress > 0.2 && f.behaviour !== 'steady_drive') {
+        f.targetHeading = damp(f.targetHeading, -Math.sign(f.lateral) * 0.72, 1.1, dt);
+        if (guild === 'broadside_bruiser' && f.sidePress > 0.48 && Math.abs(f.lateral) > 0.22 && f._kiteFlipCd <= 0) {
           f.kiteSide = -Math.sign(f.lateral);
+          f._kiteFlipCd = 5.0;
         }
       }
 
@@ -606,7 +750,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
           const actualPull = Math.min(pullM, Math.max(0, f.dist - 0.6));
           f.dist -= actualPull; f.gained += actualPull;
           f.pumpReserve = clamp((f.pumpReserve || 0) + actualPull, 0, rLen * 0.95);
-          if (f.behaviour === 'dig') f.btime -= dt * 0.85;
+          if (f.behaviour === 'dig' || f.behaviour === 'deep_sink') f.btime -= dt * 0.52;
         } else if (dSin < 0) {
           const dropM = rLen * (-dSin) * 0.85;
           const toSlack = Math.min(f.pumpReserve || 0, dropM);
@@ -640,7 +784,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
         const dx = activeCov.x - inp.anglerPos.x, dz = activeCov.z - inp.anglerPos.z;
         const cYaw = Math.atan2(-dx, -dz);
         const yDiff = Math.atan2(Math.sin(cYaw - inp.rodYaw), Math.cos(cYaw - inp.rodYaw));
-        f.coverSide = yDiff >= 0 ? 1 : -1; // yDiff > 0 means snag is to the left in yaw -> lean right (+1) to pull clear!
+        f.coverSide = yDiff >= 0 ? 1 : -1;
         f.coverWorld = { x: activeCov.x, z: activeCov.z, r: activeCov.r || 2.2 };
       } else {
         f.coverSide = f.lateral >= 0 ? -1 : 1;
@@ -660,7 +804,7 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
             f.inCover = false;
             f.escapeProg = 0;
             f.coverCooldown = rand(8.5, 13.0);
-            f.heading = (f.coverSide || 1) * 0.95;
+            f.targetHeading = (f.coverSide || 1) * 0.90;
             if (sfx.chime) sfx.chime(); else sfx.click();
             bus.emit('toast', 'coverTurned');
           }
@@ -687,7 +831,6 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       f.inCover = !!(cov && cov.inside && (f.coverCooldown || 0) <= 0);
       if (f.inCover) {
         if (pullingClear) {
-          // Actively wrenching the fish out of cover pauses chafe and slides it free in ~1.2s!
           f.abrasion = Math.max(0, (f.abrasion || 0) - dt * 0.06);
           f.escapeProg = clamp((f.escapeProg || 0) + dt * (0.82 + (liftingHead && sidePullingClear ? 0.45 : 0)), 0, 1);
           f.lateral = damp(f.lateral, (f.coverSide || 1) * 0.72, 2.8, dt);
@@ -702,7 +845,6 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
           }
         } else {
           f.escapeProg = Math.max(0, (f.escapeProg || 0) - dt * 0.25);
-          // Gentle, readable abrasion (~7.5 to 9 seconds from 0% to 100% so player has ample time to see & pull clear!)
           f.abrasion = clamp((f.abrasion || 0) + dt * (0.055 + (cov.abrasion ?? 0.65) * 0.072) * (0.45 + 0.55 * f.tension / f.lineKg), 0, 1);
         }
         if (f.abrasion >= 1) { f.result = 'abrasion'; return; }
@@ -717,21 +859,19 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       if (mode === 'tai') effort = inp.lift ? 1 : 0.2;
       else if (usePump) {
         if (pumpLift) effort = 0.72 + 0.28 * clamp((pitch - 0.15) / Math.max(0.25, topPitch - 0.15), 0, 1);
-        else if (f.windWindow && inp.reel) effort = 0.28;   // Slack recovery does NOT spike breaking tension
+        else if (f.windWindow && inp.reel) effort = 0.28;
         else if (inp.reel) effort = 0.55 + 0.38 * gear;
         else effort = 0.30;
       } else effort = inp.reel ? 0.6 + 0.4 * gear : 0.35;
 
       // Only trigger high-load grinding if cranking straight into a red-zone (>82%) surge without pumping!
-      const redSurge = (f.tension / Math.max(0.3, lineKg) > 0.82) && f.stamina > 0.25 && ['run', 'dig'].includes(f.behaviour);
+      const redSurge = (f.tension / Math.max(0.3, lineKg) > 0.82) && f.stamina > 0.25 && ['run', 'steady_drive', 'deep_sink', 'dig'].includes(f.behaviour);
       f.grinding = !!(usePump && !dualHold && inp.reel && !f.windWindow && redSurge);
 
-      const fishAlong = f.pull * clamp(0.35 + 0.65 * away, 0.15, 1);
+      const fishAlong = f.pull * clamp(0.35 + 0.65 * away, 0.22, 1);
       let target;
       if (mode === 'tai') {
-        // a long soft pole: lowered toward the fish it gives, raised it fights back
         target = fishAlong * (inp.lift ? 0.8 + 0.12 * gear : 0.34) + (inp.lift ? (0.12 + peak * 0.1) * gear : 0.02);
-        // past the pole's reach there is nothing left to give
         if (f.dist > maxDist) target += (f.dist - maxDist) * (0.6 + f.pull * 1.1);
       } else {
         target = fishAlong * (0.55 + effort * 0.65) + effort * 0.25;
@@ -746,7 +886,6 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       }
       if (f.behaviour === 'jump' && f.jumpT >= 0) {
         f.jumpT += dt;
-        // a jumping fish shakes its head: tight line plus reeling throws the hook
         if (inp.reel || inp.lift || pumpLift) target += peak * 0.9;
       }
       // a soft rod takes the edge off every lunge; a stiff one passes it straight to the line
@@ -777,7 +916,6 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       if (dragKg != null) {
         const pullOnDrag = f.grinding ? Math.min(f.tension, basePullT) : f.tension;
         if (pullOnDrag > dragKg) {
-          // the drag slips in proportion to how far the fish's pull is over the setting
           const over = clamp((pullOnDrag - dragKg) / Math.max(0.3, dragKg), 0, 1.5);
           const out = over * 2.6 * dt + speed * 0.6 * dt;
           f.dist += out; f.paid += out; f.paying = true;
@@ -785,7 +923,8 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
           const dragCap = dragKg * 1.02 + (pullOnDrag - dragKg) * 0.15;
           f.tension = Math.min(f.tension, f.grinding ? dragCap * 1.12 : dragCap);
         } else if (activeWind) {
-          let eff = Math.max(1 - pullOnDrag / (dragKg * 1.05), f.stamina < 0.25 ? 0.45 : 0.14);
+          const sinkResist = f.behaviour === 'deep_sink' ? 0.74 : 1.0;
+          let eff = Math.max(1 - pullOnDrag / (dragKg * 1.05), f.stamina < 0.25 ? 0.45 : 0.14) * sinkResist;
           let gainMul = (!usePump && inp.pump) ? 2.0 : (dualHold ? 1.75 : 1.0);
           if (f.windWindow) { eff = Math.max(eff, 0.78); gainMul = 2.0; }
           else if (f.grinding) { gainMul = 0.45; }
@@ -805,52 +944,49 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
             f.pumpSlack -= slip;
             if (f.stamina > 0.18) f.dist += slip * 0.85;
           }
-          f.dist += speed * 0.35 * dt * (f.behaviour === 'run' ? 1 : 0.2);
+          const runOutMul = f.behaviour === 'run' ? 1.0 : f.behaviour === 'steady_drive' ? 0.88 : f.behaviour === 'deep_sink' ? 0.36 : 0.20;
+          f.dist += speed * 0.35 * dt * runOutMul;
         }
         f.reelTurnMul = f.paying || !inp.reel ? 0 : f.windWindow ? 2.0 : f.grinding ? 0.22 : 1.0;
-        // enclosed water (a hole in the ice): the fish can only take so much line before it
-        // meets the wall and turns; it cannot spool the reel through a 16 cm bore
-        if (holdDist != null && f.dist > holdDist) { f.dist = holdDist; if (f.behaviour === 'run') f.heading = -f.heading; }
+        if (holdDist != null && f.dist > holdDist) {
+          f.dist = holdDist;
+          if (f.behaviour === 'run' || f.behaviour === 'steady_drive') {
+            f.targetHeading = -f.targetHeading;
+            f.driveHeading = f.targetHeading;
+          }
+        }
       } else {
         // pole: the fish moves within reach; lifting brings it in once it tires
         const steer = 1 - Math.max(0, f.sidePress) * 0.45;
-        f.dist += (speed * steer * (f.behaviour === 'run' ? 0.55 : 0.08) - (inp.lift ? (0.3 + (1 - f.stamina) * 0.9) * gear : 0.04)) * dt;
+        const poleOutMul = f.behaviour === 'run' ? 0.55 : f.behaviour === 'steady_drive' ? 0.50 : f.behaviour === 'deep_sink' ? 0.20 : 0.08;
+        f.dist += (speed * steer * poleOutMul - (inp.lift ? (0.3 + (1 - f.stamina) * 0.9) * gear : 0.04)) * dt;
         f.dist = clamp(f.dist, 1.0, maxDist + 1.2);
         f.reelTurnMul = 0;
       }
 
       // stamina drains with steady pressure, faster with side pressure
       const pressure = clamp(f.tension / (peak + 0.05), 0, 1.4);
-      // steady pressure tires a fish; taking line against the drag tires it faster.
-      // Held at the rod with the angler still gaining line, a fish is finished: it cannot hold
-      // its ground, and the little it has left goes. Without this a heavy drag keeps the tension
-      // (and so the pressure) so low that a spent fish can hang under the boat for minutes.
       const beat = (inp.reel || inp.lift || pumpLift) ? 0.028 * clamp((landDist * 2.5 - f.dist) / (landDist * 2), 0, 1) : 0;
-      // and a fish tires itself: every run against the line costs it, even on a light drag that
-      // keeps the tension (and so the pressure) low — otherwise a fish far over the line's rating
-      // neither breaks it nor tires and the fight never ends
-      const effortK = 0.03 * (f.pull / (peak + 0.05)) * (f.behaviour === 'run' ? 1.4 : f.behaviour === 'rest' ? 0.3 : 1);
+      const effortK = 0.03 * (f.pull / (peak + 0.05)) * (
+        f.behaviour === 'run' ? 1.4
+          : f.behaviour === 'steady_drive' ? 1.25
+          : f.behaviour === 'deep_sink' ? 1.08
+          : f.behaviour === 'rest' || f.behaviour === 'hold' ? 0.35
+          : 1
+      );
       const drain = (0.012 + pressure * 0.05 + beat + effortK + (f.paying ? 0.05 : 0) + (pumpLift ? 0.014 : 0)) * (1 + Math.max(0, f.sidePress) * 0.8);
       const toughness = Math.min(5.5, 0.4 + Math.sqrt(W) * power);
       f.stamina = clamp(f.stamina - drain * dt / toughness, 0, 1);
 
-      // outcomes. A line does not part on a single frame over its rating: it takes a moment of
-      // real overload (or a big one) — and the angler can still give line in that moment
+      // outcomes
       if (f.tension > lineKg) f.overT = (f.overT || 0) + dt; else f.overT = Math.max(0, (f.overT || 0) - dt * 2);
       if (f.overT > 0.12 / Math.max(0.7, rodK) || f.tension > lineKg * 1.22) {
-        // the HUD needs to show the danger before the break
         f.result = c.kind === 'lurker' ? 'lurker' : 'snap'; return;
       }
-      // a line heavier than the rod: the blank folds before the line parts
-      // at sea the boat rod is built for fish that pull like trucks: it may fold and fight back,
-      // but it never snaps for want of power. (Only the line or the hook can give way there.)
       if (mode !== 'sea' && rodOverload(f, inp.rodAngle, dt)) { f.result = 'rodbreak'; return; }
       if (dragKg != null && f.dist > maxDist) { f.result = 'spooled'; return; }
       if (f.tension < Math.max(0.04, peak * 0.05) && f.stamina > 0.25) f.slack += dt; else f.slack = Math.max(0, f.slack - dt * 2);
       if (f.slack > 2.6 * slackGuard) { f.result = 'unhook'; return; }
-      // too small a hook for this fish: under heavy load it can open out
-      // only under real load from a fish well past the hook's size, and only while it still has
-      // fight in it: a light-wire hook opens slowly, not on the first head-shake
       if (hook && W > hook.max * 1.25 && f.tension > peak * 0.8 && f.stamina > 0.3) {
         const hold = hookFit(hook, W).hold;
         f.hookStress = (f.hookStress || 0) + dt * (1 - hold) / hookHoldGuard;
@@ -865,13 +1001,10 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
         return;
       }
       f.canLand = f.stamina < 0.28 && f.dist < landDist + (mode === 'sea' ? 1.2 : 0);
-      // 0..1: how close to the end this is — the fish near the angler and running out of strength.
-      // The rod comes up, the view drops to the water at the angler's feet, the HUD tightens.
       const near = clamp((7.5 - f.dist) / 5.5, 0, 1), spent = clamp((0.55 - f.stamina) / 0.45, 0, 1);
       f.close = damp(f.close || 0, near * (0.45 + 0.55 * spent), 2.5, dt);
 
       // Exhausted Surface Wallow (`翻白`): ONLY when genuinely tired (stamina < 0.24) AND close
-      // (close > 0.55 & dist < 3.8m shore / < 5.5m sea) does depthFrac ease to 0.02..0.05!
       const wallowDistLim = mode === 'sea' ? 5.5 : 3.8;
       const wallowRaw = (f.stamina < 0.24 && (f.close || 0) > 0.55 && f.dist < wallowDistLim)
         ? smooth(0.24, 0.04, f.stamina) * smooth(0.55, 0.84, f.close || 0) * smooth(wallowDistLim, wallowDistLim * 0.72, f.dist)
@@ -881,6 +1014,10 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
       let baseWantDepth;
       if (f.behaviour === 'rise' || f.behaviour === 'jump') {
         baseWantDepth = 0.0;
+      } else if (f.behaviour === 'deep_sink') {
+        // 闷头深沉压底: drives depthFrac smoothly down toward 0.88–0.98 leaning deadweight into current
+        const kStam = clamp(0.25 + f.stamina * 0.75, 0, 1);
+        baseWantDepth = liftingHead ? lerp(0.80, 0.92, kStam) : lerp(0.88, 0.98, kStam);
       } else if (guild === 'benthic_heavy') {
         if (f.stamina > 0.32) {
           const kStam = clamp((f.stamina - 0.32) / 0.68, 0, 1);
@@ -893,23 +1030,24 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
         }
       } else if (guild === 'aerial_predator') {
         baseWantDepth = f.behaviour === 'dig'
-          ? (liftingHead ? 0.40 : 0.52)
-          : (liftingHead ? 0.22 : 0.38);
+          ? (liftingHead ? 0.42 : 0.58)
+          : (liftingHead ? 0.24 : 0.40);
       } else if (guild === 'cover_ambusher') {
         const deepRock = c && c.id === 'mandarin';
         baseWantDepth = deepRock
           ? (liftingHead ? (f.stamina < 0.32 ? 0.42 : 0.60) : 0.86)
-          : (liftingHead ? 0.20 : 0.40);
+          : (liftingHead ? 0.22 : 0.42);
       } else {
         // broadside_bruiser
         baseWantDepth = f.behaviour === 'dig'
-          ? (liftingHead ? 0.58 : 0.84)
-          : (liftingHead ? 0.36 : 0.56);
+          ? (liftingHead ? 0.58 : 0.86)
+          : (liftingHead ? 0.38 : 0.58);
       }
       const wantDepthFrac = (f.behaviour === 'rise' || f.behaviour === 'jump')
         ? 0.0
         : lerp(baseWantDepth, lerp(0.05, 0.02, f.wallowK), f.wallowK);
-      f.depthFrac = damp(f.depthFrac, wantDepthFrac, f.behaviour === 'rise' ? 2.6 : f.wallowK > 0.15 ? 2.0 : 1.2, dt);
+      const depthRate = f.behaviour === 'rise' ? 2.6 : f.behaviour === 'deep_sink' ? 1.65 : f.wallowK > 0.15 ? 2.0 : 1.2;
+      f.depthFrac = damp(f.depthFrac, wantDepthFrac, depthRate, dt);
     },
     danger() { return clamp((f.tension / lineKg - 0.7) / 0.3, 0, 1); }
   };
@@ -952,21 +1090,78 @@ export function ensureSnagRing(game) {
 export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
   sanitizeFightDist(f, 5);
   const prevD = R._pd == null ? f.dist : R._pd, prevL = R._pl == null ? f.lateral : R._pl;
-  const speed = Math.abs(f.dist - prevD) / Math.max(dt, 1e-3) * 0.35 + Math.abs(f.lateral - prevL) / Math.max(dt, 1e-3) * 1.2;
+  const radialSpd = Math.abs(f.dist - prevD) / Math.max(dt, 1e-3);
+  const latArcSpd = Math.abs(f.lateral - prevL) / Math.max(dt, 1e-3) * Math.max(1.2, f.dist * 0.28);
+  const speed = radialSpd * 0.58 + latArcSpd * 0.92;
   R._pd = f.dist; R._pl = f.lateral;
-  R._cut = damp(R._cut || 0, clamp(speed, 0, 1), 6, dt);
+
+  // Track 3D water-entry point velocity (vx, vy, vz) when available
+  let entVx = 0, entVy = 0, entVz = 0, hasEntry = false;
+  if (entry && isFiniteVec3(entry) && game.water && game.modeId !== 'ice') {
+    hasEntry = true;
+    if (R._entFish === R.fish && R._entX != null && dt > 1e-4) {
+      const rvx = (entry.x - R._entX) / dt;
+      const rvy = (entry.y - (R._entY != null ? R._entY : entry.y)) / dt;
+      const rvz = (entry.z - R._entZ) / dt;
+      if (Math.hypot(rvx, rvz) < 24 && Math.abs(rvy) < 18) {
+        const kE = 1 - Math.exp(-18 * dt);
+        R._entVx = (R._entVx || 0) + (rvx - (R._entVx || 0)) * kE;
+        R._entVy = (R._entVy || 0) + (rvy - (R._entVy || 0)) * kE;
+        R._entVz = (R._entVz || 0) + (rvz - (R._entVz || 0)) * kE;
+      } else {
+        R._entVx = 0; R._entVy = 0; R._entVz = 0;
+      }
+    } else {
+      R._entFish = R.fish;
+      R._entVx = 0; R._entVy = 0; R._entVz = 0;
+    }
+    R._entX = entry.x; R._entY = entry.y; R._entZ = entry.z;
+    entVx = R._entVx || 0; entVy = R._entVy || 0; entVz = R._entVz || 0;
+  }
+
+  const entrySpd3D = Math.hypot(entVx, entVz, entVy * 0.65);
+  const vCut = clamp(Math.max(entrySpd3D, speed * 0.86), 0, 8.5);
+  R._vCut = vCut;
+  const cutTarget = vCut < 0.05 ? 0 : vCut < 0.25 ? lerp(0.015, 0.075, vCut / 0.25) : clamp(0.08 + (vCut - 0.25) * 0.42, 0.08, 1.28);
+  R._cut = damp(R._cut || 0, cutTarget, 7, dt);
   const sing = clamp(f.tension / f.lineKg, 0, 1.1);
   const grindCreak = f.grinding ? Math.min(1.1, sing + 0.32) : sing;
   setContinuous({ reel: reelRate * (f.windWindow ? 1.35 : f.grinding ? 0.35 : 1), drag: dragRate, creak: grindCreak, sing, cut: R._cut, heart: Math.max(f.danger(), f.inCover ? 0.55 : 0), gear: game.reelGear });
   R.line.vib = sing > 0.45 ? (sing - 0.45) * 0.01 : 0;
   R.rod.tremble = sing;
-  // Deep-water 5-7 Hz heavy headshake ("咚—咚—咚" thumping pulses on rod tip & line)
-  if (f.behaviour === 'headshake' && (f.shakePulse || 0) > 0.02) {
-    const p = f.shakePulse;
-    R.rod.tremble = Math.max(R.rod.tremble || 0, 0.58 + 0.52 * p);
-    R.rod.bendVel = (R.rod.bendVel || 0) + p * 6.5 * dt * 30 * clamp(0.45 + f.c.weightKg * 0.1, 0.5, 1.6);
-    R.line.vib = Math.max(R.line.vib || 0, 0.012 * p);
+
+  // Drive 2nd-mode localized rod-tip nodding from real tail-kick phase, headshakes & surge onsets!
+  if (R.rod) {
+    const wtScale = clamp(0.45 + (f.c && f.c.weightKg ? Math.sqrt(f.c.weightKg) * 0.28 : 0.35), 0.48, 1.65);
+    const kickSin = f.kickPulse != null ? f.kickPulse : Math.sin(f.kickPhase || 0);
+    // Sharp caudal power-stroke impulse each time tail beats past peak left/right thrust
+    const absKick = Math.abs(Math.sin(f.kickPhase || 0));
+    if (absKick > 0.78 && !R._kickArmed && f.stamina > 0.12) {
+      R._kickArmed = true;
+      const strokeMag = (f.behaviour === 'steady_drive' ? 0.42 : f.behaviour === 'run' ? 0.48 : f.behaviour === 'deep_sink' ? 0.32 : 0.16) * wtScale * clamp(0.35 + f.stamina * 0.75, 0.35, 1.05);
+      if (R.rod.exciteTip) R.rod.exciteTip(strokeMag, (f.kickHz || 2.8) * 2);
+    } else if (absKick < 0.42) {
+      R._kickArmed = false;
+    }
+    let pulseDrive = kickSin * (f.behaviour === 'steady_drive' ? 0.85 : f.behaviour === 'run' ? 0.78 : f.behaviour === 'deep_sink' ? 0.62 : 0.25) * wtScale;
+    if (f.behaviour === 'headshake' && (f.shakePulse || 0) > 0.02) {
+      const p = f.shakePulse;
+      R.rod.tremble = Math.max(R.rod.tremble || 0, 0.58 + 0.52 * p);
+      R.rod.bendVel = (R.rod.bendVel || 0) + p * 4.2 * dt * 30 * clamp(0.45 + f.c.weightKg * 0.1, 0.5, 1.5);
+      R.line.vib = Math.max(R.line.vib || 0, 0.012 * p);
+      pulseDrive += (p - 0.35) * 1.35 * wtScale;
+      if (p > 0.68 && !R._shakeArmed && R.rod.exciteTip) {
+        R._shakeArmed = true;
+        R.rod.exciteTip(0.68 * wtScale, f.shakeHz || 5.6);
+      } else if (p < 0.30) {
+        R._shakeArmed = false;
+      }
+    } else {
+      R._shakeArmed = false;
+    }
+    R.rod.fightPulse = clamp(pulseDrive, -1.75, 1.75);
   }
+
   // 3D Floating Snag Danger Ring right on the water surface so the player visually sees the hazard & escape progress!
   if (game && game.scene) {
     const sr = ensureSnagRing(game);
@@ -992,7 +1187,14 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     if (Math.random() < dt * 4.5) sfx.tick();
   }
   if (f.behaviour !== R._pb) {
-    if (f.behaviour === 'run' && f.stamina > 0.25) { fightSfx.run(f.c.power || 1); bus.emit('fish-run'); }
+    if ((f.behaviour === 'run' || f.behaviour === 'steady_drive') && f.stamina > 0.25) {
+      fightSfx.run((f.c.power || 1) * (f.behaviour === 'steady_drive' ? 0.88 : 1));
+      bus.emit('fish-run');
+    }
+    if (R.rod && R.rod.exciteTip && (f.behaviour === 'run' || f.behaviour === 'steady_drive' || f.behaviour === 'deep_sink') && f.stamina > 0.2) {
+      const lungeImp = (f.behaviour === 'deep_sink' ? 0.65 : 0.85) * clamp(0.5 + (f.c && f.c.weightKg ? Math.sqrt(f.c.weightKg) * 0.25 : 0.3), 0.5, 1.6);
+      R.rod.exciteTip(lungeImp, f.kickHz || 3.0);
+    }
     R._pb = f.behaviour;
   }
   // Continuous Kelvin V-wake when a hooked fish surges or wallows near the surface film,
@@ -1020,7 +1222,7 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
 
     let fvx = R._fwVx, fvz = R._fwVz;
     if (R.headDir && f.stamina > 0.08) {
-      const thrust = (f.behaviour === 'run' ? 0.60 : f.behaviour === 'headshake' ? 0.38 : 0.20) * clamp(f.stamina + 0.18, 0.18, 1);
+      const thrust = (f.behaviour === 'run' ? 0.60 : f.behaviour === 'steady_drive' ? 0.56 : f.behaviour === 'deep_sink' ? 0.32 : f.behaviour === 'headshake' ? 0.38 : 0.20) * clamp(f.stamina + 0.18, 0.18, 1);
       fvx += R.headDir.x * thrust;
       fvz += R.headDir.z * thrust;
     }
@@ -1034,7 +1236,6 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     }
 
     const airborne = f.behaviour === 'jump' && f.jumpT >= 0.04 && f.jumpT < 1.05 && subD < -0.04;
-    // Airborne 9.5–12 Hz headshake flings fine droplets off the leaping predator's jaws & gills
     if (airborne && game.fx && game.fx.normal) {
       const hz = f.airShakeHz || 10.6;
       const whip = Math.cos(game.time * Math.PI * 2 * hz);
@@ -1058,7 +1259,6 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
       }
     }
 
-    // Track sharp underwater direction changes for subsurface boils
     let turnRate = 0;
     if (R.headDir && dt > 1e-4) {
       if (R._hdRef === R.fish && R._prevHx != null) {
@@ -1074,13 +1274,12 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
       if (game.fx && game.fx.fishWake) game.fx.fishWake(p.x, wy, p.z, fvx, fvz, sizeM, Math.max(0, subD));
     }
 
-    // Subsurface Boil / Upwelling Swirl (`暗涌翻花`): 0.12m < subDepth < min(0.95, 0.35 + sizeM * 0.7)
-    // NO giant aerial splash fountain while underwater — strictly upwelling rings + low-profile surface swirl!
+    // Subsurface Boil / Upwelling Swirl (`暗涌翻花`)
     R._boilCd = Math.max(0, (R._boilCd || 0) - dt);
     const maxBoilDepth = Math.min(0.95, 0.35 + sizeM * 0.7);
     if (!airborne && subD > 0.12 && subD < maxBoilDepth && R._boilCd <= 0) {
       const fSpeed = Math.hypot(fvx, fvz);
-      const surging = (f.behaviour === 'run' && fSpeed > 0.55)
+      const surging = ((f.behaviour === 'run' || f.behaviour === 'steady_drive') && fSpeed > 0.55)
         || (f.behaviour === 'headshake' && (f.shakePulse || 0) > 0.35)
         || turnRate > 1.35;
       if (surging && f.stamina > 0.10) {
@@ -1095,10 +1294,10 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
       }
     }
 
-    // Benthic Heavy Bottom-Silt Micro-Bubbles (`鱼星气泡链`): digging near bottom (depthFrac > 0.78) in < 4.2m water (`tai` / `lure`)
+    // Benthic Heavy & Deep-Sink Bottom-Silt Micro-Bubbles (`鱼星气泡链`)
     R._siltBubCd = Math.max(0, (R._siltBubCd || 0) - dt);
     const guild = f.guild || fightGuildFor(f.c);
-    if (!airborne && guild === 'benthic_heavy' && f.depthFrac > 0.78 && (f.mode === 'tai' || (f.mode === 'lure' && !f.rodMode || f.rodMode === 'lure')) && R._siltBubCd <= 0) {
+    if (!airborne && (guild === 'benthic_heavy' || f.behaviour === 'deep_sink') && f.depthFrac > 0.78 && (f.mode === 'tai' || (f.mode === 'lure' && (!f.rodMode || f.rodMode === 'lure'))) && R._siltBubCd <= 0) {
       const localDep = game.spot && game.spot.depthAt ? game.spot.depthAt(p.x, p.z) : subD / Math.max(0.5, f.depthFrac);
       if (localDep > 0.25 && localDep < 4.2 && subD > 0.22) {
         R._siltBubCd = rand(0.16, 0.30);
@@ -1111,44 +1310,35 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
       }
     }
 
-    // Reserve aerial `fx.splash` STRICTLY for actual surface thrashing (`subD < 0.12m`)!
     if (!airborne && subD < 0.12 && (f.wallowK || 0) > 0.35 && f.stamina > 0.02 && Math.random() < dt * 0.85) {
       fightSfx.thrash(Math.min(1, f.c.weightKg / 4));
       game.fx.splash(p.x, p.z, 0.28 + Math.min(1, f.c.weightKg / 4) * 0.35);
     }
   }
-  // Taut Line Water-Entry Slice: crisp V-ripple & subtle fine meniscus mist at `entry`
-  if (entry && isFiniteVec3(entry) && game.water && game.modeId !== 'ice') {
-    if (R._entFish === R.fish && R._entX != null && dt > 1e-4) {
-      const rvx = (entry.x - R._entX) / dt;
-      const rvz = (entry.z - R._entZ) / dt;
-      if (Math.hypot(rvx, rvz) < 24) {
-        const kE = 1 - Math.exp(-18 * dt);
-        R._entVx = (R._entVx || 0) + (rvx - (R._entVx || 0)) * kE;
-        R._entVz = (R._entVz || 0) + (rvz - (R._entVz || 0)) * kE;
-      } else {
-        R._entVx = 0; R._entVz = 0;
-      }
-    } else {
-      R._entFish = R.fish;
-      R._entVx = 0; R._entVz = 0;
+
+  // Dynamic 0.18x -> 2.65x Taut Line Water-Entry Slice & Speed/Tension Audio Modulation
+  if (hasEntry && vCut > 0.04 && sing > 0.04) {
+    const horizEntrySpd = Math.hypot(entVx, entVz);
+    let svx = entVx, svz = entVz;
+    if (horizEntrySpd < vCut * 0.75) {
+      const dirX = R.headDir ? R.headDir.x : 0;
+      const dirZ = R.headDir ? R.headDir.z : -1;
+      const dl = Math.hypot(dirX, dirZ) || 1;
+      svx = (dirX / dl) * vCut;
+      svz = (dirZ / dl) * vCut;
     }
-    R._entX = entry.x; R._entZ = entry.z;
-    const sweepSpd = Math.hypot(R._entVx || 0, R._entVz || 0);
-    const fishHidden = !(R.fish && R.fish.group && R.fish.group.visible);
-    const effSweep = Math.max(sweepSpd, R._cut * (fishHidden ? 0.95 : 0.65));
-    if (effSweep > 0.15 && sing > 0.12) {
-      let svx = R._entVx || 0, svz = R._entVz || 0;
-      if (sweepSpd < 0.12 && R.headDir) {
-        svx = R.headDir.x * effSweep;
-        svz = R.headDir.z * effSweep;
-      }
-      if (game.fx && game.fx.lineSlice) {
-        game.fx.lineSlice(entry.x, entry.z, svx, svz, sing);
-      } else if (R._cut > 0.25) {
-        if (Math.random() < dt * 20 * R._cut) game.fx.lineSpray(entry.x, entry.z, R._cut * 0.7);
-        if (Math.random() < dt * 7 * R._cut) game.water.addRipple(entry.x, entry.z, 0.14 + R._cut * 0.28);
-      }
+    if (game.fx && game.fx.lineSlice) {
+      const ripScale = game.fx.lineSlice(entry.x, entry.z, svx, svz, sing, entVy);
+      R.lastCutRipple = ripScale;
+    } else if (vCut > 0.15) {
+      const fallbackRip = clamp(0.18 + vCut * 0.72 * (0.5 + 0.5 * sing), 0.18, 2.50);
+      R.lastCutRipple = fallbackRip;
+      if (vCut > 0.4 && Math.random() < dt * 16 * R._cut) game.fx.lineSpray(entry.x, entry.z, fallbackRip * 0.55);
+      if (Math.random() < dt * 9) game.water.addRipple(entry.x, entry.z, fallbackRip);
+    }
+    if (sfx.lineSlice && vCut > 0.16) {
+      const sliceLv = clamp((vCut / 2.2) * (0.38 + 0.62 * sing), 0, 1.25);
+      sfx.lineSlice(sliceLv, vCut, sing);
     }
   }
 }
@@ -1440,55 +1630,63 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
   if (pull.lengthSq() < 1e-8) pull.set(0, 0, 1);
   pull.normalize();
   const guild = f ? (f.guild || fightGuildFor(f.c)) : 'broadside_bruiser';
+  const stam = f ? clamp(f.stamina, 0, 1) : 0.4;
+  const closeK = f ? clamp(f.close || 0, 0, 1) : 0;
   const wallowK = f ? (f.wallowK || 0) : 0;
-  const run = f && (f.behaviour === 'run' || jump);
-  const shake = f && f.behaviour === 'headshake';
+  const beh = f ? f.behaviour : 'rest';
+  const run = !!(f && (beh === 'run' || beh === 'steady_drive' || jump));
+  const shake = !!(f && beh === 'headshake');
+  const sink = !!(f && (beh === 'deep_sink' || beh === 'dig'));
+  const kSide = (f && f.kiteSide) || 1;
+  const fishLenM = clamp((f && f.fishLenM) || ((R.catch && R.catch.lengthCm) ? R.catch.lengthCm / 100 : 0.38), 0.16, 3.2);
+  const minTurnR = Math.max(0.85, fishLenM * 2.1);
+  const maxYawRate = clamp(2.6 / Math.max(0.35, fishLenM * 1.6), 0.75, 3.2);
   const target = hpTmp[1];
 
+  // Coherent hydrodynamic heading relative to `awayDir = -pull` so state transitions never flip 180°!
   if (jump) {
-    // Aerial predator jump: ballistic flight heading with 9.5–12 Hz sharp headshake
     const airHz = (f && f.airShakeHz) || 10.6;
-    const airWhip = Math.sin(t * Math.PI * 2 * airHz) * 0.38;
-    target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.5 + ((f && f.lateral) || 0) * 0.45 + airWhip);
+    const airWhip = Math.sin(t * Math.PI * 2 * airHz) * 0.22;
+    target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.48 + ((f && f.lateral) || 0) * 0.36 + airWhip);
   } else if (R._pelagicSpiralTangent && (R._pelagicSpiralW || 0) > 0.05) {
-    // Offshore pelagic rising spiral (`盘旋起色`): circle gracefully up beside the boat
-    const baseRun = hpTmp[2].copy(pull).applyAxisAngle(UP, ((f && f.kiteSide) || 1) * 1.38);
+    const baseRun = hpTmp[2].copy(pull).negate().applyAxisAngle(UP, kSide * 1.22);
     target.copy(baseRun).lerp(R._pelagicSpiralTangent, clamp(R._pelagicSpiralW, 0, 1)).normalize();
+  } else if (beh === 'steady_drive') {
+    // Committed outward or 40°–65° quartering drive: rock-steady line, zero random flips
+    const qAng = clamp(((f && f.driveHeading) || (f && f.heading) || 0) * 0.88 + ((f && f.lateral) || 0) * 0.28, -1.22, 1.22);
+    target.copy(pull).negate().applyAxisAngle(UP, qAng);
+  } else if (beh === 'deep_sink') {
+    // 闷头深沉压底: leans stubbornly away/quartering downward against the line
+    const sinkAng = clamp(((f && f.heading) || 0) * 0.52 + kSide * 0.32 + ((f && f.lateral) || 0) * 0.25, -1.15, 1.15);
+    target.copy(pull).negate().applyAxisAngle(UP, sinkAng);
   } else if (guild === 'broadside_bruiser' && wallowK < 0.65) {
-    // Turn flank 72°–88° (1.26..1.54 rad) broadside to `toRod`, kiting against water pressure!
-    const kSide = (f && f.kiteSide) || 1;
-    const kiteDegRad = lerp(1.28, 1.52, 0.5 + 0.5 * Math.sin(t * 1.15));
-    const runExtra = run ? 0.36 * clamp((f && f.stamina) || 0.5, 0, 1) : 0;
+    // Broadside kiting ~80°–115° off `pull` (= ~65°–100° off `awayDir`) on a consistent side
+    const awayAngle = lerp(1.62, 1.18, stam) - (run ? 0.32 * stam : 0);
     const nodYaw = shake
-      ? Math.sin(t * ((f && f.shakeHz) || 5.2) * Math.PI * 2) * 0.28
-      : Math.sin(t * 4.9 * Math.PI * 2) * 0.06 * ((f && f.stamina) || 0.5);
-    target.copy(pull).applyAxisAngle(UP, kSide * (kiteDegRad + runExtra) + nodYaw);
+      ? Math.sin(t * ((f && f.shakeHz) || 5.2) * Math.PI * 2) * 0.14
+      : Math.sin(t * 2.4) * 0.05 * stam;
+    target.copy(pull).negate().applyAxisAngle(UP, -kSide * awayAngle + nodYaw);
   } else if (guild === 'benthic_heavy') {
-    // Benthic heavy: steady powerful bulldozing away/oblique, zero frantic high-freq jitter
-    if (run || (f && f.behaviour === 'dig')) {
-      target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.48 + ((f && f.lateral) || 0) * 0.42);
+    if (run || sink) {
+      target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.50 + ((f && f.lateral) || 0) * 0.34);
     } else if (shake) {
-      target.copy(pull).negate().applyAxisAngle(UP, Math.sin(t * (((f && f.shakeHz) || 3.6) * Math.PI * 2)) * 0.34 + ((f && f.lateral) || 0) * 0.4);
+      target.copy(pull).negate().applyAxisAngle(UP, kSide * 0.45 + Math.sin(t * (((f && f.shakeHz) || 3.6) * Math.PI * 2)) * 0.16);
     } else {
-      const tired = f ? clamp(1 - f.stamina, 0, 1) : 1;
-      target.copy(pull).applyAxisAngle(UP, lerp(2.1, 0.85, tired) * Math.sign((f && f.lateral) || 1) + Math.sin(t * 1.05) * 0.28);
+      // Gradually led around from quartering away toward rod only as stamina genuinely drains
+      const leadAround = lerp(0.62, 2.35, smooth(0.45, 0.05, stam) * (0.45 + 0.55 * closeK));
+      target.copy(pull).negate().applyAxisAngle(UP, kSide * leadAround + Math.sin(t * 0.95) * 0.12);
     }
-  } else if (guild === 'cover_ambusher') {
-    const checked = !!(f && (f.pumpLift || shake || (f.sidePress || 0) > 0.22));
-    if (checked && wallowK < 0.5) {
-      target.copy(pull).applyAxisAngle(UP, Math.sin(t * (((f && f.shakeHz) || 7.0) * Math.PI * 2)) * 0.65 + ((f && f.lateral) || 0) * 0.45);
-    } else if (run) {
-      target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.55 + ((f && f.lateral) || 0) * 0.45);
-    } else {
-      target.copy(pull).applyAxisAngle(UP, Math.sin(t * 1.9) * 0.65 + ((f && f.lateral) || 0) * 0.55);
-    }
-  } else if (run) {
-    target.copy(pull).negate().applyAxisAngle(UP, (f.heading || 0) * 0.65 + (f.lateral || 0) * 0.55);
-  } else if (shake) {
-    target.copy(pull).applyAxisAngle(UP, Math.sin(t * ((f.shakeHz || 6.2) * Math.PI * 2)) * 0.54 + (f.lateral || 0) * 0.5);
   } else {
-    const tired = f ? clamp(1 - f.stamina, 0, 1) : 1;
-    target.copy(pull).applyAxisAngle(UP, Math.sin(t * (1.3 + tired)) * (0.9 - 0.5 * tired) + (f ? f.lateral * 0.6 : 0));
+    // aerial_predator & cover_ambusher: away/quartering while energetic, gradually led in when tired
+    if (run || sink) {
+      target.copy(pull).negate().applyAxisAngle(UP, ((f && f.heading) || 0) * 0.62 + ((f && f.lateral) || 0) * 0.36);
+    } else if (shake) {
+      const shHz = (f && f.shakeHz) || 6.2;
+      target.copy(pull).negate().applyAxisAngle(UP, kSide * 0.68 + Math.sin(t * shHz * Math.PI * 2) * 0.18);
+    } else {
+      const leadAround = lerp(0.78, 2.45, smooth(0.42, 0.05, stam) * (0.4 + 0.6 * closeK));
+      target.copy(pull).negate().applyAxisAngle(UP, kSide * leadAround + Math.sin(t * 1.15) * 0.16 * stam);
+    }
   }
 
   // Align body heading tangentially along the wall whenever touching a canal/pond boundary
@@ -1498,22 +1696,37 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
       target.lerp(R._wallTang, clamp(0.75 - intoWall * 0.25, 0.55, 0.95)).normalize();
     }
   }
-  if (!R.headDir) R.headDir = target.clone();
-  const turnDamp = jump ? 20 : shake ? (guild === 'benthic_heavy' ? 8 : 15) : guild === 'benthic_heavy' ? 2.1 : run ? 4.5 : 3.0;
-  R.headDir.lerp(target, 1 - Math.exp(-turnDamp * dt)).normalize();
-  if (!jump && R._wallHitT != null && (t - R._wallHitT) < 0.18 && R._wallNormal) {
-    const nDot = R.headDir.x * R._wallNormal.x + R.headDir.z * R._wallNormal.z;
-    if (nDot < -0.04) {
-      R.headDir.x -= R._wallNormal.x * (nDot + 0.04);
-      R.headDir.z -= R._wallNormal.z * (nDot + 0.04);
-      if (R.headDir.lengthSq() > 1e-6) R.headDir.normalize();
-    }
-  }
 
-  // Authentic guild pitch:
+  // Body-length-scaled rotational inertia & strict minimum turn radius / maxYawRate filter
+  const wantYaw = Math.atan2(target.x, target.z);
+  const dtStep = clamp(dt || 1 / 60, 0.001, 0.08);
+  if (R._yawFishRef !== model || !Number.isFinite(R._bodyYaw)) {
+    R._yawFishRef = model;
+    R._bodyYaw = wantYaw;
+    R._bodyYawVel = 0;
+    R.lastYawRate = 0;
+  } else {
+    const dYaw = Math.atan2(Math.sin(wantYaw - R._bodyYaw), Math.cos(wantYaw - R._bodyYaw));
+    const vHoriz = Math.hypot(R._fwVx || 0, R._fwVz || 0);
+    const radiusRateCap = clamp((Math.max(0.55, vHoriz + 0.45) / minTurnR) * 1.35, 0.68, maxYawRate);
+    const stateRateCap = (beh === 'steady_drive' || beh === 'deep_sink')
+      ? Math.min(radiusRateCap, maxYawRate * 0.58)
+      : radiusRateCap;
+    const tauRot = clamp(0.11 + fishLenM * 0.16, 0.13, 0.44);
+    const wantVel = clamp(dYaw / Math.max(0.18, tauRot * 1.45), -stateRateCap, stateRateCap);
+    R._bodyYawVel = clamp(damp(R._bodyYawVel || 0, wantVel, 1 / tauRot, dtStep), -maxYawRate, maxYawRate);
+    const stepYaw = clamp(R._bodyYawVel * dtStep, -maxYawRate * dtStep, maxYawRate * dtStep);
+    R._bodyYaw += stepYaw;
+    R.lastYawRate = Math.abs(stepYaw) / dtStep;
+  }
+  if (!R.headDir) R.headDir = new THREE.Vector3();
+  R.headDir.set(Math.sin(R._bodyYaw), 0, Math.cos(R._bodyYaw));
+
+  // Authentic guild & behaviour pitch:
   // - jump: +0.85 rad steep launch pitching smoothly over the ballistic apex into nose-first re-entry
-  // - benthic_heavy: -0.38 to -0.55 rad nose firmly downward digging toward the bed
-  // - broadside_bruiser: slight downward angle + 4.5–6 Hz sharp head-nods
+  // - deep_sink: -0.28 to -0.48 rad steady downward nose pitch leaning deadweight into bottom
+  // - steady_drive: -0.06 to -0.14 rad level-downward committed power stroke
+  // - benthic_heavy: -0.34 to -0.52 rad nose firmly downward digging toward the bed
   // - exhausted surface wallow (`翻白`): +0.14 rad gasping at the surface film
   let wantPitchRad = 0;
   if (jump) {
@@ -1521,18 +1734,25 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
     wantPitchRad = lerp(0.85, -0.56, smooth(0.16, 0.96, uJ));
   } else if (wallowK > 0.25) {
     wantPitchRad = lerp(0.04, 0.15, wallowK);
-  } else if (guild === 'benthic_heavy') {
-    const stam = f ? clamp(f.stamina, 0, 1) : 0.7;
-    wantPitchRad = (f && f.behaviour === 'dig') ? lerp(-0.38, -0.55, stam) : lerp(-0.24, -0.44, stam);
+  } else if (beh === 'deep_sink') {
+    wantPitchRad = lerp(-0.28, -0.48, clamp(0.30 + stam * 0.70, 0, 1));
     if (R.game && R.game.spot && R.game.spot.depthAt && R.game.water) {
       const wyHere = R.game.water.heightAt(fp.x, fp.z, t);
       const bedHere = wyHere - R.game.spot.depthAt(fp.x, fp.z);
-      const sizeHalf = R.catch && R.catch.lengthCm ? R.catch.lengthCm / 200 : 0.25;
-      if (fp.y - bedHere < sizeHalf * 0.65) wantPitchRad = Math.max(wantPitchRad, -0.38);
+      if (fp.y - bedHere < fishLenM * 0.30) wantPitchRad = Math.max(wantPitchRad, -0.34);
+    }
+  } else if (beh === 'steady_drive') {
+    wantPitchRad = lerp(-0.06, -0.13, stam) + Math.sin((f && f.kickPhase) || 0) * 0.024;
+  } else if (guild === 'benthic_heavy') {
+    wantPitchRad = (f && f.behaviour === 'dig') ? lerp(-0.36, -0.50, stam) : lerp(-0.24, -0.42, stam);
+    if (R.game && R.game.spot && R.game.spot.depthAt && R.game.water) {
+      const wyHere = R.game.water.heightAt(fp.x, fp.z, t);
+      const bedHere = wyHere - R.game.spot.depthAt(fp.x, fp.z);
+      if (fp.y - bedHere < fishLenM * 0.32) wantPitchRad = Math.max(wantPitchRad, -0.36);
     }
   } else if (guild === 'broadside_bruiser') {
-    const nod = Math.sin(t * (((f && f.shakeHz) || 5.2) * Math.PI * 2)) * (shake ? 0.13 : 0.045);
-    wantPitchRad = ((f && f.behaviour === 'dig') ? -0.24 : -0.10) + nod;
+    const nod = Math.sin(t * (((f && f.shakeHz) || 5.2) * Math.PI * 2)) * (shake ? 0.12 : 0.035);
+    wantPitchRad = ((f && f.behaviour === 'dig') ? -0.26 : -0.10) + nod;
   } else if (f && f.behaviour === 'dig') {
     wantPitchRad = -0.34;
   } else if (f && f.behaviour === 'rise') {
@@ -1541,15 +1761,11 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
     wantPitchRad = -0.05;
   }
   const dy = Math.tan(clamp(wantPitchRad, -0.85, 0.98));
-  const pitchDamp = jump ? 14 : shake ? 9 : 4.2;
-  R.headPitch = (R.headPitch || 0) + (dy - (R.headPitch || 0)) * (1 - Math.exp(-pitchDamp * dt));
+  const pitchDamp = jump ? 14 : shake ? 8 : (beh === 'deep_sink' || beh === 'steady_drive') ? 3.2 : 4.2;
+  R.headPitch = (R.headPitch || 0) + (dy - (R.headPitch || 0)) * (1 - Math.exp(-pitchDamp * dtStep));
   g.lookAt(fp.x + R.headDir.x, fp.y + R.headPitch, fp.z + R.headDir.z);
 
-  // Body roll:
-  // - Exhausted Surface Wallow (`翻白`, stamina < 0.24 && close > 0.55): roll 1.15..1.32 rad onto side exposing pale belly!
-  // - Pelagic Rising Spiral (`盘旋起色`): bank silver-gold flank upward toward the hull
-  // - `broadside_bruiser`: bank 0.35..0.55 rad away from the pull while kiting
-  // - `cover_ambusher`: sharp twisting thrash when checked
+  // Body roll
   const rollSide = R.rollSide || (R.rollSide = Math.random() < 0.5 ? -1 : 1);
   let wantSignedRoll = 0;
   if (jump) {
@@ -1558,14 +1774,17 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
     wantSignedRoll = rollSide * wallowK * lerp(1.15, 1.32, wallowK);
   } else if ((R._pelagicSpiralW || 0) > 0.05) {
     wantSignedRoll = R._pelagicSpiralBank || 0;
+  } else if (beh === 'steady_drive' || beh === 'deep_sink') {
+    const loadK = f ? clamp(f.tension / Math.max(0.4, f.lineKg), 0.1, 1) : 0.4;
+    wantSignedRoll = -kSide * lerp(0.10, 0.24, loadK) * (beh === 'deep_sink' ? 0.65 : 1.0);
   } else if (guild === 'broadside_bruiser' && f) {
     const loadK = clamp(f.tension / Math.max(0.4, f.lineKg), 0.15, 1);
-    wantSignedRoll = -(f.kiteSide || 1) * lerp(0.35, 0.55, loadK) * clamp(f.stamina * 1.35, 0.25, 1);
+    wantSignedRoll = -kSide * lerp(0.32, 0.52, loadK) * clamp(stam * 1.35, 0.25, 1);
   } else if (guild === 'cover_ambusher' && f && (f.pumpLift || shake || (f.sidePress || 0) > 0.22)) {
-    wantSignedRoll = Math.sin(t * 14.0) * 0.46;
+    wantSignedRoll = Math.sin(t * 14.0) * 0.42;
   }
-  const rollRate = jump ? 14 : wallowK > 0.2 ? 2.2 : 4.5;
-  R.roll = (R.roll || 0) + (wantSignedRoll - (R.roll || 0)) * (1 - Math.exp(-rollRate * dt));
+  const rollRate = jump ? 14 : wallowK > 0.2 ? 2.2 : 4.2;
+  R.roll = (R.roll || 0) + (wantSignedRoll - (R.roll || 0)) * (1 - Math.exp(-rollRate * dtStep));
   if (Math.abs(R.roll) > 0.008) g.rotateZ(R.roll);
   g.updateMatrixWorld(true);
   return hpTmp[2].copy(model.mouthLocal || hpTmp[2].set(0, 0, 0.47)).applyMatrix4(g.matrixWorld);
@@ -1581,6 +1800,7 @@ export function lineEntry(line, water, t) {
 function quietLine(line) { line.mesh.material.opacity = 0.8; }
 
 export function baseRig(game) {
+  if (game && game._liveFishPoolMisses == null) game._liveFishPoolMisses = 0;
   if (game && game.scene) ensureSnagRing(game);
   return {
     game, scene: game.scene, state: 'ready', t: 0, catch: null, fight: null, fish: null, hooked: null,
@@ -1609,6 +1829,10 @@ function applyHookedScale(model, c) {
 
 export function borrowHookedFish(game, c) {
   if (c.kind === 'junk') {
+    const pooledJunk = game && game.warmup && game.warmup.acquireJunk
+      ? game.warmup.acquireJunk(c.junk)
+      : null;
+    if (pooledJunk) return pooledJunk;
     const jg = buildJunk(c.junk);
     jg.traverse((o) => { o.userData = o.userData || {}; o.userData.noAO = true; });
     return { group: jg, animate() {}, junk: true };
@@ -1617,6 +1841,9 @@ export function borrowHookedFish(game, c) {
   const pooled = lookId && game && game.warmup && game.warmup.acquireFish
     ? game.warmup.acquireFish(lookId)
     : null;
+  if (!pooled && game) {
+    game._liveFishPoolMisses = (game._liveFishPoolMisses || 0) + 1;
+  }
   const model = pooled || buildFish(lookId);
   if (model && model.group) optimizeLiveFishGroup(model.group);
   resetFishWetness(model);
@@ -1970,6 +2197,10 @@ export function createTai(game) {
     const lk = lineFor('tai').breakKg;
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('tai'); R.paid0 = 0; R.fight = createFight(c, { mode: 'tai', lineKg: lk, dragKg: null, maxDist: lineLen * 0.75, landDist: 2.4, rodLen: poleLen, initialDepth: R.setDepth * 0.65, hooksetQuality: quality, hooksetSource: sigType });
     R.fight.dist = 3.0;
+    if (R.fish && (!R.approach || R.fish !== R.approach.model)) {
+      releaseHookedFish(game, R.fish);
+      R.fish = null;
+    }
     if (R.approach && R.approach.c === c && !R.approach.leaving) {
       R.fish = R.approach.model;
       R.approach = null;
@@ -2077,6 +2308,7 @@ export function createTai(game) {
       }
     }
     R.pending = c;
+    R.nextBiteIn = nextBiteDelay();
     sendApproacher(c);
     const sp = c.kind === 'fish' ? SPECIES[c.id] : null;
     const smallFish = sp && sp.rarity === 0;
@@ -2186,7 +2418,7 @@ export function createTai(game) {
       const ck = R.fight ? R.fight.close || 0 : 0;
       pitchT = inp.down ? lerp(0.52, 1.18, ck) : lerp(0.12, 1.0, ck);
     } else if (R.state === 'landing') {
-      pitchT = 0.74;
+      pitchT = 0.74 + swingHoistPitchAdd(game);
     }
     R.pitch = damp(R.pitch, pitchT, R.state === 'casting' || R.state === 'striking' ? 18 : 6, dt);
     const needLift = (R.state === 'ready' || R.state === 'waiting')
@@ -2218,8 +2450,16 @@ export function createTai(game) {
         R.floatPos.set(R.castTo.x, R.castTo.y, R.castTo.z);
         R.state = 'settling'; R.settleT = 0; R.lie = 1;
         hookPhys.reset();
-        fx.splash(R.floatPos.x, R.floatPos.z, 0.35);
-        sfx.plop(0.2);
+        // Scale tai water entry by hook/bait size (#1 sode bloodworm ~1.1g pinpoint 0.22 vs #12 big dough/live ~14g)
+        const taiHook = hookFor('tai');
+        const hkId = taiHook && taiHook.id ? taiHook.id : 'h3';
+        const taiMassG = liveOn ? 15.0 : hkId === 'h1' ? (baitKindNow === 'red' ? 0.95 : 1.35) : hkId === 'h3' ? 3.2 : hkId === 'h5' ? 5.2 : hkId === 'h8' ? 8.8 : 13.5;
+        const taiImpactV = clamp(2.4 + R.castFrom.distanceTo(R.castTo) * 0.48, 2.4, 7.5);
+        const taiEntryScale = fx.baitEntry
+          ? fx.baitEntry(R.floatPos.x, R.floatPos.z, { massG: taiMassG, speed: taiImpactV })
+          : clamp(0.20 + taiMassG * 0.055, 0.20, 1.15);
+        if (!fx.baitEntry) fx.splash(R.floatPos.x, R.floatPos.z, taiEntryScale);
+        sfx.plop(clamp(0.06 + taiEntryScale * 0.48, 0.06, 0.72));
         const hb = taiHydroSpotBonus(R.floatPos, 0);
         if (hb.grade) bus.emit('cast-grade', hb.grade);
         bus.emit('hint', 'taiWait');
@@ -3106,8 +3346,16 @@ export function createLureMode(game) {
         if (spot.clampInWater) spot.clampInWater(R.lurePos, 0.28);
         R.lurePos.y = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
         hookPhys.reset();
-        fx.splash(R.lurePos.x, R.lurePos.z, 0.3);
-        sfx.plop(0.15);
+        // Scale cast-landing splash & plop by lure weight (5g softbait, 7-14g minnow/VIB -> 0.75-1.35, 40g jig -> 1.65-2.05) & impact speed
+        const lureMassG = lureDef.g || 9;
+        const castHoriz = R.castFrom.distanceTo(R.castTarget);
+        const lureImpactV = clamp(4.2 + castHoriz / Math.max(0.45, R.castDur) * 0.42 + R.charge * 3.8, 4.5, 16.5);
+        const rawEntryScale = fx.baitEntry
+          ? fx.baitEntry(R.lurePos.x, R.lurePos.z, { massG: lureMassG, speed: lureImpactV })
+          : clamp(0.55 + Math.sqrt(lureMassG) * 0.22, 0.65, 2.05);
+        if (!fx.baitEntry) fx.splash(R.lurePos.x, R.lurePos.z, rawEntryScale);
+        sfx.plop(clamp(0.24 + rawEntryScale * 0.52, 0.25, 1.28));
+        if (rawEntryScale >= 1.15) sfx.splash(clamp((rawEntryScale - 0.85) * 0.75, 0.28, 0.95));
         // the bail stays over until the handle is turned: that is what trips it shut on a
         // spinning reel, and it is the hand on the crank that does the turning
         if (R.isBait) { R.thumbK = 0; if (reel.clutchDrive) reel.clutchDrive(0); }
@@ -3264,9 +3512,11 @@ export function createLureMode(game) {
         pitchT = -0.05;
         sfx.tick();
         const entTw = lineEntry(line, water, game.time);
+        if (rod.exciteTip) rod.exciteTip(0.42, rod.tipFreqHz || 6.8);
         if (lureDef.id === 'popper') {
-          // Topwater popper: compact, crisp "啵！" ring (0.16) + 5 tiny 6–9mm forward water droplets
-          water.addRipple(R.lurePos.x, R.lurePos.z, 0.16);
+          // Topwater popper: speed-scaled chug ring (0.55–1.35) + forward water droplets
+          const popTwSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
+          water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.48 + popTwSpd * 0.42, 0.52, 1.42));
           const wyPop = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
           const baseAng = Math.atan2(toTip.z, toTip.x);
           for (let k = 0; k < 5; k++) {
@@ -3285,17 +3535,19 @@ export function createLureMode(game) {
             });
           }
           if (entTw && Math.hypot(entTw.x - R.lurePos.x, entTw.z - R.lurePos.z) > 0.35) {
-            water.addRipple(entTw.x, entTw.z, 0.08);
+            water.addRipple(entTw.x, entTw.z, clamp(0.24 + popTwSpd * 0.22, 0.24, 0.85));
           }
-          sfx.plop(0.1);
+          sfx.plop(clamp(0.18 + popTwSpd * 0.14, 0.18, 0.55));
         } else {
-          // Subsurface lures (`minnow`, `vib`, `softbait`, `spinner`): ZERO surface flash —
-          // only a tiny crisp line-entry ripple (0.10) + subtle subsurface swirl if R.depth < 0.28m!
-          if (entTw) water.addRipple(entTw.x, entTw.z, 0.10);
+          const twSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
+          if (entTw) {
+            if (fx.lineSlice) fx.lineSlice(entTw.x, entTw.z, toTip.x * twSpd * 0.85, toTip.z * twSpd * 0.85, 0.55);
+            else water.addRipple(entTw.x, entTw.z, clamp(0.24 + twSpd * 0.35, 0.24, 1.15));
+          }
           const curDep = R.depth || 0;
           if (curDep < 0.28) {
             const subK = 1 - curDep / 0.28;
-            water.addRipple(R.lurePos.x, R.lurePos.z, 0.08 + 0.06 * subK);
+            water.addRipple(R.lurePos.x, R.lurePos.z, clamp((0.20 + twSpd * 0.28) * (0.5 + 0.5 * subK), 0.18, 0.92));
             const wySub = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
             for (let k = 0; k < 3; k++) {
               const a = Math.random() * Math.PI * 2;
@@ -3339,7 +3591,35 @@ export function createLureMode(game) {
       if (spot.id === 'coast' && Math.abs(curFz) > 0.22) {
         rod.tremble = Math.max(rod.tremble || 0, Math.abs(curFz) * 0.42);
       }
-      setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), creak: 0, cut: reeling * 0.12 * (inp.gearMul || 1) * R.hydroDragMul, gear: game.reelGear });
+      // Track 3D line water-entry velocity & lure surface wake across 0.18x -> 2.65x dynamic range
+      const entRet = lineEntry(line, water, game.time);
+      let retCutSpd = vmag * pullK;
+      if (entRet && isFiniteVec3(entRet)) {
+        if (R._retEntX != null && dt > 1e-4) {
+          const ervx = (entRet.x - R._retEntX) / dt;
+          const ervy = (entRet.y - (R._retEntY != null ? R._retEntY : entRet.y)) / dt;
+          const ervz = (entRet.z - R._retEntZ) / dt;
+          if (Math.hypot(ervx, ervz) < 20) {
+            const kEr = 1 - Math.exp(-16 * dt);
+            R._retVx = (R._retVx || 0) + (ervx - (R._retVx || 0)) * kEr;
+            R._retVy = (R._retVy || 0) + (ervy - (R._retVy || 0)) * kEr;
+            R._retVz = (R._retVz || 0) + (ervz - (R._retVz || 0)) * kEr;
+          }
+        }
+        R._retEntX = entRet.x; R._retEntY = entRet.y; R._retEntZ = entRet.z;
+        const e3d = Math.hypot(R._retVx || 0, R._retVz || 0, (R._retVy || 0) * 0.65);
+        retCutSpd = Math.max(retCutSpd, e3d);
+        const tensRet = clamp(0.18 + pullK * 0.35 + (R.linePullKg || 0) * 0.35, 0.14, 0.92);
+        if (retCutSpd > 0.05 && fx.lineSlice) {
+          const svx = Math.hypot(R._retVx || 0, R._retVz || 0) > retCutSpd * 0.6 ? R._retVx : R.lureVel.x;
+          const svz = Math.hypot(R._retVx || 0, R._retVz || 0) > retCutSpd * 0.6 ? R._retVz : R.lureVel.z;
+          R.lastCutRipple = fx.lineSlice(entRet.x, entRet.z, svx, svz, tensRet, R._retVy || 0);
+        }
+      } else {
+        R._retEntX = null;
+      }
+      const cutCont = retCutSpd < 0.05 ? 0 : retCutSpd < 0.25 ? lerp(0.015, 0.06, retCutSpd / 0.25) : clamp(0.08 + (retCutSpd - 0.25) * 0.36, 0.08, 0.95);
+      setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), creak: 0, cut: cutCont * R.hydroDragMul, gear: game.reelGear });
       // depth: divers dive with relative water speed, sinkers sink when paused, floaters rise
       const bottom = Math.max(0.18, spot.depthAt(R.lurePos.x, R.lurePos.z));
       let targetDepth;
@@ -3350,18 +3630,16 @@ export function createLureMode(game) {
       R.bottomGap = Math.max(0, bottom - R.depth);
       const wy = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
       R.lurePos.y = Math.max(wy - bottom + 0.025, wy - R.depth - (lureDef.id === 'popper' ? -0.005 : 0.02));
-      if (lureDef.id === 'popper' && vmag > 0.2 && Math.random() < dt * 6) water.addRipple(R.lurePos.x, R.lurePos.z, 0.15);
+      if (lureDef.id === 'popper' && vmag > 0.06 && Math.random() < dt * 7) {
+        water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.18 + vmag * 0.62, 0.18, 1.55));
+      }
       if (vmag > 0.14 && (lureDef.id === 'popper' || (R.depth || 0) < 0.26)) {
         if (fx.lureTrail) fx.lureTrail(R.lurePos.x, wy, R.lurePos.z, R.lureVel.x, R.lureVel.z, lureDef.id, R.depth || 0);
       }
-      // line out changes only with the reel: winding takes it in (never shorter than the
-      // straight path to the lure); a lure that moves away on its own (sinking, a twitch, the
-      // current) takes it off a tight line against the drag
+      // line out changes only with the reel
       if (reeling) R.lineOut -= speed * dt * 1.15;
       R.lineOut = Math.max(R.lineOut, rod.tipPos.distanceTo(R.lurePos) * 1.001 + 0.01);
       if (horiz < 1.2 && R.state === 'retrieve') { R.reset(); return; }
-      // working through cover: the deeper into it and the more hooks on the lure, the likelier
-      // it hangs up. A popper on top only fouls the weed bed itself.
       if (R.state === 'retrieve' && !R.bailOpen) {
         const ns = ST.near(R.lurePos);
         if (ns && ns.edge < 0) {
@@ -3381,9 +3659,9 @@ export function createLureMode(game) {
       }
       followers(dt);
       if (R.state === 'bite') {
+        if (R.biteT === 0 && rod.exciteTip) rod.exciteTip(0.85, rod.tipFreqHz || 6.8);
         R.biteT += dt;
         pitchT = -0.02;
-        // Blind-fishing solid-tip bite transmission: unmistakable jaw-clamp nod & high-vis tip quiver
         const bitePulse = Math.exp(-R.biteT * 3.2) * 0.28 + Math.abs(Math.sin(R.biteT * 22)) * 0.13;
         rod.tremble = Math.max(rod.tremble || 0, 0.88 + 0.34 * Math.abs(Math.sin(R.biteT * 26)));
         R.line.vib = Math.max(R.line.vib || 0, 0.016);
@@ -3408,7 +3686,6 @@ export function createLureMode(game) {
       const f = R.fight;
       const pumpLift = pumpInput(game, inp);
       const usePump = ((profile && profile.settings && profile.settings.fightControl) || 'pump') !== 'classic';
-      // swept out to the side as the fish nears the bank
       R.yaw = damp(R.yaw, game.camYaw - 0.55 * (f.close || 0) + clamp(inp.nx * 0.4, -0.4, 0.4) * (1 - (f.close || 0)), 2.5, dt);
       const coverSrc = (spot && spot.structures && spot.structures.length) ? spot : ST;
       const isJumping = f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1;
@@ -3431,7 +3708,7 @@ export function createLureMode(game) {
         f.tension = damp(f.tension, 0.06, 6, dt);
       }
       pitchT = R.state === 'landing'
-        ? 0.72
+        ? 0.72 + swingHoistPitchAdd(game)
         : usePump
           ? (pumpLift ? 0.92 : (f.canLand ? 0.76 : (inp.down ? 0.16 : 0.22)))
           : lerp(inp.down ? 0.62 : 0.42, 0.95, f.close || 0);
@@ -3831,7 +4108,12 @@ export function createLureMode(game) {
     if (reel.bailOpen) reel.setBail(false);
     if (R.pendingModel && R.pendingModel !== model) releaseHookedFish(game, R.pendingModel);
     R.pendingModel = null;
-    R.followers.forEach((f) => { releaseHookedFish(game, f.model); }); R.followers = [];
+    for (let i = 0; i < R.followers.length; i++) {
+      const fo = R.followers[i];
+      if (fo && fo.model && fo.model !== model) releaseHookedFish(game, fo.model);
+    }
+    R.followers = [];
+    if (R.fish && R.fish !== model) { releaseHookedFish(game, R.fish); R.fish = null; }
     const lk = lineFor('lure').breakKg;
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('lure'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', lineKg: lk, dragKg: R.drag, maxDist: TK.spool || 110, landDist: 2.4, rodLen: rod.length, initialDepth: Math.max(0.2, R.depth || 0.6), hooksetQuality: quality, hooksetSource: 'lure' });
     safeUnderwaterHookPoint(SAFE_HOOK_POS, { source: R.lurePos, cam, yaw: R.yaw || game.camYaw || 0, water, spot, time: game.time, minDist: 1.6, subDepth: Math.max(0.2, R.depth || 0.6) });

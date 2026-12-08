@@ -268,6 +268,33 @@ function rainRings(n) {
   };
 }
 
+/* Physical dynamic-range scaling (`0.18x -> 2.65x`) for line cutting water & bait/lure impact */
+export function computeLineCutScale(vCut, tens01 = 0.5) {
+  const v = Math.max(0, Number.isFinite(vCut) ? vCut : 0);
+  const t = clamp(Number.isFinite(tens01) ? tens01 : 0.5, 0, 1.2);
+  if (v < 0.035 || t < 0.025) return 0;
+  if (v < 0.25) {
+    const u = clamp((v - 0.035) / 0.215, 0, 1);
+    return lerp(0.18, 0.28, u * (0.68 + 0.32 * Math.min(1, t)));
+  }
+  if (v <= 1.4) {
+    const u = clamp((v - 0.25) / 1.15, 0, 1);
+    return lerp(0.45, 1.05, Math.pow(u, 0.86) * (0.58 + 0.42 * Math.min(1, t)));
+  }
+  const u = clamp((v - 1.4) / 2.6, 0, 1);
+  const tBoost = clamp((t - 0.25) / 0.75, 0, 1);
+  return lerp(1.25, 2.65, clamp(u * 0.72 + tBoost * 0.36, 0, 1));
+}
+
+export function computeBaitEntryScale(massG = 5, impactSpeed = 5) {
+  const m = clamp(Number.isFinite(massG) ? massG : 5, 0.08, 360);
+  const v = clamp(Number.isFinite(impactSpeed) ? impactSpeed : 5, 0.6, 26);
+  const energyIdx = Math.pow(m, 0.46) * Math.pow(v / 5.0, 0.48);
+  if (energyIdx <= 0.85) return lerp(0.18, 0.32, clamp((energyIdx - 0.20) / 0.65, 0, 1));
+  if (energyIdx <= 5.8) return lerp(0.32, 1.35, Math.pow(clamp((energyIdx - 0.85) / 4.95, 0, 1), 0.84));
+  return lerp(1.35, 2.50, Math.pow(clamp((energyIdx - 5.8) / 11.5, 0, 1), 0.80));
+}
+
 export function createFx(scene) {
   const normal = pointPool(2600, false);
   const glow = pointPool(500, true);
@@ -294,72 +321,123 @@ export function createFx(scene) {
   scene.add(rings.mesh);
   const fx = {
     normal, glow, chumCloud, steamPool: steam, water: null, rainOn: 0, rainAmt: 0, time: 0, center: new THREE.Vector3(),
+    lastRippleScale: 0, lastLineSliceScale: 0, lastSplashScale: 0,
+    computeLineCutScale, computeBaitEntryScale,
     waterAt: (x, z) => (fx.water ? fx.water.heightAt(x, z, fx.time) : 0),
 
     splash(x, z, strength = 1, color = [0.86, 0.92, 0.94]) {
+      const k = clamp(Number.isFinite(strength) ? strength : 1, 0.14, 2.65);
       const y = fx.waterAt(x, z);
-      const n = Math.round(14 + strength * 40);
+      fx.lastSplashScale = k;
+      fx.lastRippleScale = k;
+      const n = k <= 0.28 ? Math.round(3 + k * 16) : Math.round(8 + k * 34);
+      const rOff = 0.015 + Math.min(0.055, k * 0.022);
       for (let i = 0; i < n; i++) {
-        const a = Math.random() * Math.PI * 2, sp = (0.4 + Math.random() * 1.6) * strength;
-        normal.spawn(x + Math.cos(a) * 0.03, y + 0.01, z + Math.sin(a) * 0.03, {
-          life: 0.5 + Math.random() * 0.7, vx: Math.cos(a) * sp, vy: (1.2 + Math.random() * 2.6) * Math.sqrt(strength), vz: Math.sin(a) * sp,
-          grav: 9.8, drag: 0.6, size: 0.012 + Math.random() * 0.02 * strength, alpha: 0.85, color, water: 'above'
+        const a = Math.random() * Math.PI * 2;
+        const sp = (0.28 + Math.random() * 1.45) * Math.pow(k, 0.88);
+        normal.spawn(x + Math.cos(a) * rOff, y + 0.01, z + Math.sin(a) * rOff, {
+          life: 0.34 + Math.random() * 0.56 * Math.min(1.4, 0.65 + k * 0.45),
+          vx: Math.cos(a) * sp,
+          vy: (0.95 + Math.random() * 2.45) * Math.pow(k, 0.62),
+          vz: Math.sin(a) * sp,
+          grav: 9.8, drag: 0.6,
+          size: 0.007 + Math.random() * 0.018 * Math.min(2.1, k),
+          alpha: clamp(0.68 + k * 0.14, 0.65, 0.92),
+          color, water: 'above'
         });
       }
-      for (let i = 0; i < Math.round(strength * 8); i++) {
-        normal.spawn(x + rand(-0.1, 0.1), y + 0.05, z + rand(-0.1, 0.1), {
-          life: 0.8 + Math.random() * 0.6, vx: rand(-0.3, 0.3), vy: rand(0.2, 0.6), vz: rand(-0.3, 0.3),
-          grav: 0.3, drag: 1.5, size: 0.12 * strength, grow: 1.5, alpha: 0.25, color: [0.9, 0.95, 0.97]
+      const mistCount = k <= 0.32 ? 0 : Math.round((k - 0.22) * 7.5);
+      for (let i = 0; i < mistCount; i++) {
+        const spread = 0.06 + k * 0.055;
+        normal.spawn(x + rand(-spread, spread), y + 0.04, z + rand(-spread, spread), {
+          life: 0.65 + Math.random() * 0.6,
+          vx: rand(-0.28, 0.28) * Math.min(1.6, k),
+          vy: rand(0.18, 0.58) * Math.sqrt(k),
+          vz: rand(-0.28, 0.28) * Math.min(1.6, k),
+          grav: 0.3, drag: 1.5, size: 0.095 * k, grow: 1.5, alpha: clamp(0.16 + k * 0.07, 0.15, 0.34), color: [0.9, 0.95, 0.97]
         });
       }
       if (fx.water) {
-        fx.water.addRipple(x, z, clamp(strength, 0.3, 1.6));
-        if (strength > 0.6) fx.water.addRipple(x, z, strength * 0.6, 0.25);
+        fx.water.addRipple(x, z, clamp(k, 0.16, 2.50));
+        if (k > 0.52) fx.water.addRipple(x, z, clamp(k * 0.65, 0.22, 1.85), 0.20);
+        if (k > 1.35) fx.water.addRipple(x, z, clamp(k * 0.42, 0.28, 1.25), 0.38);
       }
+      return k;
+    },
+    baitEntry(x, z, { massG = 5, speed = 5, color = [0.86, 0.92, 0.94] } = {}) {
+      const scale = computeBaitEntryScale(massG, speed);
+      fx.splash(x, z, scale, color);
+      return scale;
     },
     /* fine spray peeling off the line where it slices the surface */
     lineSpray(x, z, k = 0.5) {
       const y = fx.waterAt(x, z);
-      for (let i = 0; i < 2 + Math.round(k * 4); i++) {
+      const ks = clamp(k, 0.1, 2.4);
+      for (let i = 0; i < 1 + Math.round(ks * 4.5); i++) {
         const a = Math.random() * Math.PI * 2;
         normal.spawn(x, y + 0.01, z, {
-          life: 0.35 + Math.random() * 0.35, vx: Math.cos(a) * 0.6 * k, vy: 0.6 + Math.random() * 1.4 * k, vz: Math.sin(a) * 0.6 * k,
-          grav: 9.8, drag: 0.8, size: 0.006 + Math.random() * 0.008, alpha: 0.8, color: [0.88, 0.94, 0.96], water: 'above'
+          life: 0.32 + Math.random() * 0.36, vx: Math.cos(a) * 0.58 * ks, vy: 0.55 + Math.random() * 1.45 * ks, vz: Math.sin(a) * 0.58 * ks,
+          grav: 9.8, drag: 0.8, size: 0.005 + Math.random() * 0.0075 * Math.min(1.7, 0.65 + ks * 0.45), alpha: 0.82, color: [0.88, 0.94, 0.96], water: 'above'
         });
       }
     },
-    /* Taut line water-entry slice: crisp V-ripple + subtle fine meniscus mist proportional to lateral sweep & tension */
-    lineSlice(x, z, vx, vz, tensionNorm = 0.5) {
-      const speed = Math.hypot(vx, vz);
-      const tNorm = clamp(tensionNorm, 0, 1.15);
-      if (speed < 0.14 || tNorm < 0.10) return;
+    /* Taut line water-entry slice: wide 0.18x -> 2.65x physical dynamic range from hairline
+       drift dimples (< 0.25 m/s) to moderate V-rings (0.25..1.4 m/s) to violent surge spray (> 1.4 m/s) */
+    lineSlice(x, z, vx, vz, tensionNorm = 0.5, vy = 0) {
+      const horizSpd = Math.hypot(vx, vz);
+      const vCut = Math.hypot(vx, vz, (Number.isFinite(vy) ? vy : 0) * 0.65);
+      const tNorm = clamp(tensionNorm, 0, 1.2);
+      const ripScale = computeLineCutScale(vCut, tNorm);
+      if (ripScale <= 0) return 0;
       const wy = fx.waterAt(x, z);
-      if (fx.lineWake && speed * 1.55 >= 0.72) {
-        fx.lineWake(x, wy, z, vx * 1.55, vz * 1.55, clamp(tNorm, 0.22, 1.0));
+      fx.lastLineSliceScale = ripScale;
+      fx.lastRippleScale = ripScale;
+
+      if (fx.lineWake && horizSpd >= 0.28) {
+        const wakeBoost = vCut > 1.4 ? 1.85 : 1.45;
+        fx.lineWake(x, wy, z, vx * wakeBoost, vz * wakeBoost, clamp(0.16 + ripScale * 0.38, 0.18, 1.15));
       }
-      if (fx.water && fx.time - (fx._lastSliceRip || -9) > 0.095) {
+      const ripInterval = vCut > 1.4 ? 0.048 : vCut >= 0.25 ? 0.082 : 0.145;
+      if (fx.water && fx.time - (fx._lastSliceRip || -9) > ripInterval) {
         fx._lastSliceRip = fx.time;
-        fx.water.addRipple(x, z, clamp(0.09 + speed * 0.13 + tNorm * 0.18, 0.09, 0.44), 0.14);
+        fx.water.addRipple(x, z, clamp(ripScale, 0.18, 2.50), vCut < 0.25 ? 0.02 : 0.08);
+        if (ripScale >= 1.25 && horizSpd > 0.08) {
+          const invH = 1 / horizSpd;
+          const ux = -vx * invH, uz = -vz * invH;
+          const sx = -uz, sz = ux;
+          const wingSpan = clamp(0.06 + ripScale * 0.045, 0.08, 0.20);
+          const trailBack = clamp(0.08 + ripScale * 0.055, 0.10, 0.24);
+          const wingRip = clamp(ripScale * 0.66, 0.48, 1.88);
+          fx.water.addRipple(x + ux * trailBack + sx * wingSpan, z + uz * trailBack + sz * wingSpan, wingRip, 0.09);
+          fx.water.addRipple(x + ux * trailBack - sx * wingSpan, z + uz * trailBack - sz * wingSpan, wingRip, 0.12);
+        }
       }
-      const inv = 1 / Math.max(0.01, speed);
-      const dx = -vx * inv, dz = -vz * inv;
+      if (vCut < 0.25) return ripScale;
+
+      const inv = 1 / Math.max(0.01, horizSpd || vCut);
+      const dx = horizSpd > 0.02 ? -vx * inv : 0;
+      const dz = horizSpd > 0.02 ? -vz * inv : -1;
       const sx = -dz, sz = dx;
-      const mistN = Math.min(4, 1 + ((speed * tNorm * 1.8) | 0));
+      const mistN = vCut <= 1.4
+        ? clamp(Math.round((vCut - 0.28) * (0.45 + 0.65 * tNorm) * 2.6), 0, 3)
+        : clamp(3 + Math.round((vCut - 1.25) * (0.50 + 0.70 * tNorm) * 3.4), 3, 11);
+      const sprayIntensity = clamp(ripScale / 1.35, 0.35, 1.85);
       for (let i = 0; i < mistN; i++) {
         const sd = (i & 1) ? 1 : -1;
-        const kick = sd * (0.16 + Math.random() * 0.22) * (0.45 + 0.55 * tNorm);
-        normal.spawn(x + sx * 0.01 * sd, wy + 0.008, z + sz * 0.01 * sd, {
-          life: 0.18 + Math.random() * 0.16,
-          vx: dx * (0.12 + Math.random() * 0.22) + sx * kick,
-          vy: (0.20 + Math.random() * 0.42) * (0.5 + 0.5 * tNorm),
-          vz: dz * (0.12 + Math.random() * 0.22) + sz * kick,
-          grav: 9.2, drag: 1.1,
-          size: 0.0038 + Math.random() * 0.0032,
-          alpha: 0.52 + 0.24 * Math.min(1, tNorm),
+        const kick = sd * (0.16 + Math.random() * 0.28) * sprayIntensity;
+        normal.spawn(x + sx * 0.012 * sd, wy + 0.008, z + sz * 0.012 * sd, {
+          life: (0.16 + Math.random() * 0.20) * Math.min(1.4, 0.75 + sprayIntensity * 0.32),
+          vx: dx * (0.14 + Math.random() * 0.28) * sprayIntensity + sx * kick,
+          vy: (0.22 + Math.random() * 0.54) * sprayIntensity,
+          vz: dz * (0.14 + Math.random() * 0.28) * sprayIntensity + sz * kick,
+          grav: 9.2, drag: 1.05,
+          size: (0.0036 + Math.random() * 0.0038) * Math.min(1.55, 0.78 + sprayIntensity * 0.32),
+          alpha: clamp(0.48 + 0.32 * Math.min(1, tNorm), 0.48, 0.88),
           color: [0.89, 0.95, 0.98],
           water: 'above'
         });
       }
+      return ripScale;
     },
     /* Subsurface boil / upwelling swirl (`暗涌翻花`) when an unseen fish surges or turns at 0.12..0.95m depth */
     subsurfaceBoil(x, z, dirX = 0, dirZ = -1, sizeM = 0.4, intensity = 0.6) {
@@ -400,8 +478,75 @@ export function createFx(scene) {
     drip(x, y, z, n = 1) {
       for (let i = 0; i < n; i++) {
         normal.spawn(x + rand(-0.02, 0.02), y, z + rand(-0.02, 0.02), {
-          life: 1.4, vx: 0, vy: -0.2, vz: 0, grav: 9.8, drag: 0.2, size: 0.006 + Math.random() * 0.005, alpha: 0.8, color: [0.85, 0.92, 0.95]
+          life: 1.4, vx: 0, vy: -0.2, vz: 0, grav: 9.8, drag: 0.2, size: 0.006 + Math.random() * 0.005, alpha: 0.8, color: [0.85, 0.92, 0.95], water: 'above'
         });
+      }
+    },
+    /* Crisp upward water-film tear when a swung fish, gaff hook, or net rim slices/emerges through wy */
+    waterTear(x, y, z, vx = 0, vy = 1.2, vz = 0, strength = 1) {
+      const wy = fx.waterAt(x, z);
+      const k = clamp(strength, 0.2, 1.8);
+      const n = Math.round(8 + k * 10);
+      const hitRipple = (hx, hz) => {
+        if (fx.water && fx.time - (fx._lastDropRip || -9) > 0.045) {
+          fx._lastDropRip = fx.time;
+          fx.water.addRipple(hx, hz, clamp(0.05 + 0.035 * k, 0.04, 0.14));
+        }
+      };
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rand(-0.22, 0.22);
+        const radSpd = (0.18 + Math.random() * 0.52) * k;
+        const carry = 0.35 + Math.random() * 0.38;
+        normal.spawn(x + Math.cos(a) * 0.025, Math.max(wy + 0.008, y), z + Math.sin(a) * 0.025, {
+          life: 0.42 + Math.random() * 0.46,
+          vx: vx * carry + Math.cos(a) * radSpd,
+          vy: Math.max(0.55, vy * (0.42 + Math.random() * 0.45)) + (0.45 + Math.random() * 0.95) * k,
+          vz: vz * carry + Math.sin(a) * radSpd,
+          grav: 9.8,
+          drag: 0.48,
+          size: (0.008 + Math.random() * 0.011) * (0.75 + 0.35 * k),
+          alpha: 0.84,
+          color: [0.88, 0.95, 0.98],
+          water: 'above',
+          onHit: (i & 1) === 0 ? hitRipple : null
+        });
+      }
+      if (fx.water) {
+        fx.water.addRipple(x, z, clamp(0.24 + 0.34 * k, 0.18, 0.92));
+        if (k > 0.55) fx.water.addRipple(x, z, clamp(0.16 + 0.22 * k, 0.14, 0.58), 0.18);
+      }
+    },
+    /* Parabolic gravity-affected water droplets shed off fish tail, silicone net belly, gaff, or taut line */
+    shedDroplets(x, y, z, vx = 0, vy = 0, vz = 0, count = 1, opts = {}) {
+      const spread = opts.spread ?? 0.04;
+      const vJitter = opts.vJitter ?? 0.28;
+      const sizeBase = opts.size ?? 0.0095;
+      const ripple = opts.ripple !== false;
+      const hitRipple = ripple ? (hx, hz) => {
+        if (fx.water && fx.time - (fx._lastDropRip || -9) > 0.042) {
+          fx._lastDropRip = fx.time;
+          fx.water.addRipple(hx, hz, (opts.rippleStrength || 0.065) * (0.75 + Math.random() * 0.5));
+        }
+      } : null;
+      for (let i = 0; i < count; i++) {
+        normal.spawn(
+          x + rand(-spread, spread),
+          y + rand(-spread * 0.5, spread * 0.5),
+          z + rand(-spread, spread),
+          {
+            life: (opts.life || 0.85) + Math.random() * 0.38,
+            vx: vx + rand(-vJitter, vJitter),
+            vy: vy + rand(-vJitter * 0.5, vJitter * 0.75),
+            vz: vz + rand(-vJitter, vJitter),
+            grav: opts.grav ?? 9.8,
+            drag: opts.drag ?? 0.32,
+            size: sizeBase * (0.75 + Math.random() * 0.55),
+            alpha: opts.alpha ?? 0.82,
+            color: opts.color || [0.86, 0.94, 0.98],
+            water: 'above',
+            onHit: hitRipple
+          }
+        );
       }
     },
     bubbles(x, y, z, n = 3) {
@@ -438,7 +583,8 @@ export function createFx(scene) {
           });
         }
       }
-      fx.splash(x, z, 0.5, [0.7, 0.62, 0.45]);
+      const chumScale = clamp(0.65 + (n / 70) * 1.25, 0.45, 2.45);
+      fx.splash(x, z, chumScale, [0.7, 0.62, 0.45]);
     },
     steam(x, y, z, n = 1, opts = {}) {
       for (let i = 0; i < n; i++) {

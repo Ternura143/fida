@@ -13,6 +13,7 @@ import {
 } from './customtex_slimshi.js';
 import { baitBucket } from './bait_slimshi.js';
 import { sfx, initAudio } from './audio_slimshi.js';
+import { showCuteSceneLoader, dismissAllSceneLoaders } from './fishloader_slimshi.js';
 
 const STYLE_ID = 'fida-izakaya-slimshi-style';
 const COURSE_ORDER = ['appetizer', 'main', 'soup'];
@@ -681,12 +682,14 @@ function injectStyles() {
   st.textContent = `
 #ui .modal > .paper.izk-paper {
   position: relative;
+  min-height: 0;
+  min-width: 0;
   width: min(1140px, 100%) !important;
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 14px 16px 12px;
+  padding: 14px 16px max(12px, env(safe-area-inset-bottom, 0px));
   border-radius: 28px;
   background:
     radial-gradient(circle at 15% 0%, rgba(255, 253, 248, .98), rgba(244, 250, 255, .94) 42%, color-mix(in srgb, var(--sl-bg, #eef5fc) 90%, #fffdf8) 100%);
@@ -720,18 +723,25 @@ function injectStyles() {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: calc(100dvh - 52px);
+  min-width: 0;
+  max-height: 100%;
+  overflow: hidden;
   color: #1e3b52;
-  font: 13px/1.52 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--serif, "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif);
+  font-size: 13px;
+  line-height: 1.52;
 }
 .izk-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   overscroll-behavior: contain;
   padding-right: 4px;
-  padding-bottom: 8px;
+  padding-bottom: 12px;
 }
 .izk-scroll::-webkit-scrollbar { width: 8px; }
 .izk-scroll::-webkit-scrollbar-thumb {
@@ -1492,17 +1502,21 @@ function injectStyles() {
   font-size: 12px;
 }
 
-/* ---------- Non-Overlapping Bottom Action Bar ---------- */
+/* ---------- Non-Overlapping Sticky Bottom Action Bar ---------- */
 .izk-footer {
   flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 8px;
-  padding-top: 10px;
+  margin-top: 6px;
+  padding: 9px 0 max(4px, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid rgba(186, 206, 224, .46);
+  background: linear-gradient(180deg, rgba(244, 250, 255, .92), rgba(246, 251, 255, .98));
 }
 .izk-btnrow {
   display: flex;
@@ -1569,7 +1583,7 @@ function injectStyles() {
     grid-template-columns: 1fr;
   }
 }
-@media (max-width: 740px) {
+@media (max-width: 740px) and (min-height: 501px) {
   #ui .modal > .paper.izk-paper {
     position: fixed;
     left: 0;
@@ -1577,36 +1591,36 @@ function injectStyles() {
     bottom: 0;
     top: auto;
     width: 100vw !important;
-    max-height: 93dvh;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
     border-radius: 24px 24px 0 0;
-    padding: 12px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 12px max(16px, calc(10px + env(safe-area-inset-bottom, 0px)));
     margin: 0;
   }
   #ui .modal > .paper.izk-paper > .x {
-    top: 12px;
-    right: 12px;
-    width: 42px;
-    height: 42px;
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
   }
   .izk-shell {
-    max-height: calc(93dvh - 24px);
+    max-height: 100%;
   }
   .izk-hero {
-    padding: 12px 52px 12px 12px;
+    padding: 11px 52px 11px 12px;
   }
   .izk-hero-grid {
     grid-template-columns: 1fr;
-    gap: 10px;
+    gap: 8px;
   }
   .izk-hero-toprow {
     padding-right: 0;
   }
   .izk-signboard-plaque {
-    width: min(176px, 58vw);
+    width: min(160px, 52vw);
   }
   .izk-lantern-cluster {
-    width: 68px;
-    height: 68px;
+    width: 64px;
+    height: 64px;
     right: 48px;
     top: -6px;
     opacity: .8;
@@ -1624,6 +1638,155 @@ function injectStyles() {
     flex: 1 1 auto;
     padding: 0 10px;
     font-size: 12.5px;
+  }
+}
+@media (max-width: 480px) {
+  .izk-hero {
+    padding: 10px 50px 10px 11px;
+    border-radius: 18px;
+  }
+  .izk-signboard-plaque {
+    display: none;
+  }
+  .izk-hero-toprow h2 {
+    font-size: 17px;
+  }
+  .izk-hero-desc {
+    display: none;
+  }
+  .izk-badges {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .izk-badges::-webkit-scrollbar { display: none; }
+  .izk-badges > * { flex: 0 0 auto; white-space: nowrap; }
+  .izk-course-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
+  .izk-course {
+    padding: 10px;
+    border-radius: 18px;
+  }
+  .izk-btn {
+    min-height: 40px;
+  }
+}
+@media (max-height: 500px) {
+  #ui .modal > .paper.izk-paper {
+    position: relative;
+    inset: auto;
+    width: min(1080px, 100%) !important;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 14px);
+    border-radius: 20px;
+    padding: 8px 12px max(10px, env(safe-area-inset-bottom, 0px));
+    margin: 0;
+  }
+  #ui .modal > .paper.izk-paper > .x {
+    top: 8px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+  }
+  .izk-shell {
+    max-height: 100%;
+    min-height: 0;
+  }
+  .izk-hero {
+    padding: 8px 50px 8px 12px;
+    border-radius: 15px;
+  }
+  .izk-signboard-plaque,
+  .izk-lantern-cluster,
+  .izk-hero-desc {
+    display: none;
+  }
+  .izk-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .izk-hero-toprow {
+    padding-right: 0;
+    gap: 6px 8px;
+  }
+  .izk-hero-toprow h2 {
+    font-size: 16.5px;
+  }
+  .izk-badges {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    gap: 5px;
+  }
+  .izk-badges::-webkit-scrollbar { display: none; }
+  .izk-badges > * { flex: 0 0 auto; white-space: nowrap; }
+  .izk-tables-sec {
+    margin-top: 8px;
+  }
+  .izk-section-title {
+    margin-bottom: 6px;
+  }
+  .izk-course-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    overflow: visible;
+  }
+  .izk-course {
+    padding: 8px 9px;
+    gap: 6px;
+    border-radius: 16px;
+  }
+  .izk-opt-art {
+    flex: 0 0 46px;
+    width: 46px;
+    height: 36px;
+  }
+  .izk-sel-art {
+    flex: 0 0 56px;
+    width: 56px;
+    height: 42px;
+  }
+  .izk-footer {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 5px;
+    margin-top: 4px;
+    padding: 6px 0 max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .izk-footer::-webkit-scrollbar { display: none; }
+  .izk-btnrow {
+    width: auto;
+    flex-wrap: nowrap;
+    gap: 5px;
+    flex: 0 0 auto;
+  }
+  .izk-btn {
+    min-height: 40px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .izk-btn.primary {
+    padding: 0 12px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 500px) and (max-width: 600px) {
+  .izk-course-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2152,31 +2315,47 @@ export function createIzakaya(ui) {
             class: 'izk-btn primary',
             type: 'button',
             id: 'izk-serve-btn',
-            disabled: !menuReady,
-            onclick: () => {
+            disabled: !menuReady || !!viewState.servingBusy,
+            onclick: async (e) => {
+              if (viewState.servingBusy) return;
               initAudio();
               sfx.coin && sfx.coin();
-              const res = serviceNight(st);
-              if (!res.ok) {
-                ui.toast && ui.toast(res.error, { tone: 'bad' });
-                repaint();
-                return;
+              viewState.servingBusy = true;
+              const btnEl = e.currentTarget;
+              if (btnEl) btnEl.disabled = true;
+              try {
+                await showCuteSceneLoader({
+                  id: 'izakaya-serve',
+                  variant: 'cook',
+                  title: tr('小锦鲤正在传菜上桌…', 'Little Koi Serving Dishes to Tables…'),
+                  subtitle: tr('三道热肴出锅 · 正在呈递三桌雅座品鉴', 'Delivering 3 hot courses to tonight\'s guests'),
+                  kicker: 'SERVING BANQUET',
+                  minMs: 350
+                });
+                const res = serviceNight(st);
+                if (!res.ok) {
+                  ui.toast && ui.toast(res.error, { tone: 'bad' });
+                  repaint();
+                  return;
+                }
+                viewState.tutorialOpen = false;
+                viewState.spotlightOpen = true;
+                const msg = res.result.afterLevel > res.result.beforeLevel
+                  ? tr(
+                      `🏮 掌灯开席大吉！入账 +${fmt(res.result.totalCoins)} 金币，晋升【${res.result.afterTitleZh}】！`,
+                      `🏮 +${fmt(res.result.totalCoins)} coins earned — promoted to ${res.result.afterTitleEn}!`
+                    )
+                  : tr(
+                      `🏮 掌灯开席圆满！入账 +${fmt(res.result.totalCoins)} 金币 · 席评 ★${res.result.overall.toFixed(1)}`,
+                      `🏮 +${fmt(res.result.totalCoins)} coins earned · Rated ★${res.result.overall.toFixed(1)}`
+                    );
+                ui.toast && ui.toast(msg);
+                ui.renderLedger && ui.renderLedger();
+                ui.renderRail && ui.renderRail();
+                repaint({ scrollTop: true });
+              } finally {
+                viewState.servingBusy = false;
               }
-              viewState.tutorialOpen = false;
-              viewState.spotlightOpen = true;
-              const msg = res.result.afterLevel > res.result.beforeLevel
-                ? tr(
-                    `🏮 掌灯开席大吉！入账 +${fmt(res.result.totalCoins)} 金币，晋升【${res.result.afterTitleZh}】！`,
-                    `🏮 +${fmt(res.result.totalCoins)} coins earned — promoted to ${res.result.afterTitleEn}!`
-                  )
-                : tr(
-                    `🏮 掌灯开席圆满！入账 +${fmt(res.result.totalCoins)} 金币 · 席评 ★${res.result.overall.toFixed(1)}`,
-                    `🏮 +${fmt(res.result.totalCoins)} coins earned · Rated ★${res.result.overall.toFixed(1)}`
-                  );
-              ui.toast && ui.toast(msg);
-              ui.renderLedger && ui.renderLedger();
-              ui.renderRail && ui.renderRail();
-              repaint({ scrollTop: true });
             }
           }, menuReady
             ? tr('🏮 掌灯开席', '🏮 Light Lanterns & Serve')
@@ -2214,18 +2393,31 @@ export function createIzakaya(ui) {
     void trial;
     const st = ensureState();
     ensureGuests(st);
+    const shortH = typeof window !== 'undefined' && window.innerHeight <= 500;
     const viewState = {
-      tutorialOpen: !st.tutorialSeen,
+      tutorialOpen: !st.tutorialSeen && !shortH,
       spotlightOpen: false,
       rewardsOpen: false,
       historyOpen: false
     };
     ui.modal((paper, close) => {
+      paper.id = 'izakaya-modal';
       paper.classList.add('izk-paper');
       const host = h('div', { class: 'izk-shell' });
       paper.append(host);
       repaintFactory(host, close, viewState)();
-    }, { wide: true });
+      void showCuteSceneLoader({
+        id: 'izakaya-open',
+        variant: 'cook',
+        title: tr('掌灯迎客中 · 正在备齐今夜雅席…', 'Lighting Lanterns · Preparing Tonight\'s 3 Tables…'),
+        subtitle: tr('江南夜色入席 · 三桌雅客正落座点菜', 'Seating evening guests by the lantern waters'),
+        kicker: 'JIANGNAN NIGHT BISTRO',
+        minMs: 300
+      });
+    }, {
+      wide: true,
+      onClose: () => dismissAllSceneLoaders()
+    });
   }
 
   return {

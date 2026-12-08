@@ -52,7 +52,10 @@ if (typeof document !== 'undefined' && !document.getElementById(STUB_STYLE_ID)) 
       padding:28px;
       background:radial-gradient(ellipse at 50% 55%, #132528, #060b0c 76%);
       color:#f4efe4;
-      font:500 14px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Serif SC","Microsoft YaHei",sans-serif;
+      font-family:var(--serif, "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif);
+      font-size:14px;
+      font-weight:500;
+      line-height:1.6;
       letter-spacing:.02em;
       text-align:center;
       pointer-events:auto;
@@ -145,6 +148,32 @@ if (typeof document !== 'undefined' && !document.getElementById(STUB_STYLE_ID)) 
       background-image:repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,.38) 18px, rgba(255,255,255,0) 36px);
       animation:boot-stub-wave-flow 1.65s linear infinite;
     }
+    .boot-stub-bubbles{
+      position:absolute;
+      inset:0;
+      overflow:hidden;
+      pointer-events:none;
+    }
+    .boot-stub-bubbles i{
+      position:absolute;
+      bottom:3px;
+      border-radius:999px;
+      background:rgba(248,254,255,.82);
+      box-shadow:0 0 4px rgba(255,255,255,.55);
+      animation:boot-stub-bubble-drift 2.2s linear infinite;
+    }
+    .boot-stub-bubbles .b1{ left:18%; width:4px; height:4px; animation-delay:-.3s; }
+    .boot-stub-bubbles .b2{ left:44%; width:3.5px; height:3.5px; bottom:7px; animation-delay:-1.1s; }
+    .boot-stub-bubbles .b3{ left:68%; width:4px; height:4px; animation-delay:-.7s; }
+    .boot-stub-bubbles .b4{ left:86%; width:3px; height:3px; bottom:6px; animation-delay:-1.6s; }
+    .boot-stub-bubbles .eb{
+      position:absolute;
+      left:56%;
+      bottom:1px;
+      font-size:10px;
+      line-height:1;
+      animation:boot-stub-bubble-drift 2.0s ease-out -.9s infinite;
+    }
     .boot-stub-svg{
       position:absolute;
       inset:0;
@@ -203,7 +232,10 @@ if (typeof document !== 'undefined' && !document.getElementById(STUB_STYLE_ID)) 
       color:#f7efe0;
       padding:8px 18px;
       border-radius:999px;
-      font:600 13px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;
+      font-family:var(--serif, "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif);
+      font-size:13px;
+      font-weight:600;
+      line-height:1.2;
       letter-spacing:.04em;
       cursor:pointer;
       pointer-events:auto;
@@ -217,6 +249,12 @@ if (typeof document !== 'undefined' && !document.getElementById(STUB_STYLE_ID)) 
     @keyframes boot-stub-wave-flow{
       0%{ transform:translate3d(-50%,0,0); }
       100%{ transform:translate3d(0%,0,0); }
+    }
+    @keyframes boot-stub-bubble-drift{
+      0%{ transform:translate3d(-8px,4px,0) scale(.65); opacity:0; }
+      25%{ opacity:.86; }
+      80%{ opacity:.64; }
+      100%{ transform:translate3d(16px,-12px,0) scale(1.08); opacity:0; }
     }
   `;
   (document.head || document.documentElement).append(style);
@@ -233,9 +271,11 @@ let stubTipEl = null;
 let stubCrankEl = null;
 let stubLineEl = null;
 let stubFloatEl = null;
+let stubSplashEl = null;
 let stubKoiMoverEl = null;
 let stubKoiTiltEl = null;
 let stubKoiTailEl = null;
+let stubKoiBubblesEl = null;
 
 if (uiRoot && !uiRoot.querySelector('[data-boot-stub-slimshi]')) {
   stubEl = document.createElement('div');
@@ -249,6 +289,7 @@ if (uiRoot && !uiRoot.querySelector('[data-boot-stub-slimshi]')) {
       <div class="boot-stub-stage" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="6">
         <div class="boot-stub-stream">
           <i class="boot-stub-fill" style="width:6.00%"><span class="boot-stub-waves"></span></i>
+          <div class="boot-stub-bubbles" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><span class="eb">🫧</span></div>
         </div>
         <svg class="boot-stub-svg" viewBox="0 0 400 84" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
           <defs>
@@ -275,6 +316,7 @@ if (uiRoot && !uiRoot.querySelector('[data-boot-stub-slimshi]')) {
             <line x1="0" y1="-5" x2="0" y2="4" stroke="#fff8ee" stroke-width="1" stroke-linecap="round"/>
             <ellipse cx="0" cy="0.5" rx="1.5" ry="2.7" fill="#f6efe2" stroke="#c84b31" stroke-width=".7"/>
           </g>
+          <ellipse class="bstub-splash-ring" cx="104" cy="64" rx="11" ry="3.2" fill="none" stroke="rgba(220,248,255,.72)" stroke-width="1.2" opacity="0"/>
           <g class="bstub-koi-mover" transform="translate(104, 60)">
             <g class="bstub-koi-tilt">
               <g class="bstub-koi-tail" transform="translate(-14, 0.5)">
@@ -283,8 +325,14 @@ if (uiRoot && !uiRoot.querySelector('[data-boot-stub-slimshi]')) {
               <path d="M-7 -7.8 C-2 -13.2, 6 -12.6, 9 -7.2 C4 -6.4, -2 -6.2, -7 -7.8 Z" fill="#f38b67"/>
               <path d="M-15 0 C-15 -7.8, -5 -11.5, 6 -10.8 C14.5 -10.2, 20.5 -5.2, 21.5 0 C20.5 5.6, 14.2 10.2, 5.5 10.6 C-5.5 11.0, -15 7.4, -15 0 Z" fill="url(#bstub-koi-body)"/>
               <path d="M-3 -9.8 C3 -10.6, 10 -8.8, 12.5 -4.4 C8.5 -1.8, 2.5 -2.2, -2.5 -5.2 Z" fill="#ec6842" opacity=".92"/>
+              <circle cx="13.2" cy="2.6" r="2.2" fill="#ff9685" opacity=".58"/>
               <circle cx="14.2" cy="-2.0" r="2.2" fill="#1e3340"/>
               <circle cx="14.9" cy="-2.7" r=".8" fill="#ffffff"/>
+              <path d="M17.1 2.0 Q19.1 3.1 20.8 1.4" fill="none" stroke="#cf7058" stroke-width="1.2" stroke-linecap="round"/>
+            </g>
+            <g class="bstub-koi-bubbles" opacity="0">
+              <circle cx="24" cy="-6" r="2.0" fill="rgba(225,250,255,.72)" stroke="rgba(138,214,236,.85)" stroke-width=".7"/>
+              <path d="M21 -13.5 C21 -15.1, 18.7 -15.6, 18.7 -13.9 C18.7 -12.5, 21 -11.3, 21 -10.6 C21 -11.3, 23.3 -12.5, 23.3 -13.9 C23.3 -15.6, 21 -15.1, 21 -13.5 Z" fill="#ff8da1" opacity=".86"/>
             </g>
           </g>
         </svg>
@@ -307,9 +355,11 @@ if (uiRoot && !uiRoot.querySelector('[data-boot-stub-slimshi]')) {
   stubCrankEl = stubEl.querySelector('.bstub-reel-crank');
   stubLineEl = stubEl.querySelector('.bstub-line');
   stubFloatEl = stubEl.querySelector('.bstub-float');
+  stubSplashEl = stubEl.querySelector('.bstub-splash-ring');
   stubKoiMoverEl = stubEl.querySelector('.bstub-koi-mover');
   stubKoiTiltEl = stubEl.querySelector('.bstub-koi-tilt');
   stubKoiTailEl = stubEl.querySelector('.bstub-koi-tail');
+  stubKoiBubblesEl = stubEl.querySelector('.bstub-koi-bubbles');
   uiRoot.append(stubEl);
 }
 
@@ -341,24 +391,40 @@ function applyStubVisuals(pct, meta, nowTs) {
     if (stubCopyEl.textContent !== nextCopy) stubCopyEl.textContent = nextCopy;
   }
 
-  /* Animate left-bank rod bend, spinning reel, curved fishing line & single swimming chibi koi */
+  /* Animate left-bank rod bend + nod, spinning reel, curved fishing line, splash & popping bubbles */
   const t = ((nowTs || lastRafAt) - stubStartAt) * 0.001;
   const p = clamped / 100;
-  const cycle = (t * 0.72) % 1;
-  const hopArc = cycle < 0.44 ? Math.sin((cycle / 0.44) * Math.PI) : 0;
+  const cycle = (t * 0.76) % 1;
+  const hopArc = cycle < 0.45 ? Math.sin((cycle / 0.45) * Math.PI) : 0;
   const koiX = 88 + p * 282;
   const koiY = 63.5 - hopArc * 17 + Math.sin(t * 5.2) * 2.0 * (1 - hopArc * 0.5);
   const tiltDeg = hopArc > 0.02
-    ? ((cycle < 0.22 ? -18 : 15) * Math.sin((cycle / 0.44) * Math.PI))
+    ? ((cycle < 0.225 ? -18 : 15) * Math.sin((cycle / 0.45) * Math.PI))
     : Math.cos(t * 5.2) * 4.2;
-  const tailDeg = Math.sin(t * 13.5) * (14 + hopArc * 8);
-  const tug = hopArc * 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.8)) + p * 0.28;
+  const tailDeg = Math.sin(t * 14.0) * (14 + hopArc * 8.5);
+  const nodHarmonic = hopArc > 0.01 ? Math.sin(cycle * Math.PI * 3.0) * hopArc * 2.5 : 0;
+  const tug = hopArc * 0.68 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.8)) + p * 0.28;
   const tipX = 82 + p * 26 + tug * 5.5;
-  const tipY = 17 + tug * 9.5;
+  const tipY = 17 + tug * 9.5 + nodHarmonic;
   if (stubKoiMoverEl) stubKoiMoverEl.setAttribute('transform', `translate(${koiX.toFixed(1)},${koiY.toFixed(1)})`);
   if (stubKoiTiltEl) stubKoiTiltEl.setAttribute('transform', `rotate(${tiltDeg.toFixed(1)})`);
   if (stubKoiTailEl) stubKoiTailEl.setAttribute('transform', `translate(-14,0.5) rotate(${tailDeg.toFixed(1)})`);
-  if (stubRodEl) stubRodEl.setAttribute('d', `M24 56.5 Q${(48 + p * 8).toFixed(1)} ${(16 - tug * 2.2).toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}`);
+  if (stubSplashEl) {
+    const splashPhase = (cycle >= 0.38 && cycle <= 0.68) ? (cycle - 0.38) / 0.30 : -1;
+    if (splashPhase >= 0) {
+      stubSplashEl.setAttribute('cx', koiX.toFixed(1));
+      stubSplashEl.setAttribute('rx', (8.5 + splashPhase * 14).toFixed(1));
+      stubSplashEl.setAttribute('opacity', ((1 - splashPhase) * 0.78).toFixed(2));
+    } else {
+      stubSplashEl.setAttribute('opacity', '0');
+    }
+  }
+  if (stubKoiBubblesEl) {
+    const bubCycle = (t * 0.95 + p * 1.5) % 1;
+    stubKoiBubblesEl.setAttribute('opacity', (Math.sin(bubCycle * Math.PI) * 0.9).toFixed(2));
+    stubKoiBubblesEl.setAttribute('transform', `translate(${(Math.sin(t * 6.2) * 2).toFixed(1)},${(-bubCycle * 14).toFixed(1)})`);
+  }
+  if (stubRodEl) stubRodEl.setAttribute('d', `M24 56.5 Q${(48 + p * 8).toFixed(1)} ${(16 - tug * 2.2 + nodHarmonic * 0.4).toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}`);
   if (stubTipEl) {
     stubTipEl.setAttribute('cx', tipX.toFixed(1));
     stubTipEl.setAttribute('cy', tipY.toFixed(1));

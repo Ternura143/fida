@@ -3,7 +3,7 @@
    Fluid from a 360 px phone to a 2560 px desk: the rows are a grid that folds to one column, the
    grid of cells picks its own column count, and the modal scrolls rather than clipping. */
 
-.bait-panel, .rod-shop { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+.bait-panel, .rod-shop { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; font-family: var(--sl-ui-font, var(--serif)); }
 
 .bait-panel .bait-tabs { margin: 2px 0 10px; gap: 4px; }
 .bait-panel .bait-tabs button { padding: 6px 14px; }
@@ -19,9 +19,9 @@
 }
 .bait-row.on { box-shadow: inset 0 0 0 2px var(--jade); background: rgba(45, 107, 92, .07); }
 .bait-row .nm { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.bait-row .nm b { font-family: var(--serif); font-size: 16px; font-weight: 500; white-space: nowrap; }
-.bait-row .lat { font-family: var(--formal); font-size: 11px; color: var(--ink-3); letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; }
-.bait-row .n { font-variant-numeric: tabular-nums; font-size: 15px; text-align: right; color: var(--ink-2); font-weight: 600; }
+.bait-row .nm b { font-family: var(--sl-ui-font, var(--serif)); font-size: 16px; font-weight: 500; white-space: nowrap; }
+.bait-row .lat { font-family: var(--sl-formal-font, var(--formal)); font-size: 11px; color: var(--ink-3); letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; }
+.bait-row .n { font-family: 'Inter', var(--serif); font-variant-numeric: tabular-nums; font-size: 15px; text-align: right; color: var(--ink-2); font-weight: 600; }
 .bait-row .eats { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; min-width: 0; }
 .bait-row .life { height: 4px; border-radius: 2px; background: rgba(31, 32, 27, .12); overflow: hidden; }
 .bait-row .life i { display: block; height: 100%; border-radius: 2px; background: var(--jade); transition: width .3s ease; }
@@ -38,7 +38,7 @@
 .bait-row .bite.unk { background: rgba(226, 234, 244, .78); color: var(--ink-3); }
 .bait-row .bite.unk::after { content: ''; }
 
-.bait-empty { font-family: var(--serif); font-size: 14px; color: var(--ink-3); padding: 22px 4px; text-align: center; border: 1px dashed rgba(31, 32, 27, .22); border-radius: 3px; background: rgba(248, 251, 255, .62); }
+.bait-empty { font-family: var(--sl-ui-font, var(--serif)); font-size: 14px; color: var(--ink-3); padding: 22px 4px; text-align: center; border: 1px dashed rgba(31, 32, 27, .22); border-radius: 3px; background: rgba(248, 251, 255, .62); }
 .bait-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
 .dex-baits { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 2px; }
@@ -48,7 +48,7 @@
 .dex-baits .unk { font-size: 11.5px; padding: 1px 7px 2px; border-radius: 3px; background: rgba(226, 234, 244, .78); color: var(--ink-3); }
 .dex .cell { min-width: 0; }
 
-.bait-panel .cell .t .water { font-family: var(--serif); font-size: 11.5px; color: var(--sky-ink); margin-left: 6px; padding: 1px 6px; border: 1px solid rgba(18, 75, 138, .18); background: rgba(230, 240, 252, .9); border-radius: 9px; vertical-align: 2px; }
+.bait-panel .cell .t .water { font-family: var(--sl-ui-font, var(--serif)); font-size: 11.5px; color: var(--sky-ink); margin-left: 6px; padding: 1px 6px; border: 1px solid rgba(18, 75, 138, .18); background: rgba(230, 240, 252, .9); border-radius: 9px; vertical-align: 2px; }
 
 /* the rod shop: a method a section, its actions as cells */
 .rod-shop .rod-sec { margin-top: 6px; }
@@ -91,9 +91,32 @@
   .modal > .paper:has(> .bait-panel), .modal > .paper:has(> .rod-shop) { zoom: 1.6; max-height: calc(88vh / 1.6); }
 }
 
+@media (max-width: 680px), (max-height: 500px) {
+  .bait-panel .bait-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+    flex-shrink: 0;
+  }
+  .bait-panel .bait-tabs::-webkit-scrollbar { display: none; }
+  .bait-panel .bait-tabs button { flex: 0 0 auto; white-space: nowrap; }
+}
+
 .modal > .paper:has(> .bait-panel),
 .modal > .paper:has(> .rod-shop) {
-  max-height: calc(100dvh - 28px);
+  min-height: 0;
+  min-width: 0;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   overscroll-behavior: contain;
+  padding-bottom: max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
 }

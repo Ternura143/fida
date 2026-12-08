@@ -241,7 +241,7 @@
     const style = d.createElement('style');
     style.id = BANNER_STYLE_ID;
     style.textContent = [
-      '.fida-appbridge-banner-slimshi{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:9999;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;border:1px solid rgba(154,212,226,.22);border-radius:18px;background:rgba(7,18,24,.92);color:#eaf4f6;box-shadow:0 12px 38px rgba(0,0,0,.32);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);font:500 14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}',
+      '.fida-appbridge-banner-slimshi{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:9999;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;border:1px solid rgba(154,212,226,.22);border-radius:18px;background:rgba(7,18,24,.92);color:#eaf4f6;box-shadow:0 12px 38px rgba(0,0,0,.32);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);font-family:var(--serif,"Noto Serif SC","Songti SC","PingFang SC","Microsoft YaHei",serif);font-size:14px;font-weight:500;line-height:1.45;}',
       '.fida-appbridge-banner-slimshi[hidden]{display:none !important;}',
       '.fida-appbridge-copy-slimshi{display:grid;gap:4px;min-width:0;}',
       '.fida-appbridge-title-slimshi{font-size:14px;font-weight:700;letter-spacing:.01em;}',

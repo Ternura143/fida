@@ -8,7 +8,7 @@
    from grey and olive-blue to coral red as they cook, the tail of a prawn curls. */
 
 import * as THREE from 'three';
-import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, shovel, ladle, Stream, room, addM, latheM, tubeM, roundBox, kettle, Flame } from './recipekit_slimshi.js';
+import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, shovel, ladle, Stream, room, addM, latheM, tubeM, roundBox, kettle, Flame, laminarGasFlame, gingerThreads } from './recipekit_slimshi.js';
 import { cutParts, scatter, gm, partBox, prawnRig, scallopRig, squidRig, syncClip, restWorld, worldBox, restPos, vesselInnerY, vesselInnerRXZ, restOnVessel, restVesselPos } from './cookfood_slimshi.js';
 import { shisoLeaf, lemonSlice } from './recipes2_slimshi.js';
 
@@ -199,13 +199,9 @@ function lettuce(s = 0.12) {
   const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; o.userData.noClip = true;
   return o;
 }
-/* blue flames under a pan */
+/* Multi-crown laminar gas burner flame under a pan or wok */
 function flamesUnder(root, x, z, r = 0.075) {
-  const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x3a7aff).multiplyScalar(3), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
-  const g = new THREE.Group(); g.position.set(x, 0.03, z); root.add(g);
-  for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; const f = new THREE.Mesh(new THREE.ConeGeometry(0.007, 0.028, 6, 1, true), m); f.position.set(Math.cos(a) * r, 0.012, Math.sin(a) * r); f.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); f.userData.noClip = true; g.add(f); }
-  g.userData.tick = (t) => g.children.forEach((f, k) => { f.scale.y = 0.8 + 0.35 * Math.abs(Math.sin(t * 13 + k * 1.7)); });
-  return g;
+  return laminarGasFlame(root, x, z, r, { y: 0.025 });
 }
 
 /* ------------------------------------------------------------------ shared: the catch on the board */
@@ -317,12 +313,11 @@ RECIPES.prawnBoil = (L, FI, K, kitchen) => {
     kn.position.set(kx, (vesselInnerY(plate, kx, kz) ?? plateFloor0) + 0.005, kz);
     kn.rotation.x = Math.PI / 2; kn.castShadow = true; kn.userData.noClip = true; root.add(kn);
   }
-  for (let i = 0; i < 12; i++) {
+  gingerThreads(14, 0.026).forEach((g, i) => {
     const gx = PLATE.x + 0.06 + (Math.random() - 0.5) * 0.022, gz = PLATE.z + 0.058 + (Math.random() - 0.5) * 0.022;
-    const g = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.0012, 0.0012), gm('ginger'));
-    g.position.set(gx, (vesselInnerY(plate, gx, gz) ?? plateFloor0) + 0.001 + i * 0.0004, gz);
-    g.rotation.y = Math.random() * TAU; g.userData.noClip = true; root.add(g);
-  }
+    g.position.set(gx, (vesselInnerY(plate, gx, gz) ?? plateFloor0) + 0.0008 + i * 0.00035, gz);
+    g.rotation.y = Math.random() * TAU; root.add(g);
+  });
   const dip = dipDish(K, PLATE.x + 0.16, PLATE.z + 0.05); root.add(dip);
   const D = 17.5;
   const st = {
@@ -481,7 +476,8 @@ RECIPES.crabSteam = (L, FI, K, kitchen) => {
     lf.rotation.y = ry; lf.userData.noClip = true; root.add(lf);
   }
   const dip = dipDish(K, PLATE.x + 0.17, PLATE.z + 0.04, 0x1a0a06); root.add(dip);
-  const gingerJ = []; for (let i = 0; i < 14; i++) { const g = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.0012, 0.0012), gm('ginger')); g.position.set(PLATE.x + 0.17 + (Math.random() - 0.5) * 0.03, 0.0275, PLATE.z + 0.04 + (Math.random() - 0.5) * 0.03); g.rotation.y = Math.random() * TAU; g.userData.noClip = true; root.add(g); gingerJ.push(g); }
+  const gingerJ = gingerThreads(14, 0.020);
+  gingerJ.forEach((g) => { g.position.set(PLATE.x + 0.17 + (Math.random() - 0.5) * 0.028, 0.0272, PLATE.z + 0.04 + (Math.random() - 0.5) * 0.028); g.rotation.y = Math.random() * TAU; root.add(g); });
   const steamPlate = servingPlate(K, 0.15); root.add(steamPlate);
   const drips = new K.Drips(root, 80, { color: 0xddeeff, size: 0.003, opacity: 0.8 });
   const D = 18;
@@ -1869,6 +1865,7 @@ RECIPES.squidWok = (L, FI, K, kitchen) => {
   // the blanching pot, the wok, the peppers, the plate
   const POT = V3(0.06, 0, -0.26);
   const ring1 = K.gasRing(0.22); ring1.position.set(POT.x, 0.004, POT.z); root.add(ring1);
+  const flPot = flamesUnder(root, POT.x, POT.z, 0.066);
   const pot = saucepan(0.1, 0.09); pot.position.set(POT.x, 0.06, POT.z); root.add(pot);
   const pwl = 0.06 + 0.068;
   const water = K.liquid(0.096, { color: 0xeef2f0, opacity: 0.4, rough: 0.02, ripple: 0.22, env: 0.8, depth: 0.03 }); water.position.set(POT.x, pwl, POT.z); water.userData.noClip = true; root.add(water);
@@ -2054,7 +2051,7 @@ RECIPES.squidWok = (L, FI, K, kitchen) => {
         p2.rotation.set(mix(T.spin * 2, 0.08 + (k % 3) * 0.12, toPlate), p2.userData.a, mix(0, (k % 2 ? 1 : -1) * 0.18, toPlate));
       });
       fire.userData.set(wok.localToWorld(V3(0.16, 0.12, 0)), t > 12.8 && t < 14.4 ? 1 : 0, t);
-      fl.userData.tick(t);
+      fl.userData.tick(t); flPot.userData.tick(t, 0.85);
       if (t > 11.2 && t < 15.6 && Math.random() < dt * 20) X.steam.emit(W.x + (Math.random() - 0.5) * 0.2, 0.12, W.z + (Math.random() - 0.5) * 0.12, { size: 0.05, life: 2.2, drift: 0.05, alpha: 0.3, rise: 1.4, tint: 0xccc6bc });
       if (Math.random() < dt * 12) X.steam.emit(POT.x + (Math.random() - 0.5) * 0.15, pwl + 0.03, POT.z + (Math.random() - 0.5) * 0.15, { size: 0.05, life: 2.4, drift: 0.04, alpha: 0.28, rise: 1.3 });
       // the sauce that comes with them: it pools on the plate under the heap and beads on the glaze

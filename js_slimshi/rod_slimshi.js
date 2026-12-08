@@ -65,6 +65,34 @@ export function resolveRodVisualProfile(spec = {}) {
   return ROD_VISUAL_THEMES[actionIdFromStiffness(spec.stiffness || 1)];
 }
 
+/* Blank action / taper exponent (`taperExp`):
+   - Slow / Parabolic (`胴调 / 四六调`: UL, fly, short bamboo tai <= 3.6m): 0.98
+   - Regular (`本调 / 三七调`: L, ML, tai 4.5m): 1.42
+   - Fast (`先调 / 二八调`: M, MH, tai 5.4m–6.3m, inline): 2.05
+   - Extra-Fast / Heavy Stand-Up (`极先调 / 重型硬挺腰力`: H, XH, conv, tai 7.2m): 2.55 */
+export function resolveRodTaperExp(spec = {}, visual = null, kind = 'spin', stiffness = 1, length = 2.1) {
+  if (Number.isFinite(spec.taperExp)) return clamp(spec.taperExp, 0.75, 3.2);
+  const rawAct = String(spec.actionId || '').toUpperCase();
+  if (kind === 'fly') return 0.98;
+  if (kind === 'inline') return 2.05;
+  if (kind === 'conv') return 2.55;
+  if (kind === 'pole') {
+    if (length <= 3.65) return 0.98;
+    if (length <= 4.65) return 1.42;
+    if (length <= 6.45) return 2.05;
+    return 2.55;
+  }
+  const act = rawAct || (visual && visual.id) || actionIdFromStiffness(stiffness);
+  if (act === 'UL') return 0.98;
+  if (act === 'L' || act === 'ML') return 1.42;
+  if (act === 'M' || act === 'MH') return 2.05;
+  if (act === 'H' || act === 'XH') return 2.55;
+  if (stiffness <= 0.78) return 0.98;
+  if (stiffness <= 1.18) return 1.42;
+  if (stiffness <= 1.85) return 2.05;
+  return 2.55;
+}
+
 function cssHex(color, fallback = '#d7b15b') {
   try { return `#${new THREE.Color(color).getHexString()}`; } catch (_) {}
   return fallback;
@@ -956,19 +984,58 @@ export function createRod(spec) {
   const T = Array.from({ length: ringCount }, () => new THREE.Vector3());
   const NB = Array.from({ length: ringCount }, () => new THREE.Vector3());
   // Precompute discrete blank angle gain so tip deflection angle (rad) === bend * tipAnglePerUnit
+  const taperExp = resolveRodTaperExp(spec, visual, kind, stiffness, length);
+  const rawActionId = String(spec.actionId || (visual && visual.id) || actionIdFromStiffness(stiffness)).toUpperCase();
   const sStiff = clamp(foreEnd / length, 0, 0.85);
   let tipAnglePerUnit = 0;
+  let tipNodAngleGain = 0;
   for (let i = 1; i <= segs; i++) {
     const s = i / segs;
     const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
-    tipAnglePerUnit += 2.0 * Math.pow(sv, 1.5) / segs;
+    tipAnglePerUnit += 2.0 * Math.pow(sv, taperExp) / segs;
+    tipNodAngleGain += Math.pow(sv, 3.1) / segs;
   }
   tipAnglePerUnit = Math.max(0.2, tipAnglePerUnit);
+  tipNodAngleGain = Math.max(0.045, tipNodAngleGain);
+
+  // 2nd-mode localized rod-tip nodding parameters scaled by blank stiffness & power:
+  //   - Soft UL / L / fly (~4.2 Hz): deep, supple, large-excursion tip nodding cushion
+  //   - Medium-Fast M / MH (~6.8 Hz): crisp punchy top-28% tip nods tracking every tail stroke
+  //   - Heavy H / XH / conv (~10.2 Hz): stout butt + taut high-frequency tip judder & sharp lunge dip
+  let tipFreqHz;
+  let zetaTip;
+  let tipAmpScale;
+  if (kind === 'conv' || rawActionId === 'H' || rawActionId === 'XH' || stiffness >= 2.2) {
+    tipFreqHz = lerp(9.9, 10.6, clamp((stiffness - 2.2) / 1.5, 0, 1));
+    zetaTip = 0.095;
+    tipAmpScale = lerp(0.46, 0.32, clamp((stiffness - 2.2) / 1.5, 0, 1));
+  } else if (rawActionId === 'M' || rawActionId === 'MH' || (kind === 'pole' && length > 3.65 && length <= 6.45) || (stiffness > 1.32 && stiffness < 2.2)) {
+    tipFreqHz = lerp(6.55, 7.20, clamp((stiffness - 1.32) / 0.82, 0, 1));
+    zetaTip = 0.115;
+    tipAmpScale = lerp(0.90, 0.70, clamp((stiffness - 1.32) / 0.82, 0, 1));
+  } else if (rawActionId === 'ML' || (stiffness > 1.02 && stiffness <= 1.32)) {
+    tipFreqHz = lerp(5.30, 5.85, clamp((stiffness - 1.02) / 0.30, 0, 1));
+    zetaTip = 0.13;
+    tipAmpScale = 1.06;
+  } else {
+    tipFreqHz = lerp(4.10, 4.50, clamp((stiffness - 0.52) / 0.50, 0, 1));
+    zetaTip = 0.145;
+    tipAmpScale = lerp(1.48, 1.24, clamp((stiffness - 0.52) / 0.50, 0, 1));
+  }
+  const omegaTip = Math.PI * 2 * tipFreqHz;
+  const kTip = omegaTip * omegaTip;
+  const cTip = 2 * omegaTip * zetaTip;
+  const powerCompliance = clamp(Math.pow(1.8 / Math.max(0.35, power), 0.18), 0.68, 1.24);
+  const tipGain = clamp(tipAmpScale * powerCompliance, 0.22, 1.68);
+
   const rod = {
-    group, mesh, length, P, T, kind, power, guidesUp, guideLine, tipAnglePerUnit,
+    group, mesh, length, P, T, kind, power, stiffness, actionId: rawActionId, taperExp,
+    guidesUp, guideLine, tipAnglePerUnit, tipFreqHz, kTip, cTip, tipGain,
     base: new THREE.Vector3(), axis: new THREE.Vector3(0, 0.3, -1).normalize(),
     bendDir: new THREE.Vector3(0, -1, 0),
     bend: 0, bendVel: 0, target: 0, sideBend: 0,
+    tipNod: 0, tipNodVel: 0, tipNodShow: 0, fightPulse: 0,
+    _prevLoadN: null, _curLoadN: 0, _isFreeLoad: false,
     _maxBendConstraint: 2.0, _thetaMax: null,
     tipPos: new THREE.Vector3(), tipVel: new THREE.Vector3(),
     reelMount: new THREE.Vector3(), reel, foreEnd, reelS,
@@ -976,12 +1043,26 @@ export function createRod(spec) {
     guideHoles: parts.map((gd) => gd.hole),
     tipRingHole,
     pose(base, axis) { rod.base.copy(base); rod.axis.copy(axis).normalize(); },
+    /* Excite the 2nd-mode localized rod-tip oscillator with a signed impulse (positive = downward
+       nod toward the line, negative = elastic upward recoil) and optional harmonic hint (Hz). */
+    exciteTip(impulse = 0, freqHint = 0) {
+      const imp = clamp(Number.isFinite(impulse) ? impulse : 0, -2.6, 2.6);
+      if (Math.abs(imp) < 1e-4) return;
+      const vCap = omegaTip * 0.52;
+      rod.tipNodVel = clamp(rod.tipNodVel + imp * omegaTip * 0.155 * tipGain, -vCap, vCap);
+      if (Number.isFinite(freqHint) && freqHint > 0.5) {
+        rod._tipHintHz = clamp(freqHint, 1.2, 16.0);
+        rod._tipHintT = 0.24;
+      }
+    },
     /* force: world vector pulling on the tip (newtons; the modes pass tension × 9.8).
        Euler-Bernoulli Elastica asymptote: under line tension, tip tangent deflection thetaTip
        asymptotically approaches but NEVER exceeds thetaMax = acos(dot(rod.axis, fDir)). */
     load(force, extra = 0, opts = null) {
       const freeImpulse = !!(opts && opts.freeImpulse);
       const F = force.length();
+      rod._curLoadN = Number.isFinite(F) ? F : 0;
+      rod._isFreeLoad = freeImpulse;
       tA.copy(force);
       if (!freeImpulse && F > 0.08) tA.y -= 0.15;
       const along = tA.dot(rod.axis);
@@ -998,15 +1079,16 @@ export function createRod(spec) {
         const fDir = tE.copy(force).multiplyScalar(1 / F);
         const kg = F / 9.8;
         const thetaMax = Math.acos(clamp(rod.axis.dot(fDir), -0.95, 1.0));
-        const asymCap = Math.min(1.52, thetaMax * 0.93);
+        // Leave elastic headroom below thetaMax so localized 2nd-mode tip nods oscillate freely without clipping
+        const asymCap = Math.min(1.50, thetaMax * 0.885);
         const loadFrac = 1 - Math.exp(-1.55 * kg / Math.max(0.15, power));
         const thetaTarget = clamp(
           thetaGrav + asymCap * loadFrac + extra * Math.min(0.35, asymCap * 0.45),
           0,
-          Math.max(thetaGrav + 0.03, thetaMax * 0.94)
+          Math.max(thetaGrav + 0.03, thetaMax * 0.91)
         );
         rod.target = thetaTarget / tipAnglePerUnit;
-        rod._maxBendConstraint = Math.max(thetaGrav + 0.04, thetaMax * 0.96) / tipAnglePerUnit;
+        rod._maxBendConstraint = Math.max(thetaGrav + 0.04, thetaMax * 0.94) / tipAnglePerUnit;
         rod._thetaMax = thetaMax;
       } else if (!freeImpulse) {
         const thetaTarget = thetaGrav + extra * 0.28;
@@ -1034,11 +1116,48 @@ export function createRod(spec) {
       }
       rod.bend = clamp(rod.bend, -0.6, maxB);
       rod.t = (rod.t || 0) + dt;
-      const quiver = (rod.tremble || 0) > 0.4 ? Math.sin(rod.t * 63) * 0.012 * (rod.tremble - 0.4) + Math.sin(rod.t * 41) * 0.006 * (rod.tremble - 0.4) : 0;
-      const showCap = rod._thetaMax != null ? Math.max(maxB, (rod._thetaMax * 0.985) / tipAnglePerUnit) : 2.05;
+
+      // 2nd-mode localized rod-tip nodding oscillator (unconditionally L-stable implicit sub-stepping)
+      if (dt > 1e-5) {
+        const dtSafe = Math.min(dt, 0.08);
+        let dFdt = 0;
+        if (!rod._isFreeLoad && rod._prevLoadN != null) {
+          dFdt = clamp((rod._curLoadN - rod._prevLoadN) / Math.max(dtSafe, 0.004), -380, 380);
+        }
+        rod._prevLoadN = rod._isFreeLoad ? null : rod._curLoadN;
+        const normRate = dFdt / Math.max(10, power * 9.8);
+        const fp = Number.isFinite(rod.fightPulse) ? clamp(rod.fightPulse, -1.8, 1.8) : 0;
+        const trem = clamp((rod.tremble || 0) - 0.32, 0, 0.95);
+        const loadActive = clamp(rod._curLoadN / Math.max(2.5, power * 3.2), 0, 1.2);
+        const modalAmp = (trem * 0.036 + Math.abs(fp) * 0.052 * (0.45 + 0.55 * loadActive)) * tipGain;
+        const hintT = Math.max(0, (rod._tipHintT || 0) - dtSafe);
+        rod._tipHintT = hintT;
+        const subSteps = Math.min(8, Math.max(1, Math.ceil(dtSafe / 0.005)));
+        const h = dtSafe / subSteps;
+        const vCap = omegaTip * 0.55;
+        for (let s = 0; s < subSteps; s++) {
+          const ts = rod.t - dtSafe + (s + 1) * h;
+          const modalWave = modalAmp > 1e-4 ? Math.sin(ts * omegaTip) * modalAmp : 0;
+          const hintWave = hintT > 0 && rod._tipHintHz ? Math.sin(ts * Math.PI * 2 * rod._tipHintHz) * 0.028 * tipGain * (hintT / 0.24) : 0;
+          const targetNod = (fp * 0.115 + normRate * 0.042) * tipGain + modalWave + hintWave;
+          const denom = 1 + h * cTip + h * h * kTip;
+          rod.tipNodVel = clamp((rod.tipNodVel + h * kTip * (targetNod - rod.tipNod)) / denom, -vCap, vCap);
+          rod.tipNod += h * rod.tipNodVel;
+        }
+        rod.tipNod = clamp(rod.tipNod, -0.40, 0.44);
+        rod.fightPulse = fp * Math.exp(-8.5 * dtSafe);
+      }
+
+      const quiver = (rod.tremble || 0) > 0.52 ? Math.sin(rod.t * omegaTip * 0.92) * 0.0035 * (rod.tremble - 0.52) * Math.min(1.2, tipGain) : 0;
+      const showCap = rod._thetaMax != null ? Math.max(maxB, (rod._thetaMax * 0.95) / tipAnglePerUnit) : 2.05;
       rod.bendShow = Math.min(rod.bend + quiver, showCap);
-      // integrate the curve: curvature grows toward the tip (fast-action blank); the handle
-      // section (inside the grips) stays straight
+      const baseTipTheta = Math.max(0, rod.bendShow * tipAnglePerUnit);
+      const maxNodRad = rod._thetaMax != null ? Math.max(0, rod._thetaMax * 0.985 - baseTipTheta) : 0.42;
+      const minNodRad = -Math.min(0.36, baseTipTheta * 0.85 + 0.06);
+      rod.tipNodShow = clamp(rod.tipNod, minNodRad, maxNodRad);
+
+      // integrate the curve: blank action taper (taperExp) + localized top-28% 2nd-mode tip nod;
+      // the handle section (inside the grips) stays straight and tip tangent never exceeds _thetaMax
       const n = segs, ds = length / n;
       const bd = tB.copy(rod.bendDir).addScaledVector(rod.axis, -rod.bendDir.dot(rod.axis));
       if (bd.lengthSq() < 1e-8) {
@@ -1049,11 +1168,13 @@ export function createRod(spec) {
       const side = V[0].crossVectors(rod.axis, bd).normalize();
       P[0].copy(rod.base);
       let ang = 0;
+      const nodScale = rod.tipNodShow / tipNodAngleGain;
       for (let i = 1; i <= n; i++) {
         const s = i / n;
         const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
-        const dAng = rod.bendShow * 2.0 * Math.pow(sv, 1.5) / n;
+        const dAng = (rod.bendShow * 2.0 * Math.pow(sv, taperExp) + nodScale * Math.pow(sv, 3.1)) / n;
         ang += dAng;
+        if (rod._thetaMax != null && ang > rod._thetaMax * 0.99) ang = rod._thetaMax * 0.99;
         tQ.setFromAxisAngle(side, ang);
         const d = V[1].copy(rod.axis).applyQuaternion(tQ);
         P[i].copy(P[i - 1]).addScaledVector(d, ds);

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Real-browser rAF frame-by-frame big-fish lifecycle profiler.
+"""Real-browser rAF frame-by-frame big & medium-big fish lifecycle profiler.
 
-Runs 5 big-fish trophy scenarios end-to-end against http://127.0.0.1:8820/?dev=1 in REAL
-requestAnimationFrame mode (NEVER ?manual), preferring hardware GPU (Metal/ANGLE) so real
-GLSL shader compilation and GPU texture upload stalls are measured accurately.
+Runs 7 real-player scenarios end-to-end against http://127.0.0.1:8820/?dev=1 in REAL
+requestAnimationFrame mode (NEVER ?manual), preferring hardware GPU (Metal/ANGLE) with:
+  - Real Playwright pointer clicks unlocking WebAudio (`AudioContext.state === 'running'`) + dynamic BGM active
+  - Real approacher / follower pool contention before hookset
+  - Real drag slip (`f.paying === true`, `slip > 0.6`) & `fish-run` HUD kick on first run
 
 Scenarios:
-  1. surge / tai     — 65 kg giant (巨青) after normal #curtain
-  2. surge / tai     — 65 kg giant (巨青) after EARLY 2.7s #curtain skip click
+  1. surge / tai      — 65 kg giant (巨青) after normal #curtain
+  2. surge / tai      — 65 kg giant (巨青) after EARLY 2.7s #curtain skip click
   3. reservoir / lure — 18 kg pike (狗鱼 · 巨物抄网起鱼)
-  4. harbor / sea    — 260 kg bluefin (蓝鳍金枪 · 青铜鱼叉起鱼)
-  5. harbor / sea    — 16 kg yellowtail (黄条鰤 · 316 搭钩起鱼)
+  4. harbor / sea     — 260 kg bluefin (蓝鳍金枪 · 青铜鱼叉起鱼)
+  5. harbor / sea     — 16 kg yellowtail (黄条鰤 · 316 搭钩起鱼)
+  6. reservoir / tai  — 4.2 kg carp (鲤鱼 · R.approach active/leaving contention)
+  7. reservoir / lure — 4.8 kg bass (鲈鱼 · 2 active R.followers contention + drag run)
 """
 import argparse
 import asyncio
@@ -51,6 +55,7 @@ SCENARIOS = [
         'species': 'giant',
         'lenCm': 163.2,
         'weightKg': 65.0,
+        'lineId': 'l200',
         'earlySkipMs': None,
         'landingGear': 'auto',
         'expectedTool': 'harpoon',
@@ -63,6 +68,7 @@ SCENARIOS = [
         'species': 'giant',
         'lenCm': 163.2,
         'weightKg': 65.0,
+        'lineId': 'l200',
         'earlySkipMs': 2700,
         'landingGear': 'auto',
         'expectedTool': 'harpoon',
@@ -77,6 +83,8 @@ SCENARIOS = [
         'species': 'pike',
         'lenCm': 122.0,
         'weightKg': 18.0,
+        'lineId': 'l200',
+        'runDragKg': 5.5,
         'earlySkipMs': None,
         'landingGear': 'net',
         'expectedTool': 'net',
@@ -89,6 +97,8 @@ SCENARIOS = [
         'species': 'bluefin',
         'lenCm': 244.3,
         'weightKg': 260.0,
+        'lineId': 'l200',
+        'runDragKg': 24.0,
         'earlySkipMs': None,
         'landingGear': 'auto',
         'expectedTool': 'harpoon',
@@ -101,9 +111,41 @@ SCENARIOS = [
         'species': 'yellowtail',
         'lenCm': 105.05,
         'weightKg': 16.0,
+        'lineId': 'l200',
+        'runDragKg': 5.0,
         'earlySkipMs': None,
         'landingGear': 'gaff',
         'expectedTool': 'gaff',
+    },
+    {
+        'id': '6_reservoir_tai_carp_contention',
+        'label': 'reservoir/tai · 4.2kg carp (approacher)',
+        'spot': 'reservoir',
+        'mode': 'tai',
+        'species': 'carp',
+        'lenCm': 63.0,
+        'weightKg': 4.2,
+        'lineId': 'l20',
+        'contention': 'tai_approach',
+        'earlySkipMs': None,
+        'landingGear': 'auto',
+        'expectedTool': 'net',
+    },
+    {
+        'id': '7_reservoir_lure_bass_followers',
+        'label': 'reservoir/lure · 4.8kg bass (2 followers)',
+        'spot': 'reservoir',
+        'mode': 'lure',
+        'species': 'bass',
+        'lenCm': 62.0,
+        'weightKg': 4.8,
+        'lineId': 'l20',
+        'runDragKg': 2.0,
+        'contention': 'lure_followers_2',
+        'earlySkipMs': None,
+        'landingGear': 'auto',
+        'expectedTool': 'net',
+        'freshPage': True,
     },
 ]
 
@@ -197,6 +239,7 @@ INSTALL_HOOK_JS = r"""
       curtain: !!(UI.isCurtainOpen && UI.isCurtainOpen()),
       calls: R.info.render.calls,
       tris: R.info.render.triangles,
+      poolMisses: G._liveFishPoolMisses || 0,
     };
     window.__bfFrames.push(rec);
     subUpdateMs = 0;
@@ -313,6 +356,37 @@ async def wait_raf_frames(page, count):
     })""", count)
 
 
+async def ensure_real_audio_unlocked(page, sc_id):
+    """Unlock AudioContext via a genuine Playwright pointer click and verify AudioContext + music."""
+    await page.mouse.click(20, 20)
+    await page.evaluate("""async () => {
+        const mod = await import('/js_slimshi/audio_slimshi.js');
+        if (mod.initAudio) mod.initAudio();
+        const ac = mod.audioCtx && mod.audioCtx();
+        if (ac && ac.ctx && ac.ctx.state === 'suspended') {
+            try { await ac.ctx.resume(); } catch (_) {}
+        }
+        const F = window.__fida;
+        if (F && F.music && F.music.setOn) F.music.setOn(true);
+    }""")
+    await wait_raf_frames(page, 3)
+    st = await page.evaluate("""async () => {
+        const mod = await import('/js_slimshi/audio_slimshi.js');
+        const ac = mod.audioCtx && mod.audioCtx();
+        const F = window.__fida;
+        return {
+            audioState: ac && ac.ctx ? ac.ctx.state : 'none',
+            musicActive: !!(F && F.music && (F.music.isActive ? F.music.isActive() : F.music.on)),
+            musicMood: F && F.music ? F.music.mood : null,
+            graphWarm: mod.fightGraphWarmStatus ? mod.fightGraphWarmStatus() : null,
+            musicWarm: F && F.music && F.music.warmStatus ? F.music.warmStatus() : null,
+        };
+    }""")
+    if st.get('audioState') != 'running' or not st.get('musicActive'):
+        raise AssertionError(f"Audio/Music failed to unlock in {sc_id}: {st}")
+    return st
+
+
 async def prepare_rig_and_cast(page, mode):
     if mode == 'tai':
         await page.evaluate("""() => {
@@ -368,6 +442,122 @@ async def prepare_rig_and_cast(page, mode):
         await wait_raf_frames(page, 8)
 
 
+async def setup_contention_before_hook(page, sc):
+    kind = sc.get('contention')
+    if not kind:
+        return None
+    if kind == 'tai_approach':
+        # Ensure tai is in 'waiting' and spawn a real 'carp' approacher, then flip it to `leaving = true`
+        info0 = await page.evaluate("""() => {
+            const F = window.__fida, g = F.game, m = g.mode;
+            window.__bfPhase = 'contention';
+            if (!m) return { ok: false, reason: 'no_mode' };
+            m.state = 'waiting';
+            F.profile.devTarget = { id: 'carp', len: 56.0, weightKg: 3.1 };
+            m.pending = null;
+            m.signal = null;
+            m.schedule = [];
+            m.nextBiteIn = 0.005;
+            return { ok: true };
+        }""")
+        if not info0.get('ok'):
+            raise AssertionError(f"Failed tai_approach setup in {sc['id']}: {info0}")
+        await wait_raf_frames(page, 8)
+        leaving_info = await page.evaluate("""() => {
+            const F = window.__fida, m = F.game.mode;
+            F.profile.devTarget = null;
+            const hasAp = !!(m && m.approach && m.approach.model);
+            if (hasAp) {
+                m.approach.leaving = true;
+                m.approach.t = 0.08;
+                m.pending = null;
+                m.signal = null;
+                m.schedule = [];
+                m.nextBiteIn = 99;
+            }
+            return {
+                hasApproach: hasAp,
+                species: hasAp && m.approach.c ? m.approach.c.id : null,
+                leaving: hasAp ? !!m.approach.leaving : false,
+            };
+        }""")
+        if not leaving_info.get('hasApproach'):
+            raise AssertionError(f"Expected active R.approach in {sc['id']}, got {leaving_info}")
+        await wait_raf_frames(page, 6)
+        check = await page.evaluate("""() => {
+            const m = window.__fida.game.mode;
+            return {
+                stillHoldingModel: !!(m && m.approach && m.approach.model),
+                leaving: !!(m && m.approach && m.approach.leaving),
+            };
+        }""")
+        if not check.get('stillHoldingModel'):
+            raise AssertionError(f"R.approach disappeared before hook in {sc['id']}: {check}")
+        return {**leaving_info, **check}
+
+    if kind == 'lure_followers_2':
+        # Spawn 2 active 'bass' followers swimming right behind the lure during retrieve
+        spawn_info = await page.evaluate("""async () => {
+            const F = window.__fida, g = F.game, m = g.mode;
+            window.__bfPhase = 'contention';
+            if (!m || m.state !== 'retrieve') return { ok: false, state: m && m.state };
+            const { hookedModel, releaseHookedFish } = await import('/js_slimshi/modes_slimshi.js');
+            const { SPECIES } = await import('/js_slimshi/content_slimshi.js');
+            const { makeFish } = await import('/js_slimshi/profile_slimshi.js');
+            while (m.followers.length) {
+                const old = m.followers.pop();
+                if (old && old.model) releaseHookedFish(g, old.model);
+            }
+            for (let i = 0; i < 2; i++) {
+                const cFo = makeFish('bass', SPECIES.bass, 62 + i * 8);
+                const model = hookedModel(g, cFo, { preferPool: true });
+                const start = m.lurePos.clone();
+                start.x += (i === 0 ? -0.35 : 0.35);
+                start.z -= 0.85 + i * 0.35;
+                if (g.spot && g.spot.clampInWater) g.spot.clampInWater(start, 0.35);
+                const wy = g.water.heightAt(start.x, start.z, g.time);
+                start.y = wy - 0.32;
+                model.group.position.copy(start);
+                g.scene.add(model.group);
+                m.followers.push({
+                    c: cFo,
+                    model,
+                    pos: start,
+                    interest: 0.70,
+                    t: 0.2,
+                    half: (cFo.lengthCm || 40) / 200,
+                });
+            }
+            m.nextFollow = 99;
+            return { ok: true, count: m.followers.length };
+        }""")
+        if not spawn_info.get('ok') or spawn_info.get('count') != 2:
+            raise AssertionError(f"Failed lure_followers_2 setup in {sc['id']}: {spawn_info}")
+        # Retrieve gently for 10 frames so both followers actively swim behind the lure & trigger 'bite' suspense BGM
+        await page.evaluate("() => { window.__fida.hold(true); }")
+        await wait_raf_frames(page, 10)
+        await page.evaluate("""() => {
+            const F = window.__fida, m = F.game.mode;
+            F.hold(false);
+            if (m && Array.isArray(m.followers)) {
+                for (const fo of m.followers) fo.interest = 0.72;
+            }
+        }""")
+        check = await page.evaluate("""() => {
+            const F = window.__fida, m = F.game.mode;
+            return {
+                followersBeforeHook: m && m.followers ? m.followers.length : 0,
+                species: m && m.followers ? m.followers.map((f) => f.c && f.c.id) : [],
+                musicMood: F.music && F.music.mood,
+            };
+        }""")
+        if check.get('followersBeforeHook') != 2:
+            raise AssertionError(f"Expected 2 active bass followers right before hook in {sc['id']}, got {check}")
+        return check
+
+    return None
+
+
 async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, quality='high'):
     own_ctx = shared_ctx_bundle is None or sc.get('freshPage', False)
     errs = []
@@ -400,50 +590,59 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             await ctx.route('**/assets_slimshi/**', delayed_asset)
 
         await page.goto(f'{base_url}?dev=1&q={quality}', wait_until='commit')
+        await page.bring_to_front()
         await wait_title_ready(page, errs=errs)
         await page.evaluate(INSTALL_HOOK_JS)
+        # Real pointer click on #title to unlock AudioContext BEFORE swim entry (just like a real player!)
+        await ensure_real_audio_unlocked(page, sc['id'])
     else:
         ctx, page, errs = shared_ctx_bundle
+        await page.bring_to_front()
         await page.evaluate(INSTALL_HOOK_JS)
 
     try:
-        # Configure gear & devTarget BEFORE or on swim entry
         spot = sc['spot']
         mode = sc['mode']
         species = sc['species']
         len_cm = sc['lenCm']
         weight_kg = sc['weightKg']
+        line_id = sc.get('lineId', 'l200')
+        run_drag_kg = sc.get('runDragKg')
         landing_gear = sc['landingGear']
         early_skip_ms = sc.get('earlySkipMs')
 
-        await page.evaluate("""([spot, mode, species, lenCm, weightKg, landingGear]) => {
+        await page.evaluate("""([spot, mode, lineId, landingGear]) => {
             const F = window.__fida, P = F.profile;
             for (const m of ['tai', 'lure', 'sea', 'fly', 'ice', 'raid']) P.tutorial[m] = true;
-            P.line.tai = 'l200';
-            P.line.lure = 'l200';
-            P.line.sea = 'l200';
+            P.line.tai = mode === 'tai' ? lineId : 'l200';
+            P.line.lure = mode === 'lure' ? lineId : 'l200';
+            P.line.sea = mode === 'sea' ? lineId : 'l200';
             P.rods = P.rods || {};
             P.rods['tai:p37'] = true;
             P.rods['lure:H'] = true;
             P.rods['sea:XH'] = true;
             P.gear = P.gear || {};
-            P.gear.tai = { ...(P.gear.tai || {}), power: 'p37', len: 7.2, hook: 'h16' };
-            P.gear.lure = { ...(P.gear.lure || {}), power: 'H', len: 2.4, hook: 'h16' };
+            P.gear.tai = { ...(P.gear.tai || {}), power: 'p37', len: 7.2, hook: lineId === 'l20' ? 'h8' : 'h16' };
+            P.gear.lure = { ...(P.gear.lure || {}), power: 'H', len: 2.4, hook: lineId === 'l20' ? 'h8' : 'h16' };
             P.gear.sea = { ...(P.gear.sea || {}), power: 'XH', hook: 'h20' };
             P.lure = 'minnow';
             P.bait = 'corn';
             P.settings.landingGear = landingGear;
             P.devTarget = null;
+            F.game._liveFishPoolMisses = 0;
             window.__bfFrames.length = 0;
             window.__bfEvents.length = 0;
             window.__bfPhase = 'curtain';
             F.ui.go(spot, mode);
-        }""", [spot, mode, species, len_cm, weight_kg, landing_gear])
+        }""", [spot, mode, line_id, landing_gear])
 
         t_go = time.perf_counter()
+        # Real pointer click while #curtain is open to guarantee AudioContext stays running
+        await asyncio.sleep(0.06)
+        await page.mouse.click(20, 20)
+
         skipped_early = False
         if early_skip_ms is not None:
-            # Wait until 2.7s and click the skip button if curtain is open (or force skip click right at 2.7s)
             while (time.perf_counter() - t_go) * 1000.0 < early_skip_ms:
                 await asyncio.sleep(0.03)
             skipped_early = await page.evaluate("""() => {
@@ -483,21 +682,45 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
         curtain_close_ms = (time.perf_counter() - t_go) * 1000.0
         warm_at_play = await page.evaluate("() => ({ ...window.__fida.game.warmup.status })")
 
-        await page.evaluate("() => { window.__bfPhase = 'pre-cast-settle'; }")
-        await wait_raf_frames(page, 10)
+        await page.evaluate("() => { window.__bfPhase = 'pre-cast-settle'; window.__fida.game._liveFishPoolMisses = 0; }")
+        await wait_raf_frames(page, 12)
 
         # Cast / deploy rig into water
         await prepare_rig_and_cast(page, mode)
 
-        # Record program count right before hook!
-        pre_hook_info = await page.evaluate("""() => ({
-            frameIdx: window.__bfFrames.length,
-            programs: window.__fida.engine.renderer.info.programs.length,
-            modeState: window.__fida.game.mode && window.__fida.game.mode.state,
-        })""")
+        # Set up real-player approacher / follower contention if specified
+        contention_diag = await setup_contention_before_hook(page, sc)
 
-        # Trigger forceHook (and lock exact trophy weightKg/lengthCm on catch if clamped by species max len)
-        hooked_ok = await page.evaluate("""([species, lenCm, weightKg]) => {
+        # Explicitly verify AudioContext is 'running' and music is active right BEFORE hooking!
+        audio_pre_hook = await page.evaluate("""async () => {
+            const mod = await import('/js_slimshi/audio_slimshi.js');
+            const ac = mod.audioCtx && mod.audioCtx();
+            const F = window.__fida;
+            return {
+                audioState: ac && ac.ctx ? ac.ctx.state : 'none',
+                musicActive: !!(F && F.music && (F.music.isActive ? F.music.isActive() : F.music.on)),
+                musicMood: F && F.music ? F.music.mood : null,
+                graphWarm: mod.fightGraphWarmStatus ? mod.fightGraphWarmStatus() : null,
+                musicWarm: F && F.music && F.music.warmStatus ? F.music.warmStatus() : null,
+            };
+        }""")
+        if audio_pre_hook.get('audioState') != 'running' or not audio_pre_hook.get('musicActive'):
+            raise AssertionError(f"AudioContext/music not running before hook in {sc['id']}: {audio_pre_hook}")
+
+        # Record program count and poolMisses right before hook!
+        pre_hook_info = await page.evaluate("""([runDragKg]) => {
+            const F = window.__fida, g = F.game, m = g.mode;
+            if (runDragKg != null && m && 'drag' in m) m.drag = runDragKg;
+            return {
+                frameIdx: window.__bfFrames.length,
+                programs: F.engine.renderer.info.programs.length,
+                modeState: m && m.state,
+                poolMissesBeforeHook: g._liveFishPoolMisses || 0,
+            };
+        }""", [run_drag_kg])
+
+        # Trigger forceHook (and lock exact weightKg/lengthCm on catch)
+        hooked_ok = await page.evaluate("""([species, lenCm, weightKg, runDragKg]) => {
             const F = window.__fida, g = F.game, m = g.mode;
             F.profile.devTarget = { id: species, len: lenCm, weightKg };
             window.__bfPhase = 'hook';
@@ -509,30 +732,43 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
                     m.fish.group.scale.setScalar((m.catch.lengthCm || lenCm) / 100);
                 }
             }
+            if (runDragKg != null && m) {
+                if ('drag' in m) m.drag = runDragKg;
+                if (m.fight && m.fight.dragKg != null) m.fight.dragKg = runDragKg;
+            }
             return !!(m && m.state === 'fight' && m.fight);
-        }""", [species, len_cm, weight_kg])
+        }""", [species, len_cm, weight_kg, run_drag_kg])
         if not hooked_ok:
             raise AssertionError(f"forceHook failed to enter fight in {sc['id']}")
 
         # Frame 0..5 right after hook = 'hook' phase
         await wait_raf_frames(page, 6)
 
-        # 45+ frames of active fight including forced 'run' (frames 1..22) and forced 'jump' (frames 23..45)
-        await page.evaluate("""([mode]) => {
+        # Phase 'first-run': 12 frames of blistering initial surge + real drag payout (`slip > 0.6`) + HUD kick
+        await page.evaluate("""([mode, runDragKg]) => {
             const F = window.__fida, g = F.game, m = g.mode, f = m && m.fight;
-            window.__bfPhase = 'fight';
+            window.__bfPhase = 'first-run';
             if (!f) return;
-            f.stamina = 0.82;
-            f.dist = mode === 'sea' ? 16.0 : 9.5;
+            f.stamina = 0.96;
+            f.dist = mode === 'sea' ? 16.0 : 8.5;
             f.behaviour = 'run';
-            f.btime = 2.0;
-            f.heading = 0.85;
+            f.btime = 2.4;
+            f.heading = 0.35;
+            if (f.dragKg != null) {
+                const wantDrag = runDragKg != null ? runDragKg : Math.max(1.2, (f.peak || 4) * 0.38);
+                if ('drag' in m) m.drag = wantDrag;
+                f.dragKg = wantDrag;
+            }
+            F.bus.emit('fish-run');
             if (mode !== 'tai') F.hold(true);
             else F.hold(false);
-        }""", [mode])
-        await wait_raf_frames(page, 23)
+        }""", [mode, run_drag_kg])
+        await wait_raf_frames(page, 12)
 
-        # Force surface breach / jump for the second half of the 45-frame fight
+        # Remaining 'fight' run frames + forced surface breach / jump
+        await page.evaluate("() => { window.__bfPhase = 'fight'; }")
+        await wait_raf_frames(page, 12)
+
         await page.evaluate("""() => {
             const F = window.__fida, g = F.game, m = g.mode, f = m && m.fight;
             F.hold(false);
@@ -551,6 +787,14 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             F.bus.emit('fish-jump');
         }""")
         await wait_raf_frames(page, 24)
+
+        run_stats = await page.evaluate("""() => {
+            const F = window.__fida, m = F.game.mode, f = m && m.fight;
+            return {
+                paidMeters: f ? +(f.paid || 0).toFixed(2) : 0,
+                musicMoodInFight: F.music ? F.music.mood : null,
+            };
+        }""")
 
         # Tire fish & trigger landing ('net', 'gaff', 'harpoon')
         land_tool = await page.evaluate("""([mode, species, lenCm, weightKg]) => {
@@ -674,10 +918,11 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
 
         frames = await page.evaluate("() => window.__bfFrames.slice()")
         events = await page.evaluate("() => window.__bfEvents.slice()")
+        pool_misses_end = await page.evaluate("() => window.__fida.game._liveFishPoolMisses || 0")
         gpu_profile = await page.evaluate("() => ({ ...window.__fida.engine.gpuProfile, quality: window.__fida.engine.quality.name })")
 
         action_frames = [f for f in frames if f['frame'] >= pre_hook_info['frameIdx'] and f['phase'] in (
-            'hook', 'fight', 'land-start', 'landing', 'reveal-start', 'reveal', 'card'
+            'hook', 'first-run', 'fight', 'land-start', 'landing', 'reveal-start', 'reveal', 'card'
         )]
 
         def max_work(phases):
@@ -688,9 +933,11 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             return worst['workMs'], worst
 
         hook_spike, hook_worst = max_work({'hook'})
-        fight_max, fight_worst = max_work({'fight'})
+        first_run_spike, first_run_worst = max_work({'first-run'})
+        fight_max, fight_worst = max_work({'first-run', 'fight'})
         land_start_spike, land_start_worst = max_work({'land-start'})
         landing_max, landing_worst = max_work({'landing'})
+        land_max_ms = max(land_start_spike, landing_max)
         reveal_start_spike, reveal_start_worst = max_work({'reveal-start'})
         reveal_max, reveal_worst = max_work({'reveal', 'card'})
 
@@ -734,11 +981,21 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             'skippedEarly': skipped_early,
             'curtainCloseMs': round(curtain_close_ms, 1),
             'warmAtPlay': warm_at_play,
+            'audioPreHook': audio_pre_hook,
+            'contentionDiag': contention_diag,
+            'runStats': run_stats,
+            'poolMisses': int(pool_misses_end),
+            'poolMissesOnHook': int(pool_misses_end - pre_hook_info['poolMissesBeforeHook']),
             'gpuProfile': gpu_profile,
+            'hookMs': round(hook_spike, 2),
             'hookSpikeMs': round(hook_spike, 2),
+            'firstRunMs': round(first_run_spike, 2),
+            'fightMaxMs': round(fight_max, 2),
             'maxFightWorkMs': round(fight_max, 2),
-            'landStartSpikeMs': round(max(land_start_spike, landing_max), 2),
+            'landMaxMs': round(land_max_ms, 2),
+            'landStartSpikeMs': round(land_max_ms, 2),
             'landTriggerFrameMs': round(land_start_spike, 2),
+            'reveal0Ms': round(reveal_start_spike, 2),
             'revealStartSpikeMs': round(reveal_start_spike, 2),
             'revealMaxWorkMs': round(reveal_max, 2),
             'programsBeforeHook': pre_hook_info['programs'],
@@ -751,6 +1008,7 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             'events': events,
             'worstFrames': {
                 'hook': hook_worst,
+                'firstRun': first_run_worst,
                 'fight': fight_worst,
                 'landStart': land_start_worst,
                 'landing': landing_worst,
@@ -806,11 +1064,13 @@ async def run_profiler(base_url, out_json=None, strict=False, force_swiftshader=
             await shared_page.goto(f'{base}?dev=1&q={quality}', wait_until='commit')
             await wait_title_ready(shared_page, errs=shared_errs)
             await shared_page.evaluate(INSTALL_HOOK_JS)
+            audio_boot = await ensure_real_audio_unlocked(shared_page, 'shared_boot')
             eng_gpu = await shared_page.evaluate(
                 "() => ({ ...window.__fida.engine.gpuProfile, quality: window.__fida.engine.quality.name })"
             )
             print(
-                f"[ENGINE] quality={eng_gpu.get('quality')} | engine.gpuProfile.renderer={eng_gpu.get('renderer')}",
+                f"[ENGINE] quality={eng_gpu.get('quality')} | audio={audio_boot.get('audioState')} | "
+                f"musicActive={audio_boot.get('musicActive')} | renderer={eng_gpu.get('renderer')}",
                 flush=True,
             )
 
@@ -827,11 +1087,13 @@ async def run_profiler(base_url, out_json=None, strict=False, force_swiftshader=
                 )
                 elapsed = time.perf_counter() - t0
                 results.append(res)
+                aud_st = res['audioPreHook'].get('audioState')
                 print(
-                    f"[{res['id']}] ({elapsed:.1f}s) tool={res['actualTool']} | "
-                    f"hook={res['hookSpikeMs']:6.2f}ms | fightMax={res['maxFightWorkMs']:6.2f}ms | "
-                    f"land={res['landStartSpikeMs']:6.2f}ms | reveal0={res['revealStartSpikeMs']:6.2f}ms | "
-                    f"newProgs={res['newProgramsDuringAction']} | >33ms={len(res['spikesOver33Ms'])} | "
+                    f"[{res['id']}] ({elapsed:.1f}s) tool={res['actualTool']} | audio={aud_st} | "
+                    f"poolMisses={res['poolMisses']} | hookMs={res['hookMs']:6.2f}ms | "
+                    f"firstRunMs={res['firstRunMs']:6.2f}ms | fightMaxMs={res['fightMaxMs']:6.2f}ms | "
+                    f"landMaxMs={res['landMaxMs']:6.2f}ms | reveal0Ms={res['reveal0Ms']:6.2f}ms | "
+                    f"NewProg={res['newProgramsDuringAction']} | >33ms={len(res['spikesOver33Ms'])} | "
                     f"errs={len(res['errors'])}",
                     flush=True,
                 )
@@ -857,33 +1119,43 @@ async def run_profiler(base_url, out_json=None, strict=False, force_swiftshader=
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
 
-    print('\n' + '=' * 116)
+    print('\n' + '=' * 144)
     print(
-        f"{'Scenario':<42} | {'Tool':<8} | {'Hook(ms)':>8} | {'FightMax':>8} | "
-        f"{'LandMax':>8} | {'Reveal0':>8} | {'NewProg':>7} | {'>33ms':>5}"
+        f"{'Scenario':<42} | {'Tool':<7} | {'Audio':<7} | {'PoolMiss':>8} | "
+        f"{'hookMs':>7} | {'firstRunMs':>10} | {'fightMaxMs':>10} | {'landMaxMs':>9} | "
+        f"{'reveal0Ms':>9} | {'NewProg':>7} | {'>33ms':>5}"
     )
-    print('-' * 116)
+    print('-' * 144)
     failed = 0
     budget_ms = 33.0 if not gpu_boot.get('isSoftware') else 95.0
     for r in results:
+        aud_ok = (
+            r['audioPreHook'].get('audioState') == 'running'
+            and bool(r['audioPreHook'].get('musicActive'))
+        )
         bad = (
-            r['hookSpikeMs'] > budget_ms
-            or r['maxFightWorkMs'] > budget_ms
-            or r['landStartSpikeMs'] > budget_ms
-            or r['revealStartSpikeMs'] > budget_ms
-            or r['newProgramsDuringAction'] > 0
+            not aud_ok
+            or r['poolMisses'] != 0
+            or r['newProgramsDuringAction'] != 0
+            or (not gpu_boot.get('isSoftware') and len(r['spikesOver33Ms']) != 0)
+            or r['hookMs'] > budget_ms
+            or r['firstRunMs'] > budget_ms
+            or r['fightMaxMs'] > budget_ms
+            or r['landMaxMs'] > budget_ms
+            or r['reveal0Ms'] > budget_ms
             or len(r['errors']) > 0
             or r['actualTool'] != r['expectedTool']
         )
         if bad:
             failed += 1
         print(
-            f"{r['label']:<42} | {str(r['actualTool']):<8} | {r['hookSpikeMs']:8.2f} | "
-            f"{r['maxFightWorkMs']:8.2f} | {r['landStartSpikeMs']:8.2f} | "
-            f"{r['revealStartSpikeMs']:8.2f} | {r['newProgramsDuringAction']:7d} | "
-            f"{len(r['spikesOver33Ms']):5d}"
+            f"{r['label']:<42} | {str(r['actualTool']):<7} | "
+            f"{str(r['audioPreHook'].get('audioState')):<7} | {r['poolMisses']:8d} | "
+            f"{r['hookMs']:7.2f} | {r['firstRunMs']:10.2f} | {r['fightMaxMs']:10.2f} | "
+            f"{r['landMaxMs']:9.2f} | {r['reveal0Ms']:9.2f} | "
+            f"{r['newProgramsDuringAction']:7d} | {len(r['spikesOver33Ms']):5d}"
         )
-    print('=' * 116, flush=True)
+    print('=' * 144, flush=True)
 
     if strict and failed > 0:
         return 1
@@ -894,7 +1166,7 @@ def main():
     ap = argparse.ArgumentParser(description='Big-fish end-to-end rAF frame-time & shader profiler')
     ap.add_argument('--url', default='http://127.0.0.1:8820/', help='Live dev server URL')
     ap.add_argument('--out', default=None, help='Optional output JSON path (inside ./tmp_work_slimshi/)')
-    ap.add_argument('--strict', action='store_true', help='Exit non-zero on any >33ms spike or mid-action shader compile')
+    ap.add_argument('--strict', action='store_true', help='Exit non-zero on any >33ms spike, poolMiss, or mid-action shader compile')
     ap.add_argument('--swiftshader', action='store_true', help='Force SwiftShader software renderer')
     ap.add_argument('--only', default=None, help='Comma-separated scenario IDs or species to run')
     ap.add_argument('--q', default='high', help='Quality tier to profile (high/medium/low/auto)')

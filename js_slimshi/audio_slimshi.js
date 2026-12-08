@@ -17,6 +17,13 @@ let enabled = true, volume = 0.7;
 const loops = {};
 let noiseBuf = null;
 const tex = {};
+let texWorker = null;
+const texWorkerRequested = new Set();
+
+const LOOP_TEX = new Set([
+  'reel', 'dragLoop', 'dragLoopH', 'rip', 'ripMono', 'ripFluoro', 'ripFly',
+  'wash', 'fizz', 'meniscusZip', 'sicBraid', 'groan', 'aerator'
+]);
 
 const fin = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
 const finClamp = (v, lo, hi, fb = lo) => clamp(Number.isFinite(v) ? v : fb, lo, hi);
@@ -69,10 +76,26 @@ function noiseSrc() {
   return s;
 }
 
-/* Generated texture as an AudioBuffer, cached on first request */
+function isHookOrFightActive() {
+  return !!(fight.on || (ctx && (ctx.currentTime - Math.max(lastWhipAt, lastStrikeBusAt)) < 0.95));
+}
+
+/* Generated texture as an AudioBuffer, cached on first request.
+   Never blocks rAF during an active hook/fight or while off-thread worker synthesis is pending:
+   returns seamless pink/velvet `noise()` for looping beds or `null` for one-shot accents. */
 function T(name, make = TEXTURES[name]) {
   if (!ctx || !make) return null;
   if (tex[name]) return tex[name];
+  if (texWorker) {
+    if (!texWorkerRequested.has(name)) {
+      texWorkerRequested.add(name);
+      try { texWorker.postMessage({ name, sr: ctx.sampleRate }); } catch (_) {}
+    }
+    return LOOP_TEX.has(name) ? noise() : null;
+  }
+  if (isHookOrFightActive()) {
+    return LOOP_TEX.has(name) ? noise() : null;
+  }
   const x = make(ctx.sampleRate);
   const b = ctx.createBuffer(1, x.length, ctx.sampleRate);
   b.getChannelData(0).set(x);
@@ -118,30 +141,42 @@ export function initAudio() {
   fightBus = ctx.createGain(); fightBus.gain.value = 0.9; fightBus.connect(master);
   tensionBus = ctx.createGain(); tensionBus.gain.value = 0; tensionBus.connect(fightBus);
   room();
+  noise();
 
   const order = [
-    'rip', 'ripMono', 'ripFluoro', 'ripFly', 'fizz', 'meniscusZip', 'sicBraid', 'wash',
-    'plopS', 'plopB', 'splashB', 'splashS', 'popperCup', 'gillWash',
+    'meniscusZip', 'dragLoop', 'dragLoopH', 'rip', 'ripFluoro', 'ripMono', 'sicBraid', 'fizz', 'groan', 'splashB', 'splashS',
+    'ripFly', 'wash', 'reel',
     'pawl', 'pawl1', 'pawl2', 'pawlH', 'pawlH1', 'pawlH2',
-    'dragLoop', 'dragLoopH', 'groan', 'reel',
-    'boilS', 'boilB', 'creak0', 'creak1', 'creak2',
+    'boilS', 'boilB', 'wallow', 'creak0', 'creak1', 'creak2',
+    'plopS', 'plopB', 'popperCup', 'gillWash',
+    'slap_bank', 'slap_deck', 'slap_ice', 'slap_rock', 'lineBreak',
     'bambooRustle', 'bambooRustle2', 'stoneLap', 'stoneLap2', 'hullLap', 'hullLap2',
-    'wallow', 'slap_bank', 'slap_deck', 'lineBreak'
+    'bucket', 'aerator', 'rodCrack', 'rodDragged', 'drops'
   ];
   let w = null;
   try { w = new Worker(new URL('./audiotexworker_slimshi.js', import.meta.url), { type: 'module' }); } catch (_) { w = null; }
   if (w) {
+    texWorker = w;
     w.onmessage = (e) => {
       const { name, sr, x } = e.data;
       if (tex[name] || !ctx || sr !== ctx.sampleRate) return;
       const b = ctx.createBuffer(1, x.length, sr); b.getChannelData(0).set(x); tex[name] = b;
     };
-    w.onerror = () => { /* fallback on-demand synthesis still works */ };
-    for (const n of order) w.postMessage({ name: n, sr: ctx.sampleRate });
+    w.onerror = () => { texWorker = null; };
+    for (const n of order) {
+      texWorkerRequested.add(n);
+      w.postMessage({ name: n, sr: ctx.sampleRate });
+    }
   } else {
     let i = 0;
-    const warm = () => { while (i < order.length && tex[order[i]]) i++; if (i >= order.length) return; T(order[i++]); setTimeout(warm, 120); };
-    setTimeout(warm, 800);
+    const warm = () => {
+      if (isHookOrFightActive()) { setTimeout(warm, 180); return; }
+      while (i < order.length && tex[order[i]]) i++;
+      if (i >= order.length) return;
+      T(order[i++]);
+      setTimeout(warm, 90);
+    };
+    setTimeout(warm, 220);
   }
 }
 
@@ -475,7 +510,9 @@ export function setBaitBucket(on, pan = 0.35) {
   if (!ctx) return;
   const pVal = finClamp(pan, -1, 1, 0.35);
   if (on && !bucketL) {
-    const src = ctx.createBufferSource(); src.buffer = T('aerator'); src.loop = true;
+    const aBuf = T('aerator') || noise();
+    if (!aBuf) return;
+    const src = ctx.createBufferSource(); src.buffer = aBuf; src.loop = true;
     const p = ctx.createStereoPanner(); p.pan.value = pVal;
     const g = ctx.createGain(); g.gain.value = 0; safeTarget(g.gain, 0.01, ctx.currentTime, 0.4);
     src.connect(g); g.connect(p); p.connect(duck); src.start();
@@ -700,44 +737,71 @@ export const sfx = {
       o.start(t + idx * 0.012); o.stop(t + idx * 0.012 + dec + 0.04);
     });
   },
-  /* Bait, sinker, float or lure entering the water (3-layer physical plop, zero sine sweep) */
-  plop(size = 0.3) {
-    const k = finClamp(size, 0.04, 1.2, 0.3);
-    play(plopBuf(k), {
-      gain: 0.14 + Math.min(1, k) * 0.28,
-      rate: finClamp(1.22 - Math.min(1, k) * 0.28 + rand(-0.04, 0.04), 0.72, 1.45, 1),
-      pan: rand(-0.1, 0.1)
-    });
+  /* Bait, sinker, float, dry fly or heavy jig entering the water:
+     Scales smoothly across 0.02..2.2 (delicate high capillary drop for dry fly / #1 sode,
+     medium cavity plop for minnow/VIB, deep resonant plunge for heavy jigs & chum balls). */
+  plop(size = 0.3, panHint = null) {
+    const k = finClamp(size, 0.02, 2.2, 0.3);
+    const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.1, 0.1);
+    const gain = k < 0.20
+      ? 0.036 + k * 0.42
+      : k <= 1.0
+        ? 0.12 + k * 0.26
+        : 0.38 + Math.min(1.2, k - 1.0) * 0.16;
+    const rate = k < 0.20
+      ? finClamp(1.48 - k * 1.15 + rand(-0.04, 0.04), 1.18, 1.56, 1.35)
+      : finClamp(1.25 - Math.min(1.5, k) * 0.34 + rand(-0.04, 0.04), 0.64, 1.32, 1.0);
+    play(plopBuf(k), { gain, rate, pan: basePan });
+    if (ctx && k > 0.88) {
+      const t = ctx.currentTime;
+      const hv = clamp((k - 0.88) / 1.25, 0.08, 1);
+      const sCav = noiseSrc();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.95;
+      bp.frequency.setValueAtTime(154 - hv * 32, t);
+      bp.frequency.exponentialRampToValueAtTime(68, t + 0.18 + hv * 0.18);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+      const g = ctx.createGain();
+      env(g, t, 0.006, 0.055 + hv * 0.16, 0.18 + hv * 0.22);
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      sCav.connect(bp); bp.connect(lp); lp.connect(g);
+      if (p) { p.pan.value = basePan; g.connect(p); p.connect(sfxBus); }
+      else g.connect(sfxBus);
+      sCav.start(t); sCav.stop(t + 0.48);
+    }
   },
-  /* Fish jump, trophy surface break, or landing-net scoop:
+  /* Fish jump, trophy surface break, heavy jig/chum plunge, or landing-net scoop:
      3-layer stereo hydrodynamic synthesis (1: low water-cavity thump, 2: stereo mid wave churn,
      3: high falling water-droplet scatter, strictly lowpassed <= 4.6 kHz with zero synth distortion) */
   splash(size = 1, panHint = null) {
-    const k = finClamp(size, 0.08, 1.6, 0.8);
+    const k = finClamp(size, 0.05, 2.5, 0.8);
     const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.15, 0.15);
+    const spGain = k < 0.25 ? 0.045 + k * 0.42 : 0.15 + Math.min(1.9, k) * 0.22;
+    const spRate = k < 0.25
+      ? finClamp(1.38 - k * 0.72 + rand(-0.04, 0.04), 1.12, 1.46, 1.25)
+      : finClamp(1.20 - Math.min(1.8, k) * 0.28 + rand(-0.04, 0.04), 0.62, 1.35, 1);
     play(splashBuf(k), {
-      gain: 0.15 + k * 0.24,
-      rate: finClamp(1.18 - k * 0.22 + rand(-0.04, 0.04), 0.68, 1.35, 1),
+      gain: spGain,
+      rate: spRate,
       pan: basePan
     });
     if (!ctx || k < 0.22) return;
     const t = ctx.currentTime;
-    const w = clamp((k - 0.18) / 1.15, 0.08, 1);
+    const w = clamp((k - 0.18) / 1.85, 0.06, 1.15);
 
-    // 1. Low-frequency water-cavity plunge & displacement ("低频水体空腔闷响", 76-185 Hz)
+    // 1. Low-frequency water-cavity plunge & displacement ("低频水体空腔闷响", 62-185 Hz)
     {
       const sCav = noiseSrc();
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.88;
-      bp.frequency.setValueAtTime(168 - w * 28, t);
-      bp.frequency.exponentialRampToValueAtTime(76, t + 0.18 + w * 0.22);
+      bp.frequency.setValueAtTime(172 - w * 38, t);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(58, 82 - w * 18), t + 0.18 + w * 0.24);
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 275;
       const g = ctx.createGain();
-      env(g, t, 0.006, 0.065 + w * 0.21, 0.20 + w * 0.26);
+      env(g, t, 0.006, 0.058 + w * 0.22, 0.20 + w * 0.28);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       sCav.connect(bp); bp.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(basePan * 0.6, -1, 1, 0); g.connect(p); p.connect(sfxBus); }
       else g.connect(sfxBus);
-      sCav.start(t); sCav.stop(t + 0.52);
+      sCav.start(t); sCav.stop(t + 0.58);
     }
 
     // 2. Mid-frequency stereo wave churn & net-rim wash ("中频浪花翻涌", 320-1180 Hz)
@@ -1136,28 +1200,43 @@ export const sfx = {
   strike(power = 0.7, heavyHit = false) {
     sfx.hooksetWhip(power, heavyHit);
   },
-  /* Per-slice caller hook: sustains continuous meniscus slice floor and adds a silky
-     surface-tension tear shimmer on strong rips without periodic pumping. */
-  lineSlice(level = 0.5) {
-    const lv = finClamp(level, 0, 1, 0);
-    if (!ctx || lv < 0.05) return;
-    line.sliceFloor = Math.max(line.sliceFloor || 0, lv * 0.52);
-    line.sliceHold = 0.34;
+  /* Per-slice caller hook: modulates filter cutoff & gain dynamically with cut velocity & tension
+     so slow cuts whisper softly at low cutoff while violent high-tension runs hiss & rip brightly. */
+  lineSlice(level = 0.5, speedMs = null, tens01 = null) {
+    const vHint = Number.isFinite(speedMs) ? Math.max(0, speedMs) : null;
+    const tHint = Number.isFinite(tens01) ? clamp(tens01, 0, 1.2) : null;
+    const rawLv = vHint != null
+      ? clamp((vHint / 2.2) * (0.42 + 0.58 * (tHint != null ? tHint : 0.55)), 0, 1.35)
+      : finClamp(level, 0, 1.35, 0);
+    const lv = finClamp(Math.max(fin(level, 0) * 0.85, rawLv), 0, 1.35, 0);
+    if (!ctx || lv < 0.03) return;
+    line.sliceFloor = Math.max(line.sliceFloor || 0, Math.min(1.05, lv * 0.58));
+    line.sliceHold = lv > 0.55 ? 0.38 : 0.24;
     const now = ctx.currentTime;
-    if (lv > 0.42 && now - lastSliceAccentAt > 0.22) {
+    const minGap = lv > 0.72 ? 0.14 : lv > 0.35 ? 0.22 : 0.34;
+    if (lv > 0.14 && now - lastSliceAccentAt > minGap) {
       lastSliceAccentAt = now;
       const s = noiseSrc();
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.4;
-      bp.frequency.setValueAtTime(finClamp(1550 + lv * 1450, 1400, 3800, 2200), now);
-      bp.frequency.exponentialRampToValueAtTime(finClamp(2450 + lv * 2100, 1800, 5000, 3400), now + 0.09);
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5600;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+      bp.Q.value = finClamp(1.35 + lv * 1.35, 1.2, 3.1, 2.0);
+      const f0 = lv < 0.35
+        ? finClamp(540 + lv * 1650, 480, 1200, 760)
+        : finClamp(1150 + lv * 1950, 1100, 4200, 2200);
+      const f1 = lv < 0.35
+        ? finClamp(780 + lv * 2100, 680, 1650, 1050)
+        : finClamp(1750 + lv * 2650, 1600, 5400, 3400);
+      bp.frequency.setValueAtTime(f0, now);
+      bp.frequency.exponentialRampToValueAtTime(f1, now + 0.085);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+      lp.frequency.value = finClamp(1450 + lv * 3600, 1400, 5900, 3800);
       const g = ctx.createGain();
-      env(g, now, 0.018, 0.022 + lv * 0.032, 0.14);
+      const pk = lv < 0.35 ? 0.005 + lv * 0.028 : 0.016 + Math.min(1.25, lv) * 0.042;
+      env(g, now, 0.016, pk, 0.11 + Math.min(1, lv) * 0.06);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       s.connect(bp); bp.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(panSmooth, -0.9, 0.9, 0); g.connect(p); p.connect(fightBus); }
       else g.connect(fightBus);
-      s.start(now); s.stop(now + 0.19);
+      s.start(now); s.stop(now + 0.22);
     }
   },
   /* Fish porpoising at the surface: wet rounded flank roll */
@@ -1249,6 +1328,231 @@ function ensure(name, build) {
   return nodes[name];
 }
 
+function buildReelNode() {
+  const src = ctx.createBufferSource(); src.buffer = tex.reel || T('reel') || noise(); src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 300; f.Q.value = 0.6;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.55;
+  const g = ctx.createGain(); g.gain.value = 0;
+  src.connect(f); f.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
+  return { src, f, lp, g, idle: true };
+}
+
+function buildDragNode() {
+  const mk = (bufName, heavyMode) => {
+    const src = ctx.createBufferSource(); src.buffer = tex[bufName] || T(bufName) || noise(); src.loop = true;
+    // 3-partial inharmonic metallic spool-bell / brass-ratchet resonator bank
+    const bell1 = ctx.createBiquadFilter();
+    bell1.type = 'peaking';
+    bell1.frequency.value = heavyMode ? 1310 : 2910;
+    bell1.Q.value = heavyMode ? 1.5 : 1.85;
+    bell1.gain.value = heavyMode ? 1.5 : 1.2;
+
+    const bell2 = ctx.createBiquadFilter();
+    bell2.type = 'peaking';
+    bell2.frequency.value = heavyMode ? 2420 : 4540;
+    bell2.Q.value = heavyMode ? 1.65 : 2.1;
+    bell2.gain.value = heavyMode ? 1.1 : 0.9;
+
+    const bell3 = ctx.createBiquadFilter();
+    bell3.type = 'peaking';
+    bell3.frequency.value = heavyMode ? 3640 : 6080;
+    bell3.Q.value = 1.8;
+    bell3.gain.value = heavyMode ? 0.55 : 0.40;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = heavyMode ? 5200 : 6000;
+    lp.Q.value = 0.52;
+
+    const g = ctx.createGain(); g.gain.value = 0;
+    src.connect(bell1); bell1.connect(bell2); bell2.connect(bell3); bell3.connect(lp); lp.connect(g); g.connect(fightBus);
+    src.start();
+    return { src, bell1, bell2, bell3, lp, g };
+  };
+  return { loops: { 0: mk('dragLoop', 0), 1: mk('dragLoopH', 1) }, k: 0, idle: true };
+}
+
+function buildRaspNode() {
+  const braidSrc = ctx.createBufferSource(); braidSrc.buffer = tex.sicBraid || tex.fizz || T('sicBraid') || T('fizz') || noise(); braidSrc.loop = true;
+  const monoSrc = ctx.createBufferSource(); monoSrc.buffer = tex.fizz || T('fizz') || noise(); monoSrc.loop = true;
+  const gBraid = ctx.createGain(); gBraid.gain.value = 0;
+  const gMono = ctx.createGain(); gMono.gain.value = 0;
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.35; bp.frequency.value = 2350;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4300; lp.Q.value = 0.58;
+  const g = ctx.createGain(); g.gain.value = 0;
+  braidSrc.connect(gBraid); monoSrc.connect(gMono);
+  gBraid.connect(bp); gMono.connect(bp);
+  bp.connect(lp); lp.connect(g); g.connect(fightBus);
+  braidSrc.start(); monoSrc.start(0, 0.7);
+  return { braidSrc, monoSrc, gBraid, gMono, bp, lp, g, idle: true };
+}
+
+function buildGroanNode() {
+  const src = ctx.createBufferSource(); src.buffer = tex.groan || T('groan') || noise(); src.loop = true;
+  const bp = ctx.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 760; bp.Q.value = 0.65;
+  const g = ctx.createGain(); g.gain.value = 0;
+  src.connect(bp); bp.connect(g); g.connect(fightBus); src.start();
+  return { src, bp, g, idle: true };
+}
+
+function buildCutNode() {
+  const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+  pan.connect(fightBus);
+  const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
+
+  // Material-matched broadband hydrodynamic beds
+  const mixBed = ctx.createGain(); mixBed.gain.value = 1;
+  const beds = {};
+  for (const k of Object.keys(LINEKIND)) {
+    const L0 = LINEKIND[k];
+    const src = ctx.createBufferSource(); src.buffer = tex[L0.tex] || T(L0.tex) || noise(); src.loop = true;
+    const gg = ctx.createGain(); gg.gain.value = 0;
+    src.connect(gg); gg.connect(mixBed); src.start();
+    beds[k] = { src, g: gg };
+  }
+  // Sub-layer 1A: Hydrodynamic wake cleavage core (195 Hz -> 1150 Hz)
+  const whooshBP = ctx.createBiquadFilter();
+  whooshBP.type = 'bandpass'; whooshBP.frequency.value = 260; whooshBP.Q.value = 0.82;
+  const whooshG = ctx.createGain(); whooshG.gain.value = 0;
+  mixBed.connect(whooshBP); whooshBP.connect(whooshG); whooshG.connect(outG);
+
+  // Sub-layer 1B: Companion low-mid water-mass weight (115-720 Hz)
+  const bodySrc = ctx.createBufferSource(); bodySrc.buffer = tex.wash || T('wash') || noise(); bodySrc.loop = true;
+  const bodyHP = ctx.createBiquadFilter(); bodyHP.type = 'highpass'; bodyHP.frequency.value = 115; bodyHP.Q.value = 0.65;
+  const bodyLP = ctx.createBiquadFilter(); bodyLP.type = 'lowpass'; bodyLP.frequency.value = 460; bodyLP.Q.value = 0.68;
+  const bodyG = ctx.createGain(); bodyG.gain.value = 0;
+  bodySrc.connect(bodyHP); bodyHP.connect(bodyLP); bodyLP.connect(bodyG); bodyG.connect(outG);
+  bodySrc.start();
+
+  // Layer 1 · Meniscus Cavitation Dual-Formant Silk Slice (460 Hz whisper -> 5.4k Hz rip)
+  const silkSrc = ctx.createBufferSource(); silkSrc.buffer = tex.fizz || T('fizz') || noise(); silkSrc.loop = true;
+  const sliceF1 = ctx.createBiquadFilter(); sliceF1.type = 'bandpass'; sliceF1.frequency.value = 1580; sliceF1.Q.value = 2.65;
+  const sliceF2 = ctx.createBiquadFilter(); sliceF2.type = 'bandpass'; sliceF2.frequency.value = 2750; sliceF2.Q.value = 2.35;
+  const sliceG1 = ctx.createGain(); sliceG1.gain.value = 0.68;
+  const sliceG2 = ctx.createGain(); sliceG2.gain.value = 0.46;
+  const silkLP = ctx.createBiquadFilter(); silkLP.type = 'lowpass'; silkLP.frequency.value = 5900; silkLP.Q.value = 0.55;
+  const silkG = ctx.createGain(); silkG.gain.value = 0;
+  silkSrc.connect(sliceF1); sliceF1.connect(sliceG1); sliceG1.connect(silkLP);
+  silkSrc.connect(sliceF2); sliceF2.connect(sliceG2); sliceG2.connect(silkLP);
+  silkLP.connect(silkG); silkG.connect(outG);
+  silkSrc.start(0, 0.9);
+
+  // Layer 1 · Meniscus Micro-Bubble Zipper Texture ("哗啦——呲啦", 650-1900 Hz)
+  const zipSrc = ctx.createBufferSource(); zipSrc.buffer = tex.meniscusZip || tex.fizz || T('meniscusZip') || T('fizz') || noise(); zipSrc.loop = true;
+  const zipBP = ctx.createBiquadFilter(); zipBP.type = 'bandpass'; zipBP.frequency.value = 980; zipBP.Q.value = 1.42;
+  const zipLP = ctx.createBiquadFilter(); zipLP.type = 'lowpass'; zipLP.frequency.value = 2350; zipLP.Q.value = 0.6;
+  const zipG = ctx.createGain(); zipG.gain.value = 0;
+  zipSrc.connect(zipBP); zipBP.connect(zipLP); zipLP.connect(zipG); zipG.connect(outG);
+  zipSrc.start(0, 0.4);
+
+  return { pan, outG, beds, whooshBP, whooshG, bodyLP, bodyG, sliceF1, sliceF2, silkLP, silkG, zipSrc, zipBP, zipG, idle: true };
+}
+
+function buildAeolianNode() {
+  const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+  pan.connect(fightBus);
+  const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
+  // Warm rolloff so upper harmonics stay silky wind-whistle, NEVER harsh electronic alarm
+  const toneLP = ctx.createBiquadFilter(); toneLP.type = 'lowpass'; toneLP.frequency.value = 2450; toneLP.Q.value = 0.62;
+  toneLP.connect(outG);
+
+  // 1) Aero-dipole vortex-shedding wind core (high-Q airflow resonances at f0 & 2*f0)
+  const airSrc = noiseSrc();
+  const vor1 = ctx.createBiquadFilter(); vor1.type = 'bandpass'; vor1.frequency.value = 460; vor1.Q.value = 11.2;
+  const vor2 = ctx.createBiquadFilter(); vor2.type = 'bandpass'; vor2.frequency.value = 920; vor2.Q.value = 8.6;
+  const gVor1 = ctx.createGain(); gVor1.gain.value = 0.78;
+  const gVor2 = ctx.createGain(); gVor2.gain.value = 0.36;
+  airSrc.connect(vor1); vor1.connect(gVor1); gVor1.connect(toneLP);
+  airSrc.connect(vor2); vor2.connect(gVor2); gVor2.connect(toneLP);
+  airSrc.start();
+
+  // 2) Coupled taut nylon/fluoro/PE string singing harmonics ("呜——嗡——咻——")
+  const oscSub = ctx.createOscillator(); oscSub.type = 'sine'; oscSub.frequency.value = 220; // hollow carbon pole 0.5x coupling
+  const osc1 = ctx.createOscillator(); osc1.type = 'sine'; osc1.frequency.value = 440;       // Strouhal-string fundamental
+  const osc2 = ctx.createOscillator(); osc2.type = 'sine'; osc2.frequency.value = 880;       // soft even 2nd harmonic
+  const osc3 = ctx.createOscillator(); osc3.type = 'triangle'; osc3.frequency.value = 1320;  // delicate odd 3rd sheen
+
+  const gSub = ctx.createGain(); gSub.gain.value = 0.25;
+  const g1 = ctx.createGain(); g1.gain.value = 0.52;
+  const g2 = ctx.createGain(); g2.gain.value = 0.21;
+  const g3 = ctx.createGain(); g3.gain.value = 0.065;
+
+  // 3) Natural Kármán stall-flutter dual-LFO micro-vibrato & dipole shimmer
+  const vib1 = ctx.createOscillator(); vib1.type = 'sine'; vib1.frequency.value = 5.35;
+  const vib2 = ctx.createOscillator(); vib2.type = 'sine'; vib2.frequency.value = 8.15;
+  const vibDepth1 = ctx.createGain(); vibDepth1.gain.value = 3.6;
+  const vibDepth2 = ctx.createGain(); vibDepth2.gain.value = 2.1;
+  const vibDepth2x = ctx.createGain(); vibDepth2x.gain.value = 6.8;
+
+  vib1.connect(vibDepth1); vib2.connect(vibDepth2);
+  vibDepth1.connect(osc1.frequency); vibDepth2.connect(osc1.frequency);
+  vibDepth1.connect(vor1.frequency);
+  vib1.connect(vibDepth2x); vibDepth2x.connect(osc2.frequency);
+
+  oscSub.connect(gSub); gSub.connect(toneLP);
+  osc1.connect(g1); g1.connect(toneLP);
+  osc2.connect(g2); g2.connect(toneLP);
+  osc3.connect(g3); g3.connect(toneLP);
+
+  oscSub.start(); osc1.start(); osc2.start(); osc3.start();
+  vib1.start(); vib2.start();
+
+  return { pan, outG, toneLP, vor1, vor2, oscSub, osc1, osc2, osc3, gSub, vibDepth1, vibDepth2, vibDepth2x, fCur: 420, idle: true };
+}
+
+function buildSingNode() {
+  const src = noiseSrc();
+  const fMandrel = ctx.createBiquadFilter(); fMandrel.type = 'bandpass'; fMandrel.Q.value = 1.18; fMandrel.frequency.value = 195;
+  const gMandrel = ctx.createGain(); gMandrel.gain.value = 0.52;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.05; f.frequency.value = 320;
+  const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 0.88; f2.frequency.value = 920;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2100;
+  const g = ctx.createGain(); g.gain.value = 0;
+  const g2 = ctx.createGain(); g2.gain.value = 0.30;
+  src.connect(fMandrel); fMandrel.connect(gMandrel); gMandrel.connect(g);
+  src.connect(f); f.connect(g);
+  src.connect(f2); f2.connect(lp); lp.connect(g2); g2.connect(g);
+  g.connect(fightBus);
+  src.start();
+  return { fMandrel, f, f2, g };
+}
+
+function buildBedNode() {
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.5;
+  lp.connect(tensionBus);
+  const g = ctx.createGain(); g.gain.value = 1; g.connect(lp);
+  const voices = [[55, 0.22], [82.5, 0.12], [110, 0.07], [164.8, 0.03]].map(([f, a]) => {
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
+    const og = ctx.createGain(); og.gain.value = a;
+    o.connect(og); og.connect(g); o.start();
+    return { o, og, base: f };
+  });
+  const br = noiseSrc(); const brF = ctx.createBiquadFilter(); brF.type = 'bandpass'; brF.frequency.value = 420; brF.Q.value = 0.8;
+  const brG = ctx.createGain(); brG.gain.value = 0.18; br.connect(brF); brF.connect(brG); brG.connect(g); br.start();
+  return { g, voices };
+}
+
+/* Pre-warm at most 1 fight continuous WebAudio graph per calm/idle frame at gain = 0
+   once its worker-synthesised AudioBuffers have arrived. */
+function warmNextFightGraph() {
+  if (!ctx || fight.on || (ctx.currentTime - Math.max(lastWhipAt, lastStrikeBusAt)) < 0.45) return false;
+  if (!nodes.drag && tex.dragLoop && tex.dragLoopH) { ensure('drag', buildDragNode); return true; }
+  if (!nodes.rasp && tex.sicBraid && tex.fizz) { ensure('rasp', buildRaspNode); return true; }
+  if (!nodes.groan && tex.groan) { ensure('groan', buildGroanNode); return true; }
+  if (!nodes.cut && tex.rip && tex.ripFluoro && tex.ripMono && tex.ripFly && tex.wash && tex.fizz && tex.meniscusZip) { ensure('cut', buildCutNode); return true; }
+  if (!nodes.reel && tex.reel) { ensure('reel', buildReelNode); return true; }
+  if (!nodes.aeolian) { ensure('aeolian', buildAeolianNode); return true; }
+  if (!nodes.sing) { ensure('sing', buildSingNode); return true; }
+  if (!nodes.bed) { ensure('bed', buildBedNode); return true; }
+  return false;
+}
+
+export function fightGraphWarmStatus() {
+  const keys = ['drag', 'rasp', 'groan', 'cut', 'reel', 'aeolian', 'sing', 'bed'];
+  const warmed = keys.filter((k) => !!nodes[k]);
+  return { ready: warmed.length === keys.length, warmedCount: warmed.length, total: keys.length, warmed };
+}
+
 function smooth01(v) {
   const x = clamp(v, 0, 1);
   return x * x * (3 - 2 * x);
@@ -1333,7 +1637,9 @@ export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0, vel = 0.42) {
 export function updateAudio(dtRaw) {
   const dt = finClamp(dtRaw, 0, 0.25, 0.016);
   if (tap) tap('upd', dt);
-  if (!ctx || ctx.state !== 'running') return;
+  if (!ctx) return;
+  warmNextFightGraph();
+  if (ctx.state !== 'running') return;
   const now = ctx.currentTime;
 
   /* Line payout speed (m/s) smoothed cleanly across frames */
@@ -1350,17 +1656,12 @@ export function updateAudio(dtRaw) {
   const gearMul = [0.45, 0.7, 1, 1.35, 1.75][gearIdx];
   const reelRate = cont.reel * gearMul;
   if (reelRate > 0.03) {
-    const r = ensure('reel', () => {
-      const src = ctx.createBufferSource(); src.buffer = T('reel'); src.loop = true;
-      const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 300; f.Q.value = 0.6;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.55;
-      const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(f); f.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
-      return { src, f, lp, g };
-    });
+    const r = ensure('reel', buildReelNode);
+    r.idle = false;
     safeTarget(r.src.playbackRate, clamp(0.55 + reelRate * 0.9, 0.5, 2.1), now, 0.06, 1);
     safeTarget(r.g.gain, 0.0025 * Math.min(1, reelRate), now, reelRate > 0.06 ? 0.07 : 0.14);
-  } else if (nodes.reel) {
+  } else if (nodes.reel && !nodes.reel.idle) {
+    nodes.reel.idle = true;
     safeTarget(nodes.reel.g.gain, 0, now, 0.1);
   }
 
@@ -1392,41 +1693,9 @@ export function updateAudio(dtRaw) {
     dragAcc = Math.max(0, dragAcc - dt);
   }
 
-  if (loopK > 0 || nodes.drag) {
-    const dr = ensure('drag', () => {
-      const mk = (buf, heavyMode) => {
-        const src = ctx.createBufferSource(); src.buffer = T(buf); src.loop = true;
-        // 3-partial inharmonic metallic spool-bell / brass-ratchet resonator bank
-        const bell1 = ctx.createBiquadFilter();
-        bell1.type = 'peaking';
-        bell1.frequency.value = heavyMode ? 1310 : 2910;
-        bell1.Q.value = heavyMode ? 1.5 : 1.85;
-        bell1.gain.value = heavyMode ? 1.5 : 1.2;
-
-        const bell2 = ctx.createBiquadFilter();
-        bell2.type = 'peaking';
-        bell2.frequency.value = heavyMode ? 2420 : 4540;
-        bell2.Q.value = heavyMode ? 1.65 : 2.1;
-        bell2.gain.value = heavyMode ? 1.1 : 0.9;
-
-        const bell3 = ctx.createBiquadFilter();
-        bell3.type = 'peaking';
-        bell3.frequency.value = heavyMode ? 3640 : 6080;
-        bell3.Q.value = 1.8;
-        bell3.gain.value = heavyMode ? 0.55 : 0.40;
-
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = heavyMode ? 5200 : 6000;
-        lp.Q.value = 0.52;
-
-        const g = ctx.createGain(); g.gain.value = 0;
-        src.connect(bell1); bell1.connect(bell2); bell2.connect(bell3); bell3.connect(lp); lp.connect(g); g.connect(fightBus);
-        src.start();
-        return { src, bell1, bell2, bell3, lp, g };
-      };
-      return { loops: { 0: mk('dragLoop', 0), 1: mk('dragLoopH', 1) }, k: 0 };
-    });
+  if (loopK > 0 || (nodes.drag && !nodes.drag.idle)) {
+    const dr = ensure('drag', buildDragNode);
+    dr.idle = loopK <= 0;
     for (const h of [0, 1]) {
       const L2 = dr.loops[h], on = h === geom.heavy;
       const baseRate = h ? 54 : 88;
@@ -1444,21 +1713,9 @@ export function updateAudio(dtRaw) {
      Active during both drag payout under load AND loaded retrieve through bent blank guides. */
   const guideLoad = fight.on ? clamp(fight.tension / Math.max(0.15, fight.lineKg), 0, 1) : clamp(Math.max(cont.sing, cont.creak, 0.25), 0, 1);
   const guideGlide = Math.max(slip, reelRate * (0.28 + 0.72 * guideLoad) * 0.85);
-  if (slip > 0.6 || nodes.rasp) {
-    const rs = ensure('rasp', () => {
-      const braidSrc = ctx.createBufferSource(); braidSrc.buffer = T('sicBraid') || T('fizz'); braidSrc.loop = true;
-      const monoSrc = ctx.createBufferSource(); monoSrc.buffer = T('fizz'); monoSrc.loop = true;
-      const gBraid = ctx.createGain(); gBraid.gain.value = 0;
-      const gMono = ctx.createGain(); gMono.gain.value = 0;
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.35; bp.frequency.value = 2350;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4300; lp.Q.value = 0.58;
-      const g = ctx.createGain(); g.gain.value = 0;
-      braidSrc.connect(gBraid); monoSrc.connect(gMono);
-      gBraid.connect(bp); gMono.connect(bp);
-      bp.connect(lp); lp.connect(g); g.connect(fightBus);
-      braidSrc.start(); monoSrc.start(0, 0.7);
-      return { braidSrc, monoSrc, gBraid, gMono, bp, lp, g };
-    });
+  if (slip > 0.6 || (nodes.rasp && !nodes.rasp.idle)) {
+    const rs = ensure('rasp', buildRaspNode);
+    rs.idle = slip <= 0.6;
     const k = clamp(guideGlide / 2.8, 0, 1);
     const isBraid = rig.line === 'braid';
     safeTarget(rs.gBraid.gain, isBraid ? 1 : 0, now, 0.08);
@@ -1473,14 +1730,9 @@ export function updateAudio(dtRaw) {
   }
 
   /* Carbon/felt drag washer stack smooth mechanical resistance under load */
-  if (slip > 0.18 || nodes.groan) {
-    const gr = ensure('groan', () => {
-      const src = ctx.createBufferSource(); src.buffer = T('groan'); src.loop = true;
-      const bp = ctx.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 760; bp.Q.value = 0.65;
-      const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(bp); bp.connect(g); g.connect(fightBus); src.start();
-      return { src, bp, g };
-    });
+  if (slip > 0.18 || (nodes.groan && !nodes.groan.idle)) {
+    const gr = ensure('groan', buildGroanNode);
+    gr.idle = slip <= 0.18;
     const k = clamp(slip / 1.6, 0, 1);
     safeTarget(gr.src.playbackRate, 0.72 + k * 0.85, now, 0.12, 1);
     safeTarget(gr.bp.frequency, 520 + k * 1480, now, 0.14, 760);
@@ -1520,14 +1772,14 @@ export function updateAudio(dtRaw) {
   const accLine = clamp((vSmooth - vPrev) / Math.max(dt, 1e-3), -12, 16);
 
   // Adaptive fusion of explicit setLineState parameters with live fight state
-  const vFromCont = cont.cut > 0.015 ? 0.38 + cont.cut * 3.25 : 0;
+  const vFromCont = cont.cut > 0.008 ? 0.08 + cont.cut * 2.85 : 0;
   const motionSpeed = Math.max(vSmooth, vFromCont, fight.on ? payRate : 0);
-  const vFromSlice = motionSpeed > 0.14 && line.sliceFloor > 0.02 ? 0.18 + line.sliceFloor * 1.45 : 0;
+  const vFromSlice = motionSpeed > 0.06 && line.sliceFloor > 0.02 ? 0.14 + line.sliceFloor * 1.55 : 0;
   const effSpeed = Math.max(motionSpeed, vFromSlice);
 
   const autoTens = fight.on
     ? fight.tension / Math.max(0.15, fight.lineKg)
-    : Math.max(cont.sing, cont.creak, cont.cut * 0.72, line.sliceFloor * 0.85, effSpeed > 0.12 ? 0.24 + effSpeed * 0.12 : 0);
+    : Math.max(cont.sing, cont.creak, cont.cut * 0.72, line.sliceFloor * 0.85, effSpeed > 0.10 ? 0.22 + effSpeed * 0.14 : 0);
   const effTension = clamp(line.hasTens ? Math.max(line.tens, fight.on ? autoTens * 0.85 : 0) : autoTens, 0, 1.15);
   const effLoadKg = line.hasLoad ? line.loadKg : (fight.on ? fight.tension : effTension * 1.6);
   const effMode = line.hasMode ? line.modeId : (liveModeId || (rig.reel === 'none' ? 'tai' : 'lure'));
@@ -1544,8 +1796,8 @@ export function updateAudio(dtRaw) {
   headshakePulse = Math.max(0, headshakePulse - dt * 4.8);
   reversalDip = Math.max(0, reversalDip - dt * 11.5);
   const stateHeadshake = /shake|head|wash|thrash|turn|kick|wag/.test(behaviour);
-  const stateSprint = behaviour === 'run' || /sprint|dash|surge|charge|burst/.test(behaviour);
-  const stateHold = motionSpeed < 0.14 && absPanRate < 0.16 && Math.abs(accLine) < 1.1;
+  const stateSprint = behaviour === 'run' || behaviour === 'steady_drive' || /sprint|dash|surge|charge|burst|drive/.test(behaviour);
+  const stateHold = effSpeed < 0.055 && cont.cut < 0.01 && absPanRate < 0.12 && Math.abs(accLine) < 0.8;
   const shakeRate = smooth01((absPanRate - 0.55) / 1.45) * smooth01((Math.abs(accLine) - 0.9) / 5.0);
   const shakeTarget = Math.max(
     stateHeadshake ? 0.56 + shakeRate * 0.44 : 0,
@@ -1556,125 +1808,84 @@ export function updateAudio(dtRaw) {
   headshakeBurst = headshakeBurst + (shakeTarget - headshakeBurst) * Math.min(1, dt * (shakeTarget > headshakeBurst ? 13 : 4.6));
   panRatePrev = dPanDt;
 
-  const speedGate = smooth01((motionSpeed - 0.22) / 0.24);
-  const lateralGate = smooth01((absPanRate - 0.24) / 1.10);
-  const accelGate = smooth01((Math.abs(accLine) - 1.8) / 5.2);
-  const runGate = stateSprint ? smooth01((motionSpeed - 0.62) / 1.45) * lateralGate : 0;
-  const lateralOpen = lateralGate > 0.08 || headshakeBurst > 0.16 || (stateSprint && absPanRate > 0.24);
-  const cutTravel = Math.max(lateralGate, runGate, accelGate * 0.24, headshakeBurst * 0.28);
-  const effectiveCutSpeed = lateralOpen ? effSpeed * clamp(speedGate * (0.18 + cutTravel * 0.96), 0, 1.10) : 0;
-  const deadCut = effectiveCutSpeed < 0.26 || stateHold || !lateralOpen;
+  const speedGate = smooth01((effSpeed - 0.045) / 0.22);
+  const lateralGate = smooth01((absPanRate - 0.16) / 1.10);
+  const accelGate = smooth01((Math.abs(accLine) - 1.5) / 5.2);
+  const runGate = stateSprint ? smooth01((effSpeed - 0.48) / 1.35) : 0;
+  const cutTravel = Math.max(lateralGate, runGate, accelGate * 0.28, headshakeBurst * 0.30, smooth01((effSpeed - 0.28) / 1.2) * 0.65);
+  const effectiveCutSpeed = effSpeed * clamp(speedGate * (0.52 + cutTravel * 0.64), 0, 1.18);
+  const deadCut = effectiveCutSpeed < 0.045 || stateHold;
 
   // Subtle acoustic Doppler micro-shift as the slicing entry sweeps across stereo field or surges
   const dopplerK = clamp(1 + Math.abs(dPanDt) * 0.018 - dPanDt * panSmooth * 0.028 + clamp(accLine / 14, -0.03, 0.045), 0.93, 1.09);
 
-  if (nodes.cut || cont.cut > 0.012 || effSpeed > 0.07 || line.sliceFloor > 0.02) {
-    const cut = ensure('cut', () => {
-      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
-      pan.connect(fightBus);
-      const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
-
-      // Material-matched broadband hydrodynamic beds
-      const mixBed = ctx.createGain(); mixBed.gain.value = 1;
-      const beds = {};
-      for (const k of Object.keys(LINEKIND)) {
-        const L0 = LINEKIND[k];
-        const src = ctx.createBufferSource(); src.buffer = T(L0.tex); src.loop = true;
-        const gg = ctx.createGain(); gg.gain.value = 0;
-        src.connect(gg); gg.connect(mixBed); src.start();
-        beds[k] = { src, g: gg };
-      }
-      // Sub-layer 1A: Hydrodynamic wake cleavage core (240 Hz -> 980 Hz)
-      const whooshBP = ctx.createBiquadFilter();
-      whooshBP.type = 'bandpass'; whooshBP.frequency.value = 300; whooshBP.Q.value = 0.82;
-      const whooshG = ctx.createGain(); whooshG.gain.value = 0;
-      mixBed.connect(whooshBP); whooshBP.connect(whooshG); whooshG.connect(outG);
-
-      // Sub-layer 1B: Companion low-mid water-mass weight (115-720 Hz)
-      const bodySrc = ctx.createBufferSource(); bodySrc.buffer = T('wash'); bodySrc.loop = true;
-      const bodyHP = ctx.createBiquadFilter(); bodyHP.type = 'highpass'; bodyHP.frequency.value = 115; bodyHP.Q.value = 0.65;
-      const bodyLP = ctx.createBiquadFilter(); bodyLP.type = 'lowpass'; bodyLP.frequency.value = 460; bodyLP.Q.value = 0.68;
-      const bodyG = ctx.createGain(); bodyG.gain.value = 0;
-      bodySrc.connect(bodyHP); bodyHP.connect(bodyLP); bodyLP.connect(bodyG); bodyG.connect(outG);
-      bodySrc.start();
-
-      // Layer 1 · Meniscus Cavitation Dual-Formant Silk Slice ("呲——嘶——！", 1.4k -> 5.2k Hz)
-      const silkSrc = ctx.createBufferSource(); silkSrc.buffer = T('fizz'); silkSrc.loop = true;
-      const sliceF1 = ctx.createBiquadFilter(); sliceF1.type = 'bandpass'; sliceF1.frequency.value = 1580; sliceF1.Q.value = 2.65;
-      const sliceF2 = ctx.createBiquadFilter(); sliceF2.type = 'bandpass'; sliceF2.frequency.value = 2750; sliceF2.Q.value = 2.35;
-      const sliceG1 = ctx.createGain(); sliceG1.gain.value = 0.68;
-      const sliceG2 = ctx.createGain(); sliceG2.gain.value = 0.46;
-      const silkLP = ctx.createBiquadFilter(); silkLP.type = 'lowpass'; silkLP.frequency.value = 5900; silkLP.Q.value = 0.55;
-      const silkG = ctx.createGain(); silkG.gain.value = 0;
-      silkSrc.connect(sliceF1); sliceF1.connect(sliceG1); sliceG1.connect(silkLP);
-      silkSrc.connect(sliceF2); sliceF2.connect(sliceG2); sliceG2.connect(silkLP);
-      silkLP.connect(silkG); silkG.connect(outG);
-      silkSrc.start(0, 0.9);
-
-      // Layer 1 · Meniscus Micro-Bubble Zipper Texture ("哗啦——呲啦", 650-1900 Hz)
-      const zipSrc = ctx.createBufferSource(); zipSrc.buffer = T('meniscusZip') || T('fizz'); zipSrc.loop = true;
-      const zipBP = ctx.createBiquadFilter(); zipBP.type = 'bandpass'; zipBP.frequency.value = 980; zipBP.Q.value = 1.42;
-      const zipLP = ctx.createBiquadFilter(); zipLP.type = 'lowpass'; zipLP.frequency.value = 2350; zipLP.Q.value = 0.6;
-      const zipG = ctx.createGain(); zipG.gain.value = 0;
-      zipSrc.connect(zipBP); zipBP.connect(zipLP); zipLP.connect(zipG); zipG.connect(outG);
-      zipSrc.start(0, 0.4);
-
-      return { pan, outG, beds, whooshBP, whooshG, bodyLP, bodyG, sliceF1, sliceF2, silkLP, silkG, zipSrc, zipBP, zipG };
-    });
+  const wantCut = !deadCut && (cont.cut > 0.008 || effSpeed > 0.045 || line.sliceFloor > 0.02);
+  if (wantCut || (nodes.cut && !nodes.cut.idle)) {
+    const cut = ensure('cut', buildCutNode);
+    cut.idle = !wantCut;
 
     const tensK = clamp(effTension, 0, 1);
     let matKey = LINEKIND[rig.line] ? rig.line : 'braid';
     if (matKey === 'mono' && diamMm >= 0.22 && tensK > 0.42) matKey = 'fluoro';
     const LK = LINEKIND[matKey];
 
-    const s = clamp((effectiveCutSpeed - 0.14) / 5.36, 0, 1);
+    const s = clamp((effectiveCutSpeed - 0.045) / 3.8, 0, 1);
+    const slowWhisper = smooth01((effectiveCutSpeed - 0.045) / 0.205);
     const diamFactor = clamp(0.26 / Math.max(0.10, diamMm), 0.76, 1.24);
-    const drive = clamp(Math.pow(s, 0.82) * 0.78 + tensK * 0.22, 0, 1);
+    const drive = clamp(Math.pow(s, 0.85) * 0.78 + tensK * 0.22, 0, 1);
     const accelLift = accLine > 0 ? clamp(accLine * 58, 0, 240) : clamp(accLine * 26, -180, 0);
     const headshakeLift = headshakeBurst * (180 + headshakePulse * 140);
-    const cutMainHz = clamp(meniscusPitchHz(effectiveCutSpeed) + accelLift + headshakeLift, 520, 5800);
-    const cutUpperHz = clamp(cutMainHz * (effectiveCutSpeed < 0.65 ? 1.34 : effectiveCutSpeed < 1.8 ? 1.58 : 1.30) + 180, 860, 6100);
+    const rawCutHz = effectiveCutSpeed < 0.25
+      ? 380 + slowWhisper * 240
+      : meniscusPitchHz(effectiveCutSpeed);
+    const cutMainHz = clamp(rawCutHz + accelLift + headshakeLift, 380, 5800);
+    const cutUpperHz = clamp(cutMainHz * (effectiveCutSpeed < 0.65 ? 1.32 : effectiveCutSpeed < 1.8 ? 1.56 : 1.30) + 160, 680, 6100);
     const pulseDuck = 1 - reversalDip * 0.42;
     const pulseAccent = 1 + headshakePulse * 0.34;
-    const slicePresence = deadCut ? 0 : clamp(pulseDuck * pulseAccent * (stateSprint ? 1.08 : 0.88), 0.22, 1.42);
+    const slicePresence = deadCut ? 0 : clamp(pulseDuck * pulseAccent * (stateSprint ? 1.10 : 0.86), 0.18, 1.48);
 
-    // Wake foundation follows real cut travel, not raw tension.
-    const fWhoosh = clamp((260 + cutMainHz * 0.12 + (LK.fMax - LK.fMin) * drive * 0.16) * (0.90 + 0.10 * diamFactor) * dopplerK, 260, 1150);
+    // Wake foundation whispers warmly at 195-310 Hz on slow drift and opens to 1150 Hz on fast cuts
+    const fWhoosh = clamp((195 + cutMainHz * 0.13 + (LK.fMax - LK.fMin) * drive * 0.18) * (0.90 + 0.10 * diamFactor) * dopplerK, 195, 1180);
     const qWhoosh = clamp(LK.qMin + (LK.qMax - LK.qMin) * (0.45 * s + 0.55 * tensK), 0.65, 1.25);
-    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.055, 320);
+    safeTarget(cut.whooshBP.frequency, fWhoosh, now, 0.055, 280);
     safeTarget(cut.whooshBP.Q, qWhoosh, now, 0.055, 0.82);
 
     for (const k of Object.keys(cut.beds)) {
       safeTarget(cut.beds[k].g.gain, k === matKey ? 1 : 0, now, k === matKey ? 0.08 : 0.20);
     }
 
-    const whooshLevel = deadCut ? 0 : Math.pow(s, 0.92) * (0.52 + 0.48 * tensK) * (0.88 + 0.22 * slicePresence);
-    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, deadCut ? 0.016 : 0.05);
-    safeTarget(cut.bodyLP.frequency, clamp(260 + cutMainHz * 0.10, 300, 920), now, 0.06, 420);
-    safeTarget(cut.bodyG.gain, deadCut ? 0 : LK.body * Math.pow(s, 0.98) * (0.84 + 0.16 * tensK), now, deadCut ? 0.016 : 0.05);
+    const whooshLevel = deadCut ? 0 : (0.08 * slowWhisper + 0.92 * Math.pow(s, 0.92)) * (0.45 + 0.55 * tensK) * (0.85 + 0.25 * slicePresence);
+    safeTarget(cut.whooshG.gain, LK.whoosh * whooshLevel, now, deadCut ? 0.02 : 0.05);
+    safeTarget(cut.bodyLP.frequency, clamp(220 + cutMainHz * 0.11, 240, 920), now, 0.06, 380);
+    safeTarget(cut.bodyG.gain, deadCut ? 0 : LK.body * Math.pow(s, 0.98) * (0.82 + 0.18 * tensK), now, deadCut ? 0.02 : 0.05);
 
-    // Dual-formant meniscus pitch now tracks true cut speed, with headshake boosts on reversals.
-    const qFormant = clamp(1.85 + tensK * 1.25 + s * 0.75 + headshakeBurst * 0.45, 1.8, 4.2);
-    safeTarget(cut.sliceF1.frequency, cutMainHz * (0.92 + 0.08 * diamFactor) * dopplerK, now, 0.042, 860);
-    safeTarget(cut.sliceF2.frequency, cutUpperHz * (0.94 + 0.06 * diamFactor) * dopplerK, now, 0.042, 1480);
-    safeTarget(cut.sliceF1.Q, qFormant, now, 0.06, 2.6);
-    safeTarget(cut.sliceF2.Q, qFormant * 0.88, now, 0.06, 2.3);
-    safeTarget(cut.silkLP.frequency, clamp(Math.max(LK.silkLP, cutUpperHz + 650) + tensK * 320, 2300, 6200), now, 0.06, 5200);
+    // Dual-formant meniscus pitch: soft low-cutoff whisper at slow speed, bright rip on high-tension surges
+    const qFormant = clamp(1.55 + tensK * 1.35 + s * 0.85 + headshakeBurst * 0.45, 1.5, 4.2);
+    safeTarget(cut.sliceF1.frequency, cutMainHz * (0.92 + 0.08 * diamFactor) * dopplerK, now, 0.042, 760);
+    safeTarget(cut.sliceF2.frequency, cutUpperHz * (0.94 + 0.06 * diamFactor) * dopplerK, now, 0.042, 1380);
+    safeTarget(cut.sliceF1.Q, qFormant, now, 0.06, 2.4);
+    safeTarget(cut.sliceF2.Q, qFormant * 0.88, now, 0.06, 2.1);
+    const lpCeil = effectiveCutSpeed < 0.25
+      ? 1250 + slowWhisper * 650
+      : Math.max(LK.silkLP * (0.62 + 0.38 * s), cutUpperHz + 580) + tensK * 360;
+    safeTarget(cut.silkLP.frequency, clamp(lpCeil, 1250, 6200), now, 0.06, 4200);
 
-    const silkGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.16) / 2.85, 0, 1), 0.95) * (0.24 + 0.76 * tensK) * slicePresence;
-    safeTarget(cut.silkG.gain, (LK.silk * 1.62 + 0.046 * tensK) * silkGate, now, deadCut ? 0.016 : 0.045);
+    const silkGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.18) / 2.65, 0, 1), 1.05) * (0.20 + 0.80 * tensK) * slicePresence;
+    safeTarget(cut.silkG.gain, (LK.silk * 1.68 + 0.052 * tensK) * silkGate, now, deadCut ? 0.02 : 0.045);
 
-    // Micro-bubble zipper pulses harder during lateral reversals, but hard-mutes at rest.
-    const zipFreq = clamp((650 + Math.min(1250, cutMainHz * 0.27) + headshakeBurst * 180) * dopplerK, 650, 1900);
-    const zipGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.14) / 2.45, 0, 1), 1.05) * (0.30 + 0.70 * tensK) * (0.88 + headshakeBurst * 0.40) * pulseDuck;
-    safeTarget(cut.zipBP.frequency, zipFreq, now, 0.05, 1050);
-    safeTarget(cut.zipSrc.playbackRate, clamp((0.82 + s * 0.62 + headshakeBurst * 0.10) * dopplerK, 0.74, 1.82), now, 0.05, 1);
-    safeTarget(cut.zipG.gain, 0.098 * zipGate, now, deadCut ? 0.016 : 0.045);
+    // Micro-bubble zipper pulses harder during fast cuts & lateral reversals, silent at slow drift
+    const zipFreq = clamp((580 + Math.min(1320, cutMainHz * 0.28) + headshakeBurst * 180) * dopplerK, 580, 1920);
+    const zipGate = deadCut ? 0 : Math.pow(clamp((effectiveCutSpeed - 0.22) / 2.35, 0, 1), 1.08) * (0.28 + 0.72 * tensK) * (0.88 + headshakeBurst * 0.40) * pulseDuck;
+    safeTarget(cut.zipBP.frequency, zipFreq, now, 0.05, 980);
+    safeTarget(cut.zipSrc.playbackRate, clamp((0.80 + s * 0.65 + headshakeBurst * 0.10) * dopplerK, 0.74, 1.85), now, 0.05, 1);
+    safeTarget(cut.zipG.gain, 0.102 * zipGate, now, deadCut ? 0.02 : 0.045);
 
     if (cut.pan.pan) safeTarget(cut.pan.pan, panSmooth, now, 0.055);
-    const open = !deadCut && (effectiveCutSpeed > 0.14 || cont.cut > 0.015 || line.sliceFloor > 0.02);
-    const cutGain = open ? clamp(1.02 + s * 0.42 + headshakeBurst * 0.20 + (stateSprint ? 0.10 : 0), 0, 1.74) : 0;
-    safeTarget(cut.outG.gain, cutGain, now, open ? (headshakeBurst > 0.16 ? 0.03 : 0.05) : 0.016);
+    const open = !deadCut && (effectiveCutSpeed > 0.045 || cont.cut > 0.01 || line.sliceFloor > 0.02);
+    const cutGain = open
+      ? clamp(0.28 * slowWhisper + s * 1.24 + headshakeBurst * 0.22 + (stateSprint ? 0.14 : 0), 0.06, 1.82)
+      : 0;
+    safeTarget(cut.outG.gain, cutGain, now, open ? (headshakeBurst > 0.16 ? 0.03 : 0.05) : 0.02);
     sliceMix = open ? clamp(silkGate * 0.86 + whooshLevel * 0.58 + headshakeBurst * 0.22, 0, 1) : sliceMix * Math.max(0, 1 - dt * 6.5);
 
     // Rod-sweep / lift acceleration rip.
@@ -1710,58 +1921,9 @@ export function updateAudio(dtRaw) {
   const baseAeolianPitch = aeolianPitchHz(aeolianSpeed);
   const fastEnough = baseAeolianPitch > 0;
   const wantAeolian = tautEnough && fastEnough && !deadCut;
-  if (wantAeolian || nodes.aeolian) {
-    const ae = ensure('aeolian', () => {
-      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
-      pan.connect(fightBus);
-      const outG = ctx.createGain(); outG.gain.value = 0; outG.connect(pan);
-      // Warm rolloff so upper harmonics stay silky wind-whistle, NEVER harsh electronic alarm
-      const toneLP = ctx.createBiquadFilter(); toneLP.type = 'lowpass'; toneLP.frequency.value = 2450; toneLP.Q.value = 0.62;
-      toneLP.connect(outG);
-
-      // 1) Aero-dipole vortex-shedding wind core (high-Q airflow resonances at f0 & 2*f0)
-      const airSrc = noiseSrc();
-      const vor1 = ctx.createBiquadFilter(); vor1.type = 'bandpass'; vor1.frequency.value = 460; vor1.Q.value = 11.2;
-      const vor2 = ctx.createBiquadFilter(); vor2.type = 'bandpass'; vor2.frequency.value = 920; vor2.Q.value = 8.6;
-      const gVor1 = ctx.createGain(); gVor1.gain.value = 0.78;
-      const gVor2 = ctx.createGain(); gVor2.gain.value = 0.36;
-      airSrc.connect(vor1); vor1.connect(gVor1); gVor1.connect(toneLP);
-      airSrc.connect(vor2); vor2.connect(gVor2); gVor2.connect(toneLP);
-      airSrc.start();
-
-      // 2) Coupled taut nylon/fluoro/PE string singing harmonics ("呜——嗡——咻——")
-      const oscSub = ctx.createOscillator(); oscSub.type = 'sine'; oscSub.frequency.value = 220; // hollow carbon pole 0.5x coupling
-      const osc1 = ctx.createOscillator(); osc1.type = 'sine'; osc1.frequency.value = 440;       // Strouhal-string fundamental
-      const osc2 = ctx.createOscillator(); osc2.type = 'sine'; osc2.frequency.value = 880;       // soft even 2nd harmonic
-      const osc3 = ctx.createOscillator(); osc3.type = 'triangle'; osc3.frequency.value = 1320;  // delicate odd 3rd sheen
-
-      const gSub = ctx.createGain(); gSub.gain.value = 0.25;
-      const g1 = ctx.createGain(); g1.gain.value = 0.52;
-      const g2 = ctx.createGain(); g2.gain.value = 0.21;
-      const g3 = ctx.createGain(); g3.gain.value = 0.065;
-
-      // 3) Natural Kármán stall-flutter dual-LFO micro-vibrato & dipole shimmer
-      const vib1 = ctx.createOscillator(); vib1.type = 'sine'; vib1.frequency.value = 5.35;
-      const vib2 = ctx.createOscillator(); vib2.type = 'sine'; vib2.frequency.value = 8.15;
-      const vibDepth1 = ctx.createGain(); vibDepth1.gain.value = 3.6;
-      const vibDepth2 = ctx.createGain(); vibDepth2.gain.value = 2.1;
-      const vibDepth2x = ctx.createGain(); vibDepth2x.gain.value = 6.8;
-
-      vib1.connect(vibDepth1); vib2.connect(vibDepth2);
-      vibDepth1.connect(osc1.frequency); vibDepth2.connect(osc1.frequency);
-      vibDepth1.connect(vor1.frequency);
-      vib1.connect(vibDepth2x); vibDepth2x.connect(osc2.frequency);
-
-      oscSub.connect(gSub); gSub.connect(toneLP);
-      osc1.connect(g1); g1.connect(toneLP);
-      osc2.connect(g2); g2.connect(toneLP);
-      osc3.connect(g3); g3.connect(toneLP);
-
-      oscSub.start(); osc1.start(); osc2.start(); osc3.start();
-      vib1.start(); vib2.start();
-
-      return { pan, outG, toneLP, vor1, vor2, oscSub, osc1, osc2, osc3, gSub, vibDepth1, vibDepth2, vibDepth2x, fCur: 420 };
-    });
+  if (wantAeolian || (nodes.aeolian && !nodes.aeolian.idle)) {
+    const ae = ensure('aeolian', buildAeolianNode);
+    ae.idle = !wantAeolian;
 
     // Strouhal relation f_s ≈ 0.195 * v_air / d coupled with taut string tension sqrt(T):
     // In big-game tug-of-war, the upper air-span whips at ~2.8-5.4x the water-entry speed.
@@ -1813,7 +1975,7 @@ export function updateAudio(dtRaw) {
   if (fight.on) {
     const b = fight.behaviour;
     if (b !== behPrev) {
-      const turn = (behPrev === 'run' && b !== 'jump') || b === 'dig';
+      const turn = ((behPrev === 'run' || behPrev === 'steady_drive') && b !== 'jump') || b === 'dig' || b === 'deep_sink';
       if (turn && fight.near < 0.85 && boilT <= 0) {
         boilT = 1.2;
         const big = clamp((fight.kg || 1) / 6, 0, 1);
@@ -1828,27 +1990,14 @@ export function updateAudio(dtRaw) {
 
   /* Taut line & loaded carbon blank structural tension hum near breaking strain:
      Low-Q (0.85-1.15) hollow carbon mandrel resonance + wind-shear hum with ZERO pitch warble. */
-  const sing = ensure('sing', () => {
-    const src = noiseSrc();
-    const fMandrel = ctx.createBiquadFilter(); fMandrel.type = 'bandpass'; fMandrel.Q.value = 1.18; fMandrel.frequency.value = 195;
-    const gMandrel = ctx.createGain(); gMandrel.gain.value = 0.52;
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.05; f.frequency.value = 320;
-    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 0.88; f2.frequency.value = 920;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2100;
-    const g = ctx.createGain(); g.gain.value = 0;
-    const g2 = ctx.createGain(); g2.gain.value = 0.30;
-    src.connect(fMandrel); fMandrel.connect(gMandrel); gMandrel.connect(g);
-    src.connect(f); f.connect(g);
-    src.connect(f2); f2.connect(lp); lp.connect(g2); g2.connect(g);
-    g.connect(fightBus);
-    src.start();
-    return { fMandrel, f, f2, g };
-  });
-  const sf = clamp(220 + cont.sing * 250, 200, 600);
-  safeTarget(sing.fMandrel.frequency, clamp(165 + cont.sing * 115, 160, 310), now, 0.14, 195);
-  safeTarget(sing.f.frequency, sf, now, 0.14, 320);
-  safeTarget(sing.f2.frequency, sf * 2.55, now, 0.14, 820);
-  fadeNode('sing', sing.g, cont.sing > 0.52 ? 0.13 * Math.min(1, (cont.sing - 0.52) / 0.38) : 0, 0.16);
+  if (cont.sing > 0.52 || nodes.sing) {
+    const sing = ensure('sing', buildSingNode);
+    const sf = clamp(220 + cont.sing * 250, 200, 600);
+    safeTarget(sing.fMandrel.frequency, clamp(165 + cont.sing * 115, 160, 310), now, 0.14, 195);
+    safeTarget(sing.f.frequency, sf, now, 0.14, 320);
+    safeTarget(sing.f2.frequency, sf * 2.55, now, 0.14, 820);
+    fadeNode('sing', sing.g, cont.sing > 0.52 ? 0.13 * Math.min(1, (cont.sing - 0.52) / 0.38) : 0, 0.16);
+  }
 
   /* Carbon-fiber blank deep-arc micro-stick-slip creak & guide-wrap thread tension ticks */
   {
@@ -1896,22 +2045,9 @@ export function updateAudio(dtRaw) {
   }
 
   /* Low harmonic tension bed under an active fight */
-  const bed = ensure('bed', () => {
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.5;
-    lp.connect(tensionBus);
-    const g = ctx.createGain(); g.gain.value = 1; g.connect(lp);
-    const voices = [[55, 0.22], [82.5, 0.12], [110, 0.07], [164.8, 0.03]].map(([f, a]) => {
-      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
-      const og = ctx.createGain(); og.gain.value = a;
-      o.connect(og); og.connect(g); o.start();
-      return { o, og, base: f };
-    });
-    const br = noiseSrc(); const brF = ctx.createBiquadFilter(); brF.type = 'bandpass'; brF.frequency.value = 420; brF.Q.value = 0.8;
-    const brG = ctx.createGain(); brG.gain.value = 0.18; br.connect(brF); brF.connect(brG); brG.connect(g); br.start();
-    return { g, voices };
-  });
   endHold = Math.max(0, endHold - dt);
   if (fight.on && endHold <= 0) {
+    const bed = ensure('bed', buildBedNode);
     const b = fight.behaviour;
     const target = clamp(0.2 + Math.min(0.12, (fight.t || 0) / 45 * 0.12) + fight.near * 0.45 + (b === 'run' ? 0.22 : b === 'jump' || b === 'rise' ? 0.28 : 0) + Math.min(0.2, payRate * 0.08), 0, 1);
     excite = excite + (target - excite) * Math.min(1, dt * 0.8);

@@ -840,13 +840,14 @@ export function createInput(target) {
     }
   };
   target.addEventListener('pointerdown', (e) => {
+    if (e.target !== target) return;
     if (e.pointerType === 'mouse') setTouchMode(false);
-    else if (e.pointerType === 'touch') setTouchMode(true);
+    else if (e.pointerType === 'touch' || e.pointerType === 'pen') setTouchMode(true);
     if (input.lock) return;
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2 || input.gestureLock) {
-        // Multi-touch gesture in progress: cancel any pending single-finger down without firing released
+        // Multi-touch gesture on #gl canvas in progress: cancel any pending single-finger down without firing released
         input.down = false; input.pressed = false; input.released = false;
         primaryTouchId = null;
         return;
@@ -865,6 +866,8 @@ export function createInput(target) {
   target.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse') setTouchMode(false);
     else if (e.pointerType === 'touch') {
+      // Only track touch pointers that actually started on #gl canvas (never UI/joystick touches sliding over #gl)
+      if (!touchPts.has(e.pointerId)) return;
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2 || input.gestureLock) {
         input.down = false;
@@ -877,16 +880,20 @@ export function createInput(target) {
     if (e.pointerType === 'mouse' && typeof e.buttons === 'number') syncMouseButtons(e.buttons);
     if (input.down || input.right) { input.dx += input.x - px; input.dy += input.y - py; }
   });
+  const releaseCanvasTouch = (e, emitRelease) => {
+    const hadTouch = touchPts.delete(e.pointerId);
+    if (input.gestureLock || (primaryTouchId !== null && e.pointerId !== primaryTouchId)) {
+      if (touchPts.size === 0) primaryTouchId = null;
+      return;
+    }
+    if (!hadTouch && primaryTouchId !== e.pointerId) return;
+    primaryTouchId = null;
+    if (input.down && emitRelease && !input.lock) input.released = true;
+    input.down = false;
+  };
   target.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') {
-      touchPts.delete(e.pointerId);
-      if (input.gestureLock || (primaryTouchId !== null && e.pointerId !== primaryTouchId)) {
-        if (touchPts.size === 0) primaryTouchId = null;
-        return;
-      }
-      primaryTouchId = null;
-      if (input.down && !input.lock) input.released = true;
-      input.down = false;
+      releaseCanvasTouch(e, true);
       return;
     }
     if (e.pointerType === 'mouse' && typeof e.buttons === 'number') {
@@ -904,13 +911,19 @@ export function createInput(target) {
       input.down = false;
     }
   });
-  target.addEventListener('pointercancel', (e) => {
+  const cancelCanvasPointer = (e) => {
     if (e.pointerType === 'touch') {
-      touchPts.delete(e.pointerId);
-      if (touchPts.size === 0) primaryTouchId = null;
+      releaseCanvasTouch(e, true);
+      return;
     }
     if (input.down) { if (!input.lock) input.released = true; input.down = false; }
     if (input.right) { if (!input.lock) input.rightReleased = true; input.right = false; }
+  };
+  target.addEventListener('pointercancel', cancelCanvasPointer);
+  target.addEventListener('lostpointercapture', (e) => {
+    if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) {
+      releaseCanvasTouch(e, false);
+    }
   });
   target.addEventListener('mousedown', (e) => {
     if (input.touch) return;
@@ -925,6 +938,13 @@ export function createInput(target) {
       : e.buttons;
     syncMouseButtons(mask);
   });
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') setTouchMode(true);
+    else if (e.pointerType === 'mouse' && input.touch) setTouchMode(false);
+  }, { capture: true, passive: true });
+  window.addEventListener('touchstart', () => {
+    setTouchMode(true);
+  }, { capture: true, passive: true });
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse' && input.touch) setTouchMode(false);
   }, { passive: true });
@@ -937,7 +957,20 @@ export function createInput(target) {
     if (e.code === 'Space') e.preventDefault();
   });
   window.addEventListener('keyup', (e) => input.keys.delete(e.code));
-  window.addEventListener('blur', () => { touchPts.clear(); primaryTouchId = null; input.keys.clear(); input.down = false; input.right = false; });
+  const resetAllInput = () => {
+    touchPts.clear();
+    primaryTouchId = null;
+    input.gestureLock = false;
+    input.keys.clear();
+    input.down = false;
+    input.right = false;
+  };
+  window.addEventListener('blur', resetAllInput);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) resetAllInput();
+    });
+  }
   input.endFrame = () => {
     input.pressed = input.released = input.rightPressed = input.rightReleased = false;
     input.dx = input.dy = 0; input.wheel = 0; input.keyPressed.clear();

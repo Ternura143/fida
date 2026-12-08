@@ -195,16 +195,88 @@ const THEMES = [
 export function createMusic() {
   const M = { mood: 'calm', target: 'calm', tension: 0, excite: 0, night: 0, on: true, vol: 0.4 };
   let A = null, bus = null, duckFilter = null, bodyBus = null, rev = null, padBus = null;
-  let next = 0, beat = 0, bar = 0, pads = [], timer = null, breathBuf = null;
+  let next = 0, beat = 0, bar = 0, timer = null, breathBuf = null;
+  let padBanks = null, activePadBank = 0;
   let spotId = 'reservoir', curModeId = 'tai';
 
   // Calm phrase & breathing-rest state machine
   let calmPhase = 'play'; // 'play' | 'rest'
   let curTheme = THEMES[0], themeStep = 0, restUntil = 0, lastThemeIdx = -1;
   let winT = 0, lostT = 0;
-  let nextWarmAt = 0, fightStartedAt = -1;
+  let nextWarmAt = 0, fightStartedAt = -1, fightFrames = 0, curtainActive = false;
   const deferredWarm = [];
   const deferredWarmKeys = new Set();
+
+  function isCurtainActive() {
+    if (curtainActive) return true;
+    if (typeof document !== 'undefined') {
+      const el = document.getElementById('curtain');
+      if (el && el.classList.contains('on')) return true;
+    }
+    return false;
+  }
+
+  function ensureBreathBuf() {
+    if (breathBuf || !A) return breathBuf;
+    const len = A.sampleRate * 2;
+    breathBuf = A.createBuffer(1, len, A.sampleRate);
+    const d = breathBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99 * b0 + w * 0.12;
+      b1 = 0.92 * b1 + w * 0.22;
+      b2 = 0.65 * b2 + w * 0.35;
+      d[i] = (b0 + b1 + b2 + w * 0.28) * 0.28;
+    }
+    return breathBuf;
+  }
+
+  function buildPadVoice(slotIdx, dIdx) {
+    const isBassDefault = slotIdx < 2;
+    const o = A.createOscillator();
+    o.type = isBassDefault ? (dIdx === 0 ? 'sawtooth' : 'triangle') : 'sine';
+    o.frequency.value = hz(isBassDefault ? (slotIdx === 0 ? 38 : 45) : 62);
+    o.detune.value = isBassDefault ? (dIdx === 0 ? -3.5 : 3.5) : (dIdx === 0 ? -4.5 : 4.5);
+
+    const bodyPeak = A.createBiquadFilter();
+    bodyPeak.type = 'peaking';
+    bodyPeak.frequency.value = isBassDefault ? 205 : 460;
+    bodyPeak.Q.value = 1.65;
+    bodyPeak.gain.value = 3.2;
+
+    const lp = A.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = isBassDefault ? 510 : 1350;
+    lp.Q.value = 0.45;
+
+    const g = A.createGain();
+    g.gain.value = 0;
+
+    const pan = A.createStereoPanner ? A.createStereoPanner() : null;
+    o.connect(bodyPeak); bodyPeak.connect(lp); lp.connect(g);
+    if (pan) {
+      pan.pan.value = finClamp((slotIdx - 1.5) * 0.22 + (dIdx ? 0.12 : -0.12), -0.65, 0.65, 0);
+      g.connect(pan); pan.connect(padBus);
+    } else {
+      g.connect(padBus);
+    }
+    o.start();
+    return { o, bodyPeak, lp, g, pan, curLevel: 0 };
+  }
+
+  function buildPadBanks() {
+    const mkBank = () => {
+      const voices = [];
+      for (let idx = 0; idx < 6; idx++) {
+        voices.push(buildPadVoice(idx, 0));
+        voices.push(buildPadVoice(idx, 1));
+      }
+      return voices;
+    };
+    padBanks = [mkBank(), mkBank()];
+    activePadBank = 0;
+  }
 
   function init() {
     const a = audioCtx();
@@ -266,9 +338,12 @@ export function createMusic() {
     const padRev = A.createGain(); padRev.gain.value = 0.48;
     padBus.connect(padRev); padRev.connect(rev);
 
+    buildPadBanks();
+    // Seed 1 crisp reference pipa note immediately (~0.35ms) so borrowPluckSample is ready at t = 0
+    pluckBuffer(62, 'pipa');
     pickNextTheme(true);
     nextWarmAt = 0;
-    timer = setInterval(schedule, 85);
+    timer = setInterval(schedule, 75);
     return true;
   }
 
@@ -570,19 +645,7 @@ export function createMusic() {
     gTone.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
     // Bamboo breath noise + onset embouchure chiff ("气声吹口音")
-    if (!breathBuf) {
-      const len = A.sampleRate * 2;
-      breathBuf = A.createBuffer(1, len, A.sampleRate);
-      const d = breathBuf.getChannelData(0);
-      let b0 = 0, b1 = 0, b2 = 0;
-      for (let i = 0; i < len; i++) {
-        const w = Math.random() * 2 - 1;
-        b0 = 0.99 * b0 + w * 0.12;
-        b1 = 0.92 * b1 + w * 0.22;
-        b2 = 0.65 * b2 + w * 0.35;
-        d[i] = (b0 + b1 + b2 + w * 0.25) * 0.28;
-      }
-    }
+    ensureBreathBuf();
     const nb = A.createBufferSource(); nb.buffer = breathBuf; nb.loop = true;
     const bpAir = A.createBiquadFilter(); bpAir.type = 'bandpass'; bpAir.frequency.value = Math.min(5200, f0 * 2.05); bpAir.Q.value = 2.8;
     const ng = A.createGain();
@@ -632,61 +695,63 @@ export function createMusic() {
     }
   }
 
-  /* Warm Bowed Cello & Natural Harmonics Ensemble Pad (大提琴温暖铺底 + 柔和弦乐泛音, zero mud!) */
+  /* Warm Bowed Cello & Natural Harmonics Ensemble Pad (大提琴温暖铺底 + 柔和弦乐泛音, zero mud!):
+     Crossfades between two persistent 12-voice pad banks so switching moods or chords
+     allocates ZERO OscillatorNodes / BiquadFilters / GainNodes / StereoPannerNodes! */
   function setPad(notes, levelRaw, whenRaw, { brightCello = false } = {}) {
-    if (!A || !padBus) return;
+    if (!A || !padBus || !padBanks) return;
     const when = Math.max(A.currentTime, fin(whenRaw, A.currentTime));
     const level = finClamp(levelRaw, 0.001, 0.25, 0.045);
 
-    for (const p of pads) {
-      try {
-        p.g.gain.setTargetAtTime(0.0001, when, 1.35);
-        p.o.stop(when + 6.2);
-      } catch (_) {}
+    const outBank = padBanks[activePadBank];
+    for (let i = 0; i < outBank.length; i++) {
+      const p = outBank[i];
+      if (p.curLevel > 0) {
+        p.g.gain.setTargetAtTime(0, when, 1.35);
+        p.curLevel = 0;
+      }
     }
-    pads = [];
 
-    notes.forEach((mRaw, idx) => {
-      const m = finClamp(mRaw, 34, 84, 50);
+    activePadBank ^= 1;
+    const inBank = padBanks[activePadBank];
+    const nNotes = Math.min(6, Array.isArray(notes) ? notes.length : 0);
+
+    for (let idx = 0; idx < 6; idx++) {
+      if (idx >= nNotes) {
+        for (let dIdx = 0; dIdx < 2; dIdx++) {
+          const v = inBank[idx * 2 + dIdx];
+          v.g.gain.setTargetAtTime(0, when, 0.35);
+          v.curLevel = 0;
+        }
+        continue;
+      }
+      const m = finClamp(notes[idx], 34, 84, 50);
       const isBassCello = idx < 2 || m <= 52;
       const detunes = isBassCello ? [-3.5, 3.5] : [-4.5, 4.5];
-      detunes.forEach((det, dIdx) => {
-        const o = A.createOscillator();
-        // Low/mid voices: bowed cello sawtooth+triangle warmth; upper voices: pure flautando harmonic
-        o.type = isBassCello ? (dIdx === 0 ? 'sawtooth' : 'triangle') : 'sine';
-        const noteM = isBassCello ? Math.max(38, m) : m + 12;
-        o.frequency.value = hz(noteM);
-        o.detune.value = det;
+      const noteM = isBassCello ? Math.max(38, m) : m + 12;
+      const targetFreq = hz(noteM);
+      const peakFreq = isBassCello ? 205 : 460;
+      const lpFreq = isBassCello ? (brightCello ? 680 : 510) : 1350;
 
-        // Cello wooden body resonance + steep velvet bow-hair lowpass so sawtooth has zero buzz!
-        const bodyPeak = A.createBiquadFilter();
-        bodyPeak.type = 'peaking';
-        bodyPeak.frequency.value = isBassCello ? 205 : 460;
-        bodyPeak.Q.value = 1.65;
-        bodyPeak.gain.value = 3.2;
-
-        const lp = A.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = isBassCello ? (brightCello ? 680 : 510) : 1350;
-        lp.Q.value = 0.45;
-
-        const g = A.createGain();
-        const voiceLv = level * (isBassCello ? (dIdx === 0 ? 0.52 : 0.72) : 0.36);
-        g.gain.setValueAtTime(0.0001, when);
-        g.gain.setTargetAtTime(voiceLv, when, 1.65);
-
-        const pan = A.createStereoPanner ? A.createStereoPanner() : null;
-        o.connect(bodyPeak); bodyPeak.connect(lp); lp.connect(g);
-        if (pan) {
-          pan.pan.value = finClamp((idx - 1.5) * 0.22 + (dIdx ? 0.12 : -0.12), -0.65, 0.65, 0);
-          g.connect(pan); pan.connect(padBus);
-        } else {
-          g.connect(padBus);
+      for (let dIdx = 0; dIdx < 2; dIdx++) {
+        const v = inBank[idx * 2 + dIdx];
+        const wantType = isBassCello ? (dIdx === 0 ? 'sawtooth' : 'triangle') : 'sine';
+        if (v.o.type !== wantType && v.curLevel < 0.002) {
+          v.o.type = wantType;
         }
-        o.start(when);
-        pads.push({ o, g });
-      });
-    });
+        v.o.frequency.setTargetAtTime(targetFreq, when, 0.024);
+        v.o.detune.setTargetAtTime(detunes[dIdx], when, 0.024);
+        v.bodyPeak.frequency.setTargetAtTime(peakFreq, when, 0.05);
+        v.lp.frequency.setTargetAtTime(lpFreq, when, 0.06);
+        if (v.pan) {
+          const panVal = finClamp((idx - 1.5) * 0.22 + (dIdx ? 0.12 : -0.12), -0.65, 0.65, 0);
+          v.pan.pan.setTargetAtTime(panVal, when, 0.05);
+        }
+        const voiceLv = level * (isBassCello ? (dIdx === 0 ? 0.52 : 0.72) : 0.36);
+        v.g.gain.setTargetAtTime(voiceLv, when, 1.65);
+        v.curLevel = voiceLv;
+      }
+    }
   }
 
   function scaleNote(scale, deg, oct = 0) {
@@ -695,7 +760,7 @@ export function createMusic() {
     return ROOT + scale[((deg % n) + n) % n] + 12 * (o + oct);
   }
 
-  /* Pre-warm calm + fight pluck buffers gradually during idle frames */
+  /* Pre-warm fight ('pipa' FIRST!) + calm pluck buffers gradually during curtain & idle frames */
   let warmIdx = 0;
   const warmCatalog = new Set();
   const WARM_NOTES = [];
@@ -706,16 +771,19 @@ export function createMusic() {
     warmCatalog.add(key);
     WARM_NOTES.push([m, style]);
   };
-  for (const st of ['guitar', 'guzheng']) {
-    for (let d = -6; d <= 14; d++) addWarmNote(scaleNote(MAJ, d, 0), st);
-  }
+  // 1) Critical fight 'pipa' scale notes FIRST so big-fish hookup & tremolo rolls are cached within < 0.8s!
+  for (let d = -2; d <= 14; d++) addWarmNote(scaleNote(MIN, d, 0), 'pipa');
+  // 2) Fight bass/guitar roots & minor accompaniment notes next
+  for (const m of [34, 38, 43, 45, 46, 50, 55, 57]) addWarmNote(m, 'guitar');
   for (let d = -2; d <= 12; d++) {
-    addWarmNote(scaleNote(MIN, d, 0), 'pipa');
     addWarmNote(scaleNote(MIN, d, 0), 'guitar');
     addWarmNote(scaleNote(MIN, d, 0), 'guzheng');
     if (d >= 0 && d <= 8) addWarmNote(scaleNote(MIN, d, 1), 'harm');
   }
-  for (const m of [34, 38, 43, 45]) addWarmNote(m, 'guitar');
+  // 3) Calm pentatonic & authored theme notes
+  for (const st of ['guitar', 'guzheng']) {
+    for (let d = -6; d <= 14; d++) addWarmNote(scaleNote(MAJ, d, 0), st);
+  }
   for (const theme of THEMES) {
     for (const note of theme.notes || []) {
       const [, midi, , , orn] = note;
@@ -724,20 +792,36 @@ export function createMusic() {
     }
   }
 
-  function warmOneNote(now) {
-    let item = null;
-    while (deferredWarm.length > 0 && !item) {
+  function pickNextWarmItem() {
+    while (deferredWarm.length > 0) {
       const cand = deferredWarm.shift();
       deferredWarmKeys.delete(`${cand[0]}|${cand[1]}`);
-      if (!plucks.has(`${cand[0]}|${cand[1]}`)) item = cand;
+      if (!plucks.has(`${cand[0]}|${cand[1]}`)) return cand;
     }
-    while (!item && warmIdx < WARM_NOTES.length) {
+    while (warmIdx < WARM_NOTES.length) {
       const cand = WARM_NOTES[warmIdx++];
-      if (!plucks.has(`${cand[0]}|${cand[1]}`)) item = cand;
+      if (!plucks.has(`${cand[0]}|${cand[1]}`)) return cand;
     }
-    if (!item) return;
-    pluckBuffer(item[0], item[1]);
-    nextWarmAt = now + 0.09;
+    return null;
+  }
+
+  function warmOneNote(now) {
+    const inCurtain = isCurtainActive();
+    const maxBatch = inCurtain ? 2 : 1;
+    let built = 0;
+    for (let k = 0; k < maxBatch; k++) {
+      const item = pickNextWarmItem();
+      if (!item) break;
+      pluckBuffer(item[0], item[1]);
+      built++;
+    }
+    if (!built && !breathBuf && A) {
+      ensureBreathBuf();
+      built = 1;
+    }
+    if (built > 0) {
+      nextWarmAt = now + (inCurtain ? 0.045 : 0.09);
+    }
   }
 
   /* Radiant `win` flourish: wide Cello open-chord bloom + sparkling natural harmonic arpeggio (ZERO gong!) */
@@ -773,8 +857,11 @@ export function createMusic() {
   function schedule() {
     if (!A || A.state !== 'running') return;
     const now = A.currentTime;
-    const fightLock = M.mood === 'fight' && fightStartedAt >= 0 && (now - fightStartedAt) < 0.5;
-    if (now >= nextWarmAt && !fightLock && M.mood !== 'fight' && M.target !== 'fight') warmOneNote(now);
+    const hookOnsetGuard = (M.mood === 'fight' || M.target === 'fight')
+      && (fightFrames < 8 || (fightStartedAt >= 0 && (now - fightStartedAt) < 0.5));
+    if (now >= nextWarmAt && !hookOnsetGuard && M.mood !== 'fight' && M.target !== 'fight') {
+      warmOneNote(now);
+    }
     if (next < now) next = now + 0.04;
 
     // Seamless state-driven mood transitions
@@ -798,6 +885,7 @@ export function createMusic() {
         setPad([38, 45], 0.028, now);
       } else if (M.mood === 'fight') {
         fightStartedAt = now;
+        fightFrames = 0;
         padBus.gain.setTargetAtTime(0.062, now, 0.45);
         setPad([38, 45, 50, 53], 0.048, now, { brightCello: true });
       } else if (M.mood === 'win') {
@@ -967,6 +1055,7 @@ export function createMusic() {
   }
 
   M.update = (dt, game) => {
+    curtainActive = !!(game && game.warmingCurtain);
     const m = game.mode, f = m && m.fight;
     const tk = m && m.tackle, rk = tk && tk.reel ? tk.reel.kind : 'spin';
     const id = game.modeId || 'tai';
@@ -1010,6 +1099,8 @@ export function createMusic() {
     }
 
     if (M.target !== 'win' && !(M.target === 'lost' && target === 'calm')) M.target = target;
+    if (M.mood === 'fight' || M.target === 'fight') fightFrames++;
+    else fightFrames = 0;
 
     const mix = fightMix();
     M.excite = finClamp(mix.excite, 0, 1, 0);
@@ -1047,5 +1138,12 @@ export function createMusic() {
   });
   M.win = () => { M.target = 'win'; };
   M.setOn = (on) => { M.on = !!on; };
+  M.isActive = () => !!(A && A.state === 'running' && M.on);
+  M.warmStatus = () => ({
+    active: !!(A && A.state === 'running'),
+    warmed: plucks.size,
+    total: WARM_NOTES.length,
+    pipaReady: plucks.has('62|pipa')
+  });
   return M;
 }

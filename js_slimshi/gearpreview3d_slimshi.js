@@ -29,7 +29,7 @@ function noOpStudio() {
     },
     mountStage(host, desc) {
       let view = 'still';
-      if (!host) return { setDescriptor() {}, setView(v) { view = v === '3d' ? '3d' : 'still'; }, getView() { return view; }, destroy() {} };
+      if (!host) return { setDescriptor() {}, setStillUrl() {}, setView(v) { view = v === '3d' ? '3d' : 'still'; }, getView() { return view; }, destroy() {} };
       host.innerHTML = '';
       const viewport = document.createElement('div');
       viewport.className = 'arm-stage-viewport';
@@ -38,9 +38,10 @@ function noOpStudio() {
       viewport.append(still);
       host.append(viewport);
       host.dataset.previewView = view;
-      paintStillFigure(still, desc, 'stage');
+      paintStillFigure(still, desc, 'stage', { stageHost: host });
       return {
-        setDescriptor(next) { paintStillFigure(still, next, 'stage'); },
+        setDescriptor(next, opts = {}) { paintStillFigure(still, next, 'stage', { ...opts, stageHost: host }); },
+        setStillUrl(url, alt = '') { syncStageStillUrl(still, url, alt, host); },
         setView(v) {
           view = v === '3d' ? '3d' : 'still';
           host.dataset.previewView = view;
@@ -341,37 +342,71 @@ export function buildCurveBadge(theme) {
   return svg;
 }
 
-function paintStillFigure(host, desc, variant = 'thumb') {
-  if (!host || !desc) return false;
-  const src = stillAssetForDescriptor(desc);
-  if (!src) return false;
-  const badges = descriptorBadges(desc);
-  host.innerHTML = '';
-  const img = document.createElement('img');
-  img.alt = desc.title || 'gear showcase';
-  img.decoding = 'async';
-  img.loading = 'eager';
-  img.className = variant === 'stage' ? 'arm-preview-still-img' : 'arm-gear-art';
-  img.src = src;
-  host.style.setProperty('--arm-preview-accent', hex(desc.accent));
-  host.append(img);
+export function studioToneForUrl(url) {
+  const s = String(url || '');
+  return (s.includes('gold_sode') || s.includes('night_luminous')) ? 'slate' : 'light';
+}
 
-  if (variant === 'stage') {
-    const overlay = document.createElement('div');
-    overlay.className = 'arm-preview-still-overlay';
-    const foot = document.createElement('div');
-    foot.className = 'arm-preview-stage-copy';
-    const title = document.createElement('b');
-    title.textContent = desc.title || '';
-    foot.append(title);
-    if (badges.secondary || desc.subtitle) {
-      const sub = document.createElement('span');
-      sub.textContent = badges.secondary || desc.subtitle || '';
-      foot.append(sub);
-    }
-    overlay.append(foot);
-    host.append(overlay);
+function syncStageStillUrl(stillHost, nextSrc, altText = '', stageHost = null) {
+  if (!stillHost || !nextSrc) return false;
+  const tone = studioToneForUrl(nextSrc);
+  stillHost.dataset.studioTone = tone;
+  if (stageHost) stageHost.dataset.studioTone = tone;
+
+  let prevImg = stillHost.querySelector(':scope > img.arm-preview-still-prev');
+  let currImg = stillHost.querySelector(':scope > img.arm-preview-still-img');
+  if (!prevImg || !currImg) {
+    stillHost.innerHTML = '';
+    prevImg = document.createElement('img');
+    prevImg.className = 'arm-preview-still-prev';
+    prevImg.alt = '';
+    prevImg.decoding = 'async';
+    prevImg.setAttribute('aria-hidden', 'true');
+    currImg = document.createElement('img');
+    currImg.className = 'arm-preview-still-img';
+    currImg.decoding = 'async';
+    currImg.loading = 'eager';
+    stillHost.append(prevImg, currImg);
   }
+
+  const prevSrc = stillHost._lastSrc || '';
+  currImg.alt = altText || 'gear showcase';
+  if (prevSrc && prevSrc !== nextSrc) {
+    prevImg.src = prevSrc;
+    prevImg.classList.add('is-visible');
+    currImg.classList.remove('is-entering');
+    currImg.src = nextSrc;
+    void currImg.offsetWidth;
+    currImg.classList.add('is-entering');
+  } else {
+    if (currImg.getAttribute('src') !== nextSrc) currImg.src = nextSrc;
+    if (!prevSrc) prevImg.classList.remove('is-visible');
+  }
+  stillHost._lastSrc = nextSrc;
+  return true;
+}
+
+function paintStillFigure(host, desc, variant = 'thumb', opts = {}) {
+  if (!host || !desc) return false;
+  const src = desc.coutureUrl || stillAssetForDescriptor(desc);
+  if (!src) return false;
+  host.style.setProperty('--arm-preview-accent', hex(desc.accent));
+  if (variant === 'stage') {
+    return syncStageStillUrl(host, src, desc.title || 'gear showcase', opts.stageHost || host.closest('.arm-preview-canvas-wrap'));
+  }
+  const tone = studioToneForUrl(src);
+  host.dataset.studioTone = tone;
+  let img = host.querySelector(':scope > img.arm-gear-art');
+  if (!img) {
+    host.innerHTML = '';
+    img = document.createElement('img');
+    img.decoding = 'async';
+    img.loading = 'lazy';
+    img.className = 'arm-gear-art';
+    host.append(img);
+  }
+  img.alt = desc.title || 'gear showcase';
+  if (img.getAttribute('src') !== src) img.src = src;
   return true;
 }
 
@@ -821,6 +856,31 @@ function makeLandingAutoRack() {
   return g;
 }
 
+function createCycloramaTexture() {
+  if (typeof document === 'undefined') return null;
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 160;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  const lin = ctx.createLinearGradient(0, 0, 0, cv.height);
+  lin.addColorStop(0.0, '#f3f6fa');
+  lin.addColorStop(0.56, '#ebf0f5');
+  lin.addColorStop(1.0, '#e1e7ee');
+  ctx.fillStyle = lin;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  const rad = ctx.createRadialGradient(cv.width * 0.5, cv.height * 0.42, 12, cv.width * 0.5, cv.height * 0.46, cv.width * 0.62);
+  rad.addColorStop(0.0, 'rgba(255, 255, 255, 0.34)');
+  rad.addColorStop(0.68, 'rgba(235, 240, 245, 0.06)');
+  rad.addColorStop(1.0, 'rgba(212, 220, 230, 0.14)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createSoftShadowTexture() {
   if (typeof document === 'undefined') return null;
   const size = 128;
@@ -831,10 +891,10 @@ function createSoftShadowTexture() {
   if (!ctx) return null;
   const half = size * 0.5;
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0.0, 'rgba(46, 84, 122, 0.22)');
-  grad.addColorStop(0.38, 'rgba(64, 104, 144, 0.11)');
-  grad.addColorStop(0.72, 'rgba(84, 126, 166, 0.03)');
-  grad.addColorStop(1.0, 'rgba(84, 126, 166, 0)');
+  grad.addColorStop(0.0, 'rgba(24, 42, 62, 0.21)');
+  grad.addColorStop(0.40, 'rgba(34, 54, 76, 0.10)');
+  grad.addColorStop(0.74, 'rgba(46, 68, 92, 0.03)');
+  grad.addColorStop(1.0, 'rgba(46, 68, 92, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(cv);
@@ -847,13 +907,13 @@ function createEnvironmentMap(renderer) {
   const envScene = new THREE.Scene();
   const shell = new THREE.Mesh(
     new THREE.SphereGeometry(8, 32, 20),
-    new THREE.MeshBasicMaterial({ color: 0xf9fcff, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0xf7f9fc, side: THREE.BackSide })
   );
   envScene.add(shell);
 
   const floor = new THREE.Mesh(
     new THREE.CircleGeometry(4.2, 64),
-    new THREE.MeshBasicMaterial({ color: 0xe6f0fa })
+    new THREE.MeshBasicMaterial({ color: 0xe6ebf1 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.05;
@@ -1494,6 +1554,7 @@ function createStudio(renderer) {
   const camera = new THREE.PerspectiveCamera(28, 1, 0.01, 20);
   camera.position.set(0.98, 0.56, 2.48);
   camera.lookAt(0, 0, 0);
+  scene.background = createCycloramaTexture() || new THREE.Color(0xebf0f5);
   scene.environment = createEnvironmentMap(renderer);
   const hero = new THREE.Group();
   scene.add(hero);
@@ -1584,7 +1645,7 @@ function createStudio(renderer) {
       camera.updateProjectionMatrix();
       renderer.autoClear = true;
       renderer.setRenderTarget(target);
-      renderer.setClearColor(0x000000, 0);
+      renderer.setClearColor(0xebf0f5, 1);
       renderer.clear(true, true, true);
       renderer.render(scene, camera);
       renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixelBuffer);
@@ -1642,7 +1703,6 @@ function createStudio(renderer) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(hires, 0, 0, width, height);
-        if (desc && desc.family === 'rod') drawRodActionBadge(ctx, desc, width, height);
       }
       const url = canvas.toDataURL('image/png');
       thumbCache.set(key, url);
@@ -1795,7 +1855,7 @@ function createStudio(renderer) {
     }, { passive: false });
 
     fitCanvas();
-    paintStillFigure(still, initialDesc, 'stage');
+    paintStillFigure(still, initialDesc, 'stage', { stageHost: host });
     host.dataset.previewView = state.view;
     if (typeof ResizeObserver !== 'undefined') {
       state.resizeObserver = new ResizeObserver(() => {
@@ -1807,13 +1867,16 @@ function createStudio(renderer) {
     state.frameId = window.requestAnimationFrame(tick);
 
     return {
-      setDescriptor(desc) {
+      setDescriptor(desc, opts = {}) {
         state.desc = desc;
         state.yaw = 0;
         state.pitch = 0;
         state.zoom = 0;
-        paintStillFigure(still, desc, 'stage');
+        paintStillFigure(still, desc, 'stage', { ...opts, stageHost: host });
         if (state.view === '3d') paint();
+      },
+      setStillUrl(url, alt = '') {
+        syncStageStillUrl(still, url, alt, host);
       },
       setView(view) {
         state.view = view === 'still' ? 'still' : '3d';

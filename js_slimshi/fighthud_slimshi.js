@@ -71,6 +71,41 @@ export function createFightHud(h, game) {
     st.id = 'fida-fighthud-ext';
     st.textContent = `
       /* ---------- Instrument Card: Luminous Xuan-Paper & Precision Chronograph ---------- */
+      #fight {
+        backdrop-filter: blur(10px) saturate(155%);
+        -webkit-backdrop-filter: blur(10px) saturate(155%);
+        will-change: transform, opacity;
+        transform: translateZ(0);
+      }
+      #fight:not(.on), #fishbar:not(.on) {
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+      #fight.on {
+        opacity: 1;
+        pointer-events: auto;
+        visibility: visible;
+      }
+      #fishbar.on {
+        opacity: 1;
+        pointer-events: none;
+        visibility: visible;
+      }
+      #hud.revealing #fight,
+      #hud.modal-open #fight {
+        display: flex !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        visibility: hidden !important;
+      }
+      #hud.revealing #fishbar,
+      #hud.modal-open #fishbar {
+        display: block !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        visibility: hidden !important;
+      }
       #hud:not(.portrait) #fight {
         width: min(404px, calc(100vw - 32px));
         padding: 11px 14px 11px 12px;
@@ -79,8 +114,8 @@ export function createFightHud(h, game) {
         background: var(--hud-paper-strong);
         border: 0;
         box-shadow: var(--hud-shadow);
-        backdrop-filter: blur(18px) saturate(155%);
-        -webkit-backdrop-filter: blur(18px) saturate(155%);
+        backdrop-filter: blur(10px) saturate(155%);
+        -webkit-backdrop-filter: blur(10px) saturate(155%);
       }
       #hud.narrow:not(.portrait) #fight {
         width: min(352px, calc(100vw - 24px));
@@ -435,8 +470,10 @@ export function createFightHud(h, game) {
         background: var(--hud-paper-strong);
         border: 0;
         box-shadow: var(--hud-shadow);
-        backdrop-filter: blur(18px) saturate(155%);
-        -webkit-backdrop-filter: blur(18px) saturate(155%);
+        backdrop-filter: blur(10px) saturate(155%);
+        -webkit-backdrop-filter: blur(10px) saturate(155%);
+        will-change: transform, opacity;
+        transform: translateZ(0);
       }
       #fishbar.big { width: min(610px, 68vw); }
       #fishbar .fb-head {
@@ -703,6 +740,10 @@ export function createFightHud(h, game) {
         #fishbar { width: min(590px, 48vw); padding: 10px 18px 11px; }
         #fishbar.big { width: min(700px, 56vw); }
       }
+      #fishbar.kick-a .bar { animation: fbKickA .45s cubic-bezier(.3,1.6,.5,1); }
+      #fishbar.kick-b .bar { animation: fbKickB .45s cubic-bezier(.3,1.6,.5,1); }
+      @keyframes fbKickA { 30% { transform: translateX(-5px) scaleY(1.25); } 60% { transform: translateX(3px); } }
+      @keyframes fbKickB { 30% { transform: translateX(-5px) scaleY(1.25); } 60% { transform: translateX(3px); } }
       @keyframes pumpCue { from { transform: translateY(0); } to { transform: translateY(1.5px); } }
       @keyframes coverFlash { from { opacity: .86; transform: scale(.992); } to { opacity: 1; transform: scale(1.012); } }
     `;
@@ -926,15 +967,20 @@ export function createFightHud(h, game) {
   let ghost = 1, seen = false, runT = 0, landed0 = false, tired0 = false, sx = null, vx = 0, feelKg = 0, onBeat = null;
   let pumpHoldT = 0, heldPumpCls = 'pump-badge', heldPumpTxt = '';
   let tagHoldT = 0, heldTagTxt = '', heldArrowTxt = '';
-  let lastGear = -1, lastEdgeOp = -1;
+  let lastGear = -1, lastEdgeOp = -1, kickAlt = false;
 
   const F = { card, fishbar, edge };
   F.onBeat = (fn) => { onBeat = fn; };
   F.hooked = (c) => { feelKg = c.kind === 'shiba' ? c.fakeKg : c.weightKg * (0.8 + Math.random() * 0.4); };
-  F.run = () => { runT = 1.3; fishbar.classList.remove('kick'); void fishbar.offsetWidth; fishbar.classList.add('kick'); };
+  F.run = () => {
+    runT = 1.3;
+    kickAlt = !kickAlt;
+    fishbar.classList.toggle('kick-a', kickAlt);
+    fishbar.classList.toggle('kick-b', !kickAlt);
+  };
   F.reset = () => {
     card.classList.remove('on', 'hot', 'crit', 'pole');
-    fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'kick');
+    fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'kick', 'kick-a', 'kick-b');
     coverAlert.classList.remove('on');
     abrasionRow.classList.add('hidden');
     setTxt(hookBadgeEl, ''); setCls(hookBadgeEl, 'hook-badge');

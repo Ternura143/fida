@@ -9,7 +9,7 @@ import { createDevTour } from './devtour_slimshi.js';
 const css = `
 #devpanel { position: fixed; left: 14px; top: 92px; bottom: 14px; width: 300px; z-index: 6; overflow: auto; pointer-events: auto;
   background: rgba(10, 16, 18, .9); color: #d8e2dc; border: 1px solid rgba(160, 200, 190, .25); border-radius: 8px;
-  font: 12px/1.45 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif; padding: 10px 12px 14px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+  font-family: var(--serif, "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif); font-size: 12px; line-height: 1.45; padding: 10px 12px 14px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
 #devpanel.hidden { display: none; }
 #devpanel h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: #8fd0c0; letter-spacing: .04em; }
 #devpanel .row { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -31,7 +31,7 @@ const css = `
 #devstats { position: fixed; left: 8px; bottom: 34px; z-index: 6; pointer-events: none;
   font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #cfe8df; background: rgba(8, 14, 16, .78); padding: 4px 10px; border-radius: 4px; }
 /* a slim tab on the left edge, half way down: the one place no HUD piece is laid out */
-#devchip { position: fixed; left: 0; top: 24%; transform: translateY(-50%); z-index: 6; pointer-events: auto; writing-mode: vertical-rl; font: 600 9px/1 system-ui; letter-spacing: .08em;
+#devchip { position: fixed; left: 0; top: 24%; transform: translateY(-50%); z-index: 6; pointer-events: auto; writing-mode: vertical-rl; font-family: var(--sans, "Inter", "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif); font-size: 9px; font-weight: 600; line-height: 1; letter-spacing: .08em;
   color: #0a1012; background: rgba(143,208,192,.85); border: 0; border-radius: 0 4px 4px 0; padding: 7px 1px; width: 11px; cursor: pointer; opacity: .78; }
 #devchip:hover { opacity: 1; }
 `;

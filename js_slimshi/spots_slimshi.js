@@ -323,6 +323,66 @@ function applyLinearNormal(mat, stem, repeat = [1, 1], scale = 1.0) {
   return mat;
 }
 
+let SHARED_BLUESTONE_CURB_MAT = null;
+let SHARED_BLUESTONE_CURB_WET_MAT = null;
+let SHARED_BLUESTONE_CURB_GEO = null;
+
+function bluestoneWaterEdgeCurbMaterial({ wet = false } = {}) {
+  if (wet && SHARED_BLUESTONE_CURB_WET_MAT) return SHARED_BLUESTONE_CURB_WET_MAT;
+  if (!wet && SHARED_BLUESTONE_CURB_MAT) return SHARED_BLUESTONE_CURB_MAT;
+  const base = new THREE.MeshStandardMaterial({
+    map: tex('concrete_albedo_slimshi.jpg', { repeat: 1 }),
+    normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 1, srgb: false }),
+    color: 0xbcc4c6,
+    roughness: 0.84,
+    metalness: 0.03
+  });
+  applyCustomMap(base, 'map', 'shore_wet_mossy_bluestone_curb_albedo_slimshi.jpg', {
+    repeat: [1, 1],
+    srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xe2e7e8); }
+  });
+  applyLinearNormal(base, 'arch_courtyard_stone_normal_map', [1, 1], 0.88);
+  if (wet) {
+    SHARED_BLUESTONE_CURB_WET_MAT = wetRock(base, { waterY: 0, wet: 0.20, moss: 0.14 });
+    return SHARED_BLUESTONE_CURB_WET_MAT;
+  }
+  SHARED_BLUESTONE_CURB_MAT = base;
+  return base;
+}
+
+function buildBluestoneCurbBlocks(blocks) {
+  if (!blocks || !blocks.length) return new THREE.Group();
+  if (!SHARED_BLUESTONE_CURB_GEO) {
+    const g = new THREE.BoxGeometry(1, 1, 1);
+    const uv = g.attributes.uv;
+    // Map top (+Y: 8..11) & front/back faces cleanly onto the 2-slab mossy bluestone curb map
+    for (let k = 8; k < 12; k++) {
+      uv.setXY(k, uv.getX(k) * 0.96 + 0.02, uv.getY(k) * 0.46 + 0.02);
+    }
+    for (let k = 16; k < 24; k++) {
+      uv.setXY(k, uv.getX(k) * 0.96 + 0.02, uv.getY(k) * 0.44 + 0.52);
+    }
+    g.userData = { ...g.userData, shared: true };
+    SHARED_BLUESTONE_CURB_GEO = g;
+  }
+  const mat = bluestoneWaterEdgeCurbMaterial({ wet: true });
+  const im = new THREE.InstancedMesh(SHARED_BLUESTONE_CURB_GEO, mat, blocks.length);
+  const dummy = new THREE.Object3D();
+  blocks.forEach((b, idx) => {
+    dummy.position.set(b.x, b.y, b.z);
+    dummy.rotation.set(b.rx || 0, b.ry || 0, b.rz || 0);
+    dummy.scale.set(b.len || 0.72, b.h || 0.34, b.d || 0.34);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+  });
+  im.castShadow = true;
+  im.receiveShadow = true;
+  im.instanceMatrix.needsUpdate = true;
+  im.computeBoundingSphere();
+  return im;
+}
+
 function courtyardStonePathMaterial(length, width = 1.35) {
   const m = new THREE.MeshStandardMaterial({
     color: 0xd8d3c6,
@@ -947,12 +1007,46 @@ export function buildDitch(ctx) {
   // ground both sides: concrete walkway, asphalt road on the right, rough verge on the left
   const asphalt = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 6 }), color: 0x4a4c4e, roughness: 0.85 });
   const walkway = new THREE.MeshStandardMaterial({ map: tex('concrete_albedo_slimshi.jpg', { repeat: 4 }), normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 4, srgb: false }), color: 0xa8a49a, roughness: 0.9 });
-  const wallBoxMats = [wallMat, wallMat, walkway, walkway, wallMat, wallMat];
+  const canalCurbLipMat = new THREE.MeshStandardMaterial({
+    map: tex('concrete_albedo_slimshi.jpg', { repeat: 1 }),
+    normalMap: tex('concrete_normal_slimshi.jpg', { repeat: 1, srgb: false }),
+    color: 0xbcc4c6,
+    roughness: 0.84,
+    metalness: 0.03
+  });
+  applyCustomMap(canalCurbLipMat, 'map', 'shore_wet_mossy_bluestone_curb_albedo_slimshi.jpg', {
+    repeat: [1, 1],
+    srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xdfe5e6); }
+  });
+  applyLinearNormal(canalCurbLipMat, 'arch_courtyard_stone_normal_map', [1, 1], 0.88);
+  const wallBoxMats = [wallMat, wallMat, canalCurbLipMat, walkway, wallMat, wallMat];
+  const canalSideWallUv = (g, lengthM) => {
+    uvScale(g, lengthM / 3, 1);
+    const uv = g.attributes.uv;
+    // +Y top canal lip (vertices 8..11): tile chiseled mossy bluestone coping along Z every 1.15m
+    const lipTiles = lengthM / 1.15;
+    uv.setXY(8, 0, 0.48);
+    uv.setXY(9, 0, 0.02);
+    uv.setXY(10, lipTiles, 0.48);
+    uv.setXY(11, lipTiles, 0.02);
+    return g;
+  };
   for (const sgn of [-1, 1]) {
-    mk(uvScale(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN / 3, 1), wallBoxMats, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, Z_CENTER);
+    mk(canalSideWallUv(new THREE.BoxGeometry(0.3, TOP - BED + 0.5, LEN), LEN), wallBoxMats, sgn * (W + 0.15), (TOP + BED) / 2 - 0.25, Z_CENTER);
   }
   // Upstream culvert headwall behind the angler so the channel ends cleanly at z = 10
-  mk(uvScale(new THREE.BoxGeometry(W * 2 + 0.6, TOP - BED + 0.5, 0.32), (W * 2 + 0.6) / 3, 1), wallBoxMats, 0, (TOP + BED) / 2 - 0.25, 10.16);
+  {
+    const hwW = W * 2 + 0.6;
+    const hwGeo = uvScale(new THREE.BoxGeometry(hwW, TOP - BED + 0.5, 0.32), hwW / 3, 1);
+    const huv = hwGeo.attributes.uv;
+    const hwTiles = hwW / 1.15;
+    huv.setXY(8, 0, 0.48);
+    huv.setXY(9, hwTiles, 0.48);
+    huv.setXY(10, 0, 0.02);
+    huv.setXY(11, hwTiles, 0.02);
+    mk(hwGeo, wallBoxMats, 0, (TOP + BED) / 2 - 0.25, 10.16);
+  }
   const bed = mk(new THREE.PlaneGeometry(W * 2, LEN), new THREE.MeshStandardMaterial({ map: tex('mud_albedo_slimshi.jpg', { repeat: 1 }), roughness: 1, color: 0x7a7a60 }), 0, BED, Z_CENTER);
   bed.rotation.x = -Math.PI / 2;
   mk(uvScale(new THREE.BoxGeometry(2.4, 0.3, LEN), 1, LEN / 2.4), walkway, W + 0.3 + 1.2, TOP - 0.15, Z_CENTER);
@@ -1393,16 +1487,37 @@ export function buildVilla(ctx) {
   const bed = bakeBed(h, { x: -40, z: -50, w: 80, h: 64 }, 192, 0, 3.8);
   const water = createPond({ size: 300, deep: 0x0a241f, shallow: 0x3d6753, clarity: 0.70, murk: 0.22, wave: 0.45, bed });
   root.add(water.mesh);
-  // stone edging around the pond
+  // stone edging & chiseled mossy bluestone water-edge curb collar around the Jiangnan pond
   const edge = [];
+  const villaCurbs = [];
   for (let i = 0; i < 140; i++) {
     const a = (i / 140) * Math.PI * 2;
     const R = 1 + Math.sin(a * 3 + 1) * 0.08 + Math.sin(a * 5) * 0.04;
     const x = cx + Math.cos(a) * rx * R * 1.01, z = cz + Math.sin(a) * rz * R * 1.01;
     if (z > -4 && Math.abs(x) < 2.5) continue;      // the deck goes here
     edge.push({ x, y: 0.05, z, ry: rng() * 6, s: 0.35 + rng() * 0.3 });
+    if (i % 2 === 0) {
+      const aNext = ((i + 1) / 140) * Math.PI * 2;
+      const RNext = 1 + Math.sin(aNext * 3 + 1) * 0.08 + Math.sin(aNext * 5) * 0.04;
+      const tx = Math.cos(aNext) * rx * RNext - Math.cos(a) * rx * R;
+      const tz = Math.sin(aNext) * rz * RNext - Math.sin(a) * rz * R;
+      villaCurbs.push({
+        x: cx + Math.cos(a) * rx * R * 1.005,
+        y: 0.09,
+        z: cz + Math.sin(a) * rz * R * 1.005,
+        ry: Math.atan2(-tz, tx),
+        len: 1.06,
+        h: 0.34,
+        d: 0.36
+      });
+    }
+  }
+  // Framing bluestone abutment curbs right beside the angler's timber deck shoreZ = -2.3
+  for (const sx of [-1.52, 1.52]) {
+    villaCurbs.push({ x: sx, y: 0.14, z: -2.32, ry: sx * 0.08, len: 0.88, h: 0.36, d: 0.38 });
   }
   root.add(scanRocks(edge.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.25 }));
+  root.add(buildBluestoneCurbBlocks(villaCurbs));
   // the deck where you sit
   const swim = PL.fishingPlatform({ shoreZ: -2.3, height: 0.42, width: 2.2, depth: 2.8 });
   root.add(swim.group);
@@ -2225,6 +2340,7 @@ export function buildNeighbor(ctx) {
   const water = createPond({ size: 200, deep: 0x0b3028, shallow: 0x3f745e, clarity: 0.68, murk: 0.30, wave: 0.33, bed });
   root.add(water.mesh);
   const stones = [];
+  const neighborCurbs = [];
   for (let i = 0; i < 70; i++) {
     const a = (i / 70) * Math.PI * 2;
     const ry0 = rng() * 6, sRand = rng();
@@ -2238,8 +2354,21 @@ export function buildNeighbor(ctx) {
       s: frontGap ? (0.18 + sRand * 0.05) : (0.25 + sRand * 0.15),
       sy: frontGap ? 0.42 : 1.0
     });
+    const tx = -Math.sin(a) * R;
+    const tz = Math.cos(a) * RZ;
+    const segLen = (Math.hypot(tx, tz) * Math.PI * 2) / 70 * 1.06;
+    neighborCurbs.push({
+      x: cx + Math.cos(a) * R * 1.018,
+      y: frontGap ? 0.08 : 0.10,
+      z: cz + Math.sin(a) * RZ * 1.018,
+      ry: Math.atan2(-tz, tx),
+      len: segLen,
+      h: frontGap ? 0.34 : 0.36,
+      d: frontGap ? 0.38 : 0.32
+    });
   }
   root.add(scanRocks(stones.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.2 }));
+  root.add(buildBluestoneCurbBlocks(neighborCurbs));
   // the owner's house, its back door onto the pond; set on the lowest ground under it
   const house = patchJiangnanArchitecture(PL.farmhouse({ w: 13, d: 8 }));
   { let lo = 1e9; for (let x = -6.5; x <= 6.5; x += 1) for (let z = -21; z <= -13; z += 1) lo = Math.min(lo, h(x, z)); house.position.set(0, lo - 0.05, -19); }

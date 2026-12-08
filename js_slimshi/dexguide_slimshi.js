@@ -2,6 +2,7 @@
    Follows slim-web-design: Overview -> Facet Filters (with live counts) -> Master-Detail Item.
    Soft pastel capsules, rounded borderless cards, clip-path progress bars, and jelly spring motion. */
 
+import * as THREE from 'three';
 import {
   SPECIES, SPOTS, MODES, RARITY, BAITS, LURES, FLIES,
   LINES, ROD_POWERS, BAITFISH, MARKET, JUNK, SPECIALS, ACHIEVEMENTS
@@ -10,6 +11,7 @@ import { profile, save, isDev, spotOpen } from './profile_slimshi.js';
 import { conditions } from './conditions_slimshi.js';
 import { DISH_BUFFS, dishesFor, dishName } from './dishes_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
+import { buildFish } from './fish_slimshi.js';
 import {
   dexCardUrl as customSpeciesCardUrl,
   dexHeaderUrl,
@@ -20,6 +22,7 @@ import {
   RARE_FISH_KING_CREST_URL
 } from './customtex_slimshi.js';
 import { springPop } from './slimui_slimshi.js';
+import { createCuteFishBar, showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
 
 export { customSpeciesCardUrl };
 
@@ -450,15 +453,18 @@ export function injectDexGuideStyles() {
   st.textContent = `
     #ui .modal > .paper.fida-dex-paper {
       position: relative;
+      min-height: 0;
       min-width: 0;
       width: min(1080px, 100%) !important;
-      max-height: min(880px, calc(100dvh - 24px));
-      padding: 20px 22px 18px;
+      max-height: min(880px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px));
+      padding: 20px 22px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
       display: flex;
       flex-direction: column;
       gap: 12px;
       overflow-x: hidden;
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
       overscroll-behavior: contain;
     }
     #ui .modal > .paper.fida-dex-paper > .x {
@@ -481,13 +487,15 @@ export function injectDexGuideStyles() {
     @media (max-width: 840px), (max-height: 700px) {
       #ui .modal > .paper.fida-dex-paper {
         display: block;
-        max-height: calc(100dvh - 20px);
-        padding: 14px 14px 16px;
+        max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
+        padding: 12px 14px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
         overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y;
       }
       #ui .modal > .paper.fida-dex-paper > .dg-banner,
       #ui .modal > .paper.fida-dex-paper > .dg-facets {
-        margin-bottom: 10px;
+        margin-bottom: 8px;
       }
     }
 
@@ -758,12 +766,23 @@ export function injectDexGuideStyles() {
       display: grid;
       grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
       gap: 14px;
+      align-items: start;
       min-height: 0;
       flex: 1 1 auto;
     }
-    @media (max-width: 840px) {
+    @media (max-width: 640px) {
       .dg-workspace {
         grid-template-columns: minmax(0, 1fr);
+      }
+    }
+    @media (min-width: 641px) and (max-width: 860px) {
+      .dg-workspace {
+        grid-template-columns: minmax(224px, 276px) minmax(0, 1fr);
+        gap: 10px;
+      }
+      .dg-hero {
+        grid-template-columns: 1fr;
+        gap: 10px;
       }
     }
 
@@ -801,6 +820,9 @@ export function injectDexGuideStyles() {
       max-height: 520px;
     }
     @media (max-width: 840px), (max-height: 700px) {
+      .dg-gallery-col {
+        overflow: visible;
+      }
       .dg-gallery {
         grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
         max-height: none;
@@ -997,7 +1019,7 @@ export function injectDexGuideStyles() {
     @media (max-width: 840px), (max-height: 700px) {
       .dg-detail {
         max-height: none;
-        overflow-y: visible;
+        overflow: visible;
       }
     }
 
@@ -1028,6 +1050,38 @@ export function injectDexGuideStyles() {
       max-height: 148px;
       object-fit: cover;
       display: block;
+    }
+    .dg-specimen-canvas {
+      width: 100%;
+      height: 148px;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+    .dg-specimen-canvas:active {
+      cursor: grabbing;
+    }
+    .dg-hero-art.locked .dg-specimen-canvas {
+      filter: brightness(0.14) contrast(1.15) opacity(0.76);
+    }
+    .dg-art-loader {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: grid;
+      place-items: center;
+      padding: 6px;
+      background: linear-gradient(180deg, rgba(252,254,255,.92), rgba(238,248,252,.88));
+      pointer-events: none;
+      transition: opacity .18s ease;
+    }
+    .dg-art-loader.is-out {
+      opacity: 0;
+    }
+    .dg-3d-toggle.on {
+      background: linear-gradient(135deg, #2d6f96, #3d8c7c);
+      color: #ffffff;
+      border-color: transparent;
     }
     .dg-hero-stamp {
       position: absolute;
@@ -1291,21 +1345,75 @@ export function injectDexGuideStyles() {
     .dg-mobile-back {
       display: none;
     }
-    @media (max-width: 760px) {
+    @media (max-width: 680px), (max-height: 500px) {
+      .dg-mode-switch,
+      .dg-facet-row {
+        display: flex;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        overflow-y: hidden !important;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-x;
+        scrollbar-width: none;
+        gap: 6px;
+        padding-bottom: 2px;
+        flex-shrink: 0;
+        max-width: 100%;
+      }
+      .dg-mode-switch::-webkit-scrollbar,
+      .dg-facet-row::-webkit-scrollbar {
+        display: none;
+      }
+      .dg-mode-btn,
+      .dg-pill,
+      .dg-facet-label,
+      .dg-divider-dot {
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      .dg-search-wrap {
+        flex: 0 0 auto;
+      }
+    }
+    @media (max-height: 500px) {
+      #ui .modal > .paper.fida-dex-paper {
+        max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 14px);
+        padding: 10px 12px max(14px, env(safe-area-inset-bottom, 0px));
+        border-radius: 20px;
+      }
+      #ui .modal > .paper.fida-dex-paper > .x {
+        top: 8px;
+        right: 10px;
+      }
+      .dg-banner {
+        padding: 9px 50px 9px 12px;
+        border-radius: 15px;
+      }
+      .dg-title-group h2 {
+        font-size: 18px !important;
+      }
+      .dg-smart-pill {
+        display: none;
+      }
+      .dg-facets {
+        gap: 5px;
+      }
+    }
+    @media (max-width: 640px) {
       #ui .modal > .paper.fida-dex-paper {
         width: 100% !important;
         max-width: 100%;
-        max-height: 90dvh;
+        max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
         align-self: end;
-        padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+        padding: 12px 12px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
         border-radius: 22px 22px 0 0;
       }
       .dg-banner {
         border-radius: 18px;
-        padding: 12px 50px 12px 14px;
+        padding: 10px 50px 10px 12px;
       }
       .dg-title-group h2 {
-        font-size: 21px !important;
+        font-size: 19.5px !important;
       }
       .dg-prog-pill,
       .dg-mode-btn,
@@ -1314,17 +1422,20 @@ export function injectDexGuideStyles() {
       .dg-search {
         font-size: 12px;
       }
+      .dg-smart-pill {
+        margin-top: 7px;
+        padding: 6px 10px;
+      }
+      .dg-search-row {
+        display: flex;
+        width: 100%;
+      }
       .dg-search-wrap {
         margin-left: 0;
         width: 100%;
       }
       .dg-search {
-        width: 100%;
-      }
-      .dg-facet-row {
-        flex-wrap: wrap;
-        overflow: visible;
-        padding-bottom: 2px;
+        width: 100% !important;
       }
       .dg-workspace {
         gap: 10px;
@@ -1350,7 +1461,7 @@ export function injectDexGuideStyles() {
         border-radius: 14px;
       }
       .dg-card-art {
-        height: 66px;
+        height: 64px;
       }
       .dg-card-title {
         font-size: 12px;
@@ -1360,7 +1471,7 @@ export function injectDexGuideStyles() {
       }
       .dg-detail {
         border-radius: 20px;
-        padding: 14px;
+        padding: 13px;
         font-size: 14px;
       }
       .dg-mobile-back {
@@ -1422,9 +1533,225 @@ export function createDexGuide(game, ui) {
     win: 'all',
     q: '',
     selectedId: 'crucian',
-    mobileFocus: false
+    mobileFocus: false,
+    specimen3d: false
   };
-  const phoneLayout = () => window.innerWidth <= 760;
+  const phoneLayout = () => window.innerWidth <= 640;
+
+  /* Lightweight offscreen 3D fish specimen viewer reusing the shared WebGLRenderer (zero extra context) */
+  let specRT = null;
+  let specScene = null;
+  let specCam = null;
+  let specPivot = null;
+  let specFish = null;
+  let specRaf = 0;
+  let specPixBuf = null;
+  let specImgData = null;
+  let specCleanupDrag = null;
+  let specBuildToken = 0;
+
+  function stopSpecimenViewer() {
+    specBuildToken++;
+    if (specRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(specRaf);
+      specRaf = 0;
+    }
+    if (specCleanupDrag) {
+      specCleanupDrag();
+      specCleanupDrag = null;
+    }
+    if (specFish) {
+      if (specPivot) specPivot.remove(specFish.group);
+      if (specFish.dispose) specFish.dispose();
+      specFish = null;
+    }
+  }
+
+  function ensureSpecimenRig() {
+    if (specScene) return;
+    specScene = new THREE.Scene();
+    specScene.background = new THREE.Color(0xedf5fa);
+    specCam = new THREE.PerspectiveCamera(32, 360 / 280, 0.05, 20);
+    specPivot = new THREE.Group();
+    specScene.add(specPivot);
+    const key = new THREE.DirectionalLight(0xfffaf0, 2.2);
+    key.position.set(1.8, 2.4, 2.6);
+    specScene.add(key);
+    const fill = new THREE.DirectionalLight(0xcce8f8, 1.15);
+    fill.position.set(-2.0, 0.6, 1.8);
+    specScene.add(fill);
+    const rim = new THREE.DirectionalLight(0x9ee6d4, 0.9);
+    rim.position.set(0, -1.6, -2.2);
+    specScene.add(rim);
+    specScene.add(new THREE.HemisphereLight(0xf6fbff, 0x8fb2c9, 0.95));
+  }
+
+  function mountSpecimen3D(artBox, sp, zh) {
+    stopSpecimenViewer();
+    const renderer = game && game.engine && game.engine.renderer;
+    if (!renderer) return false;
+    ensureSpecimenRig();
+
+    const W = 360, H = 280;
+    if (!specRT) {
+      specRT = new THREE.WebGLRenderTarget(W, H, {
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      specPixBuf = new Uint8Array(W * H * 4);
+    }
+
+    const cvs = document.createElement('canvas');
+    cvs.className = 'dg-specimen-canvas';
+    cvs.width = W;
+    cvs.height = H;
+    artBox.prepend(cvs);
+    const ctx2d = cvs.getContext('2d');
+    if (!ctx2d) return false;
+    if (!specImgData || specImgData.width !== W) {
+      specImgData = ctx2d.createImageData(W, H);
+    }
+
+    let yaw = 0.42;
+    let pitch = 0.10;
+    let camDist = 1.65;
+    let dragId = null;
+    let lastX = 0, lastY = 0;
+    let lastRenderAt = 0;
+    const token = ++specBuildToken;
+
+    const loaderWrap = elH('div', { class: 'dg-art-loader' });
+    const bar = createCuteFishBar(loaderWrap, {
+      mini: true,
+      compact: true,
+      variant: 'inline',
+      progress: 0.18,
+      creepCap: 0.92,
+      creepRate: 3.2,
+      title: zh ? '正在翻阅水墨鱼谱 · 唤醒 3D 鱼模…' : 'Waking 3D Fish Specimen…',
+      subtitle: '',
+      kicker: ''
+    });
+    artBox.append(loaderWrap);
+
+    const renderOnce = (nowMs) => {
+      if (!specFish || !cvs.isConnected) return;
+      const tSec = nowMs * 0.001;
+      if (specFish.swim) specFish.swim(tSec, { speed: 0.38 });
+      specPivot.rotation.set(pitch, yaw, 0);
+      specCam.position.set(0, 0.02, camDist);
+      specCam.lookAt(0, 0, 0);
+
+      const prevTarget = renderer.getRenderTarget();
+      const prevAutoClear = renderer.autoClear;
+      try {
+        renderer.autoClear = true;
+        renderer.setRenderTarget(specRT);
+        renderer.clear(true, true, false);
+        renderer.render(specScene, specCam);
+        renderer.readRenderTargetPixels(specRT, 0, 0, W, H, specPixBuf);
+      } finally {
+        renderer.setRenderTarget(prevTarget);
+        renderer.autoClear = prevAutoClear;
+      }
+
+      const dst = specImgData.data;
+      const rowStride = W * 4;
+      for (let y = 0; y < H; y++) {
+        const srcOff = (H - 1 - y) * rowStride;
+        const dstOff = y * rowStride;
+        dst.set(specPixBuf.subarray(srcOff, srcOff + rowStride), dstOff);
+      }
+      ctx2d.putImageData(specImgData, 0, 0);
+    };
+
+    const onDown = (e) => {
+      dragId = e.pointerId;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (cvs.setPointerCapture) {
+        try { cvs.setPointerCapture(dragId); } catch (_) {}
+      }
+    };
+    const onMove = (e) => {
+      if (dragId == null || e.pointerId !== dragId) return;
+      yaw += (e.clientX - lastX) * 0.013;
+      pitch = Math.max(-0.55, Math.min(0.55, pitch + (e.clientY - lastY) * 0.009));
+      lastX = e.clientX;
+      lastY = e.clientY;
+      renderOnce(performance.now());
+    };
+    const onUp = (e) => {
+      if (dragId != null && e.pointerId === dragId) {
+        try { if (cvs.releasePointerCapture) cvs.releasePointerCapture(dragId); } catch (_) {}
+        dragId = null;
+      }
+    };
+    cvs.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    specCleanupDrag = () => {
+      cvs.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    setTimeout(() => {
+      if (token !== specBuildToken || !cvs.isConnected) {
+        bar.destroy();
+        loaderWrap.remove();
+        return;
+      }
+      try {
+        const built = buildFish(sp.look || 'crucian', { detail: 0.65 });
+        specFish = built;
+        built.group.position.set(0, 0, 0);
+        built.group.rotation.set(0, Math.PI * 0.5, 0);
+        specPivot.add(built.group);
+        built.group.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(built.group);
+        const sz = box.getSize(new THREE.Vector3());
+        const ctr = box.getCenter(new THREE.Vector3());
+        built.group.position.sub(ctr);
+        const maxSpan = Math.max(0.18, sz.x, sz.y * 1.35, sz.z);
+        camDist = Math.max(0.55, maxSpan * 1.55);
+        renderOnce(performance.now());
+      } catch (err) {
+        console.warn('dex 3d specimen failed:', err);
+      }
+
+      const settleMs = isFastProbeMode() ? 0 : 210;
+      setTimeout(() => {
+        if (token !== specBuildToken) {
+          bar.destroy();
+          loaderWrap.remove();
+          return;
+        }
+        bar.finish().then(() => {
+          loaderWrap.classList.add('is-out');
+          setTimeout(() => {
+            bar.destroy();
+            loaderWrap.remove();
+          }, 160);
+        });
+      }, settleMs);
+
+      const loop = (ts) => {
+        if (token !== specBuildToken || !cvs.isConnected) return;
+        if (dragId == null && ts - lastRenderAt >= 45) {
+          yaw += 0.022;
+          lastRenderAt = ts;
+          renderOnce(ts);
+        }
+        specRaf = requestAnimationFrame(loop);
+      };
+      specRaf = requestAnimationFrame(loop);
+    }, 16);
+
+    return true;
+  }
 
   function currentSwimRecommendation(zh, onPickSpecies) {
     const curSpotId = (game && game.spotDef && game.spotDef.id) || profile.lastSpot || 'reservoir';
@@ -1526,6 +1853,8 @@ export function createDexGuide(game, ui) {
     }
 
     ui.modal((paper, closeDex) => {
+      state.mobileFocus = false;
+      paper.id = 'dex';
       paper.classList.add('fida-dex-paper');
       const zh = zhNow();
 
@@ -1583,8 +1912,9 @@ export function createDexGuide(game, ui) {
         elH('span', { class: 'dg-search-ic' }, '🔍'),
         searchInput
       );
+      const searchRow = elH('div', { class: 'dg-search-row', style: { display: 'none' } });
 
-      facetsEl.append(ecoRow, spotWinRow);
+      facetsEl.append(ecoRow, spotWinRow, searchRow);
 
       const galleryHead = elH('div', { class: 'dg-gallery-head' });
       const galleryGrid = elH('div', { class: 'dg-gallery' });
@@ -1650,7 +1980,13 @@ export function createDexGuide(game, ui) {
           }, `${cat.icon} ${zh ? cat.zh : cat.en}`, elH('i', { class: 'dg-cnt' }, cnt));
           ecoRow.append(btn);
         }
-        ecoRow.append(searchWrap);
+        if (phoneLayout()) {
+          searchRow.style.display = 'flex';
+          if (searchWrap.parentElement !== searchRow) searchRow.append(searchWrap);
+        } else {
+          searchRow.style.display = 'none';
+          ecoRow.append(searchWrap);
+        }
 
         spotWinRow.innerHTML = '';
         spotWinRow.append(elH('span', { class: 'dg-facet-label' }, zh ? '钓场分布' : 'Spot'));
@@ -1720,13 +2056,16 @@ export function createDexGuide(game, ui) {
         const hasKingRecord = Boolean(unlocked && ((d.bestQ || 0) >= 88 || (d.best > 0 && d.best >= maxKg * 0.80 && (sp.rarity || 0) >= 3)));
         const showKingCrest = isKingSpecies || hasKingRecord;
 
-        // 1) Hero Illustration + PB Trio
+        // 1) Hero Illustration / Interactive 3D Specimen Viewer + PB Trio
+        stopSpecimenViewer();
+        const artImg = (!state.specimen3d && artUrl) ? elH('img', {
+          src: artUrl,
+          alt: zh ? sp.zh : sp.en,
+          onerror: (e) => { e.currentTarget.style.display = 'none'; }
+        }) : null;
+
         const artBox = elH('div', { class: `dg-hero-art ${unlocked ? '' : 'locked'}` },
-          artUrl && elH('img', {
-            src: artUrl,
-            alt: zh ? sp.zh : sp.en,
-            onerror: (e) => { e.currentTarget.style.display = 'none'; }
-          }),
+          artImg,
           showKingCrest && RARE_FISH_KING_CREST_URL && elH('img', {
             class: 'dg-hero-king-crest',
             src: RARE_FISH_KING_CREST_URL,
@@ -1734,11 +2073,60 @@ export function createDexGuide(game, ui) {
             onerror: (e) => { e.currentTarget.remove(); }
           }),
           elH('span', { class: 'dg-hero-stamp' },
-            unlocked
-              ? (zh ? '✨ 已点亮博物插画' : '✨ Illustrated')
-              : (zh ? '🖌️ 水墨剪影 · 首钓点亮' : '🖌️ Silhouette · Catch to Reveal')
+            state.specimen3d
+              ? (zh ? '🐟 拖拽旋转 3D 鱼模' : '🐟 Drag to Orbit 3D')
+              : (unlocked
+                  ? (zh ? '✨ 已点亮博物插画' : '✨ Illustrated')
+                  : (zh ? '🖌️ 水墨剪影 · 首钓点亮' : '🖌️ Silhouette · Catch to Reveal'))
           )
         );
+
+        if (state.specimen3d) {
+          mountSpecimen3D(artBox, sp, zh);
+        } else if (artImg && !artImg.complete && !isFastProbeMode()) {
+          const imgLoader = elH('div', { class: 'dg-art-loader' });
+          const imgBar = createCuteFishBar(imgLoader, {
+            mini: true,
+            compact: true,
+            variant: 'inline',
+            progress: 0.22,
+            creepCap: 0.92,
+            creepRate: 2.8,
+            title: zh ? '正在展开水墨鱼拓…' : 'Unfolding Fish Scroll…',
+            subtitle: '',
+            kicker: ''
+          });
+          artBox.append(imgLoader);
+          let imgSettled = false;
+          const finishImgBar = () => {
+            if (imgSettled) return;
+            imgSettled = true;
+            imgBar.finish().then(() => {
+              imgLoader.classList.add('is-out');
+              setTimeout(() => {
+                imgBar.destroy();
+                imgLoader.remove();
+              }, 150);
+            });
+          };
+          artImg.addEventListener('load', finishImgBar, { once: true });
+          artImg.addEventListener('error', finishImgBar, { once: true });
+          setTimeout(finishImgBar, 650);
+        }
+
+        const specToggleBtn = (game && game.engine && game.engine.renderer) ? elH('span', { class: 'tiny-ok', style: { display: 'inline-flex' } },
+          elH('button', {
+            type: 'button',
+            class: `dg-go-mini dg-3d-toggle ${state.specimen3d ? 'on' : ''}`,
+            onclick: (e) => {
+              springPop(e.currentTarget, 0.92, 1.06);
+              state.specimen3d = !state.specimen3d;
+              renderDetail(id);
+            }
+          }, state.specimen3d
+            ? (zh ? '🖼️ 切回画卷' : '🖼️ 2D Scroll')
+            : (zh ? '🐟 3D 鱼模' : '🐟 3D Model'))
+        ) : null;
 
         const devBtn = isDev ? elH('button', {
           type: 'button',
@@ -1758,6 +2146,7 @@ export function createDexGuide(game, ui) {
               elH('div', { class: 'dg-hero-title-row' },
                 elH('h3', {}, zh ? sp.zh : sp.en),
                 elH('span', { class: 'dg-hero-en' }, zh ? sp.en : sp.zh),
+                specToggleBtn,
                 devBtn
               ),
               elH('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px' } },
@@ -2179,12 +2568,26 @@ export function createDexGuide(game, ui) {
           renderGalleryAndDetail(scrollToSelected);
         } else {
           bodyHost.append(curiosPane);
+          stopSpecimenViewer();
           renderCurios();
         }
       }
 
       renderAll(true);
-    }, { wide: true });
+      void showCuteSceneLoader({
+        id: 'dex',
+        title: zh ? '正在翻阅水墨鱼谱 · 唤醒 3D 鱼模…' : 'Opening Song-Ink Fish Guide · Waking 3D Specimen…',
+        subtitle: zh ? '正在装帧四十一品鱼拓与天时水文攻略' : 'Preparing 41 species cards & angling field notes',
+        kicker: 'NATURALIST COMPENDIUM',
+        minMs: 280
+      });
+    }, {
+      wide: true,
+      onClose: () => {
+        stopSpecimenViewer();
+        dismissAllSceneLoaders();
+      }
+    });
   }
 
   return { open };

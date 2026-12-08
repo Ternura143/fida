@@ -1425,6 +1425,28 @@ export function createAquarium(engine) {
     syncShibaHomePose(isPond);
   }
 
+  let frameWaiters = [];
+  aq.rebuildSeq = 0;
+  aq.waitReadyFrames = (need = 2) => new Promise((resolve) => {
+    let left = Math.max(1, need | 0);
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve(aq);
+    };
+    const timer = setTimeout(done, 160);
+    frameWaiters.push(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearTimeout(timer);
+        done();
+        return true;
+      }
+      return false;
+    });
+  });
+
   aq.playWalkIn = (duration = 1.0) => {
     walkIn.active = true;
     walkIn.elapsed = 0;
@@ -1512,6 +1534,7 @@ export function createAquarium(engine) {
   };
 
   function rebuildFishModels() {
+    aq.rebuildSeq = (aq.rebuildSeq || 0) + 1;
     aq.focused = null;
     for (const p of pellets) { p.active = false; p.mesh.visible = false; }
     aq.fish.forEach((f) => {
@@ -2094,6 +2117,9 @@ export function createAquarium(engine) {
       tankSurface.material.normalMap.offset.set(aq.t * 0.02, aq.t * 0.015);
     } else {
       pondSurface.material.normalMap.offset.set(aq.t * 0.016, -aq.t * 0.012);
+    }
+    if (frameWaiters.length) {
+      frameWaiters = frameWaiters.filter((fn) => !fn());
     }
   };
 

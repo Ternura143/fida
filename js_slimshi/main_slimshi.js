@@ -30,6 +30,7 @@ import {
 } from './customtex_slimshi.js';
 import { setFishAssetMutationDefer, flushDeferredFishAssetWork, setFishPerfHints } from './fish_slimshi.js';
 import { installQualityAdvisor } from './quality_advisor_slimshi.js';
+import { showCuteSceneLoader } from './fishloader_slimshi.js';
 
 const params = new URLSearchParams(location.search);
 if (params.get('lang')) profile.settings.lang = params.get('lang');
@@ -143,12 +144,59 @@ markBootPhase('advisor-ready');
 let createDevPanelFactory = null;
 let devPanel = null;
 let photo = null;
-let meta = { update() {}, open() {}, tourList() {} };
+let optionalSystemsPromise = null;
+let dexGuideRef = null;
+const fallbackDex = ui.dex;
+let meta = {
+  update() {},
+  open(...args) {
+    const zh = profile.settings.lang !== 'en';
+    void showCuteSceneLoader({
+      id: 'meta-open',
+      blockWhilePending: true,
+      title: zh ? '正在展开悬赏卷轴 · 点验今日目标…' : 'Unfolding Quest Scroll & Daily Goals…',
+      subtitle: zh ? '正在载入垂钓悬赏与赛事进度' : 'Loading angling quests & tourney ledger',
+      kicker: 'ANGLING QUESTS',
+      minMs: 260
+    }, () => ensureOptionalSystems()).then(() => {
+      if (meta && meta.open && meta !== ui.meta) return;
+      if (ui.meta && ui.meta.__live && ui.meta.open) ui.meta.open(...args);
+    });
+  },
+  tourList(...args) {
+    const zh = profile.settings.lang !== 'en';
+    void showCuteSceneLoader({
+      id: 'tour-open',
+      blockWhilePending: true,
+      title: zh ? '正在搭设锦标赛擂台 · 核对赛程榜单…' : 'Setting Up Tournament Stage…',
+      subtitle: zh ? '正在载入水域锦标赛席位' : 'Loading tournament brackets',
+      kicker: 'TOURNAMENT',
+      minMs: 260
+    }, () => ensureOptionalSystems()).then(() => {
+      if (ui.meta && ui.meta.__live && ui.meta.tourList) ui.meta.tourList(...args);
+    });
+  }
+};
 let music = { on: profile.settings.music !== false, update() {}, win() {} };
 ui.photo = photo;
 ui.meta = meta;
 ui.music = music;
-ui.dex = () => null;
+ui.dex = (initialOpts = null) => {
+  if (dexGuideRef) return dexGuideRef.open(initialOpts);
+  const zh = profile.settings.lang !== 'en';
+  void showCuteSceneLoader({
+    id: 'dex-lazy',
+    blockWhilePending: true,
+    title: zh ? '正在翻阅水墨鱼谱 · 唤醒 3D 鱼模…' : 'Opening Song-Ink Fish Guide · Waking 3D Specimen…',
+    subtitle: zh ? '正在载入垂钓博物志与鱼拓卷轴' : 'Loading Naturalist Field Guide modules',
+    kicker: 'NATURALIST COMPENDIUM',
+    minMs: 280
+  }, () => ensureOptionalSystems()).then(() => {
+    if (dexGuideRef) dexGuideRef.open(initialOpts);
+    else if (typeof fallbackDex === 'function') fallbackDex();
+  });
+  return null;
+};
 async function ensureDevPanel(active = false) {
   if (!isDev && !active) return null;
   if (!createDevPanelFactory) {
@@ -169,7 +217,6 @@ setSound(profile.settings.sound, profile.settings.volume);
 async function loadOptionalSystems() {
   markBootPhase('optional-start');
   await idleYield();
-  import('./fishloader_slimshi.js').catch(() => null);
   const [photoMod, metaMod, musicMod, dexMod] = await Promise.all([
     import('./photo_slimshi.js'),
     import('./meta_slimshi.js'),
@@ -179,14 +226,46 @@ async function loadOptionalSystems() {
   markBootPhase('optional-ui');
   photo = photoMod.createPhoto(game, engine, ui);
   ui.photo = photo;
-  meta = metaMod.createMeta(game, ui);
+  const rawMeta = metaMod.createMeta(game, ui);
+  const origMetaOpen = rawMeta.open ? rawMeta.open.bind(rawMeta) : null;
+  const origTourList = rawMeta.tourList ? rawMeta.tourList.bind(rawMeta) : null;
+  if (origMetaOpen) {
+    rawMeta.open = (...args) => {
+      const zh = profile.settings.lang !== 'en';
+      const res = origMetaOpen(...args);
+      void showCuteSceneLoader({
+        id: 'meta-open',
+        title: zh ? '正在展开悬赏卷轴 · 点验今日目标…' : 'Unfolding Quest Scroll & Daily Goals…',
+        subtitle: zh ? '正在点染悬赏任务与成就进度' : 'Preparing daily quests & milestones',
+        kicker: 'ANGLING QUESTS',
+        minMs: 240
+      });
+      return res;
+    };
+  }
+  if (origTourList) {
+    rawMeta.tourList = (...args) => {
+      const zh = profile.settings.lang !== 'en';
+      const res = origTourList(...args);
+      void showCuteSceneLoader({
+        id: 'tour-open',
+        title: zh ? '正在搭设锦标赛擂台 · 核对赛程榜单…' : 'Setting Up Tournament Stage…',
+        subtitle: zh ? '正在同步水域竞技积分席' : 'Preparing live tournament standings',
+        kicker: 'TOURNAMENT',
+        minMs: 240
+      });
+      return res;
+    };
+  }
+  rawMeta.__live = true;
+  meta = rawMeta;
   ui.meta = meta;
   const liveMusic = musicMod.createMusic();
   liveMusic.on = profile.settings.music !== false;
   music = liveMusic;
   ui.music = music;
-  const dexGuide = dexMod.createDexGuide(game, ui);
-  ui.dex = dexGuide.open;
+  dexGuideRef = dexMod.createDexGuide(game, ui);
+  ui.dex = dexGuideRef.open;
   if (typeof window !== 'undefined' && window.__fida) {
     window.__fida.photo = photo;
     window.__fida.meta = meta;
@@ -405,6 +484,15 @@ window.__fida = {
     };
   }
 };
+function ensureOptionalSystems() {
+  if (!optionalSystemsPromise) {
+    optionalSystemsPromise = loadOptionalSystems().catch((err) => {
+      console.warn(err);
+      return null;
+    });
+  }
+  return optionalSystemsPromise;
+}
 setTimeout(() => {
-  void loadOptionalSystems();
+  void ensureOptionalSystems();
 }, 0);

@@ -20,6 +20,7 @@ import { sign } from './props_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { dexCardUrl, dishCardUrl } from './customtex_slimshi.js';
 import { renderLeaderboardViz, renderPondsEcoHeader, renderPondRichnessMeter, invalidateLeaderboardVizCache } from './leaderboard_viz_slimshi.js';
+import { createCuteFishBar, showCuteSceneLoader, dismissAllSceneLoaders, ensureSocialLoadingEnhancement } from './fishloader_slimshi.js';
 
 const { profile, save, makeFish, exportCloudSave, applyCloudSave, resetForAccount } = P;
 const zh = () => profile.settings.lang !== 'en';
@@ -470,13 +471,26 @@ function createAuthProgressTelemetry(h, { initialStage = 'connect', subNote = ''
   const titleTxtEl = h('span', { class: 'so-ap-title-txt' });
   const pctEl = h('span', { class: 'so-ap-pct' }, '8%');
   const fillEl = h('i', { class: 'so-ap-fill', style: { '--ap-scale': '0.08' } });
+  const fishHost = h('div', { class: 'so-auth-fish-host' });
   const stepEls = AUTH_STEP_PILLS.map((p) => h('span', { class: 'so-ap-step' }, tr(p.zh, p.en)));
   const subEl = h('div', { class: 'so-ap-sub' });
-  const root = h('div', { class: 'so-auth-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '8' },
-    h('div', { class: 'so-ap-head' },
+  const initSpec = AUTH_STAGE_SPECS[initialStage] || AUTH_STAGE_SPECS.connect;
+  const cuteBar = createCuteFishBar(fishHost, {
+    mini: true,
+    compact: true,
+    variant: 'inline',
+    strictProgress: true,
+    progress: initSpec.floor / 100,
+    title: tr(initSpec.zh, initSpec.en),
+    subtitle: '',
+    kicker: ''
+  });
+  const root = h('div', { class: 'so-auth-prog so-auth-prog--cute', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '8' },
+    fishHost,
+    h('div', { class: 'so-ap-head', 'aria-hidden': 'true' },
       h('span', { class: 'so-ap-title' }, spinEl, titleTxtEl),
       pctEl),
-    h('div', { class: 'so-ap-track' }, fillEl),
+    h('div', { class: 'so-ap-track', 'aria-hidden': 'true' }, fillEl),
     h('div', { class: 'so-ap-steps' }, stepEls),
     subEl);
 
@@ -499,6 +513,7 @@ function createAuthProgressTelemetry(h, { initialStage = 'connect', subNote = ''
     if (titleStr !== lastTitleStr) {
       lastTitleStr = titleStr;
       titleTxtEl.textContent = titleStr;
+      if (cuteBar && cuteBar.setLabel) cuteBar.setLabel(titleStr, '');
     }
     stepEls.forEach((el, idx) => {
       const pill = AUTH_STEP_PILLS[idx];
@@ -524,6 +539,10 @@ function createAuthProgressTelemetry(h, { initialStage = 'connect', subNote = ''
   function paintBar(pctVal) {
     const clamped = clamp(pctVal, 0, 100);
     fillEl.style.setProperty('--ap-scale', (clamped / 100).toFixed(4));
+    if (cuteBar && cuteBar.setProgress) {
+      cuteBar.setProgress(clamped / 100);
+      if (stageKey === 'done' && clamped >= 99.6 && cuteBar.finish) cuteBar.finish();
+    }
     const rounded = stageKey === 'done' ? 100 : Math.min(99, Math.max(1, Math.round(clamped)));
     const pctStr = `${rounded}%`;
     if (pctStr !== lastPctStr) {
@@ -637,6 +656,7 @@ function createAuthProgressTelemetry(h, { initialStage = 'connect', subNote = ''
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      if (cuteBar && cuteBar.destroy) cuteBar.destroy();
       if (root.parentNode) root.remove();
     }
   };
@@ -2215,9 +2235,15 @@ export function createSocial(game, ui, engine) {
     if (!reporting() || !c || c.kind !== 'fish' || !game.spotDef || game.modeId === 'raid') return;
     // a plain copy: some modes rebuild the catch object between hook and landing
     const f = { id: c.id, cm: c.lengthCm, kg: c.weightKg, q: c.q };
-    const hookAt = performance.now();
-    const hook = sendReliable('hook', { species: f.id, cm: f.cm, kg: f.kg, q: f.q, spot: game.spotDef.id, mode: game.modeId })
-      .then((r) => (r.ok && r.data.ticket ? { ticket: r.data.ticket, at: hookAt, f } : null));
+    const spotId = game.spotDef.id;
+    const modeId = game.modeId;
+    const hook = new Promise((resolve) => setTimeout(() => {
+      const hookAt = performance.now();
+      resolve(
+        sendReliable('hook', { species: f.id, cm: f.cm, kg: f.kg, q: f.q, spot: spotId, mode: modeId })
+          .then((r) => (r.ok && r.data.ticket ? { ticket: r.data.ticket, at: hookAt, f } : null))
+      );
+    }, 32));
     S.pending = { id: f.id, cm: f.cm, kg: f.kg, q: f.q, hook, lost: false };
   });
 
@@ -2467,6 +2493,7 @@ export function createSocial(game, ui, engine) {
     if (which) tab = which;
     if (panelClose) panelClose();
     panelClose = ui.modal((paper, close) => {
+      paper.id = 'social';
       paper.classList.add('so-panel');
       const body = h('div', { class: 'so-body' });
       const tabs = h('div', { class: 'so-tabs', role: 'tablist' });
@@ -2802,22 +2829,42 @@ export function createSocial(game, ui, engine) {
   const BOARDS = [['total', '总尾数', 'Fish landed'], ['biggest', '单尾最大', 'Biggest fish'], ['species', '图鉴', 'Fish log'], ['lost', '跑鱼数', 'Got away']];
   const B = { board: 'total', scope: 'all', species: '', page: 0, showSkyline: true };
   async function paintBoards(body, close) {
-    await renderLeaderboardViz({
-      body,
-      state: B,
-      boards: BOARDS,
-      api,
-      ping,
-      refreshMe,
-      isOnline: () => Boolean(S.online),
-      currentUser: () => S.user,
-      errText,
-      openPond: (uid) => {
-        if (close) close();
-        S.openTank(uid);
-      },
-      zh
-    });
+    let lbObs = null;
+    let wasAttached = false;
+    if (typeof MutationObserver !== 'undefined') {
+      lbObs = new MutationObserver(() => {
+        if (body.isConnected) wasAttached = true;
+        else if (wasAttached) {
+          lbObs.disconnect();
+          return;
+        }
+        ensureSocialLoadingEnhancement(body);
+      });
+      lbObs.observe(body, { childList: true, subtree: true });
+    }
+    try {
+      await renderLeaderboardViz({
+        body,
+        state: B,
+        boards: BOARDS,
+        api,
+        ping,
+        refreshMe,
+        isOnline: () => Boolean(S.online),
+        currentUser: () => S.user,
+        errText,
+        openPond: (uid) => {
+          if (close) close();
+          S.openTank(uid);
+        },
+        zh
+      });
+      ensureSocialLoadingEnhancement(body);
+    } finally {
+      setTimeout(() => {
+        if (lbObs && !body.isConnected) lbObs.disconnect();
+      }, 2500);
+    }
   }
 
   /* ---------- other people's ponds & curated NPC neighbors ---------- */
@@ -2999,6 +3046,26 @@ export function createSocial(game, ui, engine) {
     const loadRealDirectory = async ({ resync = false, toast = false } = {}) => {
       if (refreshBusy) return false;
       refreshBusy = true;
+      let dirLoader = null;
+      const showDirLoader = (S.online !== false) && (!realPonds.length || resync);
+      if (showDirLoader) {
+        realDirectory.innerHTML = '';
+        const loaderWrap = h('div', { style: { padding: '6px 0 10px' } });
+        realDirectory.append(loaderWrap);
+        dirLoader = createCuteFishBar(loaderWrap, {
+          mini: true,
+          compact: true,
+          variant: 'inline',
+          progress: 0.16,
+          creepCap: 0.92,
+          creepRate: 2.1,
+          title: resync
+            ? tr('正在同步全服在线钓友与代表鱼王…', 'Refreshing live anglers & trophy records…')
+            : tr('正在摇橹寻访全服钓友鱼塘…', 'Rowing to live angler ponds…'),
+          subtitle: '',
+          kicker: ''
+        });
+      }
       try {
         if (resync) {
           invalidateLeaderboardVizCache();
@@ -3021,10 +3088,16 @@ export function createSocial(game, ui, engine) {
             if (r.data.serverTime) serverNow = r.data.serverTime;
           }
         }
+        if (dirLoader) {
+          await dirLoader.finish();
+          dirLoader.destroy();
+          dirLoader = null;
+        }
         renderRealDirectory();
         if (toast) ui.toast(tr('已同步最新全服在线钓友与鱼王数据', 'Live anglers & leaderboard data refreshed'));
         return true;
       } finally {
+        if (dirLoader) dirLoader.destroy();
         refreshBusy = false;
       }
     };
@@ -3075,7 +3148,27 @@ export function createSocial(game, ui, engine) {
   }
 
   async function paintNews(body) {
-    await pollNotices(false);
+    const loaderHost = h('div', { style: { padding: '6px 0 10px' } });
+    body.append(loaderHost);
+    const newsBar = createCuteFishBar(loaderHost, {
+      mini: true,
+      compact: true,
+      variant: 'inline',
+      progress: 0.18,
+      creepCap: 0.92,
+      creepRate: 2.2,
+      title: tr('正在捞取鱼塘漂流瓶消息…', 'Fetching pond notices…'),
+      subtitle: '',
+      kicker: ''
+    });
+    try {
+      await pollNotices(false);
+      await newsBar.finish();
+    } finally {
+      newsBar.destroy();
+      loaderHost.remove();
+    }
+    if (!body.isConnected) return;
     if (!S.notices.length) body.append(h('p', { class: 'note' }, tr('没有新消息。', 'Nothing new.')));
     body.append(h('div', { class: 'so-news' }, S.notices.map((n) => h('div', { class: `so-notice ${n.seen ? '' : 'new'} k-${n.kind}` }, h('span', {}, noticeText(n)), h('small', {}, ago(n.at))))));
     if (S.notices.length) {
@@ -3144,6 +3237,7 @@ export function createSocial(game, ui, engine) {
   }
 
   S.closeTank = () => {
+    dismissAllSceneLoaders();
     if (!tankEl) return;
     if (tankCleanup) { tankCleanup(); tankCleanup = null; }
     tankEl.remove(); tankEl = null;
@@ -3187,72 +3281,98 @@ export function createSocial(game, ui, engine) {
 
   S.openTank = async (ownerId) => {
     let d = null;
-    if (ownerId && Number(ownerId) < 0) {
-      d = buildNpcPondData(Number(ownerId));
-      if (!d) return;
-    } else if (!ownerId) {
-      if (S.online && S.user) {
-        const synced = await S.refreshOwnerPond({ alert: true, timeout: 3500 });
-        if (synced) d = mergeLocalUnsyncedIntoMyPond(synced);
-        else {
-          // Open local pond immediately without stalling; refresh live in background once server answers
-          S.refreshOwnerPond({ alert: true, timeout: 8000 }).catch(() => {});
+    let earlyExit = false;
+    const isRemoteFriend = Boolean(ownerId && Number(ownerId) > 0);
+    const isNpcYard = Boolean(ownerId && Number(ownerId) < 0);
+    const loaderTitle = isRemoteFriend
+      ? tr('正在摇船前往好友鱼塘串门…', 'Visiting Friend\'s Courtyard Pond…')
+      : isNpcYard
+        ? tr('正在推开邻家竹扉 · 唤醒庭院群鱼…', 'Stepping into Neighbor\'s Courtyard Pond…')
+        : tr('正在注入清泉 · 唤醒私家鱼塘与巨缸…', 'Opening Your Courtyard Pond & Giant Tank…');
+    const loaderSub = tr('正在同步塘内真鱼、保护位与宴席热菜', 'Syncing live pond fish, tank guards & banquet table');
+
+    await showCuteSceneLoader({
+      id: 'social-pond-visit',
+      blockWhilePending: isRemoteFriend,
+      title: loaderTitle,
+      subtitle: loaderSub,
+      kicker: 'COURTYARD VISIT',
+      minMs: 280
+    }, async () => {
+      if (isNpcYard) {
+        d = buildNpcPondData(Number(ownerId));
+        if (!d) { earlyExit = true; return; }
+      } else if (!ownerId) {
+        if (S.online && S.user) {
+          const synced = await S.refreshOwnerPond({ alert: true, timeout: 1200 });
+          if (synced) d = mergeLocalUnsyncedIntoMyPond(synced);
+          else {
+            // Open local pond immediately without stalling; refresh live in background once server answers
+            S.refreshOwnerPond({ alert: true, timeout: 8000 }).catch(() => {});
+          }
         }
+        if (!d) d = buildLocalMyPond();
+      } else {
+        if (!S.online) { earlyExit = 'ponds'; return; }
+        const r = await api('pond', { user: ownerId }, { timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1 });
+        if (!r.ok) {
+          earlyExit = r.status === 401 ? 'me' : r;
+          return;
+        }
+        d = r.data;
       }
-      if (!d) d = buildLocalMyPond();
-    } else {
-      if (!S.online) return S.open('ponds');
-      const r = await api('pond', { user: ownerId }, { timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1 });
-      if (!r.ok) {
-        if (r.status === 401) return S.open('me');
-        ui.toast(errText(r));
-        return;
-      }
-      d = r.data;
-    }
-    S.tank = d;
-    if (panelClose) panelClose();          // the panel goes; the tank takes the screen
-    S.closeTank();
-    if (ui.closeAquariumScreen) ui.closeAquariumScreen();
-    else if (ui.screen) { ui.screen.remove(); ui.screen = null; }
+      if (!d) { earlyExit = true; return; }
+      S.tank = d;
+      if (panelClose) panelClose();          // the panel goes; the tank takes the screen
+      S.closeTank();
+      if (ui.closeAquariumScreen) ui.closeAquariumScreen();
+      else if (ui.screen) { ui.screen.remove(); ui.screen = null; }
 
-    // Auto-select room & water type: open Outdoor Pond if unguarded fish exist, otherwise Indoor Giant Tank if only guarded fish exist!
-    const outdoorList = (d.fish || []).filter((f) => !f.guarded);
-    const indoorList = (d.fish || []).filter((f) => !!f.guarded);
-    const startRoom = (outdoorList.length === 0 && indoorList.length > 0) ? 'tank' : 'pond';
-    const roomSeedList = startRoom === 'tank' ? indoorList : outdoorList;
-    const wc = countPondWater(roomSeedList.length ? roomSeedList : d.fish);
-    const defaultWater = (d.npc && d.waterType) ? d.waterType : (wc.salt > wc.fresh ? 'salt' : 'fresh');
+      // Auto-select room & water type: open Outdoor Pond if unguarded fish exist, otherwise Indoor Giant Tank if only guarded fish exist!
+      const outdoorList = (d.fish || []).filter((f) => !f.guarded);
+      const indoorList = (d.fish || []).filter((f) => !!f.guarded);
+      const startRoom = (outdoorList.length === 0 && indoorList.length > 0) ? 'tank' : 'pond';
+      const roomSeedList = startRoom === 'tank' ? indoorList : outdoorList;
+      const wc = countPondWater(roomSeedList.length ? roomSeedList : d.fish);
+      const defaultWater = (d.npc && d.waterType) ? d.waterType : (wc.salt > wc.fresh ? 'salt' : 'fresh');
 
-    game.openAquarium(startRoom);
-    syncAquariumWithData(d);
-    if (game.aq && game.aq.setWaterType) game.aq.setWaterType(defaultWater, { walkIn: false });
-    if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode(startRoom);
-    game.paused = true;
-    if (game.aq && game.aq.playWalkIn) game.aq.playWalkIn(1.0);
-    const panel = h('div', { class: 'paper so-tankp' });
-    tankEl = h('div', { class: 'screen so-tank', id: 'so-tank' }, panel);
-    tankPanel = panel;
-    ui.screen = tankEl;
-    (document.getElementById('ui')).append(tankEl);
-    const hud = document.getElementById('hud'); if (hud) hud.classList.add('dim');
-    game.uiBlock = false;
-    const releaseShield = bindTankPanelShield(panel);
-    const onTankKey = (e) => { if (e.key === 'Escape') { sfx.click && sfx.click(); S.closeTank(); } };
-    window.addEventListener('keydown', onTankKey);
-    const offPondChanged = bus.on('social-pond-changed', () => {
-      if (!tankPanel || !S.tank || !S.tank.mine) return;
-      const next = S.pond ? mergeLocalUnsyncedIntoMyPond(S.pond) : buildLocalMyPond();
-      S.tank = next;
-      syncAquariumWithData(next);
-      paintTank(tankPanel, next);
+      game.openAquarium(startRoom);
+      syncAquariumWithData(d);
+      if (game.aq && game.aq.setWaterType) game.aq.setWaterType(defaultWater, { walkIn: false });
+      if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode(startRoom);
+      game.paused = true;
+      if (game.aq && game.aq.playWalkIn) game.aq.playWalkIn(1.0);
+      const panel = h('div', { class: 'paper so-tankp' });
+      tankEl = h('div', { class: 'screen so-tank', id: 'so-tank' }, panel);
+      tankPanel = panel;
+      ui.screen = tankEl;
+      (document.getElementById('ui')).append(tankEl);
+      const hud = document.getElementById('hud'); if (hud) hud.classList.add('dim');
+      game.uiBlock = false;
+      const releaseShield = bindTankPanelShield(panel);
+      const onTankKey = (e) => { if (e.key === 'Escape') { sfx.click && sfx.click(); S.closeTank(); } };
+      window.addEventListener('keydown', onTankKey);
+      const offPondChanged = bus.on('social-pond-changed', () => {
+        if (!tankPanel || !S.tank || !S.tank.mine) return;
+        const next = S.pond ? mergeLocalUnsyncedIntoMyPond(S.pond) : buildLocalMyPond();
+        S.tank = next;
+        syncAquariumWithData(next);
+        paintTank(tankPanel, next);
+      });
+      tankCleanup = () => {
+        releaseShield();
+        offPondChanged();
+        window.removeEventListener('keydown', onTankKey);
+      };
+      paintTank(panel, d);
+      if (game.aq && game.aq.waitReadyFrames) await game.aq.waitReadyFrames(2);
     });
-    tankCleanup = () => {
-      releaseShield();
-      offPondChanged();
-      window.removeEventListener('keydown', onTankKey);
-    };
-    paintTank(panel, d);
+
+    if (earlyExit === 'ponds') return S.open('ponds');
+    if (earlyExit === 'me') return S.open('me');
+    if (earlyExit && typeof earlyExit === 'object') {
+      ui.toast(errText(earlyExit));
+    }
   };
 
   const thumb = (id) => {
@@ -3294,6 +3414,16 @@ export function createSocial(game, ui, engine) {
     const curWater = (game.aq && game.aq.getWaterType) ? game.aq.getWaterType() : 'fresh';
     const isSalt = curWater === 'salt';
 
+    const pulseTankSwitch = (subZh, subEn) => {
+      void showCuteSceneLoader({
+        id: 'social-tank-switch',
+        title: tr('正在注入清泉 · 唤醒巨缸群鱼…', 'Switching Habitat · Waking Fish…'),
+        subtitle: tr(subZh, subEn),
+        kicker: 'COURTYARD AQUARIUM',
+        minMs: 240
+      }, () => (game.aq && game.aq.waitReadyFrames ? game.aq.waitReadyFrames(2) : null));
+    };
+
     const roomToggle = h('div', { class: 'seg', style: { display: 'flex', width: '100%', marginBottom: '6px' } },
       h('button', {
         class: isPond ? 'on' : '',
@@ -3305,6 +3435,7 @@ export function createSocial(game, ui, engine) {
           if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode('pond');
           if (mine && profile.settings) { profile.settings.aqMode = 'pond'; save(); }
           paintTank(panel, d);
+          pulseTankSwitch('移步露天庭院鱼塘', 'Stepping out to Outdoor Pond');
         }
       }, tr(`🏡 私家鱼塘 (${pondFishAll.length})`, `🏡 Private Pond (${pondFishAll.length})`)),
       h('button', {
@@ -3317,6 +3448,7 @@ export function createSocial(game, ui, engine) {
           if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode('tank');
           if (mine && profile.settings) { profile.settings.aqMode = 'tank'; save(); }
           paintTank(panel, d);
+          pulseTankSwitch('步入室内生态巨缸', 'Entering Indoor Giant Tank');
         }
       }, tr(`🛡️ 室内生态巨缸 (${tankFishAll.length}/${d.slots})`, `🛡️ Indoor Tank (${tankFishAll.length}/${d.slots})`)));
 
@@ -3329,6 +3461,7 @@ export function createSocial(game, ui, engine) {
           sfx.click();
           if (game.aq && game.aq.setWaterType) game.aq.setWaterType('fresh');
           paintTank(panel, d);
+          pulseTankSwitch('切换甘冽淡水造景', 'Switching to Freshwater');
         }
       }, tr(isPond ? `🌿 淡水鱼塘 (${wc.fresh})` : `🌿 淡水造景缸 (${wc.fresh})`, `🌿 Fresh (${wc.fresh})`)),
       h('button', {
@@ -3339,6 +3472,7 @@ export function createSocial(game, ui, engine) {
           sfx.click();
           if (game.aq && game.aq.setWaterType) game.aq.setWaterType('salt');
           paintTank(panel, d);
+          pulseTankSwitch('注入珊瑚海水造景', 'Switching to Saltwater');
         }
       }, tr(isPond ? `🌊 海水潮池 (${wc.salt})` : `🌊 海水珊瑚缸 (${wc.salt})`, `🌊 Salt (${wc.salt})`)));
 

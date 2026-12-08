@@ -19,15 +19,107 @@
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from './core_slimshi.js';
 import {
-  applyCustomMap, applyOptionalCustomStem, customNormalTex, customCutoutAlphaTex
+  PACK_K_MAPS, applyCustomMap, applyOptionalCustomStem
 } from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-const V = Array.from({ length: 48 }, () => new THREE.Vector3());
+const V = Array.from({ length: 64 }, () => new THREE.Vector3());
 const Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), Q3 = new THREE.Quaternion(), Q4 = new THREE.Quaternion();
 const M0 = new THREE.Matrix4(), M1 = new THREE.Matrix4(), M2 = new THREE.Matrix4();
 const S0 = new THREE.Vector3();
 const E0 = new THREE.Euler();
+
+/* C^2 quintic smoothstep (zero 1st & 2nd derivatives at endpoints) */
+export function quintic(a, b, x) {
+  const t = clamp((x - a) / Math.max(1e-6, b - a), 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function slerpConsistent(qa, qb, refQ, hasRef, t, out) {
+  let bx = qb.x, by = qb.y, bz = qb.z, bw = qb.w;
+  const refDot = hasRef
+    ? (refQ.x * bx + refQ.y * by + refQ.z * bz + refQ.w * bw)
+    : (qa.x * bx + qa.y * by + qa.z * bz + qa.w * bw);
+  if (refDot < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  refQ.set(bx, by, bz, bw);
+  const cosHalf = qa.x * bx + qa.y * by + qa.z * bz + qa.w * bw;
+  if (Math.abs(cosHalf) >= 0.99995) {
+    return out.set(
+      qa.x + (bx - qa.x) * t,
+      qa.y + (by - qa.y) * t,
+      qa.z + (bz - qa.z) * t,
+      qa.w + (bw - qa.w) * t
+    ).normalize();
+  }
+  const halfTheta = Math.acos(clamp(cosHalf, -1, 1));
+  const sinHalf = Math.sqrt(Math.max(1e-10, 1 - cosHalf * cosHalf));
+  const ra = Math.sin((1 - t) * halfTheta) / sinHalf;
+  const rb = Math.sin(t * halfTheta) / sinHalf;
+  return out.set(qa.x * ra + bx * rb, qa.y * ra + by * rb, qa.z * ra + bz * rb, qa.w * ra + bw * rb);
+}
+
+/* Zero-GC 1D Clamped C^2 Cubic Spline solver (S'(u_0) = 0, S'(u_{n-1}) = 0) */
+const _spH = new Float64Array(8);
+const _spDiag = new Float64Array(8);
+const _spUpper = new Float64Array(8);
+const _spRhs = new Float64Array(8);
+const _spM = new Float64Array(8);
+const _spY = new Float64Array(8);
+
+function evalClampedSpline1D(knots, vals, n, u, velOut, axisIdx) {
+  for (let i = 0; i < n - 1; i++) _spH[i] = Math.max(1e-5, knots[i + 1] - knots[i]);
+  _spDiag[0] = 2.0;
+  _spUpper[0] = 1.0;
+  _spRhs[0] = (6.0 * (vals[1] - vals[0])) / (_spH[0] * _spH[0]);
+  for (let i = 1; i < n - 1; i++) {
+    const hm = _spH[i - 1], hp = _spH[i];
+    _spDiag[i] = 2.0 * (hm + hp);
+    _spUpper[i] = hp;
+    _spRhs[i] = 6.0 * ((vals[i + 1] - vals[i]) / hp - (vals[i] - vals[i - 1]) / hm);
+  }
+  const hLast = _spH[n - 2];
+  _spDiag[n - 1] = 2.0;
+  _spUpper[n - 1] = 0.0;
+  _spRhs[n - 1] = (-6.0 * (vals[n - 1] - vals[n - 2])) / (hLast * hLast);
+
+  // Forward elimination
+  for (let i = 1; i < n; i++) {
+    const sub = i === n - 1 ? 1.0 : _spH[i - 1];
+    const w = sub / _spDiag[i - 1];
+    _spDiag[i] -= w * _spUpper[i - 1];
+    _spRhs[i] -= w * _spRhs[i - 1];
+  }
+  // Back substitution
+  _spM[n - 1] = _spRhs[n - 1] / _spDiag[n - 1];
+  for (let i = n - 2; i >= 0; i--) {
+    _spM[i] = (_spRhs[i] - _spUpper[i] * _spM[i + 1]) / _spDiag[i];
+  }
+
+  const uc = clamp(u, knots[0], knots[n - 1]);
+  let k = 0;
+  while (k < n - 2 && uc > knots[k + 1]) k++;
+  const h = _spH[k];
+  const a = (knots[k + 1] - uc) / h;
+  const b = (uc - knots[k]) / h;
+  const val = a * vals[k] + b * vals[k + 1] + ((a * a * a - a) * _spM[k] + (b * b * b - b) * _spM[k + 1]) * (h * h / 6.0);
+  if (velOut) {
+    const dv = (vals[k + 1] - vals[k]) / h + ((1.0 - 3.0 * a * a) * _spM[k] + (3.0 * b * b - 1.0) * _spM[k + 1]) * (h / 6.0);
+    if (axisIdx === 0) velOut.x = dv;
+    else if (axisIdx === 1) velOut.y = dv;
+    else velOut.z = dv;
+  }
+  return val;
+}
+
+export function evalClampedSpline3D(knots, pts, n, u, outPos, outVel = null) {
+  for (let i = 0; i < n; i++) _spY[i] = pts[i].x;
+  outPos.x = evalClampedSpline1D(knots, _spY, n, u, outVel, 0);
+  for (let i = 0; i < n; i++) _spY[i] = pts[i].y;
+  outPos.y = evalClampedSpline1D(knots, _spY, n, u, outVel, 1);
+  for (let i = 0; i < n; i++) _spY[i] = pts[i].z;
+  outPos.z = evalClampedSpline1D(knots, _spY, n, u, outVel, 2);
+  return outPos;
+}
 
 function sharedGeo(g) {
   if (g) g.userData = { ...g.userData, shared: true };
@@ -576,7 +668,7 @@ function createDynamicRope(segs, radial, radius, mat) {
 
 export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
   const root = new THREE.Group();
-  root.visible = false;
+  root.visible = true;
 
   const mats = {
     steel316: new THREE.MeshPhysicalMaterial({
@@ -586,7 +678,18 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       map: anodizedShaftTex(), color: 0xd8e4f0, metalness: 0.78, roughness: 0.26,
       clearcoat: 0.68, clearcoatRoughness: 0.16
     }),
-    gunmetal: new THREE.MeshStandardMaterial({ color: 0x2c343d, metalness: 0.88, roughness: 0.28 }),
+    gunmetal: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0x2c343d, metalness: 0.88, roughness: 0.28,
+        normalScale: new THREE.Vector2(0.72, 0.72)
+      });
+      applyCustomMap(m, 'normalMap', PACK_K_MAPS.tridentCollarKnurlNormal, {
+        repeat: [2, 1],
+        clampT: true,
+        srgb: false
+      });
+      return m;
+    })(),
     goldTrim: new THREE.MeshStandardMaterial({ color: 0xcba252, metalness: 0.95, roughness: 0.24 }),
     eva: new THREE.MeshStandardMaterial({
       map: xFlockEvaMaps(), bumpMap: xFlockEvaMaps(), bumpScale: 0.0022, roughness: 0.90, metalness: 0.02
@@ -769,6 +872,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
     struggle: 0.2
   };
   let prevU = -1;
+  const entryRefGaffQ = new THREE.Quaternion();
 
   /* Place gaff from ferrule world point `headW`, shaft direction `shaftZ` (+z toward hands),
      and desired hook gape direction `gapeDir` (where local -y opens). */
@@ -802,14 +906,15 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
     },
 
     /* Animate 3-stage sea gaff landing (u: 0 -> 1):
-       0.00..0.32 ('aim')    : Reach outboard over gunwale, poised above & behind gill cover.
+       0.00..0.32 ('aim')    : Reach outboard over gunwale, poised above & behind gill cover;
+                               smoothly blends fish from opts.fishFromPos / opts.fishFromQuat over u = 0..0.18.
        0.32..0.48 ('strike') : Drop behind shoulder & snap-set 316 hook into firm dorsal shoulder
                                (fires strikeHit + splashPos at u = 0.40).
-       0.48..1.00 ('hoist')  : Two-arm heave along gunwale-clearing arc inboard over the rail,
+       0.48..1.00 ('hoist')  : Two-arm C^2 heave along gunwale-clearing arc inboard over the rail,
                                returning exact gravity-hung fishPos, fishQuat and bend. */
     poseStrike(gripPos, targetWorldPos, u, fishGroup = null, opts = {}) {
       u = clamp(Number(u) || 0, 0, 1);
-      if (u < 0.15 && prevU > 0.25) prevU = -1; // auto-reset one-shot trigger on new sequence
+      if (u < prevU - 1e-4) prevU = -1; // auto-reset one-shot trigger on new sequence
 
       const dirOut = V[0].set(targetWorldPos.x - gripPos.x, 0, targetWorldPos.z - gripPos.z);
       if (dirOut.lengthSq() < 1e-6) dirOut.set(0, 0, -1); else dirOut.normalize();
@@ -828,13 +933,17 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       M1.makeBasis(floatSide, floatUp, floatFwd);
       Q0.setFromRotationMatrix(M1);
 
+      const entryBlend = quintic(0.0, 0.18, u);
+      const preStrikeSettle = 1 - quintic(0.26, STRIKE_U, u);
+      const floatBob = Math.sin(u * Math.PI * 3.0) * 0.012 * entryBlend * preStrikeSettle;
+
       // Shoulder hook station in fish unit space (behind operculum/gill plate: s = 0.24 => z ≈ +0.26)
-      const floatBend = 0.18 + Math.sin(u * 16) * 0.04;
-      const shUnit0 = fishArcUnit(0.24, 1.8 * floatBend, V[5]);
+      const floatBend = 0.18 + Math.sin(u * Math.PI * 4.0) * 0.035 * preStrikeSettle;
+      const shUnit0 = fishArcUnit(0.24, 1.8 * 0.18, V[5]);
       shUnit0.x += 0.032; shUnit0.y += 0.048; // upper-flank shoulder meat
       const shWorld0 = V[6].copy(shUnit0).multiplyScalar(len).applyQuaternion(Q0).add(targetWorldPos);
 
-      // Hand & gaff-seat trajectories across the three phases
+      // Hand & gaff-seat trajectories across the three phases (C^2 quintic transitions)
       const handRest = V[7].copy(gripPos).addScaledVector(right, 0.26).addScaledVector(UP, -0.24);
       const handAim = V[8].copy(gripPos).addScaledVector(dirOut, 0.34).addScaledVector(right, 0.14).addScaledVector(UP, -0.06);
       const handSet = V[9].copy(gripPos).addScaledVector(dirOut, 0.16).addScaledVector(right, 0.16).addScaledVector(UP, 0.06);
@@ -853,39 +962,39 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
 
       if (u < 0.32) {
         phase = 'aim';
-        const k = smooth(0, 1, u / 0.32);
+        const k = quintic(0, 0.32, u);
         handW.lerpVectors(handRest, handAim, k);
         desiredSeatW.lerpVectors(
           V[21].copy(gripPos).addScaledVector(dirOut, 0.68).addScaledVector(right, 0.32).addScaledVector(UP, -0.42),
           seatAbove,
           k
         );
-        desiredSeatW.y += Math.sin(k * Math.PI) * 0.16 + Math.sin(u * 19) * 0.008;
+        desiredSeatW.y += (1 - Math.cos(k * Math.PI * 2)) * 0.08 + Math.sin(u * 19) * 0.008 * k * (1 - k);
         gapeDir.copy(UP).multiplyScalar(-0.88).addScaledVector(dirOut, -0.47).normalize();
       } else if (u < 0.48) {
         phase = 'strike';
         if (u < STRIKE_U) {
           // Fast crisp drop behind gill cover to exact shoulder seat
-          const kd = smooth(0, 1, (u - 0.32) / (STRIKE_U - 0.32));
+          const kd = quintic(0.32, STRIKE_U, u);
           handW.copy(handAim).addScaledVector(UP, -0.04 * kd);
           desiredSeatW.lerpVectors(seatAbove, seatDrop, kd);
-          gapeDir.copy(UP).multiplyScalar(-0.92).addScaledVector(dirOut, -0.39).normalize();
+          gapeDir.copy(UP).multiplyScalar(lerp(-0.88, -0.92, kd)).addScaledVector(dirOut, lerp(-0.47, -0.39, kd)).normalize();
         } else {
           // Crisp upward/inboard draw-set + metallic flesh thud impulse
-          const ks = smooth(0, 1, (u - STRIKE_U) / (0.48 - STRIKE_U));
-          const shock = Math.sin(ks * Math.PI * 2) * 0.018 * (1 - ks);
-          handW.lerpVectors(handAim, handSet, ks);
+          const ks = quintic(STRIKE_U, 0.48, u);
+          const shock = (1 - Math.cos(ks * Math.PI * 2)) * 0.011 * (1 - ks);
+          handW.lerpVectors(V[21].copy(handAim).addScaledVector(UP, -0.04), handSet, ks);
           desiredSeatW.lerpVectors(seatDrop, seatSet, ks);
           desiredSeatW.y += shock;
-          gapeDir.copy(UP).multiplyScalar(-0.96).addScaledVector(dirOut, -0.26 * (1 - ks)).normalize();
+          gapeDir.copy(UP).multiplyScalar(lerp(-0.92, -0.96, ks)).addScaledVector(dirOut, lerp(-0.39, 0.0, ks)).normalize();
         }
       } else {
         phase = 'hoist';
-        const kh = smooth(0, 1, (u - 0.48) / 0.52);
+        const kh = quintic(0.48, 1.0, u);
         handW.lerpVectors(handSet, handInboard, kh);
         handW.y += Math.sin(kh * Math.PI) * 0.10;
         desiredSeatW.lerpVectors(seatSet, seatDeck, kh);
-        // Gunwale-clearing hoist arc: lifts tail well clear of the rail before swinging inboard
+        // Gunwale-clearing hoist arc: kh has zero 1st & 2nd derivative at endpoints so sin(kh*PI) is C^2!
         const railLift = Math.sin(kh * Math.PI) * (0.62 + len * 0.38);
         desiredSeatW.y += railLift;
         // Keep big fish at a comfortable heroic framing distance outside camera near-plane
@@ -897,7 +1006,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
           desiredSeatW.x = gripPos.x + (dh > 1e-4 ? dx * s : dirOut.x * minH);
           desiredSeatW.z = gripPos.z + (dh > 1e-4 ? dz * s : dirOut.z * minH);
         }
-        gapeDir.set(0, -1, 0);
+        gapeDir.copy(UP).multiplyScalar(lerp(-0.96, -1.0, kh)).normalize();
       }
 
       // Keep hand-to-hook span realistic for the 1.66 m gaff shaft (hands sit on the EVA grips!)
@@ -906,7 +1015,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       const clampedSpan = clamp(spanD, 0.92, Math.min(maxReach - 0.15, shaftLen - 0.14));
       handW.copy(desiredSeatW).addScaledVector(spanVec, clampedSpan / spanD);
 
-      // Solve ferrule position iteratively (2 steps) so hookSeatLocal lands identically on desiredSeatW
+      // Solve ferrule position iteratively (3 steps) so hookSeatLocal lands identically on desiredSeatW
       const headGuess = V[22].copy(desiredSeatW);
       for (let it = 0; it < 3; it++) {
         const zAx = V[23].subVectors(handW, headGuess).normalize();
@@ -919,6 +1028,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       outState.handWorldPos.copy(handW);
 
       // Event flags
+      const isReset = prevU < 0;
       const struck = u >= STRIKE_U;
       const strikeHit = prevU < STRIKE_U && u >= STRIKE_U;
       prevU = u;
@@ -929,17 +1039,28 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       outState.hoistClear = u >= 0.72;
       outState.splashPos.copy(shWorld0);
 
-      // 2) Fish world pose: floating before STRIKE_U, seamlessly locked to hookSeatLocal after STRIKE_U
+      // 2) Fish world pose: C^2 blend from opts.fishFromPos / opts.fishFromQuat over u = 0..0.18,
+      //    then seamlessly locked to hookSeatLocal at & after STRIKE_U with 0.0 mm / 0.0 rad jump!
       if (!struck) {
-        outState.fishPos.copy(targetWorldPos);
-        outState.fishPos.y += Math.sin(u * 9) * 0.012;
-        outState.fishQuat.copy(Q0);
+        const baseFloatPos = V[29].copy(targetWorldPos);
+        baseFloatPos.y += floatBob;
+        if (opts.fishFromPos && opts.fishFromPos.isVector3) {
+          outState.fishPos.lerpVectors(opts.fishFromPos, baseFloatPos, entryBlend);
+        } else {
+          outState.fishPos.copy(baseFloatPos);
+        }
+        if (opts.fishFromQuat && opts.fishFromQuat.isQuaternion) {
+          slerpConsistent(opts.fishFromQuat, Q0, entryRefGaffQ, !isReset, entryBlend, outState.fishQuat);
+        } else {
+          outState.fishQuat.copy(Q0);
+        }
         outState.bend = floatBend;
         outState.struggle = 0.22;
       } else {
-        const hangFrac = smooth(STRIKE_U, 0.74, u);
-        const kh = clamp((u - 0.48) / 0.52, 0, 1);
-        const pend = Math.sin((u - STRIKE_U) * 10.5) * 0.13 * (1 - kh * 0.65);
+        const hangFrac = quintic(STRIKE_U, 0.76, u);
+        const kh = quintic(0.48, 1.0, u);
+        const postEnv = quintic(STRIKE_U, STRIKE_U + 0.08, u) * (1 - kh * 0.65);
+        const pend = Math.sin((u - STRIKE_U) * 10.5) * 0.13 * postEnv;
 
         // Gravity-hung orientation: snout (+z) ~74 deg nose-up, heavy body & tail hanging down (-y)
         const hangFwd = V[21].set(0, 0.955, 0)
@@ -954,8 +1075,8 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
         Q1.setFromRotationMatrix(M1);
 
         outState.fishQuat.copy(Q0).slerp(Q1, hangFrac);
-        outState.bend = lerp(floatBend, 0.30, hangFrac)
-          + Math.sin((u - STRIKE_U) * 18) * 0.20 * (1 - kh * 0.6);
+        outState.bend = lerp(0.18, 0.30, hangFrac)
+          + Math.sin((u - STRIKE_U) * 18) * 0.18 * postEnv;
         outState.struggle = lerp(0.85, 0.22, kh);
 
         // Pin deformed shoulder point directly onto the steel hook seat (0.0 mm gap!)
@@ -979,7 +1100,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
 }
 
 /* ============================================================================
-   2. PELAGIC HARPOON + TAIL-ROPE RIG — createHarpoonRig()  (> 45 kg giants)
+   2. LUXURY Ti-GOLD & 3K CARBON OFFSHORE TRIDENT RIG — createHarpoonRig()
    ============================================================================ */
 
 export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3.55 } = {}) {
@@ -988,45 +1109,63 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
 
   const mats = {
     pole: new THREE.MeshPhysicalMaterial({
-      map: harpoonWoodCarbonTex(), roughness: 0.34, metalness: 0.08, clearcoat: 0.72, clearcoatRoughness: 0.18
+      map: harpoonWoodCarbonTex(), color: 0xdce6f2, roughness: 0.26, metalness: 0.22,
+      clearcoat: 0.86, clearcoatRoughness: 0.14
     }),
-    brass: (() => {
+    tiGold: (() => {
       const m = new THREE.MeshPhysicalMaterial({
-        color: 0xd8aa48, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.14
+        color: 0xe6be60, metalness: 0.95, roughness: 0.15, clearcoat: 0.46, clearcoatRoughness: 0.10,
+        normalScale: new THREE.Vector2(0.58, 0.58)
       });
-      applyOptionalCustomStem(m, 'map', 'marine_naval_bronze_machined_patina', {
-        repeat: [1.2, 1.2], srgb: true,
-        onApply: (mt) => { mt.color.setHex(0xe0c68e); }
-      });
-      applyOptionalCustomStem(m, 'bumpMap', 'marine_naval_bronze_machined_patina', {
-        repeat: [1.2, 1.2], srgb: false,
-        onApply: (mt) => { mt.bumpScale = 0.0011; }
+      applyCustomMap(m, 'normalMap', PACK_K_MAPS.tridentCollarKnurlNormal, {
+        repeat: [2, 1],
+        clampT: true,
+        srgb: false
       });
       return m;
     })(),
-    bronzeDart: (() => {
+    sapphire: (() => {
       const m = new THREE.MeshPhysicalMaterial({
-        color: 0xa86f30, metalness: 0.91, roughness: 0.20, clearcoat: 0.36, clearcoatRoughness: 0.12
+        color: 0x164482, metalness: 0.88, roughness: 0.22, clearcoat: 0.65, clearcoatRoughness: 0.14,
+        normalScale: new THREE.Vector2(0.86, 0.86)
       });
-      applyOptionalCustomStem(m, 'map', 'marine_naval_bronze_machined_patina', {
-        repeat: [1, 1], srgb: true,
-        onApply: (mt) => { mt.color.setHex(0xdcb47e); }
+      applyCustomMap(m, 'normalMap', PACK_K_MAPS.tridentCollarKnurlNormal, {
+        repeat: [2, 1],
+        clampT: true,
+        srgb: false
       });
-      applyOptionalCustomStem(m, 'bumpMap', 'marine_naval_bronze_machined_patina', {
-        repeat: [1, 1], srgb: false,
-        onApply: (mt) => { mt.bumpScale = 0.0012; }
+      return m;
+    })(),
+    prong: (() => {
+      const m = new THREE.MeshPhysicalMaterial({
+        color: 0xe8c878, metalness: 0.95, roughness: 0.15, clearcoat: 0.46, clearcoatRoughness: 0.10
+      });
+      applyCustomMap(m, 'map', PACK_K_MAPS.tridentProngMetal, {
+        repeat: [1, 1],
+        clampS: true,
+        srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xf8f0dc); }
+      });
+      applyCustomMap(m, 'bumpMap', PACK_K_MAPS.tridentProngMetal, {
+        repeat: [1, 1],
+        clampS: true,
+        srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.0009; }
       });
       return m;
     })(),
     stainless: new THREE.MeshPhysicalMaterial({
-      color: 0xe4ebf2, metalness: 0.94, roughness: 0.16, clearcoat: 0.38
+      color: 0xe6eef6, metalness: 0.95, roughness: 0.14, clearcoat: 0.40
     }),
-    kevlarLine: new THREE.MeshStandardMaterial({
-      map: braidedRopeTex('kevlar'), bumpMap: braidedRopeTex('kevlar'), bumpScale: 0.0016, roughness: 0.78
+    plate: new THREE.MeshPhysicalMaterial({
+      map: tridentNameplateTex(), roughness: 0.22, metalness: 0.36, clearcoat: 0.94
+    }),
+    spectraLine: new THREE.MeshStandardMaterial({
+      map: braidedRopeTex('spectra'), bumpMap: braidedRopeTex('spectra'), bumpScale: 0.0018, roughness: 0.68, metalness: 0.08
     }),
     tailHawser: (() => {
       const m = new THREE.MeshStandardMaterial({
-        map: braidedRopeTex('manila'), bumpMap: braidedRopeTex('manila'), bumpScale: 0.0028, roughness: 0.84
+        map: braidedRopeTex('spectra'), bumpMap: braidedRopeTex('spectra'), bumpScale: 0.0024, roughness: 0.72
       });
       applyOptionalCustomStem(m, 'map', 'marine_braided_gold_mooring_line', {
         repeat: [2.4, 6.0], srgb: true,
@@ -1034,57 +1173,63 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       });
       applyOptionalCustomStem(m, 'bumpMap', 'marine_braided_gold_mooring_line', {
         repeat: [2.4, 6.0], srgb: false,
-        onApply: (mt) => { mt.bumpScale = 0.0032; }
+        onApply: (mt) => { mt.bumpScale = 0.0028; }
       });
       return m;
     })(),
     cordGrip: (() => {
       const m = new THREE.MeshStandardMaterial({
-        map: braidedRopeTex('manila'), color: 0x4a4136, roughness: 0.88, metalness: 0.03
+        map: xFlockEvaMaps(), bumpMap: xFlockEvaMaps(), bumpScale: 0.0022, color: 0x20252c, roughness: 0.88, metalness: 0.03
       });
       applyCustomMap(m, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
         repeat: [2, 4], srgb: true,
-        onApply: (mt) => { mt.color.setHex(0xdcd3c6); }
+        onApply: (mt) => { mt.color.setHex(0xcfd6de); }
       });
       applyCustomMap(m, 'bumpMap', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
         repeat: [2, 4], srgb: false,
-        onApply: (mt) => { mt.bumpScale = 0.0026; }
+        onApply: (mt) => { mt.bumpScale = 0.0024; }
       });
       return m;
     })()
   };
 
-  /* --- A. Heavy Offshore Harpoon Pole + Weighted Naval-Brass Shank (`poleGroup`) ---
-     Local frame of poleGroup: origin (0,0,0) at the bare tip of the brass shank!
-     +z runs back up the brass shank (0 .. shankLen) and along the wood/carbon pole
-     (shankLen .. shankLen + poleLen) toward the cockpit thrower's hands. */
+  /* --- A. Tapered 3K Cross-Woven Carbon Pole + Quick-Release Ti-Gold Spigot (`poleGroup`) ---
+     Local frame of poleGroup: origin (0,0,0) at the bare tip of the quick-release spigot!
+     +z runs back up the Ti-gold/316L fore-shank (0 .. shankLen) and along the 3K carbon shaft
+     (shankLen .. shankLen + poleLen) toward the angler's hands. */
   const poleGroup = new THREE.Group();
   root.add(poleGroup);
 
   {
-    // Weighted naval-brass shank: precision dart spigot at z = 0..0.065, tapered 9 mm rod to socket
+    // Quick-release TiN champagne-gold spigot & ocean-sapphire locking nose collar
     const shPts = [
-      new THREE.Vector2(0.0028, 0.0),
-      new THREE.Vector2(0.0044, 0.058),
-      new THREE.Vector2(0.0056, 0.068),  // shoulder stop where bronze dart socket seats
-      new THREE.Vector2(0.0068, shankLen - 0.04),
-      new THREE.Vector2(0.0155, shankLen - 0.015),
-      new THREE.Vector2(0.0168, shankLen + 0.065), // heavy brass nose socket bell
-      new THREE.Vector2(0.0152, shankLen + 0.075)
+      new THREE.Vector2(0.0030, 0.0),
+      new THREE.Vector2(0.0046, 0.056),
+      new THREE.Vector2(0.0062, 0.068),  // precision shoulder stop where trident manifold seats
+      new THREE.Vector2(0.0074, shankLen - 0.045),
+      new THREE.Vector2(0.0156, shankLen - 0.014),
+      new THREE.Vector2(0.0170, shankLen + 0.064),
+      new THREE.Vector2(0.0154, shankLen + 0.076)
     ];
-    const shGeo = sharedGeo(new THREE.LatheGeometry(shPts, 22));
+    const shGeo = sharedGeo(new THREE.LatheGeometry(shPts, 24));
     shGeo.rotateX(Math.PI / 2);
-    const shank = new THREE.Mesh(shGeo, mats.brass);
+    const shank = new THREE.Mesh(shGeo, mats.tiGold);
     shank.castShadow = true;
     poleGroup.add(shank);
 
-    // Hardwood / woven-carbon main cockpit shaft
+    const sapCollarGeo = sharedGeo(new THREE.CylinderGeometry(0.0175, 0.0172, 0.044, 24));
+    sapCollarGeo.rotateX(Math.PI / 2);
+    const sapCollar = new THREE.Mesh(sapCollarGeo, mats.sapphire);
+    sapCollar.position.z = shankLen + 0.032;
+    sapCollar.castShadow = true;
+    poleGroup.add(sapCollar);
+
+    // 3K Toray cross-woven carbon main shaft
     const pPts = [];
     for (let i = 0; i <= 20; i++) {
       const t = i / 20;
       const z = shankLen + 0.07 + t * (poleLen - 0.09);
-      // Swells slightly at mid-body for forward throwing balance, tapers cleanly to butt ferrule
-      const r = 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0036 - t * 0.0012;
+      const r = 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0034 - t * 0.0012;
       pPts.push(new THREE.Vector2(r, z));
     }
     const pGeo = sharedGeo(new THREE.LatheGeometry(pPts, 24));
@@ -1098,18 +1243,18 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     poleMesh.castShadow = true;
     poleGroup.add(poleMesh);
 
-    // Tarred-marline non-slip cord-wrapped hand-grip sleeves + Turk's-head braided collars + brass butt cap
+    // Dual non-slip X-wrap grips + CNC Ti-gold & sapphire locking collars + Saltiga Custom nameplate
     const poleRadiusAt = (zVal) => {
       const t = clamp((zVal - (shankLen + 0.07)) / (poleLen - 0.09), 0, 1);
-      return 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0036 - t * 0.0012;
+      return 0.0152 + Math.sin(t * Math.PI * 0.85) * 0.0034 - t * 0.0012;
     };
-    for (const [gz0, gz1] of [[shankLen + 0.52, shankLen + 0.84], [shankLen + 1.48, shankLen + 1.82]]) {
+    for (const [gz0, gz1] of [[shankLen + 0.52, shankLen + 0.86], [shankLen + 1.46, shankLen + 1.84]]) {
       const gPts = [];
       for (let i = 0; i <= 10; i++) {
         const u = i / 10;
         const zz = gz0 + u * (gz1 - gz0);
         const endRamp = Math.sin(Math.min(1, Math.min(u, 1 - u) * 9) * Math.PI * 0.5);
-        gPts.push(new THREE.Vector2(poleRadiusAt(zz) + 0.0016 * endRamp, zz));
+        gPts.push(new THREE.Vector2(poleRadiusAt(zz) + 0.0018 * endRamp, zz));
       }
       const cgGeo = sharedGeo(new THREE.LatheGeometry(gPts, 24));
       cgGeo.rotateX(Math.PI / 2);
@@ -1117,133 +1262,183 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       cgMesh.castShadow = true;
       poleGroup.add(cgMesh);
     }
-    const turkGeo = sharedGeo(new THREE.TorusGeometry(0.0185, 0.0038, 10, 24));
-    for (const zg of [shankLen + 0.52, shankLen + 0.84, shankLen + 1.48, shankLen + 1.82]) {
-      const tk = new THREE.Mesh(turkGeo, mats.cordGrip);
+
+    const plateSleeveGeo = sharedGeo(new THREE.CylinderGeometry(0.0188, 0.0188, 0.16, 24, 1, true));
+    plateSleeveGeo.rotateX(Math.PI / 2);
+    const plateSleeve = new THREE.Mesh(plateSleeveGeo, mats.plate);
+    plateSleeve.position.z = shankLen + 1.15;
+    poleGroup.add(plateSleeve);
+
+    const trimTorusGeo = sharedGeo(new THREE.TorusGeometry(0.0188, 0.0022, 10, 24));
+    for (const zg of [shankLen + 0.52, shankLen + 0.86, shankLen + 1.07, shankLen + 1.23, shankLen + 1.46, shankLen + 1.84]) {
+      const tk = new THREE.Mesh(trimTorusGeo, mats.tiGold);
       tk.position.z = zg;
       tk.castShadow = true;
       poleGroup.add(tk);
     }
-    const ferruleGeo = sharedGeo(new THREE.CylinderGeometry(0.0192, 0.0188, 0.010, 22));
+    const ferruleGeo = sharedGeo(new THREE.CylinderGeometry(0.0194, 0.0190, 0.012, 24));
     ferruleGeo.rotateX(Math.PI / 2);
-    for (const zf of [shankLen + 0.514, shankLen + 0.846, shankLen + 1.474, shankLen + 1.826]) {
-      const ferrule = new THREE.Mesh(ferruleGeo, mats.brass);
+    for (const zf of [shankLen + 0.512, shankLen + 0.868, shankLen + 1.452, shankLen + 1.848]) {
+      const ferrule = new THREE.Mesh(ferruleGeo, mats.sapphire);
       ferrule.position.z = zf;
       ferrule.castShadow = true;
       poleGroup.add(ferrule);
     }
-    const buttGeo = sharedGeo(new THREE.CylinderGeometry(0.0175, 0.0165, 0.045, 20));
+    const buttGeo = sharedGeo(new THREE.CylinderGeometry(0.0182, 0.0170, 0.046, 22));
     buttGeo.rotateX(Math.PI / 2);
-    const butt = new THREE.Mesh(buttGeo, mats.brass);
+    const butt = new THREE.Mesh(buttGeo, mats.tiGold);
     butt.position.z = shankLen + poleLen;
     poleGroup.add(butt);
   }
 
-  /* --- B. Detachable Phosphor-Bronze Toggle Dart (`dartGroup`) ---
-     Local frame: sharp entry tip at (0, 0, -0.078), swept twin barbs & rear shank socket at
-     z = +0.055, transverse Kevlar bridle eye at (0, 0.009, -0.004). */
+  /* --- B. Detachable 3-Prong TiN Champagne-Gold & Mirror-316L Trident Head (`dartGroup`) ---
+     Local frame: 3 razor diamond-ground fluted prongs pointing along -z (center tip at z = -0.106,
+     outer tips at x = ±0.038, z = -0.098), sculpted CNC sapphire & Ti-gold crossbar manifold at
+     z = 0.004..0.026, quick-release rear spigot socket at z = 0.018..0.068, Spectra shackle eye at dartEyeLocal. */
   const dartGroup = new THREE.Group();
   root.add(dartGroup);
 
-  const dartEyeLocal = new THREE.Vector3(0, 0.012, 0.002);
+  const dartEyeLocal = new THREE.Vector3(0, 0.014, 0.016);
   {
-    // True 3D 4-faceted hollow-ground diamond phosphor-bronze commercial tuna toggle dart:
-    // sharp dorsal/ventral central spine ridges meeting razor lateral edges & twin swept barbs!
-    const T_TIP = [0, 0, -0.092];
-    const T_MID_TOP = [0, 0.0078, -0.022];
-    const T_MID_BOT = [0, -0.0078, -0.022];
-    const T_EDGE_R = [0.0185, 0, -0.024];
-    const T_EDGE_L = [-0.0185, 0, -0.024];
-    const T_BARB_R = [0.0285, 0, 0.036];
-    const T_BARB_L = [-0.0285, 0, 0.036];
-    const T_NOTCH_R = [0.0085, 0, 0.014];
-    const T_NOTCH_L = [-0.0085, 0, 0.014];
-    const T_AFT_TOP = [0, 0.0068, 0.026];
-    const T_AFT_BOT = [0, -0.0068, 0.026];
+    const buildTridentProngTipGeo = (tipLen = 0.052, halfW = 0.0105, barbW = 0.0155) => {
+      const T_TIP = [0, 0, -tipLen];
+      const T_MID_TOP = [0, 0.0046, -tipLen * 0.34];
+      const T_MID_BOT = [0, -0.0046, -tipLen * 0.34];
+      const T_EDGE_R = [halfW, 0, -tipLen * 0.36];
+      const T_EDGE_L = [-halfW, 0, -tipLen * 0.36];
+      const T_BARB_R = [barbW, 0, tipLen * 0.24];
+      const T_BARB_L = [-barbW, 0, tipLen * 0.24];
+      const T_NOTCH_R = [0.0044, 0, tipLen * 0.06];
+      const T_NOTCH_L = [-0.0044, 0, tipLen * 0.06];
+      const T_AFT_TOP = [0, 0.0038, tipLen * 0.16];
+      const T_AFT_BOT = [0, -0.0038, tipLen * 0.16];
+      const tris = [];
+      const uvs = [];
+      const pushVertUV = (v) => {
+        const u = clamp((v[2] + tipLen) / Math.max(1e-5, tipLen * 1.24), 0, 1) * 0.48;
+        const th = Math.atan2(v[1], v[0]) / (Math.PI * 2) + 0.5;
+        uvs.push(u, th);
+      };
+      const pushTri = (a, b, c) => {
+        tris.push(...a, ...b, ...c);
+        pushVertUV(a); pushVertUV(b); pushVertUV(c);
+      };
+      pushTri(T_TIP, T_MID_TOP, T_EDGE_R);
+      pushTri(T_TIP, T_EDGE_L, T_MID_TOP);
+      pushTri(T_MID_TOP, T_BARB_R, T_EDGE_R);
+      pushTri(T_MID_TOP, T_NOTCH_R, T_BARB_R);
+      pushTri(T_MID_TOP, T_AFT_TOP, T_NOTCH_R);
+      pushTri(T_MID_TOP, T_NOTCH_L, T_AFT_TOP);
+      pushTri(T_MID_TOP, T_BARB_L, T_NOTCH_L);
+      pushTri(T_MID_TOP, T_EDGE_L, T_BARB_L);
+      pushTri(T_TIP, T_EDGE_R, T_MID_BOT);
+      pushTri(T_TIP, T_MID_BOT, T_EDGE_L);
+      pushTri(T_MID_BOT, T_EDGE_R, T_BARB_R);
+      pushTri(T_MID_BOT, T_BARB_R, T_NOTCH_R);
+      pushTri(T_MID_BOT, T_NOTCH_R, T_AFT_BOT);
+      pushTri(T_MID_BOT, T_AFT_BOT, T_NOTCH_L);
+      pushTri(T_MID_BOT, T_NOTCH_L, T_BARB_L);
+      pushTri(T_MID_BOT, T_BARB_L, T_EDGE_L);
+      pushTri(T_AFT_TOP, T_AFT_BOT, T_NOTCH_R);
+      pushTri(T_AFT_TOP, T_NOTCH_L, T_AFT_BOT);
+      const g = sharedGeo(new THREE.BufferGeometry());
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris), 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+      g.computeVertexNormals();
+      return g;
+    };
 
-    const tris = [];
-    const pushTri = (a, b, c) => { tris.push(...a, ...b, ...c); };
-    // Upper 8 crisp facets (+y outward normals)
-    pushTri(T_TIP, T_MID_TOP, T_EDGE_R);
-    pushTri(T_TIP, T_EDGE_L, T_MID_TOP);
-    pushTri(T_MID_TOP, T_BARB_R, T_EDGE_R);
-    pushTri(T_MID_TOP, T_NOTCH_R, T_BARB_R);
-    pushTri(T_MID_TOP, T_AFT_TOP, T_NOTCH_R);
-    pushTri(T_MID_TOP, T_NOTCH_L, T_AFT_TOP);
-    pushTri(T_MID_TOP, T_BARB_L, T_NOTCH_L);
-    pushTri(T_MID_TOP, T_EDGE_L, T_BARB_L);
-    // Lower 8 crisp facets (-y outward normals)
-    pushTri(T_TIP, T_EDGE_R, T_MID_BOT);
-    pushTri(T_TIP, T_MID_BOT, T_EDGE_L);
-    pushTri(T_MID_BOT, T_EDGE_R, T_BARB_R);
-    pushTri(T_MID_BOT, T_BARB_R, T_NOTCH_R);
-    pushTri(T_MID_BOT, T_NOTCH_R, T_AFT_BOT);
-    pushTri(T_MID_BOT, T_AFT_BOT, T_NOTCH_L);
-    pushTri(T_MID_BOT, T_NOTCH_L, T_BARB_L);
-    pushTri(T_MID_BOT, T_BARB_L, T_EDGE_L);
-    // Aft closure facets (+z outward normals)
-    pushTri(T_AFT_TOP, T_AFT_BOT, T_NOTCH_R);
-    pushTri(T_AFT_TOP, T_NOTCH_L, T_AFT_BOT);
+    const orientProngCylUV = (cylGeo, hLen, u0, u1) => {
+      const p = cylGeo.attributes.position, uv = cylGeo.attributes.uv;
+      for (let i = 0; i < p.count; i++) {
+        const z = p.getZ(i);
+        const u = lerp(u0, u1, clamp((z + hLen * 0.5) / Math.max(1e-5, hLen), 0, 1));
+        uv.setXY(i, u, uv.getX(i));
+      }
+      uv.needsUpdate = true;
+      return cylGeo;
+    };
 
-    const bGeo = sharedGeo(new THREE.BufferGeometry());
-    bGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris), 3));
-    bGeo.computeVertexNormals();
-    const blade = new THREE.Mesh(bGeo, mats.bronzeDart);
-    blade.castShadow = true;
+    const centerTipGeo = buildTridentProngTipGeo(0.056, 0.0112, 0.0168);
+    const outerTipGeo = buildTridentProngTipGeo(0.048, 0.0096, 0.0144);
+    const tineCenterGeo = sharedGeo(new THREE.CylinderGeometry(0.0028, 0.0042, 0.072, 14));
+    tineCenterGeo.rotateX(Math.PI / 2);
+    orientProngCylUV(tineCenterGeo, 0.072, 0.36, 0.98);
+    const tineOuterGeo = sharedGeo(new THREE.CylinderGeometry(0.0025, 0.0038, 0.066, 14));
+    tineOuterGeo.rotateX(Math.PI / 2);
+    orientProngCylUV(tineOuterGeo, 0.066, 0.38, 0.98);
+    const fluteCollarGeo = sharedGeo(new THREE.CylinderGeometry(0.0048, 0.0052, 0.014, 14));
+    fluteCollarGeo.rotateX(Math.PI / 2);
+    orientProngCylUV(fluteCollarGeo, 0.014, 0.66, 0.80);
 
-    // Stainless penetrator rod projecting ahead of the bronze toggle body
-    const penGeo = sharedGeo(new THREE.CylinderGeometry(0.00215, 0.00285, 0.116, 16));
-    penGeo.rotateX(Math.PI / 2);
-    const penetrator = new THREE.Mesh(penGeo, mats.stainless);
-    penetrator.position.z = -0.036;
-    penetrator.castShadow = true;
+    // Center & twin outer TiN-gold + mirror-316L fluted prongs (`trident_tigold_fluted_prong_metal_uv_slimshi.jpg`)
+    for (const [px, isCenter] of [[0, true], [-0.038, false], [0.038, false]]) {
+      const tine = new THREE.Mesh(isCenter ? tineCenterGeo : tineOuterGeo, mats.prong);
+      tine.position.set(px, 0, isCenter ? -0.026 : -0.022);
+      tine.castShadow = true;
 
-    // Tapered machined bronze shank-socket tube + flared rear bell collar
+      const tip = new THREE.Mesh(isCenter ? centerTipGeo : outerTipGeo, mats.prong);
+      tip.position.set(px, 0, isCenter ? -0.052 : -0.048);
+      tip.castShadow = true;
+
+      const baseFlute = new THREE.Mesh(fluteCollarGeo, mats.prong);
+      baseFlute.position.set(px, 0, 0.006);
+      baseFlute.castShadow = true;
+
+      dartGroup.add(tine, tip, baseFlute);
+    }
+
+    // Sculpted CNC ocean-sapphire & Ti-gold crossbar trident manifold block
+    const crossBarGeo = sharedGeo(new THREE.CylinderGeometry(0.0076, 0.0076, 0.088, 16));
+    crossBarGeo.rotateZ(Math.PI / 2);
+    const crossBar = new THREE.Mesh(crossBarGeo, mats.sapphire);
+    crossBar.position.set(0, 0, 0.012);
+    crossBar.scale.set(1, 0.82, 1.35);
+    crossBar.castShadow = true;
+
+    const crownCapGeo = sharedGeo(new THREE.SphereGeometry(0.0078, 12, 10));
+    for (const sx of [-0.043, 0.043]) {
+      const cap = new THREE.Mesh(crownCapGeo, mats.tiGold);
+      cap.position.set(sx, 0, 0.012);
+      cap.scale.set(0.85, 0.82, 1.25);
+      dartGroup.add(cap);
+    }
+
+    const centerHubGeo = sharedGeo(new THREE.CylinderGeometry(0.0102, 0.0110, 0.024, 18));
+    centerHubGeo.rotateX(Math.PI / 2);
+    const centerHub = new THREE.Mesh(centerHubGeo, mats.tiGold);
+    centerHub.position.set(0, 0, 0.015);
+    centerHub.castShadow = true;
+
+    // Quick-release rear spigot socket + flared sapphire bell collar
     const sockPts = [
-      new THREE.Vector2(0.0038, -0.032),
-      new THREE.Vector2(0.0074, 0.012),
-      new THREE.Vector2(0.0086, 0.056),
-      new THREE.Vector2(0.0098, 0.064),
-      new THREE.Vector2(0.0078, 0.068)
+      new THREE.Vector2(0.0052, 0.012),
+      new THREE.Vector2(0.0082, 0.028),
+      new THREE.Vector2(0.0088, 0.056),
+      new THREE.Vector2(0.0102, 0.064),
+      new THREE.Vector2(0.0080, 0.069)
     ];
     const sockGeo = sharedGeo(new THREE.LatheGeometry(sockPts, 18));
     sockGeo.rotateX(Math.PI / 2);
-    const sock = new THREE.Mesh(sockGeo, mats.bronzeDart);
+    const sock = new THREE.Mesh(sockGeo, mats.sapphire);
     sock.castShadow = true;
 
-    // Central pivot-pin hole and bronze bosses for the toggle hinge
-    const pivotBossGeo = sharedGeo(new THREE.CylinderGeometry(0.0062, 0.0062, 0.010, 14));
-    const pivotHoleGeo = sharedGeo(new THREE.CylinderGeometry(0.0026, 0.0026, 0.043, 18));
-    const pivotBossA = new THREE.Mesh(pivotBossGeo, mats.bronzeDart);
-    pivotBossA.rotation.z = Math.PI / 2;
-    pivotBossA.position.set(0.015, 0, 0.004);
-    const pivotBossB = pivotBossA.clone();
-    pivotBossB.position.x *= -1;
-    const pivotHole = new THREE.Mesh(pivotHoleGeo, new THREE.MeshBasicMaterial({ color: 0x16120e }));
-    pivotHole.rotation.z = Math.PI / 2;
-    pivotHole.position.set(0, 0, 0.004);
-    const pivotPin = new THREE.Mesh(sharedGeo(new THREE.CylinderGeometry(0.00135, 0.00135, 0.040, 12)), mats.stainless);
-    pivotPin.rotation.z = Math.PI / 2;
-    pivotPin.position.set(0, 0, 0.004);
-    pivotPin.castShadow = true;
-
-    // Transverse toggle eye lug + stainless wire grommet shackle
-    const eyeGeo = sharedGeo(new THREE.TorusGeometry(0.0072, 0.0022, 8, 18));
-    const eye = new THREE.Mesh(eyeGeo, mats.stainless);
+    // Dorsal Spectra recovery tether shackle eye
+    const eyeGeo = sharedGeo(new THREE.TorusGeometry(0.0074, 0.0022, 8, 18));
+    const eye = new THREE.Mesh(eyeGeo, mats.tiGold);
     eye.position.copy(dartEyeLocal);
     eye.rotation.y = Math.PI / 2;
 
-    dartGroup.add(penetrator, blade, sock, pivotBossA, pivotBossB, pivotHole, pivotPin, eye);
+    dartGroup.add(crossBar, centerHub, sock, eye);
   }
 
-  /* --- C. Gunwale 316 Stainless Horn Cleat + Figure-Eight Rope Wraps (`cleatGroup`) --- */
+  /* --- C. Gunwale 316 Stainless Horn Cleat + Figure-Eight Spectra Wraps (`cleatGroup`) --- */
   const cleatGroup = new THREE.Group();
   root.add(cleatGroup);
   const cleatFwdHornLocal = new THREE.Vector3(0, 0.030, 0.048);
   const cleatAftHornLocal = new THREE.Vector3(0, 0.030, -0.048);
   let cleatWrapsMesh = null;
   {
-    // Base flange with rounded bevel + twin Herreshoff hollow-style horns along local Z
     const baseGeo = sharedGeo(new THREE.CylinderGeometry(0.024, 0.030, 0.008, 18));
     baseGeo.scale(0.65, 1, 2.3);
     const base = new THREE.Mesh(baseGeo, mats.stainless);
@@ -1260,7 +1455,6 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       cleatGroup.add(leg);
     }
 
-    // Swept top bar & tapered horns
     const hornPts = [
       new THREE.Vector3(0, 0.033, -0.105),
       new THREE.Vector3(0, 0.030, -0.045),
@@ -1280,7 +1474,6 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       cleatGroup.add(cap);
     }
 
-    // Figure-eight hawser wraps locked around the cleat horns
     const wrapCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0.015, 0.024, 0.055),
       new THREE.Vector3(-0.016, 0.034, 0.042),
@@ -1289,64 +1482,29 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       new THREE.Vector3(0.016, 0.026, -0.036),
       new THREE.Vector3(-0.015, 0.038, 0.038)
     ], true, 'centripetal');
-    const wrapGeo = sharedGeo(new THREE.TubeGeometry(wrapCurve, 48, 0.0068, 8, true));
-    cleatWrapsMesh = new THREE.Mesh(wrapGeo, mats.tailHawser);
+    const wrapGeo = sharedGeo(new THREE.TubeGeometry(wrapCurve, 48, 0.0056, 8, true));
+    cleatWrapsMesh = new THREE.Mesh(wrapGeo, mats.spectraLine);
     cleatWrapsMesh.castShadow = true;
+    cleatWrapsMesh.visible = false;
     cleatGroup.add(cleatWrapsMesh);
   }
 
-  /* --- D. Braided Tail Noose (`tailNoose`) + Dynamic `dartLine` & `tailRope` --- */
+  /* --- D. Gold-Cyan Braided Spectra Recovery Tether (`dartLine`) ---
+     (`tailNoose` & `tailRope` are retained as hidden compatibility stubs so zero floating loop ever appears) */
   const tailNoose = new THREE.Group();
+  tailNoose.visible = false;
   root.add(tailNoose);
-  const nooseEyeLocal = new THREE.Vector3(0, 0.068, 0);
-  {
-    // Teardrop spliced rope noose in X-Y plane (fish tail peduncle passes along Z through it)
-    const nPts = [];
-    const NR = 28;
-    for (let i = 0; i < NR; i++) {
-      const th = (i / NR) * Math.PI * 2;
-      // Pinched upward toward the spliced eye at th = PI/2
-      const pinch = Math.sin(th) > 0 ? 1 + 0.32 * Math.pow(Math.sin(th), 2) : 1;
-      const wScale = Math.sin(th) > 0.3 ? 1 - 0.35 * Math.pow((Math.sin(th) - 0.3) / 0.7, 1.5) : 1;
-      nPts.push(new THREE.Vector3(Math.cos(th) * 0.052 * wScale, Math.sin(th) * 0.052 * pinch, 0));
-    }
-    const nGeo = sharedGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(nPts, true), 48, 0.0078, 8, true));
-    const loopMesh = new THREE.Mesh(nGeo, mats.tailHawser);
-    loopMesh.castShadow = true;
 
-    // Spliced seizing collar + stainless thimble at top of noose
-    const seizeGeo = sharedGeo(new THREE.CylinderGeometry(0.0125, 0.0115, 0.032, 14));
-    const seize = new THREE.Mesh(seizeGeo, mats.cordGrip);
-    seize.position.copy(nooseEyeLocal);
-    seize.castShadow = true;
-    const tailRing = new THREE.Mesh(sharedGeo(new THREE.TorusGeometry(0.0155, 0.0030, 8, 22)), mats.brass);
-    tailRing.position.set(0, 0.092, 0);
-    tailRing.rotation.x = Math.PI / 2;
-    tailRing.castShadow = true;
-    const tailCoil = new THREE.Mesh(
-      sharedGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0.0, 0.084, -0.010),
-        new THREE.Vector3(0.010, 0.096, -0.004),
-        new THREE.Vector3(0.006, 0.106, 0.006),
-        new THREE.Vector3(-0.006, 0.106, 0.006),
-        new THREE.Vector3(-0.010, 0.096, -0.004),
-        new THREE.Vector3(0.0, 0.084, -0.010)
-      ], true), 48, 0.0016, 6, true)),
-      mats.brass
-    );
-    tailCoil.castShadow = true;
-
-    tailNoose.add(loopMesh, seize, tailRing, tailCoil);
-  }
-
-  const dartLine = createDynamicRope(24, 6, 0.0028, mats.kevlarLine);
-  const tailRope = createDynamicRope(24, 7, 0.0072, mats.tailHawser);
+  const dartLine = createDynamicRope(24, 6, 0.0030, mats.spectraLine);
+  const tailRope = createDynamicRope(8, 5, 0.0045, mats.tailHawser);
+  tailRope.mesh.visible = false;
   root.add(dartLine.mesh, tailRope.mesh);
 
   const outState = {
     phase: 'aim',
     u: 0,
     onBoat: true,
+    isGiant: true,
     dartHit: false,
     darted: false,
     nooseCinch: false,
@@ -1364,7 +1522,7 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
   let prevU = -1;
 
   const DART_U = 0.32;
-  const CINCH_U = 0.68;
+  const SECURE_U = 0.68;
 
   const harpoon = {
     group: root,
@@ -1376,24 +1534,32 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
     tailRope: tailRope.mesh,
     maxReach,
 
-    /* Animate 3-stage pelagic/big-game harpoon + tail-rope securing (u: 0 -> 1):
-       0.00..0.24 ('aim')         : Ash/carbon composite pole & phosphor-bronze toggle dart enter
-                                    cleanly from first-person right side, aiming & cocking back at
-                                    the exhausted giant's dorsal shoulder.
-       0.24..0.54 ('dart')        : Thunderous downward thrust drives bronze dart into shoulder muscle
-                                    (u = 0.32), pole withdraws smoothly while braided Kevlar dart line
-                                    snaps drum-taut with high-tension vibration.
-       0.54..1.00 ('tail_secure') : 3-strand manila tail noose slips over caudal fin, cinches round
-                                    peduncle (u = 0.68), and secures/lifts the giant (onto gunwale horn
-                                    cleat with figure-eight wraps when onBoat, or taut to angler's
-                                    waist-side hand grip on shore with cleat hidden). */
+    /* Animate Ti-Gold 3K Carbon Trident landing (u: 0 -> 1):
+       0.00..0.24 ('aim')           : 3K carbon pole & 3-prong TiN-gold trident head enter cleanly
+                                      from first-person right side, blending fish smoothly from
+                                      opts.fishFromPos / opts.fishFromQuat over u = 0..0.18.
+       0.24..0.54 ('dart')          : Decisive downward thrust embeds the 3 Ti-gold prongs squarely
+                                      into dorsal shoulder muscle at u = 0.32.
+       0.54..1.00 ('tether_secure' / 'trident_lift'):
+                                      - Giants (L >= 1.15m): quick-release carbon shaft retracts smoothly
+                                        while the 3-prong trident head stays embedded and the gold-cyan
+                                        Spectra tether draws from slack catenary to razor-taut (sag -> 0)
+                                        alongside the rail/bank.
+                                      - Trophies (L < 1.15m): quick-release stays locked for a smooth
+                                        two-hand levered 3K carbon trident draw-and-lift! */
     poseSecure(railPos, waterY, targetWorldPos, u, fishLenM = 2.1, opts = {}) {
       u = clamp(Number(u) || 0, 0, 1);
-      if (u < 0.15 && prevU > 0.25) prevU = -1;
+      if (u < prevU - 1e-4) prevU = -1;
+      const isReset = prevU < 0;
 
       const onBoat = opts.onBoat !== undefined ? !!opts.onBoat : true;
       const fg = opts.fishGroup && opts.fishGroup.isObject3D ? opts.fishGroup : null;
       const L = clamp((fg && fg.scale ? Math.abs(fg.scale.x) : 0) || Number(fishLenM) || 1.35, 0.50, 4.2);
+      const isGiant = L >= 1.15;
+
+      // Guarantee fake floating tail noose & secondary hawser remain 100% hidden
+      tailNoose.visible = false;
+      tailRope.mesh.visible = false;
 
       // root sits at world origin so child sub-assemblies place directly in world coordinates
       root.position.set(0, 0, 0);
@@ -1406,90 +1572,120 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       const refOrigin = onBoat ? railPos : eyeW;
       const dirOut = V[0].set(targetWorldPos.x - refOrigin.x, 0, targetWorldPos.z - refOrigin.z);
       if (dirOut.lengthSq() < 1e-6) dirOut.set(0, 0, -1); else dirOut.normalize();
-      // Right-hand horizontal vector in Three.js world space (camera-right / along boat hull)
       const alongHull = V[1].set(-dirOut.z, 0, dirOut.x);
 
-      // 1) Boat gunwale horn cleat vs Shore waist-side hand-held Kevlar & manila rope anchors
+      // 1) Boat gunwale horn cleat (giants on boat) vs angler hand/waist tether anchor
       const anchorDartW = V[25];
-      const anchorTailW = V[26];
-      if (onBoat) {
+      const showCleat = onBoat && isGiant;
+      if (showCleat) {
         cleatGroup.visible = true;
         M0.makeBasis(dirOut, UP, alongHull);
         cleatGroup.quaternion.setFromRotationMatrix(M0);
         cleatGroup.position.copy(railPos);
         cleatGroup.updateMatrixWorld(true);
         cleatGroup.localToWorld(anchorDartW.copy(cleatFwdHornLocal));
-        cleatGroup.localToWorld(anchorTailW.copy(cleatAftHornLocal));
+        cleatGroup.localToWorld(V[26].copy(cleatAftHornLocal));
         outState.cleatWorldPos.copy(railPos);
       } else {
-        // Shore / rock coast / reservoir dam: hide boat horn cleat completely;
-        // converge Kevlar dart line & tail hawser cleanly to angler's right waist-side grip!
         cleatGroup.visible = false;
         cleatWrapsMesh.visible = false;
         anchorDartW.copy(eyeW)
           .addScaledVector(dirOut, 0.30)
           .addScaledVector(alongHull, 0.28)
           .addScaledVector(UP, -0.50);
-        anchorTailW.copy(eyeW)
-          .addScaledVector(dirOut, 0.24)
-          .addScaledVector(alongHull, 0.34)
-          .addScaledVector(UP, -0.55);
         outState.cleatWorldPos.copy(anchorDartW);
       }
 
-      // 2) Giant fish trajectory at waterline (drawn alongside boat rail or controlled nearshore)
-      const swell = Math.sin(u * Math.PI * 4) * (onBoat ? 0.030 : 0.016);
+      // 2) Smooth C^2 fish trajectory + 0..0.18 blend from opts.fishFromPos / opts.fishFromQuat
+      const entryBlend = quintic(0.0, 0.18, u);
+      const swell = Math.sin(u * Math.PI * 4) * (onBoat ? 0.026 : 0.014) * entryBlend;
       const startPos = V[2].copy(targetWorldPos);
-      startPos.y = waterY - 0.048 * L + swell;
+      startPos.y = waterY - 0.046 * L + swell;
 
       const berthPos = V[3];
-      const heaveLift = smooth(0.58, 0.94, u) * clamp(0.14 - L * 0.025, 0.05, 0.14);
-      if (onBoat) {
-        const berthDist = clamp(0.62 + L * 0.12, 0.72, 1.15);
-        berthPos.copy(railPos)
-          .addScaledVector(dirOut, berthDist)
-          .addScaledVector(alongHull, 0.10 * L);
-        berthPos.y = waterY - 0.042 * L + heaveLift * 0.65 + swell;
+      const pullIn = quintic(0.34, 0.92, u);
+      if (isGiant) {
+        const heaveLift = quintic(0.46, 0.94, u) * clamp(0.15 - L * 0.022, 0.06, 0.14);
+        if (onBoat) {
+          const berthDist = clamp(0.64 + L * 0.11, 0.74, 1.15);
+          berthPos.copy(railPos)
+            .addScaledVector(dirOut, berthDist)
+            .addScaledVector(alongHull, 0.09 * L);
+          berthPos.y = waterY - 0.040 * L + heaveLift * 0.70 + swell;
+        } else {
+          const horizDist = Math.hypot(targetWorldPos.x - eyeW.x, targetWorldPos.z - eyeW.z);
+          const pullDist = Math.max(1.52, horizDist - Math.min(0.36, horizDist * 0.16));
+          berthPos.copy(eyeW)
+            .addScaledVector(dirOut, pullDist)
+            .addScaledVector(alongHull, 0.06 * L);
+          berthPos.y = waterY - 0.032 * L + heaveLift + swell;
+        }
       } else {
-        // Keep shore-harpooned giant safely in water clear of rock ledges while drawing & lifting slightly
-        const horizDist = Math.hypot(targetWorldPos.x - eyeW.x, targetWorldPos.z - eyeW.z);
-        const pullDist = Math.max(1.55, horizDist - Math.min(0.32, horizDist * 0.14));
-        berthPos.copy(eyeW)
-          .addScaledVector(dirOut, pullDist)
-          .addScaledVector(alongHull, 0.06 * L);
-        berthPos.y = waterY - 0.034 * L + heaveLift + swell;
+        // Trophy (< 1.15m): smooth two-hand levered trident draw-and-lift clear above waterline!
+        const liftH = quintic(0.42, 0.96, u) * clamp(0.42 - L * 0.12, 0.24, 0.38);
+        if (onBoat) {
+          const berthDist = clamp(0.76 + L * 0.14, 0.82, 1.00);
+          berthPos.copy(railPos)
+            .addScaledVector(dirOut, berthDist)
+            .addScaledVector(alongHull, 0.06 * L);
+          berthPos.y = waterY + liftH + swell * 0.35;
+        } else {
+          const horizDist = Math.hypot(targetWorldPos.x - eyeW.x, targetWorldPos.z - eyeW.z);
+          const pullDist = clamp(horizDist * 0.76, 1.18, 1.48);
+          berthPos.copy(eyeW)
+            .addScaledVector(dirOut, pullDist)
+            .addScaledVector(alongHull, 0.05 * L);
+          berthPos.y = waterY + liftH + swell * 0.35;
+        }
       }
 
-      const pullIn = smooth(0.34, 0.86, u);
-      outState.fishPos.lerpVectors(startPos, berthPos, pullIn);
+      const trajPos = V[29].lerpVectors(startPos, berthPos, pullIn);
 
-      // Crisp impact flinch shudder right after bronze dart strikes at DART_U
-      const dartShock = u >= DART_U && u < 0.56
-        ? Math.sin(((u - DART_U) / 0.24) * Math.PI) * (1 - smooth(DART_U, 0.56, u))
+      // C^2-enveloped strike flinch shudder right after 3-prong trident penetrates at DART_U
+      const shockEnv = quintic(DART_U, DART_U + 0.04, u) * (1 - quintic(DART_U + 0.04, 0.54, u));
+      const dartShock = u >= DART_U && u < 0.54
+        ? Math.sin(((u - DART_U) / 0.22) * Math.PI) * shockEnv
         : 0;
-      outState.fishPos.addScaledVector(alongHull, dartShock * (0.08 + 0.04 * Math.min(L, 2.2)));
-      outState.fishPos.y -= dartShock * 0.065;
+      trajPos.addScaledVector(alongHull, dartShock * (0.065 + 0.03 * Math.min(L, 2.2)));
+      trajPos.y -= dartShock * 0.052;
 
-      // Orientation: exhausted silver-flank roll -> controlled ~28 deg alongside berth with tail lifted by noose
-      const tailLift = smooth(0.56, 0.90, u) * 0.15;
+      if (opts.fishFromPos && opts.fishFromPos.isVector3) {
+        outState.fishPos.lerpVectors(opts.fishFromPos, trajPos, entryBlend);
+      } else {
+        outState.fishPos.copy(trajPos);
+      }
+
+      // Orientation: exhausted silver-flank roll -> controlled alongside berth (giants) or levered nose-up trophy display (< 1.15m)
+      const nosePitch = isGiant
+        ? quintic(0.46, 0.92, u) * 0.12
+        : quintic(0.40, 0.94, u) * 0.34;
       const fishFwd = V[4].copy(alongHull)
-        .addScaledVector(dirOut, lerp(-0.30, -0.05, pullIn))
-        .addScaledVector(UP, -tailLift)
+        .addScaledVector(dirOut, lerp(-0.28, -0.06, pullIn))
+        .addScaledVector(UP, nosePitch)
         .normalize();
-      const rollAng = lerp(0.90, 0.46, pullIn) + Math.sin(u * Math.PI * 4 + 0.8) * 0.045;
+      const targetRoll = isGiant ? 0.38 : 0.26;
+      const rollAng = lerp(0.86, targetRoll, pullIn) + Math.sin(u * Math.PI * 4) * 0.038 * entryBlend;
       const fishUp = V[5].set(0, Math.cos(rollAng), 0)
         .addScaledVector(dirOut, -Math.sin(rollAng))
         .normalize();
       fishUp.addScaledVector(fishFwd, -fishUp.dot(fishFwd)).normalize();
       const fishSide = V[6].crossVectors(fishUp, fishFwd).normalize();
       M1.makeBasis(fishSide, fishUp, fishFwd);
-      outState.fishQuat.setFromRotationMatrix(M1);
+      Q4.setFromRotationMatrix(M1);
 
-      outState.bend = 0.15 + dartShock * 0.34 + Math.sin(u * Math.PI * 6) * 0.045 * (1 - pullIn * 0.65);
-      outState.struggle = dartShock > 0.05 ? 0.82 : lerp(0.28, 0.08, pullIn);
+      if (opts.fishFromQuat && opts.fishFromQuat.isQuaternion) {
+        const refQ = harpoon._entryRefQ || (harpoon._entryRefQ = new THREE.Quaternion());
+        slerpConsistent(opts.fishFromQuat, Q4, refQ, !isReset, entryBlend, outState.fishQuat);
+      } else {
+        outState.fishQuat.copy(Q4);
+      }
 
-      // Exact thick dorsal-shoulder loin (s = 0.26) and caudal peduncle (s = 0.84) in world space:
-      // Seated in upper shoulder muscle so the bronze dart NEVER pokes out the belly or floats!
+      outState.bend = (isGiant ? 0.15 : lerp(0.15, 0.24, pullIn))
+        + dartShock * 0.30
+        + Math.sin(u * Math.PI * 6) * 0.04 * entryBlend * (1 - pullIn * 0.65);
+      outState.struggle = dartShock > 0.04 ? 0.80 : lerp(0.26, 0.08, pullIn);
+
+      // Exact thick dorsal-shoulder loin (s = 0.26) & caudal peduncle (s = 0.84) in world space
       const kap = 1.8 * outState.bend;
       const shLocal = fishArcUnit(0.26, kap, V[7]);
       shLocal.x += 0.026;
@@ -1499,24 +1695,19 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
 
       const pedLocal = fishArcUnit(0.84, kap, V[9]);
       const pedWorld = V[10].copy(pedLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
-      const tailTipLocal = fishArcUnit(1.02, kap, V[11]);
-      const tailTipW = V[12].copy(tailTipLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
       outState.tailWorldPos.copy(pedWorld);
 
-      // 3) First-Person Right-Side Harpoon Entry, Thunderous Strike, Detach & Kevlar Line Tremor
+      // 3) First-Person Right-Side Trident Entry, 3-Prong Strike, Quick-Release vs Two-Hand Lever Lift
       const darted = u >= DART_U;
       const dartHit = prevU < DART_U && u >= DART_U;
-      const nooseCinch = prevU < CINCH_U && u >= CINCH_U;
-      const secured = u >= CINCH_U;
+      const secured = u >= SECURE_U;
       prevU = u;
 
-      // Thrower's right-shoulder/chest origin so ash/carbon shaft & bronze dart frame clearly on FP right!
       const throwOrigin = V[27].copy(eyeW)
         .addScaledVector(alongHull, 0.38)
         .addScaledVector(UP, -0.15)
         .addScaledVector(dirOut, -0.10);
       const aimDir = V[13].subVectors(shoulderW, throwOrigin).normalize();
-      // +z of poleGroup points BACK up the pole toward the angler's right-side hands (-aimDir)
       const poleBack = V[14].copy(aimDir).negate();
       let poleSide = V[15].crossVectors(UP, poleBack);
       if (poleSide.lengthSq() < 1e-6) poleSide.set(1, 0, 0); else poleSide.normalize();
@@ -1525,12 +1716,14 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       Q2.setFromRotationMatrix(M0);
 
       let phase = 'aim';
+      const tetherEndW = V[30].copy(anchorDartW);
+
       if (u < 0.24) {
         // Stage 1 (0.00..0.24): Right-side FP entry into poised aim + high-tension cock-back
         phase = 'aim';
-        const kIn = smooth(0, 0.13, u);
-        const kCock = smooth(0.13, 0.24, u);
-        const tremor = Math.sin(u * 42) * 0.003 * kCock;
+        const kIn = quintic(0, 0.14, u);
+        const kCock = quintic(0.14, 0.24, u);
+        const tremor = Math.sin(u * 42) * 0.0025 * kCock * (1 - kCock);
         const distFromShoulder = lerp(0.76, 0.50, kIn) + kCock * 0.26;
         const entryRightOff = (1 - kIn) * 0.16;
         const entryDownOff = (1 - kIn) * -0.18;
@@ -1543,157 +1736,147 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
           .addScaledVector(UP, entryDownOff + tremor);
         poleGroup.updateMatrixWorld(true);
 
-        // Bronze toggle dart seated snugly on naval-brass shank spigot
         dartGroup.quaternion.copy(Q2);
         dartGroup.position.copy(poleGroup.position).addScaledVector(poleBack, 0.012);
         dartGroup.updateMatrixWorld(true);
         outState.handWorldPos.copy(poleGroup.position).addScaledVector(poleBack, shankLen + 0.72);
-      } else if (u < 0.54) {
-        // Stage 2 (0.24..0.54): Thunderous strike (0.24..0.32) -> embed dart & withdraw pole (0.32..0.54)
+        if (!isGiant) {
+          tetherEndW.copy(poleGroup.position).addScaledVector(poleBack, shankLen + poleLen * 0.88).addScaledVector(UP, -0.03);
+        }
+      } else if (!darted) {
+        // Stage 2A (0.24..0.32): Decisive downward thrust into dorsal shoulder
         phase = 'dart';
-        if (!darted) {
-          const kt = clamp((u - 0.24) / (DART_U - 0.24), 0, 1);
-          const kThrust = Math.pow(kt, 1.45);
-          const distFromShoulder = lerp(0.76, 0.018, kThrust);
-          poleGroup.visible = true;
-          poleGroup.quaternion.copy(Q2);
-          poleGroup.position.copy(shoulderW).addScaledVector(poleBack, distFromShoulder);
-          poleGroup.updateMatrixWorld(true);
+        const kt = clamp((u - 0.24) / (DART_U - 0.24), 0, 1);
+        const kThrust = kt * kt * (2.2 - 1.2 * kt);
+        const distFromShoulder = lerp(0.76, 0.018, kThrust);
+        poleGroup.visible = true;
+        poleGroup.quaternion.copy(Q2);
+        poleGroup.position.copy(shoulderW).addScaledVector(poleBack, distFromShoulder);
+        poleGroup.updateMatrixWorld(true);
 
-          dartGroup.quaternion.copy(Q2);
-          dartGroup.position.copy(poleGroup.position).addScaledVector(poleBack, 0.012);
-          dartGroup.updateMatrixWorld(true);
-          outState.handWorldPos.copy(poleGroup.position).addScaledVector(poleBack, shankLen + 0.72);
-        } else {
-          // Bronze dart stays embedded in dorsal shoulder; wooden/carbon pole extracts smoothly back-right
-          const kr = smooth(DART_U, 0.54, u);
-          poleGroup.visible = true;
-          poleGroup.quaternion.copy(Q2);
-          poleGroup.position.copy(shoulderW)
-            .addScaledVector(poleBack, 0.018 + kr * 1.16)
-            .addScaledVector(alongHull, kr * 0.14)
-            .addScaledVector(UP, -kr * 0.10);
-          poleGroup.updateMatrixWorld(true);
-          outState.handWorldPos.lerpVectors(
-            V[28].copy(poleGroup.position).addScaledVector(poleBack, shankLen + 0.72),
-            anchorDartW,
-            kr
-          );
+        dartGroup.quaternion.copy(Q2);
+        dartGroup.position.copy(poleGroup.position).addScaledVector(poleBack, 0.012);
+        dartGroup.updateMatrixWorld(true);
+        outState.handWorldPos.copy(poleGroup.position).addScaledVector(poleBack, shankLen + 0.72);
+        if (!isGiant) {
+          tetherEndW.copy(poleGroup.position).addScaledVector(poleBack, shankLen + poleLen * 0.88).addScaledVector(UP, -0.03);
         }
-      } else {
-        // Stage 3 (0.54..1.00): Stow harpoon pole cleanly out right; secure & heave with tail noose
-        phase = 'tail_secure';
-        const ks = smooth(0.54, 0.68, u);
-        if (ks < 0.999) {
-          poleGroup.visible = true;
-          const withdrawEnd = V[17].copy(shoulderW)
-            .addScaledVector(poleBack, 1.178)
-            .addScaledVector(alongHull, 0.14)
-            .addScaledVector(UP, -0.10);
-          const stowPos = V[18].copy(eyeW)
-            .addScaledVector(alongHull, 0.72)
-            .addScaledVector(dirOut, -0.45)
-            .addScaledVector(UP, -0.42);
-          poleGroup.position.lerpVectors(withdrawEnd, stowPos, ks);
-          M0.makeBasis(dirOut, UP, alongHull);
-          Q1.setFromRotationMatrix(M0);
-          poleGroup.quaternion.copy(Q2).slerp(Q1, ks);
-          poleGroup.updateMatrixWorld(true);
-        } else {
-          poleGroup.visible = false;
-        }
-        outState.handWorldPos.copy(anchorDartW);
-      }
+      } else if (isGiant) {
+        // Stage 2B & 3A (u >= 0.32, Giant >= 1.15m):
+        // 3-prong Ti-gold trident head remains embedded in dorsal shoulder; quick-release 3K carbon
+        // shaft smoothly retracts along one unified C^2 curve while Spectra tether draws razor-taut!
+        phase = u < 0.54 ? 'dart' : 'tether_secure';
 
-      if (darted) {
-        // Oblique dorsal-loin toggle lock: pivots smoothly from entry Q2 -> locked Q3 under tension;
-        // rear socket & toggle eye sit just proud of dorsal skin so blade never pierces belly!
-        const kToggle = smooth(DART_U, 0.45, u);
-        const dartBack = V[17].copy(fishUp).multiplyScalar(0.56)
-          .addScaledVector(fishSide, 0.42)
-          .addScaledVector(fishFwd, -0.72)
+        const kToggle = quintic(DART_U, 0.50, u);
+        const toCleatDir = V[17].subVectors(anchorDartW, shoulderW).normalize();
+        const dartBack = V[18].copy(toCleatDir).multiplyScalar(0.68)
+          .addScaledVector(fishUp, 0.42)
+          .addScaledVector(fishSide, 0.24)
           .normalize();
-        let dartSide = V[18].crossVectors(UP, dartBack);
+        let dartSide = V[19].crossVectors(UP, dartBack);
         if (dartSide.lengthSq() < 1e-6) dartSide.set(1, 0, 0); else dartSide.normalize();
-        const dartUp = V[19].crossVectors(dartBack, dartSide).normalize();
+        const dartUp = V[20].crossVectors(dartBack, dartSide).normalize();
         M0.makeBasis(dartSide, dartUp, dartBack);
         Q3.setFromRotationMatrix(M0);
 
         dartGroup.quaternion.copy(Q2).slerp(Q3, kToggle);
-        const proudSeat = clamp(0.036 - L * 0.012, 0.010, 0.030);
+        const proudSeat = clamp(0.034 - L * 0.010, 0.012, 0.028);
         const curBack = V[28].set(0, 0, 1).applyQuaternion(dartGroup.quaternion);
         dartGroup.position.copy(shoulderW).addScaledVector(curBack, lerp(0.030, proudSeat, kToggle));
         dartGroup.updateMatrixWorld(true);
-      }
 
-      dartGroup.localToWorld(outState.dartTipWorldPos.set(0, 0, -0.075));
-
-      // Update braided Kevlar dartLine from bronze dart eye -> boat horn cleat OR angler's waist grip
-      const dartEyeW = dartGroup.localToWorld(V[17].copy(dartEyeLocal));
-      const lineMid = V[19].addVectors(dartEyeW, anchorDartW).multiplyScalar(0.5);
-      if (!darted) {
-        // Neat slack catenary loop trailing alongside the harpoon shaft prior to strike
-        lineMid.y -= 0.20;
-        lineMid.addScaledVector(alongHull, 0.08);
-      } else {
-        // Snaps drum-taut with crisp high-frequency Kevlar vibration right on impact!
-        const tautK = smooth(DART_U, 0.39, u);
-        const vibEnv = 1 - smooth(DART_U, 0.54, u);
-        const vibY = vibEnv * Math.sin((u - DART_U) * 170) * 0.022;
-        const vibX = vibEnv * Math.cos((u - DART_U) * 135) * 0.012;
-        lineMid.y -= lerp(0.16, 0.008, tautK) - vibY;
-        lineMid.addScaledVector(alongHull, vibX);
-      }
-      dartLine.setQuadratic(dartEyeW, lineMid, anchorDartW, 1);
-
-      // 4) 3-Strand Manila Tail Noose + Hawser Rope + Optional Boat Cleat Wraps (active u >= 0.54)
-      if (u < 0.54) {
-        tailNoose.visible = false;
-        tailRope.mesh.visible = false;
-        cleatWrapsMesh.visible = false;
-      } else {
-        tailNoose.visible = true;
-        tailRope.mesh.visible = true;
-        const kn = smooth(0.54, CINCH_U, u); // 0: open loop slipping over caudal fin -> 1: snug on peduncle
-        const noosePos = V[20].lerpVectors(
-          V[21].copy(tailTipW).addScaledVector(UP, 0.12),
-          pedWorld,
-          kn
+        // Unified C^2 carbon shaft retraction & stow (u = 0.32..0.76, zero kink at 0.54!)
+        const kr = quintic(DART_U, 0.76, u);
+        const kStowRot = quintic(0.48, 0.76, u);
+        if (kr < 0.998) {
+          poleGroup.visible = true;
+          const startShaft = V[21].copy(shoulderW).addScaledVector(poleBack, 0.018);
+          const stowShaft = V[22].copy(eyeW)
+            .addScaledVector(alongHull, 0.74)
+            .addScaledVector(dirOut, -0.46)
+            .addScaledVector(UP, -0.44);
+          const midShaft = V[23].copy(shoulderW)
+            .addScaledVector(poleBack, 1.15)
+            .addScaledVector(alongHull, 0.22)
+            .addScaledVector(UP, -0.14);
+          const omt = 1 - kr;
+          poleGroup.position.copy(startShaft).multiplyScalar(omt * omt)
+            .addScaledVector(midShaft, 2 * omt * kr)
+            .addScaledVector(stowShaft, kr * kr);
+          M0.makeBasis(dirOut, UP, alongHull);
+          Q1.setFromRotationMatrix(M0);
+          poleGroup.quaternion.copy(Q2).slerp(Q1, kStowRot);
+          poleGroup.updateMatrixWorld(true);
+        } else {
+          poleGroup.visible = false;
+        }
+        outState.handWorldPos.lerpVectors(
+          V[21].copy(poleGroup.position).addScaledVector(poleBack, shankLen + 0.72),
+          anchorDartW,
+          quintic(DART_U, 0.58, u)
         );
-        tailNoose.position.copy(noosePos);
+      } else {
+        // Stage 2B & 3B (u >= 0.32, Trophy < 1.15m):
+        // Quick-release stays locked! Smooth two-hand levered 3K carbon trident draw-and-lift!
+        phase = u < 0.54 ? 'dart' : 'trident_lift';
+        const kLever = quintic(DART_U, 0.90, u);
+        const leverGripOrigin = V[17].copy(eyeW)
+          .addScaledVector(alongHull, 0.36)
+          .addScaledVector(UP, -0.52)
+          .addScaledVector(dirOut, 0.16);
+        const leverBack = V[18].subVectors(leverGripOrigin, shoulderW).normalize();
+        let lSide = V[19].crossVectors(UP, leverBack);
+        if (lSide.lengthSq() < 1e-6) lSide.set(1, 0, 0); else lSide.normalize();
+        const lUp = V[20].crossVectors(leverBack, lSide).normalize();
+        M0.makeBasis(lSide, lUp, leverBack);
+        Q3.setFromRotationMatrix(M0);
 
-        // Align noose Z axis with fish body axis at peduncle, spliced eye pointing toward anchor!
-        const toAnchor = V[21].subVectors(anchorTailW, noosePos);
-        toAnchor.addScaledVector(fishFwd, -toAnchor.dot(fishFwd));
-        if (toAnchor.lengthSq() < 1e-6) toAnchor.copy(UP); else toAnchor.normalize();
-        const nSide = V[22].crossVectors(toAnchor, fishFwd).normalize();
-        M0.makeBasis(nSide, toAnchor, fishFwd);
-        tailNoose.quaternion.setFromRotationMatrix(M0);
+        dartGroup.quaternion.copy(Q2).slerp(Q3, kLever);
+        const curBack = V[28].set(0, 0, 1).applyQuaternion(dartGroup.quaternion);
+        dartGroup.position.copy(shoulderW).addScaledVector(curBack, 0.030);
+        dartGroup.updateMatrixWorld(true);
 
-        // Proportional cinch scale for both 5..18 kg gamefish and 40..250 kg offshore giants
-        const pedScale = clamp(L / 2.05, 0.34, 1.85) * lerp(1.92, 0.90, kn);
-        tailNoose.scale.set(pedScale, pedScale, 1);
-        tailNoose.updateMatrixWorld(true);
+        poleGroup.visible = true;
+        poleGroup.quaternion.copy(dartGroup.quaternion);
+        poleGroup.position.copy(dartGroup.position).addScaledVector(curBack, -0.012);
+        poleGroup.updateMatrixWorld(true);
 
-        const nooseEyeW = tailNoose.localToWorld(V[21].copy(nooseEyeLocal));
-        const hawserMid = V[23].addVectors(nooseEyeW, anchorTailW).multiplyScalar(0.5);
-        const cinchTaut = smooth(0.62, 0.78, u);
-        const tailVib = (1 - smooth(CINCH_U, 0.82, u)) * (u >= CINCH_U ? Math.sin((u - CINCH_U) * 120) * 0.012 : 0);
-        hawserMid.y -= lerp(0.18, 0.014, cinchTaut) - tailVib;
-        tailRope.setQuadratic(nooseEyeW, hawserMid, anchorTailW, 1);
-
-        // Figure-eight locking wraps ONLY when moored to the boat gunwale horn cleat
-        cleatWrapsMesh.visible = onBoat && u >= (CINCH_U - 0.02);
+        outState.handWorldPos.copy(poleGroup.position).addScaledVector(curBack, shankLen + 0.68);
+        tetherEndW.copy(poleGroup.position).addScaledVector(curBack, shankLen + poleLen * 0.88).addScaledVector(UP, -0.03);
       }
+
+      dartGroup.localToWorld(outState.dartTipWorldPos.set(0, 0, -0.102));
+
+      // 4) Gold-Cyan Braided Spectra Recovery Tether: slack catenary -> razor-taut (sag -> 0)!
+      const dartEyeW = dartGroup.localToWorld(V[17].copy(dartEyeLocal));
+      const lineMid = V[19].addVectors(dartEyeW, tetherEndW).multiplyScalar(0.5);
+      if (!darted) {
+        const preTight = quintic(0.24, DART_U, u);
+        lineMid.y -= lerp(0.20, 0.14, preTight);
+        lineMid.addScaledVector(alongHull, lerp(0.08, 0.04, preTight));
+      } else {
+        const tautK = quintic(DART_U, isGiant ? 0.78 : 0.64, u);
+        const vibEnv = quintic(DART_U, DART_U + 0.03, u) * (1 - quintic(DART_U + 0.03, 0.56, u));
+        const vibY = vibEnv * Math.sin((u - DART_U) * 165) * 0.018;
+        const vibX = vibEnv * Math.cos((u - DART_U) * 130) * 0.010;
+        const sag = lerp(0.14, 0.0, tautK);
+        lineMid.y -= sag - vibY;
+        lineMid.addScaledVector(alongHull, lerp(0.04, 0.0, tautK) + vibX);
+      }
+      dartLine.setQuadratic(dartEyeW, lineMid, tetherEndW, 1);
+
+      // Boat gunwale horn cleat figure-eight wraps engage once Spectra tether draws giant alongside
+      cleatWrapsMesh.visible = showCleat && u >= (SECURE_U - 0.02);
 
       root.updateMatrixWorld(true);
 
       outState.phase = phase;
       outState.u = u;
       outState.onBoat = onBoat;
+      outState.isGiant = isGiant;
       outState.dartHit = dartHit;
       outState.darted = darted;
-      outState.nooseCinch = nooseCinch;
+      outState.nooseCinch = false;
       outState.secured = secured;
 
       if (fg && opts.syncFish) {

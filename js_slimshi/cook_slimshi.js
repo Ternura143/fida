@@ -16,14 +16,19 @@ import { sfx } from './audio_slimshi.js';
 import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, handSamples, POSES as HP, preloadChefHands } from './cookhands_slimshi.js';
 import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, attachScanInBox } from './cookset_slimshi.js';
 import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf, dishName, dishAffinityOf, freshnessOf } from './dishes_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import {
+  PACK_K_MAPS, applyCustomMap, applyOptionalCustomStem, customNormalTex, customTexRecord,
+  flushCustomTexDecodeWork, flushDeferredCustomTexMutations, flushCustomTexGPU
+} from './customtex_slimshi.js';
 import { profile } from './profile_slimshi.js';
 import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
 import { RECIPES } from './recipes_slimshi.js';
 import './recipes2_slimshi.js';
 import './recipes3_slimshi.js';
+import { laminarGasFlame } from './recipekit_slimshi.js';
 import { measure as clipMeasure } from './cookclip_slimshi.js';
 import { syncClip } from './cookfood_slimshi.js';
+import { createCuteFishBar, showCuteSceneLoader, dismissAllSceneLoaders } from './fishloader_slimshi.js';
 
 export const COOKS = [
   {
@@ -533,7 +538,9 @@ function mat(name) {
     case 'weave': {
       const t = T.weave();
       for (const k of ['map', 'normalMap', 'roughnessMap']) { t[k].repeat.set(6, 2); }
-      m = new THREE.MeshPhysicalMaterial({ color: 0xf0e6d0, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: t.roughnessMap, roughness: 0.8, sheen: 0.3, sheenColor: new THREE.Color(0xfff0d0) });
+      m = new THREE.MeshPhysicalMaterial({ color: 0xf0e6d0, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: t.roughnessMap, roughness: 0.78, sheen: 0.3, sheenColor: new THREE.Color(0xfff0d0) });
+      applyCustomMap(m, 'map', 'cook_bamboo_steamer_weave_rim_slimshi.jpg', { repeat: [3.2, 1.2], srgb: true, onApply: (mt) => { mt.color.setHex(0xf6efe0); } });
+      applyCustomMap(m, 'bumpMap', 'cook_bamboo_steamer_weave_rim_slimshi.jpg', { repeat: [3.2, 1.2], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0014; } });
       break;
     }
     case 'cloth': {
@@ -557,8 +564,10 @@ function mat(name) {
       break;
     }
     case 'board': {
-      const w = pbr('wood', { repeat: 1.2, color: 0xd8c8b0, roughness: 0.72, rough: 'wood_rough_slimshi.jpg' });
-      w.clearcoat = 0.5; w.clearcoatRoughness = 0.22; w.metalness = 0;
+      const w = pbr('wood', { repeat: 1.2, color: 0xd8c8b0, roughness: 0.58, rough: 'wood_rough_slimshi.jpg' });
+      w.clearcoat = 0.58; w.clearcoatRoughness = 0.18; w.metalness = 0;
+      applyCustomMap(w, 'map', 'cook_endgrain_butcher_block_wet_slimshi.jpg', { repeat: [1.4, 1.0], srgb: true, onApply: (mt) => { mt.color.setHex(0xf4ece2); } });
+      applyCustomMap(w, 'bumpMap', 'cook_endgrain_butcher_block_wet_slimshi.jpg', { repeat: [1.4, 1.0], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0011; } });
       m = w;
       break;
     }
@@ -591,10 +600,18 @@ function mat(name) {
       break;
     }
     case 'ceramicCream': {
-      // Song Dynasty Longquan celadon ice-crackle glaze (ceramic_soup_bowl_glaze_slimshi.jpg)
-      m = new THREE.MeshPhysicalMaterial({ color: 0xcfe0d2, roughness: 0.18, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.035, envMapIntensity: 0.85, sheen: 0.15, sheenColor: new THREE.Color(0xdcf0e4) });
-      applyCustomMap(m, 'map', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: true, onApply: (mt) => { mt.color.setHex(0xf2f6f0); } });
-      applyCustomMap(m, 'bumpMap', 'ceramic_soup_bowl_glaze_slimshi.jpg', { repeat: [2, 1], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00035; } });
+      // Song Dynasty Longquan celadon ice-crackle glaze (seamless MirroredRepeatWrapping -> zero lathe seam!)
+      m = new THREE.MeshPhysicalMaterial({ color: 0xcfe0d2, roughness: 0.16, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 0.95, sheen: 0.15, sheenColor: new THREE.Color(0xdcf0e4) });
+      applyCustomMap(m, 'map', 'ceramic_soup_bowl_glaze_slimshi.jpg', {
+        repeat: [2, 1], srgb: true,
+        wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping,
+        onApply: (mt) => { mt.color.setHex(0xedf4ec); }
+      });
+      applyCustomMap(m, 'bumpMap', 'ceramic_soup_bowl_glaze_slimshi.jpg', {
+        repeat: [2, 1], srgb: false,
+        wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping,
+        onApply: (mt) => { mt.bumpScale = 0.0003; }
+      });
       break;
     }
     case 'wokPatina': {
@@ -621,12 +638,16 @@ function mat(name) {
       });
       break;
     }
-    case 'herb': m = new THREE.MeshPhysicalMaterial({ color: 0x4a7a2a, roughness: 0.42, clearcoat: 0.7, clearcoatRoughness: 0.2, sheen: 0.4, sheenColor: new THREE.Color(0xd6f0a0) }); break;
-    case 'herbPale': m = new THREE.MeshPhysicalMaterial({ color: 0xb9cf80, roughness: 0.5, clearcoat: 0.5 }); break;
-    case 'ginger': m = new THREE.MeshPhysicalMaterial({ color: 0xe8cf9a, roughness: 0.55, clearcoat: 0.4 }); break;
-    case 'chilli': m = new THREE.MeshPhysicalMaterial({ color: 0x9c2418, roughness: 0.42, clearcoat: 0.6, clearcoatRoughness: 0.25 }); break;
-    case 'anise': m = new THREE.MeshStandardMaterial({ color: 0x4a2c14, roughness: 0.7 }); break;
-    case 'soy': m = new THREE.MeshPhysicalMaterial({ color: 0x2a1608, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 }); break;
+    case 'herb': m = new THREE.MeshPhysicalMaterial({ color: 0x2e8f24, roughness: 0.24, clearcoat: 0.86, clearcoatRoughness: 0.12, transmission: 0.14, thickness: 0.001, sheen: 0.45, sheenColor: new THREE.Color(0xcaff94) }); break;
+    case 'herbPale': m = new THREE.MeshPhysicalMaterial({ color: 0xdef0c2, roughness: 0.26, clearcoat: 0.8, clearcoatRoughness: 0.14, transmission: 0.22, thickness: 0.0012 }); break;
+    case 'ginger': m = new THREE.MeshPhysicalMaterial({ color: 0xf2d682, roughness: 0.26, clearcoat: 0.84, clearcoatRoughness: 0.1, transmission: 0.28, thickness: 0.0015, ior: 1.38, sheen: 0.3, sheenColor: new THREE.Color(0xfff4c8) }); break;
+    case 'chilli': m = new THREE.MeshPhysicalMaterial({ color: 0xd61e12, roughness: 0.18, clearcoat: 0.95, clearcoatRoughness: 0.06, transmission: 0.12, thickness: 0.0012 }); break;
+    case 'anise': m = new THREE.MeshStandardMaterial({ color: 0x522e14, roughness: 0.62 }); break;
+    case 'soy': {
+      m = new THREE.MeshPhysicalMaterial({ color: 0x2c1508, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04 });
+      applyCustomMap(m, 'map', 'cook_clay_casserole_glaze_slimshi.jpg', { repeat: [1.8, 1.8], srgb: true, onApply: (mt) => { mt.color.setHex(0xc8b4a4); } });
+      break;
+    }
     case 'butter': m = new THREE.MeshPhysicalMaterial({ color: 0xf2d27a, roughness: 0.34, clearcoat: 0.4, clearcoatRoughness: 0.2 }); break;
     default: m = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 });
   }
@@ -673,11 +694,11 @@ const COMP = {
       vec3 sc = mix(sharp, soft, k);
       {
         float lm = max(sc.r, max(sc.g, sc.b));
-        if (lm > 1.4) sc *= (1.4 + 1.2 * (1.0 - exp(-(lm - 1.4) / 1.2))) / lm;
+        if (lm > 1.15) sc *= (1.15 + 0.95 * (1.0 - exp(-(lm - 1.15) / 1.05))) / lm;
       }
       vec3 c = mix(bg, sc, uAmt);
-      // warm the whole frame, lift the blacks a touch, as tungsten does on film
-      c = mix(c, c * vec3(1.06, 1.0, 0.9) + vec3(0.012, 0.006, 0.0), uWarm);
+      // warm culinary grade (3900K-4200K soft tungsten-daylight balance), gentle shadow lift
+      c = mix(c, c * vec3(1.05, 1.005, 0.925) + vec3(0.010, 0.005, 0.001), uWarm);
       vec2 q = vUv - 0.5;
       c *= mix(1.0 - 0.34 * uAmt, 1.0, smoothstep(0.95, 0.22, length(q * vec2(1.0, 1.18))));
       c += (h(vUv * 1024.0 + fract(uTime) * 71.3) - 0.5) * 0.012 * uAmt;
@@ -989,61 +1010,111 @@ function towel(w = 0.2, d = 0.26) {
 }
 
 /* ---------- herbs, slivers ---------- */
-/* julienne: a thread cut fine, with the slight curl a cut scallion takes as it dries */
+/* Tapered ribbon geometry along a 3D curve: flattened cross-section, pinched smoothly at both ends */
+function ribbonTube(pts, rx, ry, matName, seg = 20, rad = 6) {
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const geo = new THREE.TubeGeometry(curve, seg, 1, rad, false);
+  const pa = geo.attributes.position, ring = rad + 1;
+  const c = V3(), d = V3();
+  for (let i = 0; i <= seg; i++) {
+    const u = i / seg;
+    curve.getPoint(u, c);
+    const tp = Math.sin(Math.PI * clamp(u * 0.92 + 0.04)) * 0.78 + 0.22;
+    const w = rx * tp, th = ry * tp;
+    for (let j = 0; j < ring; j++) {
+      const k = i * ring + j;
+      d.set(pa.getX(k) - c.x, pa.getY(k) - c.y, pa.getZ(k) - c.z);
+      pa.setXYZ(k, c.x + d.x * w, c.y + d.y * th, c.z + d.z * w);
+    }
+  }
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat(matName));
+  m.castShadow = true;
+  m.userData.noClip = true;
+  return m;
+}
+/* julienne: gracefully curled emerald scallion ribbon (打卷青葱丝), fine translucent golden ginger
+   thread (细嫩姜丝), or curled crimson chilli thread (红椒丝), with tapered knife-cut tips */
 function thread(len, r, matName) {
   const g = new THREE.Group();
-  const curl = rand(0.004, 0.012) * (Math.random() < 0.5 ? -1 : 1), lift = rand(0.0, 0.003);
-  // centred on its own middle, so it can be laid down at a point and turned about it
-  const curve = new THREE.CatmullRomCurve3([V3(-len / 2, 0, 0), V3(-len / 6, lift, curl * 0.6), V3(len / 6, lift * 0.6, curl), V3(len / 2, 0, curl * 0.4)]);
-  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, r, 5, false), mat(matName));
-  m.castShadow = true;
-  g.add(m);
+  g.userData.noClip = true;
+  const sgn = Math.random() < 0.5 ? -1 : 1;
+  const isScallion = matName === 'herb' || matName === 'herbPale';
+  const isGinger = matName === 'ginger';
+  const curl = isScallion ? rand(0.0055, 0.011) * sgn : isGinger ? rand(0.0018, 0.0045) * sgn : rand(0.0042, 0.0085) * sgn;
+  const lift = isGinger ? rand(0.0008, 0.0022) : rand(0.0014, 0.0036);
+  const pts = isScallion
+    ? [
+      V3(-len * 0.46, 0.0005, -curl * 0.85),
+      V3(-len * 0.30, lift * 0.75, curl * 0.55),
+      V3(-len * 0.08, lift, curl * 0.18),
+      V3(len * 0.14, lift * 0.88, -curl * 0.32),
+      V3(len * 0.36, lift * 0.52, -curl * 0.95),
+      V3(len * 0.44, 0.0009, -curl * 0.25)
+    ]
+    : [
+      V3(-len * 0.48, 0.0002, -curl * 0.35),
+      V3(-len * 0.16, lift, curl * 0.55),
+      V3(len * 0.18, lift * 0.75, curl),
+      V3(len * 0.48, 0.0003, curl * 0.3)
+    ];
+  const rx = isScallion ? r * 1.18 : r * 0.92;
+  const ry = isScallion ? r * 0.48 : r * 0.68;
+  g.add(ribbonTube(pts, rx, ry, matName, isScallion ? 22 : 16, 6));
   return g;
 }
-/* A thread of scallion or chilli laid ON a fish's flank: its tube follows the real surface
-   (F.top) along its length, so it hugs the curve of the body and lies over the scores instead
-   of standing off the skin like a hair. Returns the group; position it at the origin. */
+/* A ribbon of curled scallion, translucent ginger, or crimson chilli conformed onto a fish's flank:
+   follows F.top along its belly while letting the julienned ends curl delicately in the steam & oil. */
 function threadOnFish(F, x0, z0, ang, len, r, matName, lift = 0.0006) {
   const g = new THREE.Group();
-  const dx = Math.cos(ang) * 0.5, dz = Math.sin(ang) * 0.5;
+  g.userData.noClip = true;
+  const cs = Math.cos(ang), sn = Math.sin(ang);
+  const sgn = Math.random() < 0.5 ? -1 : 1;
+  const isScallion = matName === 'herb' || matName === 'herbPale';
+  const isChilli = matName === 'chilli';
+  const curlAmp = isScallion ? rand(0.0038, 0.0072) * sgn : isChilli ? rand(0.0028, 0.0052) * sgn : rand(0.0012, 0.0026) * sgn;
   const pts = [];
-  const n = 6;
+  const n = 8;
   for (let i = 0; i <= n; i++) {
-    const u = i / n - 0.5;
-    const x = x0 + dx * len * u, z = z0 + dz * len * u;
+    const t = i / n, u = t - 0.5;
+    // S-curl lateral offset for ice-curled scallion & chilli julienne
+    const lat = isScallion
+      ? Math.sin(u * Math.PI * 1.85) * curlAmp
+      : Math.sin(t * Math.PI) * curlAmp * 0.65;
+    const x = x0 + cs * len * u - sn * lat;
+    const z = z0 + sn * len * u + cs * lat;
     let y = F.top ? F.top(x, z) : null;
-    if (y == null) y = (F.top ? F.top(x * 0.92, z * 0.92) : null);
+    if (y == null) y = F.top ? F.top(x * 0.92, z * 0.92) : null;
     if (y == null) return null;
-    // a thread has weight: it lies, it does not arch
-    pts.push(V3(x, y + lift + Math.sin(i * 2.1) * 0.00015, z));
+    const endCurlY = (isScallion || isChilli) ? Math.pow(Math.abs(u) * 2, 2.4) * 0.0016 : Math.sin(t * Math.PI) * 0.0004;
+    pts.push(V3(x, y + lift + endCurlY, z));
   }
-  const curve = new THREE.CatmullRomCurve3(pts);
-  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, r, 5, false), mat(matName));
-  m.castShadow = true;
-  g.add(m);
+  const rx = isScallion ? r * 1.18 : r * 0.94;
+  const ry = isScallion ? r * 0.46 : r * 0.66;
+  g.add(ribbonTube(pts, rx, ry, matName, 20, 6));
   return g;
 }
-/* the shreds a Cantonese finish puts on a steamed fish: a band of scallion, ginger and red
-   chilli cut to threads, laid along the spine over the scores, a few loose on the plate */
-function shredBand(F, { n = 46, t0 = 16.9, spread = 0.16 } = {}) {
+/* Cantonese "三丝" finish on a steamed fish: gracefully curled emerald scallion ribbons (打卷青葱丝),
+   fine translucent golden ginger threads (细嫩姜丝), and curled crimson chilli threads (红椒丝) */
+function shredBand(F, { n = 54, t0 = 16.9, spread = 0.16 } = {}) {
   const out = [];
+  void spread;
   for (let i = 0; i < n; i++) {
-    const kind = i < n * 0.5 ? (Math.random() < 0.35 ? 'herbPale' : 'herb') : i < n * 0.8 ? 'ginger' : 'chilli';
-    // laid along the body, in a band over the upper flank; a couple across the scores
-    const u = rand(-0.42, 0.4), v = rand(-0.28, 0.3) + Math.random() * 0.06;
+    const kind = i < n * 0.48 ? (Math.random() < 0.28 ? 'herbPale' : 'herb') : i < n * 0.78 ? 'ginger' : 'chilli';
+    const u = rand(-0.40, 0.38), v = (rand(-0.5, 0.5) + rand(-0.5, 0.5)) * 0.32;
     const x = u * F.len, z = v * F.w;
-    const ang = rand(-0.32, 0.32) + (Math.random() < 0.2 ? Math.PI / 2 : 0);
-    const len = kind === 'chilli' ? rand(0.026, 0.04) : rand(0.028, 0.046);
-    const th = threadOnFish(F, x, z, ang, len, kind === 'chilli' ? 0.00065 : 0.0007, kind, 0.0005 + Math.random() * 0.0003);
+    const ang = rand(-0.38, 0.38) + (Math.random() < 0.22 ? Math.PI * 0.45 * (Math.random() < 0.5 ? 1 : -1) : 0);
+    const len = kind === 'chilli' ? rand(0.028, 0.042) : kind === 'ginger' ? rand(0.030, 0.044) : rand(0.032, 0.050);
+    const th = threadOnFish(F, x, z, ang, len, kind === 'ginger' ? 0.00068 : 0.00076, kind, 0.0006 + (i % 4) * 0.00022);
     if (!th) continue;
-    th.userData.t0 = t0 + Math.random() * 0.3;
+    th.userData.t0 = t0 + Math.random() * 0.32;
     th.userData.rise = 0.05 + Math.random() * 0.03;
     out.push(th);
   }
   return out;
 }
-function scallionSliver(len = 0.05) { return thread(len * rand(0.8, 1.15), 0.0011, Math.random() < 0.25 ? 'herbPale' : 'herb'); }
-function gingerSliver(len = 0.04) { return thread(len * rand(0.8, 1.1), 0.0013, 'ginger'); }
+function scallionSliver(len = 0.05) { return thread(len * rand(0.85, 1.15), 0.00095, Math.random() < 0.25 ? 'herbPale' : 'herb'); }
+function gingerSliver(len = 0.04) { return thread(len * rand(0.85, 1.12), 0.00088, 'ginger'); }
 function herbSprig(len = 0.06) {
   const g = new THREE.Group();
   const stem = add(g, new THREE.CylinderGeometry(0.0008, 0.0012, len, 6), mat('herbPale'), len / 2, 0, 0);
@@ -1259,20 +1330,29 @@ function oilPan(r = 0.22, depth = 0.055) {
 function gasRing(r = 0.3) {
   const g = new THREE.Group();
   g.name = 'gasRing';
-  add(g, new THREE.TorusGeometry(r * 0.55, 0.016, 8, 40), mat('iron'), 0, 0.012, 0).rotation.x = Math.PI / 2;
-  add(g, new THREE.TorusGeometry(r * 0.34, 0.010, 8, 36), mat('iron'), 0, 0.012, 0).rotation.x = Math.PI / 2;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const hole = add(g, new THREE.CylinderGeometry(0.0035, 0.0035, 0.006, 8), mat('blackSteel'), Math.cos(a) * r * 0.45, 0.024, Math.sin(a) * r * 0.45);
+  // Heavy cast-iron outer & inner support rings
+  add(g, new THREE.TorusGeometry(r * 0.58, 0.014, 10, 48), mat('iron'), 0, 0.012, 0).rotation.x = Math.PI / 2;
+  add(g, new THREE.TorusGeometry(r * 0.35, 0.009, 10, 40), mat('iron'), 0, 0.012, 0).rotation.x = Math.PI / 2;
+  // Machined CNC brass multi-port burner cap & simmer crown in center
+  add(g, new THREE.CylinderGeometry(r * 0.30, r * 0.33, 0.014, 36), mat('blackSteel'), 0, 0.014, 0);
+  const outerBrass = add(g, new THREE.TorusGeometry(r * 0.275, 0.0065, 10, 44), mat('brass'), 0, 0.023, 0);
+  outerBrass.rotation.x = Math.PI / 2;
+  add(g, new THREE.CylinderGeometry(r * 0.115, r * 0.125, 0.008, 32), mat('brass'), 0, 0.024, 0);
+  for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2;
+    const slot = add(g, new THREE.BoxGeometry(0.0022, 0.004, 0.008), mat('blackSteel'), Math.cos(a) * r * 0.278, 0.025, Math.sin(a) * r * 0.278);
+    slot.rotation.y = -a;
   }
-  // three cast pot supports
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + 0.4;
-    const leg = add(g, new THREE.BoxGeometry(0.016, 0.05, 0.02), mat('iron'), Math.cos(a) * r * 0.62, 0.03, Math.sin(a) * r * 0.62);
-    leg.rotation.y = -a;
+  // Six bevelled cast-iron pot support arms
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.26;
+    const arm = new THREE.Group();
+    arm.rotation.y = -a;
+    add(arm, new RoundedBoxGeometry(0.012, 0.044, r * 0.28, 2, 0.0025), mat('iron'), 0, 0.028, r * 0.50);
+    g.add(arm);
   }
-  // the burner body below
-  add(g, new THREE.CylinderGeometry(r * 0.3, r * 0.36, 0.06, 20), mat('iron'), 0, -0.025, 0);
+  // Venturi burner bowl below
+  add(g, new THREE.CylinderGeometry(r * 0.3, r * 0.36, 0.056, 24), mat('iron'), 0, -0.024, 0);
   g.userData.r = r;
   return g;
 }
@@ -1403,21 +1483,133 @@ function potLid(r = 0.168) {
 
 /* ---------- clay stove ---------- */
 function clayStove(r = 0.24) {
-  /* a tapered fired-clay drum, its top a thick lip the pot sits down into, a fire mouth
-     cut low in the front */
+  /* A tapered fired-clay hearth drum with a REAL recessed arched firebox opening cut into the
+     front wall, soot-darkened vaulted chamber inside, iron grate, and a glowing charcoal ember bed
+     mapped with cook_charcoal_ember_glow_bed_slimshi.jpg (ZERO flat black PlaneGeometry stickers!). */
   const g = new THREE.Group();
   g.name = 'clayStove';
-  const body = lathe([[r * 1.04, 0], [r * 1.05, 0.012], [r * 0.98, 0.06], [r * 0.9, 0.2], [r * 0.92, 0.228], [r * 0.96, 0.236], [r * 0.95, 0.246], [r * 0.8, 0.248], [r * 0.74, 0.236], [r * 0.7, 0.2]], 'clay', 48);
-  body.castShadow = body.receiveShadow = true;
-  g.add(body);
-  // the fire mouth: a dark arch, with the embers set into it by the kitchen
-  const arch = new THREE.Mesh(new THREE.CircleGeometry(r * 0.3, 24, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x0a0503 }));
-  arch.position.set(0, 0.062, r * 1.0);
-  g.add(arch);
-  const arch2 = new THREE.Mesh(new THREE.PlaneGeometry(r * 0.6, 0.05), new THREE.MeshBasicMaterial({ color: 0x0a0503 }));
-  arch2.position.set(0, 0.037, r * 1.02);
-  g.add(arch2);
-  g.userData.mouthZ = r * 1.02;
+  const prof = [
+    [r * 1.04, 0], [r * 1.05, 0.014], [r * 1.01, 0.045], [r * 0.96, 0.118],
+    [r * 0.92, 0.165], [r * 0.9, 0.2], [r * 0.92, 0.228], [r * 0.96, 0.236],
+    [r * 0.95, 0.246], [r * 0.8, 0.248], [r * 0.74, 0.236], [r * 0.7, 0.2]
+  ];
+  // Build upper unbroken ring (y >= 0.118) + lower C-drum leaving a clean front hearth opening around +z
+  const mouthHalfAng = 0.34; // ~39° opening centered at +z (LatheGeometry phi = 0 is +x, +z is phi = 3*PI/2 or PI/2)
+  // Note: Three.js LatheGeometry: x = r * sin(phi), z = r * cos(phi), so phi = 0 is +z!
+  const lowerPts = prof.slice(0, 5).map(([rad, yy]) => new THREE.Vector2(Math.max(1e-4, rad), yy));
+  const upperPts = prof.slice(3).map(([rad, yy]) => new THREE.Vector2(Math.max(1e-4, rad), yy));
+
+  const lowerGeo = new THREE.LatheGeometry(lowerPts, 48, mouthHalfAng, Math.PI * 2 - mouthHalfAng * 2);
+  lowerGeo.computeVertexNormals();
+  const lowerMesh = new THREE.Mesh(lowerGeo, mat('clay'));
+  lowerMesh.castShadow = lowerMesh.receiveShadow = true;
+  lowerMesh.material.side = THREE.DoubleSide;
+  g.add(lowerMesh);
+
+  const upperGeo = new THREE.LatheGeometry(upperPts, 56);
+  upperGeo.computeVertexNormals();
+  const upperMesh = new THREE.Mesh(upperGeo, mat('clay'));
+  upperMesh.castShadow = upperMesh.receiveShadow = true;
+  upperMesh.userData.prof = prof.map(([rad, yy]) => [rad, yy]);
+  g.add(upperMesh);
+
+  const mouthW = Math.sin(mouthHalfAng) * r * 1.01 * 2;
+  const mouthH = 0.114;
+  const frontZ = Math.cos(mouthHalfAng) * r * 0.99;
+
+  // Recessed soot-lined brick firebox vault extending deep inside the clay drum
+  const sootMat = new THREE.MeshStandardMaterial({ color: 0x160f0c, roughness: 0.95, side: THREE.DoubleSide });
+  sootMat.userData.shared = true;
+  const vaultDepth = r * 1.15;
+  const vaultGeo = new THREE.CylinderGeometry(mouthW * 0.52, mouthW * 0.55, vaultDepth, 24, 1, false, 0, Math.PI);
+  {
+    const vp = vaultGeo.attributes.position;
+    const hScale = (mouthH - 0.012) / Math.max(1e-4, mouthW * 0.52);
+    for (let i = 0; i < vp.count; i++) {
+      const cx = vp.getX(i), cy = vp.getY(i), cz = vp.getZ(i);
+      // Cylinder theta in [0, PI] has cx >= 0 and cz in [-R, +R]: map cz -> X, cx -> +Y dome, cy -> Z tunnel!
+      vp.setXYZ(i, cz, cx * hScale, cy);
+    }
+    vaultGeo.computeVertexNormals();
+  }
+  const vault = new THREE.Mesh(vaultGeo, sootMat);
+  vault.position.set(0, 0.012, frontZ - vaultDepth * 0.48);
+  vault.userData.noClip = true;
+  g.add(vault);
+
+  // Hearth ash-floor slab inside the stove
+  const ashFloor = add(g, new THREE.CylinderGeometry(r * 0.92, r * 0.98, 0.014, 32), sootMat, 0, 0.007, 0);
+  ashFloor.userData.noClip = true;
+
+  // Sculpted terracotta brick arch frame & threshold sill around the recessed fire mouth
+  const archR = mouthW * 0.5;
+  const archRing = new THREE.Mesh(new THREE.TorusGeometry(archR, 0.013, 10, 28, Math.PI), mat('clay'));
+  archRing.position.set(0, 0.056, frontZ + 0.004);
+  archRing.castShadow = archRing.receiveShadow = true;
+  archRing.userData.noClip = true;
+  g.add(archRing);
+  for (const sgn of [-1, 1]) {
+    const jamb = add(g, new RoundedBoxGeometry(0.024, 0.062, 0.036, 2, 0.005), mat('clay'), sgn * archR, 0.031, frontZ - 0.002);
+    jamb.userData.noClip = true;
+  }
+  const sill = add(g, new RoundedBoxGeometry(mouthW + 0.038, 0.014, 0.048, 2, 0.004), mat('clay'), 0, 0.007, frontZ + 0.008);
+  sill.userData.noClip = true;
+
+  // Mounded glowing charcoal ember bed inside the recessed chamber (cook_charcoal_ember_glow_bed_slimshi.jpg)
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: 0x3b241a, roughness: 0.88, metalness: 0.05,
+    emissive: new THREE.Color(0xff5a14), emissiveIntensity: 2.35
+  });
+  applyCustomMap(emberMat, 'map', 'cook_charcoal_ember_glow_bed_slimshi.jpg', { repeat: [1.4, 1.4], srgb: true });
+  applyCustomMap(emberMat, 'emissiveMap', 'cook_charcoal_ember_glow_bed_slimshi.jpg', { repeat: [1.4, 1.4], srgb: true });
+  applyCustomMap(emberMat, 'bumpMap', 'cook_charcoal_ember_glow_bed_slimshi.jpg', { repeat: [1.4, 1.4], srgb: false, onApply: (mt) => { mt.bumpScale = 0.004; } });
+
+  const bedGeo = new THREE.SphereGeometry(r * 0.62, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  const bp = bedGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+    const crag = 1 + 0.14 * Math.sin(x * 85 + z * 65) + 0.09 * Math.cos(x * 150 - z * 120);
+    bp.setXYZ(i, x * 0.92, y * 0.32 * crag, z * 1.05);
+  }
+  bedGeo.computeVertexNormals();
+  const emberBed = new THREE.Mesh(bedGeo, emberMat);
+  emberBed.position.set(0, 0.010, frontZ - r * 0.44);
+  emberBed.userData.noClip = true;
+  g.add(emberBed);
+
+  // Scattered 3D glowing charcoal lumps & forged iron fire-grate bars at the recessed mouth
+  const lumpGeo = new THREE.DodecahedronGeometry(1, 0);
+  const lumpIm = new THREE.InstancedMesh(lumpGeo, emberMat, 26);
+  const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), eu = new THREE.Euler();
+  for (let i = 0; i < 26; i++) {
+    const a = (i * 2.399) % (Math.PI * 2), rr = Math.sqrt((i + 0.4) / 26) * r * 0.46;
+    const sc = (0.011 + (i % 4) * 0.0035) * (r / 0.24);
+    q4.setFromEuler(eu.set(i * 1.1, i * 2.3, i * 0.7));
+    m4.compose(V3(Math.cos(a) * rr * 0.85, 0.022 + (1 - rr / (r * 0.5)) * 0.024, frontZ - r * 0.36 + Math.sin(a) * rr * 0.8), q4, V3(sc * 1.2, sc * 0.8, sc));
+    lumpIm.setMatrixAt(i, m4);
+  }
+  lumpIm.userData.noClip = true;
+  g.add(lumpIm);
+
+  for (let k = -1; k <= 1; k++) {
+    const bar = add(g, new THREE.CylinderGeometry(0.0026, 0.0026, mouthW * 0.88, 8), mat('iron'), 0, 0.024 + (k + 1) * 0.008, frontZ - 0.016 - Math.abs(k) * 0.006);
+    bar.rotation.z = Math.PI / 2;
+    bar.userData.noClip = true;
+  }
+
+  // Warm recessed hearth PointLight illuminating the sill, embers, and kitchen counter
+  const hearthLight = new THREE.PointLight(0xff6e24, 0.95, 1.15, 1.7);
+  hearthLight.position.set(0, 0.052, frontZ - r * 0.16);
+  g.add(hearthLight);
+
+  g.userData.mouthZ = frontZ;
+  g.userData.emberMat = emberMat;
+  g.userData.hearthLight = hearthLight;
+  g.userData.breathe = (t) => {
+    const pulse = 0.88 + 0.18 * Math.sin(t * 7.3) * Math.sin(t * 3.1 + 0.8) + 0.08 * Math.sin(t * 19.0);
+    emberMat.emissiveIntensity = 2.15 * pulse;
+    hearthLight.intensity = 0.92 * pulse;
+  };
   return g;
 }
 
@@ -1571,6 +1763,68 @@ const SEAFOOD_FOR = { prawnBoil: 'shrimp', prawnFry: 'shrimp', prawnBraise: 'shr
 const SEA_LEN = { shrimp: 17, crab: 16, squid: 30, scallop: 16 };
 const SEA_KIND = { shrimp: 'prawn', crab: 'crab', squid: 'squid', scallop: 'scallop' };
 
+let _cookPackKT = null;
+function getCookPackKTextures() {
+  if (_cookPackKT) return _cookPackKT;
+  const mixVec = new THREE.Vector4(0, 0, 0, 0);
+  const ready2 = new THREE.Vector2(0, 0);
+  const makePlaceholder = (bytes, srgb) => {
+    const dt = new THREE.DataTexture(new Uint8Array(bytes), 1, 1, THREE.RGBAFormat);
+    dt.wrapS = dt.wrapT = THREE.RepeatWrapping;
+    dt.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    dt.needsUpdate = true;
+    dt.userData.shared = true;
+    return dt;
+  };
+  const promoteLoadedTex = (srcTex, srgb) => {
+    const img = srcTex && srcTex.image;
+    if (!img || ((img.width || img.naturalWidth || 0) <= 1)) return srcTex;
+    const hd = srcTex.clone();
+    hd.source = new THREE.Source(img);
+    hd.flipY = srcTex.flipY;
+    hd.premultiplyAlpha = srcTex.premultiplyAlpha;
+    hd.wrapS = hd.wrapT = THREE.RepeatWrapping;
+    hd.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    hd.anisotropy = srcTex.anisotropy || 8;
+    hd.userData = { shared: true };
+    hd.needsUpdate = true;
+    const g = typeof globalThis !== 'undefined' ? globalThis : null;
+    const r = g && g.__fida && g.__fida.engine && g.__fida.engine.renderer;
+    if (r) { try { r.initTexture(hd); } catch (_) { /* ignore */ } }
+    return hd;
+  };
+  const phWhite = makePlaceholder([255, 255, 255, 255], true);
+  const phNorm = makePlaceholder([128, 128, 255, 255], false);
+  const out = {
+    tSteamed: { value: phWhite },
+    tBraised: { value: phWhite },
+    tSeared: { value: phWhite },
+    tBlisterN: { value: phNorm },
+    tWhiteFlake: { value: phWhite },
+    uMix: { value: mixVec },
+    uReady2: { value: ready2 }
+  };
+  const bindSlot = (filename, srgb, slot, onReady) => {
+    const rec = customTexRecord(filename, { srgb, clampEdge: false });
+    const apply = () => {
+      slot.value = promoteLoadedTex(rec.tex, srgb);
+      onReady();
+    };
+    if (rec.loaded) apply();
+    else if (!rec.failed) rec.clones.push(apply);
+  };
+  bindSlot(PACK_K_MAPS.cookSkinSteamed, true, out.tSteamed, () => { mixVec.x = 1; });
+  bindSlot(PACK_K_MAPS.cookSkinBraised, true, out.tBraised, () => { mixVec.y = 1; });
+  bindSlot(PACK_K_MAPS.cookSkinPanseared, true, out.tSeared, () => { mixVec.z = 1; });
+  bindSlot(PACK_K_MAPS.cookCrossSectionWhite, true, out.tWhiteFlake, () => { ready2.x = 1; });
+  const blisterCheck = customNormalTex(PACK_K_MAPS.cookSkinGrilledNormal, { repeat: [1, 1], clampEdge: false });
+  if (!blisterCheck.userData.fallbackNormal) {
+    bindSlot(PACK_K_MAPS.cookSkinGrilledNormal, false, out.tBlisterN, () => { mixVec.w = 1; });
+  }
+  _cookPackKT = out;
+  return _cookPackKT;
+}
+
 function makeFish(c, { lookOverride = null } = {}) {
   const sp = (c && SPECIES[c.id]) || null;
   const look = lookOverride || lookOf(c);
@@ -1606,7 +1860,8 @@ function makeFish(c, { lookOverride = null } = {}) {
   const pivot = new THREE.Group();
   pivot.add(f.group);
   const h = box.max.y - box.min.y, w = box.max.z - box.min.z;
-  const CU = { k: { value: 0 }, col: { value: new THREE.Color(1, 1, 1) }, crust: { value: 0 }, carve: { value: 0 }, braise: { value: 0 }, steam: { value: 0 }, fried: { value: 0 }, sear: { value: 0 }, wet: { value: 1 }, yc: { value: prof.yc }, zr: { value: new THREE.Vector2(prof.z0, prof.z1) }, wmax: { value: prof.wmax } };
+  const PK = getCookPackKTextures();
+  const CU = { k: { value: 0 }, col: { value: new THREE.Color(1, 1, 1) }, crust: { value: 0 }, carve: { value: 0 }, braise: { value: 0 }, steam: { value: 0 }, fried: { value: 0 }, sear: { value: 0 }, wet: { value: 1 }, yc: { value: prof.yc }, zr: { value: new THREE.Vector2(prof.z0, prof.z1) }, wmax: { value: prof.wmax }, packK: PK };
   const mats = [];
   f.group.traverse((o) => {
     if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
@@ -1640,6 +1895,7 @@ function makeFish(c, { lookOverride = null } = {}) {
     m.onBeforeCompile = (sh, r) => {
       if (swim) swim(sh, r);
       sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uCookWet = CU.wet;
+      sh.uniforms.tCookSteamed = PK.tSteamed; sh.uniforms.tCookBraised = PK.tBraised; sh.uniforms.tCookSeared = PK.tSeared; sh.uniforms.tCookBlisterN = PK.tBlisterN; sh.uniforms.uCookMapsMix = PK.uMix;
       if (isBody) {
         /* the carcass: once the upper fillet is taken, the flank is cut down to the frame —
            the spine, the ribs fanning to the belly, a film of pink flesh left on the bone */
@@ -1673,6 +1929,8 @@ function makeFish(c, { lookOverride = null } = {}) {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
         uniform float uCook, uCrust, uBraise, uSteam, uFried, uSear, uCookWet; uniform vec3 uCookCol;
+        uniform sampler2D tCookSteamed, tCookBraised, tCookSeared, tCookBlisterN;
+        uniform vec4 uCookMapsMix;
         float ckBrH = 0.0, ckBrRough = 0.0, ckCrH = 0.0, ckCrRough = 0.7, ckCrSpot = 0.0;
         float ckH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float ckN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -1687,149 +1945,162 @@ function makeFish(c, { lookOverride = null } = {}) {
         .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 c = uCookCol * (0.42 + 0.72 * l);
+          vec3 c = uCookCol * (0.56 + 0.56 * sqrt(max(0.02, l)));
           #ifdef USE_MAP
-            // a crust is never one colour: darker where it caught, paler where it lifted
             float n = ckN(CKUV * vec2(60.0, 30.0)) * 0.6 + ckN(CKUV * vec2(180.0, 90.0)) * 0.4;
-            c *= 0.72 + 0.5 * n;
+            c *= 0.84 + 0.32 * n;
           #endif
-          ${eye ? 'c = mix(vec3(0.86, 0.84, 0.78), c, 0.25) * (0.9 + 0.1 * l);' : ''}
+          ${eye ? 'c = mix(vec3(0.92, 0.90, 0.85), c, 0.20) * (0.92 + 0.08 * l);' : ''}
           diffuseColor.rgb = mix(diffuseColor.rgb, c, ${cornea ? 'min(0.22, uCook * 0.10 + uSteam * 0.14 + uCrust * 0.08 + uFried * 0.06)' : eye ? 'max(uCook, uSteam)' : 'uCook'});
           ${fin ? `
-          /* A fin laid on the flank is a thin, wet, almost transparent membrane, and it takes
-             the colour of whatever it lies on: a shade darker and browner than the skin, with
-             most of its own pale texture dropped. Left bright it reads as paper glued on. */
+          /* A fin laid on the flank is a delicate translucent collagen membrane with fine rays:
+             keep warm pearl-amber translucency so it never turns into a dark grey rag. */
           {
             float fl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(fl) * vec3(0.66, 0.6, 0.55) + vec3(0.008), 0.7);
-            diffuseColor.a *= 0.62;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32 + 0.58 * sqrt(max(0.02, fl))) * vec3(0.94, 0.86, 0.76), 0.42);
+            diffuseColor.a *= 0.68;
           }
           ` : ''}
           ${!eye ? `
-          /* RAW, WET: a fish dead an hour is wet mucus over scales — it has body, a pearl
-             sheen, and the scale relief catches the light instead of the flank reading as a
-             moulded shell. uWet runs 1 raw to 0 cooked; the scale rows are taken from the
-             fish's own map uv, so they sit on the real scales. */
+          /* RAW, WET: fresh silver-pearl mucus sheen over scale relief */
           if (uCookWet > 0.001) {
             vec2 q = CKUV * vec2(150.0, 260.0);
             float sc = ckN(q) * 0.6 + ckN(q * 2.3 + 5.1) * 0.4;
             float fine = ckN(CKUV * vec2(700.0, 1400.0));
-            // the mucus film: a little cool green-blue, darker in the scale hollows
-            vec3 wet = diffuseColor.rgb * (0.9 + 0.2 * sc);
-            wet = mix(wet, wet * vec3(0.86, 0.98, 0.96), 0.35);
-            wet += vec3(0.012, 0.02, 0.019) * fine;
+            vec3 wet = diffuseColor.rgb * (0.94 + 0.18 * sc);
+            wet = mix(wet, wet * vec3(0.92, 0.99, 0.98), 0.25);
+            wet += vec3(0.015, 0.02, 0.019) * fine;
             diffuseColor.rgb = mix(diffuseColor.rgb, wet, uCookWet);
           }
           ` : ''}
           ${!eye ? `
-          /* steamed: the pigment bleeds out of the skin and the flesh under it turns into
-             an opaque, matte white — the flank goes chalky, not silver. */
+          /* STEAMED: physically calibrated linear-sRGB pearl-ivory collagen glow (0.34..0.52 linear,
+             NEVER 0.97 blown-out white!) preserving 45% of the fish's natural dorsal markings,
+             gill cover & scale diamonds under glistening hot-oil & Cantonese soy clearcoat */
           if (uSteam > 0.001) {
             float lm = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 flesh = vec3(0.80, 0.78, 0.72) * (0.82 + 0.22 * ckN(CKUV * vec2(90.0, 160.0)));
-            vec3 pale = mix(vec3(lm), diffuseColor.rgb, 0.34) * 0.98 + vec3(0.03, 0.032, 0.028);
-            pale = mix(pale, flesh, 0.45);
-            diffuseColor.rgb = mix(diffuseColor.rgb, pale, uSteam * (${fin ? '0.25' : '1.0'}));
+            float myo = 0.5 + 0.5 * sin(CKUV.x * 92.0 + sin(CKUV.y * 16.0) * 2.1);
+            float scS = ckN(CKUV * vec2(145.0, 250.0));
+            // Warm creamy-ivory & golden-jade cooked-collagen tone (never cold grey!)
+            vec3 ivoryCollagen = mix(vec3(0.42, 0.31, 0.19), vec3(0.66, 0.53, 0.35), 0.50 + 0.50 * myo);
+            ivoryCollagen *= 0.88 + 0.26 * scS;
+            vec3 speciesTone = mix(vec3(lm) * vec3(1.06, 0.98, 0.84), diffuseColor.rgb, 0.52);
+            vec3 steamed = mix(speciesTone * (0.90 + 0.24 * scS) + vec3(0.065, 0.046, 0.022), ivoryCollagen, 0.52);
+            steamed += vec3(0.048, 0.026, 0.006) * (0.5 + 0.5 * scS);
+            #ifdef USE_MAP
+            if (uCookMapsMix.x > 0.5) {
+              vec3 stTex = texture2D(tCookSteamed, CKUV * vec2(2.6, 1.8)).rgb;
+              steamed = mix(steamed, mix(speciesTone, stTex * 1.04, 0.76), 0.72 * uCookMapsMix.x);
+            }
+            #endif
+            diffuseColor.rgb = mix(diffuseColor.rgb, steamed, uSteam * (${fin ? '0.45' : '0.72'}));
+            ckBrH += (scS - 0.5) * 0.22 * uSteam;
           }` : ''}
           ${!eye ? `
-          /* FRIED: the crust of a fish that went into hot oil — gold at the high skin, deep
-             amber-brown in the hollows, near black where the fat caught it. Matte, with the
-             oil left glossy only where it pooled. uFried on its own for the peel-away crust,
-             uCrust for the spice-rubbed fry. */
+          /* FRIED: linear-sRGB Maillard golden-amber palette (honey-gold #E6A94A -> toasted
+             amber-caramel #B86B23 -> warm chestnut-amber #6E3610, NEVER black!) + micro-blisters */
           if (uFried > 0.001) {
             #ifdef USE_MAP
             vec2 fq = vMapUv * vec2(1.0, 0.5);
             float n1 = ckN(fq * vec2(40.0, 30.0)), n2 = ckN(fq * vec2(140.0, 100.0)), n3 = ckN(fq * vec2(420.0, 320.0));
             float cr = n1 * 0.5 + n2 * 0.32 + n3 * 0.18;
-            vec3 gold = pow(vec3(0.80, 0.52, 0.20), vec3(2.2));
-            vec3 amber = pow(vec3(0.56, 0.30, 0.11), vec3(2.2));
-            vec3 dark = pow(vec3(0.24, 0.11, 0.04), vec3(2.2));
-            vec3 fc = mix(gold, amber, smoothstep(0.3, 0.75, cr));
-            fc = mix(fc, dark, smoothstep(0.7, 0.95, cr) * 0.55);
-            fc *= 0.9 + 0.2 * n3;
-            // blistered: the skin lifts in little vesicles, pale gold on their crowns
-            float bl = smoothstep(0.66, 0.8, ckN(fq * vec2(90.0, 70.0) + 2.1));
-            fc = mix(fc, mix(fc, gold * 1.25, 0.6), bl * 0.5);
+            vec3 gold = vec3(0.79, 0.39, 0.068);
+            vec3 amber = vec3(0.48, 0.148, 0.017);
+            vec3 chestnut = vec3(0.155, 0.038, 0.005);
+            vec3 fc = mix(gold, amber, smoothstep(0.28, 0.74, cr));
+            fc = mix(fc, chestnut, smoothstep(0.75, 0.96, cr) * 0.38);
+            fc *= 0.92 + 0.18 * n3;
+            // Delicate crisp micro-blistering: puffed golden vesicles glistening with hot oil
+            float bl = smoothstep(0.58, 0.78, ckN(fq * vec2(96.0, 74.0) + 2.1));
+            fc = mix(fc, vec3(0.90, 0.50, 0.11), bl * 0.52);
+            if (uCookMapsMix.z > 0.5) {
+              vec3 frTex = texture2D(tCookSeared, fq * vec2(2.8, 3.6)).rgb;
+              fc = mix(fc, frTex * 1.06, 0.68 * uCookMapsMix.z);
+            }
             diffuseColor.rgb = mix(diffuseColor.rgb, fc, uFried);
-            ckCrH += ((cr - 0.5) * 0.9 + bl * 0.7) * uFried;
-            ckCrRough = mix(0.72, 0.3, bl);
-            ckCrSpot = bl;
+            ckCrH += ((cr - 0.5) * 0.75 + bl * 0.65) * uFried;
+            ckCrRough = mix(0.28, 0.14, bl);
+            ckCrSpot = 0.70 + 0.30 * bl;
             #endif
           }` : ''}
           ${!eye ? `
-          /* SEARED SKIN: crisped face-down in a pan — a thin, glossy, dark-gold crisp that
-             shows the scale diamonds, paler where the flesh shrank away. */
+          /* SEARED SKIN: crisped golden-amber diamond scales in hot pan oil (NEVER black!) */
           if (uSear > 0.001) {
             #ifdef USE_MAP
             vec2 sq = CKUV * vec2(150.0, 260.0);
             float sc2 = ckN(sq);
-            float gap = smoothstep(0.42, 0.5, abs(ckN(sq * 0.8 + 3.3) - 0.5));
-            vec3 sg = pow(vec3(0.68, 0.44, 0.18), vec3(2.2));
-            vec3 sd = pow(vec3(0.30, 0.16, 0.06), vec3(2.2));
-            vec3 sk = mix(sg, sd, gap * 0.7 + (1.0 - sc2) * 0.25);
+            float gap = smoothstep(0.40, 0.52, abs(ckN(sq * 0.8 + 3.3) - 0.5));
+            vec3 sg = vec3(0.79, 0.39, 0.068);
+            vec3 sm = vec3(0.48, 0.148, 0.017);
+            vec3 sd = vec3(0.155, 0.038, 0.005);
+            vec3 sk = mix(sg, sm, gap * 0.62 + (1.0 - sc2) * 0.28);
+            sk = mix(sk, sd, gap * 0.24);
+            float blS = smoothstep(0.62, 0.82, ckN(CKUV * vec2(90.0, 72.0) + 1.4));
+            sk = mix(sk, vec3(0.90, 0.51, 0.11), blS * 0.45);
+            if (uCookMapsMix.z > 0.5) {
+              vec3 srTex = texture2D(tCookSeared, CKUV * vec2(2.8, 1.8)).rgb;
+              sk = mix(sk, srTex * 1.05, 0.72 * uCookMapsMix.z);
+            }
             diffuseColor.rgb = mix(diffuseColor.rgb, sk, uSear);
-            ckCrH += (sc2 - 0.5) * 0.5 * uSear;
-            ckCrRough = mix(0.32, 0.5, gap);
+            ckCrH += ((sc2 - 0.5) * 0.45 + blS * 0.5) * uSear;
+            ckCrRough = mix(0.24, 0.13, max(sc2, blS));
+            ckCrSpot = 0.75 + 0.25 * blS;
             #endif
           }` : ''}
           #ifdef USE_MAP
           if (uCrust > 0.001 && ${eye ? 'false' : 'true'}) {
-            /* a fried crust: spice and skin crisped into a matte, craggy shell. Gold where it
-               puffed, deep brown in the hollows, near black where it caught on the pan, the
-               back ridge, the tail and the fin edges darkest; oil left glossy only in spots */
+            /* Appetizing Maillard golden-amber crust: luminous honey-gold crowns (#E6A94A),
+               rich toasted amber-caramel (#B86B23), warm chestnut-amber hollows (#6E3610 — NEVER black!) */
             vec2 cq = vMapUv * vec2(1.0, 0.5);
             float n1 = ckN(cq * vec2(34.0, 26.0)), n2 = ckN(cq * vec2(120.0, 90.0)), n3 = ckN(cq * vec2(380.0, 290.0));
             float crag = n1 * 0.45 + n2 * 0.35 + n3 * 0.2;
-            vec3 goldC = pow(vec3(0.72, 0.47, 0.21), vec3(2.2)), brownC = pow(vec3(0.44, 0.24, 0.1), vec3(2.2)), darkC = pow(vec3(0.22, 0.1, 0.04), vec3(2.2));
-            vec3 cc = mix(goldC, brownC, smoothstep(0.25, 0.8, n1 * 0.6 + n2 * 0.4));
+            vec3 goldC = vec3(0.79, 0.39, 0.068), amberC = vec3(0.48, 0.148, 0.017), chestnutC = vec3(0.155, 0.038, 0.005);
+            vec3 cc = mix(goldC, amberC, smoothstep(0.24, 0.78, n1 * 0.6 + n2 * 0.4));
             ${fin ? `
-            // fins crisp first: the edges go nearly black
-            // a fin pressed flat on the flank is not a burnt plank: it browns, and only its
-            // outer edge goes dark
-            cc = mix(cc, brownC, 0.45 + 0.3 * n2);
-            cc = mix(cc, darkC, smoothstep(0.55, 0.95, vMapUv.y) * 0.5);` : `
-            float ridge = (1.0 - smoothstep(0.0, 0.1, abs(vMapUv.y - 0.5))) * smoothstep(0.2, 0.45, n1);
-            float tailEnd = (1.0 - smoothstep(0.1, 0.3, vMapUv.x)) * 0.6;
-            cc = mix(cc, darkC, clamp(smoothstep(0.74, 0.95, crag) * 0.5 + ridge * 0.22 + tailEnd * 0.35, 0.0, 0.7));`}
-            cc *= 0.88 + 0.22 * n3;
-            // a dusting of the red spice still shows in places
-            cc = mix(cc, pow(vec3(0.54, 0.2, 0.09), vec3(2.2)), smoothstep(0.72, 0.88, ckN(cq * vec2(60.0, 48.0) + 3.7)) * 0.3);
+            // Crisp translucent golden-amber fins with toasted caramel-chestnut tips (never burnt black!)
+            cc = mix(goldC, amberC, 0.42 + 0.30 * n2);
+            cc = mix(cc, chestnutC, smoothstep(0.62, 0.96, vMapUv.y) * 0.36);` : `
+            float ridge = (1.0 - smoothstep(0.0, 0.1, abs(vMapUv.y - 0.5))) * smoothstep(0.25, 0.55, n1);
+            float tailEnd = (1.0 - smoothstep(0.08, 0.26, vMapUv.x)) * 0.35;
+            cc = mix(cc, chestnutC, clamp(smoothstep(0.76, 0.96, crag) * 0.34 + ridge * 0.16 + tailEnd * 0.22, 0.0, 0.44));`}
+            float bl = smoothstep(0.56, 0.76, n2);
+            cc = mix(cc, vec3(0.90, 0.50, 0.11), bl * 0.46);
+            cc *= 0.92 + 0.18 * n3;
+            // Warm paprika / chili-gold spice specks
+            cc = mix(cc, vec3(0.54, 0.13, 0.018), smoothstep(0.72, 0.88, ckN(cq * vec2(60.0, 48.0) + 3.7)) * 0.26);
+            if (uCookMapsMix.z > 0.5) {
+              vec3 crTex = texture2D(tCookSeared, cq * vec2(2.6, 3.4)).rgb;
+              cc = mix(cc, crTex * 1.05, (${fin ? '0.45' : '0.66'}) * uCookMapsMix.z);
+            }
             diffuseColor.rgb = mix(diffuseColor.rgb, cc, uCrust);
-            float bl = smoothstep(0.58, 0.74, n2);
-            ckCrH = ((crag - 0.5) * 1.1 + bl * 0.6) * uCrust;
-            ckCrSpot = smoothstep(0.62, 0.76, ckN(cq * vec2(10.0, 8.0) + 1.3)) * (1.0 - smoothstep(0.6, 0.85, crag));
-            ckCrRough = mix(0.78, 0.26, ckCrSpot);
+            ckCrH = ((crag - 0.5) * 0.85 + bl * 0.58) * uCrust;
+            ckCrSpot = 0.72 + 0.28 * bl;
+            ckCrRough = mix(0.28, 0.14, bl);
           }
           #endif
           #ifdef USE_MAP
           if (uBraise > 0.001 && ${eye ? 'false' : 'true'}) {
+            /* Authentic Jiangnan caramelized rock-sugar soy reduction (浓油赤酱 · 红亮琥珀挂汁):
+               deep dark ruby-mahogany & warm chestnut-amber base so mirror-sharp clearcoat specular
+               highlights gleam like wet glass over subtle diamond fish-scale relief — ZERO skin tears! */
             vec2 bq = vMapUv * vec2(1.0, 0.5);
-            // the lacquer is never one brown: mahogany where it pooled, amber-red where it ran thin
-            float ln = ckN(bq * vec2(26.0, 18.0)) * 0.6 + ckN(bq * vec2(70.0, 50.0)) * 0.4;
-            vec3 lac = mix(vec3(0.13, 0.04, 0.015), vec3(0.42, 0.15, 0.05), smoothstep(0.25, 0.8, ln));
-            // fine wrinkles across the skin, running round the body
-            // crinkled skin: shrunk in the braise into fine irregular puckers, not stripes
-            vec2 wq = vMapUv * vec2(150.0, 75.0);
-            wq += vec2(ckN(vMapUv * 22.0), ckN(vMapUv * 22.0 + 7.3)) * 3.0;
-            float wr = abs(ckN(wq) - 0.5) * 2.0;
-            ckBrH = (0.5 - wr) * 0.28 * uBraise;
-            // the skin splits along the back and the belly where the flesh swelled, and the
-            // braised flesh shows in the tears, flaking, its torn skin edge dark and curled
-            float along = smoothstep(0.12, 0.3, vMapUv.x) * (1.0 - smoothstep(0.75, 0.86, vMapUv.x));
-            float split = ckN(bq * vec2(7.0, 9.0)) * 0.65 + ckN(bq * vec2(30.0, 30.0)) * 0.35;
-            float zone = along * (0.55 + 0.45 * smoothstep(0.32, 0.42, abs(vMapUv.y - 0.25)));
-            float thr = 0.72 - 0.12 * zone;
-            float open = smoothstep(thr, thr + 0.03, split) * uBraise * zone ${fin ? '* 0.0' : ''};
-            float rim = (smoothstep(thr - 0.05, thr, split) - smoothstep(thr, thr + 0.03, split)) * uBraise * zone ${fin ? '* 0.0' : ''};
-            float flake = smoothstep(0.7, 0.95, abs(sin(vMapUv.x * 120.0 + ckN(vMapUv * 40.0) * 2.5)));
-            vec3 flesh = mix(vec3(0.48, 0.3, 0.17), vec3(0.7, 0.52, 0.36), flake) * (0.85 + 0.25 * ckN(vMapUv * 90.0));
-            // keep the scale pattern showing under the lacquer
-            vec3 base = mix(diffuseColor.rgb, lac * (0.7 + 0.6 * l), uBraise * 0.8);
-            base = mix(base, flesh, open);
-            base = mix(base, vec3(0.08, 0.025, 0.01), rim * 0.8);
+            float ln = ckN(bq * vec2(22.0, 16.0)) * 0.62 + ckN(bq * vec2(64.0, 46.0)) * 0.38;
+            float scBr = ckN(CKUV * vec2(150.0, 260.0));
+            vec3 deepMahog = vec3(0.048, 0.007, 0.0015);
+            vec3 rubyAmber = vec3(0.185, 0.028, 0.0045);
+            vec3 goldenBelly = vec3(0.36, 0.082, 0.012);
+            vec3 lac = mix(deepMahog, rubyAmber, smoothstep(0.18, 0.78, ln));
+            float bellyGlow = smoothstep(0.15, 0.78, sqrt(max(0.03, l)));
+            lac = mix(lac, goldenBelly, bellyGlow * 0.38 + (scBr - 0.5) * 0.18);
+            lac *= 0.85 + 0.34 * scBr;
+            if (uCookMapsMix.y > 0.5) {
+              vec3 brTex = texture2D(tCookBraised, bq * vec2(2.4, 3.2)).rgb;
+              lac = mix(lac, brTex * 0.68, (${fin ? '0.52' : '0.72'}) * uCookMapsMix.y);
+            }
+            vec3 base = mix(diffuseColor.rgb, lac, uBraise * (${fin ? '0.82' : '0.92'}));
             diffuseColor.rgb = base;
-            ckBrH += rim * 0.9 - open * 0.4 + open * flake * 0.3;
-            ckBrRough = mix(0.08, 0.5, open + smoothstep(0.5, 0.2, ln) * 0.5) ;
+            ckBrH = (scBr - 0.5) * 0.32 * uBraise;
+            ckBrRough = mix(0.15, 0.09, smoothstep(0.25, 0.75, ln));
           }
           #endif
           ${isBody ? `
@@ -1837,56 +2108,78 @@ function makeFish(c, { lookOverride = null } = {}) {
             float yc = ycAtF(vFish.z);
             float dy = vFish.y - yc;
             // flesh left on the frame: pink, wetter toward the spine, with the myomere lines
-            vec3 fl = vec3(0.62, 0.30, 0.27) * (0.85 + 0.3 * ckN(vFish.zy * 220.0));
+            vec3 fl = vec3(0.68, 0.36, 0.32) * (0.88 + 0.24 * ckN(vFish.zy * 220.0));
             float sept = smoothstep(0.82, 0.97, abs(sin((vFish.z + abs(dy) * 1.4) * 160.0)));
-            fl = mix(fl, vec3(0.86, 0.74, 0.7), sept * 0.5);
+            fl = mix(fl, vec3(0.92, 0.82, 0.78), sept * 0.55);
             // ribs: thin pale bones fanning back and down from the spine to the belly
-            float rib = smoothstep(0.86, 0.98, abs(sin((vFish.z - dy * 0.7) * 190.0))) * step(dy, -0.006) * (1.0 - smoothstep(-0.11, -0.07, -abs(dy)) * 0.0);
-            fl = mix(fl, vec3(0.9, 0.86, 0.8), rib * 0.85 * smoothstep(-0.09, -0.02, dy));
+            float rib = smoothstep(0.86, 0.98, abs(sin((vFish.z - dy * 0.7) * 190.0))) * step(dy, -0.006);
+            fl = mix(fl, vec3(0.94, 0.90, 0.84), rib * 0.85 * smoothstep(-0.09, -0.02, dy));
             // pin bones above the spine
             float pin = smoothstep(0.9, 0.99, abs(sin((vFish.z + dy * 0.4) * 190.0))) * step(0.006, dy) * smoothstep(0.06, 0.01, dy);
-            fl = mix(fl, vec3(0.88, 0.84, 0.78), pin * 0.6);
+            fl = mix(fl, vec3(0.92, 0.88, 0.82), pin * 0.6);
             // the spine itself: a pale knuckled rod
             float sp = exp(-pow(dy / 0.006, 2.0));
-            float knuckle = 0.8 + 0.2 * sin(vFish.z * 420.0);
-            fl = mix(fl, vec3(0.9, 0.85, 0.78) * knuckle, sp);
-            // a darker blood line under the spine
-            fl = mix(fl, vec3(0.32, 0.08, 0.07), exp(-pow((dy + 0.009) / 0.003, 2.0)) * 0.8);
+            float knuckle = 0.84 + 0.16 * sin(vFish.z * 420.0);
+            fl = mix(fl, vec3(0.95, 0.91, 0.85) * knuckle, sp);
+            // subtle vessel line under the spine
+            fl = mix(fl, vec3(0.42, 0.12, 0.11), exp(-pow((dy + 0.009) / 0.003, 2.0)) * 0.65);
             diffuseColor.rgb = mix(diffuseColor.rgb, fl, smoothstep(0.02, 0.6, vCut));
           }` : ''}
         }`);
       if (isBody) {
         sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.32, smoothstep(0.02, 0.6, vCut));`);
+          roughnessFactor = mix(roughnessFactor, 0.24, smoothstep(0.02, 0.6, vCut));`);
       }
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-          if (uBraise + uCrust + uFried + uSear > 0.001) {
+          if (uBraise + uCrust + uFried + uSear + uSteam > 0.001) {
             vec3 sp = -vViewPosition;
             vec3 sx = dFdx(sp), sy = dFdy(sp);
             vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
             float det = dot(sx, r1);
-            float hh = ckBrH * 0.0016 + (ckCrH * (uCrust + uFried + uSear)) * 0.0022;
+            float hh = ckBrH * 0.0015 + (ckCrH * (uCrust + uFried + uSear)) * 0.0020;
             vec2 dh = vec2(dFdx(hh), dFdy(hh));
             normal = normalize(abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2));
+            #ifdef USE_MAP
+            if ((uCrust + uFried + uSear) > 0.001 && uCookMapsMix.w > 0.5) {
+              vec2 uvBl = CKUV * vec2(3.2, 2.2);
+              vec2 duv1 = dFdx(uvBl), duv2 = dFdy(uvBl);
+              vec3 tBl = r1 * duv1.x + r2 * duv2.x;
+              vec3 bBl = r1 * duv1.y + r2 * duv2.y;
+              float dBl = max(dot(tBl, tBl), dot(bBl, bBl));
+              if (dBl > 1e-10) {
+                vec3 blN = texture2D(tCookBlisterN, uvBl).xyz * 2.0 - 1.0;
+                float kBl = clamp(uCrust + uFried + uSear, 0.0, 1.0) * 0.55 * inversesqrt(dBl);
+                normal = normalize(normal + (tBl * blN.x + bBl * blN.y) * kBl);
+              }
+            }
+            #endif
           }`)
         .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-          if (uBraise > 0.001) { material.roughness = mix(material.roughness, max(0.06, ckBrRough), uBraise * 0.9); }
+          if (uBraise > 0.001) {
+            material.roughness = mix(material.roughness, 0.16, uBraise * 0.95);
+            #ifdef USE_CLEARCOAT
+              material.clearcoat = mix(material.clearcoat, 0.96, uBraise);
+              material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.05, uBraise);
+            #endif
+          }
           if (uCrust + uFried + uSear > 0.001) {
             float ck = clamp(uCrust + uFried + uSear, 0.0, 1.0);
             material.roughness = mix(material.roughness, ckCrRough, ck);
             #ifdef USE_CLEARCOAT
-              // the oil stands glossy only where it pooled; elsewhere the crust is dry
-              material.clearcoat = mix(material.clearcoat, ckCrSpot * 0.6, ck);
-              material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.08, ck);
+              // Glistening hot-oil sheen across crisp Maillard golden-amber blisters!
+              material.clearcoat = mix(material.clearcoat, 0.78, ck);
+              material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.12, ck);
             #endif
           }
           if (uSteam > 0.001) {
-            // the cooked skin is satin, with a wet film on it: still glossy, but soft
-            material.roughness = mix(material.roughness, 0.42, uSteam);
+            // Moist pearlescent cooked-collagen skin & Cantonese hot-oil soy sheen
+            material.roughness = mix(material.roughness, 0.20, uSteam);
+            #ifdef USE_CLEARCOAT
+              material.clearcoat = mix(material.clearcoat, 0.88, uSteam);
+              material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.07, uSteam);
+            #endif
           }
-          /* raw: the mucus film is wetter than any cooked surface, and only a live fish's
-             skin is that slick; it dries as the fish is laid on the board */
           if (uCookWet > 0.001) {
             material.roughness = mix(material.roughness, 0.16, uCookWet * 0.55);
             #ifdef USE_CLEARCOAT
@@ -1894,7 +2187,7 @@ function makeFish(c, { lookOverride = null } = {}) {
             #endif
           }`);
     };
-    m.customProgramCacheKey = () => (cornea ? 'cook-cornea2' : fin ? 'cook-fin6' : isBody ? 'cook-body6' : eye ? 'cook-eye6' : 'cook-fish6');
+    m.customProgramCacheKey = () => (cornea ? 'cook-cornea4' : fin ? 'cook-fin8' : isBody ? 'cook-body8' : eye ? 'cook-eye8' : 'cook-fish8');
     m.userData.base = { cc: m.clearcoat || 0, ccr: m.clearcoatRoughness || 0, r: m.roughness, ir: m.iridescence || 0, op: m.opacity ?? 1, col: m.color ? m.color.clone() : null };
     // fins are marked so the cook tint can keep their membrane matte and dull while the skin glistens
     if (fin) m.userData.fin = true;
@@ -2080,37 +2373,50 @@ function flankY(F, x, z) {
 }
 
 /* k: how cooked (0..1) toward colour col; gloss: sauce or oil on the skin (0..1);
-   crust: a fried, matte, broken surface under that gloss (0..1). */
+   crust: crisp Maillard golden-amber surface with glistening hot-oil clearcoat (0..1). */
 function cookFish(F, k, col, gloss = 0, crust = 0) {
   F.CU.k.value = k;
   F.CU.col.value.set(col);
   F.CU.crust.value = crust;
-  // a fish is dry on the board within a minute of being landed: the wet skin is the raw state
-  F.CU.wet.value = Math.max(0, 1 - Math.max(k, crust, F.CU.steam.value, F.CU.fried.value) * 1.6);
+  const st = F.CU.steam.value, br = F.CU.braise.value;
+  F.CU.wet.value = Math.max(0, 1 - Math.max(k, crust, st, F.CU.fried.value) * 1.5);
   for (const m of F.mats) {
     const b = m.userData.base;
     const finMat = m.userData.fin;
     if (m.userData.cornea) {
-      const cooked = Math.max(k, crust, F.CU.steam.value, F.CU.fried.value, F.CU.sear.value);
+      const cooked = Math.max(k, crust, st, F.CU.fried.value, F.CU.sear.value);
       m.opacity = lerp(b.op ?? 0.16, 0.05, cooked);
       if (m.color && b.col) m.color.copy(b.col).lerp(COOK_CORNEA_DONE, cooked * 0.55);
-      m.roughness = lerp(b.r, 0.28, cooked * 0.8);
-      m.envMapIntensity = lerp(0.42, 0.12, cooked);
+      m.roughness = lerp(b.r, 0.24, cooked * 0.8);
+      m.envMapIntensity = lerp(0.42, 0.18, cooked);
       continue;
     }
     if (m.clearcoat !== undefined) {
-      // a fin's membrane carries no lacquer: the clearcoat is what turned it into a gloss sheet
-      m.clearcoat = finMat ? 0.12 : Math.max(0.05, lerp(lerp(b.cc, 0.72, gloss), 0.8, crust));
-      m.clearcoatRoughness = finMat ? 0.35 : lerp(lerp(b.ccr, 0.12, gloss), 0.1, crust);
-      if (m.iridescence !== undefined) m.iridescence = lerp(m.userData.base.ir || 0, 0, Math.max(k, crust));
+      let cc = lerp(b.cc, 0.94, gloss);
+      let ccr = lerp(b.ccr, 0.055, gloss);
+      if (st > 0.01) { cc = lerp(cc, 0.88, st * 0.7); ccr = lerp(ccr, 0.07, st * 0.7); }
+      if (br > 0.01) { cc = lerp(cc, 0.96, br); ccr = lerp(ccr, 0.05, br); }
+      if (crust > 0.01) { cc = lerp(cc, Math.max(0.78, gloss * 0.96), crust); ccr = lerp(ccr, Math.min(0.12, lerp(0.12, 0.045, gloss)), crust); }
+      m.clearcoat = finMat ? lerp(0.28, 0.65, Math.max(gloss, br, crust * 0.7)) : Math.max(0.12, cc);
+      m.clearcoatRoughness = finMat ? 0.18 : ccr;
+      if (m.iridescence !== undefined) m.iridescence = lerp(m.userData.base.ir || 0, st * 0.18, Math.max(k, crust, st));
     }
-    // a raw fish keeps its own wet gloss; cooking takes it, sauce puts a new one on
     const raw = F.CU.wet.value;
-    m.roughness = finMat ? 0.42 : lerp(lerp(b.r, Math.min(b.r, 0.3), gloss), 0.75, crust) * lerp(1, 0.5, raw);
+    let rgh = lerp(b.r, 0.16, gloss);
+    if (st > 0.01) rgh = lerp(rgh, 0.20, st * 0.7);
+    if (br > 0.01) rgh = lerp(rgh, 0.15, br);
+    if (crust > 0.01) rgh = lerp(rgh, 0.24, crust * (1 - gloss * 0.6));
+    m.roughness = finMat ? 0.30 : rgh * lerp(1, 0.55, raw);
     if (b.mt === undefined) b.mt = m.metalness || 0;
-    m.metalness = lerp(b.mt, 0, Math.max(crust, k, F.CU.steam.value));
-    if (m.sheen !== undefined) { if (b.sh === undefined) b.sh = m.sheen || 0; m.sheen = lerp(b.sh, 0.55, F.CU.steam.value); if (F.CU.steam.value > 0) m.sheenColor.setRGB(0.95, 0.95, 0.92); }
-    m.envMapIntensity = finMat ? 0.55 : lerp(lerp(1.05, 0.55, Math.max(gloss, k) * 0.8), 1.15, raw * 0.6);
+    m.metalness = lerp(b.mt, 0, Math.max(crust, k, st));
+    if (m.sheen !== undefined) {
+      if (b.sh === undefined) b.sh = m.sheen || 0;
+      m.sheen = lerp(b.sh, 0.52, Math.max(st, br * 0.6, crust * 0.4));
+      if (st > 0.01) m.sheenColor.setRGB(1.0, 0.96, 0.88);
+      else if (br > 0.01) m.sheenColor.setRGB(0.95, 0.48, 0.22);
+      else if (crust > 0.01) m.sheenColor.setRGB(1.0, 0.78, 0.42);
+    }
+    m.envMapIntensity = finMat ? 0.72 : lerp(0.96, 1.24, Math.max(gloss, br, st * 0.7, raw * 0.6));
   }
 }
 
@@ -2792,45 +3098,41 @@ function makeFillet(L, W, T) {
     const wid = Math.pow(Math.sin(Math.PI * (0.08 + 0.6 * s)), 0.7) * (0.55 + 0.45 * s);
     // the back edge (x < 0) is thick muscle, the belly edge thins to a flap
     const back = 1.0 - 0.45 * clamp(x * 0.5 + 0.5, 0, 1);
-    let yy = y > 0 ? Math.pow(y, 0.62) * (0.55 + 0.45 * wid) * back : y * 0.12;
+    let yy = y > 0 ? Math.pow(y, 0.62) * (0.55 + 0.45 * wid) * back : -Math.pow(-y, 0.58) * (0.36 + 0.24 * wid) * back;
     const X = x * W * wid, Z = z * L * 0.5;
     const ph = myoPhase(X, Z);
     const cs = Math.cos(ph * Math.PI * 2);
     const crease = Math.pow(Math.max(0, 0.5 + 0.5 * cs), 1.8);
     if (y > 0) {
-      // the cut side: the flakes stand proud, and lift as they separate
       yy += (crease - 0.5) * 0.34 * Math.max(0, y) * (0.4 + 0.6 * wid);
     } else {
-      // the skin side: it buckles in the pan and pulls the edges of the fillet up
-      const buckle = Math.sin(Z * 95 + X * 40) * Math.sin(Z * 37 - 1.3) * 0.5 + 0.5;
-      yy -= buckle * 0.1 * (1 + y);
+      const buckle = Math.sin(Z * 140 + X * 90) * Math.sin(Z * 58 - 1.3) * 0.5 + 0.5;
+      yy -= buckle * 0.08 * Math.min(1, -y * 2);
     }
-    // the long edges curl off the pan
-    const edge = Math.pow(clamp((Math.abs(x) - 0.55) / 0.45), 2);
-    yy += edge * 0.5 * (0.6 + 0.4 * wid);
+    const edge = Math.pow(clamp((Math.abs(x) - 0.58) / 0.42), 2);
+    yy += edge * 0.35 * (0.6 + 0.4 * wid);
     p.setXYZ(i, X, yy * T, Z);
   }
   g.computeVertexNormals();
-  const [c, ctx] = makeCanvas(256);
-  ctx.fillStyle = '#d9d2c6'; ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 1400; i++) {
-    ctx.fillStyle = `rgba(${Math.random() > 0.5 ? 255 : 70},${Math.random() > 0.5 ? 250 : 70},${Math.random() > 0.5 ? 240 : 80},0.06)`;
-    ctx.beginPath(); ctx.arc(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 5, 0, 6.28); ctx.fill();
-  }
   const fl = T_flesh();
   const m = new THREE.MeshPhysicalMaterial({
-    map: fl.map, normalMap: fl.normalMap, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.18,
-    sheen: 0.4, sheenColor: new THREE.Color(0xffe2d0)
+    map: fl.map, normalMap: fl.normalMap, roughness: 0.22, clearcoat: 0.88, clearcoatRoughness: 0.08,
+    envMapIntensity: 1.25, sheen: 0.42, sheenColor: new THREE.Color(0xffe8d2)
   });
-  const U = { uSkin: { value: 0 }, uFlesh: { value: 0 }, uT: { value: T }, uW: { value: W }, uLh: { value: L * 0.5 } };
+  const PK = getCookPackKTextures();
+  const U = { uSkin: { value: 0 }, uFlesh: { value: 0 }, uT: { value: T }, uW: { value: W }, uLh: { value: L * 0.5 }, packK: PK };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSkin = U.uSkin; sh.uniforms.uFlesh = U.uFlesh; sh.uniforms.uT = U.uT; sh.uniforms.uW = U.uW; sh.uniforms.uLh = U.uLh;
+    sh.uniforms.tCookSeared = PK.tSeared; sh.uniforms.tCookBlisterN = PK.tBlisterN; sh.uniforms.tCookWhiteFlake = PK.tWhiteFlake;
+    sh.uniforms.uCookMapsMix = PK.uMix; sh.uniforms.uCookReady2 = PK.uReady2;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOP; varying vec3 vON;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position; vON = normal;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vOP; varying vec3 vON; uniform float uSkin, uFlesh, uT, uW, uLh;
+        uniform sampler2D tCookSeared, tCookBlisterN, tCookWhiteFlake;
+        uniform vec4 uCookMapsMix; uniform vec2 uCookReady2;
         float vSkinB = 0.0, vSkinRim = 0.0, vSkinSide = 0.0;
         ${MYO_GLSL}
         float fh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -2840,80 +3142,92 @@ function makeFillet(L, W, T) {
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float ph = myoPhase(vOP, uLh, uW);
-          // the septum between two flakes: a thin pale wet line, deeper where the flake opens
-          float sept = pow(max(0.0, 0.5 + 0.5 * cos(ph * 6.2832)), 6.0);
-          float s = clamp((vOP.y + uT * 0.12) / (uT * 1.12), 0.0, 1.0);    // 0 at the skin, 1 at the top
-          vec3 raw = diffuseColor.rgb * vec3(0.98, 0.84, 0.8);
-          vec3 done = vec3(0.95, 0.91, 0.85) * (0.86 + 0.14 * diffuseColor.r);
-          float edge = 0.06 + 0.05 * fn(vOP * 160.0);
+          float sept = pow(max(0.0, 0.5 + 0.5 * cos(ph * 6.2832)), 5.0);
+          float s = clamp((vOP.y + uT * 0.45) / (uT * 1.35), 0.0, 1.0);
+          vec3 raw = diffuseColor.rgb * vec3(0.76, 0.52, 0.48);
+          vec3 done = vec3(0.58, 0.52, 0.43) * (0.88 + 0.16 * diffuseColor.r);
+          float edge = 0.06 + 0.05 * fn(vOP * 280.0);
           float cooked = smoothstep(s - edge, s + edge, uFlesh * 1.15 - 0.05);
-          // the crevice between two flakes stays pale and wet; the crest browns
-          vec3 doneC = done * mix(0.82, 1.12, smoothstep(0.35, 0.9, 1.0 - sept));
-          // the pan's sear: darker lines where the fillet lay against the iron
-          float sear = smoothstep(0.62, 0.86, fn(vec3(vOP.x * 26.0, vOP.z * 70.0, 1.0)));
-          doneC = mix(doneC, doneC * vec3(0.62, 0.42, 0.26), sear * 0.5 * uFlesh);
+          vec3 doneC = mix(done * 0.78, vec3(0.74, 0.69, 0.60), sept);
+          vec2 uvS = vec2(vOP.x / max(0.005, uW), vOP.z / max(0.01, uLh));
+          if (uCookReady2.x > 0.5) {
+            vec3 wfTex = texture2D(tCookWhiteFlake, uvS * vec2(0.85, 1.35) + 0.5).rgb;
+            doneC = mix(doneC, wfTex * 0.96, 0.65 * cooked);
+          }
+          float sear = smoothstep(0.54, 0.86, fn(vec3(vOP.x * 160.0, vOP.z * 95.0, 1.0)));
+          doneC = mix(doneC, vec3(0.48, 0.22, 0.04), sear * 0.36 * uFlesh);
           vec3 flesh = mix(raw, doneC, cooked);
-          // the skin side: silver going to deep gold, crisp mottling from the rim in
-          /* seared skin: the middle, pressed flat on the iron, an even deep gold; toward the
-             edges, which curled up off the pan and caught in the butter, darker and blistered;
-             blisters are pale puffed domes with a dark ring where they caught */
-          float n = fn(vOP * 320.0) * 0.3 + fn(vOP * 120.0) * 0.35 + fn(vOP * 42.0) * 0.35;
-          float rim = smoothstep(0.3, 1.0, length(vOP.xz / vec2(max(0.001, uW), max(0.001, uLh))));
-          float gold = clamp(uSkin * 1.4 - n * 0.15, 0.0, 1.0);
-          // blisters are round: the distance to the nearest of a scatter of points (cell noise)
-          vec2 bq = vOP.xz / 0.0072;
-          vec2 bi = floor(bq); float bd = 9.0, br = 0.4;
+          float n = fn(vec3(uvS * vec2(18.0, 32.0), 1.0)) * 0.4 + fn(vec3(uvS * vec2(52.0, 88.0), 2.0)) * 0.6;
+          float rim = smoothstep(0.28, 0.96, length(uvS));
+          float gold = clamp(uSkin * 1.4 - n * 0.12, 0.0, 1.0);
+          vec2 bq = vOP.xz / 0.0042;
+          vec2 bi = floor(bq); float bd = 9.0, br = 0.42;
           for (int yy = -1; yy <= 1; yy++) for (int xx = -1; xx <= 1; xx++) {
             vec2 c = bi + vec2(float(xx), float(yy));
             vec2 o = vec2(fh(vec3(c, 1.0)), fh(vec3(c, 2.0)));
             float d = length(bq - c - o);
-            if (d < bd) { bd = d; br = 0.22 + 0.24 * fh(vec3(c, 3.0)); }
+            if (d < bd) { bd = d; br = 0.24 + 0.24 * fh(vec3(c, 3.0)); }
           }
-          float bsel = smoothstep(0.5, 0.66, fn(vOP * 95.0)) * (0.35 + 0.65 * rim);
-          float blister = (1.0 - smoothstep(br * 0.45, br, bd)) * bsel;
-          float ring = smoothstep(br * 0.75, br, bd) * (1.0 - smoothstep(br, br * 1.3, bd)) * bsel;
-          // colours as linear light (typed from sRGB)
-          // the pan does not sear evenly: broad patches of deep brown through the gold
-          float searP = fn(vOP * 38.0) * 0.6 + fn(vOP * 110.0) * 0.4;
-          vec3 centreC = mix(pow(vec3(0.72, 0.45, 0.15), vec3(2.2)), pow(vec3(0.4, 0.2, 0.06), vec3(2.2)), smoothstep(0.35, 0.78, searP));
-          centreC = mix(centreC, pow(vec3(0.3, 0.14, 0.04), vec3(2.2)), smoothstep(0.62, 0.9, n) * 0.6);
-          vec3 edgeC = mix(pow(vec3(0.38, 0.19, 0.06), vec3(2.2)), pow(vec3(0.22, 0.1, 0.03), vec3(2.2)), n);
-          vec3 crisp = mix(centreC, edgeC, clamp(rim * 1.45 + n * 0.3 - 0.15, 0.0, 1.0));
-          // the thin belly edge curled off the pan and caught: nearly black, with a lit lip
-          float lip = smoothstep(0.86, 1.0, length(vOP.xz / vec2(max(0.001, uW), max(0.001, uLh))));
-          crisp = mix(crisp, pow(vec3(0.1, 0.04, 0.012), vec3(2.2)), lip * 0.6);
-          crisp = mix(crisp, pow(vec3(0.86, 0.6, 0.27), vec3(2.2)), blister * 0.42);
-          // long caramel streaks where the butter ran along the skin as it was basted
-          float strk = fn(vec3(vOP.x * 150.0, vOP.z * 26.0, 2.0));
-          crisp *= mix(0.82, 1.14, smoothstep(0.3, 0.75, strk));
-          crisp = mix(crisp, crisp * 0.5, ring * (0.35 + 0.65 * rim));
-          // faint traces of the scales, cooked into the surface
-          float sc = smoothstep(0.85, 1.0, abs(sin(vOP.z * 420.0 + sin(vOP.x * 300.0) * 1.2)));
-          crisp *= 1.0 - sc * 0.07;
-          vec3 skin = mix(vec3(0.3, 0.32, 0.33), crisp, gold);
-          vSkinB = blister * gold; vSkinRim = rim;
-          float skinSide = smoothstep(0.1, -0.4, vON.y);
+          float bsel = smoothstep(0.32, 0.64, fn(vec3(uvS * vec2(14.0, 24.0), 3.0))) * (0.45 + 0.55 * rim);
+          float blister = (1.0 - smoothstep(br * 0.42, br, bd)) * bsel;
+          float ring = smoothstep(br * 0.72, br, bd) * (1.0 - smoothstep(br, br * 1.32, bd)) * bsel;
+          vec3 mGold = vec3(0.79, 0.39, 0.068);
+          vec3 mAmber = vec3(0.48, 0.148, 0.017);
+          vec3 mChestnut = vec3(0.155, 0.038, 0.005);
+          float searP = fn(vec3(uvS * vec2(5.5, 9.5), 4.0)) * 0.58 + fn(vec3(uvS * vec2(16.0, 28.0), 5.0)) * 0.42;
+          vec3 crisp = mix(mGold, mAmber, smoothstep(0.22, 0.72, searP));
+          crisp = mix(crisp, mChestnut, clamp(smoothstep(0.62, 0.92, searP) * 0.52 + rim * 0.36, 0.0, 0.68));
+          // Organic warped diamond scales + rich Maillard caramel-gold pan sear!
+          vec2 warp = vec2(fn(vec3(uvS * 8.0, 7.1)), fn(vec3(uvS * 8.0, 13.7))) - 0.5;
+          vec2 uvW = uvS + warp * 0.08;
+          float scA = abs(sin((uvW.y * 18.0 + uvW.x * 6.5) * 3.14159));
+          float scB = abs(sin((uvW.y * 18.0 - uvW.x * 6.5) * 3.14159));
+          float diaScale = smoothstep(0.76, 0.99, max(scA, scB));
+          crisp = mix(crisp, mChestnut, diaScale * 0.22);
+          crisp = mix(crisp, vec3(0.92, 0.52, 0.10), blister * 0.72);
+          crisp = mix(crisp, mChestnut, ring * 0.42);
+          if (uCookMapsMix.z > 0.5) {
+            vec3 psTex = texture2D(tCookSeared, uvS * vec2(0.95, 1.45) + 0.5).rgb;
+            crisp = mix(crisp, psTex * 1.05, 0.74);
+          }
+          vec3 rawSilver = vec3(0.38, 0.41, 0.44) * (0.85 + 0.25 * (1.0 - diaScale));
+          vec3 skin = mix(rawSilver, crisp, gold);
+          vSkinB = (blister * 0.85 + (1.0 - diaScale) * 0.30) * gold; vSkinRim = rim;
+          float skinSide = smoothstep(0.12, -0.28, vON.y);
           vSkinSide = skinSide;
-          // cooked flesh opens along the septa: paler, a little translucent-looking, and as it
-          // cooks the lines widen into real flakes
-          flesh = mix(flesh, mix(vec3(0.99, 0.96, 0.92), vec3(0.86, 0.78, 0.72), 0.35), sept * (0.25 + 0.5 * uFlesh) * (1.0 - skinSide));
           diffuseColor.rgb = mix(flesh, skin, skinSide);
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.22, uFlesh * 0.5);
-        // the skin glistens with butter: glassy on the domes, satin in the hollows
-        roughnessFactor = mix(roughnessFactor, mix(0.32, 0.1, vSkinB), vSkinSide * uSkin);`)
+        roughnessFactor = mix(roughnessFactor, 0.20, uFlesh * 0.55);
+        roughnessFactor = mix(roughnessFactor, mix(0.16, 0.05, clamp(vSkinB, 0.0, 1.0)), vSkinSide * uSkin);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          // the blisters stand up off the skin
-          float hb = vSkinB * 1.6 + fn(vOP * 110.0) * 0.25;
+          vec2 uvS2 = vec2(vOP.x / max(0.005, uW), vOP.z / max(0.01, uLh));
+          float scN = sin((uvS2.y * 18.0 + uvS2.x * 6.5) * 3.14159) * sin((uvS2.y * 18.0 - uvS2.x * 6.5) * 3.14159);
+          float hb = vSkinB * 1.85 + scN * 0.32 * uSkin;
           vec3 sp = -vViewPosition; vec3 sx = dFdx(sp), sy = dFdy(sp);
           vec3 r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
-          vec2 dh = vec2(dFdx(hb), dFdy(hb)) * 0.0016 * vSkinSide;
+          vec2 dh = vec2(dFdx(hb), dFdy(hb)) * 0.0022 * vSkinSide;
           normal = normalize(abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2));
-        }`);
+          if (uSkin > 0.001 && vSkinSide > 0.01 && uCookMapsMix.w > 0.5) {
+            vec2 uvBl = uvS2 * vec2(1.4, 2.1) + 0.5;
+            vec2 duv1 = dFdx(uvBl), duv2 = dFdy(uvBl);
+            vec3 tBl = r1 * duv1.x + r2 * duv2.x;
+            vec3 bBl = r1 * duv1.y + r2 * duv2.y;
+            float dBl = max(dot(tBl, tBl), dot(bBl, bBl));
+            if (dBl > 1e-10) {
+              vec3 blN = texture2D(tCookBlisterN, uvBl).xyz * 2.0 - 1.0;
+              normal = normalize(normal + (tBl * blN.x + bBl * blN.y) * (inversesqrt(dBl) * 0.68 * vSkinSide * uSkin));
+            }
+          }
+        }`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+          material.clearcoat = mix(material.clearcoat, 0.96, vSkinSide * uSkin);
+          material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.045, vSkinSide * uSkin);
+        #endif`);
   };
-  m.customProgramCacheKey = () => 'cook-fillet2';
+  m.customProgramCacheKey = () => 'cook-fillet5';
   const mesh = new THREE.Mesh(g, m);
   mesh.castShadow = mesh.receiveShadow = true;
   return { mesh, U };
@@ -3025,23 +3339,18 @@ function foldFins(F, fold = 0.45) {
       const eTop = y - T, eBot = B - y, eSide = Math.abs(x) - W;
       const sy = Math.sign(x || 1);
       if (eTop > 0.0005) {
-        // over the back: folded down onto the shoulder, its tip toward the spine
-        const u = clamp(eTop / 0.05, 0, 1);
-        x = sy * (W - (1 - Math.pow(1 - u, 1.6)) * W * 0.94);
-        y = T + eTop * 0.05;
+        // Smooth continuous fold (u = 0 stays at x so triangles never tear into vertical sheets!)
+        const u = clamp(eTop / 0.055, 0, 1);
+        x = lerp(x, sy * W * 0.72, u);
+        y = T + Math.min(eTop * 0.14, 0.006);
       } else if (eBot > 0.0005) {
-        // under the belly: tucked along the lower edge, into the plate
-        const u = clamp(eBot / 0.05, 0, 1);
-        x = sy * (W - (1 - Math.pow(1 - u, 1.6)) * W * 0.8);
-        y = B - eBot * 0.12;
+        const u = clamp(eBot / 0.055, 0, 1);
+        x = lerp(x, sy * W * 0.68, u);
+        y = B - Math.min(eBot * 0.14, 0.005);
       } else if (eSide > 0.0005) {
-        // off the flank: back onto the skin
         x = sy * (W + 0.0010);
       }
-      /* Past the tail (z0) and past the snout (z1) the fin's membrane is pulled back to the
-         body: a dead fish's tail fin collapses into a fan lying on the plate, and a caudal
-         fan painted for water reaches a third of the body past the peduncle. */
-      if (z < z0) z = z0 + (z - z0) * 0.5;
+      if (z < z0) z = z0 + (z - z0) * 0.55;
       else if (z > z1) z = z1 + (z - z1) * 0.25;
       p.setXYZ(i, x, y, z);
     }
@@ -3049,29 +3358,17 @@ function foldFins(F, fold = 0.45) {
     o.geometry.computeVertexNormals();
     o.geometry.computeBoundingSphere(); o.geometry.computeBoundingBox();
   });
-  /* The fin's own map is painted from the inside of the membrane, pale and blue-white; on the
-     plate what shows is the membrane laid on the wet skin. Darkened and pulled toward the
-     skin's own brown, it stops reading as a sheet of paper on the flank. */
   group.traverse((o) => {
-    /* On the plate the fins are a translucent film over the flank: see-through enough that
-       the top half of a fin shows the skin's scales through it, and matte, so the key does
-       not print it as a pale sheet. */
-    /* The median fins of a fish lying on its flank fold under its own weight; the ones that
-       show are the tail and the pectorals. The rest are drawn away: the membrane the model
-       builds for water is far taller than the fold a dead fish's fin takes, and a translucent
-       fin standing off the back reads as a scrap of paper whatever its colour. */
-    /* A fin laid on the flank or the plate is a dark, wet film, not a pale sheet: its map is
-       painted for a fin in water, so it is swapped for a near-neutral one at the same uv and
-       the colour that shows is the flank under it, seen through a wet glaze. */
     if (o.isMesh && o.material.transparent && o.material.map) {
-      // Keep the species-authored fin silhouette map; only soften the finish so it lies back
-      // against the flank instead of turning into detached translucent strips.
-      o.material.opacity = Math.min(o.material.opacity ?? 1, 0.52);
+      // AlphaTest cleanly discards quad corners so zero semi-transparent rectangular planes stick out!
+      o.material.alphaTest = 0.16;
+      o.material.opacity = Math.min(o.material.opacity ?? 1, 0.72);
       o.material.depthWrite = false;
-      if (o.material.clearcoat !== undefined) o.material.clearcoat = Math.min(o.material.clearcoat, 0.1);
-      o.material.roughness = Math.max(o.material.roughness ?? 0.55, 0.55);
-      o.material.envMapIntensity = 0.25;
-      o.material.color.setRGB(0.28, 0.27, 0.25);
+      if (o.material.clearcoat !== undefined) o.material.clearcoat = Math.min(o.material.clearcoat, 0.45);
+      o.material.roughness = Math.max(o.material.roughness ?? 0.30, 0.30);
+      o.material.envMapIntensity = 0.75;
+      o.material.color.setRGB(0.68, 0.62, 0.55);
+      o.material.needsUpdate = true;
     }
   });
   // the top grid was measured with the fins spread: measure again, so garnish lies on the fish
@@ -3216,6 +3513,121 @@ function placeToolOver(tool, surf, clear = 0.0008) {
 
 /* ------------------------------------------------------------------ kitchens */
 
+/* Sculpted diagonal knife score on a whole fish flank (洁白饱满微张的蒜瓣鱼肉花刀口):
+   two tapered fusiform pillows of plump cooked garlic-clove myomere flesh that gently part and
+   swell as the fish steams/cooks, cradling a warm amber soy & collagen juice crease — NEVER a black trench! */
+function garlicScoreCut(F, x0, slant = Math.tan(0.5), spanFrac = 0.58) {
+  const g = new THREE.Group();
+  g.userData.noClip = true;
+  const n = 18;
+  const pts = [];
+  for (let j = 0; j <= n; j++) {
+    const v = (j / n - 0.5) * spanFrac * F.w;
+    const x = x0 + v * slant;
+    const y = flankY(F, x, v);
+    if (y != null) pts.push(V3(x, y, v));
+  }
+  if (pts.length < 4) return g;
+
+  const seg = 32, rad = 10, ring = rad + 1;
+  // Normal perpendicular to the diagonal cut in the horizontal flank plane
+  const invLen = 1 / Math.hypot(1, slant);
+  const nx = invLen, nz = -slant * invLen;
+
+  const buildTaperedTube = (offsetSign, rxMax, ryMax, myoAmp = 0.14) => {
+    const shifted = pts.map((p, idx) => {
+      const u = idx / (pts.length - 1);
+      const env = Math.sin(Math.PI * u);
+      const off = offsetSign * rxMax * 0.92 * env;
+      return V3(p.x + nx * off, p.y + (offsetSign === 0 ? 0.0001 : 0.00035 * env), p.z + nz * off);
+    });
+    const curve = new THREE.CatmullRomCurve3(shifted);
+    const geo = new THREE.TubeGeometry(curve, seg, 1, rad, false);
+    const pa = geo.attributes.position;
+    const c = V3(), d = V3();
+    for (let i = 0; i <= seg; i++) {
+      const u = i / seg;
+      curve.getPoint(u, c);
+      // Taper cleanly to 0.08 at both incision tips + subtle garlic-clove myomere flake undulations
+      const env = Math.pow(Math.sin(Math.PI * clamp(u * 0.96 + 0.02)), 0.85);
+      const myo = 1 + myoAmp * Math.sin(u * Math.PI * 9.0);
+      const w = rxMax * env * myo, th = ryMax * env * myo;
+      for (let j = 0; j < ring; j++) {
+        const k = i * ring + j;
+        d.set(pa.getX(k) - c.x, pa.getY(k) - c.y, pa.getZ(k) - c.z);
+        pa.setXYZ(k, c.x + d.x * w, c.y + d.y * th, c.z + d.z * w);
+      }
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const makeScoreLipMat = () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0xf4d2c6, roughness: 0.20, clearcoat: 0.92, clearcoatRoughness: 0.06,
+      sheen: 0.52, sheenColor: new THREE.Color(0xfffcf6),
+      transparent: true, opacity: 0, depthWrite: true
+    });
+    applyCustomMap(m, 'map', PACK_K_MAPS.cookCrossSectionWhite, { repeat: [3.2, 1.4], srgb: true });
+    applyCustomMap(m, 'bumpMap', PACK_K_MAPS.cookCrossSectionWhite, {
+      repeat: [3.2, 1.4],
+      srgb: false,
+      onApply: (mt) => { mt.bumpScale = 0.0007; }
+    });
+    return m;
+  };
+  const creaseMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdca48e, roughness: 0.06, clearcoat: 1.0, clearcoatRoughness: 0.02,
+    transparent: true, opacity: 0, depthWrite: false
+  });
+
+  const lipR = clamp(F.len * 0.0062, 0.0016, 0.0032);
+  const lipA = new THREE.Mesh(buildTaperedTube(-1, lipR, lipR * 0.78, 0.18), makeScoreLipMat());
+  const lipB = new THREE.Mesh(buildTaperedTube(1, lipR, lipR * 0.78, 0.18), makeScoreLipMat());
+  const crease = new THREE.Mesh(buildTaperedTube(0, lipR * 0.48, lipR * 0.28, 0.04), creaseMat);
+  // Crease draws FIRST (3), plump snow-white garlic-clove myomere lips draw ON TOP (4)!
+  crease.renderOrder = 3;
+  lipA.renderOrder = lipB.renderOrder = 4;
+  lipA.userData.noClip = lipB.userData.noClip = crease.userData.noClip = true;
+  g.add(crease, lipA, lipB);
+
+  const rawCol = new THREE.Color(0xf4cfc2);
+  const steamCol = new THREE.Color(0xfffcf6);
+  const toastCol = new THREE.Color(0xf0ba66);
+  const rawCrease = new THREE.Color(0xd89882);
+  const steamCrease = new THREE.Color(0xdeb474);
+  const soyCrease = new THREE.Color(0xb8681c);
+
+  g.userData.updateScore = (reveal, open = 0, soyAmt = 0, toast = 0) => {
+    const rev = clamp(reveal);
+    const op = clamp(open);
+    const sy = clamp(soyAmt);
+    const ts = clamp(toast);
+    for (const m of [crease, lipA, lipB]) {
+      const ix = m.geometry.index;
+      if (ix) m.geometry.setDrawRange(0, Math.floor((ix.count * clamp(rev * 1.05)) / 6) * 6);
+    }
+    // Gently part the two plump snow-white garlic-clove myomere lips along the flank skin
+    // (NEVER scale lipA/lipB/crease around F.pivot origin, or y=flankY multiplies up into the air!)
+    const partDist = op * lipR * 0.68;
+    const liftProud = op * 0.0006;
+    lipA.position.set(-nx * partDist, liftProud, -nz * partDist);
+    lipB.position.set(nx * partDist, liftProud, nz * partDist);
+    crease.position.set(0, op * 0.0002, 0);
+
+    for (const lm of [lipA.material, lipB.material]) {
+      lm.opacity = Math.min(1, rev * 1.4) * (0.85 + 0.15 * Math.max(op, ts));
+      lm.depthWrite = rev > 0.35;
+      lm.color.copy(rawCol).lerp(steamCol, op).lerp(toastCol, ts * 0.85);
+      lm.roughness = lerp(0.22, sy > 0.1 ? 0.12 : 0.18, Math.max(op, sy));
+      lm.clearcoat = lerp(0.88, 0.96, sy);
+    }
+    creaseMat.opacity = Math.min(1, rev * 1.3) * lerp(0.35, 0.78, Math.max(op * 0.6, sy, ts * 0.65));
+    creaseMat.color.copy(rawCrease).lerp(steamCrease, op).lerp(soyCrease, Math.max(sy, ts * 0.65));
+  };
+  return g;
+}
+
 /* 凤凰四季 — a restrained Cantonese pass: dark stone, a two-tier bamboo steamer, a wok
    ticking over behind, ginger and scallion cut fine. Score, dress, plate, steam, reveal. */
 function kitchenSiji(L, FI) {
@@ -3250,10 +3662,11 @@ function kitchenSiji(L, FI) {
   const pl = plate(plR); pl.scale.set(ox * pFit, 1, pFit); root.add(pl);
   pl.traverse((o) => { if (o.isMesh) o.material = mat('porcelain'); });
   const plateRest = V3(0.3, 0, 0.38), plateIn = V3(0.44, floorY, -0.18);
-  // a wok ticking over on a ring behind, with a slick of oil
+  // a wok ticking over on a ring behind, with a slick of oil and a soft laminar gas flame
   const ring = gasRing(0.24); ring.position.set(-0.62, 0.02, -0.34); root.add(ring);
+  const bgFlame = laminarGasFlame(root, -0.62, -0.34, 0.068, { y: 0.042, withCap: false });
   const wk = wok(0.2); wk.position.set(-0.62, 0.07, -0.34); root.add(wk);
-  const wokOil = liquid(0.07, { color: 0x6a4410, opacity: 0.8, env: 0.4 }); wokOil.position.set(-0.62, 0.078, -0.34); root.add(wokOil);
+  const wokOil = liquid(0.07, { color: 0xa86e18, opacity: 0.78, env: 0.65 }); wokOil.position.set(-0.62, 0.078, -0.34); root.add(wokOil);
   // knife, steel, towel, the dish of slivers, the fish slice
   const knife = chefKnife(); root.add(knife);
   // the knife waits in front of the board, clear of it, blade toward the right
@@ -3264,8 +3677,13 @@ function kitchenSiji(L, FI) {
   const dish = plate(0.07); dish.position.copy(DISH); root.add(dish);
   const sp = spatula(); sp.scale.setScalar(clamp(L / 0.34, 0.85, 1.7)); root.add(sp);
   const spRest = V3(0.5, 0.012, 0.62);
-  // a dark pool of seasoned soy that runs out under the fish at the end
-  const soy = liquid(0.13, { color: 0x5a2a0c, opacity: 0.9, rough: 0.02, ripple: 0.05, depth: 0.003, meniscus: 0.0015 }); soy.scale.set(ox * 0.9, 1, 1); soy.visible = false; root.add(soy);
+  // Warm luminous Cantonese seasoned soy (`cook_liquid_amber_steamed_soy_scallion_oil_uv_slimshi.jpg`) that runs out under the steamed fish
+  const soy = liquid(0.13, { color: 0x7a3a10, opacity: 0.9, rough: 0.018, ripple: 0.05, env: 0.85, depth: 0.003, meniscus: 0.0015 }); soy.scale.set(ox * 0.9, 1, 1); soy.visible = false; root.add(soy);
+  applyCustomMap(soy.material, 'map', PACK_K_MAPS.cookLiquidAmberSoy, {
+    repeat: [1.5, 1.5],
+    srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xf8ead8); mt.opacity = 0.93; }
+  });
   const soyBeads = new THREE.Group(); soyBeads.visible = false; root.add(soyBeads);
   {
     const om = new THREE.MeshPhysicalMaterial({ color: 0xd8a040, roughness: 0.03, clearcoat: 1, transparent: true, opacity: 0.75, alphaMap: softEdgeTex(), depthWrite: false });
@@ -3303,32 +3721,12 @@ function kitchenSiji(L, FI) {
          are laid, so the cuts and the garnish are measured on the body as it will rest. */
       st.restY = layFinsOnDish(F, pl, 0.5);
       F.pivot.position.set(-0.16, bt + h / 2, 0.1);
-      // the three scores, laid on the real flank and parented to the fish so they travel
-      // with it. Each is a sunk dark groove with a pale lip of opened flesh beside it,
-      // drawn on along its length as the blade passes.
+      // Three diagonal garlic-clove scores (洁白饱满微张的蒜瓣鱼肉花刀口), parented to F.pivot
       st.cuts = [];
       const cutX = [-0.17, -0.02, 0.13].map((k) => k * L);
       const SL = Math.tan(0.5);
-      const dark = new THREE.MeshStandardMaterial({ color: 0x3a140e, roughness: 0.45, transparent: true, opacity: 0, depthWrite: false });
-      const lip = new THREE.MeshPhysicalMaterial({ color: 0xf0dccb, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.1, transparent: true, opacity: 0, depthWrite: false });
       cutX.forEach((x0) => {
-        const pts = [], lp = [];
-        const n = 14;
-        for (let j = 0; j <= n; j++) {
-          const v = (j / n - 0.5) * 0.6 * F.w;
-          const x = x0 + v * SL;
-          const y = flankY(F, x, v);
-          if (y == null) continue;
-          pts.push(V3(x, y - 0.0004, v));
-          lp.push(V3(x + 0.0028, y + 0.0002, v + 0.0015));
-        }
-        const g = new THREE.Group();
-        if (pts.length >= 4) {
-          const a = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.0014, 6), dark.clone());
-          const b = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lp), 28, 0.0009, 5), lip.clone());
-          a.renderOrder = b.renderOrder = 3;
-          g.add(a, b);
-        }
+        const g = garlicScoreCut(F, x0, SL);
         F.pivot.add(g);
         st.cuts.push(g);
       });
@@ -3421,15 +3819,11 @@ function kitchenSiji(L, FI) {
       // the edge never below the board: clampTools holds every tool over the station's tops
       st.cuts.forEach((g, k) => {
         const a = smooth(1.75 + k * 0.85 + 0.25, 1.75 + k * 0.85 + 0.72, t);
-        // as it steams, the scores open and the lips go white
         const open = kf(t, [[0, 0], [10.6, 0], [14.0, 1]]);
-        for (const [j, m] of g.children.entries()) {
-          m.material.opacity = j === 0 ? Math.min(1, a * 1.4) * 0.92 : Math.min(1, a * 1.4) * (0.75 + 0.25 * open);
-          const ix = m.geometry.index;
-          m.geometry.setDrawRange(0, Math.floor(ix.count * clamp(a * 1.05) / 6) * 6);
-          if (j === 1) m.material.color.setHex(open > 0.5 ? 0xfaf2e8 : 0xf0dccb);
-        }
+        const soyPool = smooth(16.8, 17.8, t);
+        if (g.userData.updateScore) g.userData.updateScore(a, open, soyPool, 0);
       });
+      bgFlame.userData.tick(t, 0.75);
       // ---- slivers into the scores
       for (const sl of st.slivers) {
         const d = sl.userData;
@@ -3437,7 +3831,8 @@ function kitchenSiji(L, FI) {
         const homeL = d.homeW.clone().sub(boardP);
         sl.position.lerpVectors(homeL, d.target, e);
         sl.position.y += bump(e) * 0.09;
-        sl.rotation.set(bump(e) * 0.8, lerp(d.ry, d.ty, e), 0);
+        sl.rotation.set(bump(e) * 0.8 * (1 - e), lerp(d.ry, 0.46 + d.ty * 0.25, e), 0);
+        sl.visible = t < 16.85;
       }
       // ---- the fish slice goes in under the head half from the belly side, across the fish;
       // its neck rises away from the fish, toward the cook. The blade lies on the board, its
@@ -3505,7 +3900,7 @@ function kitchenSiji(L, FI) {
       soyBeads.children.forEach((b) => { b.visible = t > b.userData.t0; b.position.set(pp.x + b.userData.o[0] * sIn, pp.y + 0.0136, pp.z + b.userData.o[1] * sIn); });
       if (t > 17.2 && t < 18.2) {
         if (Math.random() < dt * 30) X.drips.spawn(pp.x + rand(-0.1, 0.1) * ox, pp.y + 0.16, pp.z + rand(-0.04, 0.04), 0.004, { floor: pp.y + 0.03 });
-        if (Math.random() < dt * 18) X.steam.emit(pp.x + rand(-0.1, 0.1) * ox, pp.y + 0.04, pp.z, { size: 0.03, life: 1.4, drift: 0.03, alpha: 0.3 });
+        if (Math.random() < dt * 16) X.steam.emit(pp.x + rand(-0.12, 0.12) * ox, pp.y + 0.035, pp.z + rand(-0.04, 0.04), { size: 0.06, life: 2.6, drift: 0.035, alpha: 0.18, rise: 0.95 });
       }
       wokOil.userData.flow(dt, 1.4);
       if (Math.random() < dt * 4) X.steam.emit(-0.62 + rand(-0.05, 0.05), 0.1, -0.34, { size: 0.05, life: 3, drift: 0.02, alpha: 0.16 });
@@ -3627,17 +4022,9 @@ function kitchenJiahua(L, FI) {
   const pan = oilPan(pr, 0.07); pan.position.set(PAN.x, 0.056, PAN.z); root.add(pan);
   const panFloor = 0.056 + 0.012;
   const oilY = panFloor + 0.045;
-  const oil = liquid(pr * 0.95, { color: 0x4a2c06, opacity: 0.72, rough: 0.02, ripple: 0.18, env: 0.45 }); oil.position.set(PAN.x, oilY, PAN.z); root.add(oil);
-  // blue gas flames licking round the pan's base
-  const flameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x3a7aff).multiplyScalar(3), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
-  const flames = new THREE.Group(); flames.position.set(PAN.x, 0.03, PAN.z); root.add(flames);
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2;
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.03, 6, 1, true), flameMat);
-    f.position.set(Math.cos(a) * 0.12, 0.012, Math.sin(a) * 0.12);
-    f.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
-    flames.add(f);
-  }
+  const oil = liquid(pr * 0.95, { color: 0xa66e16, opacity: 0.48, rough: 0.02, ripple: 0.18, env: 0.7 }); oil.position.set(PAN.x, oilY, PAN.z); root.add(oil);
+  // Multi-crown laminar gas burner flame under the oil pan (zero hard polygon cones!)
+  const flames = laminarGasFlame(root, PAN.x, PAN.z, 0.105, { y: 0.026 });
   const bubbles = new Bubbles(root, 140, { r: pr * 0.92, x: PAN.x, y: oilY, z: PAN.z, color: 0xf6d690, size: 0.0035, opacity: 0.5 });
   const RACK = V3(0.56, 0, 0.18);
   const rack = wireRack(Math.max(0.3, L * 1.05), 0.2); rack.position.copy(RACK); root.add(rack);
@@ -3771,7 +4158,7 @@ function kitchenJiahua(L, FI) {
       if (t > 4.1 && t < 4.6) for (let n = 0; n < 4; n++) if (Math.random() < dt * 60) X.drips.spawn(p.x + rand(-0.3, 0.3) * L, oilY + 0.005, p.z + rand(-0.06, 0.06), 0.01, { burst: 0.9, floor: 0.0 });
       if (frying && Math.random() < dt * 34) X.steam.emit(PAN.x + rand(-0.75, 0.75) * pr, oilY + 0.02, PAN.z + rand(-0.6, 0.6) * pr, { size: 0.05, life: 2.4, drift: 0.05, alpha: 0.38, rise: 1.2 });
       if (frying && Math.random() < dt * 6) X.drips.spawn(p.x + rand(-0.3, 0.3) * L, oilY + 0.003, p.z + rand(-0.06, 0.06), 0.01, { burst: 0.6, floor: 0.0 });
-      flames.children.forEach((f, k) => { f.scale.y = 0.8 + 0.35 * Math.abs(Math.sin(t * 13 + k * 1.7)); });
+      flames.userData.tick(t, frying ? 1.0 : 0.7);
       // ---- drains on the rack: oil running off, a little smoke
       if (t > 11.0 && t < 12.6 && Math.random() < dt * 22) X.drips.spawn(p.x + rand(-0.35, 0.35) * L, p.y - h / 2, p.z + rand(-0.05, 0.05), 0.004, { floor: 0.002 });
       if (t > 11.0 && t < 16.4 && Math.random() < dt * 8) X.steam.emit(p.x + rand(-0.3, 0.3) * L, p.y + h / 2, p.z, { size: 0.035, life: 2.2, drift: 0.03, alpha: 0.24 });
@@ -3821,11 +4208,11 @@ function kitchenJiahua(L, FI) {
       }
       // the clip is pinched on last
       if (cw > 0.02 && cw < 0.99) X.hands.pinch('R', clip.position.clone().add(V3(0.0, 0.03, 0)), Math.PI - 0.4, 1);
-      // ---- spice dusts the flank red, then the oil turns it gold
+      // ---- spice dusts the flank red, then the hot oil crisps it to appetizing Maillard honey-gold!
       const rub = smooth(1.1, 2.6, t) * 0.22;
-      const fry = kf(t, [[0, 0], [4.4, 0], [9.8, 0.9]]);
-      const col = new THREE.Color(0x8a3c1c).lerp(new THREE.Color(0xb27a2c), clamp(fry * 1.4));
-      cookFish(F, Math.max(rub, fry), col.getHex(), smooth(4.4, 6, t) * (1 - 0.5 * smooth(11, 13, t)), clamp(fry * 1.2));
+      const fry = kf(t, [[0, 0], [4.4, 0], [9.8, 0.92]]);
+      const col = new THREE.Color(0xb84a20).lerp(new THREE.Color(0xe29c3c), clamp(fry * 1.35));
+      cookFish(F, Math.max(rub, fry), col.getHex(), 0.45 + smooth(4.4, 6, t) * 0.42, clamp(fry * 1.1));
     }
   };
   return st;
@@ -3844,12 +4231,8 @@ function kitchenNiuti(L, FI) {
   const ps = Math.max(1, L * 3.8);
   const POT = V3(0.16, 0.246, -0.14);
   const stove = clayStove(0.175 * ps * 0.86); stove.position.set(POT.x, 0, POT.z); root.add(stove);
-  const brickM = mat('clay').clone(); brickM.userData.shared = false; brickM.color.setHex(0x6e5a4e); brickM.roughness = 0.95; brickM.clearcoat = 0;
+  const brickM = mat('clay').clone(); brickM.userData.shared = false; brickM.color.setHex(0x7c6456); brickM.roughness = 0.92; brickM.clearcoat = 0.04;
   stove.traverse((o) => { if (o.isMesh && o.material === mat('clay')) o.material = brickM; });
-  // embers glowing in the fire mouth, and their light, which flickers
-  const embers = new THREE.Mesh(new THREE.CircleGeometry(0.04 * ps, 20, 0, Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff5a10).multiplyScalar(3) }));
-  embers.position.set(POT.x, 0.052, POT.z + stove.userData.mouthZ - 0.004); root.add(embers);
-  const fire = new THREE.PointLight(0xff7a2a, 0.8, 1.2, 1.6); fire.position.set(POT.x, 0.06, POT.z + stove.userData.mouthZ + 0.05); root.add(fire);
   const pot = sandPot(0.175 * ps, 0.145 * ps); pot.position.copy(POT); root.add(pot);
   // a 砂锅 is rough fired sand outside, black glaze inside
   const sandM = mat('clay').clone(); sandM.userData.shared = false; sandM.color.setHex(0x9a8478); sandM.roughness = 0.9; sandM.clearcoat = 0.05;
@@ -3874,8 +4257,8 @@ function kitchenNiuti(L, FI) {
   const platter = fishPlatter(platRx, platRz); platter.position.copy(BOWL); root.add(platter);
   const bowlR = platRz;
   const plFloor = platter.userData.floor;
-  // the sauce, pooled in the well round the fish: dark, glossy, with red chilli oil on it
-  const bowlSauce = liquid(platRz * 0.9, { color: 0x4a1404, opacity: 0.98, rough: 0.035, env: 0.4, depth: 0.004, meniscus: 0.002 });
+  // Rich ruby-mahogany Jiangnan rock-sugar soy reduction pooled round the fish
+  const bowlSauce = liquid(platRz * 0.9, { color: 0x6c1d08, opacity: 0.98, rough: 0.022, env: 0.78, depth: 0.004, meniscus: 0.002 });
   bowlSauce.scale.set(platRx / platRz, 1, 1);
   bowlSauce.position.set(BOWL.x, plFloor + 0.0045, BOWL.z); bowlSauce.visible = false; root.add(bowlSauce);
   // beads of chilli oil on the sauce, and what came out of the pot with the fish
@@ -3993,9 +4376,8 @@ function kitchenNiuti(L, FI) {
         const gapX = lw > 0.5 ? POT.x + pr * rand(0.35, 0.8) : POT.x + rand(-0.6, 0.6) * pr;
         X.steam.emit(gapX, rimY + 0.01, POT.z + rand(-0.45, 0.45) * pr, { size: 0.05, life: 3.2, drift: 0.03, alpha: 0.32, rise: 1.2 });
       }
-      // ---- the fire breathes
-      fire.intensity = 0.7 + 0.25 * Math.sin(t * 9.1) * Math.sin(t * 3.7 + 1) + 0.1 * Math.sin(t * 23);
-      embers.material.color.setRGB(3 * (0.9 + 0.1 * Math.sin(t * 7)), 0.9 * (0.9 + 0.1 * Math.sin(t * 5)), 0.15);
+      // ---- the recessed hearth embers breathe
+      if (stove.userData.breathe) stove.userData.breathe(t);
       // ---- sauce pours off the lifted fish, thinning as it hangs
       if (t > 15.6 && t < 18.4) {
         const k = 1 - smooth(16.6, 18.4, t);
@@ -4042,9 +4424,8 @@ function kitchenNiuti(L, FI) {
       X.hands.tool('L', lid, lidMoving);
       // the fish is steadied on the board before it goes in
       if (t < 3.6 && sw < 0.4) X.hands.onFish('L', F, -0.1, 0.12, Math.PI - 0.3, smooth(0.6, 1.4, t) * (1 - smooth(3.0, 3.6, t)), bt);
-      // ---- the fish darkens in the braise and comes out lacquered
-      cookFish(F, kf(t, [[0, 0], [5.0, 0], [14.0, 0.95]]), 0x4a1a0a, kf(t, [[0, 0], [5, 0], [8, 0.6], [15.4, 0.9]]));
-      // a long braise wrinkles the skin and splits it where the flesh swelled
+      // ---- luminous Jiangnan caramelized rock-sugar soy glaze (浓油赤酱 · 红亮琥珀挂汁)
+      cookFish(F, kf(t, [[0, 0], [5.0, 0], [14.0, 0.95]]), 0x8e2e10, kf(t, [[0, 0], [5, 0], [8, 0.68], [15.4, 0.96]]));
       F.CU.braise.value = kf(t, [[0, 0], [6, 0], [14, 1]]);
     }
   };
@@ -4257,7 +4638,8 @@ function kitchenTaomilao(L, FI) {
       filG.visible = t > 3.7;
       const fTop = V3(fishP.x, fishP.y + h * 0.18, fishP.z);
       const panP = V3(PAN.x, PAN.y + 0.011, PAN.z);
-      const slP = V3(SL.x - 0.01, 0.0125 + flT * 0.12, SL.z - 0.02);
+      // Seat thick flaky fillet steak proudly on top of the slate (flipped Math.PI puts +0.76*flT below origin!)
+      const slP = V3(SL.x - 0.01, 0.0125 + flT * 0.78, SL.z - 0.02);
       const peel = kf(t, [[0, 0], [3.7, 0], [4.3, 1]]);
       const toPan = kf(t, [[0, 0], [4.6, 0], [5.6, 1]]);
       const toSlate = kf(t, [[0, 0], [12.0, 0], [13.2, 1]]);
@@ -4432,10 +4814,10 @@ const RIG = { siji: kitchenSiji, jiahua: kitchenJiahua, niuti: kitchenNiuti, tao
 /* one lighting look per kitchen lives with the rooms (ROOM_LOOK in cookset_slimshi.js) */
 const LOOK = ROOM_LOOK;
 
-/* drop a built tree's GPU memory; shared materials and painted maps stay cached */
+/* drop a built tree's GPU memory; shared geometries, materials and painted maps stay cached */
 function disposeStation(root) {
   root.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
     const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of ms) if (m && !(m.userData && m.userData.shared)) m.dispose();
   });
@@ -4450,37 +4832,46 @@ const KIT = {
   plate, deepBowl, fishPlatter, steamer, steamerLid, wok, fryingPan, oilPan, gasRing, wireRack, spider, sandPot, potLid,
   clayStove, spoon, tweezers, slateTile, spatula, flatStrainer, hob, paperPacket, liquid, softEdgeTex, Drips, Bubbles,
   buildRoom, rand, clamp, lerp, makeCanvas, texFrom, normalsFrom, RoundedBoxGeometry, smoothstep01, makeFish,
-  layFinsOnDish, restHeight, shredBand, thread, threadOnFish, placeToolOver, toolDepth, rebuildTop: buildTopGrid
+  layFinsOnDish, restHeight, shredBand, threadOnFish, placeToolOver, toolDepth, rebuildTop: buildTopGrid,
+  garlicScoreCut, gasFlame: laminarGasFlame
 };
 
 /* the kitchen's builders, for the developer pages (cookhandlab) that grip the real tools */
 export const COOK_KIT = KIT;
 
+/* Warm Kaiseki / Private-Kitchen 3-Point Culinary Lighting presets (3800K-4400K overhead softbox +
+   warm linen bounce fill + crisp specular rim kicker so porcelain, wok oil & fish glazes gleam cleanly) */
+const CULINARY_LOOK = {
+  prep:     { keyAngle: 0.54, key: [0xfff0da, 3.35, [-0.42, 1.56, 0.82]], fill: [0xffebd2, 0.48], rim: [0xfff4e2, 1.15], hemi: [0xffebd0, 0x30241a, 0.20], env: 0.44, exposure: 0.94, steam: 0xf2ece2, warm: 0.055 },
+  siji:     { keyAngle: 0.54, key: [0xffecd2, 3.40, [-0.38, 1.56, 0.78]], fill: [0xffe4c4, 0.46], rim: [0xfff2de, 1.25], hemi: [0xffe6c6, 0x261a12, 0.18], env: 0.46, exposure: 0.94, steam: 0xf4eee4, warm: 0.065 },
+  jiahua:   { keyAngle: 0.54, key: [0xffe2ba, 3.55, [0.04, 1.54, 0.66]],  fill: [0xffdeb8, 0.44], rim: [0xffeed8, 1.28], hemi: [0xffdca8, 0x1e1814, 0.18], env: 0.48, exposure: 0.95, steam: 0xece6dc, warm: 0.06 },
+  niuti:    { keyAngle: 0.54, key: [0xffe0b4, 3.65, [-0.36, 1.52, 0.82]], fill: [0xffdcb4, 0.46], rim: [0xffd8a4, 1.32], hemi: [0xffdbb2, 0x22160e, 0.20], env: 0.52, exposure: 0.98, steam: 0xf0e6d8, warm: 0.07 },
+  taomilao: { keyAngle: 0.54, key: [0xfff3e2, 3.45, [-0.35, 1.58, 0.74]], fill: [0xfff0dc, 0.52], rim: [0xfff8ee, 1.26], hemi: [0xfff2e0, 0x423a32, 0.22], env: 0.46, exposure: 0.93, steam: 0xf8f4ec, warm: 0.045 }
+};
+
 export function createCook(engine) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(33, 16 / 9, 0.02, 12);
 
-  /* The light of a room, not of a stage: a broad soft key from above and in front (a skylight
-     or a big diffuser: the one shadow, its edge soft), a fill from the lens side, a rim from
-     behind, the sky and floor bounce, the room's own practicals (built with the room), and a
-     photographed interior for everything glossy to reflect. */
-  const hemi = new THREE.HemisphereLight(0xffe6c8, 0x241a12, 0.3);
+  /* Kaiseki / Private-Kitchen 3-Point Culinary Lighting:
+     1) Overhead warm softbox key (3800K-4400K) with wide soft penumbra
+     2) Warm linen bounce fill from the lens side lifting dark crevices
+     3) Crisp grazing specular rim + subtle cross-kicker making porcelain, oil & glazes gleam */
+  const hemi = new THREE.HemisphereLight(0xffebd0, 0x2a1e15, 0.22);
   scene.add(hemi);
-  /* the key is a big soft source over the work: a spot with a long penumbra, so the counter is
-     lit in a pool and the room falls off into its own lamps behind it */
-  const key = new THREE.SpotLight(0xfff0dc, 10, 0, 0.62, 1.0, 2);
+  const key = new THREE.SpotLight(0xfff0da, 10, 0, 0.56, 1.0, 2);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
   key.shadow.bias = -0.00025;
   key.shadow.normalBias = 0.002;
-  // PCF with a wide kernel: a penumbra of about a centimetre, as under a diffuser
   key.shadow.radius = 4;
   key.shadow.camera.near = 0.2; key.shadow.camera.far = 4.0;
   scene.add(key, key.target);
-  const fill = new THREE.DirectionalLight(0xffe0c0, 0.4); fill.position.set(0.9, 1.0, 1.6); scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xbfd4ff, 0.8); rim.position.set(0.7, 1.4, -1.6); scene.add(rim);
+  const fill = new THREE.DirectionalLight(0xffead0, 0.48); fill.position.set(0.92, 1.08, 1.55); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xfff4e2, 1.22); rim.position.set(0.58, 1.34, -1.52); scene.add(rim);
+  const kicker = new THREE.DirectionalLight(0xffe6c4, 0.42); kicker.position.set(-0.95, 0.92, -1.15); scene.add(kicker);
 
-  // the painted probe stays as a fallback until the photographed one has loaded
+  // Warm studio culinary softbox probe fallback
   let env = null;
   {
     const es = new THREE.Scene();
@@ -4490,10 +4881,10 @@ export function createCook(engine) {
       fragmentShader: `varying vec3 p;
         void main(){
           vec3 d = normalize(p);
-          vec3 c = mix(vec3(0.08, 0.05, 0.035), vec3(0.95, 0.78, 0.58), smoothstep(-0.3, 0.7, d.y));
-          c += vec3(4.0, 3.2, 2.4) * smoothstep(0.94, 0.995, dot(d, normalize(vec3(-0.3, 0.9, 0.3))));
-          c += vec3(0.5, 0.62, 0.8) * smoothstep(0.6, 0.95, dot(d, normalize(vec3(0.7, 0.2, 0.7)))) * 0.3;
-          c += vec3(2.2) * smoothstep(0.035, 0.0, abs(d.y - 0.55)) * smoothstep(0.2, -0.3, d.z);
+          vec3 c = mix(vec3(0.11, 0.075, 0.05), vec3(1.02, 0.84, 0.64), smoothstep(-0.3, 0.7, d.y));
+          c += vec3(4.2, 3.5, 2.6) * smoothstep(0.92, 0.992, dot(d, normalize(vec3(-0.28, 0.9, 0.32))));
+          c += vec3(1.8, 1.5, 1.15) * smoothstep(0.86, 0.98, dot(d, normalize(vec3(0.55, 0.55, -0.62))));
+          c += vec3(2.4, 2.1, 1.7) * smoothstep(0.038, 0.0, abs(d.y - 0.54)) * smoothstep(0.22, -0.32, d.z);
           gl_FragColor = vec4(c, 1.0);
         }`
     })));
@@ -4503,7 +4894,7 @@ export function createCook(engine) {
     es.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   }
   scene.environment = env;
-  scene.environmentIntensity = 0.4;
+  scene.environmentIntensity = 0.46;
   /* Chef hands are hidden by default (`profile.settings.showCookHands === true` or `?cookhands=1` opt-in)
      so knives, ladles, spiders and chopsticks frame the food cleanly like a culinary documentary without
      plastic forearms blocking the dish. When opted in, lazy GLBs load on demand with wide lens fade. */
@@ -4617,7 +5008,7 @@ export function createCook(engine) {
     }
     #cookui.pick .ttl {
       flex: 0 0 auto;
-      font-family: var(--serif, system-ui, sans-serif) !important;
+      font-family: var(--serif) !important;
       font-size: clamp(13.5px, 1.5vw, 17.5px) !important;
       font-weight: 600 !important;
       line-height: 1.35 !important;
@@ -4845,7 +5236,7 @@ export function createCook(engine) {
       border-radius: 13px;
       background: linear-gradient(90deg, rgba(251, 243, 224, 0.92), rgba(238, 248, 243, 0.92));
       border: 1px solid rgba(181, 131, 46, 0.25);
-      font-family: var(--serif, system-ui, sans-serif);
+      font-family: var(--serif);
       line-height: 1.35;
     }
     #cookui.done .cook-tasting-lead {
@@ -4886,7 +5277,7 @@ export function createCook(engine) {
       display: none;
       pointer-events: none;
       color: #182838;
-      font: 500 13.5px/1.35 var(--serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+      font: 500 13.5px/1.35 var(--serif);
     }
     #cook-craft-hud .cook-craft-bar {
       pointer-events: auto;
@@ -5177,9 +5568,23 @@ export function createCook(engine) {
      without the UI having to know about the kitchen's own files. It lives over the pass. */
   const prepping = document.createElement('div');
   prepping.id = 'cook-prep';
+  prepping.className = 'fishloader-cook-host';
   prepping.setAttribute('aria-live', 'polite');
-  prepping.style.cssText = 'position:fixed;inset:0;display:none;place-items:center;z-index:40;pointer-events:none;font:500 15px/1.5 system-ui,sans-serif;color:#182838;text-shadow:0 1px 0 rgba(255,255,255,.7)';
-  prepping.innerHTML = '<div style="background:rgba(252,250,245,.94);border:1px solid rgba(24,40,56,.12);border-radius:16px;padding:16px 26px;box-shadow:0 12px 34px rgba(16,32,48,.16);letter-spacing:.02em">正在备料…</div>';
+  prepping.style.cssText = 'position:fixed;inset:0;display:none;place-items:center;z-index:40;pointer-events:none;';
+  const prepShell = document.createElement('div');
+  prepShell.className = 'fishloader-cook-shell';
+  const prepFishBar = createCuteFishBar(prepShell, {
+    compact: false,
+    variant: 'cook',
+    progress: 0.16,
+    creepCap: 0.94,
+    creepRate: 1.5,
+    title: '正在升起灶火 · 备齐刀俎鲜材…',
+    subtitle: 'Lighting Kitchen Hearth · Prepping Fresh Catch…',
+    kicker: 'RIVER KITCHEN'
+  });
+  prepping.appendChild(prepShell);
+  prepping.__fishloaderController = prepFishBar;
   uiMount.appendChild(prepping);
 
   const R = {
@@ -5590,19 +5995,20 @@ export function createCook(engine) {
   window.addEventListener('keyup', onCraftKeyUp, true);
 
   function setLook(name) {
-    const L = LOOK[name] || LOOK.prep;
-    // L.key[1] is the light falling on the work (lux-like); the spot's intensity is that times d²
+    const baseL = LOOK[name] || LOOK.prep;
+    const L = CULINARY_LOOK[name] ? { ...baseL, ...CULINARY_LOOK[name] } : { ...baseL, ...CULINARY_LOOK.prep };
     key.color.setHex(L.key[0]);
-    key.position.set(...L.key[2]); key.target.position.set(0.05, 0.0, -0.02);
+    key.position.set(...L.key[2]); key.target.position.set(0.08, 0.02, 0.06);
     key.intensity = L.key[1] * key.position.distanceToSquared(key.target.position);
-    key.angle = L.keyAngle || 0.62;
+    key.angle = L.keyAngle || 0.56;
     fill.color.setHex(L.fill[0]); fill.intensity = L.fill[1];
     rim.color.setHex(L.rim[0]); rim.intensity = L.rim[1];
+    kicker.color.setHex(L.key[0]); kicker.intensity = (L.rim[1] || 1.0) * 0.34;
     hemi.color.setHex(L.hemi[0]); hemi.groundColor.setHex(L.hemi[1]); hemi.intensity = L.hemi[2];
     const probe = probeFor(name, engine.renderer, L.env);
     scene.environment = probe || env;
-    R.exposure = L.exposure || 1;
-    R.lookWarm = L.warm || 0;
+    R.exposure = L.exposure || 0.95;
+    R.lookWarm = L.warm || 0.05;
     steam.material.uniforms.uTint.value.setHex(L.steam);
     pass.compMat.uniforms.uWarm.value = R.lookWarm;
   }
@@ -5787,6 +6193,7 @@ export function createCook(engine) {
 
   R.show = (c, onReady) => {
     try {
+      const zh = !(profile && profile.settings && profile.settings.lang === 'en');
       R.c = c && typeof c === 'object' ? c : { id: 'crucian', kind: 'fish', weightKg: 1, lengthCm: 28, q: 0 };
       R.onReady = onReady || null; R.onDone = null; R.readyFired = false; R.doneFired = false;
       HUD.root.style.display = 'none';
@@ -5797,11 +6204,33 @@ export function createCook(engine) {
         /* the card goes over the swim's own view: the pass stays closed, so there is no black
            frame while the kitchen's files are on their way */
         R.state = 'prep';
-        bus.emit('cook-prep', { zh: '正在备料…', en: 'Setting up the kitchen…' });
-        prepping.style.display = 'grid';
+        bus.emit('cook-prep', { zh: '正在升起灶火 · 备齐刀俎鲜材…', en: 'Lighting Kitchen Hearth · Prepping Fresh Catch…' });
         R.prep = { t: 0, state: 'loading' };
-        loadKitchen().then(() => {
+        const kitchenReady = loadKitchen();
+        const slowPrepTimer = setTimeout(() => {
+          if (R.state === 'prep' && R.c) {
+            if (prepFishBar && prepFishBar.setProgress) {
+              prepFishBar.setProgress(
+                0.72,
+                zh ? '正在升起灶火 · 备齐刀俎鲜材…' : 'Lighting Kitchen Hearth · Prepping Fresh Catch…',
+                zh ? '名厨案板净手迎鲜 · 3D 厨房载入中' : 'Loading 3D kitchen & chef stations…'
+              );
+            }
+            prepping.style.display = 'grid';
+          }
+        }, 1250);
+        void showCuteSceneLoader({
+          id: 'cook-enter',
+          variant: 'cook',
+          title: zh ? '正在升起灶火 · 备齐刀俎鲜材…' : 'Lighting Kitchen Hearth · Prepping Fresh Catch…',
+          subtitle: zh ? '名厨案板净手迎鲜 · 3D 灶台布景中' : 'Preparing 3D chef pass & fresh fish',
+          kicker: 'RIVER KITCHEN',
+          minMs: 280
+        }, () => kitchenReady);
+        kitchenReady.then(() => {
+          clearTimeout(slowPrepTimer);
           if (R.state !== 'prep' || !R.c) return;
+          if (prepFishBar && prepFishBar.finish) prepFishBar.finish();
           openPrep(R.onReady);
           // the textures arrived after the prep room may have been built: rebuild it with them
           setTimeout(() => { if (R.state === 'choose') { try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep it */ } } }, 60);
@@ -5809,6 +6238,14 @@ export function createCook(engine) {
         return;
       }
       openPrep(onReady);
+      void showCuteSceneLoader({
+        id: 'cook-enter',
+        variant: 'cook',
+        title: zh ? '正在升起灶火 · 备齐刀俎鲜材…' : 'Lighting Kitchen Hearth · Prepping Fresh Catch…',
+        subtitle: zh ? '名厨案板净手迎鲜 · 3D 灶台布景中' : 'Preparing 3D chef pass & fresh fish',
+        kicker: 'RIVER KITCHEN',
+        minMs: 280
+      });
     } catch (e) {
       console.warn('cook: show failed', e);
       R.state = 'idle';
@@ -5873,6 +6310,20 @@ export function createCook(engine) {
         }
       }
       syncHud();
+      {
+        const zh = !(profile && profile.settings && profile.settings.lang === 'en');
+        const ck = COOKS.find((q) => q.key === k) || COOKS[0];
+        const fishZh = speciesLabel(R.c, 'zh'), fishEn = speciesLabel(R.c, 'en');
+        const dTitle = R.dish ? dishName(R.dish, R.c, zh ? 'zh' : 'en', fishZh, fishEn, look) : (zh ? ck.zh : ck.en);
+        void showCuteSceneLoader({
+          id: 'cook-dish',
+          variant: 'cook',
+          title: zh ? '正在升起灶火 · 备齐刀俎鲜材…' : 'Stoking Hearth Fire · Preparing Dish Station…',
+          subtitle: zh ? `${ck.zh} · ${dTitle}` : `${ck.en} · ${dTitle}`,
+          kicker: 'CHEF STATION',
+          minMs: 260
+        });
+      }
     } catch (e) {
       console.warn('cook: choose failed', e);
     }
@@ -5892,6 +6343,7 @@ export function createCook(engine) {
 
   R.hide = () => {
     prepping.style.display = 'none';
+    dismissAllSceneLoaders();
     if (!pass.enabled) { R.state = 'idle'; syncHud(); return; }
     R.active = false; R.fading = true; R.state = 'idle';
     syncHud();
@@ -5901,6 +6353,10 @@ export function createCook(engine) {
     // while the kitchen is not on screen, count the seconds of play and fetch the assets
     if (!pass.enabled) { R.noteFrame(Math.min(0.05, dt || 0.016)); return; }
     dt = Math.min(0.05, Math.max(0.0005, dt || 0.016));
+    // Flush any pending async high-res custom kitchen/food PBR maps while in #cook
+    flushCustomTexDecodeWork({ budgetMs: 4, maxTasks: 4 });
+    flushDeferredCustomTexMutations(8);
+    flushCustomTexGPU(engine.renderer, 8);
     /* the preparation screen: the pass stays closed until the kitchen exists, so the frame
        behind the card is the live world, not black */
     if (R.state === 'prep' && !R.station) { R.prep = R.prep || { t: 0 }; R.prep.t += dt; syncHud(); return; }
