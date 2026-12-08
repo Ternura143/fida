@@ -1,9 +1,10 @@
 /* Courtyard Izakaya / Fish Bistro 3-Table Pairing Game (izakaya_slimshi.js).
    Light-pastel × Jiangnan night banquet aesthetic. Pure DOM + SVG/PNG overlay only:
-   zero extra WebGL work, zero scene mutation, and outdoor pond fish are borrowed without consumption. */
+   zero extra WebGL work, zero scene mutation; supports both Scenic Tasting (non-consuming 1.0×)
+   and Fresh Catch Cook (consuming unguarded Outdoor Pond fish for 2.0× coins & 1.6× reputation). */
 
-import { SPECIES } from './content_slimshi.js';
-import { profile, save, sellValue, makeFish } from './profile_slimshi.js';
+import { SPECIES, SPOTS, MODES } from './content_slimshi.js';
+import { profile, save, sellValue, makeFish, spotOpen } from './profile_slimshi.js';
 import { DISH, dishesFor, dishBuffOf, dishName } from './dishes_slimshi.js';
 import {
   dishCardUrl,
@@ -286,15 +287,20 @@ function guestCravingDishesText(guest) {
     .join(' / ');
 }
 
+const REAL_FISH_COIN_MUL = 2.0;
+const REAL_FISH_REP_MUL = 1.6;
+const MAX_CANDIDATES_PER_COURSE = 100;
+
 function defaultState() {
   return {
-    v: 2,
+    v: 3,
     reputation: 0,
     openCount: 0,
     night: 1,
     starsBest: 0,
     badgeTitle: '',
     tutorialSeen: false,
+    useRealFish: false,
     menu: { appetizer: null, main: null, soup: null },
     guests: null,
     complimentaryStock: [],
@@ -311,6 +317,7 @@ function ensureState() {
     ...base,
     ...cur,
     tutorialSeen: !!cur.tutorialSeen,
+    useRealFish: !!cur.useRealFish,
     menu: { ...base.menu, ...(cur.menu || {}) },
     guests: cur.guests && typeof cur.guests === 'object' ? cur.guests : null,
     complimentaryStock: Array.isArray(cur.complimentaryStock) ? cur.complimentaryStock : [],
@@ -387,6 +394,9 @@ function giftEntries(st) {
 }
 
 function allEntries(st) {
+  if (st && st.useRealFish) {
+    return pondEntries();
+  }
   return [...pondEntries(), ...giftEntries(st)];
 }
 
@@ -396,18 +406,102 @@ function getSelection(st, courseId, entries) {
   const entry = entries.find((x) => x.key === sel.entryKey);
   const dish = DISH[sel.dishId];
   if (!entry || !dish) return null;
+  if (st && st.useRealFish && (entry.source !== 'pond' || entry.catch.guarded)) return null;
   return { entry, dish };
+}
+
+function findCourseUsingEntry(st, entries, targetEntry, excludeCourseId) {
+  if (!targetEntry) return null;
+  for (const cid of COURSE_ORDER) {
+    if (cid === excludeCourseId) continue;
+    const sel = getSelection(st, cid, entries);
+    if (!sel) continue;
+    if (sel.entry.key === targetEntry.key || sel.entry.catch === targetEntry.catch) {
+      return cid;
+    }
+  }
+  return null;
 }
 
 function sanitizeMenu(st, entries) {
   let dirty = false;
+  const usedKeys = new Set();
+  const usedRefs = new Set();
   for (const courseId of COURSE_ORDER) {
-    if (!getSelection(st, courseId, entries) && st.menu[courseId]) {
+    const sel = getSelection(st, courseId, entries);
+    if (!sel) {
+      if (st.menu[courseId]) {
+        st.menu[courseId] = null;
+        dirty = true;
+      }
+      continue;
+    }
+    if (st.useRealFish && (usedKeys.has(sel.entry.key) || usedRefs.has(sel.entry.catch))) {
       st.menu[courseId] = null;
       dirty = true;
+      continue;
     }
+    usedKeys.add(sel.entry.key);
+    usedRefs.add(sel.entry.catch);
   }
   if (dirty) save();
+}
+
+function resolveGuestFishingTarget(guest) {
+  const wantSalt = !!(guest && guest.water === 'salt');
+  const likesSet = new Set(Array.isArray(guest && guest.likes) ? guest.likes : []);
+  const courseAllow = new Set((guest && guest.course && COURSE_META[guest.course] && COURSE_META[guest.course].dishIds) || []);
+  const unlockedSpots = SPOTS.filter((s) => s.id !== 'neighbor' && spotOpen(s));
+
+  let bestSpot = null;
+  let bestScore = -1;
+  for (const spot of unlockedSpots) {
+    let score = 0;
+    for (const [spId, sp] of Object.entries(SPECIES)) {
+      const w = sp && sp.where && sp.where[spot.id];
+      if (!w) continue;
+      const salt = !!(sp.seafood || (sp.where && (sp.where.coast || sp.where.harbor)));
+      if (salt !== wantSalt) continue;
+      const dummy = { id: spId, kind: 'fish', q: 82 };
+      const dishes = dishesFor(dummy, null, null);
+      const canServe = courseAllow.size ? dishes.some((d) => courseAllow.has(d.id)) : dishes.length > 0;
+      if (!canServe) continue;
+      const likesHit = dishes.some((d) => likesSet.has(d.id));
+      score += w * (likesHit ? 2.6 : 1.0);
+    }
+    if (score > 0) {
+      score *= (1 - (Number(spot.junk) || 0) * 0.75);
+      if (spot.id === 'reservoir') score += 6;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSpot = spot;
+      }
+    }
+  }
+
+  let fallbackFromLockedSalt = false;
+  if (!bestSpot) {
+    fallbackFromLockedSalt = wantSalt;
+    bestSpot = unlockedSpots.find((s) => s.id === 'reservoir') || unlockedSpots[0] || SPOTS[1] || SPOTS[0];
+  }
+
+  let bestMode = (bestSpot.modes && bestSpot.modes[0]) || 'tai';
+  if (bestSpot.modes && bestSpot.modes.length > 1 && bestSpot.modes.includes('lure')) {
+    const lureDishes = ['cishen', 'xiangjian', 'songshu', 'kaoyu'];
+    if (lureDishes.some((id) => likesSet.has(id))) {
+      bestMode = 'lure';
+    }
+  }
+  const modeDef = MODES[bestMode];
+  return {
+    spotId: bestSpot.id,
+    mode: bestMode,
+    spotZh: bestSpot.zh,
+    spotEn: bestSpot.en,
+    modeZh: modeDef ? modeDef.zh : bestMode,
+    modeEn: modeDef ? modeDef.en : bestMode,
+    fallbackFromLockedSalt
+  };
 }
 
 function dishLabel(dish, c) {
@@ -437,7 +531,7 @@ function guestQuote(guest, ctx) {
 }
 
 /* Unified evaluation used BOTH for live match preview pills AND actual night service settlement! */
-function evaluateCourse(courseId, entry, dish, guest) {
+function evaluateCourse(courseId, entry, dish, guest, { useRealFish = false } = {}) {
   const c = entry.catch;
   const buff = dishBuffOf(dish.id, c, { potency: 1 });
   const q = clamp(Number(c.q) || 0, 0, 100);
@@ -461,11 +555,14 @@ function evaluateCourse(courseId, entry, dish, guest) {
 
   const matchBonusMul = matchTier === 'perfect' ? 1.95 : matchTier === 'good' ? 1.32 : 0.95;
   const baseVal = Math.max(160, sellValue(c) || 220);
-  const revenue = Math.max(120, Math.round(baseVal * (0.48 + freshMul * 0.34) * matchBonusMul));
-  const repGain = Math.max(
+  const baseRevenue = Math.max(120, Math.round(baseVal * (0.48 + freshMul * 0.34) * matchBonusMul));
+  const baseRepGain = Math.max(
     12,
     Math.round(8 + score * 4.5 + q / 9 + rarity * 2 + (matchTier === 'perfect' ? 10 : matchTier === 'good' ? 4 : 0))
   );
+  const realFishBonus = !!(useRealFish && entry && entry.source === 'pond' && c && !c.guarded);
+  const revenue = realFishBonus ? Math.round(baseRevenue * REAL_FISH_COIN_MUL) : baseRevenue;
+  const repGain = realFishBonus ? Math.round(baseRepGain * REAL_FISH_REP_MUL) : baseRepGain;
 
   const pillZh = matchTier === 'perfect'
     ? '🎯 绝配正中下怀 · 预估 ★★★★★'
@@ -492,6 +589,9 @@ function evaluateCourse(courseId, entry, dish, guest) {
     pillZh,
     pillEn,
     freshBonus: +(freshMul * 0.34).toFixed(2),
+    baseRevenue,
+    baseRepGain,
+    realFishBonus,
     revenue,
     repGain,
     quoteZh: guest ? guestQuote(guest, ctx) : '',
@@ -503,30 +603,40 @@ function courseOptions(st, courseId) {
   const allow = new Set(COURSE_META[courseId].dishIds);
   const guests = ensureGuests(st);
   const guest = guests[courseId];
+  const entries = allEntries(st);
   const tierRank = { perfect: 3, good: 2, plain: 1 };
-  const raw = allEntries(st)
-    .flatMap((entry) => dishesFor(entry.catch, null, entry.catch.look)
-      .filter((dish) => allow.has(dish.id))
-      .map((dish) => {
-        const ev = evaluateCourse(courseId, entry, dish, guest);
-        return {
-          entry,
-          dish,
-          ev,
-          rank: (tierRank[ev.matchTier] || 1) * 1000 + ev.score * 100 + ev.revenue * 0.02 + (entry.catch.q || 0) * 0.25
-        };
-      }))
+  const useReal = !!st.useRealFish;
+
+  const raw = entries
+    .flatMap((entry) => {
+      const otherCourseId = useReal ? findCourseUsingEntry(st, entries, entry, courseId) : null;
+      return dishesFor(entry.catch, null, entry.catch.look)
+        .filter((dish) => allow.has(dish.id))
+        .map((dish) => {
+          const ev = evaluateCourse(courseId, entry, dish, guest, { useRealFish: useReal });
+          const availBoost = otherCourseId ? -5000 : 0;
+          return {
+            entry,
+            dish,
+            ev,
+            otherCourseId,
+            rank: availBoost + (tierRank[ev.matchTier] || 1) * 1000 + ev.score * 100 + ev.revenue * 0.02 + (entry.catch.q || 0) * 0.25
+          };
+        });
+    })
     .sort((a, b) => b.rank - a.rank);
 
-  // Deduplicate identical (speciesId + dishId + source) keepsakes while keeping up to 5 clear choices
-  const seen = new Set();
+  // Keep up to 100 bounded candidate items per table without collapsing distinct pond fish
   const out = [];
+  const seenGiftSig = new Set();
   for (const item of raw) {
-    const sig = `${item.entry.catch.id}:${item.dish.id}:${Math.round((item.entry.catch.q || 0) / 5)}`;
-    if (seen.has(sig) && raw.length > 5) continue;
-    seen.add(sig);
+    if (item.entry.source === 'gift') {
+      const sig = `${item.entry.catch.id}:${item.dish.id}:${Math.round((item.entry.catch.q || 0) / 5)}`;
+      if (seenGiftSig.has(sig) && raw.length > 6) continue;
+      seenGiftSig.add(sig);
+    }
     out.push(item);
-    if (out.length >= 5) break;
+    if (out.length >= MAX_CANDIDATES_PER_COURSE) break;
   }
   return out;
 }
@@ -555,7 +665,8 @@ function seedTrialStock(st) {
 }
 
 function autoCurate(st, { seedIfNeeded = true, overwrite = true } = {}) {
-  if (seedIfNeeded) {
+  const useReal = !!st.useRealFish;
+  if (seedIfNeeded && !useReal) {
     const hasAll = COURSE_ORDER.every((courseId) => courseOptions(st, courseId).length > 0);
     if (!hasAll) seedTrialStock(st);
   }
@@ -564,26 +675,34 @@ function autoCurate(st, { seedIfNeeded = true, overwrite = true } = {}) {
 
   // Order courses with fewest perfect options first (soup -> appetizer -> main) so no fish conflicts
   const solveOrder = ['soup', 'appetizer', 'main'];
-  const used = new Set();
+  const usedKeys = new Set();
+  const usedRefs = new Set();
   if (!overwrite) {
     for (const cid of COURSE_ORDER) {
       const cur = getSelection(st, cid, entries);
-      if (cur) used.add(cur.entry.key);
+      if (cur) {
+        usedKeys.add(cur.entry.key);
+        usedRefs.add(cur.entry.catch);
+      }
     }
+  } else {
+    for (const cid of COURSE_ORDER) st.menu[cid] = null;
   }
 
-  let changed = false;
+  let changed = !!overwrite;
   for (const courseId of solveOrder) {
     if (!overwrite && getSelection(st, courseId, entries)) continue;
     let opts = courseOptions(st, courseId);
-    if (!opts.length && seedIfNeeded) {
+    if (!opts.length && seedIfNeeded && !useReal) {
       seedTrialStock(st);
       opts = courseOptions(st, courseId);
     }
-    const pick = opts.find((x) => !used.has(x.entry.key)) || opts[0];
+    const distinctPick = opts.find((x) => !usedKeys.has(x.entry.key) && !usedRefs.has(x.entry.catch));
+    const pick = useReal ? distinctPick : (distinctPick || opts[0]);
     if (!pick) continue;
     st.menu[courseId] = { entryKey: pick.entry.key, dishId: pick.dish.id };
-    used.add(pick.entry.key);
+    usedKeys.add(pick.entry.key);
+    usedRefs.add(pick.entry.catch);
     changed = true;
   }
   if (changed) save();
@@ -614,7 +733,30 @@ function rewardClaim(st, rewardId) {
   return msg;
 }
 
-function serviceNight(st) {
+function syncCloudPondReleases(pondIds, ui) {
+  if (!Array.isArray(pondIds) || !pondIds.length) return;
+  const fida = typeof window !== 'undefined' ? window.__fida : null;
+  const g = fida && fida.game;
+  const soc = (g && g.social) || (fida && fida.social) || (ui && ui.social) || null;
+  if (!soc) return;
+  const seen = new Set();
+  for (const pondId of pondIds) {
+    if (!(pondId > 0) || seen.has(pondId)) continue;
+    seen.add(pondId);
+    try {
+      if (typeof soc.releasePondFish === 'function') {
+        Promise.resolve(soc.releasePondFish(pondId)).catch(() => {});
+      } else if (typeof soc.api === 'function') {
+        Promise.resolve(soc.api('release', { fish: pondId })).catch(() => {});
+      }
+    } catch (_) {
+      /* graceful non-blocking cloud sync */
+    }
+  }
+}
+
+function serviceNight(st, ui) {
+  const useReal = !!st.useRealFish;
   const entries = allEntries(st);
   sanitizeMenu(st, entries);
   const guests = ensureGuests(st);
@@ -623,15 +765,56 @@ function serviceNight(st) {
     return picked ? { courseId, ...picked } : null;
   });
   if (resolved.some((x) => !x)) {
-    return { ok: false, error: tr('请先为三桌客人都配好菜再掌灯开席。', 'Please plate all 3 guest tables before serving.') };
+    return {
+      ok: false,
+      error: useReal
+        ? tr('真鱼现烹需为三桌分别备齐 3 尾露天私塘鲜鱼再掌灯开席。', 'Please plate 3 distinct Outdoor Pond fish across all 3 tables before serving.')
+        : tr('请先为三桌客人都配好菜再掌灯开席。', 'Please plate all 3 guest tables before serving.')
+    };
+  }
+
+  if (useReal) {
+    const uniqueRefs = new Set();
+    for (const r of resolved) {
+      if (!r.entry || r.entry.source !== 'pond' || !r.entry.catch || r.entry.catch.guarded) {
+        return {
+          ok: false,
+          error: tr('真鱼现烹仅可使用未加锁的露天私塘鲜鱼（室内巨缸珍鱼受保护）。', 'Fresh Catch mode only uses unguarded Outdoor Pond fish.')
+        };
+      }
+      uniqueRefs.add(r.entry.catch);
+    }
+    if (uniqueRefs.size !== COURSE_ORDER.length) {
+      return {
+        ok: false,
+        error: tr('真鱼现烹模式下不可在两桌同时选用同一尾鱼，请为每桌挑选不同鲜鱼。', 'Cannot use the exact same fish on two tables simultaneously in Fresh Catch mode.')
+      };
+    }
   }
 
   const nightServed = st.night || 1;
   const before = getLevelInfo(st.reputation || 0);
-  const results = resolved.map(({ courseId, entry, dish }) => evaluateCourse(courseId, entry, dish, guests[courseId]));
+  const results = resolved.map(({ courseId, entry, dish }) =>
+    evaluateCourse(courseId, entry, dish, guests[courseId], { useRealFish: useReal })
+  );
   const totalCoins = results.reduce((sum, x) => sum + x.revenue, 0);
   const repGain = results.reduce((sum, x) => sum + x.repGain, 0);
   const overall = +(results.reduce((sum, x) => sum + x.score, 0) / results.length).toFixed(1);
+
+  let consumedCount = 0;
+  const consumedPondIds = [];
+  if (useReal && Array.isArray(profile.aquarium)) {
+    const toConsume = new Set(resolved.map((r) => r.entry.catch));
+    for (let i = profile.aquarium.length - 1; i >= 0; i -= 1) {
+      const item = profile.aquarium[i];
+      if (item && item.kind === 'fish' && !item.guarded && toConsume.has(item)) {
+        if (item.pondId > 0) consumedPondIds.push(item.pondId);
+        profile.aquarium.splice(i, 1);
+        toConsume.delete(item);
+        consumedCount += 1;
+      }
+    }
+  }
 
   profile.coins += totalCoins;
   st.reputation = (st.reputation || 0) + repGain;
@@ -643,6 +826,8 @@ function serviceNight(st) {
   st.lastResult = {
     at: Date.now(),
     nightServed,
+    usedRealFish: useReal,
+    consumedCount,
     overall,
     totalCoins,
     repGain,
@@ -657,6 +842,8 @@ function serviceNight(st) {
     {
       at: st.lastResult.at,
       nightServed,
+      usedRealFish: useReal,
+      consumedCount,
       overall,
       coins: totalCoins,
       repGain,
@@ -671,6 +858,15 @@ function serviceNight(st) {
   st.guests = generateGuests(st.night);
   st.menu = { appetizer: null, main: null, soup: null };
   save();
+
+  if (consumedCount > 0) {
+    const fida = typeof window !== 'undefined' ? window.__fida : null;
+    const g = fida && fida.game;
+    if (g && g.aq && g.view === 'aquarium' && typeof g.aq.fill === 'function') {
+      try { g.aq.fill(profile.aquarium); } catch (_) { /* ignore */ }
+    }
+    syncCloudPondReleases(consumedPondIds, ui);
+  }
 
   return { ok: true, result: st.lastResult };
 }
@@ -753,7 +949,7 @@ function injectStyles() {
 .izk-hero {
   position: relative;
   overflow: hidden;
-  padding: 14px 56px 14px 16px;
+  padding: 11px 54px 11px 14px;
   border-radius: 22px;
   background:
     linear-gradient(132deg, rgba(255, 252, 245, .95) 0%, rgba(239, 247, 253, .92) 55%, rgba(229, 240, 250, .90) 100%);
@@ -785,27 +981,143 @@ function injectStyles() {
   aspect-ratio: 3 / 2;
   border-radius: 15px;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 42%, rgba(56, 36, 22, .28), rgba(20, 34, 48, .08));
+  container-type: inline-size;
+  background: radial-gradient(circle at 53.4% 50.5%, rgba(56, 36, 22, .28), rgba(20, 34, 48, .08));
   box-shadow: 0 12px 26px -16px rgba(24, 38, 52, .48);
 }
 .izk-signboard-plaque img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 50%;
   display: block;
 }
+/* Measured on night_bistro_courtyard_signboard_slimshi.png (1152x768 = exact 3:2, 0px cover crop):
+   inner dark-wood plaque bbox (283, 278, 951, 489), calligraphy band wood midpoint (53.25%, 50.15%)
+   -> both DOM box center and rasterized CJK ink center sit within < 0.6px across all viewports. */
 .izk-signboard-calligraphy {
   position: absolute;
-  left: 52%;
-  top: 40%;
+  left: 53.25%;
+  top: 50.15%;
   transform: translate(-50%, -50%);
-  padding: 2px 8px;
-  font: 800 14px/1.15 "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-  letter-spacing: .14em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  font-weight: 800;
+  font-size: 13.5px;
+  font-size: clamp(11px, 8cqw, 13.5px);
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
   color: #fff3d1;
   text-shadow: 0 1px 2px rgba(18, 9, 4, .95), 0 0 10px rgba(235, 176, 84, .52);
   white-space: nowrap;
   pointer-events: none;
+}
+.izk-signboard-calligraphy.is-en {
+  font-size: 9.5px;
+  font-size: clamp(8px, 5.6cqw, 9.5px);
+  letter-spacing: 0.08em;
+  text-indent: 0.08em;
+}
+
+/* ---------- Cook Mode Toggle Pill Bar (Scenic 1.0x vs Real Fish 2.0x) ---------- */
+.izk-cook-mode-bar {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(135deg, rgba(255, 252, 245, .94), rgba(238, 247, 254, .92));
+  border: 1px solid rgba(184, 206, 226, .52);
+  box-shadow: 0 10px 24px -20px rgba(22, 46, 68, .34), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.izk-cook-mode-bar.real-on {
+  background: linear-gradient(135deg, rgba(255, 248, 234, .97), rgba(254, 241, 226, .93));
+  border-color: rgba(228, 152, 74, .58);
+}
+.izk-mode-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+.izk-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(180, 202, 222, .56);
+  background: rgba(255, 255, 255, .78);
+  color: #3a5973;
+  font: 700 12px/1.25 inherit;
+  cursor: pointer;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background .18s, border-color .18s, box-shadow .18s;
+}
+.izk-mode-pill:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+.izk-mode-pill.on {
+  background: linear-gradient(180deg, #e5f8ef, #c8eedd);
+  border-color: rgba(84, 174, 136, .68);
+  color: #13593f;
+  box-shadow: 0 8px 18px -12px rgba(22, 108, 78, .45), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.izk-mode-pill.real.on {
+  background: linear-gradient(180deg, #ffefd2, #f9cf89);
+  border-color: rgba(222, 134, 44, .76);
+  color: #6f3506;
+  box-shadow: 0 10px 22px -12px rgba(206, 106, 18, .52), inset 0 1px 0 #fffdf7;
+}
+.izk-mode-guard-note {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #486882;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .74);
+  white-space: nowrap;
+}
+@keyframes izkRealGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(230, 132, 38, .42), 0 4px 12px -4px rgba(226, 112, 22, .42); }
+  50% { box-shadow: 0 0 0 1.5px rgba(242, 152, 48, .72), 0 4px 16px -2px rgba(236, 124, 24, .64); }
+}
+.izk-real-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #7c3205;
+  background: linear-gradient(90deg, #ffeab8, #ffc978);
+  animation: izkRealGlow 2.2s ease-in-out infinite;
+  white-space: nowrap;
+}
+.izk-cta-mult-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 850;
+  color: #fff9ec;
+  background: linear-gradient(90deg, #d95b16, #b83b0a);
+  box-shadow: 0 2px 10px rgba(184, 59, 10, .48);
 }
 .izk-hero-main {
   display: flex;
@@ -1196,9 +1508,37 @@ function injectStyles() {
 .izk-crave.river { background: #def4e9; color: #186349; }
 .izk-crave.dish { background: #fdf0e4; color: #8f441e; }
 
+#ui .modal > .paper.izk-paper button.izk-go-fish-chip,
+#ui .modal > .paper.izk-paper button.izk-match-filter-btn {
+  min-height: 32px;
+  min-width: 0;
+}
+.izk-go-fish-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(92, 162, 214, .54);
+  background: linear-gradient(180deg, #eef8ff, #d7ecfb);
+  color: #154e7a;
+  font: 750 11.5px/1.25 inherit;
+  cursor: pointer;
+  box-shadow: 0 6px 14px -10px rgba(20, 82, 132, .45), inset 0 1px 0 #ffffff;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background .18s, border-color .18s;
+}
+.izk-go-fish-chip:hover {
+  transform: translateY(-1px) scale(1.02);
+  background: linear-gradient(180deg, #f6fbff, #cbe6fa);
+  border-color: rgba(66, 144, 204, .76);
+}
+.izk-go-fish-chip:active {
+  transform: scale(.96);
+}
+
 /* Plated Dish Slot */
 .izk-slot-empty {
-  padding: 12px;
+  padding: 9px 10px;
   border-radius: 16px;
   background: rgba(242, 248, 253, .88);
   border: 1.5px dashed rgba(158, 188, 214, .72);
@@ -1299,12 +1639,62 @@ function injectStyles() {
 /* Candidate Dish Options */
 .izk-opt-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 700;
   color: #5b7890;
   padding: 0 2px;
+}
+.izk-match-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(182, 204, 224, .64);
+  background: rgba(244, 249, 254, .94);
+  color: #3a5d79;
+  font: 700 11px/1.2 inherit;
+  cursor: pointer;
+  transition: background .16s, border-color .16s, transform .16s;
+}
+.izk-match-filter-btn:hover {
+  background: #eaf4fc;
+}
+.izk-match-filter-btn.on {
+  background: linear-gradient(180deg, #fff5dc, #f9e2af);
+  border-color: rgba(212, 160, 68, .72);
+  color: #704309;
+}
+.izk-cand-scroll {
+  max-height: 280px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(116, 154, 188, .44) transparent;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding-right: 3px;
+}
+.izk-cand-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.izk-cand-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(116, 154, 188, .38);
+}
+.izk-cand-empty {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(244, 249, 254, .88);
+  border: 1px dashed rgba(176, 198, 220, .62);
+  text-align: center;
+  font-size: 11.5px;
+  color: #58758e;
 }
 .izk-options {
   display: flex;
@@ -1324,10 +1714,15 @@ function injectStyles() {
   cursor: pointer;
   transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), box-shadow .18s, border-color .18s, background .18s;
 }
-.izk-option:hover {
+.izk-option:hover:not([disabled]) {
   transform: translateY(-1.5px);
   box-shadow: 0 12px 24px -18px rgba(24, 52, 78, .48);
   border-color: rgba(124, 172, 214, .75);
+}
+.izk-option.locked-other {
+  opacity: .58;
+  cursor: not-allowed;
+  background: rgba(239, 244, 249, .86);
 }
 .izk-option.tier-perfect {
   background: linear-gradient(135deg, rgba(255, 252, 242, .98), rgba(241, 252, 247, .96));
@@ -1783,6 +2178,9 @@ function injectStyles() {
     padding: 0 12px;
     font-size: 12px;
   }
+  .izk-cand-scroll {
+    max-height: 180px;
+  }
 }
 @media (max-height: 500px) and (max-width: 600px) {
   .izk-course-grid {
@@ -1790,7 +2188,7 @@ function injectStyles() {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .izk-btn, .izk-option, .izk-spotlight {
+  .izk-btn, .izk-option, .izk-spotlight, .izk-real-badge, .izk-mode-pill, .izk-go-fish-chip {
     transition: none !important;
     animation: none !important;
   }
@@ -1838,18 +2236,52 @@ function matchPillNode(ev) {
   return h('span', { class: `izk-match-pill ${ev.matchTier}` }, zhNow() ? ev.pillZh : ev.pillEn);
 }
 
-function selectionCard(sel, guest, onClear) {
+function realBadgeNode() {
+  return h('span', { class: 'izk-real-badge' }, tr('🔥 现烹 2.0×', '🔥 Fresh 2.0×'));
+}
+
+function jumpToGuestFishingSpot(guest, ui, close, viewState) {
+  initAudio();
+  sfx.click && sfx.click();
+  if (viewState && viewState.activeTour && viewState.activeTour.active) {
+    viewState.activeTour.end(false);
+  }
+  const target = resolveGuestFishingTarget(guest);
+  if (typeof close === 'function') close();
+  if (ui && typeof ui.go === 'function') {
+    ui.go(target.spotId, target.mode);
+  }
+  if (ui && ui.toast) {
+    if (target.fallbackFromLockedSalt) {
+      ui.toast(tr(
+        `🎣 海钓点需升至 1 段解锁，已先前往【${target.spotZh} · ${target.modeZh}】垂钓攒段位与鲜鱼！`,
+        `🎣 Sea swims unlock at Rank 1 — arrived at ${target.spotEn} (${target.modeEn})!`
+      ));
+    } else {
+      const gName = zhNow() ? guest.nameZh : guest.nameEn;
+      ui.toast(tr(
+        `🎣 已前往【${target.spotZh} · ${target.modeZh}】，为「${gName}」现钓对味鲜鱼！`,
+        `🎣 Arrived at ${target.spotEn} (${target.modeEn}) to catch fresh fish for ${gName}!`
+      ));
+    }
+  }
+}
+
+function selectionCard(st, sel, guest, onClear) {
   const c = sel.entry.catch;
   const dish = sel.dish;
-  const ev = evaluateCourse(guest.course, sel.entry, dish, guest);
+  const ev = evaluateCourse(guest.course, sel.entry, dish, guest, { useRealFish: !!st.useRealFish });
   return h('div', { class: 'izk-selection' },
     h('div', { class: 'izk-sel-top' },
       dishThumb(dish.id, 'izk-sel-art'),
       h('div', { class: 'izk-sel-info' },
-        h('div', { class: 'izk-sel-tag' }, tr('✓ 已定席上桌', '✓ Plated for Guest')),
+        h('div', { class: 'izk-sel-tag', style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+          h('span', {}, tr('✓ 已定席上桌', '✓ Plated for Guest')),
+          ev.realFishBonus && realBadgeNode()
+        ),
         h('h5', {}, dishLabel(dish, c)),
         h('div', { class: 'izk-sel-sub' },
-          `${waterBadgeText(c)} · ${fishName(c)} (Fida ${c.q}) · ${tr('预估', 'Est.')} +${fmt(ev.revenue)} ${tr('金币', 'coins')}`)
+          `${waterBadgeText(c)} · ${fishName(c)} (Fida ${c.q}) · ${tr('预估', 'Est.')} +${fmt(ev.revenue)} ${tr('金币', 'coins')} · +${ev.repGain} ${tr('口碑', 'Rep')}`)
       )
     ),
     h('div', { class: 'izk-sel-foot' },
@@ -1863,15 +2295,22 @@ function selectionCard(sel, guest, onClear) {
   );
 }
 
-function choiceCard(st, courseId, opt, repaint) {
+function choiceCard(st, courseId, opt, entries, repaint) {
   const current = st.menu[courseId];
   const active = !!(current && current.entryKey === opt.entry.key && current.dishId === opt.dish.id);
+  const otherCid = st.useRealFish ? (opt.otherCourseId || findCourseUsingEntry(st, entries, opt.entry, courseId)) : null;
+  const lockedByOther = !!(st.useRealFish && otherCid);
   const c = opt.entry.catch;
   const ev = opt.ev;
+  const otherMeta = otherCid ? COURSE_META[otherCid] : null;
+
   return h('button', {
     type: 'button',
-    class: `izk-option tier-${ev.matchTier}${active ? ' on' : ''}`,
+    disabled: lockedByOther,
+    class: `izk-option tier-${ev.matchTier}${active ? ' on' : ''}${lockedByOther ? ' locked-other' : ''}`,
     onclick: () => {
+      if (lockedByOther) return;
+      if (st.useRealFish && findCourseUsingEntry(st, entries, opt.entry, courseId)) return;
       initAudio();
       sfx.click && sfx.click();
       st.menu[courseId] = { entryKey: opt.entry.key, dishId: opt.dish.id };
@@ -1884,7 +2323,10 @@ function choiceCard(st, courseId, opt, repaint) {
     h('div', { class: 'izk-opt-txt' },
       h('div', { class: 'izk-opt-title' },
         h('h5', {}, dishLabel(opt.dish, c)),
-        h('span', { class: 'izk-coin-est' }, `🪙 +${fmt(ev.revenue)}`)
+        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: '0' } },
+          ev.realFishBonus && realBadgeNode(),
+          h('span', { class: 'izk-coin-est' }, `🪙 +${fmt(ev.revenue)}`)
+        )
       ),
       h('div', { class: 'izk-opt-meta' },
         h('span', {}, waterBadgeText(c)),
@@ -1894,17 +2336,26 @@ function choiceCard(st, courseId, opt, repaint) {
   ),
   h('div', { class: 'izk-match-row' },
     matchPillNode(ev),
-    active ? h('span', { style: { fontSize: '11.5px', fontWeight: '750', color: '#19684d' } }, tr('✓ 当前上桌', '✓ Plated')) : null
+    lockedByOther
+      ? h('span', { style: { fontSize: '11px', fontWeight: '750', color: '#8b5a22' } },
+          tr(`🔒 已在${otherMeta ? otherMeta.zh : '他桌'}选用`, `🔒 Used at ${otherMeta ? otherMeta.en : 'other table'}`))
+      : active
+        ? h('span', { style: { fontSize: '11.5px', fontWeight: '750', color: '#19684d' } }, tr('✓ 当前上桌', '✓ Plated'))
+        : null
   ));
 }
 
-function renderSeatedTable(st, courseId, ui, repaint) {
+function renderSeatedTable(st, courseId, ui, close, viewState, repaint) {
   const meta = COURSE_META[courseId];
   const guests = ensureGuests(st);
   const guest = guests[courseId];
   const entries = allEntries(st);
   const picked = getSelection(st, courseId, entries);
   const opts = courseOptions(st, courseId);
+  const matchOnly = !!(viewState.matchOnly && viewState.matchOnly[courseId]);
+  const shownOpts = matchOnly
+    ? opts.filter((o) => o.ev.matchTier === 'perfect' || o.ev.matchTier === 'good')
+    : opts;
   const dishCravings = guestCravingDishesText(guest);
 
   const guestCard = h('div', { class: 'izk-seat-guest' },
@@ -1924,13 +2375,22 @@ function renderSeatedTable(st, courseId, ui, repaint) {
       h('span', { class: `izk-crave ${guest.water === 'salt' ? 'sea' : 'river'}` },
         guest.water === 'salt' ? tr('🌊 偏爱海鲜', '🌊 Craves Seafood') : tr('🌿 偏爱河鲜', '🌿 Craves River Fish')),
       dishCravings && h('span', { class: 'izk-crave dish' },
-        tr(`❤️ 点名想吃：${dishCravings}`, `❤️ Craves: ${dishCravings}`))
+        tr(`❤️ 点名想吃：${dishCravings}`, `❤️ Craves: ${dishCravings}`)),
+      h('button', {
+        type: 'button',
+        class: 'izk-go-fish-chip',
+        'data-go-fish': courseId,
+        onclick: (e) => {
+          e.stopPropagation();
+          jumpToGuestFishingSpot(guest, ui, close, viewState);
+        }
+      }, tr('🎣 去钓对味鲜鱼', '🎣 Go Fish Craving'))
     )
   );
 
   let platedSlot = null;
   if (picked) {
-    platedSlot = selectionCard(picked, guest, (e) => {
+    platedSlot = selectionCard(st, picked, guest, (e) => {
       e.stopPropagation();
       initAudio();
       sfx.click && sfx.click();
@@ -1941,7 +2401,31 @@ function renderSeatedTable(st, courseId, ui, repaint) {
   } else if (opts.length > 0) {
     platedSlot = h('div', { class: 'izk-slot-empty' },
       h('b', {}, tr(`🍽️ 点击下方菜牌为「${guest.nameZh}」上菜`, `🍽️ Tap a dish below to serve ${guest.nameEn}`)),
-      h('p', {}, tr('挑带「🎯 绝配」标签的菜得分冲五星、赏金翻倍！', 'Pick dishes tagged 🎯 Perfect Match for 5★ and double coins!'))
+      h('p', {}, st.useRealFish
+        ? tr('🔥 真鱼现烹已开启：上桌立享 2.0× 金币翻倍 + 1.6× 口碑声望！', '🔥 Fresh Catch active: 2.0× coins + 1.6× Rep on every real pond dish!')
+        : tr('挑带「🎯 绝配」标签的菜得分冲五星、赏金翻倍！', 'Pick dishes tagged 🎯 Perfect Match for 5★ and double coins!'))
+    );
+  } else if (st.useRealFish) {
+    platedSlot = h('div', { class: 'izk-slot-empty' },
+      h('b', {}, tr('露天私塘暂无可现烹此席的鲜鱼', 'No unguarded Outdoor Pond fish for this table yet')),
+      h('p', {}, tr('真鱼现烹仅消耗未加锁的露天私塘鱼（巨缸加锁鱼 100% 保护），可去现钓或切回借景雅试：', 'Fresh Catch only uses unguarded Outdoor Pond fish. Go fish now or switch back to Scenic Tasting:')),
+      h('button', {
+        type: 'button',
+        class: 'izk-btn primary',
+        onclick: () => jumpToGuestFishingSpot(guest, ui, close, viewState)
+      }, tr('🎣 去钓对味鲜鱼', '🎣 Go Fish Craving')),
+      h('button', {
+        type: 'button',
+        class: 'izk-btn mint',
+        onclick: () => {
+          initAudio();
+          sfx.click && sfx.click();
+          st.useRealFish = false;
+          seedTrialStock(st);
+          save();
+          repaint();
+        }
+      }, tr('🌿 切回借景雅试（免费领鱼试玩）', '🌿 Switch to Scenic Tasting (Free Basket)'))
     );
   } else {
     platedSlot = h('div', { class: 'izk-slot-empty' },
@@ -1966,13 +2450,70 @@ function renderSeatedTable(st, courseId, ui, repaint) {
   return h('div', { class: `izk-course${picked ? ' plated' : ''}`, 'data-course': courseId },
     guestCard,
     platedSlot,
-    opts.length > 0 && h('div', { class: 'izk-opt-header' },
-      h('span', {}, tr('可选入席菜牌（点选上桌）', 'Candidate Dishes (Tap to Plate)')),
-      h('span', {}, `${opts.length} ${tr('道可选', 'options')}`)
+    h('div', { class: 'izk-opt-header' },
+      h('span', {}, matchOnly
+        ? tr(`合口味菜牌 ${shownOpts.length} / ${opts.length} 道`, `Best fit ${shownOpts.length} / ${opts.length}`)
+        : tr(`可选入席菜牌 · ${opts.length} 道`, `Candidate Dishes · ${opts.length}`)),
+      h('button', {
+        type: 'button',
+        class: `izk-match-filter-btn${matchOnly ? ' on' : ''}`,
+        'data-match-filter': courseId,
+        onclick: () => {
+          initAudio();
+          sfx.click && sfx.click();
+          if (!viewState.matchOnly) viewState.matchOnly = {};
+          viewState.matchOnly[courseId] = !matchOnly;
+          repaint();
+        }
+      }, tr('🎯 只看合口味', '🎯 Best Fit Only'))
     ),
-    opts.length > 0 && h('div', { class: 'izk-options' },
-      opts.map((opt) => choiceCard(st, courseId, opt, repaint))
+    h('div', { class: 'izk-cand-scroll', 'data-cand-scroll': courseId },
+      shownOpts.length > 0
+        ? h('div', { class: 'izk-options' },
+            shownOpts.map((opt) => choiceCard(st, courseId, opt, entries, repaint))
+          )
+        : h('div', { class: 'izk-cand-empty' },
+            matchOnly && opts.length > 0
+              ? tr('当前暂无「合口味 / 绝配」菜牌，点击右上「🎯 只看合口味」可查看全部家常出品，或点「🎣 去钓对味鲜鱼」！', 'No matching cravings in stock — toggle off [🎯 Best Fit Only] or tap [🎣 Go Fish Craving]!')
+              : tr('暂无可选菜牌 · 点客卡「🎣 去钓对味鲜鱼」或领开业鲜鱼篮即可配菜！', 'No candidate dishes yet — tap [🎣 Go Fish Craving] or claim the starter basket!')
+          )
     )
+  );
+}
+
+function renderCookModeBar(st, pondN, repaint) {
+  const useReal = !!st.useRealFish;
+  const setMode = (wantReal) => {
+    if (!!st.useRealFish === wantReal) return;
+    initAudio();
+    sfx.click && sfx.click();
+    st.useRealFish = wantReal;
+    sanitizeMenu(st, allEntries(st));
+    save();
+    repaint();
+  };
+
+  return h('div', { class: `izk-cook-mode-bar${useReal ? ' real-on' : ''}`, id: 'izk-cook-mode-bar' },
+    h('div', { class: 'izk-mode-pills', role: 'tablist', 'aria-label': tr('渔庄烹饪模式', 'Bistro Cook Mode') },
+      h('button', {
+        type: 'button',
+        id: 'izk-mode-trial',
+        role: 'tab',
+        'aria-selected': String(!useReal),
+        class: `izk-mode-pill${!useReal ? ' on' : ''}`,
+        onclick: () => setMode(false)
+      }, tr('🌿 借景雅试（免耗鱼 · 1.0× 基础收益）', '🌿 Scenic Tasting (No Fish Consumed · 1.0× Base)')),
+      h('button', {
+        type: 'button',
+        id: 'izk-mode-real',
+        role: 'tab',
+        'aria-selected': String(useReal),
+        class: `izk-mode-pill real${useReal ? ' on' : ''}`,
+        onclick: () => setMode(true)
+      }, tr('🔥 真鱼现烹（消耗露天鲜鱼 · 2.0× 金币翻倍 + 1.6× 名庄声望！）', '🔥 Fresh Catch Cook (Consumes Pond Fish · 2.0× Coins + 1.6× Rep!)'))
+    ),
+    h('span', { class: 'izk-mode-guard-note' },
+      tr(`🛡️ 私塘可烹 ${pondN} 尾 · 巨缸加锁珍鱼 100% 保护`, `🛡️ Pond ${pondN} ready · Guarded Tank fish 100% safe`))
   );
 }
 
@@ -1996,17 +2537,17 @@ function renderTutorialBanner(st, viewState, repaint) {
     ),
     h('div', { class: 'izk-tut-steps' },
       h('div', { class: 'izk-tut-card' },
-        h('h4', {}, tr('① 备鲜（不伤珍鱼）', '① Stock Fresh Fish (Safe)')),
+        h('h4', {}, tr('① 备鲜（雅试 / 现烹双模式）', '① Choose Scenic or Fresh Cook')),
         h('p', {}, tr(
-          '用「露天私塘」里养的鱼入菜（室内巨缸加锁鱼王永不消耗；塘里没鱼也能点【🧺 免费领开业鲜鱼篮】直接开玩！）',
-          'Borrow fish from your Outdoor Pond (locked Indoor Tank trophies are never touched — pond empty? Tap [🧺 Free Starter Fish Basket] to play right away!).'
+          '「🌿 借景雅试」免消耗真鱼轻松试玩；切换「🔥 真鱼现烹」消耗露天私塘鲜鱼（室内巨缸加锁鱼王 100% 保护），享 2.0× 金币与 1.6× 声望！',
+          'Scenic Tasting borrows fish without consumption; Fresh Catch Cook consumes unguarded Outdoor Pond fish for 2.0× coins & 1.6× reputation!'
         ))
       ),
       h('div', { class: 'izk-tut-card' },
         h('h4', {}, tr('② 看客下菜（对味冲五星）', '② Match Each Guest (5★)')),
         h('p', {}, tr(
-          '今夜共 3 桌客人（前菜 · 主菜 · 汤品），看每桌客人爱吃河鲜/海鲜与偏爱做法，挑带「🎯 绝配」标签的菜得分与赏金翻倍！',
-          '3 seated guests tonight (Appetizer · Main · Soup). Match river/sea & dish cravings — [🎯 Perfect Match] dishes score 5★ and double your coin payout!'
+          '今夜共 3 桌客人（前菜 · 主菜 · 汤品），看每桌客人爱吃河鲜/海鲜与偏爱做法，缺鱼可点「🎣 去钓对味鲜鱼」一键直达钓场！',
+          '3 seated guests tonight (Appetizer · Main · Soup). Match river/sea & dish cravings, or tap [🎣 Go Fish Craving] to jump straight to a matching swim!'
         ))
       ),
       h('div', { class: 'izk-tut-card' },
@@ -2032,6 +2573,7 @@ function renderSpotlightBill(st, viewState, ui, repaint) {
       h('div', { class: 'izk-spot-title' },
         h('h3', {}, tr('🎉 今夜席终品评账单', '🎉 Tonight\'s Tasting Bill')),
         h('span', { class: 'izk-pill gold' }, `★ ${last.overall.toFixed(1)}`),
+        last.usedRealFish && realBadgeNode(),
         levelUp && h('span', { class: 'izk-pill mint' },
           tr(`🎊 口碑升星 · ${last.afterTitleZh}`, `🎊 Rank Up · ${last.afterTitleEn}`))
       ),
@@ -2170,6 +2712,7 @@ function renderHistoryDrawer(st, viewState, repaint) {
         ? h('div', { class: 'izk-history' }, logs.map((row) => h('div', { class: 'izk-history-row' },
             h('span', {}, new Date(row.at).toLocaleString(zhNow() ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
             h('span', { class: 'izk-pill gold' }, `★ ${Number(row.overall || 0).toFixed(1)}`),
+            row.usedRealFish && realBadgeNode(),
             h('span', { class: 'izk-pill mint' }, `+${fmt(row.coins || 0)} ${tr('金币', 'coins')}`),
             h('span', { class: 'izk-note' }, zhNow() ? row.titleZh : row.titleEn)
           )))
@@ -2178,12 +2721,83 @@ function renderHistoryDrawer(st, viewState, repaint) {
   );
 }
 
+function launchBistroSlimTour(paper, st, viewState, repaint) {
+  const mkTour = typeof window !== 'undefined' ? window.__fidaCreateSlimTour : null;
+  if (typeof mkTour !== 'function') return false;
+  if (viewState.activeTour && viewState.activeTour.active) {
+    viewState.activeTour.end(false);
+    viewState.activeTour = null;
+    repaint();
+    return true;
+  }
+  if (viewState.tutorialOpen) {
+    viewState.tutorialOpen = false;
+    repaint();
+  }
+  const tour = mkTour({
+    scopeEl: paper,
+    zh: () => zhNow(),
+    pad: 8,
+    onEnd: () => {
+      st.tutorialSeen = true;
+      if (viewState.activeTour === tour) viewState.activeTour = null;
+      save();
+      repaint();
+    },
+    steps: [
+      {
+        sel: '.izk-cook-mode-bar',
+        title: () => tr('🌿 借景雅试 vs 🔥 真鱼现烹 2.0×', '🌿 Scenic Tasting vs 🔥 Fresh Catch 2.0×'),
+        body: () => tr(
+          '顶部可自由切换烹饪模式：<b>「🌿 借景雅试」</b>免耗鱼畅玩；开启<b>「🔥 真鱼现烹」</b>消耗未加锁的露天私塘鲜鱼（室内巨缸加锁珍鱼 100% 保护），尊享 <b>2.0× 金币翻倍 + 1.6× 名庄声望</b>！',
+          'Switch modes anytime: <b>[🌿 Scenic Tasting]</b> borrows fish safely; <b>[🔥 Fresh Catch Cook]</b> consumes unguarded Outdoor Pond fish (locked Indoor Tank fish stay 100% protected) for <b>2.0× Coins + 1.6× Rep</b>!'
+        )
+      },
+      {
+        sel: '.izk-seat-guest',
+        title: () => tr('三桌雅座 · 看客下菜与「🎣 去钓对味鲜鱼」', '3 Seated Tables · Guest Cravings & 1-Click Go Fish'),
+        body: () => tr(
+          '今夜三桌夜客各有河鲜/海鲜与偏爱做法。若塘中暂缺对味鱼获，点击客卡上的<b>「🎣 去钓对味鲜鱼」</b>即可一键直达对应解锁钓场现钓！',
+          'Each seated guest craves river or sea fish and signature dishes. Tap <b>[🎣 Go Fish Craving]</b> on any guest card to jump straight to an unlocked matching swim!'
+        )
+      },
+      {
+        sel: '.izk-cand-scroll',
+        title: () => tr('🎯 绝配五星实时预判与候选菜单滚轮浏览', '🎯 5★ Match Preview & Bounded Wheel-Scroll Menu'),
+        body: () => tr(
+          '每桌候选菜单支持独立滚轮顺滑浏览，并可点<b>「🎯 只看合口味」</b>一键筛选；挑带<b>「🎯 绝配」</b>标签的菜牌即可冲刺五星好评！',
+          'Scroll up to 100 candidate dishes smoothly per table with your mouse wheel, toggle <b>[🎯 Best Fit Only]</b>, and pick <b>[🎯 Perfect Match]</b> dishes for 5★ ratings!'
+        )
+      },
+      {
+        sel: '.izk-footer',
+        title: () => tr('✨ 掌柜智能配菜 & 🏮 掌灯开席赚金币声望', '✨ Smart Auto-Pair & 🏮 Light Lanterns to Serve'),
+        body: () => tr(
+          '点<b>「✨ 掌柜智能配菜」</b>可一键为三桌选出不重样的最优席单；备齐三桌后点<b>「🏮 掌灯开席」</b>当场收银、涨名庄口碑并领升星贺礼！',
+          'Tap <b>[✨ Smart Auto-Pair]</b> to plate optimal distinct dishes for all 3 guests, then hit <b>[🏮 Light Lanterns & Serve]</b> to earn coins, reputation & milestone gifts!'
+        )
+      }
+    ]
+  });
+  viewState.activeTour = tour || null;
+  if (tour && typeof tour.start === 'function' && !tour.active) {
+    tour.start(0);
+  }
+  return true;
+}
+
 export function createIzakaya(ui) {
   injectStyles();
 
-  function repaintFactory(host, close, viewState) {
+  function repaintFactory(paper, host, close, viewState) {
     return function repaint({ scrollTop = false } = {}) {
       const prevScroll = host.querySelector('.izk-scroll')?.scrollTop || 0;
+      const prevCandScroll = {};
+      host.querySelectorAll('.izk-cand-scroll[data-cand-scroll]').forEach((el) => {
+        const cid = el.getAttribute('data-cand-scroll');
+        if (cid) prevCandScroll[cid] = el.scrollTop || 0;
+      });
+
       const st = ensureState();
       const entries = allEntries(st);
       sanitizeMenu(st, entries);
@@ -2195,6 +2809,7 @@ export function createIzakaya(ui) {
       const readyCount = COURSE_ORDER.filter((courseId) => !!getSelection(st, courseId, entries)).length;
       const menuReady = readyCount === COURSE_ORDER.length;
       const starterFull = hasStarterBasketComplete(st);
+      const tourRunning = !!(viewState.activeTour && viewState.activeTour.active);
 
       const heroSection = h('div', { class: 'izk-hero' },
         NIGHT_BISTRO_LANTERNS_URL && h('img', {
@@ -2212,18 +2827,23 @@ export function createIzakaya(ui) {
               loading: 'eager',
               onerror: (e) => { e.currentTarget.remove(); }
             }),
-            h('span', { class: 'izk-signboard-calligraphy' }, tr('深夜渔庄', 'NIGHT BISTRO'))
+            h('span', {
+              class: `izk-signboard-calligraphy${zhNow() ? '' : ' is-en'}`
+            }, tr('深夜渔庄', 'NIGHT BISTRO'))
           ),
           h('div', { class: 'izk-hero-main' },
             h('div', { class: 'izk-hero-toprow' },
               h('h2', {}, tr(`🏮 江南深夜渔庄 · 第 ${st.night || 1} 夜`, `🏮 Jiangnan Night Bistro · Night ${st.night || 1}`)),
               h('button', {
                 type: 'button',
-                class: `izk-guide-pill${viewState.tutorialOpen ? ' on' : ''}`,
+                class: `izk-guide-pill${(viewState.tutorialOpen || tourRunning) ? ' on' : ''}`,
                 id: 'izk-guide-toggle',
                 onclick: () => {
                   initAudio();
                   sfx.click && sfx.click();
+                  if (launchBistroSlimTour(paper, st, viewState, repaint)) {
+                    return;
+                  }
                   if (viewState.tutorialOpen) {
                     st.tutorialSeen = true;
                     viewState.tutorialOpen = false;
@@ -2237,10 +2857,15 @@ export function createIzakaya(ui) {
               }, tr('📖 玩法指引', '📖 How to Play'))
             ),
             h('p', { class: 'izk-hero-desc' },
-              tr(
-                '看三桌夜客口味一对一点菜上桌！借露天私塘鲜鱼入席（不消耗真鱼，室内巨缸加锁珍鱼自动跳过）。',
-                'Pair dishes 1-on-1 for 3 evening guests! Outdoor pond fish are borrowed safely without being consumed.'
-              )
+              st.useRealFish
+                ? tr(
+                    '当前为「🔥 真鱼现烹」：消耗露天私塘未加锁鲜鱼入席（室内巨缸加锁珍鱼 100% 保护），尊享 2.0× 金币翻倍 + 1.6× 名庄声望！',
+                    'Fresh Catch mode active: consumes unguarded Outdoor Pond fish (locked Indoor Tank fish stay 100% safe) for 2.0× coins & 1.6× reputation!'
+                  )
+                : tr(
+                    '看三桌夜客口味一对一点菜上桌！借露天私塘鲜鱼入席（免消耗真鱼，室内巨缸加锁珍鱼自动跳过）。',
+                    'Pair dishes 1-on-1 for 3 evening guests! Outdoor pond fish are borrowed safely without being consumed.'
+                  )
             ),
             h('div', { class: 'izk-badges' },
               h('span', { class: 'izk-pill gold' },
@@ -2253,13 +2878,16 @@ export function createIzakaya(ui) {
                 h('span', { class: 'izk-rep-bar' }, h('i', { style: { width: `${Math.round(level.progress * 100)}%` } }))
               ),
               h('span', { class: 'izk-pill sky' }, tr(`🐟 私塘可用 ${pondN} 尾`, `🐟 Pond ${pondN}`)),
-              giftN > 0 && h('span', { class: 'izk-pill mint' }, tr(`🧺 鲜鱼篮 ${giftN} 份`, `🧺 Basket ${giftN}`)),
+              !st.useRealFish && giftN > 0 && h('span', { class: 'izk-pill mint' }, tr(`🧺 鲜鱼篮 ${giftN} 份`, `🧺 Basket ${giftN}`)),
+              st.useRealFish && realBadgeNode(),
               st.badgeTitle && h('span', { class: 'izk-pill warm' }, `🎖️ ${st.badgeTitle}`),
               rewards.length > 0 && h('span', { class: 'izk-pill mint' }, tr(`🎁 ${rewards.length} 项贺礼可领`, `🎁 ${rewards.length} gift(s)`))
             )
           )
         )
       );
+
+      const cookModeBar = renderCookModeBar(st, pondN, repaint);
 
       const tablesSection = h('div', { class: 'izk-tables-sec' },
         h('div', { class: 'izk-section-title' },
@@ -2270,13 +2898,13 @@ export function createIzakaya(ui) {
               : tr(`已备菜 ${readyCount} / 3 桌`, `Plated ${readyCount} / 3 tables`))
         ),
         h('div', { class: 'izk-course-grid' },
-          COURSE_ORDER.map((courseId) => renderSeatedTable(st, courseId, ui, repaint))
+          COURSE_ORDER.map((courseId) => renderSeatedTable(st, courseId, ui, close, viewState, repaint))
         )
       );
 
       const footer = h('div', { class: 'izk-footer' },
         h('div', { class: 'izk-btnrow' },
-          !starterFull && h('button', {
+          !st.useRealFish && !starterFull && h('button', {
             class: 'izk-btn warm',
             type: 'button',
             id: 'izk-gift-btn',
@@ -2297,9 +2925,18 @@ export function createIzakaya(ui) {
             onclick: () => {
               initAudio();
               sfx.click && sfx.click();
-              autoCurate(st, { seedIfNeeded: true, overwrite: true });
+              autoCurate(st, { seedIfNeeded: !st.useRealFish, overwrite: true });
+              const postEntries = allEntries(st);
+              const postReady = COURSE_ORDER.filter((cid) => !!getSelection(st, cid, postEntries)).length;
               if (ui.toast) {
-                ui.toast(tr('✨ 已按三桌客人河鲜/海鲜与点名喜好智能配齐绝配席单！', '✨ Smart-paired optimal dishes for all 3 guests!'));
+                if (st.useRealFish && postReady < COURSE_ORDER.length) {
+                  ui.toast(tr(
+                    `✨ 已用私塘鲜鱼智能配妥 ${postReady}/3 桌！真鱼现烹需 3 尾不同露天私塘鲜鱼，可点「🎣 去钓对味鲜鱼」或切回借景雅试。`,
+                    `✨ Auto-paired ${postReady}/3 tables! Fresh Catch needs 3 distinct pond fish.`
+                  ));
+                } else {
+                  ui.toast(tr('✨ 已按三桌客人河鲜/海鲜与点名喜好智能配齐绝配席单！', '✨ Smart-paired optimal dishes for all 3 guests!'));
+                }
               }
               repaint();
             }
@@ -2332,7 +2969,7 @@ export function createIzakaya(ui) {
                   kicker: 'SERVING BANQUET',
                   minMs: 350
                 });
-                const res = serviceNight(st);
+                const res = serviceNight(st, ui);
                 if (!res.ok) {
                   ui.toast && ui.toast(res.error, { tone: 'bad' });
                   repaint();
@@ -2357,14 +2994,18 @@ export function createIzakaya(ui) {
                 viewState.servingBusy = false;
               }
             }
-          }, menuReady
+          },
+          h('span', {}, menuReady
             ? tr('🏮 掌灯开席', '🏮 Light Lanterns & Serve')
-            : tr(`🏮 掌灯开席（已配 ${readyCount}/3）`, `🏮 Serve (${readyCount}/3)`))
+            : tr(`🏮 掌灯开席（已配 ${readyCount}/3）`, `🏮 Serve (${readyCount}/3)`)),
+          st.useRealFish && h('span', { class: 'izk-cta-mult-badge' }, tr('🔥 现烹 2.0×', '🔥 Fresh 2.0×'))
+          )
         )
       );
 
       const scrollEl = h('div', { class: 'izk-scroll' },
         heroSection,
+        cookModeBar,
         renderSpotlightBill(st, viewState, ui, repaint),
         renderTutorialBanner(st, viewState, repaint),
         tablesSection,
@@ -2374,6 +3015,15 @@ export function createIzakaya(ui) {
 
       host.innerHTML = '';
       host.append(scrollEl, footer);
+
+      if (!scrollTop) {
+        host.querySelectorAll('.izk-cand-scroll[data-cand-scroll]').forEach((el) => {
+          const cid = el.getAttribute('data-cand-scroll');
+          if (cid && prevCandScroll[cid] > 0) {
+            el.scrollTop = prevCandScroll[cid];
+          }
+        });
+      }
 
       if (scrollTop) {
         requestAnimationFrame(() => {
@@ -2394,18 +3044,22 @@ export function createIzakaya(ui) {
     const st = ensureState();
     ensureGuests(st);
     const shortH = typeof window !== 'undefined' && window.innerHeight <= 500;
+    const hasSlimTour = typeof window !== 'undefined' && typeof window.__fidaCreateSlimTour === 'function';
     const viewState = {
-      tutorialOpen: !st.tutorialSeen && !shortH,
+      tutorialOpen: !st.tutorialSeen && !shortH && !hasSlimTour,
       spotlightOpen: false,
       rewardsOpen: false,
-      historyOpen: false
+      historyOpen: false,
+      matchOnly: {},
+      activeTour: null
     };
     ui.modal((paper, close) => {
       paper.id = 'izakaya-modal';
       paper.classList.add('izk-paper');
       const host = h('div', { class: 'izk-shell' });
+      host.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
       paper.append(host);
-      repaintFactory(host, close, viewState)();
+      repaintFactory(paper, host, close, viewState)();
       void showCuteSceneLoader({
         id: 'izakaya-open',
         variant: 'cook',
@@ -2416,7 +3070,12 @@ export function createIzakaya(ui) {
       });
     }, {
       wide: true,
-      onClose: () => dismissAllSceneLoaders()
+      onClose: () => {
+        if (viewState.activeTour && viewState.activeTour.active) {
+          viewState.activeTour.end(false);
+        }
+        dismissAllSceneLoaders();
+      }
     });
   }
 

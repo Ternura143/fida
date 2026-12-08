@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS notices (
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
 CREATE TABLE IF NOT EXISTS saves (
   user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS presence (
+  user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL,
+  spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0,
+  is_dev INTEGER NOT NULL DEFAULT 0);
 """
 
 
@@ -87,6 +91,17 @@ class Store:
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=NORMAL')
         self.db.executescript(SCHEMA)
+        for col_ddl in (
+            'spot TEXT',
+            'mode TEXT',
+            'report_json TEXT',
+            'report_at REAL NOT NULL DEFAULT 0',
+            'is_dev INTEGER NOT NULL DEFAULT 0',
+        ):
+            try:
+                self.db.execute(f'ALTER TABLE presence ADD COLUMN {col_ddl}')
+            except sqlite3.OperationalError:
+                pass
         try:
             os.chmod(self.path, 0o600)
         except OSError:

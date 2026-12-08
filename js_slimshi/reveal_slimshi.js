@@ -10,6 +10,7 @@ import { MAT } from './tackle_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
+import { formatWeightKg, formatLengthCm } from './profile_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 
 const BLUR = {
@@ -542,7 +543,7 @@ export function createReveal(engine, mainScene) {
     camera.lookAt(0, 0.03, 0);
     camera.updateProjectionMatrix();
     scale.setKg(2.4 + (step % 3) * 0.3);
-    scale.show('2.4', true);
+    scale.show(formatWeightKg(2.4 + (step % 3) * 0.3).replace(/\s*kg$/i, ''), true);
     const count = Math.max(1, warmBakeItems.length);
     for (let i = 0; i < warmBakeItems.length; i++) {
       const item = warmBakeItems[i];
@@ -682,8 +683,19 @@ export function createReveal(engine, mainScene) {
     R.item.holder.visible = true;
     R.item.holder.position.set(0, 0, 0);
     R.item.holder.rotation.set(0, 0, 0);
-    R.item.holder.scale.setScalar(1);
-    R.size = c.kind === 'shiba' ? 0.7 : (c.kind === 'junk' ? 0.32 : Math.max(0.08, c.lengthCm / 100));
+    const spRev = c && SPECIES[c.id];
+    const effLengthCm = (Number(c.lengthCm) > 0)
+      ? Number(c.lengthCm)
+      : (spRev && Number(c.weightKg) > 0
+          ? Math.pow((Number(c.weightKg) * 1000) / spRev.a, 1 / spRev.b)
+          : (spRev && spRev.len ? (spRev.len[0] + spRev.len[1]) * 0.5 : 32));
+    if ((c.kind === 'fish' || c.kind === 'dead') && !(Number(c.lengthCm) > 0)) {
+      c.lengthCm = Math.round(effLengthCm * 10) / 10;
+    }
+    R.size = c.kind === 'shiba' ? 0.7 : (c.kind === 'junk' ? 0.32 : Math.max(0.08, effLengthCm / 100));
+    R.formattedWeight = formatWeightKg(R.targetKg);
+    R.formattedLength = (c.kind === 'fish' || c.kind === 'dead') ? formatLengthCm(effLengthCm) : '';
+    R.item.holder.scale.setScalar(c.kind === 'fish' || c.kind === 'dead' ? R.size : 1);
     scene.add(R.item.holder);
     R.layout();
   };
@@ -897,7 +909,7 @@ export function createReveal(engine, mainScene) {
       // the needle swings past and settles, like a spring
       const over = R.t < 2.3 ? Math.sin((R.t - 0.6) * 9) * Math.exp(-(R.t - 0.6) * 3) * 0.06 * R.targetKg : 0;
       scale.setKg(Math.max(0, R.shownKg + over));
-      scale.show(shown >= 100 ? shown.toFixed(0) : shown >= 10 ? shown.toFixed(1) : shown.toFixed(2), R.t > 2.3);
+      scale.show(formatWeightKg(shown).replace(/\s*kg$/i, ''), R.t > 2.3);
     } else {
       scale.setKg(0);
       scale.show('- - -', true);

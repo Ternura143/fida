@@ -31,7 +31,7 @@ import { createRail } from './rail_slimshi.js';
 import { createLayout, rect, rectOf, gaps, centred, scanEdgeSlot } from './layout_slimshi.js';
 import { createMobileRig } from './mobile_slimshi.js';
 import { createIzakaya } from './izakaya_slimshi.js';
-import { applySpotSlimAccent, renderSlimAccentPicker } from './slimui_slimshi.js';
+import { applySpotSlimAccent, renderSlimAccentPicker, createSlimTour, needsUnifiedSerifTitle } from './slimui_slimshi.js';
 import {
   spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl,
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
@@ -39,7 +39,8 @@ import {
   customTexStatus, flushCustomTexGPU
 } from './customtex_slimshi.js';
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
-import { showCuteSceneLoader, dismissAllSceneLoaders } from './fishloader_slimshi.js';
+import { showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
+import { depthBoundsForMode, getModeTargetDepth, setModeTargetDepth } from './modes_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -1236,8 +1237,10 @@ export function createUI(game, engine) {
   }
   // 窝子 status: how strong the chum is where the bait is now
   const chumChip = h('div', { id: 'chumchip', class: 'hidden' }, h('i'), h('span'));
+  let hudGeomRev = 1;
+  const bumpHudGeom = () => { hudGeomRev++; };
   /* 钓况: today's conditions at this swim — a one-line strip that opens into a card */
-  const cond = h('div', { id: 'cond', class: 'hidden', role: 'button', tabindex: 0, onclick: () => { cond.classList.toggle('open'); sfx.click(); paintCond(true); } });
+  const cond = h('div', { id: 'cond', class: 'hidden', role: 'button', tabindex: 0, onclick: () => { cond.classList.toggle('open'); sfx.click(); paintCond(true); bumpHudGeom(); } });
   // touch: the two actions a mouse gives with Space and the right button
   const tSpace = h('button', { class: 'tbtn', onpointerdown: (e) => { e.stopPropagation(); game.input.keyPressed.add('Space'); sfx.click(); } });
   const tTwitch = h('button', { class: 'tbtn alt', onpointerdown: (e) => { e.stopPropagation(); game.injectTwitch = true; } });
@@ -1261,10 +1264,200 @@ export function createUI(game, engine) {
     h('span', { class: 'cap' }));
   // the action corner: the dial over the strike button, the touch buttons beside them
   const br = h('div', { id: 'br' }, touchbar, h('div', { class: 'strikecol' }, strikeMeter, strikeBtn));
-  const reelbox = h('div', { id: 'reelbox', class: 'hidden' });
+  if (typeof document !== 'undefined' && !document.getElementById('fida-hud-sliders-css')) {
+    const rbSt = document.createElement('style');
+    rbSt.id = 'fida-hud-sliders-css';
+    rbSt.textContent = `
+      #reelbox {
+        pointer-events: auto;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 6px 11px;
+        padding: 5px 12px;
+        border-radius: 20px;
+        max-width: 100%;
+        overflow: visible;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #reelbox.hidden { display: none !important; }
+      #reelbox .rb-grp {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+      }
+      #reelbox .rb-grp.hidden { display: none !important; }
+      #reelbox .rb-lbl {
+        color: var(--ink-3);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      #reelbox .rb-val {
+        font-family: var(--sans);
+        font-size: 12.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+        min-width: 2.5em;
+        text-align: right;
+      }
+      #reelbox .rb-step {
+        border: 1px solid rgba(83, 104, 129, 0.24);
+        background: rgba(255, 255, 255, 0.58);
+        color: var(--ink);
+        border-radius: 999px;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        font-family: var(--sans);
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+        display: inline-grid;
+        place-items: center;
+        cursor: pointer;
+        touch-action: none;
+      }
+      #reelbox .rb-step:hover { background: rgba(255, 255, 255, 0.88); }
+      #reelbox .rb-step:active { transform: scale(0.92); }
+      #reelbox .rb-slider {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 56px;
+        height: 20px;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+        touch-action: none;
+      }
+      #reelbox .rb-slider::-webkit-slider-runnable-track {
+        height: 5px;
+        border-radius: 999px;
+        background: rgba(83, 104, 129, 0.25);
+      }
+      #reelbox .rb-slider::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 13px;
+        height: 13px;
+        margin-top: -4px;
+        border-radius: 50%;
+        background: #d3a24e;
+        border: 1.5px solid #fffdf8;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
+      }
+      #reelbox .rb-slider::-moz-range-track {
+        height: 5px;
+        border-radius: 999px;
+        background: rgba(83, 104, 129, 0.25);
+      }
+      #reelbox .rb-slider::-moz-range-thumb {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #d3a24e;
+        border: 1.5px solid #fffdf8;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
+      }
+      #hud.coarse #reelbox .rb-step { min-width: 40px; min-height: 40px; }
+      #hud.coarse #reelbox .rb-slider { min-width: 56px; min-height: 40px; }
+      #bc.tight #reelbox .rb-lbl,
+      #bc.tight #reelbox .rb-step { display: none; }
+      @media (max-width: 900px) {
+        #reelbox .rb-lbl { display: none; }
+        #reelbox .rb-slider { width: 46px; }
+      }
+      @media (max-width: 430px) {
+        #toasts .toast { font-size: 11.5px; padding: 4px 10px; line-height: 1.3; }
+      }
+      #hud.narrow.fighting ~ #toasts,
+      #hud.short-landscape.fighting ~ #toasts { display: none !important; }
+      #hud.mobile-compact.fighting #tl { max-width: min(35vw, 124px) !important; }
+      #hud.mobile-compact.fighting #where .name { font-size: clamp(15px, 4.3vw, 18px) !important; line-height: 1.05 !important; }
+      #hud.mobile-compact.portrait #fishbar { padding: 3px 8px 4px !important; }
+      #hud.mobile-compact.portrait #fishbar .nm { font-size: 13.5px !important; gap: 4px !important; line-height: 1.05 !important; }
+      #hud.mobile-compact.portrait #fishbar .bar { margin-top: 2px !important; height: 5px !important; }
+      #hud.mobile-compact.portrait #fishbar .fb-stages { display: none !important; }
+      #hud.mobile-compact.portrait #fishbar .tag { margin-top: 2px !important; font-size: 10px !important; padding: 2px 6px !important; line-height: 1.15 !important; }
+      #hud.mobile-compact.portrait #fight { padding: 5px 10px !important; gap: 5px !important; }
+      #hud.mobile-compact.portrait.land-focus #fight .abrasion-row,
+      #hud.mobile-compact.portrait.land-focus #fight .fh-abrasion { display: none !important; }
+      #hud.mobile-compact.short-landscape #fight { width: min(258px, 42vw) !important; padding: 5px 8px !important; gap: 4px !important; }
+      #hud.mobile-compact.short-landscape #fight .fh-steer-wrap,
+      #hud.mobile-compact.short-landscape #fight .fh-steer,
+      #hud.mobile-compact.short-landscape #fight .row.steer { display: none !important; }
+    `;
+    document.head.appendChild(rbSt);
+  }
+  const stopHudOrbit = (elNode) => {
+    for (const ev of ['pointerdown', 'pointermove', 'mousedown', 'touchstart', 'touchmove', 'wheel']) {
+      elNode.addEventListener(ev, (e) => { e.stopPropagation(); }, { passive: true });
+    }
+  };
+  const bindRangeDragFlag = (inpEl, onVal) => {
+    stopHudOrbit(inpEl);
+    inpEl.dataset.hudSlider = '1';
+    inpEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); inpEl._dragging = true; initAudio(); });
+    const clearDrag = () => { inpEl._dragging = false; inpEl.blur(); };
+    inpEl.addEventListener('pointerup', clearDrag);
+    inpEl.addEventListener('pointercancel', clearDrag);
+    inpEl.addEventListener('lostpointercapture', clearDrag);
+    inpEl.addEventListener('change', clearDrag);
+    inpEl.addEventListener('input', (e) => { e.stopPropagation(); onVal(+inpEl.value); });
+  };
+  const setDragFracDirect = (frac) => {
+    if (!game.modeId) return;
+    const d1 = clamp(frac, 0.15, 0.90);
+    profile.drag = { ...(profile.drag || {}), [game.modeId]: d1 };
+    if (game.mode) {
+      const lk = (game.mode.fight && game.mode.fight.lineKg) || (lineFor(game.modeId) && lineFor(game.modeId).breakKg) || 9;
+      const dKg = clamp(lk * d1, lk * 0.15, lk * 0.90);
+      if (typeof game.mode.drag === 'number') game.mode.drag = dKg;
+      if (game.mode.fight && game.mode.fight.dragKg != null) game.mode.fight.dragKg = dKg;
+    }
+    save();
+    bus.emit('drag-change');
+  };
+  const rbGearLbl = h('span', { class: 'rb-lbl' });
+  const rbGearSlider = h('input', { type: 'range', class: 'rb-slider rb-gear-slider', min: 1, max: 5, step: 1, value: 3, 'aria-label': 'Gear ratio' });
+  const rbGearVal = h('b', { class: 'rb-val' });
+  const rbGearMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Gear down', onclick: (e) => { e.stopPropagation(); const n = clamp((game.reelGear || 3) - 1, 1, 5); if (n !== game.reelGear) { game.reelGear = n; bus.emit('gear', n); } } }, '−');
+  const rbGearPlus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Gear up', onclick: (e) => { e.stopPropagation(); const n = clamp((game.reelGear || 3) + 1, 1, 5); if (n !== game.reelGear) { game.reelGear = n; bus.emit('gear', n); } } }, '+');
+  bindRangeDragFlag(rbGearSlider, (v) => {
+    const gNext = clamp(Math.round(v), 1, 5);
+    if (gNext !== game.reelGear) { game.reelGear = gNext; bus.emit('gear', gNext); }
+  });
+  stopHudOrbit(rbGearMinus); stopHudOrbit(rbGearPlus);
+  const rbGearGrp = h('span', { class: 'rb-grp rb-gear' }, rbGearLbl, rbGearMinus, rbGearSlider, rbGearPlus, rbGearVal);
+
+  const rbDragLbl = h('span', { class: 'rb-lbl' });
+  const rbDragSlider = h('input', { type: 'range', class: 'rb-slider rb-drag-slider', min: 15, max: 90, step: 1, value: 45, 'aria-label': 'Reel drag' });
+  const rbDragVal = h('b', { class: 'rb-val' });
+  const rbDragMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Drag down', onclick: (e) => { e.stopPropagation(); setDragFracDirect((game.dragFrac ? game.dragFrac() : 0.45) - 0.05); } }, '−');
+  const rbDragPlus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Drag up', onclick: (e) => { e.stopPropagation(); setDragFracDirect((game.dragFrac ? game.dragFrac() : 0.45) + 0.05); } }, '+');
+  bindRangeDragFlag(rbDragSlider, (v) => setDragFracDirect(v / 100));
+  stopHudOrbit(rbDragMinus); stopHudOrbit(rbDragPlus);
+  const rbDragGrp = h('span', { class: 'rb-grp rb-drag' }, rbDragLbl, rbDragMinus, rbDragSlider, rbDragPlus, rbDragVal);
+
+  const rbDepthLbl = h('span', { class: 'rb-lbl' });
+  const rbDepthSlider = h('input', { type: 'range', class: 'rb-slider rb-depth-slider', min: 0.4, max: 4.5, step: 0.1, value: 1.6, 'aria-label': 'Target depth' });
+  const rbDepthVal = h('b', { class: 'rb-val' });
+  const rbDepthMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Depth shallower', onclick: (e) => { e.stopPropagation(); setModeTargetDepth(game, null, -0.2); sfx.tick(); } }, '−');
+  const rbDepthPlus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Depth deeper', onclick: (e) => { e.stopPropagation(); setModeTargetDepth(game, null, 0.2); sfx.tick(); } }, '+');
+  bindRangeDragFlag(rbDepthSlider, (v) => setModeTargetDepth(game, v, 0));
+  stopHudOrbit(rbDepthMinus); stopHudOrbit(rbDepthPlus);
+  const rbDepthGrp = h('span', { class: 'rb-grp rb-depth' }, rbDepthLbl, rbDepthMinus, rbDepthSlider, rbDepthPlus, rbDepthVal);
+
+  const reelbox = h('div', { id: 'reelbox', class: 'hidden' }, rbGearGrp, rbDragGrp, rbDepthGrp);
+  stopHudOrbit(reelbox);
   const showGear = () => { reelbox.classList.remove('flash'); void reelbox.offsetWidth; reelbox.classList.add('flash'); sfx.tick(); };
   bus.on('gear', showGear);
   bus.on('drag-change', showGear);
+  bus.on('depth-change', () => { reelbox.classList.remove('flash'); void reelbox.offsetWidth; reelbox.classList.add('flash'); });
   /* fly-cast timing: the loop unrolling behind you, shown as a bar with a release band */
   const flyMeter = h('div', { id: 'flymeter' },
     h('span', { class: 'lab' }), h('div', { class: 'track' }, h('i', { class: 'band' }), h('i', { class: 'fill' }), h('i', { class: 'mark' })));
@@ -1395,11 +1588,22 @@ export function createUI(game, engine) {
       }, zh ? (game.polarized ? '偏振:开' : '偏振镜') : (game.polarized ? 'Polar:On' : 'Polar'))
       : null;
 
+    const raidInfo = (game.modeId === 'raid' && game.social && typeof game.social.raidInfo === 'function')
+      ? game.social.raidInfo()
+      : null;
+    const rawOwner = raidInfo && String(raidInfo.name || raidInfo.ownerName || raidInfo.owner || '').trim();
+    const swimName = rawOwner
+      ? (zh
+          ? (rawOwner.endsWith('的鱼塘') ? rawOwner : `${rawOwner}的鱼塘`)
+          : (/pond$/i.test(rawOwner) ? rawOwner : `${rawOwner}'s Pond`))
+      : L(def);
+
     put(where,
-      h('div', { class: 'name' }, L(def)),
+      h('div', { class: 'name' }, swimName),
       h('div', { class: 'chips' },
         h('span', { class: 'chip clockchip', title: zh ? '钓场时刻（设置里可调一天时长）' : 'Time at the swim (day length in Settings)' }, clockText()),
         methods, rig, neighborZoneChip, seaStationChip, seaZoneChip, tackleChip, pipChip, polarizedChip));
+    bumpHudGeom();
   }
 
   /* ---------- top right: the purse & active meal buff ---------- */
@@ -1428,7 +1632,7 @@ export function createUI(game, engine) {
       `<span class="it heat" title="${t.heat} ${Math.round(heat * 100)}%" aria-label="${t.heat} ${Math.round(heat * 100)}%">${ICON.heat}<span class="hb"><i style="width:${Math.round(heat * 100)}%"></i></span></span>`,
       `<span class="rank">${rankImgHtml}${L(RANKS[profile.rank])}</span>`
     ].join('');
-    if (ledger._h !== html) { ledger.innerHTML = html; ledger._h = html; }
+    if (ledger._h !== html) { ledger.innerHTML = html; ledger._h = html; bumpHudGeom(); }
   }
 
   /* ---------- semantic action blocks (zero "More" menus, unified 1-door "渔具" hub) ----------
@@ -1473,7 +1677,7 @@ export function createUI(game, engine) {
   metabar.add({ id: 'map', group: 'sys', order: 10, icon: ICON.map, label: () => T().actions.map, run: () => ui.map() });
   metabar.add({ id: 'photo', group: 'sys', order: 20, icon: ICON.camera, label: () => (zhNow() ? '拍照' : 'Photo'), run: () => ui.photo && ui.photo.toggle(true) });
   metabar.add({ id: 'settings', group: 'sys', order: 30, icon: ICON.gear, label: () => T().actions.settings, run: () => ui.settings() });
-  function renderRail() { rail.render(); metabar.render(); }
+  function renderRail() { rail.render(); metabar.render(); bumpHudGeom(); }
   // one door for other modules: the zone decides which dock the button lands in
   ui.rail = {
     add: (spec) => (spec.zone === 'desk' ? metabar : rail).add(spec),
@@ -1533,7 +1737,10 @@ export function createUI(game, engine) {
   function flashSignal(text, strike = false, ms = 1100) {
     signal.textContent = text;
     signal.classList.toggle('strike', strike);
+    signal.classList.toggle('long', (text || '').length > 6);
+    signal._sw = 0;
     signal.classList.remove('show'); void signal.offsetWidth;
+    signal._sw = signal.offsetWidth || 200;
     signal.classList.add('show');
     clearTimeout(sigTimer);
     sigTimer = setTimeout(() => signal.classList.remove('show'), ms);
@@ -1722,11 +1929,11 @@ export function createUI(game, engine) {
             zh ? '宣纸过秤单' : 'Weigh Slip',
             lot && h('span', { class: 'no' }, `No. ${lot}`),
             isKingCatch && h('span', { class: 'king-pill' }, zh ? '👑 魚王臻品' : '👑 Prime Crest')),
-          h('div', { class: 'name' }, name),
+          h('div', { class: needsUnifiedSerifTitle(name) ? 'name fida-rare-glyph-serif' : 'name' }, name),
           h('div', { class: 'en' }, en, rar && h('span', { class: `rar r${rarIdx}` }, L(rar)))),
         sealsBox),
       h('div', { class: 'stats' },
-        h('div', {}, h('span', { class: 'k' }, cc.weight), h('b', {}, c.weightKg >= 10 ? c.weightKg.toFixed(1) : c.weightKg.toFixed(2), h('small', {}, 'kg'))),
+        h('div', {}, h('span', { class: 'k' }, cc.weight), h('b', {}, c.weightKg >= 100 ? c.weightKg.toFixed(1) : c.weightKg.toFixed(2), h('small', {}, 'kg'))),
         isFish && h('div', {}, h('span', { class: 'k' }, cc.length), h('b', {}, c.lengthCm.toFixed(1), h('small', {}, 'cm'))),
         reach && h('div', {}, h('span', { class: 'k' }, zh ? '类别' : 'Domain'), h('b', { class: 'txt' }, reach)),
         isFish && c.onBait && h('div', {}, h('span', { class: 'k' }, zh ? '中钩饵' : 'Took'), h('b', { class: 'txt' }, SPECIES[c.onBait] ? L(SPECIES[c.onBait]) : c.onBait))),
@@ -1741,6 +1948,7 @@ export function createUI(game, engine) {
     requestAnimationFrame(() => {
       card.classList.add('on');
       card.scrollTop = 0;
+      bumpHudGeom();
       setTimeout(() => { fidaBar.style.width = `${q || 0}%`; }, 150);
       setTimeout(() => { stamp.classList.add('on'); sfx.thud(); }, 700);
     });
@@ -1753,13 +1961,29 @@ export function createUI(game, engine) {
     const t = T(), cc = t.catchCard;
     const zh = zhNow();
     let gone = false;
-    const done = (choice) => {
+    const done = (choice, opts = null) => {
       if (gone) return;
       gone = true;
+      const wantGuard = Boolean(opts && opts.guardTank);
       const msg = applyChoice(c, choice);
+      if (choice === 'keep' || choice === 'adopt') {
+        const newest = profile.aquarium && profile.aquarium[profile.aquarium.length - 1];
+        const isSalt = c.kind === 'fish' && isSaltwaterFish(c.id);
+        if (wantGuard && newest && c.kind === 'fish') {
+          newest.guarded = true;
+          if (game.social && game.social.toggleGuard) {
+            Promise.resolve(game.social.toggleGuard(newest, true)).catch(() => {});
+          }
+        }
+        profile.settings.aqMode = (wantGuard && c.kind === 'fish') ? 'tank' : 'pond';
+        profile.settings.aqWater = isSalt ? 'salt' : 'fresh';
+        save();
+      }
       if (msg) {
         const [k, v] = msg;
-        after.textContent = typeof cc[k] === 'function' ? cc[k](v) : cc[k];
+        after.textContent = wantGuard
+          ? (zh ? '已直接锁入客厅室内生态巨缸（防偷防炸）！' : 'Protected directly inside your Indoor Giant Tank!')
+          : (typeof cc[k] === 'function' ? cc[k](v) : cc[k]);
         if (choice === 'sell') sfx.coin(); else sfx.click();
       }
       card.querySelectorAll('.acts .btn').forEach((b) => { b.disabled = true; });
@@ -1768,6 +1992,11 @@ export function createUI(game, engine) {
     };
     const out = [];
     if (c.kind === 'fish') {
+      const dexCountNow = Object.keys(profile.dex || {}).length;
+      const maxTankSlots = (game.social && game.social.pond && game.social.pond.slots)
+        ? game.social.pond.slots
+        : Math.min(8, 2 + Math.floor(dexCountNow / 6));
+      const usedTankSlots = (profile.aquarium || []).filter((x) => x && x.guarded).length;
       out.push(h('button', { class: 'btn jade major major-keep', onclick: () => done('keep') }, zh ? '养进鱼塘' : 'Keep in Pond'));
       out.push(h('button', {
         class: 'btn cook major major-cook',
@@ -1781,6 +2010,13 @@ export function createUI(game, engine) {
         }
       }, zh ? '下厨做菜' : 'Cook Dish'));
       out.push(h('button', { class: 'btn seal major major-sell', onclick: () => done('sell') }, `${zh ? '卖掉' : 'Sell'} +${fmt(sellValue(c))}`));
+      if (!isFastProbeMode() && usedTankSlots < maxTankSlots) {
+        out.push(h('button', {
+          class: 'btn jade utility',
+          title: zh ? `直接锁入客厅室内生态巨缸（${usedTankSlots}/${maxTankSlots}，100% 防偷防炸）` : 'Lock directly into Indoor Giant Tank (100% raid-proof)',
+          onclick: () => done('keep', { guardTank: true })
+        }, zh ? `锁入巨缸 (${usedTankSlots}/${maxTankSlots})` : `To Giant Tank`));
+      }
       out.push(h('button', { class: 'btn jade utility', onclick: () => ui.review(c.task.review, () => { c.reviewed = true; showCard(c); }), disabled: c.reviewed }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
       out.push(h('button', { class: 'btn utility', onclick: () => done('chum') }, `${cc.chum} +${chumValue(c)}`));
       out.push(h('button', { class: 'btn utility', onclick: () => done('release') }, cc.release));
@@ -1902,6 +2138,7 @@ export function createUI(game, engine) {
 
   function closeCard() {
     card.classList.remove('on');
+    bumpHudGeom();
     game.closeReveal();
   }
 
@@ -2055,7 +2292,6 @@ export function createUI(game, engine) {
     const blockWheel = (e) => {
       hover = true;
       game.uiBlockAq = true;
-      e.preventDefault();
       e.stopPropagation();
     };
     panel.addEventListener('pointerenter', pointerEnter);
@@ -2063,7 +2299,7 @@ export function createUI(game, engine) {
     panel.addEventListener('pointerdown', pointerDown);
     panel.addEventListener('pointerup', pointerUp);
     panel.addEventListener('pointercancel', pointerUp);
-    panel.addEventListener('wheel', blockWheel, { passive: false });
+    panel.addEventListener('wheel', blockWheel, { passive: true });
     return () => {
       panel.removeEventListener('pointerenter', pointerEnter);
       panel.removeEventListener('pointerleave', pointerLeave);
@@ -2089,8 +2325,33 @@ export function createUI(game, engine) {
     else if (ui.screen) ui.screen.remove();
     game.openAquarium(startMode);
     game.paused = true;
+
+    let aqFilter = 'all';   // 'all' | 'guarded' | 'pond' | 'prime'
+    let aqQuery = '';
+    let aqSort = 'weight';  // 'weight' | 'quality' | 'newest'
+    let aqZen = false;
+    let activeAqTour = null;
+
     const panel = h('div', { class: 'paper aq-panel', role: 'dialog', 'aria-label': at.title });
-    const el = h('div', { class: 'screen', id: 'aquarium', style: { pointerEvents: 'none' } }, panel);
+    const setZen = (wantZen) => {
+      aqZen = !!wantZen;
+      el.classList.toggle('aq-zen', aqZen);
+      if (aqZen) {
+        if (activeAqTour && activeAqTour.active) activeAqTour.end(false);
+        game.uiBlockAq = false;
+      }
+    };
+    const zenPill = h('button', {
+      type: 'button',
+      class: 'paper aq-zen-pill',
+      onclick: (e) => {
+        e.stopPropagation();
+        sfx.click && sfx.click();
+        setZen(false);
+      }
+    }, zh ? '👁️ 退出纯享' : '👁️ Exit Zen');
+
+    const el = h('div', { class: 'screen', id: 'aquarium', style: { pointerEvents: 'none' } }, panel, zenPill);
     hud.classList.add('dim');
     ui.screen = el;
     root.append(el);
@@ -2103,6 +2364,8 @@ export function createUI(game, engine) {
       renderRail();
     });
     const close = () => {
+      if (activeAqTour && activeAqTour.active) activeAqTour.end(false);
+      activeAqTour = null;
       dismissAllSceneLoaders();
       releaseShield();
       offPondChanged();
@@ -2117,7 +2380,16 @@ export function createUI(game, engine) {
       window.removeEventListener('keydown', onKey);
     };
     ui.closeAquariumScreen = close;
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (aqZen) {
+          e.preventDefault();
+          setZen(false);
+          return;
+        }
+        close();
+      }
+    };
     window.addEventListener('keydown', onKey);
 
     const syncZoneWater = (modeNow) => {
@@ -2126,14 +2398,71 @@ export function createUI(game, engine) {
       const sub = profile.aquarium.filter((c) => c.kind === 'fish' && Boolean(c.guarded) === wantGuard);
       const saltCnt = sub.filter((c) => isSaltwaterFish(c.id)).length;
       const freshCnt = sub.length - saltCnt;
-      if (saltCnt > 0 && freshCnt === 0) game.aq.setWaterType('salt', { walkIn: false });
-      else if (freshCnt > 0 && saltCnt === 0) game.aq.setWaterType('fresh', { walkIn: false });
-      else if (profile.settings.aqWater) game.aq.setWaterType(profile.settings.aqWater, { walkIn: false });
+      const pref = profile.settings.aqWater;
+      if (pref === 'salt' && saltCnt > 0) game.aq.setWaterType('salt', { walkIn: false });
+      else if (pref === 'fresh' && freshCnt > 0) game.aq.setWaterType('fresh', { walkIn: false });
+      else if (saltCnt > 0 && freshCnt === 0) { profile.settings.aqWater = 'salt'; game.aq.setWaterType('salt', { walkIn: false }); }
+      else if (freshCnt > 0 && saltCnt === 0) { profile.settings.aqWater = 'fresh'; game.aq.setWaterType('fresh', { walkIn: false }); }
+      else if (pref) game.aq.setWaterType(pref, { walkIn: false });
     };
     syncZoneWater(startMode);
     if (game.aq && game.aq.setSceneMode) game.aq.setSceneMode(startMode);
 
+    const isPrimeCatch = (c) => {
+      const sp = SPECIES[c.id];
+      const rar = Math.max(Number(c.rarity) || 0, (sp && sp.rarity) || 0);
+      return (Number(c.q) || 0) >= 85 || rar >= 3 || (Number(c.weightKg) || 0) >= 5;
+    };
+
+    const startAqTour = () => {
+      if (activeAqTour && activeAqTour.active) {
+        activeAqTour.end(false);
+        return;
+      }
+      if (aqZen) setZen(false);
+      activeAqTour = createSlimTour({
+        scopeEl: panel,
+        zh: () => zhNow(),
+        storageKey: 'fida_tour_aquarium_slimshi',
+        steps: [
+          {
+            sel: '.aq-room-seg',
+            title: () => (zhNow() ? '私家鱼塘与生态巨缸双区' : 'Courtyard Pond & Giant Tank'),
+            body: () => (zhNow()
+              ? '日常留养鱼游弋在院落露天鱼塘；移入「室内生态巨缸」的珍品大鱼享受 100% 防偷防炸保护。'
+              : 'Everyday catches swim in your outdoor Courtyard Pond; prized trophies moved into the Indoor Giant Tank are 100% safe from raids.')
+          },
+          {
+            sel: '.aq-interactive-bar',
+            title: () => (zhNow() ? '撒饵投喂与纯享观赏' : 'Interactive Feeding & Zen View'),
+            body: () => (zhNow()
+              ? '点击「🌾 撒饵投喂」唤群鱼浮水争食；开启「🧘 纯享观赏」可收起侧栏，全屏旋转缩放欣赏 3D 水景。'
+              : 'Sprinkle pellets to watch fish swarm and feed, or enter Zen View to admire your full-screen 3D tank and pond unobstructed.')
+          },
+          {
+            sel: '.aq-filter-bar',
+            title: () => (zhNow() ? '百鱼检索 · 多维筛选与排序' : '100+ Fish Search, Filter & Sort'),
+            body: () => (zhNow()
+              ? '支持按巨缸保护、露天鱼塘、极品大物筛选，实时搜索鱼名，并按体重、品质或最新时间排序。'
+              : 'Filter by protection, outdoor pond, or prime trophies, search species names live, and sort by weight, quality, or newest.')
+          },
+          {
+            sel: '.aq-list',
+            title: () => (zhNow() ? '点鱼特写跟拍与精细打理' : '3D Close-Up Tracking & Care'),
+            body: () => (zhNow()
+              ? '点击任意鱼行即可将 3D 镜头拉近跟拍，随时移入巨缸保护、投喂窝料增重或前往好友鱼塘串门。'
+              : 'Click any row to lock the 3D camera onto that fish, toggle Giant Tank protection, feed chum, or visit friends.')
+          }
+        ]
+      });
+      activeAqTour.start(0);
+    };
+
     function paint() {
+      const prevScroll = (() => {
+        const oldList = panel.querySelector('.aq-list');
+        return oldList ? oldList.scrollTop : 0;
+      })();
       panel.innerHTML = '';
       const curMode = (game.aq && game.aq.getSceneMode && game.aq.getSceneMode()) || 'pond';
       const inTank = curMode === 'tank';
@@ -2144,16 +2473,13 @@ export function createUI(game, engine) {
         ? game.social.pond.slots
         : Math.min(8, 2 + Math.floor(dexCount / 6));
 
-      const pondAll = profile.aquarium.filter((c) => !c.guarded);
-      const tankAll = profile.aquarium.filter((c) => !!c.guarded);
+      const allItems = profile.aquarium || [];
+      const pondAll = allItems.filter((c) => !c.guarded);
+      const tankAll = allItems.filter((c) => !!c.guarded);
+      const primeAll = allItems.filter((c) => isPrimeCatch(c));
       const roomItems = inTank ? tankAll : pondAll;
       const saltCount = roomItems.filter((c) => c.kind === 'fish' && isSaltwaterFish(c.id)).length;
       const freshCount = roomItems.length - saltCount;
-
-      const visibleEntries = profile.aquarium
-        .map((c, idx) => [idx, c])
-        .filter(([, c]) => Boolean(c.guarded) === inTank && (c.kind === 'fish' ? (isSaltwaterFish(c.id) ? curWater === 'salt' : curWater === 'fresh') : curWater === 'fresh'));
-      const n = visibleEntries.length;
 
       const pulseAqLoader = (subZh, subEn, minMs = 240) => {
         void showCuteSceneLoader({
@@ -2165,13 +2491,23 @@ export function createUI(game, engine) {
         }, () => (game.aq && game.aq.waitReadyFrames ? game.aq.waitReadyFrames(2) : null));
       };
 
-      const roomSeg = h('div', { class: 'seg', style: { width: '100%', display: 'flex' } },
+      const headRow = h('div', { class: 'aq-head-row' },
+        h('h2', {}, inTank ? (zh ? '🛡️ 室内生态巨缸' : '🛡️ Indoor Giant Tank') : (zh ? '🏡 私家鱼塘与待客席' : '🏡 Private Courtyard Pond')),
+        h('button', {
+          type: 'button',
+          class: 'btn sm aq-tour-btn',
+          onclick: () => { sfx.click && sfx.click(); startAqTour(); }
+        }, zh ? '📖 导览' : '📖 Tour')
+      );
+
+      const roomSeg = h('div', { class: 'seg aq-room-seg', style: { width: '100%', display: 'flex' } },
         h('button', {
           class: !inTank ? 'on' : '', style: { flex: '1', justifyContent: 'center' },
           onclick: () => {
-            if (!inTank) return;
+            if (!inTank && aqFilter !== 'guarded') return;
             sfx.click();
             profile.settings.aqMode = 'pond';
+            if (aqFilter === 'guarded') aqFilter = 'all';
             save();
             syncZoneWater('pond');
             game.aq && game.aq.setSceneMode && game.aq.setSceneMode('pond');
@@ -2182,9 +2518,10 @@ export function createUI(game, engine) {
         h('button', {
           class: inTank ? 'on' : '', style: { flex: '1', justifyContent: 'center' },
           onclick: () => {
-            if (inTank) return;
+            if (inTank && aqFilter !== 'pond') return;
             sfx.click();
             profile.settings.aqMode = 'tank';
+            if (aqFilter === 'pond') aqFilter = 'all';
             save();
             syncZoneWater('tank');
             game.aq && game.aq.setSceneMode && game.aq.setSceneMode('tank');
@@ -2205,7 +2542,7 @@ export function createUI(game, engine) {
             paint();
             pulseAqLoader('正在切换甘冽山泉淡水造景', 'Switching to Freshwater Habitat');
           }
-        }, zh ? (inTank ? `🌿 淡水造景缸 (${freshCount})` : `🌿 淡水鱼塘 (${freshCount})`) : `🌿 Fresh (${freshCount})`),
+        }, zh ? `🌿 淡水 (${freshCount})` : `🌿 Fresh (${freshCount})`),
         h('button', {
           class: curWater === 'salt' ? 'on' : '',
           onclick: () => {
@@ -2217,120 +2554,279 @@ export function createUI(game, engine) {
             paint();
             pulseAqLoader('正在注入蔚蓝珊瑚礁海水造景', 'Switching to Saltwater Coral Habitat');
           }
-        }, zh ? (inTank ? `🌊 海水珊瑚缸 (${saltCount})` : `🌊 海水潮池 (${saltCount})`) : `🌊 Salt (${saltCount})`));
+        }, zh ? `🌊 海水 (${saltCount})` : `🌊 Salt (${saltCount})`));
 
-      const topCtl = h('div', { class: 'aq-topbar' },
-        roomSeg,
+      const interactiveBar = h('div', { class: 'aq-interactive-bar' },
         waterSeg,
-        n > 0 && h('button', { class: 'btn sm jade', onclick: () => { sfx.plop && sfx.plop(0.25); game.aq && game.aq.feed && game.aq.feed(); ui.toast(zh ? '撒了一把金黄鱼食，鱼群游过来抢食了！' : 'Sprinkled food pellets!'); } }, zh ? '撒食逗鱼' : 'Feed'),
         h('button', {
+          type: 'button',
+          class: 'btn sm jade aq-feed-btn',
+          onclick: () => {
+            sfx.plop && sfx.plop(0.25);
+            game.aq && game.aq.feed && game.aq.feed();
+            ui.toast(zh ? '🌾 撒了一把鲜香金饵，群鱼欢快聚拢抢食！' : '🌾 Sprinkled fragrant pellets — your fish are swarming happily to feed!');
+          }
+        }, zh ? '🌾 撒饵投喂' : '🌾 Feed Fish'),
+        h('button', {
+          type: 'button',
+          class: 'btn sm aq-zen-btn',
+          onclick: () => {
+            sfx.click && sfx.click();
+            setZen(true);
+          }
+        }, zh ? '🧘 纯享观赏' : '🧘 Zen View'),
+        h('button', {
+          type: 'button',
           class: 'btn sm seal',
           onclick: () => {
             sfx.click && sfx.click();
             ui.openIzakaya(!pondAll.length);
           }
-        }, zh ? '🏮 深夜渔庄' : '🏮 Night Bistro'));
+        }, zh ? '🏮 深夜渔庄' : '🏮 Bistro')
+      );
+
+      const topCtl = h('div', { class: 'aq-topbar' }, roomSeg, interactiveBar);
 
       const list = h('div', { class: 'aq-list' });
-      for (const [i, c] of visibleEntries) {
-        const isFish = c.kind === 'fish';
-        const sp = SPECIES[c.id] || SPECIES.crucian;
-        const nm = isFish ? L(sp) : L(SPECIALS.shiba);
-        const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
-        list.append(h('div', { class: `aq-row ${focusedNow ? 'focused' : ''}`, onclick: () => {
-          if (!isFish || !game.aq || !game.aq.focusFish) return;
-          sfx.click();
-          game.aq.focusFish(focusedNow ? null : c);
-          paint();
-        } },
-          isFish ? h('img', { src: thumb(sp.look), alt: '' }) : h('div', { class: 'shiba' }, '柴'),
-          h('div', {},
-            h('div', { class: 't' }, nm,
-              c.guarded && h('span', { class: 'aq-tag' }, zh ? '巨缸保护中' : 'Protected'),
-              focusedNow && h('span', { class: 'aq-tag' }, zh ? '特写中' : 'Tracking')),
-            h('div', { class: 's' }, isFish ? `${c.weightKg} kg · Fida ${c.q}` : `${c.weightKg} kg`)),
-          h('div', { class: 'b' },
-            isFish && h('button', {
-              class: `btn ${c.guarded ? '' : 'jade'}`,
-              title: c.guarded
-                ? (zh ? '解除保护，放回院子露天私家鱼塘' : 'Move back to outdoor pond')
-                : (zh ? '移入客厅室内生态巨缸重点保护（防偷防炸）' : 'Move into Indoor Giant Tank (protected from raids)'),
-              onclick: async (e) => {
-                e.stopPropagation();
-                const wantOn = !c.guarded;
-                if (wantOn && tankAll.length >= maxSlots) {
-                  sfx.wrong && sfx.wrong();
-                  ui.toast(zh ? `室内生态巨缸保护位已满（${tankAll.length}/${maxSlots}），多解锁图鉴可扩容，或先将缸内其他鱼移回私家鱼塘。` : `Indoor Giant Tank slots full (${tankAll.length}/${maxSlots}).`);
-                  return;
+      const rowsHost = h('div', { class: 'aq-rows-host' });
+
+      const filterDefs = [
+        ['all', zh ? `全部 (${allItems.length})` : `All (${allItems.length})`],
+        ['guarded', zh ? `🔒 巨缸保护 (${tankAll.length})` : `🔒 Protected (${tankAll.length})`],
+        ['pond', zh ? `🌊 露天鱼塘 (${pondAll.length})` : `🌊 Pond (${pondAll.length})`],
+        ['prime', zh ? `👑 极品大物 (${primeAll.length})` : `👑 Prime (${primeAll.length})`]
+      ];
+      const filterPills = h('div', { class: 'aq-filter-pills', role: 'group', 'aria-label': zh ? '筛选藏鱼' : 'Filter fish' },
+        filterDefs.map(([fid, label]) => h('button', {
+          type: 'button',
+          class: `aq-fpill ${aqFilter === fid ? 'on' : ''}`,
+          'data-fid': fid,
+          onclick: () => {
+            sfx.click && sfx.click();
+            aqFilter = fid;
+            if (fid === 'guarded' && !inTank && game.aq && game.aq.setSceneMode) {
+              profile.settings.aqMode = 'tank';
+              save();
+              syncZoneWater('tank');
+              game.aq.setSceneMode('tank');
+              paint();
+              return;
+            }
+            if (fid === 'pond' && inTank && game.aq && game.aq.setSceneMode) {
+              profile.settings.aqMode = 'pond';
+              save();
+              syncZoneWater('pond');
+              game.aq.setSceneMode('pond');
+              paint();
+              return;
+            }
+            for (const b of filterPills.querySelectorAll('.aq-fpill')) {
+              b.classList.toggle('on', b.dataset.fid === aqFilter);
+            }
+            renderRowsOnly();
+          }
+        }, label))
+      );
+
+      const searchInput = h('input', {
+        type: 'search',
+        class: 'aq-search-in',
+        value: aqQuery,
+        placeholder: zh ? '🔍 搜索鱼名…' : '🔍 Search fish…',
+        'aria-label': zh ? '搜索鱼名' : 'Search fish name',
+        oninput: (e) => {
+          aqQuery = e.currentTarget.value || '';
+          renderRowsOnly();
+        }
+      });
+
+      const sortSelect = h('select', {
+        class: 'aq-sort-sel',
+        'aria-label': zh ? '排序方式' : 'Sort order',
+        onchange: (e) => {
+          aqSort = e.currentTarget.value || 'weight';
+          renderRowsOnly();
+        }
+      },
+        h('option', { value: 'weight', selected: aqSort === 'weight' }, zh ? '体重 ↓' : 'Weight ↓'),
+        h('option', { value: 'quality', selected: aqSort === 'quality' }, zh ? '品质 ↓' : 'Quality ↓'),
+        h('option', { value: 'newest', selected: aqSort === 'newest' }, zh ? '最新' : 'Newest')
+      );
+
+      const filterBar = h('div', { class: 'aq-filter-bar' },
+        filterPills,
+        h('div', { class: 'aq-search-sort' },
+          h('div', { class: 'aq-search-wrap' },
+            h('span', { class: 'aq-search-ic', 'aria-hidden': 'true' }, '🔍'),
+            searchInput
+          ),
+          sortSelect
+        )
+      );
+
+      function computeFilteredEntries() {
+        const qClean = aqQuery.trim().toLowerCase();
+        const out = allItems
+          .map((c, idx) => [idx, c])
+          .filter(([, c]) => {
+            if (aqFilter === 'guarded' && !c.guarded) return false;
+            if (aqFilter === 'pond' && c.guarded) return false;
+            if (aqFilter === 'prime' && !isPrimeCatch(c)) return false;
+            if (qClean) {
+              const sp = SPECIES[c.id];
+              const hay = c.kind === 'fish' && sp
+                ? `${c.id} ${sp.zh} ${sp.en}`.toLowerCase()
+                : `${c.id} ${SPECIALS.shiba.zh} ${SPECIALS.shiba.en}`.toLowerCase();
+              if (!hay.includes(qClean)) return false;
+            }
+            return true;
+          });
+
+        out.sort((a, b) => {
+          const [ia, ca] = a;
+          const [ib, cb] = b;
+          if (aqSort === 'quality') {
+            return ((cb.q || 0) - (ca.q || 0)) || ((cb.weightKg || 0) - (ca.weightKg || 0)) || (ib - ia);
+          }
+          if (aqSort === 'newest') {
+            return ((cb.at || 0) - (ca.at || 0)) || (ib - ia);
+          }
+          return ((cb.weightKg || 0) - (ca.weightKg || 0)) || ((cb.q || 0) - (ca.q || 0)) || (ib - ia);
+        });
+        return out;
+      }
+
+      function renderRowsOnly() {
+        rowsHost.innerHTML = '';
+        const visibleEntries = computeFilteredEntries();
+        if (!visibleEntries.length) {
+          rowsHost.append(h('div', { class: 'aq-empty' }, h('div', {},
+            h('b', {}, allItems.length
+              ? (zh ? '未找到匹配的藏鱼' : 'No matching fish')
+              : (inTank ? (zh ? '室内生态巨缸还空着' : 'Indoor Giant Tank is empty') : (zh ? '私家鱼塘还没有留养鱼' : 'Courtyard pond is empty'))),
+            allItems.length
+              ? (zh ? '可点击上方「全部」胶囊或清空搜索词查看全部藏鱼。' : 'Reset filters or clear search to view all fish.')
+              : (zh ? '钓到中意的大鱼，在过秤单点「养进鱼塘」就会养在这里！' : 'Keep prized catches on the weigh slip to stock your pond!')
+          )));
+        } else {
+          for (const [i, c] of visibleEntries) {
+            const isFish = c.kind === 'fish';
+            const sp = SPECIES[c.id] || SPECIES.crucian;
+            const nm = isFish ? L(sp) : L(SPECIALS.shiba);
+            const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
+            const isSalt = isFish && isSaltwaterFish(c.id);
+            rowsHost.append(h('div', {
+              class: `aq-row ${focusedNow ? 'focused' : ''}`,
+              onclick: () => {
+                if (!isFish || !game.aq || !game.aq.focusFish) return;
+                sfx.click();
+                const targetMode = c.guarded ? 'tank' : 'pond';
+                const targetWater = isSalt ? 'salt' : 'fresh';
+                if (game.aq.getSceneMode && game.aq.getSceneMode() !== targetMode && game.aq.setSceneMode) {
+                  profile.settings.aqMode = targetMode;
+                  game.aq.setSceneMode(targetMode);
                 }
-                if (game.social && game.social.toggleGuard) {
-                  const ok = await game.social.toggleGuard(c, wantOn);
-                  if (!ok) return;
+                if (game.aq.getWaterType && game.aq.getWaterType() !== targetWater && game.aq.setWaterType) {
+                  profile.settings.aqWater = targetWater;
+                  game.aq.setWaterType(targetWater, { walkIn: false });
                 }
-                c.guarded = wantOn;
                 save();
-                sfx.splash(0.28);
-                game.aq.fill(profile.aquarium);
-                ui.toast(wantOn
-                  ? (zh ? `已将【${nm}】移入室内生态巨缸保护（防偷防炸）！` : `Moved ${nm} into Indoor Giant Tank!`)
-                  : (zh ? `已将【${nm}】移回院子露天私家鱼塘！` : `Moved ${nm} to Private Courtyard Pond!`));
+                game.aq.focusFish(focusedNow ? null : c);
                 paint();
               }
-            }, c.guarded ? (zh ? '移回鱼塘' : 'To Pond') : (zh ? '移入巨缸保护' : 'Protect in Tank')),
-            isFish && h('button', { class: 'btn', onclick: (e) => {
-              e.stopPropagation();
-              if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
-              profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
-            } }, at.feed),
-            h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release))));
+            },
+              isFish ? h('img', { src: thumb(sp.look), alt: '' }) : h('div', { class: 'shiba' }, '柴'),
+              h('div', {},
+                h('div', { class: 't' }, nm,
+                  c.guarded && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '巨缸保护中' : 'Protected'),
+                  focusedNow && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '特写中' : 'Tracking'),
+                  isPrimeCatch(c) && !c.guarded && h('span', { class: 'aq-tag plain' }, zh ? '👑 大物' : '👑 Prime')),
+                h('div', { class: 's' }, (() => {
+                  const wNum = Number(c.weightKg) || 0;
+                  const wTxt = wNum >= 100 ? wNum.toFixed(1) : wNum.toFixed(2);
+                  return isFish ? `${wTxt} kg · Fida ${c.q ?? '-'}` : `${wTxt} kg`;
+                })())),
+              h('div', { class: 'b' },
+                isFish && h('button', {
+                  class: `btn ${c.guarded ? '' : 'jade'}`,
+                  title: c.guarded
+                    ? (zh ? '解除保护，放回院子露天私家鱼塘' : 'Move back to outdoor pond')
+                    : (zh ? '移入客厅室内生态巨缸重点保护（防偷防炸）' : 'Move into Indoor Giant Tank (protected from raids)'),
+                  onclick: async (e) => {
+                    e.stopPropagation();
+                    const wantOn = !c.guarded;
+                    if (wantOn && tankAll.length >= maxSlots) {
+                      sfx.wrong && sfx.wrong();
+                      ui.toast(zh ? `室内生态巨缸保护位已满（${tankAll.length}/${maxSlots}），多解锁图鉴可扩容，或先将缸内其他鱼移回私家鱼塘。` : `Indoor Giant Tank slots full (${tankAll.length}/${maxSlots}).`);
+                      return;
+                    }
+                    if (game.social && game.social.toggleGuard) {
+                      const ok = await game.social.toggleGuard(c, wantOn);
+                      if (!ok) return;
+                    }
+                    c.guarded = wantOn;
+                    save();
+                    sfx.splash(0.28);
+                    game.aq.fill(profile.aquarium);
+                    ui.toast(wantOn
+                      ? (zh ? `已将【${nm}】移入室内生态巨缸保护（防偷防炸）！` : `Moved ${nm} into Indoor Giant Tank!`)
+                      : (zh ? `已将【${nm}】移回院子露天私家鱼塘！` : `Moved ${nm} to Private Courtyard Pond!`));
+                    paint();
+                  }
+                }, c.guarded ? (zh ? '移回鱼塘' : 'To Pond') : (zh ? '移入巨缸保护' : 'Protect in Tank')),
+                isFish && h('button', { class: 'btn', onclick: (e) => {
+                  e.stopPropagation();
+                  if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
+                  profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
+                } }, at.feed),
+                h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release))));
+          }
+        }
+        if (!inTank && profile.dead && profile.dead.length) {
+          rowsHost.append(
+            h('div', { class: 'sec aq-dead-head' },
+              h('span', {}, `${at.dead} (${profile.dead.length})`),
+              h('div', { class: 'aq-dead-acts' },
+                h('button', { class: 'btn sm seal', onclick: () => {
+                  const r = sellDeadAll();
+                  sfx.coin();
+                  ui.toast(zh ? `已折价变卖 ${r.count} 尾冰鲜死鱼，获得 +${fmt(r.coins)} 金币` : `Sold ${r.count} dead fish for +${fmt(r.coins)} coins`);
+                  paint(); renderLedger(); renderRail();
+                } }, zh ? '一键变卖' : 'Sell All'),
+                h('button', { class: 'btn sm jade', onclick: () => {
+                  const r = chumDeadAll();
+                  sfx.click();
+                  ui.toast(zh ? `已将 ${r.count} 尾死鱼剁制为重腥窝料 +${r.chum}（+40% 加成）` : `Ground ${r.count} dead fish into +${r.chum} heavy chum`);
+                  paint(); renderLedger(); renderRail();
+                } }, zh ? '全剁重窝(+40%)' : 'Grind Chum'))),
+            h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }, profile.dead.slice(-12).map((c) =>
+              h('div', { class: 'cell dead aq-dead-cell' },
+                h('img', { src: thumb(SPECIES[c.id] ? SPECIES[c.id].look : 'crucian'), alt: '', style: { width: '100%', height: '32px', objectFit: 'contain', transform: 'scaleY(-1)' } }),
+                h('div', { class: 's' }, `${SPECIES[c.id] ? L(SPECIES[c.id]) : ''} · ${c.weightKg}kg`),
+                h('button', { class: 'btn sm', onclick: () => {
+                  sfx.click();
+                  removeDeadCatch(c);
+                  close();
+                  hud.classList.add('cooking');
+                  game.startCook({ ...c, kind: 'dead' });
+                } }, zh ? '去红烧/干炸' : 'Cook Heavy')))));
+        }
       }
-      if (!inTank && profile.dead && profile.dead.length) {
-        list.append(
-          h('div', { class: 'sec aq-dead-head' },
-            h('span', {}, `${at.dead} (${profile.dead.length})`),
-            h('div', { class: 'aq-dead-acts' },
-              h('button', { class: 'btn sm seal', onclick: () => {
-                const r = sellDeadAll();
-                sfx.coin();
-                ui.toast(zh ? `已折价变卖 ${r.count} 尾冰鲜死鱼，获得 +${fmt(r.coins)} 金币` : `Sold ${r.count} dead fish for +${fmt(r.coins)} coins`);
-                paint(); renderLedger(); renderRail();
-              } }, zh ? '一键变卖' : 'Sell All'),
-              h('button', { class: 'btn sm jade', onclick: () => {
-                const r = chumDeadAll();
-                sfx.click();
-                ui.toast(zh ? `已将 ${r.count} 尾死鱼剁制为重腥窝料 +${r.chum}（+40% 加成）` : `Ground ${r.count} dead fish into +${r.chum} heavy chum`);
-                paint(); renderLedger(); renderRail();
-              } }, zh ? '全剁重窝(+40%)' : 'Grind Chum'))),
-          h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }, profile.dead.slice(-12).map((c) =>
-            h('div', { class: 'cell dead aq-dead-cell' },
-              h('img', { src: thumb(SPECIES[c.id] ? SPECIES[c.id].look : 'crucian'), alt: '', style: { width: '100%', height: '32px', objectFit: 'contain', transform: 'scaleY(-1)' } }),
-              h('div', { class: 's' }, `${SPECIES[c.id] ? L(SPECIES[c.id]) : ''} · ${c.weightKg}kg`),
-              h('button', { class: 'btn sm', onclick: () => {
-                sfx.click();
-                removeDeadCatch(c);
-                close();
-                hud.classList.add('cooking');
-                game.startCook({ ...c, kind: 'dead' });
-              } }, zh ? '去红烧/干炸' : 'Cook Heavy')))));
-      }
+
+      list.append(filterBar, rowsHost);
+      renderRowsOnly();
+
       put(panel,
-        h('h2', {}, inTank ? (zh ? '🛡️ 室内生态巨缸（受保护珍鱼舱）' : '🛡️ Indoor Ecological Giant Tank') : (zh ? '🏡 私家鱼塘与待客席' : '🏡 Private Courtyard Pond')),
+        headRow,
         topCtl,
         h('p', { class: 'note' }, inTank
-          ? (zh ? `受保护的珍品大鱼专属养在室内生态巨缸中（已占 ${tankAll.length}/${maxSlots} 位，防偷防炸 100% 安全；图鉴每多 6 种扩容 1 位）。` : `Protected trophy fish live safely inside your Indoor Giant Tank (${tankAll.length}/${maxSlots} slots, immune to raids).`)
-          : (n ? `${n} ${zh ? '尾日常留养鱼正在院子鱼塘游弋 · 点「移入巨缸保护」可送进客厅巨缸防偷' : 'swimming in outdoor pond · Click "Protect in Tank" to move indoors'}` : (zh ? '当前露天池子还没有鱼。' : 'No fish in this outdoor pool yet.'))),
-        n || (!inTank && profile.dead && profile.dead.length) ? list : h('div', { class: 'aq-empty' }, h('div', {},
-          h('b', {}, inTank ? (zh ? '室内生态巨缸还空着' : 'Indoor Giant Tank is empty') : (zh ? '这处露天鱼塘暂无此水系留养鱼' : 'Outdoor pond has no fish here')),
-          inTank
-            ? (pondAll.length > 0
-              ? (zh ? `你院子里的私家鱼塘正养着 ${pondAll.length} 尾鱼！切回「🏡 私家鱼塘」点鱼行右侧「移入巨缸保护」，就能把心爱鱼王放进这口室内生态巨缸里锁好！` : `You have ${pondAll.length} fish in your Private Pond! Switch to Private Pond and click "Protect in Tank" to house prized trophies indoors!`)
-              : (zh ? '钓到鱼在过秤单点「放进水族馆」会先进入私家鱼塘，设为保护后即迁入此室内生态巨缸！' : 'Keep catches from the weigh slip, then protect your favourites to move them into this Indoor Giant Tank!'))
-            : (tankAll.length > 0
-              ? (zh ? `你有 ${tankAll.length} 尾受保护珍鱼正养在「🛡️ 室内生态巨缸」里！点上方切换即可进屋观赏。` : `You have ${tankAll.length} protected fish inside your Indoor Giant Tank!`)
-              : (zh ? '钓到中意的大鱼，在过秤单点「放进水族馆」就会养在这里！' : 'Keep prized catches on the weigh slip to stock your pond!')))),
+          ? (zh ? `受保护珍鱼专属养在室内生态巨缸中（已占 ${tankAll.length}/${maxSlots} 位，防偷防炸 100% 安全）。` : `Protected trophy fish live safely inside your Indoor Giant Tank (${tankAll.length}/${maxSlots} slots, immune to raids).`)
+          : (allItems.length ? `${zh ? `馆藏共 ${allItems.length} 尾（露天塘 ${pondAll.length} · 巨缸保护 ${tankAll.length}/${maxSlots}）` : `${allItems.length} total (${pondAll.length} pond · ${tankAll.length}/${maxSlots} protected)`}` : (zh ? '当前鱼塘与巨缸还没有留养鱼。' : 'No fish stocked yet.'))),
+        list,
         h('div', { class: 'aq-foot' },
           game.social && h('button', { class: 'btn', onclick: () => { close(); game.social.open('ponds'); } }, zh ? '去好友鱼塘串门' : 'Visit Friends'),
           h('button', { class: 'btn seal', onclick: close }, t.reviewDesk.close)));
+      if (prevScroll > 0) list.scrollTop = prevScroll;
     }
     paint();
     void showCuteSceneLoader({
@@ -2392,9 +2888,20 @@ export function createUI(game, engine) {
         ACHIEVEMENTS.map((a) => {
           const unlocked = !!profile.achievements[a.id];
           const bUrl = achBadgeUrl(a.id);
+          const mLabel = a.id === 'champ' ? (zh ? '竞钓魁首' : 'Angling Champion') : L(a);
           return h('div', { class: `cell ach-cell ${unlocked ? 'on' : 'unknown'}` },
-            bUrl && h('img', { class: 'ach-badge-img', src: bUrl, alt: '', loading: 'lazy', style: { filter: unlocked ? 'none' : 'grayscale(1) brightness(.38) opacity(.5)' }, onerror: (e) => e.currentTarget.remove() }),
-            h('div', { class: 't' }, L(a)));
+            h('div', { class: 'ach-badge-bezel' },
+              h('div', { class: 'ach-badge-disc' },
+                bUrl && h('img', { class: 'ach-badge-img', src: bUrl, alt: '', loading: 'lazy', style: { filter: unlocked ? 'none' : 'grayscale(.86) brightness(.78) opacity(.72)' }, onerror: (e) => e.currentTarget.remove() })
+              )
+            ),
+            h('div', { style: { minWidth: '0' } },
+              h('div', { class: 't', style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
+                unlocked && h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
+                mLabel
+              ),
+              h('div', { class: 's' }, unlocked ? (zh ? '已达成' : 'Unlocked') : (zh ? '待达成' : 'Locked'))
+            ));
         })));
     }, { wide: true });
   };
@@ -2559,6 +3066,7 @@ export function createUI(game, engine) {
   bus.on('spot-loaded', (payload) => {
     const spotId = payload && payload.spot ? payload.spot.id : (game.spotDef && game.spotDef.id);
     if (spotId) applySpotSlimAccent(spotId, { animate: true });
+    while (toasts.firstChild) toasts.firstChild.remove();
     renderWhere(); renderLedger(); renderRail();
   });
   bus.on('sea-rig', () => renderWhere());
@@ -2639,7 +3147,7 @@ export function createUI(game, engine) {
         <div class="row"><label>${zh ? '活跃鱼种' : 'Biting'}</label><span class="sps">${sp}</span></div></div>`;
     }
     const html = head + body;
-    if (force || cond._html !== html) { cond.innerHTML = html; cond._html = html; }
+    if (force || cond._html !== html) { cond.innerHTML = html; cond._html = html; bumpHudGeom(); }
   }
 
   /* the layout of the movable pieces (see the HUD comment at the top). Each list is best
@@ -2647,8 +3155,25 @@ export function createUI(game, engine) {
   const layout = createLayout();
   const V1 = new THREE.Vector3(), V2 = new THREE.Vector3();
   const below = (c) => c.topB + 8;
-  const overlaps = (a, b) => a.x < b.r + 4 && a.r > b.x - 4 && a.y < b.b + 4 && a.b > b.y - 4;
-  const scanCentred = (c, w, hh, tk) => { const obs = tk.concat(c.crit); for (let y = c.H - c.pad - hh; y >= below(c); y -= 12) { const q = centred(c, y, w, hh, obs); if (q) return q; } return null; };
+  const overlaps = (a, b, m = 9) => a.x < b.r + m && a.r > b.x - m && a.y < b.b + m && a.b > b.y - m;
+  const clearAll = (r, obs, m = 9) => r.x >= 0 && r.y >= 0 && !obs.some((o) => overlaps(r, o, m));
+  const scanClearBand = (c, w, hh, obs, yStart, yEnd, step) => {
+    const vPad = 9;
+    for (let y = yStart; step > 0 ? y <= yEnd : y >= yEnd; y += step) {
+      if (y < c.pad || y + hh > c.H - c.pad) continue;
+      const bandObs = obs.filter((o) => o.y - vPad < y + hh && o.b + vPad > y);
+      const free = gaps(c, -1e4, 1e4, bandObs).filter(([a2, b2]) => b2 - a2 >= w + 4);
+      for (const [a2, b2] of free) {
+        const cx = clamp(Math.round((c.W - w) / 2), Math.ceil(a2 + 2), Math.floor(b2 - w - 2));
+        for (const x of [cx, Math.ceil(a2 + 2), Math.floor(b2 - w - 2)]) {
+          const r = rect(x, y, w, hh);
+          if (clearAll(r, obs, 8.5)) return { x, y };
+        }
+      }
+    }
+    return null;
+  };
+  const scanCentred = (c, w, hh, tk) => scanClearBand(c, w, hh, tk.concat(c.crit), c.H - c.pad - hh, below(c), -8) || scanClearBand(c, w, hh, tk.concat(c.crit), c.pad, c.H - c.pad - hh, 8);
   const scanSide = (left) => (c, w, hh, tk) => {
     const obs = tk.concat(c.crit), x = left ? c.pad : c.W - c.pad - c.railW - w;
     for (let y = c.H - c.pad - hh; y >= below(c); y -= 12) { const r = rect(x, y, w, hh); if (!obs.some((o) => overlaps(r, o))) return { x, y }; }
@@ -2657,25 +3182,34 @@ export function createUI(game, engine) {
   const besideNamed = (id, gap = 12) => (c, w, hh, tk) => { const f = tk.find((r) => r.id === id); return f ? { x: f.r + gap, y: c.H - c.pad - hh } : null; };
   // the fish bar: dead centre at the top if the corners leave room, else under them. On a
   // phone the fight lives at the bottom, so it sits on top of the instrument strip instead.
-  layout.add({ el: fishbar, when: () => fishbar.classList.contains('on'),
-    // on a phone it takes the width of the stretch above the strip, rather than not fit at all
+  layout.add({ el: fishbar, rank: () => (portraitNow() ? -2 : 0), when: () => fishbar.classList.contains('on'),
+    // on a phone or compact height it takes the width of the clearest open stretch
     fit: (c, el, tk) => {
       let w = 0;
-      if (portraitNow() && !hud.classList.contains('mobile-compact')) {
+      if (hud.classList.contains('mobile-compact') && portraitNow()) {
+        const obs0 = tk.concat(c.crit);
+        const gTop = gaps(c, c.pad, c.pad + 64, obs0).map(([a2, b2]) => b2 - a2).sort((a2, b2) => b2 - a2)[0] || 0;
+        w = Math.round(Math.min(248, Math.max(148, gTop >= 156 ? gTop - 8 : c.W - 168)));
+      } else if (portraitNow() || c.W <= 1180 || c.H <= 780) {
         const f = tk.find((r) => r.id === 'fight');
-        const hh = el.offsetHeight || 70;
+        const hh = el.offsetHeight || 52;
         const obs = tk.concat(c.crit);
         let g = 0;
-        for (const y of [f ? f.y - hh - 8 : 0, f ? f.b + 8 : 0, below(c), c.tlB + 8]) {
+        for (const y of [c.pad, c.tlB + 6, below(c), f ? f.y - hh - 8 : 0, f ? f.b + 8 : 0]) {
           if (y < c.pad || y + hh > c.H - c.pad) continue;
           const gy = gaps(c, y, y + hh, obs).map(([a2, b2]) => b2 - a2).sort((a2, b2) => b2 - a2)[0] || 0;
           if (gy > g) g = gy;
         }
-        w = Math.round(Math.min(el.classList.contains('big') ? 600 : 460, c.W - 2 * c.pad, Math.max(g > 0 ? g - 4 : c.W - 2 * c.pad, 170)));
+        const maxCap = c.H <= 640 ? 340 : (c.W <= 1180 ? 390 : (el.classList.contains('big') ? 600 : 460));
+        w = Math.round(Math.min(maxCap, c.W - 2 * c.pad, Math.max(g > 0 ? g - 10 : maxCap, 170)));
       }
       if (el._w !== w) { el.style.width = w ? `${w}px` : ''; el._w = w; }
     },
     places: [
+    (c, w, hh, tk) => (hud.classList.contains('mobile-compact') && portraitNow()
+      ? (scanClearBand(c, w, hh, tk.concat(c.crit), c.pad, c.H - c.pad - hh, 4)
+        || scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.pad + hh + 64, step: 4 }))
+      : null),
     (c, w, hh, tk) => { const f = portraitNow() && tk.find((r) => r.id === 'fight'); return f ? centred(c, f.y - hh - 8, w, hh, tk.concat(c.crit)) : null; },
     (c, w, hh, tk) => { const f = portraitNow() && tk.find((r) => r.id === 'fight'); return f ? centred(c, f.b + 8, w, hh, tk.concat(c.crit)) : null; },
     (c, w, hh, tk) => { const q = centred(c, c.pad, w, hh, tk.concat(c.crit)); return q && Math.abs(q.x + w / 2 - c.W / 2) < 40 ? q : null; },
@@ -2683,9 +3217,25 @@ export function createUI(game, engine) {
     (c, w, hh, tk) => centred(c, c.tlB + 8, w, hh, tk.concat(c.crit)),
     (c, w, hh, tk) => centred(c, c.pad, w, hh, tk.concat(c.crit)),
     (c, w, hh, tk) => { const obs = tk.concat(c.crit); for (let y = c.pad; y <= c.H - c.pad - hh; y += 6) { const q = centred(c, y, w, hh, obs); if (q) return q; } return null; },
-    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
-    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
-    (c, w, hh, tk) => { for (let y = below(c); y <= c.H - c.pad - hh; y += 8) { const q = centred(c, y, w, hh, tk); if (q) return q; } return { x: Math.max(c.pad, (c.W - w) / 2), y: below(c) }; }] });
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.H - c.pad, step: 4 }),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad, step: 4 }),
+    (c, w, hh, tk) => {
+      const obs = tk.concat(c.crit);
+      let best = null, bestOv = 1e9;
+      for (let y = c.pad; y <= c.H - c.pad - hh; y += 6) {
+        for (const x of [Math.round((c.W - w) / 2), c.pad, Math.max(c.pad, c.W - c.pad - w)]) {
+          const r = rect(x, y, w, hh);
+          if (tk.some((o) => overlaps(r, o))) continue;
+          let ov = 0;
+          for (const cr of c.crit) {
+            ov += Math.max(0, Math.min(r.r, cr.r) - Math.max(r.x, cr.x)) * Math.max(0, Math.min(r.b, cr.b) - Math.max(r.y, cr.y));
+          }
+          if (ov === 0) return { x, y };
+          if (ov < bestOv) { bestOv = ov; best = { x, y }; }
+        }
+      }
+      return best || { x: Math.max(c.pad, (c.W - w) / 2), y: below(c) };
+    }] });
   // the action corner: bottom right under the dock (the right thumb on a phone), else bottom left
   layout.add({ el: br, rank: () => -3, when: () => !strikeBtn.classList.contains('hidden') || !strikeMeter.classList.contains('hidden') || !touchbar.classList.contains('hidden'), places: [
     (c, w, hh, tk) => {
@@ -2706,7 +3256,7 @@ export function createUI(game, engine) {
     fit: (c, el, tk) => {
       // on mobile portrait (< 600px), fight instrument strip sits cleanly across full width above both thumb controls
       if (portraitNow() && mobRig.isActive()) {
-        const wMob = c.W >= 600 ? Math.min(430, Math.round(c.W - 2 * c.pad - 180)) : Math.round(c.W - 2 * c.pad);
+        const wMob = c.W >= 600 ? Math.min(392, Math.round(c.W - 2 * c.pad - 180)) : Math.round(c.W - 2 * c.pad);
         if (el._w !== wMob) { el.style.width = `${wMob}px`; el._w = wMob; }
         return;
       }
@@ -2734,13 +3284,18 @@ export function createUI(game, engine) {
       return !tk.concat(c.crit).some((o) => overlaps(r, o)) ? { x: c.pad, y } : null;
     },
     (c, w, hh, tk) => {
-      const y = c.tlB + 10;
+      const fb = tk.find((r) => r.id === 'fishbar');
+      const y = (hud.classList.contains('mobile-compact') && fb)
+        ? Math.max(c.tlB + 12, fb.b + 10)
+        : c.tlB + 10;
       const r = rect(c.pad, y, w, hh);
       return !tk.concat(c.crit).some((o) => overlaps(r, o)) ? { x: c.pad, y } : null;
     },
     scanSide(true),
     (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
-    scanSide(false), scanCentred,
+    scanSide(false),
+    (c, w, hh, tk) => scanClearBand(c, w, hh, tk.concat(c.crit), c.pad, c.H - c.pad - hh, 4),
+    scanCentred,
     (c, w, hh, tk) => {
       if (portraitNow() && mobRig.isActive()) {
         const ml = tk.find((r) => r.id === 'mobleft');
@@ -2761,23 +3316,33 @@ export function createUI(game, engine) {
     ] });
   // the ice flasher: bottom left, else beside the instrument card, else down either side
   layout.add({ el: flasher, rank: () => 4, manual: (c, el) => mobRig.manualRect ? mobRig.manualRect('flasher', c, el) : null, places: [
-    (c, w, hh) => ({ x: c.pad, y: c.H - c.pad - hh }),
-    besideNamed('fight'),
-    (c, w, hh) => ({ x: c.pad, y: c.tlB + 10 }),
-    scanSide(true), scanSide(false), scanCentred] });
+    (c, w, hh, tk) => { const r = rect(c.pad, c.H - c.pad - hh, w, hh); return !tk.concat(c.crit).some((o) => overlaps(r, o)) ? { x: r.x, y: r.y } : null; },
+    (c, w, hh, tk) => { const p = besideNamed('fight')(c, w, hh, tk); if (!p) return null; const r = rect(p.x, p.y, w, hh); return p.x + w <= c.W - c.pad && !tk.concat(c.crit).some((o) => overlaps(r, o)) ? p : null; },
+    (c, w, hh, tk) => { const r = rect(c.pad, c.tlB + 10, w, hh); return !tk.concat(c.crit).some((o) => overlaps(r, o)) ? { x: r.x, y: r.y } : null; },
+    scanSide(true), scanSide(false),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
+    scanCentred] });
   // the tutorial card: bottom left, else under the name, else anywhere clear
   layout.add({ el: coach.card, rank: () => 3,
-    // on a narrow window it must still leave the dock room beside it
-    fit: (c, el) => { const w = Math.round(Math.min(340, c.W - 2 * c.pad - c.railW - 8)); if (el._mw !== w) { el.style.width = `${w}px`; el._mw = w; } },
+    // on a narrow or portrait window keep width nimble so it fits cleanly beside target/docks
+    fit: (c, el) => {
+      const cap = portraitNow() ? (c.W >= 600 ? 280 : 300) : 340;
+      const w = Math.round(Math.min(cap, c.W - 2 * c.pad - (hud.classList.contains('mobile-compact') ? 0 : c.railW + 8)));
+      if (el._mw !== w) { el.style.width = `${w}px`; el._mw = w; }
+    },
     places: [
     (c, w, hh, tk) => {
       if (!mobRig.isActive() || !hud.classList.contains('mobile-compact')) return null;
       const topInset = (mobRig.insets && mobRig.insets().top) || 0;
-      return centred(c, Math.max(c.pad + topInset, c.tlB + 10), w, hh, tk.concat(c.crit));
+      return centred(c, Math.max(c.pad + topInset, c.tlB + 6), w, hh, tk.concat(c.crit));
     },
     (c, w, hh) => ({ x: c.pad, y: c.H - c.pad - hh }),
-    (c, w, hh) => ({ x: c.pad, y: c.tlB + 10 }),
+    (c, w, hh) => ({ x: c.pad, y: c.tlB + 8 }),
     scanSide(true),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.tlB + 4, yMax: c.H - c.pad, step: 6 }),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: below(c), yMax: c.H - c.pad, step: 6 }),
+    (c, w, hh, tk) => { const obs = tk.concat(c.crit); for (let y = c.pad; y <= c.H - c.pad - hh; y += 6) { const q = centred(c, y, w, hh, obs); if (q) return q; } return null; },
     (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
     scanCentred] });
   /* the hint stack: the free stretch along the bottom nearest the middle, as wide as that
@@ -2794,10 +3359,11 @@ export function createUI(game, engine) {
         if (y <= 0) continue;
         g = Math.max(g, gaps(c, y, y + hh, obs).map(([a2, b3]) => b3 - a2).sort((a2, b3) => b3 - a2)[0] || 0);
       }
-      // with no stretch wide enough anywhere, the line is cut to its first step so that it
-      // fits rather than stacking into a tall column
-      el.classList.toggle('tight', g < 170);
-      const w = Math.round(Math.min(680, c.W - 2 * c.pad - c.railW, Math.max(g, 150)));
+      // with no stretch wide enough anywhere (or on compact short-landscape phones), cut to first step
+      const wantTight = g < 170 || (mobRig.isActive() && (c.W < 440 || c.H <= 500));
+      if (el.classList.contains('tight') !== wantTight) el.classList.toggle('tight', wantTight);
+      const maxAllow = wantTight && c.H <= 500 && mobRig.isActive() ? Math.min(300, Math.max(g - 16, 150)) : 680;
+      const w = Math.round(Math.min(maxAllow, c.W - 2 * c.pad - (hud.classList.contains('mobile-compact') ? 0 : c.railW), Math.max(g - 8, 150)));
       if (el._mw !== w) { el.style.maxWidth = `${w}px`; el._mw = w; }
     },
     places: [
@@ -2806,33 +3372,87 @@ export function createUI(game, engine) {
       (c, w, hh, tk) => { const b2 = tk.find((r) => r.id === 'br' || r.id === 'fight'); return b2 ? centred(c, b2.y - hh - 8, w, hh, tk.concat(c.crit)) : null; },
       (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
       (c, w, hh, tk) => { const fb = tk.find((r) => r.id === 'fishbar'); return fb ? centred(c, fb.b + 10, w, hh, tk.concat(c.crit)) : null; },
-      // a short window keeps the middle for the play: the corner along the bottom first
-      (c, w, hh, tk) => { const f = tk.find((r) => r.id === 'fight'); return { x: c.pad, y: f ? f.y - hh - 8 : c.H - c.pad - hh }; },
-      (c, w, hh, tk) => { const b2 = tk.find((r) => r.id === 'rail'); return { x: Math.max(c.pad, c.W - c.pad - c.railW - w), y: c.H - c.pad - hh }; },
       scanCentred,
+      (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
+      (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.H - c.pad, step: 6 }),
+      (c, w, hh, tk) => { const f = tk.find((r) => r.id === 'fight'); const x = c.pad, y = f ? f.y - hh - 8 : c.H - c.pad - hh; return !tk.concat(c.crit).some((o) => overlaps(rect(x, y, w, hh), o)) ? { x, y } : null; },
+      (c, w, hh, tk) => { const x = Math.max(c.pad, c.W - c.pad - c.railW - w), y = c.H - c.pad - hh; return !tk.concat(c.crit).some((o) => overlaps(rect(x, y, w, hh), o)) ? { x, y } : null; },
       (c, w, hh, tk) => { const b2 = tk.find((r) => r.id === 'br' || r.id === 'fight'); return { x: Math.max(c.pad, (c.W - w) / 2), y: b2 ? Math.max(c.pad, b2.y - hh - 8) : c.H - c.pad - hh }; }] });
-  // toasts: under the top furniture (and under the fish bar when that is up)
-  layout.add({ el: toasts, rank: () => 5, when: () => toasts.children.length > 0, places: [
+  // toasts: under the top furniture (and under the fish bar when that is up), strictly avoiding PiP & target
+  layout.add({ el: toasts, rank: () => 5, when: () => toasts.children.length > 0 && !(hud.classList.contains('fighting') && (hud.classList.contains('narrow') || hud.classList.contains('short-landscape'))),
+    fit: (c, el) => {
+      while (el.children.length > 2) el.firstElementChild.remove();
+      const mw = Math.round(Math.min(c.W <= 420 ? 196 : (c.H <= 500 ? 228 : 390), c.W - 2 * c.pad));
+      if (el._mw !== mw) { el.style.maxWidth = `${mw}px`; el._mw = mw; }
+    },
+    places: [
+    (c, w, hh, tk) => scanClearBand(c, w, hh, tk.concat(c.crit), below(c), c.H - c.pad - hh, 4),
+    (c, w, hh, tk) => scanClearBand(c, w, hh, tk.concat(c.crit), c.pad, c.H - c.pad - hh, 4),
     (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
-    (c, w, hh, tk) => { const fb = tk.find((r) => r.id === 'fishbar'); return fb ? centred(c, fb.b + 8, w, hh, tk.concat(c.crit)) : null; },
-    (c, w, hh, tk) => centred(c, c.pad, w, hh, tk.concat(c.crit)),
-    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad }),
+    (c, w, hh, tk) => { const fb = tk.find((r) => r.id === 'fishbar'); return fb ? centred(c, fb.b + 10, w, hh, tk.concat(c.crit)) : null; },
     scanCentred,
-    (c, w, hh, tk) => { for (let y = c.pad; y <= c.H - c.pad - hh; y += 8) { const q = centred(c, y, w, hh, tk); if (q) return q; } return null; },
-    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk, { preferRight: false, yMin: Math.max(c.pad, c.tlB + 6), yMax: c.H - c.pad }),
+    (c, w, hh, tk) => {
+      let best = null, bestOv = 1e9;
+      for (let y = c.pad; y <= c.H - c.pad - hh; y += 6) {
+        const free = gaps(c, y, y + hh, tk).filter(([a2, b2]) => b2 - a2 >= w);
+        for (const [a2, b2] of free) {
+          for (const x of [Math.round((a2 + b2 - w) * 0.5), Math.ceil(a2), Math.floor(b2 - w)]) {
+            const r = rect(x, y, w, hh);
+            if (tk.some((o) => overlaps(r, o, 4))) continue;
+            let ov = 0;
+            for (const cr of c.crit) {
+              ov += Math.max(0, Math.min(r.r, cr.r) - Math.max(r.x, cr.x)) * Math.max(0, Math.min(r.b, cr.b) - Math.max(r.y, cr.y));
+            }
+            if (ov === 0) return { x, y };
+            if (ov < bestOv) { bestOv = ov; best = { x, y }; }
+          }
+        }
+      }
+      return best;
+    },
     (c, w, hh) => ({ x: Math.max(c.pad, (c.W - w) / 2), y: c.pad })] });
   // a new window size is a fresh start: every piece picks again from the top of its list
   window.addEventListener('resize', () => {
+    signal._sw = 0;
+    bumpHudGeom();
     for (const p of layout.pieces) p.cur = -1;
     if (hintKey) paintHint(hintKey);     // a narrower window carries fewer steps
   });
+  if (typeof ResizeObserver === 'function') {
+    const hudRo = new ResizeObserver(() => bumpHudGeom());
+    for (const fixedEl of [tl, ledger, rail.el, metabar.el]) {
+      if (fixedEl) hudRo.observe(fixedEl);
+    }
+  }
   const portraitNow = () => (root.clientWidth || engine.width) < (root.clientHeight || engine.height);
   const vis = (el) => el && el.isConnected && !el.classList.contains('hidden') && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
+  const setCls = (el, c, on) => {
+    const want = !!on;
+    if (el.classList.contains(c) !== want) el.classList.toggle(c, want);
+  };
+  const hudGeomCache = {
+    key: '',
+    fixedBase: [],
+    tlRect: null,
+    pipLabelW: 0,
+    pipLabelH: 0,
+    topB: 0,
+    tlB: 0,
+    railW: 66,
+    safeB: 0
+  };
 
   ui.update = (dt) => {
     bootFrame();
     clockT += dt; condT += dt;
-    if (clockT > 0.5) { clockT = 0; const cc = where.querySelector('.clockchip'); if (cc) cc.textContent = clockText(); }
+    if (clockT > 0.5) {
+      clockT = 0;
+      const cc = where.querySelector('.clockchip');
+      if (cc) {
+        const nextClock = clockText();
+        if (cc.textContent !== nextClock) cc.textContent = nextClock;
+      }
+    }
     if (condT > 1) { condT = 0; paintCond(); }
     ledgerT += dt;
     if (ledgerT > 1) { ledgerT = 0; if (game.state === 'play') renderLedger(); }
@@ -2845,30 +3465,34 @@ export function createUI(game, engine) {
     const shortLandscape = H <= 500 && W > H;
     const anyModal = !!(ui.modalOpen && root.querySelector('.modal'));
     if (ui.modalOpen !== anyModal) ui.modalOpen = anyModal;
-    hud.classList.toggle('modal-open', anyModal);
+    setCls(hud, 'modal-open', anyModal);
     const calmWait = !!(playing && m && ['waiting', 'settling', 'drift', 'retrieve', 'jig', 'drop'].includes(m.state));
-    hud.classList.toggle('calm-wait', calmWait);
-    hud.classList.toggle('fighting', !!(playing && m && m.state === 'fight'));
-    hud.classList.toggle('revealing', game.state === 'reveal' || !!(playing && m && m.state === 'landing'));
-    hud.classList.toggle('narrow', narrow);
-    hud.classList.toggle('portrait', portrait);
-    hud.classList.toggle('short-landscape', shortLandscape);
-    hud.classList.toggle('coarse', !!game.input.touch);
-    hud.classList.toggle('mobile-ui', !!game.input.touch);
-    for (const d of [rail, metabar]) d.el.classList.toggle('coarse', !!game.input.touch);
-    metabar.el.classList.toggle('tiny', narrow);
+    const fightingNow = !!(playing && m && m.state === 'fight');
+    const revealingNow = game.state === 'reveal' || !!(playing && m && m.state === 'landing');
+    const touchNow = !!game.input.touch;
+    setCls(hud, 'calm-wait', calmWait);
+    setCls(hud, 'fighting', fightingNow);
+    setCls(hud, 'land-focus', !!(fightingNow && m && m.fight && m.fight.canLand));
+    setCls(hud, 'revealing', revealingNow);
+    setCls(hud, 'narrow', narrow);
+    setCls(hud, 'portrait', portrait);
+    setCls(hud, 'short-landscape', shortLandscape);
+    setCls(hud, 'coarse', touchNow);
+    setCls(hud, 'mobile-ui', touchNow);
+    for (const d of [rail, metabar]) setCls(d.el, 'coarse', touchNow);
+    setCls(metabar.el, 'tiny', narrow);
     // the desk is for between casts: it steps aside while a fish is on a small screen
-    metabar.el.classList.toggle('hidden', !!(narrow && m && m.state === 'fight' && playing));
-    const mobCompact = !!(game.input.touch && (W <= 760 || H <= 500));
-    const railAutoPeekWanted = !!(game.input.touch && !mobCompact && playing && (shortLandscape || (m && m.state === 'fight')));
+    setCls(metabar.el, 'hidden', !!(narrow && fightingNow));
+    const mobCompact = !!(touchNow && (W <= 760 || H <= 500));
+    const railAutoPeekWanted = !!(touchNow && !mobCompact && playing && (shortLandscape || fightingNow));
     if (!railAutoPeekWanted) railForceOpen = false;
     const railAutoPeek = railAutoPeekWanted && !railForceOpen;
-    rail.el.classList.toggle('rail-peek', !mobCompact && (railCollapsed || railAutoPeek));
-    rail.el.classList.toggle('auto-peek', railAutoPeek);
-    rail.el.classList.toggle('short-grid', shortLandscape && !mobCompact);
-    const showRailToggle = !!(game.input.touch && !mobCompact && playing && !(narrow && m && m.state === 'fight'));
-    railToggle.classList.toggle('hidden', !showRailToggle);
-    railToggle.classList.toggle('auto-peek', railAutoPeekWanted);
+    setCls(rail.el, 'rail-peek', !mobCompact && (railCollapsed || railAutoPeek));
+    setCls(rail.el, 'auto-peek', railAutoPeek);
+    setCls(rail.el, 'short-grid', shortLandscape && !mobCompact);
+    const showRailToggle = !!(touchNow && !mobCompact && playing && !(narrow && fightingNow));
+    setCls(railToggle, 'hidden', !showRailToggle);
+    setCls(railToggle, 'auto-peek', railAutoPeekWanted);
     if (showRailToggle) {
       const collapsedNow = rail.el.classList.contains('rail-peek');
       const railTxt = collapsedNow
@@ -2880,32 +3504,45 @@ export function createUI(game, engine) {
     // counts them with the rest of the furniture instead of finding them in its way
     for (const id of ['tourney', 'so-chip']) {
       const el = document.getElementById(id);
-      if (el && el.parentElement !== tl) tl.append(el);
+      if (el && el.parentElement !== tl) {
+        tl.append(el);
+        bumpHudGeom();
+      }
     }
 
     // the inset's label under it, and the signal beside it (above it on a tall screen)
     const pip = game.lastPip;
     let pipC = null;
+    const sigLong = (signal.textContent || '').length > 6;
+    if (signal.classList.contains('long') !== sigLong) {
+      signal.classList.toggle('long', sigLong);
+      signal._sw = 0;
+    }
     if (pip && playing) {
       const cx = pip.center[0] * W, cy = (1 - pip.center[1]) * H, r = pip.radius * H;
       pipC = { cx, cy, r };
-      pipLabel.style.left = `${cx}px`; pipLabel.style.top = `${cy + r + 8}px`;
-      pipLabel.style.opacity = 1;
+      const sw = signal._sw || (signal._sw = signal.offsetWidth || 200);
+      const plTop = cy + r + 8;
+      if (pipLabel._lx == null || Math.abs(pipLabel._lx - cx) > 0.25) { pipLabel.style.left = `${cx}px`; pipLabel._lx = cx; }
+      if (pipLabel._ly == null || Math.abs(pipLabel._ly - plTop) > 0.25) { pipLabel.style.top = `${plTop}px`; pipLabel._ly = plTop; }
+      if (pipLabel._op !== 1) { pipLabel.style.opacity = 1; pipLabel._op = 1; }
       const PIPL = { float: ['漂相', 'Float'], lure: ['水下镜头', 'Lure cam'], fly: ['飞蝇', 'The fly'], hole: ['冰洞', 'Under the ice'], live: ['活饵', 'Live bait'] };
       const pl = PIPL[pip.label] || PIPL.lure;
       let extra = '';
       if (pip.label === 'float' && m && m.visibleSegs != null) extra = `<b>${T().floatSegs(m.visibleSegs)}</b>`;
       if (pip.label === 'fly' && m && m.drag != null) extra = `<b class="${m.drag > 0.55 ? 'bad' : ''}">${m.drag > 0.55 ? (zh ? '拖漂' : 'Dragging') : m.drag > 0.2 ? (zh ? '快拖了' : 'Drag coming') : (zh ? '自然漂' : 'Drag-free')}</b>`;
       const html = `${zh ? pl[0] : pl[1]}${extra}`;
-      if (pipLabel._h !== html) { pipLabel.innerHTML = html; pipLabel._h = html; }
-      const sw = signal.offsetWidth || 200;
-      if (portrait) { signal.style.left = `${cx}px`; signal.style.top = `${cy + r + 64}px`; }
-      else { signal.style.left = `${Math.max(sw / 2 + 12, cx - r - 24 - sw / 2)}px`; signal.style.top = `${cy}px`; }
+      if (pipLabel._h !== html) { pipLabel.innerHTML = html; pipLabel._h = html; bumpHudGeom(); }
+      const sx = portrait ? cx : Math.max(sw / 2 + 12, cx - r - 24 - sw / 2);
+      const sy = portrait ? cy + r + 64 : cy;
+      if (signal._sx == null || Math.abs(signal._sx - sx) > 0.25) { signal.style.left = `${sx}px`; signal._sx = sx; }
+      if (signal._sy == null || Math.abs(signal._sy - sy) > 0.25) { signal.style.top = `${sy}px`; signal._sy = sy; }
     } else {
-      pipLabel.style.opacity = 0;
-      signal.style.left = `${W * 0.5}px`; signal.style.top = `${H * 0.28}px`;
+      if (pipLabel._op !== 0) { pipLabel.style.opacity = 0; pipLabel._op = 0; }
+      const sx = W * 0.5, sy = H * 0.28;
+      if (signal._sx == null || Math.abs(signal._sx - sx) > 0.25) { signal.style.left = `${sx}px`; signal._sx = sx; }
+      if (signal._sy == null || Math.abs(signal._sy - sy) > 0.25) { signal.style.top = `${sy}px`; signal._sy = sy; }
     }
-    signal.classList.toggle('long', (signal.textContent || '').length > 6);
 
     // the fight: instrument card, fish bar, danger rim
     F.update(m, dt, W, H);
@@ -2913,22 +3550,69 @@ export function createUI(game, engine) {
       const f = m.fight;
       if (f.dragKg != null && f.dist > f.maxDist * 0.7 && !f.warned) { f.warned = true; ui.toast(zh ? '线快被拉光了。滚轮往上，把泄力调紧。' : 'Almost out of line. Scroll up to tighten the drag.', { tone: 'bad' }); }
     }
-    // reel box: gear dots and drag while a reel is working (the fight card has its own)
-    {
-      const tai = game.modeId === 'tai';
-      const show = playing && m && !tai && !narrow && ['retrieve', 'bite', 'jig', 'drop'].includes(m.state);
-      reelbox.classList.toggle('hidden', !show);
-      if (show) {
-        const g = game.reelGear;
-        const dots = [1, 2, 3, 4, 5].map((k) => `<i class="${k <= g ? 'on' : ''}"></i>`).join('');
-        const drag = m.drag != null ? `<span class="dg">${zh ? '泄力' : 'Drag'} <b>${m.drag.toFixed(1)}</b> kg</span>` : '';
-        const html = `<span class="k">${zh ? '收线速度' : 'Reel speed'}</span><span class="dots">${dots}</span>${drag}`;
-        if (reelbox._h !== html) { reelbox.innerHTML = html; reelbox._h = html; }
-      }
-    }
     // Mobile ergonomic thumb rig (strictly active only when input.touch === true)
     mobRig.update(dt, { W, H, playing, narrow, portrait });
     const useMob = mobRig.isActive();
+
+    // HUD Reel & Depth Control Bar: direct mouse/touch draggable sliders + click steppers
+    {
+      const tai = game.modeId === 'tai';
+      const raid = game.modeId === 'raid';
+      const st = m && m.state;
+      const validState = !!(m && !raid && !['casting', 'cast', 'striking', 'landing', 'reveal', 'drill', 'augerOut', 'hand', 'tipland'].includes(st));
+      const fightRoomOk = !fightingNow || (!shortLandscape && W >= 1060 && !tai);
+      const show = !!(playing && validState && !narrow && !useMob && fightRoomOk);
+      if (reelbox.classList.contains('hidden') !== !show) {
+        setCls(reelbox, 'hidden', !show);
+        bumpHudGeom();
+      }
+      if (show) {
+        const showGearDrag = !tai;
+        const showDepth = !fightingNow && !(game.modeId === 'sea' && m.rig === 'topwater');
+        const visSig = `${showGearDrag ? 1 : 0}|${showDepth ? 1 : 0}`;
+        if (reelbox._visSig !== visSig) {
+          reelbox._visSig = visSig;
+          setCls(rbGearGrp, 'hidden', !showGearDrag);
+          setCls(rbDragGrp, 'hidden', !showGearDrag);
+          setCls(rbDepthGrp, 'hidden', !showDepth);
+          bumpHudGeom();
+        }
+        if (showGearDrag) {
+          const gLbl = zh ? '速比' : 'Gear';
+          if (rbGearLbl._t !== gLbl) { rbGearLbl.textContent = gLbl; rbGearLbl._t = gLbl; }
+          const g = clamp(game.reelGear || 3, 1, 5);
+          if (!rbGearSlider._dragging && +rbGearSlider.value !== g) rbGearSlider.value = String(g);
+          const gTxt = `G${g}`;
+          if (rbGearVal._t !== gTxt) { rbGearVal.textContent = gTxt; rbGearVal._t = gTxt; }
+
+          const dLbl = zh ? '泄力' : 'Drag';
+          if (rbDragLbl._t !== dLbl) { rbDragLbl.textContent = dLbl; rbDragLbl._t = dLbl; }
+          const frac = game.dragFrac ? game.dragFrac() : 0.45;
+          const pct = Math.round(clamp(frac * 100, 15, 90));
+          if (!rbDragSlider._dragging && Math.abs(+rbDragSlider.value - pct) >= 1) rbDragSlider.value = String(pct);
+          const ln = lineFor(game.modeId);
+          const dKg = (m.fight && m.fight.dragKg != null) ? m.fight.dragKg : (typeof m.drag === 'number' ? m.drag : ((ln ? ln.breakKg : 8) * frac));
+          const dTxt = `${dKg.toFixed(1)}kg`;
+          if (rbDragVal._t !== dTxt) { rbDragVal.textContent = dTxt; rbDragVal._t = dTxt; }
+        }
+        if (showDepth) {
+          const dpLbl = zh ? '钓深' : 'Depth';
+          if (rbDepthLbl._t !== dpLbl) { rbDepthLbl.textContent = dpLbl; rbDepthLbl._t = dpLbl; }
+          const bnd = depthBoundsForMode(game);
+          const bSig = `${bnd.min}|${bnd.max}|${bnd.step}`;
+          if (rbDepthSlider._bSig !== bSig) {
+            rbDepthSlider._bSig = bSig;
+            rbDepthSlider.min = String(bnd.min);
+            rbDepthSlider.max = String(bnd.max);
+            rbDepthSlider.step = String(bnd.step);
+          }
+          const depM = getModeTargetDepth(game);
+          if (!rbDepthSlider._dragging && Math.abs(+rbDepthSlider.value - depM) >= 0.05) rbDepthSlider.value = depM.toFixed(1);
+          const dpTxt = `${depM.toFixed(1)}m`;
+          if (rbDepthVal._t !== dpTxt) { rbDepthVal.textContent = dpTxt; rbDepthVal._t = dpTxt; }
+        }
+      }
+    }
 
     // 提杆: the dial and the big button, whenever a bite could be on the hook
     let biteNow = false, armed = false;
@@ -2940,9 +3624,9 @@ export function createUI(game, engine) {
       // every method gets the button: 提杆 on the float, 刺鱼 on lure/jig/fly bite, AND 投鱼叉/下搭钩/下抄网 when ready to land!
       biteNow = !tai && (st === 'bite' || (game.modeId === 'fly' && m && m.rise && m.rise.phase === 'sip'));
       armed = playing && (landReady || (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) || biteNow);
-      strikeBtn.classList.toggle('hidden', !armed || useMob);
-      strikeBtn.classList.toggle('bite', !!biteNow || landReady);
-      strikeBtn.classList.toggle('land-ready', landReady);
+      setCls(strikeBtn, 'hidden', !armed || useMob);
+      setCls(strikeBtn, 'bite', !!biteNow || landReady);
+      setCls(strikeBtn, 'land-ready', landReady);
       if (armed && !useMob) {
         let word;
         if (landReady) {
@@ -2953,14 +3637,14 @@ export function createUI(game, engine) {
         } else {
           word = biteNow ? (zh ? '刺鱼' : 'Set!') : st === 'striking' ? (zh ? '扬竿' : 'Lift') : (zh ? '提杆' : 'Strike');
         }
-        const key = game.input.touch ? '' : (landReady || (biteNow && game.modeId !== 'fly')) ? (zh ? '空格' : 'Space') : (zh ? '左键' : 'Click');
-        if (strikeBtn._w !== word + key) { strikeBtn.querySelector('.w').textContent = word; strikeBtn.querySelector('.k').textContent = key; strikeBtn.querySelector('.k').classList.toggle('hidden', !key); strikeBtn._w = word + key; strikeBtn.setAttribute('aria-label', word); }
-        strikeBtn.classList.toggle('hot', st === 'striking' || landReady);
-        strikeBtn.classList.toggle('nib', !landReady && !!(m.signal && m.signal.type === 'dian'));
+        const key = touchNow ? '' : (landReady || (biteNow && game.modeId !== 'fly')) ? (zh ? '空格' : 'Space') : (zh ? '左键' : 'Click');
+        if (strikeBtn._w !== word + key) { strikeBtn.querySelector('.w').textContent = word; strikeBtn.querySelector('.k').textContent = key; setCls(strikeBtn.querySelector('.k'), 'hidden', !key); strikeBtn._w = word + key; strikeBtn.setAttribute('aria-label', word); }
+        setCls(strikeBtn, 'hot', st === 'striking' || landReady);
+        setCls(strikeBtn, 'nib', !landReady && !!(m.signal && m.signal.type === 'dian'));
       }
       const sg = m && m.signal;
-      const showMeter = armed && !!(m.pending || m.strikeEl) && (sg || m.strikeEl);
-      strikeMeter.classList.toggle('hidden', !showMeter);
+      const showMeter = armed && !useMob && !!(m.pending || m.strikeEl) && (sg || m.strikeEl);
+      setCls(strikeMeter, 'hidden', !showMeter);
       if (showMeter) {
         const fill = strikeMeter.querySelector('.fill'), band = strikeMeter.querySelector('.band'), cap = strikeMeter.querySelector('.cap');
         const AL = 244;  // arc length of the dial, in viewBox units
@@ -2977,12 +3661,12 @@ export function createUI(game, engine) {
         const inWin = b0 >= 0 && u >= b0 && u <= b1;
         fill.style.stroke = el === 'clean' ? '#8fd0a8' : el ? '#d0554a' : inWin ? '#f0d49a' : '#f5f2ea';
         cap.textContent = el === 'clean' ? (zh ? '中鱼' : 'Hooked') : el === 'early' ? (zh ? '太早' : 'Too early') : el === 'late' ? (zh ? '太晚' : 'Too late') : el === 'nibble' ? (zh ? '只是小抖，别动' : 'A nibble: hold') : sg && sg.type === 'dian' ? (zh ? '小点，别动' : 'A nibble: wait') : sg ? (inWin ? (zh ? '就是现在，提！' : 'Now: lift!') : (zh ? '顿口来了' : 'A bite is coming')) : '';
-        cap.classList.toggle('bad', el === 'early' || el === 'late' || el === 'nibble');
-        strikeMeter.classList.toggle('now', inWin && !el);
+        setCls(cap, 'bad', el === 'early' || el === 'late' || el === 'nibble');
+        setCls(strikeMeter, 'now', inWin && !el);
       }
     }
     // touch buttons follow what the moment needs (superseded by mobRig when active)
-    if (!useMob && game.input.touch && playing && m) {
+    if (!useMob && touchNow && playing && m) {
       let sp = null, tw = null;
       if (m.fight && m.fight.canLand) {
         const lt = game.landingToolFor ? game.landingToolFor(m.fight.c) : (game.canSwing(m.fight.c) ? 'swing' : 'net');
@@ -2995,42 +3679,47 @@ export function createUI(game, engine) {
       if (game.modeId === 'lure' && m.state === 'retrieve') tw = zh ? '抽竿' : 'Twitch';
       if (game.modeId === 'sea' && (m.state === 'jig' || m.state === 'bite')) tw = zh ? '抽' : 'Jig';
       const lo = (game.modeId === 'lure' && m.state === 'retrieve') || (game.modeId === 'sea' && ['jig', 'drop'].includes(m.state)) ? (zh ? '按住放线' : 'Hold: let out') : null;
-      tLet.classList.toggle('hidden', !lo); tLet.textContent = lo || '';
-      touchbar.classList.toggle('hidden', !sp && !tw && !lo);
-      tSpace.classList.toggle('hidden', !sp); tSpace.textContent = sp || '';
-      tSpace.classList.toggle('land', !!(m.fight && m.fight.canLand));
-      tTwitch.classList.toggle('hidden', !tw); tTwitch.textContent = tw || '';
-    } else touchbar.classList.add('hidden');
+      setCls(tLet, 'hidden', !lo); if (tLet.textContent !== (lo || '')) tLet.textContent = lo || '';
+      setCls(touchbar, 'hidden', !sp && !tw && !lo);
+      setCls(tSpace, 'hidden', !sp); if (tSpace.textContent !== (sp || '')) tSpace.textContent = sp || '';
+      setCls(tSpace, 'land', !!(m.fight && m.fight.canLand));
+      setCls(tTwitch, 'hidden', !tw); if (tTwitch.textContent !== (tw || '')) tTwitch.textContent = tw || '';
+    } else setCls(touchbar, 'hidden', true);
     // chum status
     {
       const balls = game.chum && game.chum.balls ? game.chum.balls.filter((b) => game.time - b.t < 300) : [];
-      const show = balls.length && playing;
-      chumChip.classList.toggle('hidden', !show);
+      const show = !!(balls.length && playing);
+      if (chumChip.classList.contains('hidden') !== !show) {
+        chumChip.classList.toggle('hidden', !show);
+        bumpHudGeom();
+      }
       if (show) {
         const bp = m && m.baitPos ? m.baitPos() : null;
         const here = bp ? game.chumAt(bp) : 0;
         const age = game.time - balls[balls.length - 1].t;
         const state = age < 25 ? (zh ? '鱼在聚' : 'Fish gathering') : age > 200 ? (zh ? '窝子快散了' : 'Fading') : (zh ? '鱼在吃窝' : 'Fish feeding');
-        chumChip.querySelector('i').style.setProperty('--k', (here * 100).toFixed(0) + '%');
-        chumChip.querySelector('span').textContent = bp
+        const kStr = (here * 100).toFixed(0) + '%';
+        if (chumChip._k !== kStr) { chumChip.querySelector('i').style.setProperty('--k', kStr); chumChip._k = kStr; }
+        const cTxt = bp
           ? `${zh ? '窝子' : 'Chum'} · ${state} · ${here > 0.15 ? (zh ? `钓组在窝里 ${Math.round(here * 100)}%` : `bait on the spot ${Math.round(here * 100)}%`) : (zh ? '钓组不在窝子上' : 'bait is off the spot')}`
           : `${zh ? '窝子' : 'Chum'} · ${state}`;
-        chumChip.classList.toggle('off', !!bp && here <= 0.15);
+        if (chumChip._txt !== cTxt) { chumChip.querySelector('span').textContent = cTxt; chumChip._txt = cTxt; bumpHudGeom(); }
+        setCls(chumChip, 'off', !!bp && here <= 0.15);
       }
     }
     // the sounder at sea; on a short window it shrinks toward its right edge, so the inset the
     // sea module puts beside it never ends up underneath it
     // the sounder finds fish; with one on the line a small screen needs the room instead
-    const sea = game.modeId === 'sea' && playing && !((narrow || shortLandscape) && m && m.state === 'fight');
-    sonar.classList.toggle('hidden', !sea);
+    const sea = game.modeId === 'sea' && playing && !((narrow || shortLandscape) && fightingNow);
+    setCls(sonar, 'hidden', !sea);
     if (sea && m) {
       sonarView.draw(m, dt);
     }
     // the flasher is how you find the fish; once one is on the line a small screen needs the
     // room for the fight instead
     // Live 4-state bamboo-net targeting pill at Neighbor's Pond ('raid' mode)
-    const raidOn = game.modeId === 'raid' && playing && m && m.raidStatus;
-    raidHud.classList.toggle('hidden', !raidOn);
+    const raidOn = !!(game.modeId === 'raid' && playing && m && m.raidStatus);
+    setCls(raidHud, 'hidden', !raidOn);
     if (raidOn) {
       const rs = m.raidStatus;
       const spObj = rs.fishId && SPECIES[rs.fishId];
@@ -3056,9 +3745,9 @@ export function createUI(game, engine) {
       if (raidHud.textContent !== rTxt) raidHud.textContent = rTxt;
     }
 
-    const ice = game.modeId === 'ice' && playing && m && m.flasher && !['drill', 'augerOut', 'hand', 'tipland'].includes(m.state)
-      && !(narrow && m.state === 'fight');
-    flasher.classList.toggle('hidden', !ice);
+    const ice = !!(game.modeId === 'ice' && playing && m && m.flasher && !['drill', 'augerOut', 'hand', 'tipland'].includes(m.state)
+      && !((narrow || shortLandscape) && fightingNow));
+    setCls(flasher, 'hidden', !ice);
     if (ice) drawFlasher(m.flasher, dt);
 
     if (hud.classList.contains('dim')) return;
@@ -3069,9 +3758,7 @@ export function createUI(game, engine) {
     if (pipC) crit.push(rect(pipC.cx - pipC.r - 4, pipC.cy - pipC.r - 4, pipC.r * 2 + 8, pipC.r * 2 + 8));
     if (playing && m && game.camera) {
       const p = m.fight && m.fishPos ? m.fishPos : (m.floatPos || m.lurePos || (m.baitPos && m.baitPos()));
-      // a mode that has not placed its float or lure yet keeps a vector at the origin: that
-      // is not a fish, and it must not push the HUD about
-      if (p && p.isVector3 && (p.x || p.y || p.z)) {
+      if (p && p.isVector3) {
         const q = V1.copy(p).project(game.camera);
         if (q.z < 1 && Math.abs(q.x) < 1.1 && Math.abs(q.y) < 1.1) {
           const x = (q.x + 1) / 2 * W, y = (1 - q.y) / 2 * H, s = Math.max(48, H * 0.085);
@@ -3093,97 +3780,180 @@ export function createUI(game, engine) {
       }
     }
     const pad = narrow ? 10 : 16;
-    // the ledger: top right, or the whole top row on a narrow screen
-    ledger.classList.toggle('row', narrow);
-    const lr = ledger.getBoundingClientRect();
-    // the desk bar: a row of big buttons under the purse, right-aligned, wrapping to fit
-    // on a tall screen the whole width is its own: the column moves below it anyway
-    metabar.fit(Math.round(narrow || portrait ? W - 2 * pad : Math.min(W * 0.58, W - 2 * pad)));
-    const mbTop = Math.round(lr.bottom + (narrow ? 6 : 10));
-    if (metabar._top !== mbTop) { metabar.el.style.top = `${mbTop}px`; metabar._top = mbTop; }
-    // with the desk bar away (a fight on a phone) the column hangs from the purse instead
-    const mbOn = vis(metabar.el) && metabar.el.offsetWidth > 2;
-    const mbr = mbOn ? rectOf(metabar.el) : rect(W - pad, lr.bottom, 0, 0);
-    /* the water dock keeps clear of the inset: where there is no width beside it, the dock
-       stacks its labels under the glyphs rather than reach across the play */
     const dockRoom = Math.round(W - pad - (pipC ? Math.min(W, pipC.cx + pipC.r + 10) : 0));
-    /* judged on the column's WIDE width, remembered while it is wide: a stacked column is narrow
-       enough to fit, so judging the current width flipped it back and forth every frame (the
-       dock jerking between its two shapes while the inset was up). It also waits a moment
-       before going wide again, so an inset sliding past does not make it pump. */
-    if (!rail.el.classList.contains('tiny')) rail._wideW = rail.el.offsetWidth;
-    const wantTiny = narrow || ((rail._wideW || 0) > dockRoom - 8 && dockRoom > 40);
-    if (wantTiny) { rail._wideT = 0; rail.el.classList.add('tiny'); }
-    else if (rail.el.classList.contains('tiny') && (rail._wideT = (rail._wideT || 0) + dt) > 0.6 && (rail._wideW || 0) < dockRoom - 24) rail.el.classList.remove('tiny');
-    const railW = Math.max(56, rail.el.offsetWidth) + 10;
-    // a tall or narrow screen stacks: the column goes below the desk bar, never under it
-    const tlTop2 = narrow || portrait ? Math.round(mbr.b + 6) : pad;
-    if (tl._top !== tlTop2) { tl.style.top = `${tlTop2}px`; tl._top = tlTop2; }
-    const tlMax = Math.round(narrow ? W - 2 * pad - railW : Math.max(220, W - Math.max(lr.width, mbr.r - mbr.x) - 3 * pad - 12));
-    if (tl._mw !== tlMax) { tl.style.maxWidth = `${tlMax}px`; tl._mw = tlMax; }
-    /* the top-left column must not reach the inset: on a short or narrow window it gives up
-       the tackle chip first, then 钓况, rather than sitting over the float's close-up */
+
+    // Check delayed hysteresis timers before deciding whether cached HUD geometry is still valid
     {
-      const over = () => {
-        const b = tl.getBoundingClientRect();
-        return crit.some((c) => b.left < c.r - 4 && b.right > c.x + 4 && b.top < c.b - 4 && b.bottom > c.y - 2);
-      };
-      if (over()) {
-        tl._free = 0;
-        // give things up until it clears, in this frame: the column must never sit on the play
-        for (const k of ['lean', 'lean2', 'lean3']) { if (!over()) break; tl.classList.add(k); }
-      } else if (tl.classList.contains('lean') && (tl._free = (tl._free || 0) + dt) > 1.5) { tl.classList.remove('lean', 'lean2', 'lean3'); tl._free = 0; }
-    }
-    // the water dock: between the desk bar and the action corner, folding to fit
-    const bandTop = Math.round(mbr.b + 12);
-    // the sounder sits to the left of the dock: only stop above it if their horizontal columns actually overlap
-    const mobObs = mobRig.obstacles(rect);
-    const mobR = mobObs.find((o) => o.id === 'br');
-    const safeB = game.input.touch ? mobRig.insets().bottom : 0;
-    const sr = vis(sonar) ? rectOf(sonar) : null;
-    const railLeft = W - 12 - rail.el.offsetWidth;
-    const bandBot = Math.round(Math.min(mobR ? mobR.y - 12 : H - pad - safeB - (game.input.touch ? 96 : 100) - 14, sr && sr.r > railLeft + 2 ? sr.y - 12 : 1e4));
-    rail.fit(Math.max(60, bandBot - bandTop));
-    const rh = rail.el.offsetHeight;
-    const rtop = Math.round(bandTop + Math.max(0, (bandBot - bandTop - rh) / 2));
-    if (rail._top !== rtop) { rail.el.style.top = `${rtop}px`; rail._top = rtop; }
-    for (const d of [rail, metabar]) {
-      if (d.more.classList.contains('hidden')) continue;
-      const mb = d.el.querySelector('.act.more');
-      if (!mb) continue;
-      const b = mb.getBoundingClientRect(), mh = d.more.offsetHeight, mw = d.more.offsetWidth;
-      if (d.axis === 'col') {
-        d.more.style.right = `${Math.round(W - b.left + 10)}px`;
-        d.more.style.top = `${Math.round(clamp(b.bottom - mh, pad, H - pad - mh))}px`;
-      } else {
-        d.more.style.right = `${Math.round(clamp(W - b.right, pad, W - pad - mw))}px`;
-        d.more.style.top = `${Math.round(clamp(b.bottom + 8, pad, H - pad - mh))}px`;
+      const curTiny = rail.el.classList.contains('tiny');
+      const wantTinyPre = narrow || ((rail._wideW || 0) > dockRoom - 8 && dockRoom > 40);
+      if (curTiny && !wantTinyPre && (rail._wideW || 0) < dockRoom - 24) {
+        rail._wideT = (rail._wideT || 0) + dt;
+        if (rail._wideT > 0.6) {
+          rail.el.classList.remove('tiny');
+          bumpHudGeom();
+        }
+      } else if (wantTinyPre) {
+        rail._wideT = 0;
+        if (!curTiny) {
+          rail.el.classList.add('tiny');
+          bumpHudGeom();
+        }
       }
     }
-    const tlr = tl.getBoundingClientRect();
-    const fixed = [rectOf(tl), rectOf(ledger)];
-    const rr = rectOf(rail.el); rr.id = 'rail';
-    if (rr.r - rr.x > 2) fixed.push(rr);
-    if (!railToggle.classList.contains('hidden')) {
-      const rtRight = rr.r > 2 ? clamp(W - rr.r, 10, Math.max(10, W - 130)) : 12;
-      const rtTop = rr.b > 2 ? Math.max(mbr.b + 6, rr.y - 42) : Math.max(mbr.b + 8, 96);
-      railToggle.style.top = `${Math.round(rtTop)}px`;
-      railToggle.style.right = `${Math.round(rtRight)}px`;
-      fixed.push(rectOf(railToggle));
+
+    const pipQX = pipC ? Math.round(pipC.cx / 8) : -1;
+    const pipQY = pipC ? Math.round(pipC.cy / 8) : -1;
+    const pipQR = pipC ? Math.round(pipC.r / 8) : 0;
+    const railTiny = rail.el.classList.contains('tiny');
+    const railPeek = rail.el.classList.contains('rail-peek');
+    const devChipEl = document.getElementById('devchip');
+    const devStatsEl = document.getElementById('devstats');
+    const moreOpen = !rail.more.classList.contains('hidden') || !metabar.more.classList.contains('hidden');
+    const makeHudKey = (tinyFlag) => `${W}|${H}|${narrow ? 1 : 0}|${portrait ? 1 : 0}|${shortLandscape ? 1 : 0}|${game.modeId || ''}|${m ? m.state : ''}|${fightingNow ? 1 : 0}|${revealingNow ? 1 : 0}|${touchNow ? 1 : 0}|${pipQX}|${pipQY}|${pipQR}|${tinyFlag ? 1 : 0}|${railPeek ? 1 : 0}|${rail.el.className}|${sea ? 1 : 0}|${showRailToggle ? 1 : 0}|${card.classList.contains('on') ? 1 : 0}|${chumChip.classList.contains('hidden') ? 0 : 1}|${tl.childElementCount}|${devChipEl ? 1 : 0}|${devStatsEl && !devStatsEl.classList.contains('hidden') ? 1 : 0}|${hudGeomRev}`;
+    const hudKey = makeHudKey(railTiny);
+
+    // Validate top-left column overlap against crit using cached rect in pure JS (0 DOM reads!)
+    if (!moreOpen && hudGeomCache.key === hudKey && hudGeomCache.tlRect) {
+      const tb = hudGeomCache.tlRect;
+      const overCached = crit.some((c) => tb.x < c.r - 4 && tb.r > c.x + 4 && tb.y < c.b - 4 && tb.b > c.y - 2);
+      if (overCached) {
+        hudGeomCache.key = '';
+      } else if (tl.classList.contains('lean')) {
+        tl._free = (tl._free || 0) + dt;
+        if (tl._free > 1.5) {
+          tl.classList.remove('lean', 'lean2', 'lean3');
+          tl._free = 0;
+          hudGeomCache.key = '';
+        }
+      }
     }
-    if (vis(metabar.el)) { const m2 = rectOf(metabar.el); m2.id = 'metabar'; fixed.push(m2); }
-    if (vis(card) && card.classList.contains('on')) fixed.push(rectOf(card));
-    for (const mo of mobObs) fixed.push(mo);
-    for (const el of [pipLabel, rail.more, metabar.more, document.getElementById('devchip'), document.getElementById('devstats')]) if (vis(el) && (el !== pipLabel || +pipLabel.style.opacity > 0)) fixed.push(rectOf(el));
-    const ctx = { W, H, pad: pad + Math.round(safeB * 0.25), crit, soft, taken: fixed, topB: Math.max(mbr.b, narrow ? tlr.bottom : Math.min(tlr.bottom, mbr.b)), tlB: tlr.bottom, railW };
+
+    if (moreOpen || hudGeomCache.key !== hudKey) {
+      // Cache miss (resize / mode / fighting / 8px PiP step / content update): measure & write once
+      setCls(ledger, 'row', narrow);
+      const lr = ledger.getBoundingClientRect();
+      metabar.fit(Math.round(narrow || portrait ? W - 2 * pad : Math.min(W * 0.58, W - 2 * pad)));
+      const mbTop = Math.round(lr.bottom + (narrow ? 6 : 10));
+      if (metabar._top !== mbTop) { metabar.el.style.top = `${mbTop}px`; metabar._top = mbTop; }
+      const mbOn = vis(metabar.el) && metabar.el.offsetWidth > 2;
+      const mbr = mbOn ? rectOf(metabar.el) : rect(W - pad, lr.bottom, 0, 0);
+
+      if (!rail.el.classList.contains('tiny')) rail._wideW = rail.el.offsetWidth;
+      const wantTiny = narrow || ((rail._wideW || 0) > dockRoom - 8 && dockRoom > 40);
+      if (wantTiny && !rail.el.classList.contains('tiny')) { rail._wideT = 0; rail.el.classList.add('tiny'); }
+      const railW = Math.max(56, rail.el.offsetWidth) + 10;
+
+      const tlTop2 = narrow || portrait ? Math.round(mbr.b + 6) : pad;
+      if (tl._top !== tlTop2) { tl.style.top = `${tlTop2}px`; tl._top = tlTop2; }
+      const tlMax = Math.round(narrow ? W - 2 * pad - railW : Math.max(220, W - Math.max(lr.width, mbr.r - mbr.x) - 3 * pad - 12));
+      if (tl._mw !== tlMax) { tl.style.maxWidth = `${tlMax}px`; tl._mw = tlMax; }
+
+      {
+        const over = () => {
+          const b = tl.getBoundingClientRect();
+          return crit.some((c) => b.left < c.r - 4 && b.right > c.x + 4 && b.top < c.b - 4 && b.bottom > c.y - 2);
+        };
+        if (over()) {
+          tl._free = 0;
+          for (const k of ['lean', 'lean2', 'lean3']) { if (!over()) break; tl.classList.add(k); }
+        }
+      }
+
+      const bandTop = Math.round(mbr.b + 12);
+      const mobObs = mobRig.obstacles(rect);
+      const mobR = mobObs.find((o) => o.id === 'br');
+      const safeB = touchNow ? mobRig.insets().bottom : 0;
+      const sr = vis(sonar) ? rectOf(sonar) : null;
+      const railLeft = W - 12 - rail.el.offsetWidth;
+      const bandBot = Math.round(Math.min(mobR ? mobR.y - 12 : H - pad - safeB - (touchNow ? 96 : 100) - 14, sr && sr.r > railLeft + 2 ? sr.y - 12 : 1e4));
+      rail.fit(Math.max(60, bandBot - bandTop));
+      const rh = rail.el.offsetHeight;
+      const rtop = Math.round(bandTop + Math.max(0, (bandBot - bandTop - rh) / 2));
+      if (rail._top !== rtop) { rail.el.style.top = `${rtop}px`; rail._top = rtop; }
+
+      for (const d of [rail, metabar]) {
+        if (d.more.classList.contains('hidden')) continue;
+        const mb = d.el.querySelector('.act.more');
+        if (!mb) continue;
+        const b = mb.getBoundingClientRect(), mh = d.more.offsetHeight, mw = d.more.offsetWidth;
+        if (d.axis === 'col') {
+          d.more.style.right = `${Math.round(W - b.left + 10)}px`;
+          d.more.style.top = `${Math.round(clamp(b.bottom - mh, pad, H - pad - mh))}px`;
+        } else {
+          d.more.style.right = `${Math.round(clamp(W - b.right, pad, W - pad - mw))}px`;
+          d.more.style.top = `${Math.round(clamp(b.bottom + 8, pad, H - pad - mh))}px`;
+        }
+      }
+
+      const tlr = tl.getBoundingClientRect();
+      const tlBox = { x: tlr.left, y: tlr.top, r: tlr.right, b: tlr.bottom };
+      const fixedBase = [tlBox, rectOf(ledger)];
+      const rr = rectOf(rail.el); rr.id = 'rail';
+      if (rr.r - rr.x > 2) fixedBase.push(rr);
+      if (!railToggle.classList.contains('hidden')) {
+        const rtRight = rr.r > 2 ? clamp(W - rr.r, 10, Math.max(10, W - 130)) : 12;
+        const rtTop = rr.b > 2 ? Math.max(mbr.b + 6, rr.y - 42) : Math.max(mbr.b + 8, 96);
+        railToggle.style.top = `${Math.round(rtTop)}px`;
+        railToggle.style.right = `${Math.round(rtRight)}px`;
+        fixedBase.push(rectOf(railToggle));
+      }
+      if (mbOn) { const m2 = { ...mbr, id: 'metabar' }; fixedBase.push(m2); }
+      if (card.classList.contains('on') && vis(card)) fixedBase.push(rectOf(card));
+      for (const mo of mobObs) fixedBase.push(mo);
+      for (const el of [rail.more, metabar.more, devChipEl, devStatsEl]) {
+        if (vis(el)) fixedBase.push(rectOf(el));
+      }
+
+      let pipW = 0, pipH = 0;
+      if (pipLabel._op > 0 && vis(pipLabel)) {
+        const pr = pipLabel.getBoundingClientRect();
+        pipW = pr.width;
+        pipH = pr.height;
+      }
+
+      hudGeomCache.key = makeHudKey(rail.el.classList.contains('tiny'));
+      hudGeomCache.fixedBase = fixedBase;
+      hudGeomCache.tlRect = tlBox;
+      hudGeomCache.pipLabelW = pipW;
+      hudGeomCache.pipLabelH = pipH;
+      hudGeomCache.topB = Math.max(mbr.b, narrow ? tlr.bottom : Math.min(tlr.bottom, mbr.b));
+      hudGeomCache.tlB = tlr.bottom;
+      hudGeomCache.railW = railW;
+      hudGeomCache.safeB = safeB;
+    }
+
+    const fixed = hudGeomCache.fixedBase.slice();
+    let pipRect = null;
+    if (pipC && pipLabel._op > 0 && hudGeomCache.pipLabelW > 0) {
+      pipRect = rect(
+        pipC.cx - hudGeomCache.pipLabelW * 0.5,
+        pipC.cy + pipC.r + 8,
+        hudGeomCache.pipLabelW,
+        hudGeomCache.pipLabelH
+      );
+      fixed.push(pipRect);
+    }
+
+    const ctx = {
+      W,
+      H,
+      pad: pad + Math.round(hudGeomCache.safeB * 0.25),
+      crit,
+      soft,
+      taken: fixed,
+      topB: hudGeomCache.topB,
+      tlB: hudGeomCache.tlB,
+      railW: hudGeomCache.railW
+    };
     layout.solve(dt, ctx);
     // the inset's caption gives way to the float itself, and to anything the layout had to
     // put on top of it
-    if (+pipLabel.style.opacity > 0) {
-      const b = rectOf(pipLabel);
-      const hits = (o) => o && b.x < o.r && b.r > o.x && b.y < o.b && b.b > o.y;
-      pipLabel.classList.toggle('shy', hits(targetR) || layout.pieces.some((p) => p.rect && hits(p.rect)));
-    } else pipLabel.classList.remove('shy');
+    if (pipRect) {
+      const hits = (o) => o && pipRect.x < o.r && pipRect.r > o.x && pipRect.y < o.b && pipRect.b > o.y;
+      setCls(pipLabel, 'shy', hits(targetR) || layout.pieces.some((p) => p.rect && hits(p.rect)));
+    } else {
+      setCls(pipLabel, 'shy', false);
+    }
     // the tutorial's ring round the thing the step is about
     coach.update(dt, W, H, (sel) => {
       if (sel === 'pip') return pipC ? { x: pipC.cx - pipC.r, y: pipC.cy - pipC.r, w: pipC.r * 2, h: pipC.r * 2 } : null;

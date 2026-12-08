@@ -1131,7 +1131,7 @@ export const DISH_CARD_MAP = {
   daizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
 };
 
-/* Stems of all 482 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
+/* Stems of all 494 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
 export const OPTIONAL_CUSTOM_STEMS = new Set([
   'academy_fly_loop_cast', 'academy_ice_hole_underwater', 'academy_lure_water_columns', 'academy_pump_and_wind',
   'academy_sea_sonar_layers', 'academy_tai_float_tuning', 'ach_allwater', 'ach_aquarium',
@@ -1296,7 +1296,14 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'trident_tigold_fluted_prong_metal_uv', 'trident_collar_sapphire_diamond_knurl_normal_map',
   // Pack K6: Water-Edge Foreground Wet Cedar, Mossy Bluestone Curb & Stream Cobble Maps
   'shore_wet_weathered_cedar_plank_albedo', 'shore_wet_weathered_cedar_plank_normal_map',
-  'shore_wet_mossy_bluestone_curb_albedo', 'shore_wet_stream_cobble_moss_normal_map'
+  'shore_wet_mossy_bluestone_curb_albedo', 'shore_wet_stream_cobble_moss_normal_map',
+  // Bedtime Pack 1 ~ 3: Underwater Curios, Legendary Encounters, Social Feast/Co-op/Chronicle & Curios Header
+  'curio_junk_checkered_rag', 'curio_junk_striped_sock',
+  'curio_junk_translucent_bag', 'curio_junk_summer_slipper',
+  'curio_junk_dented_soda_can', 'curio_junk_clean_fish_bones',
+  'curio_special_ocean_shiba_buoy', 'curio_special_abyssal_lurker_shadow',
+  'social_courtyard_feast_table_banner', 'social_coop_friends_angling_banner',
+  'social_pond_raid_chronicle_banner', 'dex_curios_medal_cabinet_header'
 ]);
 export const KNOWN_JPG_ASSETS = OPTIONAL_CUSTOM_STEMS;
 
@@ -1332,8 +1339,58 @@ export const NIGHT_BISTRO_LANTERNS_URL = `${DIR}night_bistro_lantern_cluster_sli
 export const INDOOR_GIANT_TANK_MURAL_URL = `${DIR}indoor_giant_tank_backwall_mural_slimshi.jpg`;
 export const PRIVATE_POND_MOON_GATE_URL = `${DIR}private_pond_moon_gate_scene_slimshi.jpg`;
 export const DEX_HEADER_NATURALIST_URL = `${DIR}dex_header_naturalist_scroll_slimshi.jpg`;
+export const DEX_CURIOS_HEADER_URL = `${DIR}dex_curios_medal_cabinet_header_slimshi.jpg`;
 export const SOCIAL_ALERT_SCROLL_URL = `${DIR}social_alert_scroll_strip_slimshi.png`;
+export const SOCIAL_FEAST_BANNER_URL = `${DIR}social_courtyard_feast_table_banner_slimshi.jpg`;
+export const SOCIAL_COOP_BANNER_URL = `${DIR}social_coop_friends_angling_banner_slimshi.jpg`;
+export const SOCIAL_CHRONICLE_BANNER_URL = `${DIR}social_pond_raid_chronicle_banner_slimshi.jpg`;
 export const BUFF_EMBLEM_SHEET_URL = `${DIR}buff_emblem_sheet_premium_slimshi.png`;
+
+export const CURIO_ART_MAP = Object.freeze({
+  rag: `${DIR}curio_junk_checkered_rag_slimshi.jpg`,
+  sock: `${DIR}curio_junk_striped_sock_slimshi.jpg`,
+  bag: `${DIR}curio_junk_translucent_bag_slimshi.jpg`,
+  slipper: `${DIR}curio_junk_summer_slipper_slimshi.jpg`,
+  can: `${DIR}curio_junk_dented_soda_can_slimshi.jpg`,
+  bones: `${DIR}curio_junk_clean_fish_bones_slimshi.jpg`,
+  shiba: `${DIR}curio_special_ocean_shiba_buoy_slimshi.jpg`,
+  lurker: `${DIR}curio_special_abyssal_lurker_shadow_slimshi.jpg`
+});
+
+const CURIO_STEM_ALIASES = Object.freeze({
+  curio_junk_rag: 'rag',
+  curio_junk_checkered_rag: 'rag',
+  curio_junk_sock: 'sock',
+  curio_junk_striped_sock: 'sock',
+  curio_junk_bag: 'bag',
+  curio_junk_translucent_bag: 'bag',
+  curio_junk_slipper: 'slipper',
+  curio_junk_summer_slipper: 'slipper',
+  curio_junk_can: 'can',
+  curio_junk_dented_soda_can: 'can',
+  curio_junk_bones: 'bones',
+  curio_junk_clean_fish_bones: 'bones',
+  curio_special_shiba: 'shiba',
+  curio_special_ocean_shiba_buoy: 'shiba',
+  curio_special_lurker: 'lurker',
+  curio_special_abyssal_lurker_shadow: 'lurker'
+});
+
+export function curioArtUrl(id) {
+  if (!id) return null;
+  if (typeof id === 'object') {
+    return curioArtUrl(id.id || id.stem || id.kind || null);
+  }
+  const raw = String(id).trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (CURIO_ART_MAP[lower]) return CURIO_ART_MAP[lower];
+  const clean = normalizeOptionalStem(lower);
+  const aliasKey = CURIO_STEM_ALIASES[clean];
+  if (aliasKey && CURIO_ART_MAP[aliasKey]) return CURIO_ART_MAP[aliasKey];
+  if (clean.startsWith('curio_')) return stemUrl(clean);
+  return null;
+}
 
 const OPTIONAL_CUSTOM_STEM_ALLOWLIST = new Set();
 
@@ -1877,6 +1934,9 @@ export function academyCardUrl(topicKey) {
 }
 
 export function dexHeaderUrl(waterType) {
+  if (waterType === 'curios' || waterType === 'curio' || waterType === 'medals' || waterType === 'achievements') {
+    return DEX_CURIOS_HEADER_URL;
+  }
   if (!waterType || waterType === 'naturalist' || waterType === 'all' || waterType === 'scroll' || waterType === 'default') {
     return stemUrl('dex_header_naturalist_scroll');
   }

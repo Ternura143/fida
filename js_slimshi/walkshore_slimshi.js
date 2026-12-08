@@ -222,6 +222,22 @@ export function createWalkShoreSystem(game) {
   let flashTimer = 0;
   let localX = 0;
   let localZ = 0;
+  let deckPrevPrimed = false;
+  const _deckPrev = new THREE.Vector3();
+
+  bus.on('sea-station', (payload) => {
+    const sp = game.spot;
+    if (!sp || sp.id !== 'harbor') return;
+    if (typeof payload === 'string') {
+      if (sp.setStation && sp.stationId !== payload) sp.setStation(payload);
+      return;
+    }
+    stationId = sp.stationId || '';
+    offX = 0;
+    offZ = 0;
+    stepCarry = 0;
+    refreshBasis();
+  });
 
   function isZh() {
     return profile.settings.lang !== 'en';
@@ -292,21 +308,25 @@ export function createWalkShoreSystem(game) {
     const nextStation = sp.stationId || '';
     const qName = (game.engine && game.engine.quality && game.engine.quality.name) || 'medium';
     if (!force && nextSpot === spotId && nextStation === stationId && qName === qualityName) return;
+    const spotChanged = force || nextSpot !== spotId;
     spotId = nextSpot;
     stationId = nextStation;
     qualityName = qName;
     offX = 0;
     offZ = 0;
     stepCarry = 0;
+    deckPrevPrimed = false;
     refreshBasis();
-    boilActive = false;
-    boilT = 0;
-    boilLife = 0;
-    boilStrength = 0;
-    nextBoil = nextSpot === 'harbor' || nextSpot === 'coast'
-      ? 8 + Math.random() * 5
-      : 999;
-    clearEffects();
+    if (spotChanged) {
+      boilActive = false;
+      boilT = 0;
+      boilLife = 0;
+      boilStrength = 0;
+      nextBoil = nextSpot === 'harbor' || nextSpot === 'coast'
+        ? 8 + Math.random() * 5
+        : 999;
+      clearEffects();
+    }
   }
 
   function applyAngler() {
@@ -484,6 +504,17 @@ export function createWalkShoreSystem(game) {
         _delta.set(offX - prevX, 0, offZ - prevZ);
         moved = _delta.length();
       }
+    }
+
+    if (game.spot && game.spot.boat) {
+      if (deckPrevPrimed) {
+        const deckStep = Math.hypot(game.spot.angler.x - _deckPrev.x, game.spot.angler.z - _deckPrev.z);
+        if (deckStep > 1e-4 && deckStep < 2.5) moved = Math.max(moved, deckStep * 0.55);
+      }
+      _deckPrev.copy(game.spot.angler);
+      deckPrevPrimed = true;
+    } else {
+      deckPrevPrimed = false;
     }
 
     updateMotion(dt, moved, cfg);

@@ -11,7 +11,7 @@ import { holdBase } from './body_slimshi.js';
 import { flyReel, tubeLine, createFly, inlineReel, auger, tipUp, iceJig, springBobber } from './tackle2_slimshi.js';
 import { SHARED } from './nature_slimshi.js';
 const SHARED_TIME = SHARED.uTime;
-import { createFight, fightFeel, baseRig, hookedModel, releaseHookedFish, yawDir, yawRight, keepWet, hookedPose, pumpInput, underwaterFishVisibility, fightAnimParams, makeUnderwaterPipController, swingHoistPitchAdd } from './modes_slimshi.js';
+import { createFight, fightFeel, baseRig, hookedModel, releaseHookedFish, yawDir, yawRight, keepWet, hookedPose, pumpInput, pumpTauLiftFor, underwaterFishVisibility, fightAnimParams, makeUnderwaterPipController, swingHoistPitchAdd } from './modes_slimshi.js';
 import { createLine, createRodLine, hangRope } from './line_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, selfHook } from './profile_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
@@ -683,7 +683,9 @@ export function createFlyMode(game) {
       const fm = spot.heightFn(mid.x, mid.z) < 0 ? spot.flowAt(mid.x, mid.z) : W[9].set(0, 0, 0);
       const eat = 0.06 + Math.abs(Math.hypot(f.x, f.y) - Math.hypot(fm.x, fm.y)) * 0.35 + Math.max(0, W[10].subVectors(R.flyPos, cam.position).dot(flowDir)) * 0.012;
       R.slack = Math.max(0, R.slack - eat * dt);
-      if (inp.rightPressed) {
+      const keyMend = !!(game.input && game.input.keyRightPressed && !game.uiBlock && !game.photo);
+      if (keyMend) R._mendKeyConsumed = true;
+      if ((inp.rightPressed && !R._mendKeyConsumed) || keyMend) {
         const add = Math.min(R.L * 0.3 - R.slack, R.L * 0.12 + 0.6);
         R.slack += Math.max(0, add);
         for (let i = 2; i < N - 1; i++) {
@@ -696,6 +698,7 @@ export function createFlyMode(game) {
         if (R.rise && R.rise.phase === 'up' && Math.random() < 0.35) { removeRise(true); bus.emit('cast-grade', 'spook'); }
         else bus.emit('cast-grade', 'mend');
       }
+      if (game.input && game.input.rightReleased) R._mendKeyConsumed = false;
       R.mendT = Math.max(0, R.mendT - dt);
       if (R.mendT > 0) pitchT = 0.6;
       const dragT = clamp(1 - R.slack / (0.035 * R.L + 0.15), 0, 1);
@@ -723,12 +726,14 @@ export function createFlyMode(game) {
       const fgt = R.fight;
       const pumpLift = pumpInput(game, inp);
       const usePump = ((profile && profile.settings && profile.settings.fightControl) || 'pump') !== 'classic';
+      const flyWt = (R.catch && R.catch.weightKg) || 1;
+      const topFlyPitch = flyWt < 1.2 ? 1.14 : flyWt <= 8 ? 1.11 : 1.08;
       const isJumping = fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1;
       const curDepth = R.fishPos && !isJumping ? Math.max(0, water.heightAt(R.fishPos.x, R.fishPos.z, game.time) - R.fishPos.y) : fgt.fishDepth;
       if (R.state === 'fight') {
         fgt.dragKg = lineFor('fly').breakKg * (game.dragFrac ? game.dragFrac() : 0.45);
         fgt.step(dt, {
-          reel: inp.down, pumpLift, pitch: R.pitch, topPitch: 0.92, rodLen: rod.length,
+          reel: inp.down, pumpLift, pitch: R.pitch, topPitch: topFlyPitch, rodLen: rod.length,
           side: clamp(inp.nx * 1.3, -1, 1), gear: inp.gearMul || 1,
           rodAngle: Math.asin(clamp(rod.axis.y, -1, 1)),
           fishDepth: curDepth, fishPos: R.fishPos, spot, anglerPos: cam.position, rodYaw: R.yaw
@@ -739,10 +744,14 @@ export function createFlyMode(game) {
       } else if (fgt) {
         fgt.tension = damp(fgt.tension, 0.06, 6, dt);
       }
+      const activeFlyPump = !!(R.state === 'fight' && fgt && fgt.pumpLift);
+      const flyTauL = (fgt && fgt.tauLift) || pumpTauLiftFor(flyWt);
+      R.pumpVisK = damp(R.pumpVisK || 0, activeFlyPump ? 1 : 0, activeFlyPump ? (1 / flyTauL) : 8.6, dt);
+      b.y += 0.13 * (R.pumpVisK || 0);
       pitchT = R.state === 'landing'
         ? 0.74 + swingHoistPitchAdd(game)
         : usePump
-          ? (pumpLift ? 0.92 : (fgt.canLand ? 0.78 : (inp.down ? 0.18 : 0.25)))
+          ? (activeFlyPump ? topFlyPitch : (fgt.canLand ? 0.78 : (inp.down ? 0.16 : 0.24)))
           : (inp.down ? 0.85 : 0.62);
       const out = yawDir(R.yaw + fgt.lateral * 0.5, 0, W[9]);
       const fp = W[10].copy(cam.position).addScaledVector(out, fgt.dist + 1.5);
@@ -794,8 +803,14 @@ export function createFlyMode(game) {
       R.L = Math.max(R.state === 'landing' ? 0.8 : 1.6, tip.distanceTo(mouthF) * 1.015 + landSag);
       stepRope(dt, tip, mouthF, { g: 9.8 });
       R.tension = fgt.tension;
-      // Pump + Wind: fly reel spins fast during slack recovery, and reverses on drag payout
-      reel.turn(R.state === 'fight' && !fgt.paying && inp.down ? 12 * (inp.gearMul || 1) * (fgt.reelTurnMul || 1) : 0, dt);
+      // Fly reel cranking: forward (+1) when gaining line, smooth -0.55 reverse via ~0.11s flywheel when fish runs!
+      const flyDragOut = R.state === 'fight' && fgt.paying
+        ? clamp((fgt.tension - fgt.dragKg) / Math.max(0.15, fgt.dragKg * 0.3) + 0.42, 0, 1.35)
+        : 0;
+      const flyFwdRate = (R.state === 'fight' && !fgt.paying && inp.down)
+        ? 12 * (inp.gearMul || 1) * (fgt.reelTurnMul || 1)
+        : 0;
+      reel.turn(flyFwdRate, dt, { gear: inp.gear || game.reelGear || 3, dragOut: flyDragOut });
       { const dp = fgt.paid - (R.paid0 || 0); R.paid0 = fgt.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
       if (R.state === 'fight') {
         let flyEntry = R.fishPos;
@@ -809,13 +824,31 @@ export function createFlyMode(game) {
       if (!R.ropeInit && R.t > 0.05) resetRope(tip);
       stepRope(dt, tip, null, { g: 9.8 });
     }
+    if (R.state !== 'fight' && R.state !== 'landing') {
+      R.pumpVisK = damp(R.pumpVisK || 0, 0, 8, dt);
+      // Stripping / retrieving line in fly drift smoothly turns the fly reel forward (+1) with ~0.11s flywheel coast-down!
+      const stripRate = (R.state === 'drift' && inp.down)
+        ? 9.5 * (inp.gearMul || 1)
+        : 0;
+      if (R.state === 'drift' && inp.down && R.slack <= 0.06) {
+        R.L = Math.max(4, R.L - 0.55 * (inp.gearMul || 1) * dt);
+      }
+      reel.turn(stripRate, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0, stripRetrieve: true });
+    }
     if (!['back', 'fwd'].includes(R.state) && R._meter !== false) { bus.emit('fly-meter', null); R._meter = false; }
     if (['back', 'fwd'].includes(R.state)) R._meter = true;
-    // the casting stroke: a fast tilt with a hard stop
-    const flyPitchRate = R.state === 'back' ? 11 : R.state === 'fwd' ? 13 : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 5.6 : 8.2) : 6;
+    // the casting stroke: a fast tilt with a hard stop; fight lift damped by fish weight `tauLift`
+    const flyTauNow = (R.fight && R.fight.tauLift) || 0.22;
+    const flyPitchRate = R.state === 'back' ? 11 : R.state === 'fwd' ? 13 : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? (1 / flyTauNow) : 8.6) : 6;
     R.pitch = damp(R.pitch, pitchT, flyPitchRate, dt);
-    // look up a little while the line is in the air so the loop shows
-    R.camBias = ['back', 'fwd'].includes(R.state) ? { pitch: 0.32, yaw: 0 } : R.state === 'settle' ? { pitch: 0.12, yaw: 0 } : null;
+    // look up a little while the line is in the air so the loop shows; anchor water horizon during fight pump
+    R.camBias = ['back', 'fwd'].includes(R.state)
+      ? { pitch: 0.32, yaw: 0 }
+      : R.state === 'settle'
+        ? { pitch: 0.12, yaw: 0 }
+        : (R.state === 'fight' && (R.pumpVisK || 0) > 0.01)
+          ? { pitch: -0.14 * R.pumpVisK, yaw: 0 }
+          : null;
     rod.pose(b, yawDir(R.yaw, R.pitch, W[11]));
     // load: line pull bends the rod; the casting stroke loads it too
     R.flyNod = Math.max(0, (R.flyNod || 0) - dt * 3.5);
@@ -1585,10 +1618,18 @@ export function createIceMode(game) {
       liftTipAdd = (R.liftT || 0) * 0.28 + biteTipNod;
     } else if (R.state === 'fight' || R.state === 'landing') {
       fightUpdate(dt, inp);
-      const icePump = pumpInput(game, inp);
+      const iceActivePump = !!(R.state === 'fight' && R.fight && R.fight.pumpLift);
+      const iceTau = (R.fight && R.fight.tauLift) || pumpTauLiftFor((R.catch && R.catch.weightKg) || 0.8);
+      R.pumpVisK = damp(R.pumpVisK || 0, iceActivePump ? 1 : 0, iceActivePump ? (1 / iceTau) : 8.6, dt);
+      b.y += 0.11 * (R.pumpVisK || 0);
       const iceUsePump = ((profile && profile.settings && profile.settings.fightControl) || 'pump') !== 'classic';
-      liftTipAdd = R.state === 'landing' ? 0.38 + swingHoistPitchAdd(game) : iceUsePump ? (icePump ? 0.50 : (inp.down ? 0.06 : 0.14)) : (inp.down ? 0.30 : 0.14);
-    } else if (R.state === 'reveal') liftTipAdd = 0.12;
+      liftTipAdd = R.state === 'landing' ? 0.38 + swingHoistPitchAdd(game) : iceUsePump ? (iceActivePump ? 0.62 : (inp.down ? 0.06 : 0.14)) : (inp.down ? 0.30 : 0.14);
+    } else if (R.state === 'reveal') {
+      R.pumpVisK = 0;
+      liftTipAdd = 0.12;
+    } else {
+      R.pumpVisK = damp(R.pumpVisK || 0, 0, 8, dt);
+    }
     R.liftT = Math.max(0, (R.liftT || 0) - dt * 3.2);
     // Aim diagonally from the raised right-hand grip so the spring bobber's eye hovers cleanly
     // over the center of the water bore, with both rod and hole well above the bottom UI bar.
@@ -1603,8 +1644,9 @@ export function createIceMode(game) {
         const aimPitch = h < L * 0.98 ? -Math.acos(clamp(h / L, 0, 1)) : -0.05;
         wantPitch = aimPitch + liftTipAdd * 1.4;
       }
-      const pRate = R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 6.5 : 9.5) : 12;
-      R.pitch = damp(R.pitch == null ? wantPitch : R.pitch, clamp(wantPitch, -1.15, 0.72), pRate, dt);
+      const iceTauNow = (R.fight && R.fight.tauLift) || 0.20;
+      const pRate = R.state === 'fight' ? (R.fight && R.fight.pumpLift ? (1 / iceTauNow) : 9.2) : 12;
+      R.pitch = damp(R.pitch == null ? wantPitch : R.pitch, clamp(wantPitch, -1.15, 0.96), pRate, dt);
       rod.pose(b, yawDir(yawH, R.pitch, W[6]));
     }
     // the line pulls the tip toward the hole; a fish pulls hard
@@ -1800,8 +1842,8 @@ export function createIceMode(game) {
     }
     const lettingNow = !!(inp.letOut && R.state === 'jig');
     const windingNow = !!(inp.down && !lettingNow && R.t - (R.pressT || 0) > 0.3);
-    if (windingNow) { R.jigDepth = Math.max(0.3, R.jigDepth - dt * 0.45 * (inp.gearMul || 1)); reel.turn(12 * (inp.gearMul || 1), dt); R.lastLift = R.t; }
-    if (inp.rightPressed) { R.shimmy = 1.2; R.lastLift = R.t - 0.4; }
+    if (windingNow) { R.jigDepth = Math.max(0.3, R.jigDepth - dt * 0.45 * (inp.gearMul || 1)); reel.turn(12 * (inp.gearMul || 1), dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 }); R.lastLift = R.t; }
+    if (inp.rightPressed || (game.input && game.input.keyRightPressed && !game.uiBlock && !game.photo)) { R.shimmy = 1.2; R.lastLift = R.t - 0.4; }
     R.shimmy = Math.max(0, (R.shimmy || 0) - dt);
     // hold F: depress the free-spool trigger and let the jig drop deeper while crank stays still
     if (lettingNow) {
@@ -1810,7 +1852,7 @@ export function createIceMode(game) {
       if (reel.payOut) reel.payOut(0.9 * dt);
       R.jigV = -0.4;
     } else if (R.letting) { R.letting = false; reel.setBail(false); sfx.click(); R.lastLift = R.t; }
-    if (!windingNow) reel.turn(0, dt);
+    if (!windingNow) reel.turn(0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
     // jig physics: up fast, then a fluttering fall back to where the line holds it
     R.jigV = damp(R.jigV, 0, 4.5, dt);
     R.jigDepth = clamp(R.jigDepth - R.jigV * dt * 0.55 + (R.jigV < 0.3 ? dt * 0.12 : 0) * 0, 0.2, R.bottom - 0.05);
@@ -1965,7 +2007,8 @@ export function createIceMode(game) {
       R.fish.animate(game.time, fightAnimParams(f, R, game.time));
       underwaterFishVisibility(game, spot.id, R.fishPos, water.level, { fish: R.fish, holePos: R.holePos });
       R.tension = f.tension;
-      reel.turn(!f.paying && inp.down ? 14 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
+      const iceDragOut = f.paying ? clamp((f.tension - f.dragKg) / Math.max(0.15, f.dragKg * 0.3) + 0.42, 0, 1.35) : 0;
+      reel.turn(!f.paying && inp.down ? 14 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: iceDragOut });
       { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
       fightFeel(R, game, f, inp, dt, null, !f.paying && inp.down ? 0.6 * (inp.gearMul || 1) : 0, f.paying ? clamp((f.tension - f.dragKg) / (f.dragKg * 0.3) + 0.4, 0, 1) : 0);
     } else {
@@ -1980,14 +2023,24 @@ export function createIceMode(game) {
       underwaterFishVisibility(game, spot.id, g.position, water.level, { landing: true, fish: R.fish });
       if (u < 0.7) {
         const k = u / 0.7;
-        g.position.set(R.holePos.x, lerp(R.fishPos.y, len * 0.6, smooth(0, 1, k)), R.holePos.z);
+        g.position.set(R.holePos.x, lerp(R.fishPos.y, len * 0.62 + 0.12, smooth(0, 1, k)), R.holePos.z);
         g.lookAt(R.holePos.x, g.position.y + 1, R.holePos.z + 0.001);
         if (k > 0.5 && !R.splashed) { R.splashed = true; fx.normal.spawn(R.holePos.x, 0.05, R.holePos.z, { life: 0.5, vy: 1.4, grav: 9.8, size: 0.03, alpha: 0.6 }); sfx.splash(0.6); for (let i = 0; i < 20; i++) fx.normal.spawn(R.holePos.x, 0.02, R.holePos.z, { life: 0.6, vx: rand(-0.8, 0.8), vy: rand(0.6, 1.8), vz: rand(-0.8, 0.8), grav: 9.8, size: 0.012, alpha: 0.7, color: [0.6, 0.72, 0.8] }); }
       } else {
         const k = clamp((u - 0.7) / 0.5, 0, 1);
-        const restP = W[2].copy(R.holePos).addScaledVector(rightDir(), 0.35).addScaledVector(fwdDir(), -0.1);
-        g.position.lerpVectors(W[3].set(R.holePos.x, len * 0.6, R.holePos.z), restP.setY(0.04 + Math.abs(Math.sin(u * 7)) * 0.06 * (1 - clamp((u - 1.2) / 1.5, 0, 1))), smooth(0, 1, k));
-        g.rotation.set(0, game.camYaw + 1.2, Math.PI / 2 * smooth(0, 1, k) + Math.sin(u * 14) * 0.25 * (1 - clamp((u - 1.2) / 1.5, 0, 1)));
+        const smK = smooth(0, 1, k);
+        const restP = W[2].copy(R.holePos).addScaledVector(rightDir(), 0.36 + len * 0.12).addScaledVector(fwdDir(), -0.1);
+        const iceTop = spot.heightFn ? Math.max(0, spot.heightFn(restP.x, restP.z)) : 0;
+        const halfThick = Math.max(0.028, len * 0.09);
+        const pitch = -Math.PI / 2 * (1 - smK);
+        const flopDecay = 1 - clamp((u - 1.2) / 1.5, 0, 1);
+        const restY = iceTop + halfThick + 0.018 + Math.abs(Math.sin(u * 7)) * 0.055 * flopDecay;
+        g.position.lerpVectors(W[3].set(R.holePos.x, len * 0.62 + 0.12, R.holePos.z), restP.setY(restY), smK);
+        g.position.y += Math.sin(smK * Math.PI) * (0.14 + len * 0.22);
+        const minRimY = iceTop + Math.abs(Math.sin(-pitch)) * len * 0.58 + halfThick + 0.02;
+        if (smK > 0.18 && g.position.y < minRimY) g.position.y = minRimY;
+        g.rotation.order = 'YXZ';
+        g.rotation.set(pitch, lerp(0, game.camYaw + 1.2, smK), Math.PI / 2 * smK + Math.sin(u * 14) * 0.25 * flopDecay);
         if (k >= 1 && !R.thudded) { R.thudded = true; sfx.thud(); fightSfx.thrash(0.4); }
       }
       R.fish.animate(game.time, { speed: 1.5, struggle: 0.8 });

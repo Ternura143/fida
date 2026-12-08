@@ -329,6 +329,7 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
   let curHoopW = baseHoopW;
   let curHoopL = baseHoopL;
   let curDepth = baseDepth;
+  let fitFishLen = 0.45;
 
   /* yoke: the moulded head the hoop's nose clamps into and the handle screws into, with a hinge
      pin across it — the hoop's two arms enter the front, the handle's spigot the back */
@@ -528,22 +529,26 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       return net;
     },
 
-    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres (s in [0.90..1.68],
-       up to ~1.0 m hoop span — giants >= 16 kg use heavy gaff / bronze harpoon). */
+    /* Dynamically resize the hoop & bag to fit a fish of `lengthM` metres:
+       ensures hoop diameter >= Math.max(0.46, fishLen * 0.94) and bag sag depth >= Math.max(0.38, fishLen * 0.68). */
     fitTo(lengthM = 0.45, opts = null) {
       const nLen = Number(lengthM);
       const rawL = Number.isFinite(nLen) && nLen > 0 ? Math.max(0.15, nLen) : 0.45;
+      fitFishLen = rawL;
       const nBodyD = opts && typeof opts === 'object' ? Number(opts.bodyDepth) : 0;
       const bodyD = Number.isFinite(nBodyD) && nBodyD > 0 ? nBodyD : 0;
       const effL = Math.max(rawL, bodyD * 2.65);
-      const s = clamp(effL / 0.50, 0.90, 1.68);
+      const minHoopDia = Math.max(0.46, rawL * 0.94);
+      const sMin = minHoopDia / Math.min(baseHoopW, baseHoopL);
+      const s = clamp(Math.max(effL / 0.50, sMin), 0.90, 2.40);
       curScale = s;
       net.scale = s;
       curHoopW = baseHoopW * s;
       curHoopL = baseHoopL * s;
-      // Roomy but proportional cradle depth (scales gently by s^0.80 so large hoops never drag on the bank)
-      const depthScale = Math.pow(s, 0.80) * 1.08;
-      curDepth = baseDepth * depthScale;
+      // Ensure bag sag depth >= Math.max(0.38, fishLen * 0.68) while scaling smoothly with hoop size
+      const minBagDepth = Math.max(0.38, rawL * 0.68);
+      curDepth = Math.max(baseDepth * Math.pow(s, 0.80) * 1.08, minBagDepth);
+      const depthScale = curDepth / baseDepth;
       // Tube gauge thickens modestly (sqrt) on heavy specimen hoops without looking bloated
       const sTube = Math.pow(s, 0.48);
       hoopGroup.scale.set(s, sTube, s);
@@ -551,8 +556,9 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         rim[i].set(rimBase[i].x * s, 0, NOSE_Z + rimBase[i].z * s);
       }
       centre.set(0, 0, NOSE_Z - curHoopL / 2);
-      // Extend reach moderately so a large hoop clears banks and boat gunwales cleanly
-      net.maxReach = baseMaxReach + Math.max(0, s - 1) * 0.85;
+      // Extend reach moderately so a large hoop clears banks and boat gunwales cleanly (or full 8.8m+ reach in raid)
+      const customReach = opts && typeof opts === 'object' && Number.isFinite(opts.maxReach) ? opts.maxReach : 0;
+      net.maxReach = Math.max(baseMaxReach + Math.max(0, s - 1) * 0.95, customReach);
       // Scale mesh UV repeat proportionally so single honeycomb cell stays ~2.8–3.2 cm physically
       const repU = Math.round(BASE_REP_U * s * 20) / 20;
       const repV = Math.round(BASE_REP_V * depthScale * 20) / 20;
@@ -624,7 +630,10 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
       const backDir = T[7].set(0, 0.38, 1).normalize();
       const hydroBlend = wet * 0.62;
       const hangDir = T[8].copy(gDir).multiplyScalar(1 - hydroBlend).addScaledVector(backDir, hydroBlend).normalize();
-      const effDep = curDepth * (1 - wet * 0.32) * (1 + extraSag * 0.55 * (1 - wet * 0.65));
+      const effDep = Math.max(
+        curDepth * (1 - wet * 0.32) * (1 + extraSag * 0.55 * (1 - wet * 0.65)),
+        Math.max(0.38, L * 0.68)
+      );
 
       const depthFrac = clamp(0.58 + 0.10 * smooth(0.40, 1.45, L), 0.58, 0.70);
       const downPocket = Math.sin(depthFrac * Math.PI / 2) * effDep;
@@ -835,7 +844,8 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
         }
       }
 
-      const dep = curDepth * (1 - wetSafe * 0.32) * sag;
+      const depRaw = curDepth * (1 - wetSafe * 0.32) * sag;
+      const dep = la ? Math.max(depRaw, Math.max(0.38, fitFishLen * 0.68)) : depRaw;
       const pocketSigma2 = Math.max(1e-4, 0.030 * curScale * curScale);
       const pocketStretch = 0.26 + extraSagSafe * 0.55 * (1 - wetSafe * 0.65);
       const skinMargin = 0.032 * curScale;
@@ -1053,7 +1063,8 @@ export function createLandingNet({ hoopW = 0.6, hoopL = 0.62, depth = 0.58, maxR
     bagDropDepth(wet = 0, extraSag = 0) {
       const wetSafe = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
       const extraSafe = Number.isFinite(extraSag) ? clamp(extraSag, 0, 0.28) : 0;
-      return curDepth * (1 - wetSafe * 0.24) * (1.28 + extraSafe * 0.58) + 0.06 * curScale;
+      const effD = Math.max(curDepth * (1 - wetSafe * 0.28), Math.max(0.38, fitFishLen * 0.68));
+      return effD * (1.08 + extraSafe * 0.36) + 0.035 * curScale;
     },
     /* the dipped front lip where a fish should enter from the water-side */
     frontLip(out = new THREE.Vector3(), rise = 0.04) {
@@ -1204,7 +1215,7 @@ export function landingNetGeometrySelfCheck({ frames = 100 } = {}) {
       for (const [fw, lat] of [[0, 0], [0.22 * s, 0], [-0.22 * s, 0], [0, 0.18 * s], [0, -0.18 * s]]) {
         maxSolidTop = Math.max(maxSolidTop, scenario.solidTop(hoop.x + fw, hoop.z + lat));
       }
-      const reqY = Math.max(maxSolidTop + bagDrop + 0.12, scenario.waterY + bagDrop + 0.16);
+      const reqY = Math.max(maxSolidTop + bagDrop + 0.12 + 0.22 * spec.length, scenario.waterY + bagDrop + 0.16);
       const floorY = (scenario.waterY - scenario.sinkD - 0.10) * (1 - hoistW) + reqY * hoistW;
       hoop.y = Math.max(hoop.y, floorY);
     }

@@ -47,7 +47,13 @@ function noOpStudio() {
           host.dataset.previewView = view;
         },
         getView() { return view; },
-        destroy() { host.innerHTML = ''; }
+        destroy() {
+          if (still && still._fadeTimer) {
+            clearTimeout(still._fadeTimer);
+            still._fadeTimer = 0;
+          }
+          host.innerHTML = '';
+        }
       };
     }
   };
@@ -371,13 +377,32 @@ function syncStageStillUrl(stillHost, nextSrc, altText = '', stageHost = null) {
 
   const prevSrc = stillHost._lastSrc || '';
   currImg.alt = altText || 'gear showcase';
+  if (prevSrc && prevSrc === nextSrc && currImg.getAttribute('src') === nextSrc) {
+    return true;
+  }
+
+  if (stillHost._fadeTimer) {
+    clearTimeout(stillHost._fadeTimer);
+    stillHost._fadeTimer = 0;
+  }
+
   if (prevSrc && prevSrc !== nextSrc) {
-    prevImg.src = prevSrc;
+    if (prevImg.getAttribute('src') !== prevSrc) prevImg.src = prevSrc;
     prevImg.classList.add('is-visible');
     currImg.classList.remove('is-entering');
+    currImg.style.animation = 'none';
     currImg.src = nextSrc;
     void currImg.offsetWidth;
+    currImg.style.animation = '';
     currImg.classList.add('is-entering');
+    const clearPrev = () => {
+      prevImg.classList.remove('is-visible');
+    };
+    stillHost._fadeTimer = setTimeout(() => {
+      stillHost._fadeTimer = 0;
+      if (currImg.complete && currImg.naturalWidth > 0) clearPrev();
+      else currImg.addEventListener('load', clearPrev, { once: true });
+    }, 285);
   } else {
     if (currImg.getAttribute('src') !== nextSrc) currImg.src = nextSrc;
     if (!prevSrc) prevImg.classList.remove('is-visible');
@@ -1792,8 +1817,11 @@ function createStudio(renderer) {
     }
 
     function tick(ts) {
-      if (!canvas.isConnected) return;
-      if (state.view === '3d' && state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
+      if (!canvas.isConnected || state.view !== '3d') {
+        state.frameId = 0;
+        return;
+      }
+      if (state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
         state.yaw += 0.026;
         state.spinStamp = ts;
         paint();
@@ -1813,6 +1841,34 @@ function createStudio(renderer) {
       state.move = null;
       state.up = null;
     }
+
+    let wheelBound = false;
+    const onCanvasWheel = (e) => {
+      if (state.view !== '3d') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = Math.max(-1, Math.min(1, e.deltaY / 120));
+      state.zoom = THREE.MathUtils.clamp(state.zoom - delta * 0.14, -1.2, 1.6);
+      paint();
+    };
+    const syncInteractiveMode = () => {
+      const is3D = state.view === '3d';
+      canvas.style.pointerEvents = is3D ? 'auto' : 'none';
+      if (is3D && !wheelBound) {
+        canvas.addEventListener('wheel', onCanvasWheel, { passive: false });
+        wheelBound = true;
+      } else if (!is3D && wheelBound) {
+        canvas.removeEventListener('wheel', onCanvasWheel);
+        wheelBound = false;
+      }
+      if (is3D && !state.frameId) {
+        state.spinStamp = 0;
+        state.frameId = window.requestAnimationFrame(tick);
+      } else if (!is3D && state.frameId) {
+        window.cancelAnimationFrame(state.frameId);
+        state.frameId = 0;
+      }
+    };
 
     canvas.addEventListener('pointerdown', (e) => {
       if (state.view !== '3d') return;
@@ -1839,24 +1895,17 @@ function createStudio(renderer) {
     });
 
     canvas.addEventListener('dblclick', () => {
+      if (state.view !== '3d') return;
       state.yaw = 0;
       state.pitch = 0;
       state.zoom = 0;
       paint();
     });
 
-    canvas.addEventListener('wheel', (e) => {
-      if (state.view !== '3d') return;
-      e.preventDefault();
-      e.stopPropagation();
-      const delta = Math.max(-1, Math.min(1, e.deltaY / 120));
-      state.zoom = THREE.MathUtils.clamp(state.zoom - delta * 0.14, -1.2, 1.6);
-      paint();
-    }, { passive: false });
-
     fitCanvas();
     paintStillFigure(still, initialDesc, 'stage', { stageHost: host });
     host.dataset.previewView = state.view;
+    syncInteractiveMode();
     if (typeof ResizeObserver !== 'undefined') {
       state.resizeObserver = new ResizeObserver(() => {
         fitCanvas();
@@ -1864,7 +1913,6 @@ function createStudio(renderer) {
       });
       state.resizeObserver.observe(host);
     }
-    state.frameId = window.requestAnimationFrame(tick);
 
     return {
       setDescriptor(desc, opts = {}) {
@@ -1882,6 +1930,7 @@ function createStudio(renderer) {
         state.view = view === 'still' ? 'still' : '3d';
         if (state.view !== '3d') stopDragging();
         host.dataset.previewView = state.view;
+        syncInteractiveMode();
         if (state.view === '3d') {
           fitCanvas();
           paint();
@@ -1892,7 +1941,18 @@ function createStudio(renderer) {
       },
       destroy() {
         stopDragging();
-        if (state.frameId) window.cancelAnimationFrame(state.frameId);
+        if (wheelBound) {
+          canvas.removeEventListener('wheel', onCanvasWheel);
+          wheelBound = false;
+        }
+        if (still && still._fadeTimer) {
+          clearTimeout(still._fadeTimer);
+          still._fadeTimer = 0;
+        }
+        if (state.frameId) {
+          window.cancelAnimationFrame(state.frameId);
+          state.frameId = 0;
+        }
         if (state.resizeObserver) state.resizeObserver.disconnect();
         host.innerHTML = '';
       }

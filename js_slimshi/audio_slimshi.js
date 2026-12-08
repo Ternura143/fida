@@ -103,16 +103,91 @@ function T(name, make = TEXTURES[name]) {
   return b;
 }
 
-/* Small early-reflection space for hard-surface impacts */
+/* Studio-grade natural open-waterside acoustic reverb (0.86 s stereo):
+   - Stereo-decorrelated early-reflection tap cluster (11 ms, 19 ms, 31 ms, 47 ms + 67 ms shore bounce)
+     modeling wooden dock/gunwale, specular water plane, and opposite reed/stone bank;
+   - Progressive humid-air one-pole lowpass absorption sweeping fc 4800 Hz -> 950 Hz along the tail;
+   - Clean 140 Hz highpass + DC removal so clicks, chimes, pawls, and splashes sit in silk-smooth open air. */
 function room() {
   if (rev || !ctx) return rev;
-  const len = Math.floor(ctx.sampleRate * 0.8), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  const sr = ctx.sampleRate;
+  const len = Math.floor(sr * 0.86);
+  const ir = ctx.createBuffer(2, len, sr);
+  const earlyTaps = [
+    [[0.0108, 0.54, 3650], [0.0193, -0.43, 3200], [0.0306, 0.34, 2750], [0.0474, -0.25, 2200], [0.0668, 0.15, 1750]],
+    [[0.0114, -0.52, 3550], [0.0186, 0.44, 3280], [0.0315, -0.33, 2680], [0.0465, 0.26, 2260], [0.0684, -0.14, 1700]]
+  ];
+  const tau = Math.PI * 2;
+  const hpA = Math.exp(-tau * 140 / sr);
+
   for (let c = 0; c < 2; c++) {
     const d = ir.getChannelData(c);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.4);
+    let seed = (c === 0 ? 0x51F2A91D : 0x7C3E8B47) >>> 0;
+    const rnd = () => {
+      seed = (seed + 0x6D2B79F5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+    };
+
+    // 1. Progressive humid-air diffuse lakeside tail (fc sweeping 4800 Hz -> 950 Hz)
+    let lpState = 0, pink0 = 0, pink1 = 0, aLP = 0.5, tailEnv = 0;
+    const buildSamples = Math.max(8, Math.floor(sr * 0.012));
+    for (let i = 0; i < len; i++) {
+      if ((i & 31) === 0) {
+        const v1 = 1 - i / len;
+        const onset = i < buildSamples ? (0.5 - 0.5 * Math.cos(Math.PI * i / buildSamples)) : 1;
+        tailEnv = onset * v1 * v1 * v1 * 0.44;
+        const fc = 950 + 3850 * v1 * Math.sqrt(v1);
+        aLP = Math.exp(-tau * fc / sr);
+      }
+      const w = rnd();
+      pink0 = 0.92 * pink0 + w * 0.24;
+      pink1 = 0.64 * pink1 + w * 0.36;
+      const airExc = pink0 + pink1 + w * 0.28;
+      lpState = (1 - aLP) * (airExc * tailEnv) + aLP * lpState;
+      d[i] = lpState;
+    }
+
+    // 2. Stereo-decorrelated wood/water early-reflection tap cluster (11, 19, 31, 47, 67 ms)
+    const tapSpan = Math.max(8, Math.floor(sr * 0.0018));
+    for (const [tSec, amp, tapFc] of earlyTaps[c]) {
+      const i0 = Math.floor(tSec * sr);
+      const aTap = Math.exp(-tau * tapFc / sr);
+      let yTap = 0;
+      for (let k = 0; k < tapSpan && i0 + k < len; k++) {
+        const win = 0.5 - 0.5 * Math.cos(tau * k / tapSpan);
+        const exc = (k === (tapSpan >> 1) ? 0.68 : 0) + rnd() * 0.52;
+        yTap = (1 - aTap) * (exc * win * amp) + aTap * yTap;
+        d[i0 + k] += yTap;
+      }
+    }
+
+    // 3. Clean 140 Hz one-pole highpass + DC removal + gentle tail taper
+    let yHP = 0, px = 0, mean = 0;
+    for (let i = 0; i < len; i++) {
+      const xi = d[i];
+      yHP = hpA * (yHP + xi - px);
+      px = xi;
+      d[i] = yHP;
+      mean += yHP;
+    }
+    mean /= len;
+    const fadeN = Math.min(len, Math.floor(sr * 0.04));
+    let peak = 0;
+    for (let i = 0; i < len; i++) {
+      d[i] -= mean;
+      if (len - 1 - i < fadeN) d[i] *= (len - 1 - i) / fadeN;
+      peak = Math.max(peak, Math.abs(d[i]));
+    }
+    if (peak > 1e-5) {
+      const norm = 0.68 / peak;
+      for (let i = 0; i < len; i++) d[i] *= norm;
+    }
   }
   rev = ctx.createConvolver(); rev.buffer = ir;
-  const g = ctx.createGain(); g.gain.value = 0.5; rev.connect(g); g.connect(master);
+  const g = ctx.createGain(); g.gain.value = 0.48; rev.connect(g); g.connect(master);
   return rev;
 }
 
@@ -133,7 +208,24 @@ export function initAudio() {
   comp.release.value = 0.18;
   const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 35; hp.Q.value = 0.7;
   const hp2 = ctx.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 35; hp2.Q.value = 0.7;
-  master.connect(hp); hp.connect(hp2); hp2.connect(comp); comp.connect(ctx.destination);
+  // Analog mastering warmth: +0.8 dB 220 Hz wood/water body, +0.65 dB 7.5 kHz silky air shelf,
+  // and zero-latency soft tanh(1.18x) saturation before the mastering compressor
+  const warmBody = ctx.createBiquadFilter();
+  warmBody.type = 'peaking'; warmBody.frequency.value = 220; warmBody.Q.value = 0.85; warmBody.gain.value = 0.8;
+  const airShelf = ctx.createBiquadFilter();
+  airShelf.type = 'highshelf'; airShelf.frequency.value = 7500; airShelf.gain.value = 0.65;
+  const analogSat = ctx.createWaveShaper();
+  analogSat.oversample = 'none';
+  const satCurve = new Float32Array(4097);
+  for (let i = 0; i < 4097; i++) {
+    const x = (i / 2048) - 1;
+    satCurve[i] = Math.tanh(x * 1.18) / 1.14;
+  }
+  analogSat.curve = satCurve;
+
+  master.connect(hp); hp.connect(hp2);
+  hp2.connect(warmBody); warmBody.connect(airShelf); airShelf.connect(analogSat);
+  analogSat.connect(comp); comp.connect(ctx.destination);
 
   amb = ctx.createGain(); amb.gain.value = 0.0; amb.connect(master);
   duck = ctx.createGain(); duck.gain.value = 1; duck.connect(amb);
@@ -223,6 +315,31 @@ function play(buf, { gain = 0.5, pan = null, bus = null, rate = 1, at = 0, offse
   return s;
 }
 
+/* 3D camera-relative stereo azimuth helper (-0.94..+0.94) from world (wx, wz) coordinates */
+let ambListenerYaw = 0;
+export function panFromWorld(game, wx, wz) {
+  let x = wx, z = wz;
+  if (wx && typeof wx === 'object') {
+    z = wx.z;
+    x = wx.x;
+  }
+  const camPos = game && game.camera && game.camera.position;
+  const cx = camPos ? fin(camPos.x, 0) : 0;
+  const cz = camPos ? fin(camPos.z, 0) : 0;
+  const yaw = game ? fin(game.camYaw, 0) + fin(game.lookYaw, 0) : ambListenerYaw;
+  ambListenerYaw = yaw;
+  const dx = fin(x, cx) - cx;
+  const dz = fin(z, cz) - cz;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return 0;
+  const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  return finClamp((right / Math.max(0.65, dist)) * 1.08, -0.94, 0.94, 0);
+}
+
+function worldAzimuthPan(worldBearingRad, spread = 0.86) {
+  return finClamp(Math.sin(worldBearingRad - ambListenerYaw) * spread, -0.92, 0.92, 0);
+}
+
 /* ---------- ambience ---------- */
 
 function stopLoops() {
@@ -304,9 +421,10 @@ function scheduler(name, every, fn) {
 function chirp() {
   if (!ctx) return;
   const t = ctx.currentTime;
-  const pan0 = rand(-0.82, 0.82);
+  const pan0 = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.86);
   const distK = rand(0.38, 0.95); // distance perspective (far valley vs lakeside bamboo)
   const species = Math.random();
+  const r = room();
 
   const playSyrinxNote = (t0, fStart, fMid, fEnd, dur, pk, ratio2 = 1.498, pan = pan0, isEcho = false) => {
     const o1 = ctx.createOscillator(); o1.type = 'sine';
@@ -336,8 +454,16 @@ function chirp() {
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.03);
 
     o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g);
-    if (p) { p.pan.value = finClamp(pan, -0.95, 0.95, 0); g.connect(p); p.connect(duck); }
-    else g.connect(duck);
+    const out = p || g;
+    if (p) { p.pan.value = finClamp(pan, -0.95, 0.95, 0); g.connect(p); }
+    out.connect(duck);
+    let sg = null;
+    if (r) {
+      sg = ctx.createGain();
+      sg.gain.value = isEcho ? 0.22 : (0.16 * (1.15 - distK * 0.6));
+      out.connect(sg); sg.connect(r);
+    }
+    o1.onended = () => { try { o1.disconnect(); o2.disconnect(); g2.disconnect(); lp.disconnect(); g.disconnect(); if (p) p.disconnect(); if (sg) sg.disconnect(); } catch (_) {} };
 
     o1.start(t0); o2.start(t0);
     o1.stop(t0 + d + 0.045); o2.stop(t0 + d + 0.045);
@@ -377,17 +503,41 @@ function chirp() {
   }
 }
 
-/* Soft breeze brushing through bamboo & shoreline reed blades */
+/* Soft breeze brushing through bamboo & shoreline reed blades with gentle stereo gust travel */
 function reedRustle() {
   if (!ctx) return;
   const buf = T(Math.random() < 0.5 ? 'bambooRustle' : 'bambooRustle2');
   if (!buf) return;
+  const pan0 = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.84);
   play(buf, {
     gain: rand(0.022, 0.048),
     rate: rand(0.84, 1.16),
-    pan: rand(-0.82, 0.82),
-    bus: duck
+    pan: pan0,
+    bus: duck,
+    send: 0.06
   });
+  // Gentle wind-through-reeds sighing air swell traveling slightly across stereo field
+  const t = ctx.currentTime;
+  const s = noiseSrc();
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.85;
+  const fBase = rand(680, 1180);
+  bp.frequency.setValueAtTime(fBase * 0.82, t);
+  bp.frequency.exponentialRampToValueAtTime(fBase * 1.28, t + 0.52);
+  bp.frequency.exponentialRampToValueAtTime(fBase * 0.78, t + 1.35);
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2650;
+  const g = ctx.createGain();
+  env(g, t, 0.44, rand(0.008, 0.016), 0.92);
+  const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  s.connect(bp); bp.connect(lp); lp.connect(g);
+  if (p) {
+    p.pan.setValueAtTime(pan0, t);
+    p.pan.linearRampToValueAtTime(finClamp(pan0 + rand(-0.28, 0.28), -0.9, 0.9, 0), t + 1.35);
+    g.connect(p); p.connect(duck);
+  } else {
+    g.connect(duck);
+  }
+  s.onended = () => { try { s.disconnect(); bp.disconnect(); lp.disconnect(); g.disconnect(); if (p) p.disconnect(); } catch (_) {} };
+  s.start(t); s.stop(t + 1.45);
 }
 
 /* Gentle wavelet lapping stone bank or wooden boat chine */
@@ -398,43 +548,95 @@ function shoreLap(isHull = false) {
     : (Math.random() < 0.5 ? 'stoneLap' : 'stoneLap2');
   const buf = T(key);
   if (!buf) return;
+  const panLap = isHull
+    ? (Math.random() < 0.5 ? rand(-0.78, -0.28) : rand(0.28, 0.78))
+    : worldAzimuthPan(rand(-2.2, 2.2), 0.74);
   play(buf, {
     gain: isHull ? rand(0.038, 0.078) : rand(0.026, 0.055),
     rate: rand(0.86, 1.14),
-    pan: isHull ? (Math.random() < 0.5 ? rand(-0.78, -0.28) : rand(0.28, 0.78)) : rand(-0.68, 0.68),
+    pan: panLap,
     bus: duck,
-    send: isHull ? 0.08 : 0.04
+    send: isHull ? 0.09 : 0.055
   });
 }
 
+/* Subtle distant minnow/carp surface dimple or boil in calm waters */
+function ambientRise() {
+  if (!ctx || fight.on) return;
+  const panR = worldAzimuthPan(rand(-1.35, 1.35), 0.85);
+  const distK = rand(0.32, 0.78);
+  const isBoil = Math.random() < 0.28;
+  const buf = T(isBoil ? 'boilS' : 'plopS');
+  if (buf) {
+    play(buf, {
+      gain: (isBoil ? 0.028 : 0.022) * distK,
+      rate: isBoil ? rand(0.88, 1.08) : rand(1.12, 1.38),
+      pan: panR,
+      bus: duck,
+      send: 0.16 * (1.2 - distK * 0.5)
+    });
+  }
+}
+
 function croak() {
+  if (!ctx) return;
   const t = ctx.currentTime;
-  const n = 3 + ((Math.random() * 4) | 0);
-  const pan = rand(-0.9, 0.9);
+  const n = 2 + ((Math.random() * 4) | 0);
+  const pan = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.88);
+  const distK = rand(0.45, 0.95);
+  const fBase = rand(148, 188);
+  const r = room();
   for (let i = 0; i < n; i++) {
-    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = rand(140, 190);
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700; f.Q.value = 3;
-    const g = ctx.createGain(); const p = ctx.createStereoPanner(); p.pan.value = pan;
-    const t0 = t + i * 0.13;
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.05, t0 + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
-    o.connect(f); f.connect(g); g.connect(p); p.connect(duck);
-    o.start(t0); o.stop(t0 + 0.1);
+    const t0 = t + i * rand(0.125, 0.155);
+    const o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(fBase * 0.92, t0);
+    o.frequency.exponentialRampToValueAtTime(fBase * 1.18, t0 + 0.032);
+    o.frequency.exponentialRampToValueAtTime(fBase * 0.88, t0 + 0.092);
+    // Dual vocal-sac throat formants + humid night lowpass
+    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 610 + i * 24; f1.Q.value = 3.2;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'peaking'; f2.frequency.value = 1280; f2.Q.value = 2.4; f2.gain.value = 4.5;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1750 + distK * 950;
+    const g = ctx.createGain();
+    const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const pk = 0.042 * distK * (0.85 + 0.15 * Math.sin(Math.PI * (i + 0.5) / n));
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(pk, t0 + 0.016);
+    g.gain.exponentialRampToValueAtTime(0.0002, t0 + 0.095);
+    o.connect(f1); f1.connect(f2); f2.connect(lp); lp.connect(g);
+    const out = p || g;
+    if (p) { p.pan.value = pan; g.connect(p); }
+    out.connect(duck);
+    let sg = null;
+    if (r) { sg = ctx.createGain(); sg.gain.value = 0.15; out.connect(sg); sg.connect(r); }
+    o.onended = () => { try { o.disconnect(); f1.disconnect(); f2.disconnect(); lp.disconnect(); g.disconnect(); if (p) p.disconnect(); if (sg) sg.disconnect(); } catch (_) {} };
+    o.start(t0); o.stop(t0 + 0.11);
   }
 }
 
 function gull() {
+  if (!ctx) return;
   const t = ctx.currentTime;
   const n = 2 + ((Math.random() * 3) | 0);
-  const pan = rand(-0.8, 0.8);
+  const pan = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.82);
+  const distK = rand(0.45, 0.95);
+  const r = room();
   for (let i = 0; i < n; i++) {
     const o = ctx.createOscillator(); o.type = 'sawtooth';
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 2;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1720; f.Q.value = 2.2;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200 + distK * 1800;
     const g = ctx.createGain(); const p = ctx.createStereoPanner(); p.pan.value = pan;
     const t0 = t + i * 0.32;
-    o.frequency.setValueAtTime(1100, t0); o.frequency.exponentialRampToValueAtTime(700, t0 + 0.25);
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.03, t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
-    o.connect(f); f.connect(g); g.connect(p); p.connect(duck);
-    o.start(t0); o.stop(t0 + 0.3);
+    o.frequency.setValueAtTime(980, t0);
+    o.frequency.exponentialRampToValueAtTime(1240, t0 + 0.055);
+    o.frequency.exponentialRampToValueAtTime(690, t0 + 0.26);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.028 * distK, t0 + 0.032);
+    g.gain.exponentialRampToValueAtTime(0.0004, t0 + 0.28);
+    o.connect(f); f.connect(lp); lp.connect(g); g.connect(p); p.connect(duck);
+    let sg = null;
+    if (r) { sg = ctx.createGain(); sg.gain.value = 0.14; p.connect(sg); sg.connect(r); }
+    o.onended = () => { try { o.disconnect(); f.disconnect(); lp.disconnect(); g.disconnect(); p.disconnect(); if (sg) sg.disconnect(); } catch (_) {} };
+    o.start(t0); o.stop(t0 + 0.31);
   }
 }
 
@@ -466,15 +668,21 @@ function dipper() {
 }
 
 function owl() {
+  if (!ctx) return;
   const t = ctx.currentTime;
-  const pan = rand(-0.9, 0.9);
+  const pan = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.88);
+  const r = room();
   [[0, 0.5], [0.9, 0.18], [1.15, 0.6]].forEach(([d, len]) => {
     const o = ctx.createOscillator(); o.type = 'sine';
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 920;
     const g = ctx.createGain(); const p = ctx.createStereoPanner(); p.pan.value = pan;
     const t0 = t + d;
-    o.frequency.setValueAtTime(400, t0); o.frequency.linearRampToValueAtTime(440, t0 + len * 0.3); o.frequency.linearRampToValueAtTime(380, t0 + len);
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.03, t0 + 0.06); g.gain.linearRampToValueAtTime(0, t0 + len);
-    o.connect(g); g.connect(p); p.connect(duck);
+    o.frequency.setValueAtTime(392, t0); o.frequency.linearRampToValueAtTime(438, t0 + len * 0.3); o.frequency.linearRampToValueAtTime(376, t0 + len);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.028, t0 + 0.06); g.gain.linearRampToValueAtTime(0, t0 + len);
+    o.connect(lp); lp.connect(g); g.connect(p); p.connect(duck);
+    let sg = null;
+    if (r) { sg = ctx.createGain(); sg.gain.value = 0.24; p.connect(sg); sg.connect(r); }
+    o.onended = () => { try { o.disconnect(); lp.disconnect(); g.disconnect(); p.disconnect(); if (sg) sg.disconnect(); } catch (_) {} };
     o.start(t0); o.stop(t0 + len + 0.05);
   });
 }
@@ -551,6 +759,7 @@ export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
     loopNoise('riffle', { type: 'bandpass', freq: 1620, q: 1.05, gain: 0.013, lfo: 0.44, lfoDepth: 0.58, lp: 3400, panDrift: 0.48 });
     scheduler('stoneLap', () => rand(1.6, 4.2), () => shoreLap(false));
     scheduler('reeds', () => rand(4.5, 11), reedRustle);
+    scheduler('rises', () => rand(7.5, 18), ambientRise);
     if (nightK > 0.5) scheduler('owl', () => rand(9, 20), owl);
     else scheduler('birds', () => rand(3.2, 9.5), Math.random() < 0.6 ? chirp : dipper);
   } else if (kind === 'ice') {
@@ -569,6 +778,7 @@ export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
     loopNoise('wind', { type: 'lowpass', freq: 320, q: 0.48, gain: 0.032, lfo: 0.065, lfoDepth: 0.78, panDrift: 0.38 });
     scheduler('stoneLap', () => rand(2.4, 6.2), () => shoreLap(false));
     scheduler('reeds', () => rand(3.8, 9.5), reedRustle);
+    scheduler('rises', () => rand(6.5, 16.5), ambientRise);
     if (kind === 'ditch') {
       loopNoise('traffic', { type: 'lowpass', freq: 155, q: 0.5, gain: 0.078, lfo: 0.05, lfoDepth: 0.35 });
       scheduler('cars', () => rand(6, 14), car);
@@ -616,6 +826,88 @@ function env(g, t, a, peak, d) {
 
 const splashBuf = (size) => T(fin(size, 0.5) > 0.45 ? 'splashB' : 'splashS');
 const plopBuf = (size) => T(fin(size, 0.3) > 0.36 ? 'plopB' : 'plopS');
+
+/* Clean upward-chirping Helmholtz water-bubble cavity resonance (f0 -> 1.42x over 28-55 ms):
+   Models the collapsing underwater air pocket when sinkers, baits, lures, or fish pierce the surface. */
+function playLiquidCavity(t0, f0Raw, chirpMul = 1.42, durRaw = 0.038, peak = 0.04, panVal = 0, sendLv = 0.14) {
+  if (!ctx) return;
+  const f0 = finClamp(f0Raw, 120, 1200, 320);
+  const dur = finClamp(durRaw, 0.020, 0.065, 0.038);
+  const f1 = finClamp(f0 * chirpMul, f0, 2400, f0 * 1.42);
+  const o1 = ctx.createOscillator(); o1.type = 'sine';
+  const o2 = ctx.createOscillator(); o2.type = 'sine';
+  o1.frequency.setValueAtTime(f0, t0);
+  o1.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  o2.frequency.setValueAtTime(f0 * 1.98, t0);
+  o2.frequency.exponentialRampToValueAtTime(f1 * 1.98, t0 + dur);
+  const g2 = ctx.createGain(); g2.gain.value = 0.11;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.value = finClamp(f1 * 2.35, 480, 3600, 1400);
+  const g = ctx.createGain();
+  env(g, t0, 0.0022, posGain(peak, 0.0002), dur);
+  o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g);
+  const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const out = p || g;
+  if (p) { p.pan.value = finClamp(panVal, -0.95, 0.95, 0); g.connect(p); }
+  out.connect(sfxBus);
+  let sg = null;
+  const r = sendLv > 0 ? room() : null;
+  if (r) { sg = ctx.createGain(); sg.gain.value = sendLv; out.connect(sg); sg.connect(r); }
+  o1.onended = () => {
+    try { o1.disconnect(); o2.disconnect(); g2.disconnect(); lp.disconnect(); g.disconnect(); if (p) p.disconnect(); if (sg) sg.disconnect(); } catch (_) {}
+  };
+  o1.start(t0); o2.start(t0);
+  o1.stop(t0 + dur + 0.015); o2.stop(t0 + dur + 0.015);
+}
+
+/* Luminous Song-celadon jade-chime / celesta harmonic voice:
+   Warm 1.0x fundamental + gentle 2.0x octave + subtle 3.002x twelfth airy shimmer with fast
+   exponential upper-partial decay, delicate felt-mallet glaze onset, and 0.24 lakeside reverb send. */
+function playCeladonBell(fqRaw, t0, peak = 0.075, decay = 1.25, panVal = 0, sendLv = 0.24) {
+  if (!ctx) return;
+  const fq = finClamp(fqRaw, 180, 3600, 659.25) * (1 + rand(-0.0016, 0.0016));
+  const pk = posGain(peak, 0.0003);
+  const dec = finClamp(decay, 0.18, 2.8, 1.2);
+  const outBus = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+  if (outBus.pan) outBus.pan.value = finClamp(panVal, -0.85, 0.85, 0);
+  outBus.connect(sfxBus);
+  let sg = null;
+  const r = sendLv > 0 ? room() : null;
+  if (r) { sg = ctx.createGain(); sg.gain.value = sendLv; outBus.connect(sg); sg.connect(r); }
+
+  // Soft velvet mallet / porcelain rim micro-contact
+  const s = noiseSrc();
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = Math.min(3400, fq * 2.6); bp.Q.value = 1.9;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+  const ng = ctx.createGain();
+  env(ng, t0, 0.0012, pk * 0.14, 0.0085);
+  s.connect(bp); bp.connect(lp); lp.connect(ng); ng.connect(outBus);
+  s.start(t0); s.stop(t0 + 0.022);
+
+  // 3-partial Song-celadon jade voicing: 1.0 fundamental + 2.0 octave + 3.002 airy twelfth
+  const partials = [
+    [1.0,    1.0,   dec,        0.0040],
+    [2.0008, 0.23,  dec * 0.56, 0.0030],
+    [3.002,  0.082, dec * 0.26, 0.0022]
+  ];
+  partials.forEach(([ratio, relG, pDec, att], idx) => {
+    const fPart = fq * ratio;
+    if (fPart > ctx.sampleRate * 0.44) return;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(fPart, t0);
+    const pg = ctx.createGain();
+    env(pg, t0, att, pk * relG, pDec);
+    o.connect(pg); pg.connect(outBus);
+    if (idx === 0) {
+      o.onended = () => {
+        try { o.disconnect(); pg.disconnect(); outBus.disconnect(); if (sg) sg.disconnect(); } catch (_) {}
+      };
+    } else {
+      o.onended = () => { try { o.disconnect(); pg.disconnect(); } catch (_) {} };
+    }
+    o.start(t0); o.stop(t0 + att + pDec + 0.04);
+  });
+}
 
 export const sfx = {
   /* thunder: a crack for a near strike, then a long low roll */
@@ -738,8 +1030,8 @@ export const sfx = {
     });
   },
   /* Bait, sinker, float, dry fly or heavy jig entering the water:
-     Scales smoothly across 0.02..2.2 (delicate high capillary drop for dry fly / #1 sode,
-     medium cavity plop for minnow/VIB, deep resonant plunge for heavy jigs & chum balls). */
+     Scales smoothly across 0.02..2.2 with physical Helmholtz water-bubble cavity resonance
+     (520->740 Hz crisp "啵/叮咚" for small sinkers/baits, 185->265 Hz rich "咕咚" for lures). */
   plop(size = 0.3, panHint = null) {
     const k = finClamp(size, 0.02, 2.2, 0.3);
     const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.1, 0.1);
@@ -751,27 +1043,45 @@ export const sfx = {
     const rate = k < 0.20
       ? finClamp(1.48 - k * 1.15 + rand(-0.04, 0.04), 1.18, 1.56, 1.35)
       : finClamp(1.25 - Math.min(1.5, k) * 0.34 + rand(-0.04, 0.04), 0.64, 1.32, 1.0);
-    play(plopBuf(k), { gain, rate, pan: basePan });
-    if (ctx && k > 0.88) {
-      const t = ctx.currentTime;
+    play(plopBuf(k), { gain, rate, pan: basePan, send: 0.10 + Math.min(0.10, k * 0.08) });
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    // Continuous size-scaled Helmholtz air-cavity pinch-off ("啵/叮咚" -> "咕咚", f0 -> 1.42x over 28-54 ms)
+    const cavF0 = k <= 0.26
+      ? (615 - (k / 0.26) * 95)
+      : k <= 0.85
+        ? (520 - ((k - 0.26) / 0.59) * 312)
+        : Math.max(185, 208 - Math.min(1, (k - 0.85) / 1.2) * 23);
+    const cavDur = finClamp(0.028 + Math.min(1.1, k) * 0.024, 0.028, 0.054, 0.036);
+    const cavPeak = k < 0.20 ? (0.012 + k * 0.095) : (0.028 + Math.min(1.1, k) * 0.034);
+    const tPinch = t + 0.0045 + Math.min(0.008, k * 0.006);
+    playLiquidCavity(tPinch, cavF0 * rand(0.97, 1.03), 1.42, cavDur, cavPeak, basePan, 0.14);
+    if (k >= 0.10 && k <= 0.95) {
+      playLiquidCavity(tPinch + 0.020 + k * 0.012, Math.min(1080, cavF0 * 1.52), 1.36, cavDur * 0.64, cavPeak * 0.28, basePan + rand(-0.05, 0.05), 0.12);
+    }
+
+    if (k > 0.88) {
       const hv = clamp((k - 0.88) / 1.25, 0.08, 1);
       const sCav = noiseSrc();
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.95;
-      bp.frequency.setValueAtTime(154 - hv * 32, t);
-      bp.frequency.exponentialRampToValueAtTime(68, t + 0.18 + hv * 0.18);
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+      bp.frequency.setValueAtTime(164 - hv * 26, t);
+      bp.frequency.exponentialRampToValueAtTime(98, t + 0.18 + hv * 0.18);
+      const hpCav = ctx.createBiquadFilter(); hpCav.type = 'highpass'; hpCav.frequency.value = 95;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 265;
       const g = ctx.createGain();
-      env(g, t, 0.006, 0.055 + hv * 0.16, 0.18 + hv * 0.22);
+      env(g, t, 0.006, 0.052 + hv * 0.14, 0.18 + hv * 0.22);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-      sCav.connect(bp); bp.connect(lp); lp.connect(g);
+      sCav.connect(bp); bp.connect(hpCav); hpCav.connect(lp); lp.connect(g);
       if (p) { p.pan.value = basePan; g.connect(p); p.connect(sfxBus); }
       else g.connect(sfxBus);
       sCav.start(t); sCav.stop(t + 0.48);
     }
   },
   /* Fish jump, trophy surface break, heavy jig/chum plunge, or landing-net scoop:
-     3-layer stereo hydrodynamic synthesis (1: low water-cavity thump, 2: stereo mid wave churn,
-     3: high falling water-droplet scatter, strictly lowpassed <= 4.6 kHz with zero synth distortion) */
+     4-layer stereo hydrodynamic synthesis (1: low water displacement >= 95 Hz,
+     2: liquid Helmholtz air-pocket collapse 185->263 Hz "咕咚/哗", 3: stereo mid wave churn,
+     4: high falling water-droplet scatter, with open-waterside reverb depth) */
   splash(size = 1, panHint = null) {
     const k = finClamp(size, 0.05, 2.5, 0.8);
     const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.15, 0.15);
@@ -782,29 +1092,37 @@ export const sfx = {
     play(splashBuf(k), {
       gain: spGain,
       rate: spRate,
-      pan: basePan
+      pan: basePan,
+      send: 0.14 + Math.min(0.10, k * 0.06)
     });
     if (!ctx || k < 0.22) return;
     const t = ctx.currentTime;
     const w = clamp((k - 0.18) / 1.85, 0.06, 1.15);
 
-    // 1. Low-frequency water-cavity plunge & displacement ("低频水体空腔闷响", 62-185 Hz)
+    // 1. Low-frequency water-mass displacement surge (strictly >= 95 Hz, zero < 90 Hz boom)
     {
       const sCav = noiseSrc();
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.88;
-      bp.frequency.setValueAtTime(172 - w * 38, t);
-      bp.frequency.exponentialRampToValueAtTime(Math.max(58, 82 - w * 18), t + 0.18 + w * 0.24);
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 275;
+      bp.frequency.setValueAtTime(178 - w * 32, t);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(96, 114 - w * 16), t + 0.18 + w * 0.24);
+      const hpCav = ctx.createBiquadFilter(); hpCav.type = 'highpass'; hpCav.frequency.value = 95;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 285;
       const g = ctx.createGain();
-      env(g, t, 0.006, 0.058 + w * 0.22, 0.20 + w * 0.28);
+      env(g, t, 0.006, 0.056 + w * 0.20, 0.20 + w * 0.28);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-      sCav.connect(bp); bp.connect(lp); lp.connect(g);
+      sCav.connect(bp); bp.connect(hpCav); hpCav.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(basePan * 0.6, -1, 1, 0); g.connect(p); p.connect(sfxBus); }
       else g.connect(sfxBus);
       sCav.start(t); sCav.stop(t + 0.58);
     }
 
-    // 2. Mid-frequency stereo wave churn & net-rim wash ("中频浪花翻涌", 320-1180 Hz)
+    // 2. Rich liquid Helmholtz water-bubble cavity collapse ("咕咚/哗", 185->263 Hz over 44-55 ms)
+    const cavF0 = finClamp(248 - w * 58, 185, 250, 198);
+    const cavDur = finClamp(0.044 + w * 0.010, 0.040, 0.055, 0.048);
+    playLiquidCavity(t + 0.011, cavF0 * rand(0.97, 1.03), 1.42, cavDur, 0.030 + w * 0.042, basePan * 0.8, 0.16);
+    playLiquidCavity(t + 0.048 + rand(0, 0.012), cavF0 * 1.56, 1.38, 0.032, 0.014 + w * 0.018, basePan + rand(-0.18, 0.18), 0.14);
+
+    // 3. Mid-frequency stereo wave churn & net-rim wash ("中频浪花翻涌", 320-1180 Hz)
     const spread = 0.16 + w * 0.24;
     [-1, 1].forEach((side, idx) => {
       const t0 = t + 0.005 + idx * 0.011;
@@ -938,30 +1256,91 @@ export const sfx = {
   rodSnap() { play(T('rodCrack'), { gain: 0.55, pan: 0.05, send: 0.35 }); },
   lineSnap() { play(T('lineBreak'), { gain: 0.45, pan: 0.05, send: 0.2 }); },
   snap() { sfx.lineSnap(); },
+  /* Delicate bamboo / jade counter tick: 1350 Hz damped resonant ping + crisp 3.2 kHz silk transient */
   tick() {
     if (!ctx) return;
     const t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = 1900;
-    const g = ctx.createGain(); env(g, t, 0.002, 0.05, 0.04);
-    o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.06);
+    const p = 1 + rand(-0.025, 0.025);
+    const out = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    if (out.pan) out.pan.value = rand(-0.05, 0.05);
+    out.connect(sfxBus);
+    let sg = null;
+    const r = room();
+    if (r) { sg = ctx.createGain(); sg.gain.value = 0.045; out.connect(sg); sg.connect(r); }
+
+    // 1. Tiny crisp 3.2 kHz silk contact transient
+    const s = noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200 * p; bp.Q.value = 2.4;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4800;
+    const ng = ctx.createGain(); env(ng, t, 0.0006, 0.015, 0.0042);
+    s.connect(bp); bp.connect(lp); lp.connect(ng); ng.connect(out);
+    s.start(t); s.stop(t + 0.012);
+
+    // 2. 1350 Hz damped bamboo/jade resonant ping + subtle inharmonic node partial
+    const o1 = ctx.createOscillator(); o1.type = 'sine';
+    o1.frequency.setValueAtTime(1385 * p, t);
+    o1.frequency.exponentialRampToValueAtTime(1350 * p, t + 0.009);
+    const g1 = ctx.createGain(); env(g1, t, 0.0009, 0.032, 0.028);
+    const o2 = ctx.createOscillator(); o2.type = 'sine';
+    o2.frequency.setValueAtTime(1350 * 2.38 * p, t);
+    const g2 = ctx.createGain(); env(g2, t, 0.0007, 0.0075, 0.011);
+    o1.connect(g1); g1.connect(out);
+    o2.connect(g2); g2.connect(out);
+    o1.onended = () => { try { o1.disconnect(); g1.disconnect(); o2.disconnect(); g2.disconnect(); out.disconnect(); if (sg) sg.disconnect(); } catch (_) {} };
+    o1.start(t); o2.start(t);
+    o1.stop(t + 0.045); o2.stop(t + 0.022);
   },
+  /* Tactile rosewood & celadon micro-switch:
+     2.5 ms velvet-filtered finger contact transient (1800 Hz soft bandpass) + warm 440->260 Hz
+     short rosewood body resonance + subtle ±3% pitch humanization & 0.08 lakeside room() send */
   click() {
     if (!ctx) return;
     const t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(820, t); o.frequency.exponentialRampToValueAtTime(560, t + 0.05);
-    const g = ctx.createGain(); env(g, t, 0.003, 0.06, 0.06);
-    o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.08);
+    const p = 1 + rand(-0.03, 0.03);
+    const out = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    if (out.pan) out.pan.value = rand(-0.06, 0.06);
+    out.connect(sfxBus);
+    let sg = null;
+    const r = room();
+    if (r) { sg = ctx.createGain(); sg.gain.value = 0.08; out.connect(sg); sg.connect(r); }
+
+    // 1. 2.5 ms velvet-filtered finger contact transient (1800 Hz soft bandpass)
+    const s = noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800 * p; bp.Q.value = 1.65;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3600;
+    const ng = ctx.createGain(); env(ng, t, 0.0007, 0.034, 0.0038);
+    s.connect(bp); bp.connect(lp); lp.connect(ng); ng.connect(out);
+    s.start(t); s.stop(t + 0.012);
+
+    // 2. Warm 440 -> 260 Hz short rosewood body resonance + crisp celadon glaze detent
+    const body = ctx.createOscillator(); body.type = 'sine';
+    body.frequency.setValueAtTime(440 * p, t);
+    body.frequency.exponentialRampToValueAtTime(260 * p, t + 0.032);
+    const bg = ctx.createGain(); env(bg, t, 0.0011, 0.046, 0.036);
+
+    const glaze = ctx.createOscillator(); glaze.type = 'triangle';
+    glaze.frequency.setValueAtTime(1120 * p, t);
+    glaze.frequency.exponentialRampToValueAtTime(760 * p, t + 0.014);
+    const glLp = ctx.createBiquadFilter(); glLp.type = 'lowpass'; glLp.frequency.value = 2400;
+    const gg = ctx.createGain(); env(gg, t, 0.0008, 0.015, 0.015);
+
+    body.connect(bg); bg.connect(out);
+    glaze.connect(glLp); glLp.connect(gg); gg.connect(out);
+    body.onended = () => {
+      try { body.disconnect(); bg.disconnect(); glaze.disconnect(); glLp.disconnect(); gg.disconnect(); out.disconnect(); if (sg) sg.disconnect(); } catch (_) {}
+    };
+    body.start(t); glaze.start(t);
+    body.stop(t + 0.055); glaze.stop(t + 0.026);
   },
+  /* Luminous Song-celadon jade-chime / celesta harmonic arpeggio (send: 0.24 into lakeside room) */
   chime() {
     if (!ctx) return;
     const t = ctx.currentTime;
-    [523.25, 659.25, 783.99, 1046.5].forEach((fq, i) => {
-      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
-      const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = fq * 2.01;
-      const g = ctx.createGain(); env(g, t + i * 0.09, 0.005, 0.09, 1.4);
-      const g2 = ctx.createGain(); g2.gain.value = 0.25;
-      o.connect(g); o2.connect(g2); g2.connect(g); g.connect(sfxBus);
-      o.start(t + i * 0.09); o2.start(t + i * 0.09); o.stop(t + i * 0.09 + 1.6); o2.stop(t + i * 0.09 + 1.6);
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((fq, i) => {
+      const tOff = t + i * 0.088 + (i > 0 ? rand(-0.003, 0.005) : 0);
+      const pan = -0.18 + (i / (notes.length - 1)) * 0.36;
+      playCeladonBell(fq, tOff, 0.072 + (i === 3 ? 0.010 : 0), 1.38 + i * 0.08, pan, 0.24);
     });
   },
   cookSlice(level = 0.75) {
@@ -999,16 +1378,16 @@ export const sfx = {
   cookPlate(stars = 4) {
     if (!ctx) return;
     const t = ctx.currentTime;
-    const top = stars >= 5 ? [783.99, 1046.5, 1318.51] : [659.25, 880.0, 1046.5];
+    const isFive = stars >= 5;
+    const top = isFive ? [783.99, 1046.5, 1318.51] : [659.25, 880.0, 1046.5];
+    if (isFive) {
+      // Warm celadon base root cushion under 5-star dish presentation
+      playCeladonBell(523.25, t, 0.032, 1.35, 0, 0.24);
+    }
     top.forEach((fq, i) => {
-      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
-      const bell = ctx.createOscillator(); bell.type = 'triangle'; bell.frequency.value = fq * 2.01;
-      const g = ctx.createGain(); env(g, t + i * 0.055, 0.004, stars >= 5 ? 0.080 : 0.058, stars >= 5 ? 1.2 : 0.78);
-      const g2 = ctx.createGain(); g2.gain.value = stars >= 5 ? 0.18 : 0.12;
-      o.connect(g); bell.connect(g2); g2.connect(g); g.connect(sfxBus);
-      o.start(t + i * 0.055); bell.start(t + i * 0.055);
-      o.stop(t + i * 0.055 + (stars >= 5 ? 1.35 : 0.95));
-      bell.stop(t + i * 0.055 + (stars >= 5 ? 1.15 : 0.82));
+      const tOff = t + i * 0.058 + (i > 0 ? rand(-0.002, 0.004) : 0);
+      const pan = (i - 1) * 0.16;
+      playCeladonBell(fq, tOff, isFive ? 0.068 : 0.052, isFive ? 1.24 : 0.86, pan, 0.24);
     });
   },
   thud(power = 0.85) {
@@ -1330,38 +1709,41 @@ function ensure(name, build) {
 
 function buildReelNode() {
   const src = ctx.createBufferSource(); src.buffer = tex.reel || T('reel') || noise(); src.loop = true;
-  const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 300; f.Q.value = 0.6;
-  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.55;
+  const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 235; f.Q.value = 0.6;
+  const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 690; body.Q.value = 1.2; body.gain.value = 1.8;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1280; lp.Q.value = 0.55;
   const g = ctx.createGain(); g.gain.value = 0;
-  src.connect(f); f.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
-  return { src, f, lp, g, idle: true };
+  src.connect(f); f.connect(body); body.connect(lp); lp.connect(g); g.connect(fightBus); src.start();
+  return { src, f, body, lp, g, idle: true };
 }
 
 function buildDragNode() {
   const mk = (bufName, heavyMode) => {
     const src = ctx.createBufferSource(); src.buffer = tex[bufName] || T(bufName) || noise(); src.loop = true;
-    // 3-partial inharmonic metallic spool-bell / brass-ratchet resonator bank
+    // 3-partial inharmonic titanium/duralumin spool-bell resonator bank (1 : 2.72 : 4.65 shell ratios)
+    const fCup = heavyMode ? 1180 : 1960;
+    const nyq = Math.min(9600, ctx.sampleRate * 0.42);
     const bell1 = ctx.createBiquadFilter();
     bell1.type = 'peaking';
-    bell1.frequency.value = heavyMode ? 1310 : 2910;
-    bell1.Q.value = heavyMode ? 1.5 : 1.85;
-    bell1.gain.value = heavyMode ? 1.5 : 1.2;
+    bell1.frequency.value = fCup;
+    bell1.Q.value = heavyMode ? 1.65 : 2.1;
+    bell1.gain.value = heavyMode ? 1.6 : 1.45;
 
     const bell2 = ctx.createBiquadFilter();
     bell2.type = 'peaking';
-    bell2.frequency.value = heavyMode ? 2420 : 4540;
-    bell2.Q.value = heavyMode ? 1.65 : 2.1;
-    bell2.gain.value = heavyMode ? 1.1 : 0.9;
+    bell2.frequency.value = Math.min(nyq, fCup * 2.72);
+    bell2.Q.value = heavyMode ? 1.85 : 2.35;
+    bell2.gain.value = heavyMode ? 1.15 : 1.05;
 
     const bell3 = ctx.createBiquadFilter();
     bell3.type = 'peaking';
-    bell3.frequency.value = heavyMode ? 3640 : 6080;
-    bell3.Q.value = 1.8;
-    bell3.gain.value = heavyMode ? 0.55 : 0.40;
+    bell3.frequency.value = Math.min(nyq, fCup * 4.65);
+    bell3.Q.value = 2.0;
+    bell3.gain.value = heavyMode ? 0.55 : 0.48;
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = heavyMode ? 5200 : 6000;
+    lp.frequency.value = heavyMode ? 6100 : 7600;
     lp.Q.value = 0.52;
 
     const g = ctx.createGain(); g.gain.value = 0;
@@ -1576,10 +1958,10 @@ export function fightMix() {
   return { pay: payRate, excite, duck: duckCur, slice: sliceMix, aeolian: aeolianMix };
 }
 
-/* Crisp discrete metallic drag pawl click:
-   Synthesizes spring-leaf gear impact + multi-overtone forged aluminum spool bell (spin)
-   or machined brass/steel dog-ratchet housing resonance (heavy/conv/fly), with subtle
-   early-reflection micro-space at slow payout speeds and zero harshness. */
+/* Precision CNC Shimano Stella / Daiwa Exist discrete metallic drag pawl click:
+   Synthesizes leaf-spring gear contact + inharmonic titanium-cup spool-skirt shell overtones
+   (exact 1 : 2.72 : 4.65 flexural ring ratios) with fast crisp damping and stereo micro-width. */
+let pawlStereoFlip = 1;
 export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0, vel = 0.42) {
   if (!ctx) return;
   const gVal = finClamp(gain, 0, 0.8, 0.06);
@@ -1588,49 +1970,67 @@ export function pawl(gain = 0.06, pan = 0, at = 0, heavy = 0, vel = 0.42) {
   const atOff = Math.max(0, fin(at, 0));
   const v = finClamp(vel, 0, 1.2, 0.42);
   const n = (Math.random() * 3) | 0;
-  // Subtle mechanical micro-reverb when clicks are discrete and well-separated
-  const roomSend = (heavy ? 0.055 : 0.082) * clamp(1.12 - v * 0.62, 0.22, 1);
+  pawlStereoFlip = -pawlStereoFlip;
+  const microW = pawlStereoFlip * (heavy ? 0.048 : 0.065);
+  // Subtle lakeside micro-reverb when clicks are discrete and well-separated
+  const roomSend = (heavy ? 0.055 : 0.085) * clamp(1.12 - v * 0.62, 0.22, 1);
   play(T((heavy ? 'pawlH' : 'pawl') + (n ? n : '')), {
-    gain: gVal * 0.92,
+    gain: gVal * 0.88,
     bus: fightBus,
-    rate: rand(0.95, 1.06) * (0.97 + v * 0.08),
-    pan: pVal,
+    rate: rand(0.96, 1.05) * (0.97 + v * 0.08),
+    pan: finClamp(pVal - microW * 0.5, -0.96, 0.96, pVal),
     at: atOff,
     send: roomSend
   });
 
-  // Multi-overtone metallic spring-leaf & spool-skirt / ratchet-gear modal partials
   const t0 = ctx.currentTime + atOff;
-  const jit = rand(0.975, 1.028);
-  const pNode = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-  if (pNode) { pNode.pan.value = pVal; pNode.connect(fightBus); }
-  const dest = pNode || fightBus;
+  const jit = rand(0.978, 1.024);
+  const pLo = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  const pHi = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  if (pLo) { pLo.pan.value = finClamp(pVal - microW, -0.96, 0.96, pVal); pLo.connect(fightBus); }
+  if (pHi) { pHi.pan.value = finClamp(pVal + microW, -0.96, 0.96, pVal); pHi.connect(fightBus); }
+  const destLo = pLo || fightBus;
+  const destHi = pHi || fightBus;
 
   // 1) Crisp spring-blade tooth snap (filtered velvet transient, lowpassed to prevent piercing)
   const s = noiseSrc();
   const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
-  bp.frequency.value = (heavy ? 1980 : 3750) * jit * (0.94 + v * 0.12);
-  bp.Q.value = heavy ? 2.1 : 2.6;
+  bp.frequency.value = (heavy ? 2050 : 3680) * jit * (0.94 + v * 0.12);
+  bp.Q.value = heavy ? 2.2 : 2.75;
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
-  lp.frequency.value = heavy ? 5600 : 7400;
+  lp.frequency.value = heavy ? 5800 : 7800;
   const sg = ctx.createGain();
-  env(sg, t0, 0.0007, gVal * (heavy ? 0.34 : 0.28), heavy ? 0.012 : 0.009);
-  s.connect(bp); bp.connect(lp); lp.connect(sg); sg.connect(dest);
-  s.start(t0); s.stop(t0 + 0.03);
+  env(sg, t0, 0.0006, gVal * (heavy ? 0.30 : 0.25), heavy ? 0.010 : 0.0075);
+  s.connect(bp); bp.connect(lp); lp.connect(sg); sg.connect(destLo);
+  s.onended = () => { try { s.disconnect(); bp.disconnect(); lp.disconnect(); sg.disconnect(); } catch (_) {} };
+  s.start(t0); s.stop(t0 + 0.024);
 
-  // 2) Inharmonic metallic spool-bell / brass-gear partials (Shimano Stella skirt ring vs offshore dog)
-  const modes = heavy
-    ? [[1340, 0.22, 0.022], [2490, 0.14, 0.016], [3680, 0.06, 0.011]]
-    : [[2920, 0.20, 0.030], [4580, 0.13, 0.022], [6140, 0.055, 0.014]];
-  const ringScale = clamp(1.12 - v * 0.35, 0.62, 1.12);
+  // 2) Inharmonic titanium-cup spool-skirt flexural shell ratios 1 : 2.72 : 4.65
+  const fCup = (heavy ? 1180 : 1960) * jit * (0.985 + v * 0.038);
+  const nyqCap = ctx.sampleRate * 0.43;
+  const modes = [
+    [fCup,        heavy ? 0.21 : 0.19, heavy ? 0.020 : 0.025, destLo],
+    [fCup * 2.72, heavy ? 0.14 : 0.135, heavy ? 0.011 : 0.0135, destHi],
+    [fCup * 4.65, heavy ? 0.055 : 0.058, heavy ? 0.0052 : 0.0065, destHi]
+  ];
+  const ringScale = clamp(1.10 - v * 0.34, 0.62, 1.10);
   for (let i = 0; i < modes.length; i++) {
-    const [fq, relG, dec] = modes[i];
+    const [fq, relG, dec, dst] = modes[i];
+    if (fq > nyqCap) continue;
     const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(fq * jit * (0.98 + v * 0.04), t0);
+    o.frequency.setValueAtTime(fq, t0);
     const mg = ctx.createGain();
-    env(mg, t0, 0.0006, gVal * relG * (0.75 + 0.35 * v), dec * ringScale);
-    o.connect(mg); mg.connect(dest);
-    o.start(t0); o.stop(t0 + dec * ringScale + 0.015);
+    const dUse = dec * ringScale;
+    env(mg, t0, 0.0005, gVal * relG * (0.76 + 0.34 * v), dUse);
+    o.connect(mg); mg.connect(dst);
+    if (i === 0) {
+      o.onended = () => {
+        try { o.disconnect(); mg.disconnect(); if (pLo) pLo.disconnect(); if (pHi) pHi.disconnect(); } catch (_) {}
+      };
+    } else {
+      o.onended = () => { try { o.disconnect(); mg.disconnect(); } catch (_) {} };
+    }
+    o.start(t0); o.stop(t0 + dUse + 0.014);
   }
 }
 
@@ -1659,7 +2059,8 @@ export function updateAudio(dtRaw) {
     const r = ensure('reel', buildReelNode);
     r.idle = false;
     safeTarget(r.src.playbackRate, clamp(0.55 + reelRate * 0.9, 0.5, 2.1), now, 0.06, 1);
-    safeTarget(r.g.gain, 0.0025 * Math.min(1, reelRate), now, reelRate > 0.06 ? 0.07 : 0.14);
+    safeTarget(r.lp.frequency, clamp(1180 + reelRate * 860, 1150, 2250), now, 0.08, 1350);
+    safeTarget(r.g.gain, 0.0028 * Math.min(1, reelRate), now, reelRate > 0.06 ? 0.07 : 0.14);
   } else if (nodes.reel && !nodes.reel.idle) {
     nodes.reel.idle = true;
     safeTarget(nodes.reel.g.gain, 0, now, 0.1);
@@ -1668,8 +2069,8 @@ export function updateAudio(dtRaw) {
   /* ---- Multi-Velocity Drag Ratchet + Forged Spool-Bell Singing Resonance + Carbon Washer ----
      Slow payout: crisp discrete spring-pawl clicks with metallic bell ring-out & micro-reflection.
      Medium-fast payout: jittered mechanical tooth cascade.
-     High-speed blistering run: continuous multi-overtone Stella spool-skirt / Saltiga brass-dog
-     singing resonance with zero electronic buzzsaw or harshness (> 7.6 kHz rolled off). */
+     High-speed blistering run: continuous 1 : 2.72 : 4.65 Stella titanium-cup / Saltiga dog
+     singing resonance with zero electronic buzzsaw or harshness. */
   const geom = RIGS[rig.reel] || RIGS.spin;
   const empty = clamp((fight.paid || 0) / 45, 0, 1);
   const perM = geom.perM / Math.max(0.6, rig.size) * (1 + 0.16 * empty);
@@ -1696,14 +2097,16 @@ export function updateAudio(dtRaw) {
   if (loopK > 0 || (nodes.drag && !nodes.drag.idle)) {
     const dr = ensure('drag', buildDragNode);
     dr.idle = loopK <= 0;
+    const nyq = Math.min(9600, ctx.sampleRate * 0.42);
     for (const h of [0, 1]) {
       const L2 = dr.loops[h], on = h === geom.heavy;
       const baseRate = h ? 54 : 88;
-      const bright = 1 + 0.08 * clamp(dragVel, 0, 1);
+      const fCup = (h ? 1180 : 1960) * (1 + 0.075 * clamp(dragVel, 0, 1));
       safeTarget(L2.src.playbackRate, clamp(toothRate / baseRate, 0.44, 1.82), now, 0.06, 1);
-      safeTarget(L2.bell1.frequency, (h ? 1310 : 2910) * bright, now, 0.09, h ? 1310 : 2910);
-      safeTarget(L2.bell2.frequency, (h ? 2420 : 4540) * bright, now, 0.09, h ? 2420 : 4540);
-      safeTarget(L2.lp.frequency, (h ? 5400 : 6100) - 950 * clamp(runT / 9, 0, 1), now, 0.9, h ? 5100 : 5900);
+      safeTarget(L2.bell1.frequency, fCup, now, 0.09, h ? 1180 : 1960);
+      safeTarget(L2.bell2.frequency, Math.min(nyq, fCup * 2.72), now, 0.09, h ? 3210 : 5331);
+      safeTarget(L2.bell3.frequency, Math.min(nyq, fCup * 4.65), now, 0.09, h ? 5487 : Math.min(nyq, 9114));
+      safeTarget(L2.lp.frequency, (h ? 6100 : 7600) - 900 * clamp(runT / 9, 0, 1), now, 0.9, h ? 5800 : 7200);
       safeTarget(L2.g.gain, on ? geom.gain * 0.30 * loopK * (0.82 + 0.12 * clamp(dragVel, 0, 1)) : 0, now, loopK > dr.k ? 0.04 : 0.11);
     }
     dr.k = loopK;

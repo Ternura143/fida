@@ -21,6 +21,7 @@ import { clamp, lerp, smooth } from './core_slimshi.js';
 import {
   PACK_K_MAPS, applyCustomMap, applyOptionalCustomStem
 } from './customtex_slimshi.js';
+import { HULL } from './boat_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const V = Array.from({ length: 64 }, () => new THREE.Vector3());
@@ -900,18 +901,19 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
     shaftLen,
     hookSeatLocal: hook.hookSeatLocal.clone(),
     hookTipLocal: hook.hookTipLocal.clone(),
+    hookAnchorLocal: new THREE.Vector3().lerpVectors(hook.hookSeatLocal, hook.hookTipLocal, 0.56),
 
     hookWorld(out = new THREE.Vector3()) {
-      return root.localToWorld(out.copy(hook.hookSeatLocal));
+      return root.localToWorld(out.copy(gaff.hookAnchorLocal));
     },
 
     /* Animate 3-stage sea gaff landing (u: 0 -> 1):
        0.00..0.32 ('aim')    : Reach outboard over gunwale, poised above & behind gill cover;
                                smoothly blends fish from opts.fishFromPos / opts.fishFromQuat over u = 0..0.18.
-       0.32..0.48 ('strike') : Drop behind shoulder & snap-set 316 hook into firm dorsal shoulder
-                               (fires strikeHit + splashPos at u = 0.40).
-       0.48..1.00 ('hoist')  : Two-arm C^2 heave along gunwale-clearing arc inboard over the rail,
-                               returning exact gravity-hung fishPos, fishQuat and bend. */
+       0.32..0.48 ('strike') : Drop behind shoulder & snap-set 316 hook into upper dorsal flank
+                               (strictly 0.36 * bodyHalfThickness penetration, never opposite side or belly!).
+       0.48..1.00 ('hoist')  : Two-arm C^2 heave along gunwale/bank-clearing arc, enforcing
+                               fishPos.y - 0.60 * fishLen >= gunwaleOrSolidTopY + 0.14. */
     poseStrike(gripPos, targetWorldPos, u, fishGroup = null, opts = {}) {
       u = clamp(Number(u) || 0, 0, 1);
       if (u < prevU - 1e-4) prevU = -1; // auto-reset one-shot trigger on new sequence
@@ -924,6 +926,13 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
         (fishGroup && fishGroup.scale ? Math.abs(fishGroup.scale.x) : 0) || opts.fishLenM || 0.95,
         0.42, 1.95
       );
+      const halfWUnit = clamp(Number(opts.halfWidthUnit) || 0.068, 0.045, 0.115);
+      const halfHUnit = clamp(Number(opts.halfHeightUnit) || 0.125, 0.085, 0.21);
+      const bodyHalfThickness = len * halfWUnit;
+      const penDepth = 0.36 * bodyHalfThickness;
+      // Strictly seat inside upper dorsal flank (1 - 0.36 = 0.64 of half-thickness from spine; never opposite side or belly!)
+      const dorsalFlankXUnit = halfWUnit * 0.64;
+      const dorsalShoulderYUnit = halfHUnit * 0.68;
 
       // 1) Floating fish orientation prior to gaff set (exhausted on its flank along the hull)
       const floatFwd = V[2].copy(right).multiplyScalar(0.84).addScaledVector(dirOut, -0.54).normalize();
@@ -937,23 +946,26 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
       const preStrikeSettle = 1 - quintic(0.26, STRIKE_U, u);
       const floatBob = Math.sin(u * Math.PI * 3.0) * 0.012 * entryBlend * preStrikeSettle;
 
-      // Shoulder hook station in fish unit space (behind operculum/gill plate: s = 0.24 => z ≈ +0.26)
+      // Upper dorsal shoulder station in fish unit space (behind operculum/gill plate: s = 0.24 => z ≈ +0.26)
       const floatBend = 0.18 + Math.sin(u * Math.PI * 4.0) * 0.035 * preStrikeSettle;
       const shUnit0 = fishArcUnit(0.24, 1.8 * 0.18, V[5]);
-      shUnit0.x += 0.032; shUnit0.y += 0.048; // upper-flank shoulder meat
+      shUnit0.x += dorsalFlankXUnit;
+      shUnit0.y += dorsalShoulderYUnit;
       const shWorld0 = V[6].copy(shUnit0).multiplyScalar(len).applyQuaternion(Q0).add(targetWorldPos);
+      outState.penetrationDepth = penDepth;
+      outState.bodyHalfThickness = bodyHalfThickness;
 
       // Hand & gaff-seat trajectories across the three phases (C^2 quintic transitions)
       const handRest = V[7].copy(gripPos).addScaledVector(right, 0.26).addScaledVector(UP, -0.24);
       const handAim = V[8].copy(gripPos).addScaledVector(dirOut, 0.34).addScaledVector(right, 0.14).addScaledVector(UP, -0.06);
       const handSet = V[9].copy(gripPos).addScaledVector(dirOut, 0.16).addScaledVector(right, 0.16).addScaledVector(UP, 0.06);
-      const handInboard = V[10].copy(gripPos).addScaledVector(dirOut, -0.22).addScaledVector(right, 0.18).addScaledVector(UP, -0.10);
+      const handInboard = V[10].copy(gripPos).addScaledVector(dirOut, -0.18).addScaledVector(right, 0.18).addScaledVector(UP, -0.04);
 
       const seatAbove = V[11].copy(shWorld0).addScaledVector(dirOut, 0.15).addScaledVector(UP, 0.30);
-      const seatDrop = V[12].copy(shWorld0); // exact shoulder contact at u = STRIKE_U
+      const seatDrop = V[12].copy(shWorld0); // exact upper-dorsal shoulder contact at u = STRIKE_U
       const seatSet = V[13].copy(shWorld0).addScaledVector(dirOut, -0.11).addScaledVector(UP, 0.18);
-      // Inboard deck-hovered finish: clear of camera lens (>= 0.82 m horizontally from gripPos)
-      const seatDeck = V[14].copy(gripPos).addScaledVector(dirOut, 0.84).addScaledVector(right, -0.06).addScaledVector(UP, 0.04 + len * 0.22);
+      // Inboard deck-hovered finish: clear of camera lens & elevated so 0.60 * len tail clears gunwale/deck by >= 0.14m!
+      const seatDeck = V[14].copy(gripPos).addScaledVector(dirOut, 0.88).addScaledVector(right, -0.06).addScaledVector(UP, 0.14 + len * 0.42);
 
       const handW = V[15];
       const desiredSeatW = V[16];
@@ -1079,11 +1091,55 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
           + Math.sin((u - STRIKE_U) * 18) * 0.18 * postEnv;
         outState.struggle = lerp(0.85, 0.22, kh);
 
-        // Pin deformed shoulder point directly onto the steel hook seat (0.0 mm gap!)
+        // Pin deformed upper-dorsal shoulder point directly onto the steel hook anchor (0.0 mm gap!)
         const shUnit = fishArcUnit(0.24, 1.8 * outState.bend, V[21]);
-        shUnit.x += 0.032; shUnit.y += 0.048;
-        const shOff = shUnit.multiplyScalar(len).applyQuaternion(outState.fishQuat);
+        shUnit.x += dorsalFlankXUnit;
+        shUnit.y += dorsalShoulderYUnit;
+        const shOff = V[28].copy(shUnit).multiplyScalar(len).applyQuaternion(outState.fishQuat);
         outState.fishPos.copy(outState.hookWorldPos).sub(shOff);
+
+        // Enforce boat gunwale / bank / dock hoist clearance: fishPos.y - 0.60 * len >= gunwaleOrSolidTopY + 0.14
+        if (u >= 0.48) {
+          const solidFn = typeof opts.solidTopAt === 'function' ? opts.solidTopAt : null;
+          const wyRef = Number.isFinite(opts.waterY) ? opts.waterY : targetWorldPos.y;
+          let gunwaleOrSolidTopY = opts.onBoat ? (wyRef + 0.56) : -1e9;
+          if (opts.hull && opts.hull.position) {
+            const hz = opts.hull.position.z, hy = opts.hull.position.y;
+            const uH = HULL.uAt(outState.fishPos.z - hz);
+            gunwaleOrSolidTopY = Math.max(gunwaleOrSolidTopY, hy + HULL.sheerAt(clamp(uH, 0, 1)) + 0.015);
+          }
+          if (solidFn) {
+            for (const sSample of [0.0, 0.25, 0.5, 0.75, 1.0]) {
+              const sx = lerp(outState.fishPos.x, seatSet.x, sSample * (1 - kh));
+              const sz = lerp(outState.fishPos.z, seatSet.z, sSample * (1 - kh));
+              const stY = solidFn(sx, sz);
+              if (Number.isFinite(stY) && stY > wyRef - 0.12) {
+                gunwaleOrSolidTopY = Math.max(gunwaleOrSolidTopY, stY);
+              }
+            }
+          }
+          if (gunwaleOrSolidTopY > -1e8) {
+            const hoistClearW = quintic(0.48, 0.68, u);
+            const reqFishY = gunwaleOrSolidTopY + 0.60 * len + 0.14;
+            const minFishY = lerp(outState.fishPos.y, Math.max(outState.fishPos.y, reqFishY), hoistClearW);
+            if (outState.fishPos.y < minFishY) {
+              const liftY = minFishY - outState.fishPos.y;
+              desiredSeatW.y += liftY;
+              handW.y += liftY * 0.55;
+              const headG2 = V[22].copy(desiredSeatW);
+              for (let it = 0; it < 3; it++) {
+                const zAx = V[23].subVectors(handW, headG2).normalize();
+                placeGaff(headG2, zAx, gapeDir);
+                gaff.hookWorld(outState.hookWorldPos);
+                headG2.add(V[23].subVectors(desiredSeatW, outState.hookWorldPos));
+              }
+              placeGaff(headG2, V[23].subVectors(handW, headG2).normalize(), gapeDir);
+              gaff.hookWorld(outState.hookWorldPos);
+              outState.handWorldPos.copy(handW);
+              outState.fishPos.copy(outState.hookWorldPos).sub(shOff);
+            }
+          }
+        }
       }
 
       if (fishGroup && fishGroup.isObject3D && opts.syncFish !== false && struck) {
@@ -1555,7 +1611,16 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       const onBoat = opts.onBoat !== undefined ? !!opts.onBoat : true;
       const fg = opts.fishGroup && opts.fishGroup.isObject3D ? opts.fishGroup : null;
       const L = clamp((fg && fg.scale ? Math.abs(fg.scale.x) : 0) || Number(fishLenM) || 1.35, 0.50, 4.2);
-      const isGiant = L >= 1.15;
+      const weightKg = Number(opts.weightKg) || 0;
+      const isGiant = L >= 1.15 || weightKg > 25;
+      const halfWUnit = clamp(Number(opts.halfWidthUnit) || 0.068, 0.048, 0.12);
+      const halfHUnit = clamp(Number(opts.halfHeightUnit) || 0.125, 0.085, 0.22);
+      const bodyHalfThickness = L * halfWUnit;
+      const penDepth = clamp(0.36 * bodyHalfThickness, 0.012, 0.072);
+      const PRONG_TIP_LEN = 0.108;
+      const embedStandOff = Math.max(0.036, PRONG_TIP_LEN - penDepth);
+      outState.penetrationDepth = penDepth;
+      outState.bodyHalfThickness = bodyHalfThickness;
 
       // Guarantee fake floating tail noose & secondary hawser remain 100% hidden
       tailNoose.visible = false;
@@ -1605,37 +1670,45 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
       const berthPos = V[3];
       const pullIn = quintic(0.34, 0.92, u);
       if (isGiant) {
-        const heaveLift = quintic(0.46, 0.94, u) * clamp(0.15 - L * 0.022, 0.06, 0.14);
+        const heaveLift = quintic(0.46, 0.94, u) * clamp(0.22 - L * 0.02, 0.12, 0.22);
         if (onBoat) {
-          const berthDist = clamp(0.64 + L * 0.11, 0.74, 1.15);
+          // Keep giant marlin/tuna (>25kg) secured cleanly outside the hull (>= hullEdge + 0.38 * fishLen) above waterline!
+          let minOutFromRail = Math.max(0.74, 0.38 * L + 0.18);
+          if (opts.hull && opts.hull.position) {
+            const uHull = HULL.uAt(railPos.z - opts.hull.position.z);
+            const hullBeam = HULL.beamAt(clamp(uHull, 0, 1));
+            const railOutFromCenter = Math.abs((railPos.x - opts.hull.position.x) * dirOut.x + (railPos.z - opts.hull.position.z) * dirOut.z);
+            const hullExcess = Math.max(0, hullBeam - railOutFromCenter);
+            minOutFromRail = Math.max(minOutFromRail, hullExcess + 0.38 * L + 0.06);
+          }
           berthPos.copy(railPos)
-            .addScaledVector(dirOut, berthDist)
-            .addScaledVector(alongHull, 0.09 * L);
-          berthPos.y = waterY - 0.040 * L + heaveLift * 0.70 + swell;
+            .addScaledVector(dirOut, minOutFromRail)
+            .addScaledVector(alongHull, 0.08 * L);
+          berthPos.y = waterY + 0.06 + heaveLift * 0.65 + swell * 0.35;
         } else {
           const horizDist = Math.hypot(targetWorldPos.x - eyeW.x, targetWorldPos.z - eyeW.z);
-          const pullDist = Math.max(1.52, horizDist - Math.min(0.36, horizDist * 0.16));
+          const pullDist = Math.max(1.58 + 0.38 * L, horizDist - Math.min(0.32, horizDist * 0.14));
           berthPos.copy(eyeW)
             .addScaledVector(dirOut, pullDist)
             .addScaledVector(alongHull, 0.06 * L);
-          berthPos.y = waterY - 0.032 * L + heaveLift + swell;
+          berthPos.y = waterY + 0.04 + heaveLift + swell * 0.35;
         }
       } else {
-        // Trophy (< 1.15m): smooth two-hand levered trident draw-and-lift clear above waterline!
-        const liftH = quintic(0.42, 0.96, u) * clamp(0.42 - L * 0.12, 0.24, 0.38);
+        // Trophy (< 1.15m & <= 25kg): smooth two-hand levered trident draw-and-lift clear above gunwale/bank!
+        const liftH = quintic(0.42, 0.96, u) * (0.48 + 0.60 * L);
         if (onBoat) {
-          const berthDist = clamp(0.76 + L * 0.14, 0.82, 1.00);
+          const berthDist = Math.max(0.84, 0.38 * L + 0.34);
           berthPos.copy(railPos)
             .addScaledVector(dirOut, berthDist)
             .addScaledVector(alongHull, 0.06 * L);
-          berthPos.y = waterY + liftH + swell * 0.35;
+          berthPos.y = waterY + liftH + swell * 0.30;
         } else {
           const horizDist = Math.hypot(targetWorldPos.x - eyeW.x, targetWorldPos.z - eyeW.z);
-          const pullDist = clamp(horizDist * 0.76, 1.18, 1.48);
+          const pullDist = clamp(horizDist * 0.78, 1.24, 1.56);
           berthPos.copy(eyeW)
             .addScaledVector(dirOut, pullDist)
             .addScaledVector(alongHull, 0.05 * L);
-          berthPos.y = waterY + liftH + swell * 0.35;
+          berthPos.y = waterY + liftH + swell * 0.30;
         }
       }
 
@@ -1685,11 +1758,49 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
         + Math.sin(u * Math.PI * 6) * 0.04 * entryBlend * (1 - pullIn * 0.65);
       outState.struggle = dartShock > 0.04 ? 0.80 : lerp(0.26, 0.08, pullIn);
 
-      // Exact thick dorsal-shoulder loin (s = 0.26) & caudal peduncle (s = 0.84) in world space
+      // Enforce bank/dock/gunwale solid clearance on hoisted catches (or keep shore giants clear of shallow shelves)
+      if (typeof opts.solidTopAt === 'function' && u >= 0.44) {
+        const hoistW = quintic(0.44, 0.78, u);
+        let maxTopY = -1e9;
+        for (const off of [-0.36 * L, 0, 0.36 * L]) {
+          const sx = outState.fishPos.x + alongHull.x * off;
+          const sz = outState.fishPos.z + alongHull.z * off;
+          const sy = opts.solidTopAt(sx, sz);
+          if (Number.isFinite(sy) && sy > waterY - 0.10) maxTopY = Math.max(maxTopY, sy);
+        }
+        if (maxTopY > -1e8) {
+          if (!isGiant) {
+            const reqY = maxTopY + 0.60 * L + 0.14;
+            outState.fishPos.y = Math.max(outState.fishPos.y, lerp(outState.fishPos.y, reqY, hoistW));
+          } else if (!onBoat) {
+            // Push shore giant outward into open water if near an emergent bank/dock lip
+            outState.fishPos.addScaledVector(dirOut, 0.38 * L * hoistW);
+            const syAfter = opts.solidTopAt(outState.fishPos.x, outState.fishPos.z);
+            if (Number.isFinite(syAfter) && syAfter > waterY - 0.08) {
+              outState.fishPos.y = Math.max(outState.fishPos.y, syAfter + 0.22 * L + 0.14);
+            }
+          }
+        }
+      }
+      if (isGiant && onBoat && opts.hull && opts.hull.position) {
+        const hx = opts.hull.position.x, hz = opts.hull.position.z;
+        const uHull = HULL.uAt(outState.fishPos.z - hz);
+        const minHullClearX = HULL.beamAt(clamp(uHull, 0, 1)) + 0.38 * L;
+        const lx = outState.fishPos.x - hx;
+        const sideSign = lx >= 0 ? (dirOut.x >= 0 ? 1 : Math.sign(lx) || 1) : -1;
+        if (Math.abs(lx) < minHullClearX) {
+          outState.fishPos.x = hx + sideSign * minHullClearX;
+        }
+        if (u >= 0.72) {
+          outState.fishPos.y = Math.max(outState.fishPos.y, waterY + 0.04 * quintic(0.72, 0.94, u));
+        }
+      }
+
+      // Exact upper dorsal-shoulder skin surface (s = 0.26) & caudal peduncle (s = 0.84) in world space
       const kap = 1.8 * outState.bend;
       const shLocal = fishArcUnit(0.26, kap, V[7]);
-      shLocal.x += 0.026;
-      shLocal.y += 0.054;
+      shLocal.x += 0.78 * halfWUnit;
+      shLocal.y += 0.66 * halfHUnit;
       const shoulderW = V[8].copy(shLocal).multiplyScalar(L).applyQuaternion(outState.fishQuat).add(outState.fishPos);
       outState.hitWorldPos.copy(shoulderW);
 
@@ -1748,7 +1859,7 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
         phase = 'dart';
         const kt = clamp((u - 0.24) / (DART_U - 0.24), 0, 1);
         const kThrust = kt * kt * (2.2 - 1.2 * kt);
-        const distFromShoulder = lerp(0.76, 0.018, kThrust);
+        const distFromShoulder = lerp(0.76, embedStandOff - 0.012, kThrust);
         poleGroup.visible = true;
         poleGroup.quaternion.copy(Q2);
         poleGroup.position.copy(shoulderW).addScaledVector(poleBack, distFromShoulder);
@@ -1762,16 +1873,15 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
           tetherEndW.copy(poleGroup.position).addScaledVector(poleBack, shankLen + poleLen * 0.88).addScaledVector(UP, -0.03);
         }
       } else if (isGiant) {
-        // Stage 2B & 3A (u >= 0.32, Giant >= 1.15m):
-        // 3-prong Ti-gold trident head remains embedded in dorsal shoulder; quick-release 3K carbon
-        // shaft smoothly retracts along one unified C^2 curve while Spectra tether draws razor-taut!
+        // Stage 2B & 3A (u >= 0.32, Giant):
+        // 3-prong Ti-gold trident head remains embedded strictly 0.36 * bodyHalfThickness in upper dorsal shoulder!
         phase = u < 0.54 ? 'dart' : 'tether_secure';
 
         const kToggle = quintic(DART_U, 0.50, u);
         const toCleatDir = V[17].subVectors(anchorDartW, shoulderW).normalize();
-        const dartBack = V[18].copy(toCleatDir).multiplyScalar(0.68)
-          .addScaledVector(fishUp, 0.42)
-          .addScaledVector(fishSide, 0.24)
+        const dartBack = V[18].copy(toCleatDir).multiplyScalar(0.56)
+          .addScaledVector(fishUp, 0.52)
+          .addScaledVector(fishSide, 0.40)
           .normalize();
         let dartSide = V[19].crossVectors(UP, dartBack);
         if (dartSide.lengthSq() < 1e-6) dartSide.set(1, 0, 0); else dartSide.normalize();
@@ -1780,9 +1890,8 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
         Q3.setFromRotationMatrix(M0);
 
         dartGroup.quaternion.copy(Q2).slerp(Q3, kToggle);
-        const proudSeat = clamp(0.034 - L * 0.010, 0.012, 0.028);
         const curBack = V[28].set(0, 0, 1).applyQuaternion(dartGroup.quaternion);
-        dartGroup.position.copy(shoulderW).addScaledVector(curBack, lerp(0.030, proudSeat, kToggle));
+        dartGroup.position.copy(shoulderW).addScaledVector(curBack, embedStandOff);
         dartGroup.updateMatrixWorld(true);
 
         // Unified C^2 carbon shaft retraction & stow (u = 0.32..0.76, zero kink at 0.54!)
@@ -1790,7 +1899,7 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
         const kStowRot = quintic(0.48, 0.76, u);
         if (kr < 0.998) {
           poleGroup.visible = true;
-          const startShaft = V[21].copy(shoulderW).addScaledVector(poleBack, 0.018);
+          const startShaft = V[21].copy(shoulderW).addScaledVector(poleBack, embedStandOff - 0.012);
           const stowShaft = V[22].copy(eyeW)
             .addScaledVector(alongHull, 0.74)
             .addScaledVector(dirOut, -0.46)
@@ -1822,9 +1931,12 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
         const kLever = quintic(DART_U, 0.90, u);
         const leverGripOrigin = V[17].copy(eyeW)
           .addScaledVector(alongHull, 0.36)
-          .addScaledVector(UP, -0.52)
+          .addScaledVector(UP, -0.44)
           .addScaledVector(dirOut, 0.16);
-        const leverBack = V[18].subVectors(leverGripOrigin, shoulderW).normalize();
+        const leverBack = V[18].subVectors(leverGripOrigin, shoulderW)
+          .addScaledVector(fishUp, 0.28)
+          .addScaledVector(fishSide, 0.22)
+          .normalize();
         let lSide = V[19].crossVectors(UP, leverBack);
         if (lSide.lengthSq() < 1e-6) lSide.set(1, 0, 0); else lSide.normalize();
         const lUp = V[20].crossVectors(leverBack, lSide).normalize();
@@ -1833,7 +1945,7 @@ export function createHarpoonRig({ poleLen = 2.05, shankLen = 0.54, maxReach = 3
 
         dartGroup.quaternion.copy(Q2).slerp(Q3, kLever);
         const curBack = V[28].set(0, 0, 1).applyQuaternion(dartGroup.quaternion);
-        dartGroup.position.copy(shoulderW).addScaledVector(curBack, 0.030);
+        dartGroup.position.copy(shoulderW).addScaledVector(curBack, embedStandOff);
         dartGroup.updateMatrixWorld(true);
 
         poleGroup.visible = true;

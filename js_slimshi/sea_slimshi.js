@@ -28,7 +28,7 @@ import { reelFor, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
-import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, releaseHookedFish, optimizeLiveFishGroup, pumpInput, underwaterFishVisibility, fightAnimParams, makeUnderwaterPipController, swingHoistPitchAdd } from './modes_slimshi.js';
+import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, releaseHookedFish, optimizeLiveFishGroup, pumpInput, pumpTauLiftFor, underwaterFishVisibility, fightAnimParams, makeUnderwaterPipController, swingHoistPitchAdd } from './modes_slimshi.js';
 import { seaSfx } from './seasound_slimshi.js';
 import { pencilLure, seaPopper, liveRig, gull, chumChunk, slickMaterial, foamMaterial } from './seagear_slimshi.js';
 import { registerSeaText } from './seatext_slimshi.js';
@@ -409,8 +409,27 @@ export function createSea(game) {
   };
 
   /* the bite comes from a fish that is there; junk, specials and the developer's target still
-     come from the shared roll */
-  function forced() { return (isDev && profile.devTarget && SPECIES[profile.devTarget.id]) || dev.nextKind || dev.nextSpecies; }
+     come from the shared roll (strictly guarding ecology so freshwater devTarget never spawns at sea!) */
+  function devTargetAllowedHere() {
+    if (!(isDev && profile.devTarget && SPECIES[profile.devTarget.id])) return false;
+    if (dev && dev.forceBypassEco) return true;
+    return (SPECIES[profile.devTarget.id].where[spot.id] || 0) > 0;
+  }
+  function forced() {
+    return (devTargetAllowedHere() ? SPECIES[profile.devTarget.id] : null) || dev.nextKind || dev.nextSpecies;
+  }
+  function seaRollBite(args) {
+    if (!(isDev && profile.devTarget && SPECIES[profile.devTarget.id]) || devTargetAllowedHere()) {
+      return rollBite(args);
+    }
+    const savedTarget = profile.devTarget;
+    profile.devTarget = null;
+    try {
+      return rollBite(args);
+    } finally {
+      profile.devTarget = savedTarget;
+    }
+  }
   function takeFrom(l, w) {
     if (!l || !l.fish.length) return null;
     // (weightedPick returns the first item when every weight is zero: nothing fits, nothing bites)
@@ -425,7 +444,7 @@ export function createSea(game) {
   function biteFor(lureKind, depth, layer) {
     const chum = seaChum(depth);
     const f = forced();
-    const shared = rollBite({ spotId: spot.id, mode: 'sea', lure: lureKind, depth, chum });
+    const shared = seaRollBite({ spotId: spot.id, mode: 'sea', lure: lureKind, depth, chum });
     if (f || shared.kind !== 'fish') return shared;
     // the hook sorts them too: a fish too small for it cannot take it
     const hook = hookFor('sea');
@@ -620,7 +639,10 @@ export function createSea(game) {
     hookHolder.position.set(0, (L.h || 0.1) * 0.98, 0.12);
     hookHolder.scale.setScalar(1 / s);
     hookHolder.rotation.set(0, Math.PI / 2, 0);
+    hookHolder.frustumCulled = false;
     model.group.add(hookHolder);
+    model.group.frustumCulled = false;
+    model.group.traverse((o) => { o.frustumCulled = false; });
     scene.add(model.group);
     R.bait = { c, model, vigor: 1, pos: new THREE.Vector3(), vel: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1), nervous: 0, turnT: 0, eaten: false, born: game.time };
     R.bait.model.group.visible = false;
@@ -827,7 +849,11 @@ export function createSea(game) {
 
     R.bottomM = bottomAt(game.time);
     const lineKg = lineFor('sea').breakKg;
-    R.drag = clamp(R.drag + inp.dragDelta * lineKg * 0.05, lineKg * 0.15, lineKg * 0.95);
+    if (game.dragFrac) {
+      R.drag = clamp(lineKg * game.dragFrac(), lineKg * 0.15, lineKg * 0.90);
+    } else {
+      R.drag = clamp(R.drag + inp.dragDelta * lineKg * 0.05, lineKg * 0.15, lineKg * 0.95);
+    }
     const hitKey = (k) => game.input && game.input.hit && game.input.hit(k) && !game.uiBlock && !game.photo;
     if (hitKey('KeyB')) R.nextRig();
     if (hitKey('KeyV')) {
@@ -983,16 +1009,19 @@ export function createSea(game) {
         const dragSlow = seaZoneNow() === 'trench' && R.depthM > 62 ? 0.86 : 1.0;
         const canWind = inp.down && !R.letting && !reel.bailOpen && R.handAt === 'knob' && !R.handAnim;
         if (canWind) R.depthM = Math.max(0, R.depthM - 0.9 * (inp.gearMul || 1) * dragSlow * dt);
-        reel.turn(canWind ? 12 * (inp.gearMul || 1) : 0, dt);
+        reel.turn(canWind ? 12 * (inp.gearMul || 1) : 0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
         if (!R.letting) setContinuous({ reel: canWind ? 0.7 * (inp.gearMul || 1) : 0, gear: game.reelGear });
         R.jerkT += dt;
-        if ((inp.rightPressed || inp.space) && R.state === 'jig') {
+        const keyJigNow = !!(game.input && game.input.keyRightPressed && !game.uiBlock && !game.photo);
+        if (keyJigNow) R._jigKeyConsumed = true;
+        if (((inp.rightPressed && !R._jigKeyConsumed) || keyJigNow || inp.space) && R.state === 'jig') {
           R.jerkT = 0; R.depthM = Math.max(0, R.depthM - 0.8 * dragSlow); sfx.whoosh(0.25);
           const gap = R.t - (R.lastJerk || 0);
           const portKeep = stationNow() === 'port' ? 0.78 : 0.7;
           R.rhythm = clamp((R.rhythm || 0) * portKeep + (gap > 0.42 && gap < 1.4 ? 0.36 : -0.15), 0, 1);
           R.lastJerk = R.t;
         }
+        if (game.input && game.input.rightReleased) R._jigKeyConsumed = false;
         pitchT = R.jerkT < 0.25 ? 0.75 : 0.2;
         if (R.depthM < 0.5 && R.state === 'jig') { R.reset(); return pitchT; }
         if (R.state === 'jig') jigBites(dt, R.falling);
@@ -1066,7 +1095,7 @@ export function createSea(game) {
     let c = null;
     const f = forced();
     const layer = R.layers.find((l) => Math.abs(l.depth - R.depthM) < l.spread + 14 && l.fish.some((x) => x.lengthCm >= 70));
-    const shared = rollBite({ spotId: spot.id, mode: 'sea', lure: 'live', depth: R.depthM, chum: seaChum(R.depthM) });
+    const shared = seaRollBite({ spotId: spot.id, mode: 'sea', lure: 'live', depth: R.depthM, chum: seaChum(R.depthM) });
     if (f || shared.kind !== 'fish') c = shared;
     else if (layer && Math.random() < 0.7) c = takeFrom(layer, (x) => (x.lengthCm >= 70 && hookFit(hookFor('sea'), x.weightKg).take >= 1 ? x.lengthCm * (liveBaitPull(b.c.id, x.id) ?? 1) : 0));
     if (!c) {
@@ -1250,7 +1279,7 @@ export function createSea(game) {
         } else if (R.letting) { R.letting = false; seaSfx.whirr(0); handTo('knob', 0.26, () => leverTo(false)); }
         const canWindLive = inp.down && !R.letting && !reel.bailOpen && R.handAt === 'knob' && !R.handAnim;
         if (canWindLive) R.depthM = Math.max(1.5, R.depthM - 0.9 * (inp.gearMul || 1) * dt);
-        reel.turn(canWindLive ? 12 * (inp.gearMul || 1) : 0, dt);
+        reel.turn(canWindLive ? 12 * (inp.gearMul || 1) : 0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
         if (!R.letting) setContinuous({ reel: canWindLive ? 0.7 * (inp.gearMul || 1) : 0, gear: game.reelGear });
         if (R.depthM <= 1.5 && inp.down) { R.reset(); return pitchT; }
         // a hunter finds the bait: +40% faster in the stern chum slick!
@@ -1541,7 +1570,7 @@ export function createSea(game) {
       if (giTop && giTop.right) R._topRmbMoved = (R._topRmbMoved || 0) + Math.abs(inp.dx || 0) + Math.abs(inp.dy || 0);
       let topTwitch = false;
       if (R.state === 'retrieve') {
-        if (giTop && giTop.rightPressed && canTopRmb && inp.down) {
+        if ((giTop && giTop.keyRightPressed && canTopRmb) || (giTop && giTop.rightPressed && canTopRmb && inp.down)) {
           topTwitch = true; R._topRmbConsumed = true;
         } else if (!R._topRmbConsumed && (inp.rightPressed || (giTop && giTop.rightReleased && canTopRmb && (R.t - (R._topRmbAt ?? -9)) < 0.45 && (R._topRmbMoved || 0) <= 18))) {
           topTwitch = true; R._topRmbConsumed = true;
@@ -1583,7 +1612,7 @@ export function createSea(game) {
         sfx.tick();
       }
       R.lurePos.addScaledVector(R.lureVel, dt);
-      popReel.turn(reeling * 14 * (inp.gearMul || 1), dt);
+      popReel.turn(reeling * 14 * (inp.gearMul || 1), dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
       const vmag = Math.hypot(R.lureVel.x, R.lureVel.z);
       const topCutLv = vmag < 0.05 ? 0 : vmag < 0.25 ? 0.03 : clamp(0.08 + vmag * 0.28, 0.08, 0.85);
       setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), cut: topCutLv, gear: game.reelGear });
@@ -1653,7 +1682,7 @@ export function createSea(game) {
     let c = null;
     const f = forced();
     const onBow = stationNow() === 'bow';
-    const shared = rollBite({ spotId: spot.id, mode: 'sea', lure: 'popper', depth: 0, chum: 0 });
+    const shared = seaRollBite({ spotId: spot.id, mode: 'sea', lure: 'popper', depth: 0, chum: 0 });
     if (f || shared.kind !== 'fish') c = shared;
     else if (inBoil && B.school.some((x) => hookFit(hookFor('sea'), x.weightKg).take >= 1)) { const ok = B.school.filter((x) => hookFit(hookFor('sea'), x.weightKg).take >= 1); const pickF = ok[(Math.random() * ok.length) | 0]; B.school.splice(B.school.indexOf(pickF), 1); c = { ...pickF, at: Date.now() }; }
     else {
@@ -1721,7 +1750,9 @@ export function createSea(game) {
     const kg = R.catch && R.catch.weightKg ? R.catch.weightKg : 1;
     const side = clamp(inp.nx * 1.2, -1, 1);
     const vertical = R.fightGeom !== 'horizontal';
-    R.seaPumpPitch = damp(R.seaPumpPitch == null ? 0.20 : R.seaPumpPitch, pumpLift ? 0.90 : (inp.down ? 0.16 : 0.22), pumpLift ? 5.4 : 8.4, dt);
+    const topSeaPitch = kg < 1.2 ? 1.14 : kg <= 8 ? 1.11 : 1.08;
+    const tauSea = (f && f.tauLift) || pumpTauLiftFor(kg);
+    R.seaPumpPitch = damp(R.seaPumpPitch == null ? 0.20 : R.seaPumpPitch, pumpLift ? topSeaPitch : (inp.down ? 0.14 : 0.22), pumpLift ? (1 / tauSea) : 8.6, dt);
     if (R.state === 'fight') {
       f.dragKg = R.drag;
       const isJumping = f.behaviour === 'jump' && f.jumpT >= 0 && f.jumpT < 1.1;
@@ -1736,7 +1767,7 @@ export function createSea(game) {
         }
       }
       f.step(dt, {
-        reel: inp.down, pumpLift, pitch: R.seaPumpPitch, topPitch: 0.90, rodLen: rod.length * 1.1,
+        reel: inp.down, pumpLift, pitch: R.seaPumpPitch, topPitch: topSeaPitch, rodLen: rod.length * 1.1,
         side, pump: inp.dy < -2.5, gear: inp.gearMul || 1,
         rodAngle: Math.asin(clamp(R.rod.axis.y, -1, 1)),
         fishDepth: curFishDepth, fishPos: R.fishPos, spot, cover: cov, anglerPos: cam.position, rodYaw: R.yaw
@@ -1787,9 +1818,12 @@ export function createSea(game) {
     R.depthM = vertical ? clamp(f.dist * (0.55 + 0.4 * f.depthFrac), 0.4, R.bottomM) : clamp(0.5 + f.depthFrac * Math.min(20, f.dist * 0.45), 0.4, R.bottomM);
     if (R.state === 'landing') {
       f.tension = damp(f.tension, 0.06, 6, dt);
-      rl.turn(0, dt);
+      rl.turn(0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
     } else {
-      rl.turn(!f.paying && inp.down ? 12 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
+      const seaDragOut = (f.paying || R.dive)
+        ? clamp((f.tension - f.dragKg) / Math.max(0.25, f.dragKg * 0.25) + 0.42 + (R.dive ? 0.45 : 0), 0, 1.35)
+        : 0;
+      rl.turn(!f.paying && inp.down ? 12 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: seaDragOut });
       const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0) payOut(dp);
     }
     R.tension = f.tension;
@@ -1901,12 +1935,13 @@ export function createSea(game) {
       R.yaw += dy * (1 - Math.exp(-(0.6 + close * 2.5) * dt)) * (vertical ? close : 0.6);
     }
     let pitchT;
+    const activeSeaPump = !!(R.state === 'fight' && f && f.pumpLift);
     if (R.state === 'landing') {
       pitchT = 0.70 + swingHoistPitchAdd(game);
     } else if (usePump) {
-      const hiP = lerp(0.58, 0.28, smooth(0.25, 0.92, close));
+      const hiP = lerp(topSeaPitch, 0.78, smooth(0.45, 0.95, close));
       const loP = lerp(0.10, -0.14, smooth(0.25, 0.92, close));
-      pitchT = pumpLift ? hiP : (inp.down ? loP : loP + 0.06);
+      pitchT = activeSeaPump ? hiP : (inp.down ? loP : loP + 0.06);
     } else {
       pitchT = lerp(inp.down ? 0.56 : 0.34, 0.24, smooth(0.25, 0.92, close));
     }
@@ -1921,14 +1956,20 @@ export function createSea(game) {
     R.jigNod = Math.max(0, (R.jigNod || 0) - dt * 3.8);
     // leaning out over the gunwale to look down the hull at the fish
     const lean = R.fight ? smooth(0.25, 0.95, R.fight.close || 0) : 0;
+    const seaPumpActive = !!(R.state === 'fight' && R.fight && R.fight.pumpLift);
+    const seaTauNow = (R.fight && R.fight.tauLift) || 0.24;
+    R.pumpVisK = damp(R.pumpVisK || 0, seaPumpActive ? 1 : 0, seaPumpActive ? (1 / seaTauNow) : 8.6, dt);
     R.camOffset.x = damp(R.camOffset.x, SIDE * 0.5 * lean, 3, dt);
     R.camOffset.y = damp(R.camOffset.y, -0.16 * lean, 3, dt);
     R.camOffset.z = 0;
-    R.camBias = lean > 0.01 ? { yaw: -SIDE * 0.3 * lean, pitch: -0.12 * lean } : null;
+    R.camBias = (lean > 0.01 || (R.pumpVisK || 0) > 0.01)
+      ? { yaw: -SIDE * 0.3 * lean, pitch: -0.12 * lean - 0.12 * (R.pumpVisK || 0) }
+      : null;
     const b = butt();
     if (lean > 0.01) b.x += SIDE * 0.16 * lean;
+    if ((R.pumpVisK || 0) > 0.002) b.y += 0.13 * R.pumpVisK;
     const fast = R.rig === 'topwater' && (R.state === 'cast' || (R.state === 'ready' && R.charge > 0));
-    const pRate = fast ? (R.state === 'cast' ? 22 : 11) : R.state === 'fight' ? (R.fight && R.fight.pumpLift ? 5.6 : 8.5) : 9;
+    const pRate = fast ? (R.state === 'cast' ? 22 : 11) : R.state === 'fight' ? (seaPumpActive ? (1 / seaTauNow) : 8.6) : 9;
     R.pitch = damp(R.pitch, pitchT, pRate, dt);
     // over the rail & clear of center-console windscreen / leaning post / outboards (in roll-decoupled hull frame)
     sampleBend(rod);
@@ -1944,7 +1985,7 @@ export function createSea(game) {
     if (!castingOverhead && R.railLift < 0.06) {
       const qInv = Q.copy(cam.quaternion).invert();
       const halfTan = Math.tan(THREE.MathUtils.degToRad(cam.fov || 50) * 0.5);
-      const maxNdcY = R.state === 'fight' ? 0.50 : R.state === 'landing' ? (game.swingAnim ? 0.94 : 0.80) : 0.64;
+      const maxNdcY = R.state === 'fight' ? lerp(0.68, 0.93, R.pumpVisK || 0) : R.state === 'landing' ? (game.swingAnim ? 0.94 : 0.80) : 0.64;
       const tipNdcY = (pTest) => {
         const ax = yawDir(R.yaw, pTest, W[44]).applyAxisAngle(camFwd, rollStabilize);
         const tp = W[45].copy(b).addScaledVector(ax, rod.length).sub(cam.position).applyQuaternion(qInv);
@@ -2325,7 +2366,7 @@ export function createSea(game) {
   };
   R.forceHook = () => {
     if (R.state === 'fight' || R.state === 'landing' || R.state === 'reveal') return;
-    if (R.rig === 'topwater') { if (!['retrieve', 'strike'].includes(R.state)) { R.lurePos.copy(cam.position).addScaledVector(yawDir(game.camYaw, 0, W[0]), 20); } R.hook(rollBite({ spotId: spot.id, mode: 'sea', lure: 'popper', depth: 0 })); return; }
+    if (R.rig === 'topwater') { if (!['retrieve', 'strike'].includes(R.state)) { R.lurePos.copy(cam.position).addScaledVector(yawDir(game.camYaw, 0, W[0]), 20); } R.hook(seaRollBite({ spotId: spot.id, mode: 'sea', lure: 'popper', depth: 0 })); return; }
     if (R.depthM < 5) R.depthM = 30;
     const l = nearLayer(R.depthM) || R.layers.find((x) => x.fish.length);
     R.hook(biteFor('jig', R.depthM, l));
@@ -2446,21 +2487,46 @@ export function createSea(game) {
       const tgt = W[43].copy(b.eaten && R.pred ? R.pred.pos : b.pos);
       // frame the bait, and the hunter too once it is close
       if (R.pred && !b.eaten) { const d = R.pred.pos.distanceTo(b.pos); if (d < 9) tgt.lerp(R.pred.pos, 0.4 * smooth(9, 3, d)); }
-      // along the hull and out from it, a little below: the bait against open water
+      // clean slightly-above underwater side angle (normalized side & back vectors, >= 0.88m clear of wagging tail)
       const side = W[44].set(-R.drift.z, 0, R.drift.x);
+      if (side.lengthSq() > 1e-6) side.normalize();
+      else side.set(1, 0, 0);
+      if (side.x * SIDE < 0 && tgt.x * SIDE < HULL_HALF + 1.45) side.negate();
+      const back = W[45].set(R.drift.x, 0, R.drift.z);
+      if (back.lengthSq() > 1e-6) back.normalize();
+      else back.set(-side.z, 0, side.x);
       const near = R.pred && !b.eaten ? smooth(12, 3, R.pred.pos.distanceTo(b.pos)) : 0;
-      const back = 0.62 + near * 1.5 + (b.eaten ? 1.5 : 0);
-      pipCam.position.copy(tgt).addScaledVector(side, back).addScaledVector(R.drift, back * 0.5).add(W[45].set(0, -0.25 - near * 0.4, 0));
+      const distMul = 1 + near * 1.35 + (b.eaten ? 1.35 : 0);
+      pipCam.position.copy(tgt).addScaledVector(side, 0.88 * distMul).addScaledVector(back, 0.28 * distMul);
       keepOffHull(pipCam.position);
       const wy = water.heightAt(pipCam.position.x, pipCam.position.z, game.time);
-      pipCam.position.y = Math.min(pipCam.position.y, wy - 0.25);
+      pipCam.position.y = Math.min(wy - 0.26, tgt.y + 0.06 - near * 0.24);
+      const dxC = pipCam.position.x - tgt.x, dyC = pipCam.position.y - tgt.y, dzC = pipCam.position.z - tgt.z;
+      if (Math.hypot(dxC, dyC, dzC) < 0.90) {
+        const hLen = Math.hypot(dxC, dzC);
+        const needH = Math.sqrt(Math.max(0.82 - dyC * dyC, 0.78));
+        if (hLen > 1e-4) {
+          pipCam.position.x = tgt.x + (dxC / hLen) * needH;
+          pipCam.position.z = tgt.z + (dzC / hLen) * needH;
+        } else {
+          pipCam.position.x = tgt.x + SIDE * needH;
+        }
+        keepOffHull(pipCam.position);
+      }
       pipCam.lookAt(tgt);
       placeAbyss();
       return { camera: pipCam, label: 'live', under: true, center: R.pipCenter(), hide: seaPipHide, prepare: seaPipCtrl.prepare, restore: seaPipCtrl.restore };
     }
     if (R.rig === 'jig' && ['drop', 'jig', 'bite', 'bottom'].includes(R.state) && R.depthM > 1.5) {
       const side = W[44].set(-R.drift.z, 0, R.drift.x);
-      pipCam.position.copy(R.jigPos).addScaledVector(side, 0.9).addScaledVector(R.drift, 0.5).add(W[45].set(0, R.state === 'drop' ? 0.5 : -0.2, 0));
+      if (side.lengthSq() > 1e-6) side.normalize();
+      else side.set(1, 0, 0);
+      if (side.x * SIDE < 0 && R.jigPos.x * SIDE < HULL_HALF + 1.45) side.negate();
+      const back = W[45].set(R.drift.x, 0, R.drift.z);
+      if (back.lengthSq() > 1e-6) back.normalize();
+      else back.set(-side.z, 0, side.x);
+      pipCam.position.copy(R.jigPos).addScaledVector(side, 0.9).addScaledVector(back, 0.5);
+      pipCam.position.y += R.state === 'drop' ? 0.5 : -0.2;
       keepOffHull(pipCam.position);
       pipCam.lookAt(R.jigPos);
       placeAbyss();

@@ -3,8 +3,9 @@
    100% dormant & invisible when input.touch === false (zero desktop UI impact). */
 
 import { bus, clamp, damp } from './core_slimshi.js';
-import { profile, lineFor } from './profile_slimshi.js';
+import { profile, save, lineFor } from './profile_slimshi.js';
 import { initAudio, audioCtx, sfx } from './audio_slimshi.js';
+import { depthBoundsForMode, getModeTargetDepth, setModeTargetDepth } from './modes_slimshi.js';
 
 const MOB_STYLE_ID = 'fida-mobile-slimshi-css';
 
@@ -621,8 +622,8 @@ summary,
   display: none;
 }
 #hud.mobile-compact.short-landscape #mob-pills {
-  max-width: min(58vw, 256px);
-  flex-wrap: nowrap;
+  max-width: min(58vw, 268px);
+  flex-wrap: wrap;
 }
 #hud.mobile-compact.short-landscape #fight .dialbox,
 #hud.mobile-compact.short-landscape #fight .dial {
@@ -1149,10 +1150,51 @@ summary,
   font-family: var(--serif);
   font-size: 11.5px;
   color: #f2d594;
-  padding: 0 5px;
+  padding: 0 4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
+}
+.mdrag-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  min-width: 42px;
+  min-height: 40px;
+  height: 40px;
+  margin: 0 1px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.mdrag-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(245, 242, 234, 0.24);
+}
+.mdrag-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #f2d594;
+  border: 1.5px solid #162628;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+}
+.mdrag-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(245, 242, 234, 0.24);
+}
+.mdrag-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #f2d594;
+  border: 1.5px solid #162628;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
 }
 
 #mob-btns {
@@ -1507,7 +1549,7 @@ export function createMobileRig(game, ui, engine) {
   window.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
   /* ---------- 3b. Drift-Tolerant & Re-Render-Proof Mobile Fast-Tap Synthesizer ---------- */
-  const FAST_TAP_DIRECT_SEL = '[data-mob-direct="1"], #mob-left, .hud-drag-handle, #strike, #touchbar .tbtn, [data-cook-action="stage-press"]';
+  const FAST_TAP_DIRECT_SEL = '[data-mob-direct="1"], [data-hud-slider="1"], #mob-left, .hud-drag-handle, #strike, #touchbar .tbtn, [data-cook-action="stage-press"]';
   const FAST_TAP_SKIP_INPUT_SEL = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]';
   const FAST_TAP_TARGET_SEL = 'button, [role="button"], a[href], label, summary, .act, .tpill, .spot, .card-btn, .aq-row';
   const fastTapMap = new Map();
@@ -1744,9 +1786,31 @@ export function createMobileRig(game, ui, engine) {
 
   const dragGrp = el('div', 'mdrag-grp hidden');
   const dragMinus = el('button', 'mdrag-btn', '−');
+  const dragSlider = el('input', 'mdrag-slider');
+  dragSlider.type = 'range';
+  dragSlider.min = '15';
+  dragSlider.max = '90';
+  dragSlider.step = '1';
+  dragSlider.value = '45';
+  dragSlider.setAttribute('aria-label', 'Drag');
+  dragSlider.dataset.hudSlider = '1';
   const dragVal = el('span', 'mdrag-val', '');
   const dragPlus = el('button', 'mdrag-btn', '+');
-  dragGrp.append(dragMinus, dragVal, dragPlus);
+  dragGrp.append(dragMinus, dragSlider, dragVal, dragPlus);
+
+  const depthGrp = el('div', 'mdrag-grp hidden');
+  const depthMinus = el('button', 'mdrag-btn', '−');
+  const depthSlider = el('input', 'mdrag-slider');
+  depthSlider.type = 'range';
+  depthSlider.min = '0.4';
+  depthSlider.max = '4.5';
+  depthSlider.step = '0.1';
+  depthSlider.value = '1.6';
+  depthSlider.setAttribute('aria-label', 'Depth');
+  depthSlider.dataset.hudSlider = '1';
+  const depthVal = el('span', 'mdrag-val', '');
+  const depthPlus = el('button', 'mdrag-btn', '+');
+  depthGrp.append(depthMinus, depthSlider, depthVal, depthPlus);
 
   const leftHandle = el('button', 'hud-drag-handle', '⌖');
   leftHandle.type = 'button';
@@ -1757,7 +1821,7 @@ export function createMobileRig(game, ui, engine) {
   mobLeft.classList.add('hud-drag-target');
   mobRight.classList.add('hud-drag-target');
   mobLeft.append(leftHandle);
-  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum, pillResetUi, rightHandle);
+  mobPills.append(dragGrp, depthGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum, pillResetUi, rightHandle);
 
   // Main & Secondary Q-Bounce Round Buttons
   const mobBtns = el('div', '');
@@ -1795,7 +1859,8 @@ export function createMobileRig(game, ui, engine) {
 
   for (const directEl of [
     mainBtn, secBtn, pillPol, pillChum, pillGear, pillAuto, pillResetUi, pillLetOut,
-    dragMinus, dragPlus, mobCondToggle, mobLedgerToggle, leftHandle, rightHandle
+    dragMinus, dragSlider, dragPlus, depthMinus, depthSlider, depthPlus,
+    mobCondToggle, mobLedgerToggle, leftHandle, rightHandle
   ]) {
     directEl.dataset.mobDirect = '1';
   }
@@ -2489,6 +2554,51 @@ export function createMobileRig(game, ui, engine) {
   bindDragStep(dragMinus, -1);
   bindDragStep(dragPlus, +1);
 
+  const stopMobSliderOrbit = (slEl, onChangeVal) => {
+    for (const ev of ['pointerdown', 'pointermove', 'touchstart', 'touchmove', 'mousedown']) {
+      slEl.addEventListener(ev, (e) => { e.stopPropagation(); }, { passive: true });
+    }
+    slEl.addEventListener('pointerdown', () => { slEl._dragging = true; unlockMobileAudio(); });
+    const endSl = () => { slEl._dragging = false; slEl.blur(); };
+    slEl.addEventListener('pointerup', endSl);
+    slEl.addEventListener('pointercancel', endSl);
+    slEl.addEventListener('lostpointercapture', endSl);
+    slEl.addEventListener('change', endSl);
+    slEl.addEventListener('input', (e) => {
+      e.stopPropagation();
+      vibrate(4, 55);
+      onChangeVal(+slEl.value);
+    });
+  };
+  stopMobSliderOrbit(dragSlider, (pct) => {
+    if (!game.modeId) return;
+    const d1 = clamp(pct / 100, 0.15, 0.90);
+    profile.drag = { ...(profile.drag || {}), [game.modeId]: d1 };
+    if (game.mode) {
+      const lk = (game.mode.fight && game.mode.fight.lineKg) || (lineFor(game.modeId) && lineFor(game.modeId).breakKg) || 9;
+      const dKg = clamp(lk * d1, lk * 0.15, lk * 0.90);
+      if (typeof game.mode.drag === 'number') game.mode.drag = dKg;
+      if (game.mode.fight && game.mode.fight.dragKg != null) game.mode.fight.dragKg = dKg;
+    }
+    save();
+    bus.emit('drag-change');
+  });
+  stopMobSliderOrbit(depthSlider, (mVal) => {
+    setModeTargetDepth(game, mVal, 0);
+  });
+  const bindDepthStep = (btn, dir) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      unlockMobileAudio();
+      setModeTargetDepth(game, null, dir * 0.2);
+      vibrate(5, 40);
+      sfx.tick();
+    });
+  };
+  bindDepthStep(depthMinus, -1);
+  bindDepthStep(depthPlus, +1);
+
   /* --- Secondary Round Button (Twitch / Mend / Fight Pump / Backup Reel) --- */
   secBtn.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
@@ -2893,9 +3003,29 @@ export function createMobileRig(game, ui, engine) {
     dragGrp.classList.toggle('hidden', !showDrag);
     if (showDrag) {
       const ln = lineFor(modeId);
-      const kg = (m.drag != null ? m.drag : (ln ? ln.breakKg * game.dragFrac() : 2.0));
-      const dtTxt = zh ? `泄力 ${kg.toFixed(1)}kg` : `Drag ${kg.toFixed(1)}kg`;
+      const frac = game.dragFrac ? game.dragFrac() : 0.45;
+      const pct = Math.round(clamp(frac * 100, 15, 90));
+      if (!dragSlider._dragging && Math.abs(+dragSlider.value - pct) >= 1) dragSlider.value = String(pct);
+      const kg = (m.drag != null ? m.drag : (ln ? ln.breakKg * frac : 2.0));
+      const dtTxt = W < 420 ? `${kg.toFixed(1)}kg` : (zh ? `泄力 ${kg.toFixed(1)}kg` : `Drag ${kg.toFixed(1)}kg`);
       if (dragVal._t !== dtTxt) { dragVal.textContent = dtTxt; dragVal._t = dtTxt; }
+    }
+
+    const showMobDepth = !fighting && !compactMode && modeId !== 'raid' && !(modeId === 'sea' && m.rig === 'topwater') && !['drill', 'augerOut', 'casting', 'cast', 'striking'].includes(st);
+    depthGrp.classList.toggle('hidden', !showMobDepth);
+    if (showMobDepth) {
+      const bnd = depthBoundsForMode(game);
+      const bSig = `${bnd.min}|${bnd.max}|${bnd.step}`;
+      if (depthSlider._bSig !== bSig) {
+        depthSlider._bSig = bSig;
+        depthSlider.min = String(bnd.min);
+        depthSlider.max = String(bnd.max);
+        depthSlider.step = String(bnd.step);
+      }
+      const depM = getModeTargetDepth(game);
+      if (!depthSlider._dragging && Math.abs(+depthSlider.value - depM) >= 0.05) depthSlider.value = depM.toFixed(1);
+      const dpTxt = zh ? `钓深 ${depM.toFixed(1)}m` : `Depth ${depM.toFixed(1)}m`;
+      if (depthVal._t !== dpTxt) { depthVal.textContent = dpTxt; depthVal._t = dpTxt; }
     }
 
     pillAuto.style.display = showAuto ? '' : 'none';

@@ -18,12 +18,12 @@ import { bladeClump, foliageMaterial, scatterInstances, rockGeometry, rockMateri
 import { SPECIES } from './content_slimshi.js';
 import { woodMat, disposeTree } from './props_slimshi.js';
 
-const TANK = { w: 2.5, h: 0.98, d: 0.96, y: 0.85 };
-const POND = { rx: 2.05, rz: 1.38, yTop: 0.76, depth: 2.35 };
-const pondFishYLo = () => Math.max(POND.yTop - 0.85, POND.yTop - POND.depth + 0.25);
+const TANK = { w: 4.15, h: 1.32, d: 1.38, y: 0.82 };
+const POND = { rx: 3.15, rz: 2.15, yTop: 0.76, depth: 2.55 };
+const pondFishYLo = () => Math.max(POND.yTop - 1.05, POND.yTop - POND.depth + 0.28);
 const pondFishYHi = () => POND.yTop - 0.18;
-const pondFeedFloorY = () => Math.max(POND.yTop - 0.96, POND.yTop - POND.depth + 0.14);
-const MAX_SHOWN = 16;
+const pondFeedFloorY = () => Math.max(POND.yTop - 1.12, POND.yTop - POND.depth + 0.16);
+const MAX_SHOWN = 28;
 const V0 = new THREE.Vector3(), V1 = new THREE.Vector3();
 const LAP_TANK = 0.28, LAP_POND = 0.22;
 
@@ -436,16 +436,16 @@ export function createAquarium(engine) {
   root.add(tankGroup);
 
   const floorMat = woodMat(1.4, 0xbfa482);
-  applyCustomMap(floorMat, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [4, 4], srgb: true });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(13, 11), floorMat);
+  applyCustomMap(floorMat, 'map', 'kitchen_wood_counter_slimshi.jpg', { repeat: [6, 5], srgb: true });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 14), floorMat);
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
   tankGroup.add(floor);
 
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xd4ccc0, roughness: 0.94, map: tex('concrete_albedo_slimshi.jpg', { repeat: 2 }) });
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(13, 4.4), wallMat); backWall.position.set(0, 2.2, -1.65); backWall.receiveShadow = true;
-  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(11, 4.4), wallMat); leftWall.position.set(-4.6, 2.2, 2); leftWall.rotation.y = Math.PI / 2;
-  const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.45), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.16, 1.12, 1.04) }));
-  win.position.set(-4.57, 2.05, 0.8); win.rotation.y = Math.PI / 2;
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c4, roughness: 0.92, map: tex('concrete_albedo_slimshi.jpg', { repeat: 3 }) });
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.2), wallMat); backWall.position.set(0, 2.6, -2.15); backWall.receiveShadow = true;
+  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(14, 5.2), wallMat); leftWall.position.set(-6.2, 2.6, 2.2); leftWall.rotation.y = Math.PI / 2;
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.85), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.18, 1.13, 1.04) }));
+  win.position.set(-6.16, 2.35, 0.9); win.rotation.y = Math.PI / 2;
   tankGroup.add(backWall, leftWall, win);
 
   // Ambient East Asian gallery wall mural behind the tank stand (softly blended into room wall)
@@ -473,58 +473,110 @@ export function createAquarium(engine) {
         diffuseColor.a *= uReady * gwEdgeX * gwEdgeY;`);
   };
   galleryWallMuralMat.customProgramCacheKey = () => 'aq-gallery-wall-mural-r1';
-  const galleryWallMural = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 3.85), galleryWallMuralMat);
-  galleryWallMural.position.set(0, 2.08, -1.636);
+  const galleryWallMural = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 4.55), galleryWallMuralMat);
+  galleryWallMural.position.set(0, 2.42, -2.13);
   markNoAO(galleryWallMural);
   tankGroup.add(galleryWallMural);
 
-  const lightRigMat = new THREE.MeshStandardMaterial({ color: 0xc3cbd3, roughness: 0.28, metalness: 0.88 });
+  const lightRigMat = new THREE.MeshStandardMaterial({ color: 0xc8cfd6, roughness: 0.24, metalness: 0.90 });
+  const champBrassMat = new THREE.MeshStandardMaterial({ color: 0xcba668, roughness: 0.26, metalness: 0.88 });
   const lightGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.97, 0.92) });
-  const lightCoolGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.80, 0.91, 1.0) });
+  const lightCoolGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.80, 0.92, 1.0) });
   const lightRig = new THREE.Group();
-  const railGeo = new THREE.BoxGeometry(1.08, 0.035, 0.055);
+  const railSpan = TANK.w - 0.55;
+  const railGeo = new THREE.BoxGeometry(railSpan, 0.036, 0.062);
   railGeo.userData.shared = true;
-  const crossGeo = new THREE.BoxGeometry(0.055, 0.035, 0.34);
+  const crossGeo = new THREE.BoxGeometry(0.055, 0.035, 0.44);
   crossGeo.userData.shared = true;
-  const cableGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.40, 6);
+  const cableGeo = new THREE.CylinderGeometry(0.003, 0.003, 0.46, 6);
   cableGeo.userData.shared = true;
-  const bodyGeo = new THREE.BoxGeometry(1.04, 0.10, 0.34);
+  const bodyGeo = new THREE.BoxGeometry(railSpan - 0.16, 0.075, 0.36);
   bodyGeo.userData.shared = true;
-  const diffuserGeo = new THREE.BoxGeometry(0.94, 0.018, 0.24);
+  const diffuserGeo = new THREE.BoxGeometry(railSpan - 0.28, 0.018, 0.24);
   diffuserGeo.userData.shared = true;
+  const kessilCanGeo = new THREE.CylinderGeometry(0.068, 0.074, 0.115, 16);
+  kessilCanGeo.userData.shared = true;
+  const kessilLensGeo = new THREE.CircleGeometry(0.056, 16);
+  kessilLensGeo.rotateX(Math.PI / 2);
+  kessilLensGeo.userData.shared = true;
   const rail = new THREE.Mesh(railGeo, lightRigMat);
-  rail.position.y = TANK.y + TANK.h + 0.54;
-  const crossA = new THREE.Mesh(crossGeo, lightRigMat);
-  crossA.position.set(-0.34, TANK.y + TANK.h + 0.54, 0);
-  const crossB = new THREE.Mesh(crossGeo, lightRigMat);
-  crossB.position.set(0.34, TANK.y + TANK.h + 0.54, 0);
-  lightRig.add(rail, crossA, crossB);
-  for (const x of [-0.34, 0.34]) {
+  rail.position.y = TANK.y + TANK.h + 0.60;
+  lightRig.add(rail);
+  for (const x of [-railSpan * 0.42, 0, railSpan * 0.42]) {
+    const cross = new THREE.Mesh(crossGeo, champBrassMat);
+    cross.position.set(x, TANK.y + TANK.h + 0.60, 0);
     const cable = new THREE.Mesh(cableGeo, lightRigMat);
-    cable.position.set(x, TANK.y + TANK.h + 0.34, 0);
-    lightRig.add(cable);
+    cable.position.set(x, TANK.y + TANK.h + 0.37, 0);
+    lightRig.add(cross, cable);
   }
   const fixture = new THREE.Mesh(bodyGeo, lightRigMat);
-  fixture.position.set(0, TANK.y + TANK.h + 0.13, 0);
+  fixture.position.set(0, TANK.y + TANK.h + 0.16, 0);
   const diffuserWarm = new THREE.Mesh(diffuserGeo, lightGlowMat);
-  diffuserWarm.position.set(0, TANK.y + TANK.h + 0.078, -0.045);
+  diffuserWarm.position.set(0, TANK.y + TANK.h + 0.118, -0.048);
   const diffuserCool = new THREE.Mesh(diffuserGeo, lightCoolGlowMat);
-  diffuserCool.position.set(0, TANK.y + TANK.h + 0.074, 0.055);
+  diffuserCool.position.set(0, TANK.y + TANK.h + 0.114, 0.058);
   lightRig.add(fixture, diffuserWarm, diffuserCool);
+  for (const kx of [-1.36, -0.68, 0, 0.68, 1.36]) {
+    const can = new THREE.Mesh(kessilCanGeo, champBrassMat);
+    can.position.set(kx, TANK.y + TANK.h + 0.105, 0.02);
+    const lens = new THREE.Mesh(kessilLensGeo, lightCoolGlowMat);
+    lens.position.set(kx, TANK.y + TANK.h + 0.046, 0.02);
+    lightRig.add(can, lens);
+  }
   tankGroup.add(lightRig);
-  const tankCoolFill = new THREE.PointLight(0xd4edff, 4.8, 4.4, 1.5);
-  tankCoolFill.position.set(-0.18, TANK.y + TANK.h + 0.11, 0.08);
+  const tankCoolFill = new THREE.PointLight(0xd4edff, 6.2, 6.8, 1.45);
+  tankCoolFill.position.set(-0.35, TANK.y + TANK.h + 0.15, 0.12);
   scene.add(tankCoolFill);
-  const tankWarmFill = new THREE.PointLight(0xffd5a8, 2.8, 4.8, 1.65);
-  tankWarmFill.position.set(0.28, TANK.y + TANK.h + 0.16, -0.12);
+  const tankWarmFill = new THREE.PointLight(0xffd5a8, 3.8, 6.8, 1.55);
+  tankWarmFill.position.set(0.45, TANK.y + TANK.h + 0.20, -0.14);
   scene.add(tankWarmFill);
 
-  // Cabinet stand with burl wood finish
-  const standMat = woodMat(0.6, 0x5c3c26);
-  applyCustomMap(standMat, 'map', 'wood_burl_reelseat_slimshi.jpg', { repeat: [2, 1], srgb: true });
-  const stand = new THREE.Mesh(new RoundedBoxGeometry(TANK.w + 0.12, TANK.y - 0.02, TANK.d + 0.12, 3, 0.02), standMat);
-  stand.position.y = (TANK.y - 0.02) / 2; stand.castShadow = stand.receiveShadow = true;
+  // Architectural Walnut & Brushed Champagne-Brass Pedestal Cabinetry + Warm LED Toe-Kick Underglow + Viewing Bench
+  const standMat = woodMat(0.6, 0x563620);
+  applyCustomMap(standMat, 'map', 'wood_burl_reelseat_slimshi.jpg', { repeat: [3, 1], srgb: true });
+  const stand = new THREE.Mesh(new RoundedBoxGeometry(TANK.w + 0.16, TANK.y - 0.05, TANK.d + 0.16, 3, 0.022), standMat);
+  stand.position.y = (TANK.y - 0.05) / 2 + 0.03; stand.castShadow = stand.receiveShadow = true;
   tankGroup.add(stand);
+  // Brushed champagne-brass collar & vertical cabinet bay dividers
+  const brassCollar = new THREE.Mesh(new THREE.BoxGeometry(TANK.w + 0.185, 0.032, TANK.d + 0.185), champBrassMat);
+  brassCollar.position.y = TANK.y - 0.012;
+  tankGroup.add(brassCollar);
+  const pilasterGeo = new THREE.BoxGeometry(0.026, TANK.y - 0.10, 0.024);
+  pilasterGeo.userData.shared = true;
+  for (const px of [-TANK.w * 0.48, -TANK.w * 0.24, 0, TANK.w * 0.24, TANK.w * 0.48]) {
+    const pil = new THREE.Mesh(pilasterGeo, champBrassMat);
+    pil.position.set(px, (TANK.y - 0.04) * 0.5 + 0.02, (TANK.d + 0.16) * 0.5 + 0.006);
+    tankGroup.add(pil);
+  }
+  // Warm recessed LED toe-kick underglow halo on the gallery parquet floor
+  const underglowMat = new THREE.MeshBasicMaterial({
+    color: 0xffc978, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const underglow = new THREE.Mesh(new THREE.PlaneGeometry(TANK.w + 0.55, TANK.d + 0.55), underglowMat);
+  underglow.rotation.x = -Math.PI / 2;
+  underglow.position.y = 0.006;
+  markNoAO(underglow);
+  tankGroup.add(underglow);
+
+  // Museum Hinoki & Woven-Linen Viewing Bench in left-front gallery foreground
+  const benchGroup = new THREE.Group();
+  benchGroup.position.set(-1.32, 0, 2.08);
+  benchGroup.rotation.y = 0.16;
+  const cushionMat = new THREE.MeshStandardMaterial({ color: 0xe8dfd0, roughness: 0.86 });
+  const benchFrame = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.055, 0.48, 2, 0.012), standMat);
+  benchFrame.position.y = 0.34;
+  benchFrame.castShadow = benchFrame.receiveShadow = true;
+  const benchCushion = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.075, 0.44, 3, 0.024), cushionMat);
+  benchCushion.position.y = 0.40;
+  benchCushion.castShadow = benchCushion.receiveShadow = true;
+  benchGroup.add(benchFrame, benchCushion);
+  for (const [bx, bz] of [[-0.58, -0.17], [0.58, -0.17], [-0.58, 0.17], [0.58, 0.17]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.018, 0.34, 10), champBrassMat);
+    leg.position.set(bx, 0.17, bz);
+    leg.castShadow = true;
+    benchGroup.add(leg);
+  }
+  tankGroup.add(benchGroup);
 
   // Back-wall mural inside tank back glass (framed onto moonlit water depth & veiled so 3D fish silhouettes pop!)
   let muralLoaded = false;
@@ -574,15 +626,17 @@ export function createAquarium(engine) {
   markNoAO(panes);
   tankGroup.add(panes);
 
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x15191c, roughness: 0.36, metalness: 0.4 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x1a1f24, roughness: 0.30, metalness: 0.55 });
   for (const y of [TANK.y, TANK.y + TANK.h]) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(TANK.w + 0.035, 0.028, TANK.d + 0.035), trimMat);
+    const t = new THREE.Mesh(new THREE.BoxGeometry(TANK.w + 0.036, 0.026, TANK.d + 0.036), trimMat);
     t.position.y = y; tankGroup.add(t);
   }
-  const seamMat = new THREE.MeshBasicMaterial({ color: 0x10181a, transparent: true, opacity: 0.45 });
+  // Low-iron emerald-jade bevelled glass corner prisms
+  const seamMat = new THREE.MeshBasicMaterial({ color: 0x76e4ca, transparent: true, opacity: 0.34, depthWrite: false });
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const sm = new THREE.Mesh(new THREE.BoxGeometry(0.008, TANK.h, 0.008), seamMat);
-    sm.position.set(sx * (TANK.w / 2 - 0.003), cy, sz * (TANK.d / 2 - 0.003));
+    const sm = new THREE.Mesh(new THREE.BoxGeometry(0.011, TANK.h, 0.011), seamMat);
+    sm.position.set(sx * (TANK.w / 2 - 0.004), cy, sz * (TANK.d / 2 - 0.004));
+    markNoAO(sm);
     tankGroup.add(sm);
   }
 
@@ -614,49 +668,73 @@ export function createAquarium(engine) {
   sand.rotation.x = -Math.PI / 2; sand.position.y = TANK.y + 0.04; sand.receiveShadow = true;
   tankGroup.add(sand);
 
-  // Freshwater indoor aquascape decor (Seiryu rocks + driftwood + Vallisneria)
+  // Freshwater indoor aquascape decor (Grand Seiryu Dragon-Stone Canyon Arch + Twin Sunken Roots + Lush Flora)
   const freshTankDecor = new THREE.Group();
   tankGroup.add(freshTankDecor);
-  for (let i = 0; i < 8; i++) {
-    const rk = buildRockMesh(80 + i, 2, dragonStoneMat, [0.08 + (i % 3) * 0.04, 0.06 + (i % 2) * 0.04, 0.07 + (i % 3) * 0.03]);
-    rk.position.set(-0.95 + i * 0.27, TANK.y + 0.07, -0.34 + (i % 2) * 0.14);
+  for (let i = 0; i < 14; i++) {
+    const rk = buildRockMesh(80 + i, 2, dragonStoneMat, [0.11 + (i % 3) * 0.055, 0.09 + (i % 3) * 0.065, 0.09 + (i % 2) * 0.045]);
+    rk.position.set(-1.76 + i * 0.27, TANK.y + 0.085, -0.46 + (i % 2) * 0.16);
     rk.rotation.y = i * 1.1;
     rk.castShadow = rk.receiveShadow = true;
     freshTankDecor.add(rk);
   }
+  // Monumental rear Seiryu canyon arch (placed cleanly along back half so foreground swim lanes stay wide open)
+  const archLeft = buildRockMesh(181, 2, dragonStoneMat, [0.24, 0.34, 0.18]);
+  archLeft.position.set(-0.42, TANK.y + 0.24, -0.44); archLeft.rotation.set(0.08, 0.3, -0.28);
+  const archRight = buildRockMesh(182, 2, dragonStoneMat, [0.25, 0.36, 0.18]);
+  archRight.position.set(0.44, TANK.y + 0.25, -0.44); archRight.rotation.set(0.06, -0.35, 0.28);
+  const archBridge = buildRockMesh(183, 2, dragonStoneMat, [0.46, 0.12, 0.16]);
+  archBridge.position.set(0.01, TANK.y + 0.48, -0.45); archBridge.rotation.set(0.04, 0.08, 0.03);
+  archLeft.castShadow = archRight.castShadow = archBridge.castShadow = true;
+  freshTankDecor.add(archLeft, archRight, archBridge);
+
   const driftwood = buildDriftwoodGroup(attachCaustics);
-  driftwood.position.y = TANK.y + 0.03;
-  freshTankDecor.add(driftwood);
+  driftwood.position.set(-0.88, TANK.y + 0.04, -0.14);
+  driftwood.scale.setScalar(1.26);
+  const driftwoodB = buildDriftwoodGroup(attachCaustics);
+  driftwoodB.position.set(0.96, TANK.y + 0.04, -0.18);
+  driftwoodB.rotation.y = Math.PI * 0.86;
+  driftwoodB.scale.setScalar(1.18);
+  freshTankDecor.add(driftwood, driftwoodB);
 
   const plantMat = foliageMaterial(null, { sway: 0.38, translucency: 0.55, vertexColors: true, roughness: 0.45 });
-  const tallPlant = bladeClump({ seed: 11, blades: 22, radius: 0.09, hMin: 0.30, hMax: 0.68, wBase: 0.013, lean: 0.28, segs: 6, green: [0.16, 0.46, 0.22], tip: [0.44, 0.72, 0.32], dryShare: 0 });
+  const tallPlant = bladeClump({ seed: 11, blades: 24, radius: 0.11, hMin: 0.36, hMax: 0.92, wBase: 0.015, lean: 0.28, segs: 6, green: [0.16, 0.48, 0.22], tip: [0.46, 0.76, 0.34], dryShare: 0 });
   freshTankDecor.add(scatterInstances(tallPlant, plantMat.mat, plantMat.depth, [
-    { x: -1.06, y: TANK.y + 0.05, z: -0.34, s: 1.25 }, { x: -0.84, y: TANK.y + 0.05, z: -0.30, s: 0.95 },
-    { x: -0.58, y: TANK.y + 0.05, z: -0.36, s: 1.10 }, { x: 0.18, y: TANK.y + 0.05, z: -0.37, s: 0.85 },
-    { x: 0.74, y: TANK.y + 0.05, z: -0.34, s: 1.15 }, { x: 0.98, y: TANK.y + 0.05, z: -0.30, s: 1.32 },
-    { x: 1.08, y: TANK.y + 0.05, z: -0.14, s: 0.82 }
+    { x: -1.84, y: TANK.y + 0.05, z: -0.46, s: 1.32 }, { x: -1.52, y: TANK.y + 0.05, z: -0.42, s: 1.08 },
+    { x: -1.18, y: TANK.y + 0.05, z: -0.48, s: 1.22 }, { x: -0.74, y: TANK.y + 0.05, z: -0.50, s: 0.96 },
+    { x: -0.16, y: TANK.y + 0.05, z: -0.52, s: 0.88 }, { x: 0.26, y: TANK.y + 0.05, z: -0.50, s: 0.94 },
+    { x: 0.78, y: TANK.y + 0.05, z: -0.48, s: 1.18 }, { x: 1.22, y: TANK.y + 0.05, z: -0.44, s: 1.28 },
+    { x: 1.58, y: TANK.y + 0.05, z: -0.42, s: 1.36 }, { x: 1.84, y: TANK.y + 0.05, z: -0.26, s: 1.02 }
+  ]));
+  const redPlant = bladeClump({ seed: 19, blades: 18, radius: 0.09, hMin: 0.22, hMax: 0.54, wBase: 0.014, lean: 0.24, segs: 5, green: [0.44, 0.16, 0.18], tip: [0.86, 0.34, 0.28], dryShare: 0 });
+  freshTankDecor.add(scatterInstances(redPlant, plantMat.mat, plantMat.depth, [
+    { x: -1.34, y: TANK.y + 0.05, z: -0.36, s: 1.05 }, { x: -0.52, y: TANK.y + 0.05, z: -0.38, s: 0.95 },
+    { x: 0.58, y: TANK.y + 0.05, z: -0.38, s: 1.08 }, { x: 1.40, y: TANK.y + 0.05, z: -0.34, s: 1.0 }
   ]));
 
-  // Saltwater indoor marine reef decor (live reef rock + staghorn corals + swaying sea kelp)
+  // Saltwater indoor marine reef decor (Terraced Indo-Pacific Coralline Reef Amphitheater + Staghorn/Plate Corals)
   const saltTankDecor = new THREE.Group();
   saltTankDecor.visible = false;
   tankGroup.add(saltTankDecor);
-  for (let i = 0; i < 7; i++) {
-    const rk = buildRockMesh(160 + i, 2, i % 2 === 0 ? corallineRockMat : basaltRockMat, [0.11 + (i % 3) * 0.04, 0.08 + (i % 2) * 0.05, 0.09 + (i % 3) * 0.03]);
-    rk.position.set(-0.92 + i * 0.30, TANK.y + 0.08, -0.30 + (i % 2) * 0.12);
+  for (let i = 0; i < 13; i++) {
+    const rk = buildRockMesh(160 + i, 2, i % 2 === 0 ? corallineRockMat : basaltRockMat, [0.15 + (i % 3) * 0.06, 0.11 + (i % 3) * 0.07, 0.12 + (i % 2) * 0.05]);
+    rk.position.set(-1.72 + i * 0.285, TANK.y + 0.10, -0.42 + (i % 2) * 0.14);
     rk.rotation.y = i * 1.4;
     rk.castShadow = rk.receiveShadow = true;
     saltTankDecor.add(rk);
   }
   const tankCorals = [
-    [-0.78, -0.26, 0xe86b7e, 0xffb3c1, 1.05],
-    [-0.22, -0.30, 0xee8c46, 0xffd28a, 0.95],
-    [0.36, -0.28, 0x8e6ee2, 0xd4beff, 1.10],
-    [0.82, -0.24, 0xe26488, 0xffc0d0, 0.90]
+    [-1.56, -0.38, 0xe86b7e, 0xffb3c1, 1.24],
+    [-1.06, -0.42, 0x4cc4d6, 0xb6f6ff, 1.12],
+    [-0.56, -0.40, 0xee8c46, 0xffd28a, 1.16],
+    [-0.04, -0.44, 0x8e6ee2, 0xd4beff, 1.28],
+    [0.50, -0.40, 0xe26488, 0xffc0d0, 1.15],
+    [1.04, -0.42, 0xf2b444, 0xfff0a8, 1.18],
+    [1.54, -0.36, 0x5cd6a8, 0xc8ffea, 1.20]
   ];
   tankCorals.forEach(([cx, cz, c1, c2, sc], idx) => {
     const cr = buildCoralCluster(20 + idx, c1, c2, sc, attachCaustics);
-    cr.position.set(cx, TANK.y + 0.08, cz);
+    cr.position.set(cx, TANK.y + 0.10, cz);
     saltTankDecor.add(cr);
   });
   const kelpMat = foliageMaterial(null, { sway: 0.44, translucency: 0.50, vertexColors: true, roughness: 0.42 });
@@ -684,15 +762,16 @@ export function createAquarium(engine) {
   });
   const kelpClump = bladeClump({ seed: 29, blades: 16, radius: 0.10, hMin: 0.28, hMax: 0.62, wBase: 0.022, lean: 0.32, segs: 6, green: [0.13, 0.38, 0.26], tip: [0.46, 0.58, 0.18], dryShare: 0 });
   saltTankDecor.add(scatterInstances(kelpClump, kelpMat.mat, kelpMat.depth, [
-    { x: -1.04, y: TANK.y + 0.05, z: -0.34, s: 1.15 },
-    { x: -0.48, y: TANK.y + 0.05, z: -0.36, s: 0.92 },
-    { x: 0.62, y: TANK.y + 0.05, z: -0.35, s: 1.05 },
-    { x: 1.04, y: TANK.y + 0.05, z: -0.30, s: 1.20 }
+    { x: -1.82, y: TANK.y + 0.05, z: -0.46, s: 1.28 },
+    { x: -0.82, y: TANK.y + 0.05, z: -0.48, s: 1.02 },
+    { x: 0.84, y: TANK.y + 0.05, z: -0.46, s: 1.14 },
+    { x: 1.82, y: TANK.y + 0.05, z: -0.40, s: 1.32 }
   ]));
   [
-    { x: -1.00, y: TANK.y + 0.05, z: -0.33, s: 0.88, seed: 31 },
-    { x: -0.46, y: TANK.y + 0.05, z: -0.34, s: 0.76, seed: 37 },
-    { x: 0.66, y: TANK.y + 0.05, z: -0.33, s: 0.84, seed: 43 }
+    { x: -1.72, y: TANK.y + 0.05, z: -0.44, s: 1.02, seed: 31 },
+    { x: -0.78, y: TANK.y + 0.05, z: -0.46, s: 0.88, seed: 37 },
+    { x: 0.82, y: TANK.y + 0.05, z: -0.45, s: 0.96, seed: 43 },
+    { x: 1.74, y: TANK.y + 0.05, z: -0.40, s: 1.05, seed: 49 }
   ].forEach((cfg) => {
     const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 1.0);
     ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
@@ -816,30 +895,46 @@ export function createAquarium(engine) {
       }
     `
   });
-  const shaftGeo = new THREE.PlaneGeometry(TANK.w - 0.56, TANK.h - 0.16);
+  const shaftGeo = new THREE.PlaneGeometry(TANK.w * 0.48, TANK.h - 0.14);
   shaftGeo.userData.shared = true;
-  for (const [xOff, zOff, tiltX, tiltY] of [[-0.42, -TANK.d * 0.44, 0.14, 0.10], [0.48, -TANK.d * 0.41, 0.05, -0.10]]) {
+  const shaftConeGeo = new THREE.ConeGeometry(0.46, TANK.h - 0.12, 18, 1, true);
+  shaftConeGeo.userData.shared = true;
+  for (const [xOff, zOff, tiltX, tiltY] of [
+    [-1.25, -TANK.d * 0.36, 0.14, 0.12],
+    [0.0, -TANK.d * 0.40, 0.08, -0.02],
+    [1.28, -TANK.d * 0.36, 0.10, -0.12]
+  ]) {
     const shMesh = new THREE.Mesh(shaftGeo, shaftMat);
     shMesh.position.set(xOff, TANK.y + TANK.h * 0.51, zOff);
     shMesh.rotation.set(tiltX, tiltY, 0);
     shMesh.renderOrder = 5;
+    markNoAO(shMesh);
     tankGroup.add(shMesh);
+  }
+  // Volumetric Kessil underwater Tyndall sunbeam cones beneath the 5 pendant spotlights
+  for (const [kx, tiltZ] of [[-1.36, 0.08], [-0.68, 0.04], [0, 0], [0.68, -0.04], [1.36, -0.08]]) {
+    const cone = new THREE.Mesh(shaftConeGeo, shaftMat);
+    cone.position.set(kx, TANK.y + TANK.h * 0.52, -0.06);
+    cone.rotation.z = tiltZ;
+    cone.renderOrder = 5;
+    markNoAO(cone);
+    tankGroup.add(cone);
   }
 
   // Dual sintered ceramic airstone diffusers + pearlescent micro-bubble curtain (220 multi-scale bubbles)
   const diffuserMat = new THREE.MeshStandardMaterial({ color: 0x3a464e, roughness: 0.92, metalness: 0.06 });
   const tubeAirMat = new THREE.MeshPhysicalMaterial({ color: 0xbfd8dc, roughness: 0.2, transparent: true, opacity: 0.42 });
-  const airstoneGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.17, 12);
+  const airstoneGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.24, 12);
   airstoneGeo.rotateZ(Math.PI / 2);
   airstoneGeo.userData.shared = true;
   const airTubeGeo = new THREE.CylinderGeometry(0.0035, 0.0035, TANK.h - 0.09, 6);
   airTubeGeo.userData.shared = true;
   for (const sx of [-1, 1]) {
     const stone = new THREE.Mesh(airstoneGeo, diffuserMat);
-    stone.position.set(sx * 1.01, TANK.y + 0.066, -0.32);
+    stone.position.set(sx * (TANK.w * 0.41), TANK.y + 0.066, -TANK.d * 0.36);
     stone.castShadow = stone.receiveShadow = true;
     const airTube = new THREE.Mesh(airTubeGeo, tubeAirMat);
-    airTube.position.set(sx * 1.105, TANK.y + (TANK.h - 0.05) * 0.5, -0.335);
+    airTube.position.set(sx * (TANK.w * 0.45), TANK.y + (TANK.h - 0.05) * 0.5, -TANK.d * 0.38);
     tankGroup.add(stone, airTube);
   }
 
@@ -891,9 +986,9 @@ export function createAquarium(engine) {
 
   const B = Array.from({ length: BN }, (_, i) => {
     const side = i % 2 === 0 ? 1 : -1;
-    const barOff = ((i % 11) / 10 - 0.5) * 0.155;
-    const x0 = side * 1.01 + barOff;
-    const z0 = -0.32 + ((i % 3) - 1) * 0.008;
+    const barOff = ((i % 11) / 10 - 0.5) * 0.22;
+    const x0 = side * (TANK.w * 0.41) + barOff;
+    const z0 = -TANK.d * 0.36 + ((i % 3) - 1) * 0.010;
     const sz = 0.0065 + (i % 5) * 0.0021;
     const ang = (i * 2.39996) % (Math.PI * 2);
     return {
@@ -979,13 +1074,13 @@ export function createAquarium(engine) {
     pondDepthLayers.push(layer);
   }
 
-  // Courtyard perimeter stone / basalt ring with elliptical pond basin opening
+  // Courtyard perimeter stone / basalt ring with grand elliptical pond basin opening
   const rimShape = new THREE.Shape();
-  rimShape.moveTo(-6, -5); rimShape.lineTo(6, -5); rimShape.lineTo(6, 5); rimShape.lineTo(-6, 5); rimShape.closePath();
+  rimShape.moveTo(-8.5, -7); rimShape.lineTo(8.5, -7); rimShape.lineTo(8.5, 7); rimShape.lineTo(-8.5, 7); rimShape.closePath();
   const holePath = new THREE.Path();
   holePath.absellipse(0, 0, POND.rx, POND.rz, 0, Math.PI * 2, false, 0);
   rimShape.holes.push(holePath);
-  const patioGeo = new THREE.ExtrudeGeometry(rimShape, { depth: POND.depth + 0.08, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 2, curveSegments: 48 });
+  const patioGeo = new THREE.ExtrudeGeometry(rimShape, { depth: POND.depth + 0.08, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2, curveSegments: 56 });
   patioGeo.rotateX(Math.PI / 2);
   const patio = new THREE.Mesh(patioGeo, stoneMat);
   patio.position.y = POND.yTop + 0.06;
@@ -995,7 +1090,7 @@ export function createAquarium(engine) {
   // Moon-Gate & Courtyard Distant Night Vista Cyclorama ('private_pond_moon_gate_scene_slimshi.jpg')
   const uPondVistaReady = { value: 0 };
   const uPondVistaTint = { value: new THREE.Color(0xf5eee2) };
-  const pondVistaGeo = new THREE.CylinderGeometry(5.55, 5.55, 3.55, 64, 1, true, Math.PI * 0.54, Math.PI * 0.92);
+  const pondVistaGeo = new THREE.CylinderGeometry(7.65, 7.65, 4.35, 64, 1, true, Math.PI * 0.54, Math.PI * 0.92);
   const pvUv = pondVistaGeo.attributes.uv;
   for (let i = 0; i < pvUv.count; i++) {
     pvUv.setX(i, 1 - pvUv.getX(i));
@@ -1036,18 +1131,59 @@ export function createAquarium(engine) {
   markNoAO(pondVista);
   pondGroup.add(pondVista);
 
-  // Waterside weathered timber deck + Hinoki Banquet Table for cooked dishes!
+  // Stately Waterside Upturned-Eave Cedar Pavilion ("临水水榭美人靠") + Hinoki Banquet Table for cooked dishes!
   const deckMat = woodMat(1.2, 0x8c7358);
   applyCustomMap(deckMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [2, 2], srgb: true });
-  const deck = new THREE.Mesh(new RoundedBoxGeometry(1.65, 0.09, 1.25, 2, 0.015), deckMat);
-  deck.position.set(1.55, POND.yTop + 0.09, 1.02);
-  deck.rotation.y = -0.32;
+  const deck = new THREE.Mesh(new RoundedBoxGeometry(2.18, 0.10, 1.62, 2, 0.018), deckMat);
+  deck.position.set(2.38, POND.yTop + 0.095, 1.48);
+  deck.rotation.y = -0.34;
   deck.castShadow = deck.receiveShadow = true;
   pondGroup.add(deck);
 
+  // Suzhou Crimson-Cedar Pavilion Columns, Beauty's-Lean Railing, Upturned Grey-Tile Roof & Silk Palace Lanterns
+  const pavilionGroup = new THREE.Group();
+  pavilionGroup.position.set(2.44, POND.yTop + 0.145, 1.54);
+  pavilionGroup.rotation.y = -0.34;
+  const cedarPillarMat = woodMat(0.9, 0x6e3226);
+  const tileRoofMat = new THREE.MeshStandardMaterial({ color: 0x2e353b, roughness: 0.72, metalness: 0.12 });
+  const silkLanternMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.78, 0.44) });
+  const pillarGeo = new THREE.CylinderGeometry(0.052, 0.058, 1.92, 12);
+  pillarGeo.userData.shared = true;
+  for (const [px, pz] of [[-0.92, -0.66], [0.92, -0.66], [-0.92, 0.66], [0.92, 0.66]]) {
+    const col = new THREE.Mesh(pillarGeo, cedarPillarMat);
+    col.position.set(px, 0.96, pz);
+    col.castShadow = col.receiveShadow = true;
+    pavilionGroup.add(col);
+  }
+  // Carved frieze beam + curved "美人靠" waterside backrest railing along back & outer side
+  const friezeBeam = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.11, 1.44), cedarPillarMat);
+  friezeBeam.position.y = 1.88;
+  const backRail = new THREE.Mesh(new RoundedBoxGeometry(1.88, 0.36, 0.06, 2, 0.01), cedarPillarMat);
+  backRail.position.set(0, 0.24, 0.66);
+  const sideRail = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.36, 1.36, 2, 0.01), cedarPillarMat);
+  sideRail.position.set(0.92, 0.24, 0);
+  pavilionGroup.add(friezeBeam, backRail, sideRail);
+  // Concave Suzhou grey-tile flying-eave canopy + gilt ridge finial + twin glowing silk palace lanterns
+  const roofLower = new THREE.Mesh(new THREE.ConeGeometry(1.58, 0.48, 4), tileRoofMat);
+  roofLower.rotation.y = Math.PI * 0.25;
+  roofLower.scale.set(1.18, 1, 0.92);
+  roofLower.position.y = 2.16;
+  roofLower.castShadow = true;
+  const roofFinial = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), champBrassMat);
+  roofFinial.position.y = 2.43;
+  pavilionGroup.add(roofLower, roofFinial);
+  for (const lx of [-0.62, 0.62]) {
+    const lanternSilk = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 10), silkLanternMat);
+    lanternSilk.scale.set(1, 1.25, 1);
+    lanternSilk.position.set(lx, 1.66, -0.58);
+    markNoAO(lanternSilk);
+    pavilionGroup.add(lanternSilk);
+  }
+  pondGroup.add(pavilionGroup);
+
   const banquetGroup = new THREE.Group();
-  banquetGroup.position.set(1.58, POND.yTop + 0.135, 1.05);
-  banquetGroup.rotation.y = -0.32;
+  banquetGroup.position.set(2.38, POND.yTop + 0.145, 1.48);
+  banquetGroup.rotation.y = -0.34;
   pondGroup.add(banquetGroup);
 
   const tableMat = woodMat(0.8, 0xc89e68);
@@ -1086,24 +1222,133 @@ export function createAquarium(engine) {
   pondSurface.renderOrder = 8;
   pondGroup.add(pondSurface);
 
-  // ---- B1: Freshwater Jiangnan Koi Pond Decor ('fresh') ----
+  // ---- B1: Freshwater Palatial Suzhou Koi Courtyard ('fresh') ----
   const freshPondDecor = new THREE.Group();
   pondGroup.add(freshPondDecor);
 
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * Math.PI * 2;
-    if (a > 0.25 && a < 1.15) continue;
-    const s = 0.15 + (i % 3) * 0.06;
-    const rk = buildRockMesh(120 + i, 2, mossRockMat, [s * 1.2, s * 0.82, s]);
-    // Placed outside POND.rx + 0.15 so boulders never intrude into the swimming basin
-    rk.position.set(Math.cos(a) * (POND.rx + 0.15), POND.yTop + 0.05, Math.sin(a) * (POND.rz + 0.15));
+  // Carved White-Marble Balustrade ("汉白玉莲花望柱曲栏") curving along the rear-right & front-left courtyard rim
+  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xebe6dc, roughness: 0.46, metalness: 0.04 });
+  const balPostGeo = new THREE.CylinderGeometry(0.042, 0.048, 0.46, 10);
+  balPostGeo.userData.shared = true;
+  const balCapGeo = new THREE.SphereGeometry(0.056, 10, 8);
+  balCapGeo.userData.shared = true;
+  const balArcAngles = [];
+  for (let k = 0; k <= 10; k++) balArcAngles.push(-0.92 + (k / 10) * 1.12);
+  for (let i = 0; i < balArcAngles.length; i++) {
+    const a = balArcAngles[i];
+    const bx = Math.cos(a) * (POND.rx + 0.44);
+    const bz = Math.sin(a) * (POND.rz + 0.44);
+    const post = new THREE.Mesh(balPostGeo, marbleMat);
+    post.position.set(bx, POND.yTop + 0.29, bz);
+    post.castShadow = post.receiveShadow = true;
+    const cap = new THREE.Mesh(balCapGeo, marbleMat);
+    cap.position.set(bx, POND.yTop + 0.54, bz);
+    freshPondDecor.add(post, cap);
+    if (i + 1 < balArcAngles.length) {
+      const a2 = balArcAngles[i + 1];
+      const bx2 = Math.cos(a2) * (POND.rx + 0.44);
+      const bz2 = Math.sin(a2) * (POND.rz + 0.44);
+      const segLen = Math.hypot(bx2 - bx, bz2 - bz);
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.045, 0.052), marbleMat);
+      railBar.position.set((bx + bx2) * 0.5, POND.yTop + 0.44, (bz + bz2) * 0.5);
+      railBar.rotation.y = -Math.atan2(bz2 - bz, bx2 - bx);
+      const latticePanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.06, 0.22, 0.028), marbleMat);
+      latticePanel.position.set((bx + bx2) * 0.5, POND.yTop + 0.25, (bz + bz2) * 0.5);
+      latticePanel.rotation.y = railBar.rotation.y;
+      railBar.castShadow = latticePanel.castShadow = true;
+      freshPondDecor.add(railBar, latticePanel);
+    }
+  }
+
+  // Sculpted Taihu Scholar-Rockery & Living 3-Tier Cascading Waterfall ("太湖石假山叠水飞瀑") at rear-left
+  const rockeryGroup = new THREE.Group();
+  rockeryGroup.position.set(-1.95, POND.yTop + 0.06, -1.68);
+  rockeryGroup.rotation.y = 0.48;
+  const taihuSpecs = [
+    [0, 0.28, -0.22, 0.56, 0.62, 0.42, 301],
+    [-0.48, 0.22, -0.06, 0.42, 0.48, 0.36, 302],
+    [0.46, 0.24, -0.10, 0.44, 0.52, 0.38, 303],
+    [-0.18, 0.68, -0.32, 0.40, 0.66, 0.34, 304],
+    [0.24, 0.62, -0.28, 0.36, 0.58, 0.32, 305],
+    [0.02, 1.04, -0.38, 0.32, 0.54, 0.28, 306]
+  ];
+  for (const [rx, ry, rz, sx, sy, sz, seed] of taihuSpecs) {
+    const rk = buildRockMesh(seed, 2, mossRockMat, [sx, sy, sz]);
+    rk.position.set(rx, ry, rz);
+    rk.castShadow = rk.receiveShadow = true;
+    rockeryGroup.add(rk);
+  }
+  const cascadeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: uAqTime,
+      uCaustic: uCausticMap
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform float uTime;
+      uniform sampler2D uCaustic;
+      varying vec2 vUv;
+      void main() {
+        float flow1 = texture2D(uCaustic, vec2(vUv.x * 1.8, vUv.y * 1.4 + uTime * 0.92)).r;
+        float flow2 = texture2D(uCaustic, vec2(vUv.x * 3.1 + 0.3, vUv.y * 2.2 + uTime * 1.35)).r;
+        float foam = smoothstep(0.26, 0.85, flow1 * 0.55 + flow2 * 0.60);
+        float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+        float splash = smoothstep(0.32, 0.0, vUv.y) * 0.42;
+        vec3 waterCol = mix(vec3(0.46, 0.80, 0.78), vec3(0.96, 0.99, 1.0), foam * 0.72 + splash);
+        float alpha = (0.34 + 0.52 * foam + splash) * edge;
+        gl_FragColor = vec4(waterCol, clamp(alpha, 0.0, 0.88));
+      }
+    `
+  });
+  for (const [wy, wz, ww, wh, tiltX] of [
+    [0.80, -0.16, 0.32, 0.46, -0.34],
+    [0.42, 0.08, 0.42, 0.48, -0.44],
+    [0.10, 0.30, 0.52, 0.34, -0.58]
+  ]) {
+    const fall = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), cascadeMat);
+    fall.position.set(0.02, wy, wz);
+    fall.rotation.x = tiltX;
+    fall.renderOrder = 9;
+    markNoAO(fall);
+    rockeryGroup.add(fall);
+  }
+  const plungeFoam = new THREE.Mesh(new THREE.CircleGeometry(0.48, 28), cascadeMat);
+  plungeFoam.rotation.x = -Math.PI / 2;
+  plungeFoam.position.set(0.04, -0.068, 0.46);
+  plungeFoam.renderOrder = 9;
+  markNoAO(plungeFoam);
+  rockeryGroup.add(plungeFoam);
+  freshPondDecor.add(rockeryGroup);
+
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2;
+    if (a > 0.22 && a < 1.12) continue;
+    if (a > -0.95 && a < 0.20) continue;
+    const s = 0.17 + (i % 3) * 0.07;
+    const rk = buildRockMesh(120 + i, 2, mossRockMat, [s * 1.25, s * 0.86, s]);
+    rk.position.set(Math.cos(a) * (POND.rx + 0.18), POND.yTop + 0.05, Math.sin(a) * (POND.rz + 0.18));
     rk.rotation.y = a + i;
     rk.castShadow = rk.receiveShadow = true;
     freshPondDecor.add(rk);
   }
 
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x366e38, roughness: 0.65, side: THREE.DoubleSide });
-  const lotusSpots = [[-1.32, -0.64, 0.22, 0.4, true], [-1.08, -0.80, 0.16, 2.1, false], [1.14, -0.68, 0.20, -1.2, true], [-1.46, -0.40, 0.15, 1.5, false]];
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x346e38, roughness: 0.62, side: THREE.DoubleSide });
+  const lotusSpots = [
+    [-2.18, -0.92, 0.25, 0.4, true], [-1.86, -1.18, 0.19, 2.1, false],
+    [-2.42, -0.54, 0.21, 1.5, true], [-1.62, -1.36, 0.17, 0.8, false],
+    [1.82, -1.06, 0.24, -1.2, true], [2.14, -0.78, 0.18, 2.6, false],
+    [1.50, -1.28, 0.20, -0.4, true], [-1.95, 0.96, 0.22, 1.9, true],
+    [-1.58, 1.18, 0.17, 0.3, false]
+  ];
   for (const [lx, lz, lr, rot, hasFlower] of lotusSpots) {
     const pad = new THREE.Mesh(new THREE.CircleGeometry(lr, 24, 0.12, Math.PI * 1.92), padMat);
     pad.rotation.set(-Math.PI / 2, 0, rot);
@@ -1116,21 +1361,35 @@ export function createAquarium(engine) {
     }
   }
 
-  const lanternGroup = new THREE.Group();
-  lanternGroup.position.set(-1.75, POND.yTop + 0.06, -1.18);
-  const lanPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.10, 0.52, 8), stoneMat);
-  lanPost.position.y = 0.26;
-  const lanBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), new THREE.MeshBasicMaterial({ color: 0xffcf7c }));
-  lanBox.position.y = 0.60;
-  const lanRoof = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 6), stoneMat);
-  lanRoof.position.y = 0.78;
-  lanternGroup.add(lanPost, lanBox, lanRoof);
-  freshPondDecor.add(lanternGroup);
+  // Three Carved Jiangnan Stone Garden Lanterns with warm golden reflection halos
+  const lanGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd282 });
+  const lanWaterHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffc668, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  for (const [lx, lz, sc] of [[-2.78, -1.42, 1.08], [0.42, -2.36, 0.96], [-2.52, 1.38, 0.94]]) {
+    const lanternGroup = new THREE.Group();
+    lanternGroup.position.set(lx, POND.yTop + 0.06, lz);
+    lanternGroup.scale.setScalar(sc);
+    const lanPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.10, 0.54, 8), stoneMat);
+    lanPost.position.y = 0.27;
+    const lanBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), lanGlowMat);
+    lanBox.position.y = 0.62;
+    const lanRoof = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.17, 6), stoneMat);
+    lanRoof.position.y = 0.80;
+    lanternGroup.add(lanPost, lanBox, lanRoof);
+    freshPondDecor.add(lanternGroup);
+    const halo = new THREE.Mesh(new THREE.CircleGeometry(0.42 * sc, 20), lanWaterHaloMat);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.set(lx * 0.80, POND.yTop - 0.014, lz * 0.80);
+    halo.renderOrder = 8.5;
+    markNoAO(halo);
+    freshPondDecor.add(halo);
+  }
 
-  const bambooMat = new THREE.MeshStandardMaterial({ color: 0x4b6e3c, roughness: 0.58 });
-  for (let i = -8; i <= 8; i++) {
-    const culm = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 2.8 + (Math.abs(i) % 3) * 0.4, 8), bambooMat);
-    culm.position.set(i * 0.34, POND.yTop + 1.35, -1.95 - (i % 2) * 0.14);
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0x486e3a, roughness: 0.56 });
+  for (let i = -12; i <= 12; i++) {
+    const culm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.030, 3.1 + (Math.abs(i) % 3) * 0.45, 8), bambooMat);
+    culm.position.set(i * 0.38, POND.yTop + 1.50, -2.85 - (Math.abs(i) % 2) * 0.18);
     culm.rotation.z = Math.sin(i * 1.7) * 0.05;
     freshPondDecor.add(culm);
   }
@@ -1155,12 +1414,12 @@ export function createAquarium(engine) {
   // Seabed coral reef outcrops, staghorn corals, sea star & swaying kelp ribbons
   const bedY = POND.yTop - POND.depth;
   const reefPockets = [
-    [-1.05, -0.46, 0xe86b7e, 0xffb8c6, 1.18],
-    [-0.42, -0.62, 0xf08c42, 0xffd28e, 1.05],
-    [0.54, -0.54, 0x8d6de4, 0xd8c2ff, 1.12],
-    [1.06, -0.28, 0xe4608a, 0xffbdd2, 0.98],
-    [-0.78, 0.44, 0xdc9a3c, 0xffe49c, 0.92],
-    [0.32, 0.52, 0x52a8b8, 0xa8f0ff, 0.95]
+    [-1.78, -0.86, 0xe86b7e, 0xffb8c6, 1.32],
+    [-0.78, -1.14, 0xf08c42, 0xffd28e, 1.18],
+    [0.64, -1.08, 0x8d6de4, 0xd8c2ff, 1.26],
+    [1.76, -0.58, 0xe4608a, 0xffbdd2, 1.14],
+    [-1.42, 0.78, 0xdc9a3c, 0xffe49c, 1.08],
+    [0.48, 0.92, 0x52a8b8, 0xa8f0ff, 1.12]
   ];
   reefPockets.forEach(([rx, rz, c1, c2, sc], idx) => {
     const baseRock = buildRockMesh(260 + idx, 2, idx % 2 === 0 ? corallineRockMat : basaltRockMat, [0.16 * sc, 0.07 * sc, 0.14 * sc]);
@@ -1177,16 +1436,16 @@ export function createAquarium(engine) {
   // Underwater swaying ocean kelp fronds on the tidal floor
   const pondKelpClump = bladeClump({ seed: 47, blades: 18, radius: 0.12, hMin: 0.24, hMax: 0.50, wBase: 0.024, lean: 0.34, segs: 6, green: [0.12, 0.36, 0.28], tip: [0.44, 0.56, 0.18], dryShare: 0 });
   saltPondDecor.add(scatterInstances(pondKelpClump, kelpMat.mat, kelpMat.depth, [
-    { x: -1.28, y: bedY + 0.02, z: -0.34, s: 1.05 },
-    { x: -0.68, y: bedY + 0.02, z: -0.68, s: 0.95 },
-    { x: 0.08, y: bedY + 0.02, z: -0.72, s: 1.08 },
-    { x: 0.88, y: bedY + 0.02, z: -0.52, s: 0.92 },
-    { x: -1.12, y: bedY + 0.02, z: 0.38, s: 0.88 }
+    { x: -2.02, y: bedY + 0.02, z: -0.64, s: 1.18 },
+    { x: -1.02, y: bedY + 0.02, z: -1.16, s: 1.08 },
+    { x: 0.14, y: bedY + 0.02, z: -1.24, s: 1.22 },
+    { x: 1.42, y: bedY + 0.02, z: -0.88, s: 1.08 },
+    { x: -1.78, y: bedY + 0.02, z: 0.68, s: 1.02 }
   ]));
   [
-    { x: -1.30, y: bedY + 0.02, z: -0.36, s: 0.82, seed: 53 },
-    { x: 0.08, y: bedY + 0.02, z: -0.74, s: 0.90, seed: 59 },
-    { x: -1.12, y: bedY + 0.02, z: 0.36, s: 0.74, seed: 61 }
+    { x: -2.04, y: bedY + 0.02, z: -0.66, s: 0.96, seed: 53 },
+    { x: 0.14, y: bedY + 0.02, z: -1.26, s: 1.04, seed: 59 },
+    { x: -1.78, y: bedY + 0.02, z: 0.66, s: 0.88, seed: 61 }
   ].forEach((cfg) => {
     const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 0.9);
     ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
@@ -1194,9 +1453,9 @@ export function createAquarium(engine) {
     saltPondDecor.add(ribbonPatch);
   });
 
-  // Coastal basalt beacon lantern & weathered harbor timber bollards along back edge
+  // Coastal basalt beacon lantern & weathered harbor timber bollards along back edge (outside POND.rx/rz)
   const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(-1.78, POND.yTop + 0.06, -1.18);
+  beaconGroup.position.set(-2.76, POND.yTop + 0.06, -1.66);
   const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.48, 7), basaltRockMat);
   bBase.position.y = 0.24;
   const bLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.22, 8), new THREE.MeshBasicMaterial({ color: 0xaee6ff }));
@@ -1206,9 +1465,9 @@ export function createAquarium(engine) {
   beaconGroup.add(bBase, bLamp, bCap);
   saltPondDecor.add(beaconGroup);
 
-  for (let i = -4; i <= 4; i++) {
+  for (let i = -5; i <= 5; i++) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.72 + (Math.abs(i) % 2) * 0.14, 8), deckMat);
-    post.position.set(i * 0.72, POND.yTop + 0.38, -1.96 - (Math.abs(i) % 2) * 0.10);
+    post.position.set(i * 0.76, POND.yTop + 0.38, -2.78 - (Math.abs(i) % 2) * 0.12);
     post.castShadow = post.receiveShadow = true;
     saltPondDecor.add(post);
   }
@@ -1233,18 +1492,76 @@ export function createAquarium(engine) {
   const shellGeo = new THREE.SphereGeometry(1, 32, 18);
   shellGeo.userData.shared = true;
 
-  // Interactive feeding pellets
-  const PELLET_MAX = 20;
-  const pelletGeo = new THREE.SphereGeometry(0.011, 8, 6);
+  // Interactive golden-amber feeding pellets (18–24 scattered per feed) + soft water surface ripple
+  const PELLET_MAX = 36;
+  const pelletGeo = new THREE.SphereGeometry(0.0115, 8, 6);
   pelletGeo.userData.shared = true;
-  const pelletMat = new THREE.MeshStandardMaterial({ color: 0xd99838, roughness: 0.55 });
+  const pelletMat = new THREE.MeshStandardMaterial({
+    color: 0xe8a435,
+    emissive: 0x5c3406,
+    emissiveIntensity: 0.24,
+    roughness: 0.42,
+    metalness: 0.06
+  });
   const pellets = [];
   for (let i = 0; i < PELLET_MAX; i++) {
     const pm = new THREE.Mesh(pelletGeo, pelletMat);
     pm.visible = false;
+    pm.userData.noAO = true;
     root.add(pm);
-    pellets.push({ mesh: pm, active: false, pos: new THREE.Vector3(), vy: 0, life: 0 });
+    pellets.push({ mesh: pm, active: false, pos: new THREE.Vector3(), vy: 0, life: 0, phase: Math.random() * 6.28 });
   }
+
+  // Soft expanding surface ripple ring triggered when scattering feed pellets
+  const feedRippleUniforms = {
+    uAge: { value: 99 },
+    uTint: { value: new THREE.Color(0xdcf6f2) }
+  };
+  const feedRippleGeo = new THREE.PlaneGeometry(1.35, 1.35);
+  feedRippleGeo.rotateX(-Math.PI / 2);
+  feedRippleGeo.userData.shared = true;
+  const feedRippleMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: feedRippleUniforms,
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform float uAge;
+      uniform vec3 uTint;
+      varying vec2 vUv;
+      void main() {
+        float d = length(vUv);
+        if (d > 1.0 || uAge > 1.8) discard;
+        float t = clamp(uAge / 1.75, 0.0, 1.0);
+        float r1 = 0.08 + t * 0.86;
+        float r2 = max(0.04, r1 - 0.19);
+        float r3 = max(0.02, r1 - 0.36);
+        float w1 = exp(-pow((d - r1) * 18.0, 2.0));
+        float w2 = exp(-pow((d - r2) * 22.0, 2.0)) * step(0.12, t) * 0.65;
+        float w3 = exp(-pow((d - r3) * 26.0, 2.0)) * step(0.26, t) * 0.40;
+        float fade = (1.0 - t) * (1.0 - t) * smoothstep(1.0, 0.78, d);
+        float a = (w1 + w2 + w3) * fade * 0.44;
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(uTint, a);
+      }
+    `
+  });
+  const feedRippleMesh = new THREE.Mesh(feedRippleGeo, feedRippleMat);
+  feedRippleMesh.visible = false;
+  feedRippleMesh.renderOrder = 8.4;
+  feedRippleMesh.userData.noAO = true;
+  root.add(feedRippleMesh);
+  let feedFrenzyLeft = 0;
+  let feedCenterX = 0;
+  let feedCenterZ = 0;
+  let _zenMode = false;
 
   const camTarget = new THREE.Vector3(0.75, TANK.y + TANK.h * 0.42, 0);
   const desiredTarget = new THREE.Vector3().copy(camTarget);
@@ -1255,8 +1572,8 @@ export function createAquarium(engine) {
 
   // Zero-GC Courtyard Shiba companion behavioral state & reusable animation struct
   const SHIBA_HOME_ANG = 2.08;
-  const SHIBA_RX = 2.54;
-  const SHIBA_RZ = 1.84;
+  const SHIBA_RX = POND.rx + 0.52;
+  const SHIBA_RZ = POND.rz + 0.48;
   const shibaMood = { trot: 0, stepPhase: 0, excite: 0, perk: 0, tilt: 0, lookYaw: 0, lookPitch: 0, pant: 0 };
   const shibaCtrl = {
     mode: 'idle',      // 'idle' | 'approach' | 'peer' | 'pant' | 'return'
@@ -1296,7 +1613,7 @@ export function createAquarium(engine) {
       shibaCtrl.mode = 'idle';
       shibaCtrl.timer = 0;
       shibaCtrl.yaw = -0.6;
-      aq.shiba.group.position.set(1.85, 0, 0.9);
+      aq.shiba.group.position.set(2.46, 0, 1.18);
       aq.shiba.group.rotation.y = -0.6;
     }
   }
@@ -1337,6 +1654,21 @@ export function createAquarium(engine) {
       if (!next) aq._waterLocked = false;
       if (opening) aq.playWalkIn(1.0);
     }
+  });
+
+  Object.defineProperty(aq, 'zenMode', {
+    enumerable: true,
+    get: () => _zenMode,
+    set: (v) => {
+      _zenMode = !!v;
+      if (_zenMode) aq.focused = null;
+    }
+  });
+  aq.setZenMode = (v) => { aq.zenMode = !!v; return _zenMode; };
+  aq.toggleZenMode = () => { aq.zenMode = !_zenMode; return _zenMode; };
+  Object.defineProperty(aq, 'feedingLeft', {
+    enumerable: true,
+    get: () => feedFrenzyLeft
   });
 
   function lockTankEnvironment() {
@@ -1508,8 +1840,8 @@ export function createAquarium(engine) {
     const changed = next !== aq.sceneMode;
     aq.sceneMode = next;
     aq.focused = null;
-    if (next === 'pond') { aq.yaw = 0.22; aq.pitch = 0.52; aq.dist = 4.55; }
-    else { aq.yaw = 0.12; aq.pitch = 0.12; aq.dist = 3.9; }
+    if (next === 'pond') { aq.yaw = 0.20; aq.pitch = 0.48; aq.dist = 6.15; }
+    else { aq.yaw = 0.10; aq.pitch = 0.11; aq.dist = 5.05; }
     // A manual salinity pick should never strand the viewer in an empty room after switching pond/tank.
     autoWaterFallback({ force: true });
     applyEnvironment();
@@ -1536,6 +1868,9 @@ export function createAquarium(engine) {
   function rebuildFishModels() {
     aq.rebuildSeq = (aq.rebuildSeq || 0) + 1;
     aq.focused = null;
+    feedFrenzyLeft = 0;
+    feedRippleUniforms.uAge.value = 99;
+    feedRippleMesh.visible = false;
     for (const p of pellets) { p.active = false; p.mesh.visible = false; }
     aq.fish.forEach((f) => {
       fishGroup.remove(f.model.group);
@@ -1551,7 +1886,7 @@ export function createAquarium(engine) {
       (c) => c && c.kind === 'fish' && SPECIES[c.id] && Boolean(c.guarded) === wantGuarded && isSaltwaterFish(c.id) === wantSalt
     );
     const nFish = Math.min(MAX_SHOWN, filteredFish.length);
-    const crowd = nFish > 5 ? Math.sqrt(5 / nFish) : 1;
+    const crowd = nFish > 9 ? Math.sqrt(9 / nFish) : 1;
 
     let hasAdoptedShiba = false;
     for (const c of (aq.allItems || [])) {
@@ -1576,7 +1911,7 @@ export function createAquarium(engine) {
       const benthic = BOTTOM_DWELLERS.has(c.id);
       aq.fish.push({
         c, model, L, len, shell, size, mid, k, benthic,
-        yb: 0.5, lane: 0, dy: 0, dz: 0,
+        yb: 0.5, lane: 0, dy: 0, dz: 0, happyUntil: 0,
         phase: Math.random() * 6.28, speed: 0.22 + Math.random() * 0.18, wob: Math.random() * 9,
         pos: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1)
       });
@@ -1639,23 +1974,51 @@ export function createAquarium(engine) {
 
   aq.feed = () => {
     const isPond = aq.sceneMode === 'pond';
-    const surfY = isPond ? POND.yTop - 0.03 : TANK.y + TANK.h - 0.09;
-    const spreadX = isPond ? 0.58 : 0.44;
-    const spreadZ = isPond ? 0.38 : 0.18;
+    const isSalt = aq.waterType === 'salt';
+    const surfY = isPond ? POND.yTop - 0.025 : TANK.y + TANK.h - 0.082;
+    const spreadR = isPond ? 0.36 : 0.26;
+    const spreadZMul = isPond ? 0.78 : 0.58;
+    const wantCount = 18 + ((Math.random() * 7) | 0); // 18..24 golden-amber pellets
+    const dropCx = rand(-0.06, 0.06);
+    const dropCz = rand(-0.04, 0.04);
     let spawned = 0, sumX = 0, sumZ = 0;
-    for (const p of pellets) {
-      if (p.active && p.life > 1.5) continue;
-      p.active = true;
-      p.life = 9.0 + Math.random() * 4.0;
-      p.vy = -0.045 - Math.random() * 0.04;
-      p.pos.set(rand(-spreadX, spreadX), surfY, rand(-spreadZ, spreadZ));
-      p.mesh.position.copy(p.pos);
-      p.mesh.visible = true;
-      sumX += p.pos.x;
-      sumZ += p.pos.z;
-      if (++spawned >= 12) break;
+
+    // First fill inactive slots, then recycle oldest low/settled pellets if needed to hit 18..24
+    for (let pass = 0; pass < 2 && spawned < wantCount; pass++) {
+      for (const p of pellets) {
+        if (pass === 0 && p.active) continue;
+        if (pass === 1 && p.active && p.life > 5.5) continue;
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.pow(Math.random(), 0.62) * spreadR;
+        p.active = true;
+        p.life = 7.5 + Math.random() * 3.5;
+        p.vy = -(0.052 + Math.random() * 0.046);
+        p.phase = Math.random() * 6.283;
+        p.pos.set(
+          dropCx + Math.cos(ang) * r,
+          surfY - Math.random() * 0.028,
+          dropCz + Math.sin(ang) * r * spreadZMul
+        );
+        p.mesh.position.copy(p.pos);
+        p.mesh.scale.setScalar(0.86 + Math.random() * 0.32);
+        p.mesh.visible = true;
+        sumX += p.pos.x;
+        sumZ += p.pos.z;
+        if (++spawned >= wantCount) break;
+      }
     }
-    if (spawned > 0) aq.exciteShiba(sumX / spawned, sumZ / spawned);
+
+    if (spawned > 0) {
+      feedCenterX = sumX / spawned;
+      feedCenterZ = sumZ / spawned;
+      feedFrenzyLeft = 5.5;
+      feedRippleUniforms.uAge.value = 0;
+      feedRippleUniforms.uTint.value.setHex(isSalt ? 0xb8ebff : 0xdff8f0);
+      feedRippleMesh.position.set(feedCenterX, surfY + 0.006, feedCenterZ);
+      feedRippleMesh.scale.setScalar(isPond ? 1.15 : 0.78);
+      feedRippleMesh.visible = true;
+      aq.exciteShiba(feedCenterX, feedCenterZ);
+    }
     return spawned;
   };
 
@@ -1882,27 +2245,51 @@ export function createAquarium(engine) {
         aq.pitch = clamp(aq.pitch + inp.dy * 0.003, isPond ? 0.16 : -0.14, isPond ? 1.05 : 0.52);
       }
       if (Math.abs(inp.wheel) > 0.001) walkIn.active = false;
-      aq.dist = clamp(aq.dist + inp.wheel * 0.22, isPond ? 2.4 : 2.1, isPond ? 6.6 : 5.2);
+      aq.dist = clamp(aq.dist + inp.wheel * 0.24, isPond ? 2.8 : 2.4, isPond ? 9.2 : 7.4);
+    }
+    if (_zenMode && !(inp && inp.down) && !walkIn.active) {
+      const yawLim = isPond ? 2.4 : 0.72;
+      if (isPond) {
+        aq.yaw = ((aq.yaw + dt * 0.065 + Math.PI) % (Math.PI * 2)) - Math.PI;
+        aq.yaw = clamp(aq.yaw, -yawLim, yawLim);
+      } else {
+        aq.yaw = Math.sin(aq.t * 0.14) * 0.42;
+      }
     }
 
-    // Step food pellets & compute live centroid for zero-GC Shiba gaze tracking
+    if (feedFrenzyLeft > 0) {
+      feedFrenzyLeft = Math.max(0, feedFrenzyLeft - dt);
+    }
+    if (feedRippleMesh.visible) {
+      feedRippleUniforms.uAge.value += dt;
+      if (feedRippleUniforms.uAge.value > 1.8) {
+        feedRippleMesh.visible = false;
+      }
+    }
+
+    // Step food pellets & compute live centroid for zero-GC Shiba gaze & upward fish steering
     const floorY = isPond ? pondFeedFloorY() : TANK.y + 0.18;
-    let livePellets = 0, pelSumX = 0, pelSumZ = 0;
+    const surfTopY = isPond ? POND.yTop - 0.03 : TANK.y + TANK.h - 0.085;
+    let livePellets = 0, pelSumX = 0, pelSumY = 0, pelSumZ = 0;
     for (const p of pellets) {
       if (!p.active) continue;
       p.life -= dt;
       if (p.life <= 0) { p.active = false; p.mesh.visible = false; continue; }
       if (p.pos.y > floorY) {
         p.pos.y = Math.max(floorY, p.pos.y + p.vy * dt);
-        p.pos.x += Math.sin(aq.t * 3 + p.life) * 0.012 * dt;
+        p.pos.x += Math.sin(aq.t * 3.2 + p.phase) * 0.015 * dt;
+        p.pos.z += Math.cos(aq.t * 2.7 + p.phase) * 0.012 * dt;
       }
       p.mesh.position.copy(p.pos);
       pelSumX += p.pos.x;
+      pelSumY += p.pos.y;
       pelSumZ += p.pos.z;
       livePellets++;
     }
-    const pelCx = livePellets > 0 ? pelSumX / livePellets : 0;
-    const pelCz = livePellets > 0 ? pelSumZ / livePellets : 0;
+    const pelCx = livePellets > 0 ? pelSumX / livePellets : feedCenterX;
+    const pelCy = livePellets > 0 ? pelSumY / livePellets : (surfTopY - 0.14);
+    const pelCz = livePellets > 0 ? pelSumZ / livePellets : feedCenterZ;
+    const frenzyEnv = clamp(feedFrenzyLeft / 1.15, 0, 1);
 
     // Tightened inner stone/glass & vertical depth bounds so fish snouts/tails never clip walls or coral/stone!
     const yLo = isPond ? pondFishYLo() : TANK.y + 0.23;
@@ -1910,6 +2297,7 @@ export function createAquarium(engine) {
     const wallRx = isPond ? POND.rx - 0.14 : TANK.w / 2 - 0.06;
     const wallRz = isPond ? POND.rz - 0.14 : TANK.d / 2 - 0.06;
     const lapRate = isPond ? LAP_POND : LAP_TANK;
+    const detectRange = isPond ? 2.45 : 1.95;
 
     for (const f of aq.fish) {
       const halfSafe = f.len * 0.54 + 0.08 + (f.shell ? 0.025 : 0);
@@ -1918,28 +2306,58 @@ export function createAquarium(engine) {
       const ax = Math.max(0.18, wallRx - halfSafe - latSafe);
       const az = Math.max(0.05, wallRz - halfSafe - latSafe - Math.abs(laneOff));
 
-      // Check if an active food pellet is nearby
-      let bestPellet = null, bestD = 1.35;
-      if (livePellets > 0) {
-        for (const p of pellets) {
+      // During the 5.5s feeding window (or while nearby falling pellets remain), steer upward & inward!
+      let bestPellet = null, bestScore = detectRange;
+      if (livePellets > 0 && feedFrenzyLeft > 0) {
+        for (let pi = 0; pi < pellets.length; pi++) {
+          const p = pellets[pi];
           if (!p.active) continue;
           const d = f.pos.distanceTo(p.pos);
-          if (d < bestD) { bestD = d; bestPellet = p; }
+          // Favor upper-column falling pellets & stagger fish preference slightly by fish index f.k
+          const score = d - (p.pos.y - floorY) * 0.22 + (((pi + f.k) % 4 === 0) ? -0.10 : 0);
+          if (d < detectRange && score < bestScore) {
+            bestScore = score;
+            bestPellet = p;
+          }
         }
       }
 
       if (bestPellet) {
         V1.subVectors(bestPellet.pos, f.pos);
         const distP = V1.length();
-        if (distP < Math.max(0.08, halfSafe * 0.82)) {
+        if (distP < Math.max(0.078, halfSafe * 0.82)) {
+          if (bestPellet.pos.y > surfTopY - 0.14 && !feedRippleMesh.visible) {
+            feedRippleUniforms.uAge.value = 0.22;
+            feedRippleMesh.position.set(bestPellet.pos.x, surfTopY + 0.006, bestPellet.pos.z);
+            feedRippleMesh.scale.setScalar(isPond ? 0.65 : 0.48);
+            feedRippleMesh.visible = true;
+          }
           bestPellet.active = false;
           bestPellet.mesh.visible = false;
-          f.phase += 0.08;
+          f.happyUntil = aq.t + 1.25;
+          f.phase += 0.10;
         } else {
           V1.normalize();
-          f.head.lerp(V1, 1 - Math.exp(-dt * 4.5)).normalize();
-          f.pos.addScaledVector(f.head, dt * (0.42 + f.speed));
-          f.dy = clamp(f.pos.y - (yLo + f.yb * (yHi - yLo)), -0.26, 0.26);
+          f.head.lerp(V1, 1 - Math.exp(-dt * 6.2)).normalize();
+          const chaseSpd = (0.50 + f.speed * 1.15) * (0.75 + 0.45 * frenzyEnv);
+          f.pos.addScaledVector(f.head, dt * chaseSpd);
+          f.dy = clamp(f.pos.y - (yLo + f.yb * (yHi - yLo)), -0.32, 0.36);
+        }
+      } else if (feedFrenzyLeft > 0 && f.pos.distanceTo(V0.set(pelCx, pelCy, pelCz)) < detectRange) {
+        // Swirl joyfully upward & inward around the top-center feeding plume for the full 5.5s window
+        const swirlA = aq.t * 1.55 + f.k * 1.35;
+        const swirlR = (isPond ? 0.28 : 0.20) + (f.k % 3) * 0.08;
+        V0.set(
+          pelCx + Math.cos(swirlA) * swirlR,
+          clamp(pelCy + 0.06 + Math.sin(swirlA * 0.8) * 0.05, yLo + latSafe, yHi - latSafe),
+          pelCz + Math.sin(swirlA) * swirlR * 0.72
+        );
+        V1.subVectors(V0, f.pos);
+        if (V1.lengthSq() > 1e-5) {
+          V1.normalize();
+          f.head.lerp(V1, 1 - Math.exp(-dt * 5.2)).normalize();
+          f.pos.addScaledVector(f.head, dt * (0.38 + f.speed * 0.85) * frenzyEnv);
+          f.dy = clamp(f.pos.y - (yLo + f.yb * (yHi - yLo)), -0.30, 0.34);
         }
       } else {
         f.phase += dt * lapRate * (1 + 0.10 * Math.sin(aq.t * 0.33 + f.wob));
@@ -1953,6 +2371,7 @@ export function createAquarium(engine) {
         f.head.lerp(V1, 1 - Math.exp(-dt * 5)).normalize();
         f.pos.lerp(V0.set(tx, ty, tz), 1 - Math.exp(-dt * 4.2));
       }
+      f._wantNip = !!(bestPellet && bestScore < 0.28);
     }
 
     const keepIn = (f) => {
@@ -2022,13 +2441,22 @@ export function createAquarium(engine) {
     }
 
     for (const f of aq.fish) {
-      f.dy *= 1 - Math.min(1, dt * 0.35); f.dz *= 1 - Math.min(1, dt * 0.35);
+      f.dy *= 1 - Math.min(1, dt * (feedFrenzyLeft > 0 ? 0.16 : 0.45));
+      f.dz *= 1 - Math.min(1, dt * 0.35);
       const g = f.model.group;
+      const pitchFollow = lerp(0.40, 0.78, frenzyEnv);
       g.position.copy(f.pos).sub(V0.copy(f.mid));
-      g.lookAt(g.position.x + f.head.x, g.position.y + f.head.y * 0.4, g.position.z + f.head.z);
+      g.lookAt(g.position.x + f.head.x, g.position.y + f.head.y * pitchFollow, g.position.z + f.head.z);
       g.position.copy(f.pos).sub(V0.copy(f.mid).applyQuaternion(g.quaternion));
       const turning = 1 - Math.abs(f.head.x);
-      f.model.animate(aq.t + f.wob, { speed: 0.65 + turning * 0.72 + (livePellets ? 0.5 : 0), bend: turning * 0.20 * Math.sign(Math.sin(f.phase)) });
+      const happyBurst = f.happyUntil > aq.t ? 0.48 : 0;
+      const wagBoost = frenzyEnv * (0.95 + happyBurst);
+      const wagBend = frenzyEnv * 0.15 * Math.sin(aq.t * 10.5 + f.wob);
+      f.model.animate(aq.t + f.wob, {
+        speed: 0.65 + turning * 0.72 + wagBoost,
+        bend: turning * 0.20 * Math.sign(Math.sin(f.phase)) + wagBend,
+        gape: frenzyEnv * (f._wantNip ? 0.42 : 0.12)
+      });
       if (f.shell) {
         f.shell.quaternion.copy(g.quaternion);
         f.shell.position.copy(f.pos);
@@ -2044,12 +2472,12 @@ export function createAquarium(engine) {
       if (!tall) desiredTarget.x += 0.22;
       useDist = clamp(aq.focused.L * 3.2 + 0.85, 1.15, 2.4);
     } else if (isPond) {
-      useDist = tall ? Math.max(aq.dist, 4.8) : aq.dist;
-      desiredTarget.set(tall ? 0 : 0.65, POND.yTop - 0.15, 0);
+      useDist = tall ? Math.max(aq.dist, 6.45) : aq.dist;
+      desiredTarget.set(tall ? 0 : 0.86, POND.yTop - 0.10, -0.08);
     } else {
-      useDist = tall ? Math.max(aq.dist, (TANK.w + 0.3) / (vis * engine.width / engine.height)) : aq.dist;
-      if (tall) desiredTarget.set(0, TANK.y + TANK.h + 0.05 - 0.4 * vis * useDist, 0);
-      else desiredTarget.set(0.75, TANK.y + TANK.h * 0.42, 0);
+      useDist = tall ? Math.max(aq.dist, (TANK.w + 0.38) / Math.max(0.25, vis * engine.width / Math.max(1, engine.height))) : aq.dist;
+      if (tall) desiredTarget.set(0, TANK.y + TANK.h + 0.06 - 0.36 * vis * useDist, 0);
+      else desiredTarget.set(0.95, TANK.y + TANK.h * 0.46, 0);
     }
 
     if (walkIn.snap) {

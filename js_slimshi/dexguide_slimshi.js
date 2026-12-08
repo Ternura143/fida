@@ -12,16 +12,21 @@ import { conditions } from './conditions_slimshi.js';
 import { DISH_BUFFS, dishesFor, dishName } from './dishes_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
+import { buildJunk, buildShiba } from './critters_slimshi.js';
 import {
   dexCardUrl as customSpeciesCardUrl,
   dexHeaderUrl,
   dishCardUrl,
   achBadgeUrl,
   buffEmblemUrl,
+  curioArtUrl,
+  hasOptionalCustomStem,
+  OPTIONAL_CUSTOM_PNG_STEMS,
   DEX_HEADER_NATURALIST_URL,
+  DEX_CURIOS_HEADER_URL,
   RARE_FISH_KING_CREST_URL
 } from './customtex_slimshi.js';
-import { springPop } from './slimui_slimshi.js';
+import { springPop, createSlimTour } from './slimui_slimshi.js';
 import { createCuteFishBar, showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
 
 export { customSpeciesCardUrl };
@@ -99,6 +104,266 @@ const FLY_META = {
 };
 
 const RARITY_TONES = ['slate', 'sky', 'mint', 'sky', 'iris', 'gold'];
+
+function optionalCustomUrl(stem) {
+  const clean = String(stem || '').trim().replace(/\.(jpg|png)$/i, '').replace(/_slimshi$/i, '');
+  if (!clean) return null;
+  if (clean === 'dex_curios_medal_cabinet_header') return DEX_CURIOS_HEADER_URL;
+  if (clean.startsWith('curio_')) {
+    const mapped = curioArtUrl(clean);
+    if (mapped) return mapped;
+  }
+  if (!hasOptionalCustomStem(clean)) return null;
+  const ext = OPTIONAL_CUSTOM_PNG_STEMS.has(clean) ? 'png' : 'jpg';
+  return `./assets_slimshi/custom_slimshi/${clean}_slimshi.${ext}`;
+}
+
+function curioEmblemSvgUrl(id, unlocked) {
+  const stroke = unlocked ? '#1f5a6e' : '#6c859c';
+  const accent = unlocked ? '#2b8a6e' : '#8ea4b8';
+  const warm = unlocked ? '#d9893c' : '#96a8b8';
+  const bg0 = unlocked ? '#f4fbf9' : '#edf3f8';
+  const bg1 = unlocked ? '#e3f1f7' : '#dfe8f0';
+  let glyph = '';
+  switch (id) {
+    case 'rag':
+      glyph = `<path d="M18 16c9-3 19 3 28 0-3 10 2 20-3 31-8 3-17-3-25 1 3-11-2-21 0-32z" fill="${accent}" fill-opacity=".22" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M21 24h22M20 32h23M26 17v29M35 17v29" stroke="${stroke}" stroke-width="1.4" stroke-opacity=".55"/>`;
+      break;
+    case 'sock':
+      glyph = `<path d="M25 14h12v17c0 4 2 6 6 8 4 2 5 6 2 9-3 3-9 3-14 0-6-3-8-8-8-14V14z" fill="${warm}" fill-opacity=".24" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M25 19h12M25 23h12" stroke="#b3352a" stroke-opacity="${unlocked ? '.78' : '.38'}" stroke-width="2"/>`;
+      break;
+    case 'bag':
+      glyph = `<path d="M21 24V16h5v6h12v-6h5v8c4 5 5 15 1 22-3 4-23 4-26 0-4-7-3-17 3-22z" fill="${accent}" fill-opacity=".18" stroke="${stroke}" stroke-width="2.1" stroke-linejoin="round"/>
+        <path d="M26 31c3 3 9 3 12 0" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round"/>`;
+      break;
+    case 'slipper':
+      glyph = `<ellipse cx="32" cy="32" rx="11" ry="19" transform="rotate(-14 32 32)" fill="#4d94c4" fill-opacity="${unlocked ? '.28' : '.15'}" stroke="${stroke}" stroke-width="2.2"/>
+        <path d="M29 22l-5 12M29 22l9 9" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round"/>`;
+      break;
+    case 'can':
+      glyph = `<rect x="22" y="15" width="20" height="34" rx="4" fill="#d95448" fill-opacity="${unlocked ? '.25' : '.12'}" stroke="${stroke}" stroke-width="2.2"/>
+        <ellipse cx="32" cy="18" rx="9" ry="2.6" fill="none" stroke="${stroke}" stroke-width="1.6"/>
+        <path d="M23 33c5-4 13 4 18 0" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>`;
+      break;
+    case 'bones':
+      glyph = `<path d="M15 32h30M44 32l7-6v12z" fill="none" stroke="${stroke}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <ellipse cx="17" cy="32" rx="5" ry="4" fill="${warm}" fill-opacity=".22" stroke="${stroke}" stroke-width="2"/>
+        <path d="M25 25v14M30 24v16M35 25v14M40 27v10" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`;
+      break;
+    case 'shiba':
+      glyph = `<circle cx="32" cy="34" r="14" fill="none" stroke="#e26a42" stroke-opacity="${unlocked ? '.85' : '.4'}" stroke-width="4.5"/>
+        <path d="M23 26l3-9 6 5h4l6-5 3 9c2 6-2 13-11 13s-13-7-11-13z" fill="${warm}" fill-opacity=".34" stroke="${stroke}" stroke-width="2.1" stroke-linejoin="round"/>
+        <circle cx="28.5" cy="29" r="1.5" fill="${stroke}"/><circle cx="35.5" cy="29" r="1.5" fill="${stroke}"/>
+        <path d="M29.5 33.5q2.5 2.5 5 0" fill="none" stroke="${stroke}" stroke-width="1.7" stroke-linecap="round"/>`;
+      break;
+    default:
+      glyph = `<path d="M12 34c7-9 18-12 29-7l11-6-4 11 4 9-11-5c-11 6-22 4-29-2z" fill="#1c3548" fill-opacity="${unlocked ? '.36' : '.2'}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="22" cy="31" r="2.2" fill="${unlocked ? '#52D6A4' : '#8ea4b8'}"/>`;
+      break;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg0}"/><stop offset="100%" stop-color="${bg1}"/></linearGradient></defs>
+    <circle cx="32" cy="32" r="30" fill="url(#g)" stroke="${stroke}" stroke-opacity=".18" stroke-width="1.5"/>
+    ${glyph}
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+const CURIO_META = [
+  {
+    id: 'rag',
+    kind: 'junk',
+    stem: 'curio_junk_rag',
+    zh: '抹布',
+    en: 'Checkered Rag',
+    spotId: 'ditch',
+    mode: 'tai',
+    spots: ['ditch', 'reservoir'],
+    noteZh: '粗纺蓝白格棉布，吸饱陈年渠泥后沉甸甸宛若三斤老鲤；提竿瞬间弓满大弯，出水一刻四座寂然。',
+    noteEn: 'Waterlogged checkered cloth; bends the rod like a 1.5 kg carp on the strike, only to surface in solemn silence.'
+  },
+  {
+    id: 'sock',
+    kind: 'junk',
+    stem: 'curio_junk_sock',
+    zh: '臭袜子',
+    en: 'Drifted Old Sock',
+    spotId: 'ditch',
+    mode: 'tai',
+    spots: ['ditch', 'reservoir'],
+    noteZh: '红杠罗口孤品棉袜，顺流漂泊不知几秋。野钓江湖戏称“水沟开光礼”，未曾钓起一只袜子不算真正下过野水。',
+    noteEn: 'A lone red-striped cotton sock drifted down the reed ditch — every wild-water angler’s rite of passage.'
+  },
+  {
+    id: 'bag',
+    kind: 'junk',
+    stem: 'curio_junk_bag',
+    zh: '塑料袋',
+    en: 'Billowing Plastic Bag',
+    spotId: 'ditch',
+    mode: 'lure',
+    spots: ['ditch', 'reservoir', 'harbor'],
+    noteZh: '半透明背心袋随暗流一张一合，恍若深水幽灵水母；收线时兜满水阻闷重异常，最善伪装巨物顿口。',
+    noteEn: 'Translucent shopping bag pulsing in the current like a phantom jellyfish, packing deceptive drag on retrieve.'
+  },
+  {
+    id: 'slipper',
+    kind: 'junk',
+    stem: 'curio_junk_slipper',
+    zh: '人字拖',
+    en: 'Wayward Flip-Flop',
+    spotId: 'ditch',
+    mode: 'lure',
+    spots: ['ditch', 'harbor'],
+    noteZh: '海蓝发泡胶底配白字人字带，多半是某位夜钓老哥狂奔抄鱼时遗落泥岸，乘潮汐浪迹四海。',
+    noteEn: 'Classic blue foam sandal lost in the mud by an overeager night angler sprinting for the landing net.'
+  },
+  {
+    id: 'can',
+    kind: 'junk',
+    stem: 'curio_junk_can',
+    zh: '易拉罐',
+    en: 'Sunken Cola Can',
+    spotId: 'ditch',
+    mode: 'tai',
+    spots: ['ditch', 'reservoir'],
+    noteZh: '微瘪红皮铝罐，水底折光偶令路亚客误判为银鳞掠食鱼翻身；随竿打捞上岸亦算替碧水涤尘。',
+    noteEn: 'Dented crimson aluminum tin glinting like silver baitfish on the bed; hauling it ashore cleans the swim.'
+  },
+  {
+    id: 'bones',
+    kind: 'junk',
+    stem: 'curio_junk_bones',
+    zh: '一副鱼骨',
+    en: 'Clean Fish Skeleton',
+    spotId: 'ditch',
+    mode: 'tai',
+    spots: ['ditch', 'surge'],
+    noteZh: '头尾俱全的陈年白骨，十二对肋刺整齐如梳。相传乃深槽潜伏巨物大快朵颐后留下的无声战书。',
+    noteEn: 'Intact ivory skull, spine, and twelve pairs of ribs picked clean — a silent warning from a deep predator.'
+  },
+  {
+    id: 'shiba',
+    kind: 'special',
+    stem: 'curio_special_shiba',
+    zh: '远海旺柴',
+    en: 'Lifebuoy Shiba',
+    spotId: 'harbor',
+    mode: 'sea',
+    spots: ['harbor'],
+    noteZh: '远海铁板突遇百斤级黑漂，拼尽全力摇轮出水，竟是一只套着救生圈、铜铃叮当乱摇尾巴的湿漉漉柴犬！收留后常驻院塘与巨缸旁陪钓。',
+    noteEn: 'Hooks up like a 100 kg bluefin offshore, only to surface paddling happily in a lifebuoy wagging its curled tail!'
+  },
+  {
+    id: 'lurker',
+    kind: 'special',
+    stem: 'curio_special_lurker',
+    zh: '深潭潜伏者',
+    en: 'Deep-Pond Lurker',
+    spotId: 'surge',
+    mode: 'lure',
+    spots: ['surge', 'reservoir'],
+    noteZh: '盘踞于 Surge 深槽与野水库断崖底的神秘巨影。咬钩刹那线杯狂啸如雷，寻常线组照面即断，唯有顶级重器方能一窥真容。',
+    noteEn: 'An ancient abyssal shadow prowling the deepest drop-offs of Surge Pond; screams drag on contact and tests master tackle.'
+  }
+];
+
+function achievementProgressInfo(achId, zh) {
+  const s = profile.stats || {};
+  const unlocked = !!(profile.achievements && profile.achievements[achId]);
+  const doneVal = (cur, target) => (unlocked ? target : Math.min(target, Math.max(0, Number(cur) || 0)));
+  switch (achId) {
+    case 'first': {
+      const cur = doneVal(s.catches, 1);
+      return { cur, target: 1, desc: zh ? '累计钓获 1 尾鱼' : 'Land 1 fish in total' };
+    }
+    case 'heipiao': {
+      const cur = doneVal(s.heipiao, 1);
+      return { cur, target: 1, desc: zh ? '黑漂瞬间提竿中鱼 1 次' : 'Hook a fish on a sharp float sink (1 time)' };
+    }
+    case 'junk': {
+      const cur = doneVal(s.junk, 1);
+      return { cur, target: 1, desc: zh ? '打捞起水底杂物 1 件' : 'Haul up 1 piece of underwater junk' };
+    }
+    case 'reviewer': {
+      const raw = Math.max(s.reviews || 0, profile.reviews || 0);
+      const cur = doneVal(raw, 30);
+      return { cur, target: 30, desc: zh ? `完成数据质检 30 次 (${cur}/30)` : `Complete 30 data QC reviews (${cur}/30)` };
+    }
+    case 'boom': {
+      const cur = doneVal(s.blasts, 1);
+      return { cur, target: 1, desc: zh ? '使用雷管炸鱼 1 次' : 'Use dynamite to blast fish once' };
+    }
+    case 'shiba': {
+      const cur = doneVal(s.shiba, 1);
+      return { cur, target: 1, desc: zh ? '在远海偶遇救生圈旺柴' : 'Encounter the lifebuoy Shiba at Open Sea' };
+    }
+    case 'giant': {
+      const cur = doneVal(s.giant, 1);
+      return { cur, target: 1, desc: zh ? '钓获百斤级巨物' : 'Land a 50 kg+ giant monster fish' };
+    }
+    case 'lurker': {
+      const cur = doneVal(s.lurker, 1);
+      return { cur, target: 1, desc: zh ? '遭遇深水潜伏巨影' : 'Encounter the deepwater Lurker shadow' };
+    }
+    case 'master': {
+      const raw = Math.max(s.rank || 0, profile.rank || 0);
+      const cur = doneVal(raw, 5);
+      return { cur, target: 5, desc: zh ? '晋升至大师段位' : 'Promote to Master Swim rank' };
+    }
+    case 'rich': {
+      const raw = (s.boughtSurge || 0) || (profile.spots && profile.spots.surge ? 1 : 0);
+      const cur = doneVal(raw, 1);
+      return { cur, target: 1, desc: zh ? '斥资买下 Surge 传奇鱼塘' : 'Buy the legendary private Surge Pond' };
+    }
+    case 'slacker': {
+      const cur = doneVal(s.coldBlanks, 3);
+      return { cur, target: 3, desc: zh ? '连续空军 3 竿' : 'Blank 3 consecutive casts without a catch' };
+    }
+    case 'aquarium': {
+      const raw = Math.max(s.kept || 0, (profile.aquarium && profile.aquarium.length) || 0);
+      const cur = doneVal(raw, 5);
+      return { cur, target: 5, desc: zh ? `在巨缸/鱼塘留养 5 尾鱼 (${cur}/5)` : `Keep 5 fish in Giant Tank / Pond (${cur}/5)` };
+    }
+    case 'fly': {
+      const cur = doneVal(s.m_fly, 1);
+      return { cur, target: 1, desc: zh ? '飞蝇钓获溪流鳟鱼' : 'Fly-fish a mountain stream trout' };
+    }
+    case 'ice': {
+      const cur = doneVal(s.m_ice, 1);
+      return { cur, target: 1, desc: zh ? '冰洞提鱼上冰' : 'Pull a fish up through the ice hole' };
+    }
+    case 'flag': {
+      const cur = doneVal(s.tipups, 1);
+      return { cur, target: 1, desc: zh ? '冰钓支竿竖旗中鱼' : 'Land a fish on a popped ice tip-up flag' };
+    }
+    case 'surf': {
+      const cur = doneVal(s.at_coast, 1);
+      return { cur, target: 1, desc: zh ? '海岸浪区路亚中海鲈' : 'Lure a sea bass from the rocky coast surf' };
+    }
+    case 'champ': {
+      const cur = doneVal(s.tourWins, 1);
+      return { cur, target: 1, desc: zh ? '夺得竞钓擂台冠军 1 次' : 'Win 1st place in an angling competition' };
+    }
+    case 'storm': {
+      const cur = doneVal(s.storm, 1);
+      return { cur, target: 1, desc: zh ? '雷暴天气中鱼' : 'Hook and land a fish in a thunderstorm' };
+    }
+    case 'photo': {
+      const cur = doneVal(s.photos, 1);
+      return { cur, target: 1, desc: zh ? '使用相机定格 1 张佳作' : 'Snap 1 great shot in Photo Mode' };
+    }
+    case 'allwater':
+    default: {
+      const keys = ['at_ditch', 'at_reservoir', 'at_stream', 'at_ice', 'at_coast', 'at_harbor'];
+      const raw = keys.filter((k) => (s[k] || 0) >= 1).length;
+      const cur = doneVal(raw, 6);
+      return { cur, target: 6, desc: zh ? `走遍全部 6 大自然水域 (${cur}/6)` : `Land fish across all 6 natural waters (${cur}/6)` };
+    }
+  }
+}
 
 function zhNow() {
   return profile.settings.lang !== 'en';
@@ -456,16 +721,13 @@ export function injectDexGuideStyles() {
       min-height: 0;
       min-width: 0;
       width: min(1080px, 100%) !important;
-      max-height: min(880px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px));
-      padding: 20px 22px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
+      height: min(860px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px));
+      max-height: min(860px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px));
+      padding: 18px 22px max(16px, calc(12px + env(safe-area-inset-bottom, 0px)));
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      overflow-x: hidden;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      touch-action: pan-y;
-      overscroll-behavior: contain;
+      gap: 10px;
+      overflow: hidden;
     }
     #ui .modal > .paper.fida-dex-paper > .x {
       position: absolute;
@@ -487,11 +749,14 @@ export function injectDexGuideStyles() {
     @media (max-width: 840px), (max-height: 700px) {
       #ui .modal > .paper.fida-dex-paper {
         display: block;
+        height: auto;
         max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
         padding: 12px 14px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
+        overflow-x: hidden;
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
         touch-action: pan-y;
+        overscroll-behavior: contain;
       }
       #ui .modal > .paper.fida-dex-paper > .dg-banner,
       #ui .modal > .paper.fida-dex-paper > .dg-facets {
@@ -512,17 +777,56 @@ export function injectDexGuideStyles() {
     }
     .dg-banner-bg {
       position: absolute;
-      inset: 0;
+      inset: -4%;
       background-image: url("${DEX_HEADER_NATURALIST_URL}");
       background-size: cover;
       background-position: center;
-      opacity: 0.34;
+      opacity: 0.36;
       pointer-events: none;
       mix-blend-mode: multiply;
       -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.38) 28%, rgba(0,0,0,.34) 72%, rgba(0,0,0,.95) 100%);
       mask-image: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.38) 28%, rgba(0,0,0,.34) 72%, rgba(0,0,0,.95) 100%);
       transition: background-image .35s ease;
+      will-change: transform;
+      animation: dgBannerMistDrift 16s ease-in-out infinite alternate;
     }
+    .dg-banner::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(112deg, transparent 20%, rgba(255, 255, 255, 0.38) 46%, rgba(168, 226, 238, 0.20) 54%, transparent 78%);
+      transform: translate3d(-65%, 0, 0);
+      will-change: transform;
+      animation: dgWaterCausticSweep 9.5s cubic-bezier(.4, 0, .2, 1) infinite;
+    }
+    @keyframes dgBannerMistDrift {
+      0% { transform: scale(1.02) translate3d(-1.2%, -0.6%, 0); }
+      100% { transform: scale(1.065) translate3d(1.2%, 0.6%, 0); }
+    }
+    @keyframes dgWaterCausticSweep {
+      0%, 14% { transform: translate3d(-72%, 0, 0); opacity: 0; }
+      38% { opacity: 0.85; }
+      72%, 100% { transform: translate3d(78%, 0, 0); opacity: 0; }
+    }
+    @keyframes dgCardWaterShimmer {
+      0% { transform: translate3d(-110%, 0, 0) skewX(-18deg); opacity: 0; }
+      35% { opacity: 0.55; }
+      75%, 100% { transform: translate3d(135%, 0, 0) skewX(-18deg); opacity: 0; }
+    }
+    .dg-card:not(.locked) .dg-card-art::after,
+    .dg-hero-art:not(.locked)::after,
+    .dg-curio-stage-art:not(.locked)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(105deg, transparent 28%, rgba(255, 255, 255, 0.42) 50%, rgba(132, 224, 212, 0.22) 58%, transparent 74%);
+      transform: translate3d(-110%, 0, 0) skewX(-18deg);
+      animation: dgCardWaterShimmer 7.8s ease-in-out infinite;
+    }
+    .dg-card:nth-child(3n+2):not(.locked) .dg-card-art::after { animation-delay: -2.4s; }
+    .dg-card:nth-child(3n+3):not(.locked) .dg-card-art::after { animation-delay: -4.9s; }
     .dg-banner-top {
       position: relative;
       z-index: 1;
@@ -765,10 +1069,19 @@ export function injectDexGuideStyles() {
     .dg-workspace {
       display: grid;
       grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
       gap: 14px;
-      align-items: start;
+      align-items: stretch;
       min-height: 0;
-      flex: 1 1 auto;
+      flex: 1 1 0;
+      overflow: hidden;
+    }
+    @media (max-width: 840px), (max-height: 700px) {
+      .dg-workspace {
+        grid-template-rows: auto;
+        align-items: start;
+        overflow: visible;
+      }
     }
     @media (max-width: 640px) {
       .dg-workspace {
@@ -793,7 +1106,8 @@ export function injectDexGuideStyles() {
       min-height: 0;
       min-width: 0;
       max-width: 100%;
-      overflow-x: hidden;
+      max-height: 100%;
+      overflow: hidden;
       background: rgba(255, 255, 255, 0.56);
       border-radius: 20px;
       padding: 10px;
@@ -807,17 +1121,20 @@ export function injectDexGuideStyles() {
       font-size: 12px;
       color: var(--sl-ink-2, #3d6487);
       font-weight: 600;
+      flex: none;
     }
     .dg-gallery {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       grid-auto-rows: max-content;
       gap: 8px;
+      flex: 1 1 0;
+      min-height: 0;
       overflow-y: auto;
       overflow-x: hidden;
       padding: 2px 3px 6px;
       align-content: start;
-      max-height: 520px;
+      max-height: 100%;
     }
     @media (max-width: 840px), (max-height: 700px) {
       .dg-gallery-col {
@@ -886,17 +1203,24 @@ export function injectDexGuideStyles() {
       position: absolute;
       top: 5px;
       right: 5px;
-      padding: 1.5px 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px 2px 3px;
       border-radius: 999px;
       font-size: 10px;
       font-weight: 700;
-      background: rgba(255, 255, 255, 0.9);
+      background: rgba(255, 255, 255, 0.92);
       color: var(--sl-ink-2, #3d6487);
       backdrop-filter: blur(4px);
     }
+    .dg-card-badge:not(.caught) {
+      padding: 1.5px 6px;
+    }
     .dg-card-badge.caught {
-      background: var(--mint-soft, #e2f4ed);
-      color: var(--mint-deep, #24806a);
+      background: rgba(255, 255, 255, 0.94);
+      color: var(--mint-deep, #135847);
+      box-shadow: 0 2px 8px -3px rgba(21, 118, 84, 0.22);
     }
     .dg-card-king-crest {
       position: absolute;
@@ -1006,11 +1330,12 @@ export function injectDexGuideStyles() {
       border-radius: 22px;
       padding: 16px 18px;
       box-shadow: var(--sl-shadow-1, 0 8px 24px -12px rgba(29,58,80,.16));
+      min-height: 0;
       min-width: 0;
       max-width: 100%;
+      max-height: 100%;
       overflow-x: hidden;
       overflow-y: auto;
-      max-height: 560px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -1299,39 +1624,391 @@ export function injectDexGuideStyles() {
       color: var(--sl-ink-2, #3d6487);
     }
 
-    /* Curios & Achievements Secondary Tab */
+    /* Curios & Achievements Museum-Grade Hall */
     .dg-curios-pane {
+      flex: 1 1 0;
+      min-height: 0;
+      max-height: 100%;
       overflow-y: auto;
-      max-height: 540px;
-      padding: 4px 2px 8px;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      padding: 4px 4px 14px 2px;
       display: flex;
       flex-direction: column;
+      gap: 16px;
+    }
+    @media (max-width: 840px), (max-height: 700px) {
+      .dg-curios-pane {
+        max-height: none;
+        overflow: visible;
+      }
+    }
+    .dg-curios-summary {
+      position: relative;
+      border-radius: 20px;
+      padding: 16px 18px;
+      background:
+        linear-gradient(125deg, rgba(252, 250, 244, 0.94) 0%, rgba(242, 250, 247, 0.95) 52%, rgba(246, 249, 254, 0.96) 100%);
+      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.15)), inset 0 0 0 1px rgba(176, 152, 114, 0.22);
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
+      flex: none;
+    }
+    @media (max-width: 680px) {
+      .dg-curios-summary {
+        grid-template-columns: 1fr;
+      }
+    }
+    .dg-curios-summary-bg {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      opacity: 0.26;
+      pointer-events: none;
+      mix-blend-mode: multiply;
+    }
+    .dg-cs-card {
+      position: relative;
+      z-index: 1;
+      padding: 12px 14px;
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.88);
+      box-shadow: 0 2px 10px -4px rgba(20, 42, 64, 0.12), inset 0 1px 0 rgba(255,255,255,0.9);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .dg-cs-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .dg-cs-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--sl-ink, #13283b);
+    }
+    .dg-cs-num {
+      font-family: var(--sl-num-font, 'Inter', serif);
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--mint-deep, #135847);
+      font-variant-numeric: tabular-nums;
+    }
+    .dg-cs-bar {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--sl-wash, #e5effa);
+      position: relative;
+      overflow: hidden;
+    }
+    .dg-cs-bar > i {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #43b598 0%, #6cbbe6 56%, #e7b95c 100%);
+      clip-path: inset(0 calc(100% - var(--dg-cpct, 0%)) 0 0 round 999px);
+      transition: clip-path .45s var(--sl-enter, cubic-bezier(.22,1,.36,1));
+    }
+    .dg-cs-sub {
+      font-size: 12px;
+      color: var(--sl-ink-2, #244562);
+      line-height: 1.45;
+    }
+
+    .dg-hall-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .dg-medals-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+      gap: 10px;
+    }
+    .dg-medal-card {
+      padding: 12px 13px;
+      border-radius: 17px;
+      background: #ffffff;
+      box-shadow: var(--sl-shadow-1, 0 6px 18px -10px rgba(29,58,80,.14));
+      display: grid;
+      grid-template-columns: 54px minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+      transition: transform .24s var(--sl-spring), box-shadow .2s ease, background-color .2s ease;
+    }
+    .dg-medal-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--sl-shadow-2, 0 14px 30px -14px rgba(29,58,80,.24));
+    }
+    .dg-medal-card.on {
+      background: linear-gradient(145deg, #ffffff 0%, color-mix(in srgb, var(--mint-soft, #e2f4ed) 42%, #ffffff) 100%);
+    }
+    .dg-medal-card.locked {
+      background: var(--sl-paper-2, #f6f9fd);
+    }
+    /* Circular 54x54px Gilded/Celadon Bezel masking out #000000 outer square corners */
+    .dg-medal-bezel {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      padding: 3px;
+      flex: none;
+      box-sizing: border-box;
+      background: conic-gradient(from 35deg, #f3d896, #9cd5c1, #e5bd6b, #c5ebdd, #f3d896);
+      box-shadow: 0 4px 12px -3px rgba(154, 114, 34, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.92);
+      display: grid;
+      place-items: center;
+    }
+    .dg-medal-card.locked .dg-medal-bezel {
+      background: linear-gradient(145deg, #d7e3ee, #edf3f9);
+      box-shadow: inset 0 1px 2px rgba(20, 42, 64, 0.10);
+    }
+    .dg-medal-disc {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      overflow: hidden;
+      background: radial-gradient(circle at 35% 30%, #273d4f, #132230);
+      display: grid;
+      place-items: center;
+      position: relative;
+    }
+    .dg-medal-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
+      clip-path: circle(48% at 50% 50%);
+      transform: scale(1.06);
+      display: block;
+    }
+    .dg-medal-card.locked .dg-medal-img {
+      filter: grayscale(0.86) contrast(1.04) brightness(0.80) opacity(0.72);
+    }
+    .dg-medal-fallback {
+      font-size: 20px;
+      color: #f6dca0;
+    }
+    .dg-medal-body {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dg-medal-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .dg-medal-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--sl-ink, #13283b);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dg-medal-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1.5px 7px 1.5px 3px;
+      border-radius: 999px;
+      background: #ffffff;
+      color: var(--mint-deep, #135847);
+      box-shadow: 0 1px 5px rgba(21, 118, 84, 0.14);
+      white-space: nowrap;
+      flex: none;
+    }
+    .dg-medal-badge.locked {
+      padding: 1.5px 7px;
+      background: var(--sl-wash, #e5effa);
+      color: var(--sl-ink-3, #385b7a);
+      box-shadow: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .dg-medal-desc {
+      font-size: 12px;
+      line-height: 1.42;
+      color: var(--sl-ink-2, #244562);
+    }
+    .dg-medal-prog {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 2px;
+    }
+    .dg-medal-bar {
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--sl-wash, #e5effa);
+      position: relative;
+      overflow: hidden;
+    }
+    .dg-medal-bar > i {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--sl-accent-fill, #8cbde8), #57c5a3);
+      clip-path: inset(0 calc(100% - var(--dg-mpct, 0%)) 0 0 round 999px);
+      transition: clip-path .4s var(--sl-ease);
+    }
+    .dg-medal-card.on .dg-medal-bar > i {
+      background: linear-gradient(90deg, #43b894, #e5b75a);
+    }
+    .dg-medal-frac {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--sl-ink-3, #385b7a);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+
+    /* Interactive 3D Curio Specimen Stage + 8-Item Curio Cabinet */
+    .dg-curio-stage {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 20px;
+      background: #ffffff;
+      box-shadow: var(--sl-shadow-1, 0 8px 24px -12px rgba(29,58,80,.16));
+      align-items: stretch;
+    }
+    @media (max-width: 640px) {
+      .dg-curio-stage {
+        grid-template-columns: 1fr;
+      }
+    }
+    .dg-curio-stage-art {
+      position: relative;
+      min-height: 152px;
+      border-radius: 16px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 38%, #f5fafc 0%, #e3eff7 100%);
+      box-shadow: inset 0 0 0 1px rgba(120, 158, 188, 0.18);
+      display: grid;
+      place-items: center;
+    }
+    .dg-curio-stage-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dg-curio-note {
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, #fcfaf3, #f5f9fd);
+      border-left: 3.5px solid #88c4b2;
+      font-size: 12.8px;
+      line-height: 1.6;
+      color: var(--sl-ink, #13283b);
     }
     .dg-curios-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
-      gap: 9px;
+      grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+      gap: 10px;
     }
     .dg-curio-card {
-      padding: 10px 12px;
-      border-radius: 15px;
+      padding: 12px 13px;
+      border-radius: 17px;
       background: #ffffff;
       box-shadow: var(--sl-shadow-1, 0 6px 18px -10px rgba(29,58,80,.14));
       display: flex;
-      align-items: center;
-      gap: 10px;
+      flex-direction: column;
+      gap: 9px;
+      cursor: pointer;
+      text-align: left;
+      border: 0;
+      transition: transform .24s var(--sl-spring), box-shadow .2s ease, background-color .2s ease;
+    }
+    .dg-curio-card:hover {
+      transform: translateY(-2.5px);
+      box-shadow: var(--sl-shadow-2, 0 14px 30px -14px rgba(29,58,80,.24));
+    }
+    .dg-curio-card.active {
+      background: color-mix(in srgb, var(--sl-accent-soft, #e3f0fb) 52%, #ffffff);
+      box-shadow: 0 0 0 2px var(--sl-accent-fill, #8cbde8), var(--sl-shadow-1);
     }
     .dg-curio-card.locked {
-      opacity: 0.56;
       background: var(--sl-paper-2, #f6f9fd);
     }
-    .dg-curio-card img {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      object-fit: cover;
+    .dg-curio-head {
+      display: grid;
+      grid-template-columns: 50px minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+    }
+    .dg-curio-thumb {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: linear-gradient(145deg, #ecf5fa, #ffffff);
+      box-shadow: 0 3px 10px -4px rgba(20, 42, 64, 0.2), inset 0 0 0 1px rgba(120, 158, 188, 0.2);
+      display: grid;
+      place-items: center;
       flex: none;
+    }
+    .dg-curio-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
+      display: block;
+    }
+    .dg-curio-copy {
+      font-size: 12px;
+      line-height: 1.52;
+      color: var(--sl-ink-2, #244562);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .dg-curio-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: auto;
+    }
+    .dg-curio-go {
+      border: 0;
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 11.5px;
+      font-weight: 650;
+      background: var(--mint-soft, #e2f4ed);
+      color: var(--mint-deep, #135847);
+      cursor: pointer;
+      transition: transform .22s var(--sl-spring), background-color .18s ease;
+    }
+    .dg-curio-go:hover {
+      background: var(--mint, #a9dccb);
+      transform: translateY(-1px);
     }
     .dg-empty-box {
       grid-column: 1 / -1;
@@ -1508,7 +2185,8 @@ export function injectDexGuideStyles() {
       #ui .fida-dex-paper .dg-pill,
       #ui .fida-dex-paper .dg-smart-chip,
       #ui .fida-dex-paper .dg-search,
-      #ui .fida-dex-paper .dg-detail button {
+      #ui .fida-dex-paper .dg-detail button,
+      #ui .fida-dex-paper .dg-curios-pane button {
         min-height: 40px;
         min-width: 44px;
       }
@@ -1533,9 +2211,12 @@ export function createDexGuide(game, ui) {
     win: 'all',
     q: '',
     selectedId: 'crucian',
+    selectedCurioId: 'shiba',
+    medalFilter: 'all', // 'all' | 'unlocked' | 'locked'
     mobileFocus: false,
     specimen3d: false
   };
+  let activeDexTour = null;
   const phoneLayout = () => window.innerWidth <= 640;
 
   /* Lightweight offscreen 3D fish specimen viewer reusing the shared WebGLRenderer (zero extra context) */
@@ -1586,7 +2267,7 @@ export function createDexGuide(game, ui) {
     specScene.add(new THREE.HemisphereLight(0xf6fbff, 0x8fb2c9, 0.95));
   }
 
-  function mountSpecimen3D(artBox, sp, zh) {
+  function mountSpecimen3D(artBox, sp, zh, customBuilder = null) {
     stopSpecimenViewer();
     const renderer = game && game.engine && game.engine.renderer;
     if (!renderer) return false;
@@ -1613,7 +2294,7 @@ export function createDexGuide(game, ui) {
     }
 
     let yaw = 0.42;
-    let pitch = 0.10;
+    let pitch = 0.12;
     let camDist = 1.65;
     let dragId = null;
     let lastX = 0, lastY = 0;
@@ -1628,7 +2309,9 @@ export function createDexGuide(game, ui) {
       progress: 0.18,
       creepCap: 0.92,
       creepRate: 3.2,
-      title: zh ? '正在翻阅水墨鱼谱 · 唤醒 3D 鱼模…' : 'Waking 3D Fish Specimen…',
+      title: customBuilder
+        ? (zh ? '正在擦拭博物展台 · 唤醒 3D 奇物…' : 'Preparing 3D Curio Specimen…')
+        : (zh ? '正在翻阅水墨鱼谱 · 唤醒 3D 鱼模…' : 'Waking 3D Fish Specimen…'),
       subtitle: '',
       kicker: ''
     });
@@ -1705,18 +2388,22 @@ export function createDexGuide(game, ui) {
         return;
       }
       try {
-        const built = buildFish(sp.look || 'crucian', { detail: 0.65 });
+        const built = customBuilder
+          ? customBuilder()
+          : buildFish((sp && sp.look) || 'crucian', { detail: 0.65 });
         specFish = built;
-        built.group.position.set(0, 0, 0);
-        built.group.rotation.set(0, Math.PI * 0.5, 0);
+        if (!customBuilder) {
+          built.group.position.set(0, 0, 0);
+          built.group.rotation.set(0, Math.PI * 0.5, 0);
+        }
         specPivot.add(built.group);
         built.group.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(built.group);
         const sz = box.getSize(new THREE.Vector3());
         const ctr = box.getCenter(new THREE.Vector3());
         built.group.position.sub(ctr);
-        const maxSpan = Math.max(0.18, sz.x, sz.y * 1.35, sz.z);
-        camDist = Math.max(0.55, maxSpan * 1.55);
+        const maxSpan = Math.max(0.16, sz.x, sz.y * 1.35, sz.z);
+        camDist = Math.max(0.42, maxSpan * 1.62);
         renderOnce(performance.now());
       } catch (err) {
         console.warn('dex 3d specimen failed:', err);
@@ -1751,6 +2438,86 @@ export function createDexGuide(game, ui) {
     }, 16);
 
     return true;
+  }
+
+  function buildCurio3DSpecimen(curioId) {
+    const disposeNonSharedMats = (root) => {
+      const disposed = new Set();
+      root.traverse((o) => {
+        if (o.isMesh) {
+          if (o.geometry && !o.geometry.userData?.shared && o.geometry.dispose && !disposed.has(o.geometry)) {
+            disposed.add(o.geometry);
+            o.geometry.dispose();
+          }
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mt of mats) {
+            if (mt && !mt.userData?.shared && mt.dispose && !disposed.has(mt)) {
+              disposed.add(mt);
+              mt.dispose();
+            }
+          }
+        }
+      });
+    };
+
+    if (curioId === 'shiba') {
+      const wrap = new THREE.Group();
+      const shiba = buildShiba();
+      wrap.add(shiba.group);
+      // Orange-and-white lifebuoy ring around offshore Shiba
+      const ringGeo = new THREE.TorusGeometry(0.22, 0.055, 14, 28);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0xeb6434, roughness: 0.42 });
+      const buoy = new THREE.Mesh(ringGeo, ringMat);
+      buoy.rotation.x = Math.PI / 2;
+      buoy.position.set(0, 0.19, 0.01);
+      wrap.add(buoy);
+      for (let i = 0; i < 4; i++) {
+        const band = new THREE.Mesh(
+          new THREE.TorusGeometry(0.22, 0.058, 12, 8, Math.PI * 0.16),
+          new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.45 })
+        );
+        band.rotation.x = Math.PI / 2;
+        band.rotation.z = i * (Math.PI / 2);
+        band.position.copy(buoy.position);
+        wrap.add(band);
+      }
+      wrap.rotation.y = -0.35;
+      return {
+        group: wrap,
+        swim: (tSec) => { shiba.animate(tSec); },
+        dispose: () => {
+          wrap.remove(shiba.group);
+          disposeNonSharedMats(shiba.group);
+          disposeNonSharedMats(wrap);
+        }
+      };
+    }
+
+    if (curioId === 'lurker') {
+      const built = buildFish('giant', { detail: 0.65 });
+      built.group.rotation.set(0, Math.PI * 0.5, 0);
+      built.group.traverse((o) => {
+        if (o.isMesh && o.material && o.material.color) {
+          o.material = o.material.clone();
+          o.material.color.setHex(0x182b36);
+          if (o.material.emissive) o.material.emissive.setHex(0x0a2229);
+        }
+      });
+      return built;
+    }
+
+    const wrap = new THREE.Group();
+    const junkGrp = buildJunk(curioId);
+    wrap.add(junkGrp);
+    return {
+      group: wrap,
+      swim: (tSec) => {
+        junkGrp.position.y = Math.sin(tSec * 2.1) * 0.012;
+      },
+      dispose: () => {
+        disposeNonSharedMats(junkGrp);
+      }
+    };
   }
 
   function currentSwimRecommendation(zh, onPickSpecies) {
@@ -1844,11 +2611,26 @@ export function createDexGuide(game, ui) {
       if (initialOpts.spot) state.spot = initialOpts.spot;
       if (initialOpts.eco) state.eco = initialOpts.eco;
     } else {
-      // Default to top fish in current swim if valid
-      const curSpotId = (game && game.spotDef && game.spotDef.id) || profile.lastSpot || 'reservoir';
-      if (!SPECIES[state.selectedId]) {
-        const firstHere = allEntries.find(([, s]) => (s.where[curSpotId] || 0) > 0);
-        state.selectedId = firstHere ? firstHere[0] : 'crucian';
+      // Auto-locate to the player's current fishing spot when opened in-swim (with 1-click "全部水域" pill right beside it!)
+      const activeSwimSpot = (!isFastProbeMode() && game && game.view === 'swim' && game.spotDef && game.spotDef.id && game.spotDef.id !== 'neighbor' && SPOTS[game.spotDef.id])
+        ? game.spotDef.id
+        : null;
+      if (activeSwimSpot) {
+        state.view = 'species';
+        state.eco = 'all';
+        state.spot = activeSwimSpot;
+        state.win = 'all';
+        state.q = '';
+        if (!SPECIES[state.selectedId] || !((SPECIES[state.selectedId].where && SPECIES[state.selectedId].where[activeSwimSpot]) > 0)) {
+          const firstHere = allEntries.find(([, s]) => (s.where[activeSwimSpot] || 0) > 0);
+          if (firstHere) state.selectedId = firstHere[0];
+        }
+      } else {
+        const curSpotId = (game && game.spotDef && game.spotDef.id) || profile.lastSpot || 'reservoir';
+        if (!SPECIES[state.selectedId]) {
+          const firstHere = allEntries.find(([, s]) => (s.where[curSpotId] || 0) > 0);
+          state.selectedId = firstHere ? firstHere[0] : 'crucian';
+        }
       }
     }
 
@@ -1923,14 +2705,72 @@ export function createDexGuide(game, ui) {
       const workspace = elH('div', { class: 'dg-workspace' }, galleryCol, detailCol);
       const curiosPane = elH('div', { class: 'dg-curios-pane' });
 
+      function startDexTour() {
+        if (activeDexTour && activeDexTour.active) {
+          activeDexTour.end(false);
+          return;
+        }
+        activeDexTour = createSlimTour({
+          scopeEl: paper,
+          zh: () => zhNow(),
+          storageKey: 'fida_tour_dex_slimshi',
+          steps: [
+            {
+              sel: '.dg-smart-pill',
+              before: () => {
+                if (state.view !== 'species') {
+                  state.view = 'species';
+                  renderAll(false);
+                }
+              },
+              title: () => (zhNow() ? '天时水文好口速荐' : 'Live Swim & Bite Forecast'),
+              body: () => (zhNow()
+                ? '实时结合当前钓场、时辰与天气，推算当下开口最旺的目标鱼；点击鱼名胶囊即可一键定位配饵攻略。'
+                : 'Combines your current swim, hour, and weather to highlight actively biting species — click any chip to jump straight to its rig guide.')
+            },
+            {
+              sel: '.dg-facets',
+              title: () => (zhNow() ? '多维生态与黄金窗口筛选' : 'Multi-Facet Biome & Window Filters'),
+              body: () => (zhNow()
+                ? '按水域生态、出没钓场、晨昏/微雨/夜钓窗口或鱼名交叉检索，胶囊计数实时反映筛选结果。'
+                : 'Filter across ecological biomes, fishing spots, prime feeding windows, or search keywords with live species counts.')
+            },
+            {
+              sel: '.dg-detail .dg-hero',
+              title: () => (zhNow() ? '3D 鱼模展台与实战攻略' : '3D Specimen Studio & Rig Guide'),
+              body: () => (zhNow()
+                ? '检阅个人最佳体长体重纪录，切换可拖拽旋转的 3D 鱼模，并支持一键前往最佳钓场与查看名菜食补。'
+                : 'Inspect personal-best records, toggle the interactive 3D fish model, and jump directly to the top swim.')
+            },
+            {
+              sel: '.dg-curios-summary',
+              before: () => {
+                if (state.view !== 'curios') {
+                  state.view = 'curios';
+                  renderAll(false);
+                }
+              },
+              title: () => (zhNow() ? '奇物博物柜与成就勋章' : 'Curios Cabinet & Medal Hall'),
+              body: () => (zhNow()
+                ? '追踪全部垂钓勋章实时进度，点击任意水底奇物或远海旺柴还可在 3D 博物展台中旋转赏玩并直达打捞水域！'
+                : 'Track live progress across all angling medals, inspect 3D underwater curios, and jump right to their discovery waters.')
+            }
+          ]
+        });
+        activeDexTour.start(0);
+      }
+
       function updateBannerHeader() {
         const loggedCount = allEntries.filter(([id]) => !!(profile.dex && profile.dex[id])).length;
         const pct = Math.round((loggedCount / totalSpecies) * 100);
-        const hUrl = state.eco === 'ocean' ? dexHeaderUrl('salt') : (dexHeaderUrl('naturalist') || DEX_HEADER_NATURALIST_URL);
+        const hUrl = state.view === 'curios'
+          ? (optionalCustomUrl('dex_curios_medal_cabinet_header') || dexHeaderUrl('naturalist') || DEX_HEADER_NATURALIST_URL)
+          : (state.eco === 'ocean' ? dexHeaderUrl('salt') : (dexHeaderUrl('naturalist') || DEX_HEADER_NATURALIST_URL));
         bannerBg.style.backgroundImage = hUrl ? `url("${hUrl}")` : 'none';
 
         progHolder.innerHTML = '';
         progHolder.append(
+          elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
           elH('span', {}, zh ? `已收录 ${loggedCount} / ${totalSpecies} 种` : `Logged ${loggedCount} / ${totalSpecies}`),
           elH('span', { class: 'dg-prog-track', style: `--dg-pct:${pct}%` },
             elH('i', { class: 'dg-prog-fill', style: `--dg-pct:${pct}%` })
@@ -1960,7 +2800,16 @@ export function createDexGuide(game, ui) {
           }
         }, zh ? `🎖️ 奇物与勋章 (${achGot}/${ACHIEVEMENTS.length})` : `🎖️ Badges (${achGot}/${ACHIEVEMENTS.length})`);
 
-        modeSwitchHolder.append(spBtn, cuBtn);
+        const tourBtn = elH('button', {
+          type: 'button',
+          class: 'dg-mode-btn dg-tour-btn',
+          onclick: (e) => {
+            springPop(e.currentTarget, 0.94, 1.04);
+            startDexTour();
+          }
+        }, zh ? '📖 导览' : '📖 Tour');
+
+        modeSwitchHolder.append(spBtn, cuBtn, tourBtn);
       }
 
       function renderFacetBars() {
@@ -2263,7 +3112,7 @@ export function createDexGuide(game, ui) {
 
                   return elH('div', { class: 'dg-spot-row' },
                     elH('span', { class: 'dg-spot-name' },
-                      openNow ? '🟢' : '🔒',
+                      openNow ? elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }) : '🔒',
                       zh ? sDef.zh : sDef.en,
                       elH('span', { class: 'dg-tag slate', style: { padding: '1px 6px', fontSize: '10.5px' } }, recModeName)
                     ),
@@ -2386,51 +3235,333 @@ export function createDexGuide(game, ui) {
         detailCol.append(hero, spotSec, hydroSec, baitSec, dishSec);
       }
 
+      function curioCountFor(item) {
+        if (item.id === 'shiba') return (profile.stats && profile.stats.shiba) || 0;
+        if (item.id === 'lurker') return (profile.stats && profile.stats.lurker) || 0;
+        return (profile.dex && profile.dex[item.id] && profile.dex[item.id].n) || 0;
+      }
+
+      function jumpToCurioSpot(item) {
+        const bestSpotDef = spotMap.get(item.spotId);
+        const canGo = bestSpotDef && (isDev || spotOpen(bestSpotDef));
+        if (!canGo) {
+          if (ui.toast && bestSpotDef) {
+            ui.toast(zh ? `🔒 水域「${bestSpotDef.zh}」尚未解锁，请先提升段位或前往地图查看` : `🔒 ${bestSpotDef.en} is still locked`);
+          }
+          return;
+        }
+        const modeName = MODES[item.mode] ? (zh ? MODES[item.mode].zh : MODES[item.mode].en) : item.mode;
+        closeDex();
+        ui.go(item.spotId, item.mode);
+        if (ui.toast && bestSpotDef) {
+          ui.toast(zh ? `🎣 已前往【${bestSpotDef.zh} · ${modeName}】，祝打捞奇物【${item.zh}】！` : `🎣 Arrived at ${bestSpotDef.en} (${modeName})`);
+        }
+      }
+
       function renderCurios() {
+        stopSpecimenViewer();
+        const prevScroll = curiosPane.scrollTop;
         curiosPane.innerHTML = '';
-        curiosPane.append(
-          elH('div', { class: 'dg-sec-title' }, zh ? '🏆 垂钓成就勋章' : '🏆 Angling Achievements'),
-          elH('div', { class: 'dg-curios-grid' },
-            ACHIEVEMENTS.map((a) => {
-              const on = !!(profile.achievements && profile.achievements[a.id]);
-              const bUrl = achBadgeUrl(a.id);
-              return elH('div', { class: `dg-curio-card ${on ? '' : 'locked'}` },
-                bUrl && elH('img', { src: bUrl, alt: '', loading: 'lazy', onerror: (e) => { e.currentTarget.remove(); } }),
-                elH('div', {},
-                  elH('div', { style: { fontWeight: '700', fontSize: '13px' } }, zh ? a.zh : a.en),
-                  elH('div', { style: { fontSize: '11.5px', color: 'var(--sl-ink-3, #6b92b8)' } }, on ? (zh ? '✨ 已达成' : '✨ Unlocked') : (zh ? '🔒 待达成' : '🔒 Locked'))
-                )
-              );
-            })
+
+        const achTotal = ACHIEVEMENTS.length;
+        const achGot = ACHIEVEMENTS.filter((a) => !!(profile.achievements && profile.achievements[a.id])).length;
+        const achPct = achTotal ? Math.round((achGot / achTotal) * 100) : 0;
+
+        const curiosTotal = CURIO_META.length;
+        const curiosGot = CURIO_META.filter((c) => curioCountFor(c) > 0).length;
+        const curiosPct = curiosTotal ? Math.round((curiosGot / curiosTotal) * 100) : 0;
+
+        if (!CURIO_META.some((c) => c.id === state.selectedCurioId)) {
+          const firstUnlocked = CURIO_META.find((c) => curioCountFor(c) > 0);
+          state.selectedCurioId = firstUnlocked ? firstUnlocked.id : 'shiba';
+        }
+
+        const headerArtUrl = optionalCustomUrl('dex_curios_medal_cabinet_header');
+        const summaryBanner = elH('div', { class: 'dg-curios-summary' },
+          headerArtUrl && elH('div', {
+            class: 'dg-curios-summary-bg',
+            style: { backgroundImage: `url("${headerArtUrl}")` }
+          }),
+          elH('div', { class: 'dg-cs-card' },
+            elH('div', { class: 'dg-cs-top' },
+              elH('span', { class: 'dg-cs-title' },
+                elH('i', { class: 'sl-jade-dot', 'aria-hidden': 'true' }),
+                zh ? '垂钓成就勋章阁' : 'Angling Achievement Medals'
+              ),
+              elH('span', { class: 'dg-cs-num' }, `${achGot} / ${achTotal} (${achPct}%)`)
+            ),
+            elH('div', { class: 'dg-cs-bar', style: `--dg-cpct:${achPct}%` },
+              elH('i', { style: `--dg-cpct:${achPct}%` })
+            ),
+            elH('div', { class: 'dg-cs-sub' },
+              zh
+                ? '鎏金青瓷圆章铭刻每一次高光提竿、巨物搏击与全水域远征足迹。'
+                : 'Gilded celadon medallions commemorating milestone catches, trophy battles, and all-water expeditions.'
+            )
           ),
-          elH('div', { class: 'dg-sec-title', style: { marginTop: '6px' } }, zh ? '🪣 水底奇物与彩蛋记录' : '🪣 Underwater Curios & Rare Encounters'),
-          elH('div', { class: 'dg-curios-grid' },
-            ...Object.entries(JUNK).map(([jId, j]) => {
-              const jd = profile.dex && profile.dex[jId];
-              return elH('div', { class: `dg-curio-card ${jd ? '' : 'locked'}` },
-                elH('span', { style: { fontSize: '22px' } }, jd ? '🪣' : '❔'),
-                elH('div', {},
-                  elH('div', { style: { fontWeight: '700', fontSize: '13px' } }, jd ? (zh ? j.zh : j.en) : (zh ? '未知水底杂物' : 'Unknown Junk')),
-                  elH('div', { style: { fontSize: '11.5px', color: 'var(--sl-ink-3, #6b92b8)' } }, jd ? `×${jd.n}` : (zh ? '路边水沟常见' : 'Unlogged'))
+          elH('div', { class: 'dg-cs-card' },
+            elH('div', { class: 'dg-cs-top' },
+              elH('span', { class: 'dg-cs-title' },
+                elH('i', { class: 'sl-jade-dot', 'aria-hidden': 'true' }),
+                zh ? '水下奇物与秘闻录' : 'Underwater Curios & Legends'
+              ),
+              elH('span', { class: 'dg-cs-num' }, `${curiosGot} / ${curiosTotal} (${curiosPct}%)`)
+            ),
+            elH('div', { class: 'dg-cs-bar', style: `--dg-cpct:${curiosPct}%` },
+              elH('i', { style: `--dg-cpct:${curiosPct}%` })
+            ),
+            elH('div', { class: 'dg-cs-sub' },
+              zh
+                ? '点击任意奇物卡片即可唤醒 3D 博物展台拖拽旋转赏玩，或一键直达出没水域打捞！'
+                : 'Click any curio card to inspect its interactive 3D model or jump straight to its discovery swim!'
+            )
+          )
+        );
+
+        // Medal filter pills + 20 rich circular-bezel medal cards
+        const medalFilterRow = elH('div', { style: { display: 'inline-flex', gap: '5px', flexWrap: 'wrap' } },
+          [
+            ['all', zh ? `全部 (${achTotal})` : `All (${achTotal})`],
+            ['unlocked', zh ? `已达成 (${achGot})` : `Unlocked (${achGot})`],
+            ['locked', zh ? `待挑战 (${achTotal - achGot})` : `Locked (${achTotal - achGot})`]
+          ].map(([fid, label]) => elH('button', {
+            type: 'button',
+            class: `dg-pill ${state.medalFilter === fid ? 'on' : ''}`,
+            onclick: (e) => {
+              springPop(e.currentTarget, 0.93, 1.05);
+              state.medalFilter = fid;
+              renderCurios();
+            }
+          }, label))
+        );
+
+        const filteredMedals = ACHIEVEMENTS.filter((a) => {
+          const on = !!(profile.achievements && profile.achievements[a.id]);
+          if (state.medalFilter === 'unlocked') return on;
+          if (state.medalFilter === 'locked') return !on;
+          return true;
+        });
+
+        const medalsGrid = elH('div', { class: 'dg-medals-grid' },
+          filteredMedals.length
+            ? filteredMedals.map((a) => {
+                const on = !!(profile.achievements && profile.achievements[a.id]);
+                const bUrl = achBadgeUrl(a.id);
+                const info = achievementProgressInfo(a.id, zh);
+                const mpct = info.target > 0 ? Math.round((info.cur / info.target) * 100) : (on ? 100 : 0);
+                const medalTitle = a.id === 'champ' ? (zh ? '竞钓魁首' : 'Angling Champion') : (zh ? a.zh : a.en);
+                return elH('div', { class: `dg-medal-card ${on ? 'on' : 'locked'}` },
+                  elH('div', { class: 'dg-medal-bezel' },
+                    elH('div', { class: 'dg-medal-disc' },
+                      bUrl
+                        ? elH('img', {
+                            class: 'dg-medal-img',
+                            src: bUrl,
+                            alt: medalTitle,
+                            loading: 'lazy',
+                            onerror: (e) => {
+                              const parent = e.currentTarget.parentElement;
+                              e.currentTarget.remove();
+                              if (parent) parent.append(elH('span', { class: 'dg-medal-fallback' }, '✦'));
+                            }
+                          })
+                        : elH('span', { class: 'dg-medal-fallback' }, '✦')
+                    )
+                  ),
+                  elH('div', { class: 'dg-medal-body' },
+                    elH('div', { class: 'dg-medal-row' },
+                      elH('span', { class: 'dg-medal-name' }, medalTitle),
+                      on
+                        ? elH('span', { class: 'dg-medal-badge' },
+                            elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
+                            zh ? '已达成' : 'Unlocked'
+                          )
+                        : elH('span', { class: 'dg-medal-badge locked' }, `${info.cur} / ${info.target}`)
+                    ),
+                    elH('div', { class: 'dg-medal-desc' }, info.desc),
+                    elH('div', { class: 'dg-medal-prog' },
+                      elH('div', { class: 'dg-medal-bar', style: `--dg-mpct:${mpct}%` },
+                        elH('i', { style: `--dg-mpct:${mpct}%` })
+                      ),
+                      elH('span', { class: 'dg-medal-frac' }, `${info.cur}/${info.target}`)
+                    )
+                  )
+                );
+              })
+            : elH('div', { class: 'dg-empty-box' }, zh ? '当前筛选下暂无勋章记录。' : 'No medals in this filter.')
+        );
+
+        // Interactive 3D Curio Showcase Stage + 8 Curio Cards
+        const activeCurio = CURIO_META.find((c) => c.id === state.selectedCurioId) || CURIO_META[0];
+        const activeCnt = curioCountFor(activeCurio);
+        const activeUnlocked = activeCnt > 0 || isDev;
+        const activeCustomArt = optionalCustomUrl(activeCurio.stem);
+
+        const stageArtBox = elH('div', { class: `dg-curio-stage-art ${activeCnt > 0 ? '' : 'locked'}` },
+          elH('span', { class: 'dg-hero-stamp' },
+            (game && game.engine && game.engine.renderer)
+              ? (zh ? '🔄 拖拽旋转 3D 奇物模型' : '🔄 Drag to Orbit 3D Curio')
+              : (zh ? '🖌️ 奇物水墨图谱' : '🖌️ Curio Illustration')
+          )
+        );
+        if (game && game.engine && game.engine.renderer) {
+          mountSpecimen3D(stageArtBox, null, zh, () => buildCurio3DSpecimen(activeCurio.id));
+        } else {
+          stageArtBox.prepend(elH('img', {
+            src: activeCustomArt || curioEmblemSvgUrl(activeCurio.id, activeUnlocked),
+            alt: zh ? activeCurio.zh : activeCurio.en,
+            style: { width: '112px', height: '112px', objectFit: 'contain' }
+          }));
+        }
+
+        const primarySpotDef = spotMap.get(activeCurio.spotId);
+        const curioStage = elH('div', { class: 'dg-curio-stage' },
+          stageArtBox,
+          elH('div', { class: 'dg-curio-stage-info' },
+            elH('div', {},
+              elH('div', { class: 'dg-hero-title-row' },
+                elH('h3', { style: { fontSize: '20px' } }, zh ? activeCurio.zh : activeCurio.en),
+                elH('span', { class: 'dg-hero-en' }, zh ? activeCurio.en : activeCurio.zh),
+                activeCnt > 0
+                  ? elH('span', { class: 'dg-medal-badge' },
+                      elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
+                      zh ? `已打捞 ×${activeCnt}` : `Found ×${activeCnt}`
+                    )
+                  : elH('span', { class: 'dg-medal-badge locked' }, zh ? '待打捞发现' : 'Undiscovered')
+              ),
+              elH('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px' } },
+                activeCurio.spots.map((sId) => {
+                  const sDef = spotMap.get(sId);
+                  if (!sDef) return null;
+                  const openNow = isDev || spotOpen(sDef);
+                  return elH('span', { class: `dg-tag ${sId === activeCurio.spotId ? 'mint' : 'slate'}` },
+                    openNow ? elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }) : '🔒',
+                    zh ? sDef.zh : sDef.en
+                  );
+                }),
+                elH('span', { class: `dg-tag ${activeCurio.kind === 'special' ? 'gold' : 'sky'}` },
+                  activeCurio.kind === 'special'
+                    ? (zh ? '✦ 传奇秘闻彩蛋' : '✦ Rare Encounter')
+                    : (zh ? '⚓ 水底旧物标本' : '⚓ Salvaged Relic')
                 )
-              );
-            }),
-            elH('div', { class: `dg-curio-card ${profile.stats && profile.stats.shiba ? '' : 'locked'}` },
-              elH('span', { style: { fontSize: '22px' } }, profile.stats && profile.stats.shiba ? '🐕' : '❔'),
-              elH('div', {},
-                elH('div', { style: { fontWeight: '700', fontSize: '13px' } }, profile.stats && profile.stats.shiba ? (zh ? SPECIALS.shiba.zh : SPECIALS.shiba.en) : '？？？'),
-                elH('div', { style: { fontSize: '11.5px', color: 'var(--sl-ink-3, #6b92b8)' } }, profile.stats && profile.stats.shiba ? `×${profile.stats.shiba}` : (zh ? '远海神秘彩蛋' : 'Offshore Mystery'))
               )
             ),
-            elH('div', { class: `dg-curio-card ${profile.stats && profile.stats.lurker ? '' : 'locked'}` },
-              elH('span', { style: { fontSize: '22px' } }, profile.stats && profile.stats.lurker ? '👁️' : '❔'),
-              elH('div', {},
-                elH('div', { style: { fontWeight: '700', fontSize: '13px' } }, profile.stats && profile.stats.lurker ? (zh ? SPECIALS.lurker.zh : SPECIALS.lurker.en) : '？？？'),
-                elH('div', { style: { fontSize: '11.5px', color: 'var(--sl-ink-3, #6b92b8)' } }, profile.stats && profile.stats.lurker ? `×${profile.stats.lurker}` : (zh ? '深塘潜伏黑影' : 'Deep Pond Shadow'))
+            elH('div', { class: 'dg-curio-note' }, zh ? activeCurio.noteZh : activeCurio.noteEn),
+            elH('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
+              elH('span', { style: { fontSize: '12px', color: 'var(--sl-ink-3, #385b7a)' } },
+                zh
+                  ? `主出没水域：${primarySpotDef ? primarySpotDef.zh : activeCurio.spotId}`
+                  : `Primary Water: ${primarySpotDef ? primarySpotDef.en : activeCurio.spotId}`
+              ),
+              elH('button', {
+                type: 'button',
+                class: 'dg-go-cta',
+                onclick: (e) => {
+                  springPop(e.currentTarget, 0.93, 1.05);
+                  jumpToCurioSpot(activeCurio);
+                }
+              }, zh
+                ? `🎣 前往打捞水域 · ${primarySpotDef ? primarySpotDef.zh : activeCurio.spotId}`
+                : `🎣 Go to Salvage Water · ${primarySpotDef ? primarySpotDef.en : activeCurio.spotId}`
               )
             )
           )
         );
+
+        const curiosGrid = elH('div', { class: 'dg-curios-grid' },
+          CURIO_META.map((item) => {
+            const cnt = curioCountFor(item);
+            const found = cnt > 0;
+            const isSel = item.id === state.selectedCurioId;
+            const customImg = optionalCustomUrl(item.stem);
+            const imgSrc = customImg || curioEmblemSvgUrl(item.id, found || isDev);
+            const sDef = spotMap.get(item.spotId);
+            return elH('div', {
+              class: `dg-curio-card ${found ? '' : 'locked'} ${isSel ? 'active' : ''}`,
+              role: 'button',
+              tabindex: '0',
+              onclick: (e) => {
+                if (e.target && e.target.closest && e.target.closest('button')) return;
+                springPop(e.currentTarget, 0.95, 1.03);
+                state.selectedCurioId = item.id;
+                renderCurios();
+              },
+              onkeydown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  state.selectedCurioId = item.id;
+                  renderCurios();
+                }
+              }
+            },
+              elH('div', { class: 'dg-curio-head' },
+                elH('div', { class: 'dg-curio-thumb' },
+                  elH('img', {
+                    src: imgSrc,
+                    alt: zh ? item.zh : item.en,
+                    loading: 'lazy',
+                    onerror: (e) => { e.currentTarget.src = curioEmblemSvgUrl(item.id, found); }
+                  })
+                ),
+                elH('div', { style: { minWidth: '0' } },
+                  elH('div', { class: 'dg-medal-row' },
+                    elH('span', { class: 'dg-medal-name' }, zh ? item.zh : item.en),
+                    found
+                      ? elH('span', { class: 'dg-medal-badge' },
+                          elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
+                          zh ? `已打捞 ×${cnt}` : `×${cnt}`
+                        )
+                      : elH('span', { class: 'dg-medal-badge locked' }, zh ? '已打捞 ×0' : '×0')
+                  ),
+                  elH('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' } },
+                    item.spots.map((sId) => {
+                      const spDef = spotMap.get(sId);
+                      return spDef ? elH('span', { class: 'dg-tag slate', style: { padding: '1px 7px', fontSize: '10.5px' } }, `📍 ${zh ? spDef.zh : spDef.en}`) : null;
+                    })
+                  )
+                )
+              ),
+              elH('div', { class: 'dg-curio-copy' }, zh ? item.noteZh : item.noteEn),
+              elH('div', { class: 'dg-curio-foot' },
+                elH('span', { style: { fontSize: '11px', fontWeight: '600', color: isSel ? 'var(--sl-accent, #164d82)' : 'var(--sl-ink-3, #385b7a)' } },
+                  isSel
+                    ? (zh ? '✦ 正在 3D 展台预览' : '✦ Viewing in 3D Stage')
+                    : (zh ? '点卡片预览 3D 实物' : 'Click for 3D Preview')
+                ),
+                elH('button', {
+                  type: 'button',
+                  class: 'dg-curio-go',
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    springPop(e.currentTarget, 0.93, 1.05);
+                    jumpToCurioSpot(item);
+                  }
+                }, zh ? `🎣 前往打捞水域${sDef ? `·${sDef.zh}` : ''}` : '🎣 Go Salvage')
+              )
+            );
+          })
+        );
+
+        curiosPane.append(
+          summaryBanner,
+          elH('div', { class: 'dg-hall-head' },
+            elH('div', { class: 'dg-sec-title' }, zh ? `🏅 垂钓成就勋章殿堂 (${achGot}/${achTotal})` : `🏅 Angling Achievement Hall (${achGot}/${achTotal})`),
+            medalFilterRow
+          ),
+          medalsGrid,
+          elH('div', { class: 'dg-hall-head', style: { marginTop: '4px' } },
+            elH('div', { class: 'dg-sec-title' }, zh ? `🏺 水下奇物与远海秘闻柜 (${curiosGot}/${curiosTotal})` : `🏺 Underwater Curios & Legends Cabinet (${curiosGot}/${curiosTotal})`),
+            elH('span', { style: { fontSize: '12px', color: 'var(--sl-ink-3, #385b7a)' } },
+              zh ? '点选任意奇物可在展台 360° 旋转检视 3D 模型' : 'Select any curio to orbit its 3D specimen'
+            )
+          ),
+          curioStage,
+          curiosGrid
+        );
+
+        if (prevScroll > 0) {
+          curiosPane.scrollTop = prevScroll;
+        }
       }
 
       function renderGalleryAndDetail(scrollToSelected = false) {
@@ -2532,7 +3663,8 @@ export function createDexGuide(game, ui) {
                   onerror: (e) => { e.currentTarget.remove(); }
                 }),
                 elH('span', { class: `dg-card-badge ${unlocked ? 'caught' : ''}` },
-                  unlocked ? (zh ? '✓ 已录' : '✓') : '🔒'
+                  unlocked && elH('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }),
+                  unlocked ? (zh ? '已录' : '✓') : '🔒'
                 ),
                 rateBadge
               ),
@@ -2584,6 +3716,8 @@ export function createDexGuide(game, ui) {
     }, {
       wide: true,
       onClose: () => {
+        if (activeDexTour && activeDexTour.active) activeDexTour.end(false);
+        activeDexTour = null;
         stopSpecimenViewer();
         dismissAllSceneLoaders();
       }

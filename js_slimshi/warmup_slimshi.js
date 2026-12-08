@@ -17,23 +17,33 @@ import {
   fishAssetWarmStatus
 } from './fish_slimshi.js';
 import * as customTex from './customtex_slimshi.js';
-import { getSeafoodTextures } from './seafood_slimshi.js';
+import { SEAFOOD_LOOKS, getSeafoodTextures } from './seafood_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { profile, dev } from './profile_slimshi.js';
 import { optimizeLiveFishGroup, ensureSnagRing } from './modes_slimshi.js';
 
+const SEAFOOD_POOL_LOOKS = [...new Set([
+  ...Object.keys(SEAFOOD_LOOKS),
+  ...Object.values(SPECIES)
+    .filter((sp) => sp && (sp.seafood || sp.look === 'seafood' || SEAFOOD_LOOKS[sp.look]))
+    .map((sp) => (SEAFOOD_LOOKS[sp.look] ? sp.look : (SEAFOOD_LOOKS[sp.id] ? sp.id : sp.look)))
+    .filter(Boolean)
+])];
+
 const BIG_FIRST = new Set([
   'bluefin', 'giant', 'marlin', 'yellowtail', 'grouper',
   'blackcarp', 'bighead', 'grasscarp', 'pike', 'catfish', 'salmon',
-  'mandarin', 'bass', 'seabass', 'seabream', 'skipjack', 'hairtail'
+  'mandarin', 'bass', 'seabass', 'seabream', 'skipjack', 'hairtail',
+  ...SEAFOOD_POOL_LOOKS
 ]);
 const TRIPLE_POOL_LOOKS = new Set([
   'bass', 'mandarin', 'culter', 'pike', 'perch', 'crucian',
   'carp', 'grasscarp', 'rainbow', 'browntrout', 'seabass',
   'seabream', 'skipjack', 'yellowtail',
   'bluefin', 'giant', 'marlin', 'blackcarp', 'bighead',
-  'grouper', 'catfish', 'salmon', 'snakehead', 'koi', 'goldenkoi'
+  'grouper', 'catfish', 'salmon', 'snakehead', 'koi', 'goldenkoi',
+  ...SEAFOOD_POOL_LOOKS
 ]);
 
 const ALL_JUNK_KINDS = Object.keys(JUNK);
@@ -247,6 +257,7 @@ export function createWarmup(game, engine) {
       ids.add('bluefin');
       ids.add('giant');
     }
+    for (const sl of SEAFOOD_POOL_LOOKS) ids.add(sl);
     if (dev.nextSpecies && SPECIES[dev.nextSpecies]) ids.add(SPECIES[dev.nextSpecies].look);
     if (profile.devTarget && SPECIES[profile.devTarget.id]) ids.add(SPECIES[profile.devTarget.id].look);
     const arr = [...ids];
@@ -575,6 +586,7 @@ export function createWarmup(game, engine) {
     for (const sp of Object.values(SPECIES)) {
       if (sp.where && (sp.where[spotId] || 0) > 0 && sp.look) set.add(sp.look);
     }
+    for (const sl of SEAFOOD_POOL_LOOKS) set.add(sl);
     if (SPECIALS.shiba && SPECIALS.shiba.where && SPECIALS.shiba.where[spotId]) set.add('bluefin');
     if (SPECIALS.lurker && SPECIALS.lurker.where && SPECIALS.lurker.where[spotId]) set.add('giant');
 
@@ -620,6 +632,10 @@ export function createWarmup(game, engine) {
     waitFrames = Math.min(1, warmupProfile().settleFrames);
     spotLooks = looksForSpot(spotId);
     const poolTargets = activePoolLookIds();
+    // Ensure >= 2 pooled instances per seafood look immediately so even instant/manual sea casts have PoolMiss === 0
+    for (const sl of SEAFOOD_POOL_LOOKS) {
+      while (pooledCountForLook(sl) < 2) createPooledFish(sl);
+    }
     // Phase 1 (`looks`): prime EVERY look (BIG_FIRST first!) with 1 pooled live fish + 1 reveal fish BEFORE shader compile
     lookQueue = [...poolTargets];
     poolQueue = [...poolTargets];

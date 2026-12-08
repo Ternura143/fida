@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { clamp } from './core_slimshi.js';
 import { SPECIES, SPECIALS } from './content_slimshi.js';
-import { profile } from './profile_slimshi.js';
+import { profile, formatWeightKg } from './profile_slimshi.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 // Pre-allocated scratch vector for screen-space velocity tracking (zero per-frame allocations)
@@ -971,7 +971,7 @@ export function createFightHud(h, game) {
 
   const F = { card, fishbar, edge };
   F.onBeat = (fn) => { onBeat = fn; };
-  F.hooked = (c) => { feelKg = c.kind === 'shiba' ? c.fakeKg : c.weightKg * (0.8 + Math.random() * 0.4); };
+  F.hooked = (c) => { feelKg = Number(c && (c.fakeKg || c.weightKg)) || 0; };
   F.run = () => {
     runT = 1.3;
     kickAlt = !kickAlt;
@@ -1065,10 +1065,12 @@ export function createFightHud(h, game) {
     }
 
     /* ---------- 2. Mode Header & Weight Feel ---------- */
+    feelKg = Number(c && (c.fakeKg || c.weightKg)) || feelKg;
+    const feelStr = formatWeightKg(feelKg);
     const feelTxt = f.t > 1.1
       ? (c.kind === 'shiba'
-          ? (Z ? `${SPECIALS.shiba.fakeZh} ≈${c.fakeKg}kg` : `${SPECIALS.shiba.fakeEn} ~${c.fakeKg}kg`)
-          : (Z ? `手感 ≈ ${feelKg.toFixed(feelKg < 10 ? 1 : 0)} kg` : `Feels ~${feelKg.toFixed(feelKg < 10 ? 1 : 0)} kg`))
+          ? (Z ? `${SPECIALS.shiba.fakeZh} ${feelStr}` : `${SPECIALS.shiba.fakeEn} ${feelStr}`)
+          : (Z ? `重量 ${feelStr}` : `Weight ${feelStr}`))
       : '';
     setTxt(feelChipEl, feelTxt);
 
@@ -1411,9 +1413,7 @@ export function createFightHud(h, game) {
     setDisp(nmBadgeEl, big);
     if (big) setTxt(nmBadgeEl, Z ? '大鱼' : 'Big');
     setTxt(nmTextEl, fishName);
-    const wtHint = f.t > 1.2
-      ? (c.kind === 'shiba' ? `≈${c.fakeKg}kg` : `≈${feelKg.toFixed(feelKg < 10 ? 1 : 0)}kg`)
-      : '';
+    const wtHint = f.t > 1.2 ? formatWeightKg(feelKg) : '';
     setDisp(nmWtEl, !!wtHint);
     if (wtHint) setTxt(nmWtEl, wtHint);
 

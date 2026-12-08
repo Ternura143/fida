@@ -125,7 +125,9 @@ PG_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS saves (
       user_id BIGINT PRIMARY KEY, data TEXT NOT NULL, updated DOUBLE PRECISION NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS presence (
-      user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL)""",
+      user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL,
+      spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+      is_dev INTEGER NOT NULL DEFAULT 0)""",
 ]
 
 PG_EVOLUTIONS = [
@@ -135,16 +137,18 @@ PG_EVOLUTIONS = [
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS mode TEXT",
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS report_json TEXT",
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS report_at DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE presence ADD COLUMN IF NOT EXISTS is_dev INTEGER NOT NULL DEFAULT 0",
 ]
 
 SQLITE_EVOLUTIONS = [
-    "CREATE TABLE IF NOT EXISTS presence (user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL, spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS presence (user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL, spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0, is_dev INTEGER NOT NULL DEFAULT 0)",
     "ALTER TABLE saves ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE saves ADD COLUMN saved_at REAL NOT NULL DEFAULT 0",
     "ALTER TABLE presence ADD COLUMN spot TEXT",
     "ALTER TABLE presence ADD COLUMN mode TEXT",
     "ALTER TABLE presence ADD COLUMN report_json TEXT",
     "ALTER TABLE presence ADD COLUMN report_at REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE presence ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0",
 ]
 
 _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', 'meals', 'notices'}
@@ -261,7 +265,7 @@ SELECT
   (SELECT COUNT(DISTINCT table_name || '.' || column_name) FROM information_schema.columns
    WHERE table_schema = current_schema()
      AND ((table_name = 'saves' AND column_name IN ('rev', 'saved_at'))
-       OR (table_name = 'presence' AND column_name IN ('spot', 'mode', 'report_json', 'report_at'))
+       OR (table_name = 'presence' AND column_name IN ('spot', 'mode', 'report_json', 'report_at', 'is_dev'))
        OR (table_name = 'notices' AND column_name = 'seen'))) AS cc
 """.strip()
 
@@ -376,7 +380,7 @@ class NeonHttpStore:
         tx = _NeonHttpTx(self.endpoint, self.dsn)
         try:
             probe = tx.execute(_PG_READY_PROBE_SQL).fetchone()
-            if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 7:
+            if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 8:
                 self._inited = True
                 self._evolved = True
                 return
@@ -454,7 +458,7 @@ class PgStore:
                 try:
                     cur.execute(_PG_READY_PROBE_SQL)
                     probe = cur.fetchone()
-                    if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 7:
+                    if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 8:
                         conn.commit()
                         self._inited = True
                         self._evolved = True

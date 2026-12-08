@@ -1,10 +1,10 @@
 /* Player profile: what is saved, how catches are rolled, and the economy.
    Pure logic, no rendering. */
 
-import { SPECIES, JUNK, SPECIALS, SPOTS, LINES, RANKS, IDENTITIES, ACHIEVEMENTS, REVIEWS, RARITY, BAITS, LURES, FLIES, BAITFISH, TACKLE, ROD_POWERS, rodPowerNear } from './content_slimshi.js';
+import { SPECIES, JUNK, SPECIALS, SPOTS, MODES, LINES, RANKS, IDENTITIES, ACHIEVEMENTS, REVIEWS, RARITY, BAITS, LURES, FLIES, BAITFISH, TACKLE, ROD_POWERS, rodPowerNear } from './content_slimshi.js';
 import { bus, clamp, lerp, weightedPick } from './core_slimshi.js';
 import { biteFactors, waterTemp, activityOf } from './conditions_slimshi.js';
-import { hookFor } from './gear_slimshi.js';
+import { GEAR, hookFor, setGear } from './gear_slimshi.js';
 import { DISH_BUFFS, dishBuffOf, MEAL_BUFF_DURATION_MS } from './dishes_slimshi.js';
 
 export { DISH_BUFFS, dishBuffOf };
@@ -37,7 +37,7 @@ function economyMassKg(kg) {
 }
 
 /* Developer-only overrides read by the catch roll. */
-export const dev = { nextSpecies: null, nextQ: null, nextKind: null, nextLen: null, biteMul: 1 };
+export const dev = { nextSpecies: null, nextQ: null, nextKind: null, nextLen: null, biteMul: 1, forceBypassEco: false };
 
 /* Developer super powers: top rank, every swim, line, bait, lure and fly, the pass, money.
    Applied to every developer save on load, so an old dev save never starts at bronze. */
@@ -527,20 +527,491 @@ function rollQuality(spot, chum = 0) {
   return Math.round(lerp(lo, hi, clamp(r + (Math.random() < 0.06 ? 0.3 : 0), 0, 1)));
 }
 
+/* ---------- devTarget ecological gate & 1-click auto-rig ---------- */
+
+function rigItemLabel(kind, id) {
+  if (kind === 'bait') {
+    const b = BAITS.find((x) => x.id === id);
+    if (b) return [b.zh, b.en];
+    const bf = SPECIES[id];
+    if (bf) return [`活${bf.zh}`, `Live ${bf.en}`];
+    return [id || '面饵', id || 'Bait'];
+  }
+  if (kind === 'lure') {
+    const l = LURES.find((x) => x.id === id);
+    return l ? [l.zh, l.en] : [id || '拟饵', id || 'Lure'];
+  }
+  if (kind === 'fly') {
+    const f = FLIES.find((x) => x.id === id);
+    return f ? [f.zh, f.en] : [id || '毛钩', id || 'Fly'];
+  }
+  if (kind === 'sea') {
+    if (id === 'live') return ['远海活饵钓组', 'Live-bait rig'];
+    if (id === 'topwater' || id === 'popper' || id === 'pencil') return ['水面波爬钓组', 'Topwater popper'];
+    return ['慢摇铁板钓组', 'Slow-pitch jig'];
+  }
+  if (kind === 'ice') return ['冰钓小铁板', 'Ice jig'];
+  return [id || '', id || ''];
+}
+
+function recommendRigForSpecies(targetId) {
+  const sp = SPECIES[targetId];
+  if (!sp) return null;
+  const depthRange = sp.depth || [0.5, 3.0];
+  const homes = Object.entries(sp.where || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]);
+  if (!homes.length) {
+    return {
+      marketOnly: !!sp.market,
+      bestSpotId: null,
+      bestSpotZh: '海鲜摊',
+      bestSpotEn: 'Fish Market',
+      bestModeId: null,
+      bestModeZh: '直接购买',
+      bestModeEn: 'Buy at Market',
+      bestBaitId: null,
+      bestBaitZh: '滤食贝类不咬钩',
+      bestBaitEn: 'Filter-feeder (market only)',
+      bestRigDescZh: '海鲜摊购买',
+      bestRigDescEn: 'Fish Market',
+      depthRange
+    };
+  }
+
+  const bestEntry = (obj, minVal = 0.05, pred = null) => {
+    const entries = Object.entries(obj || {})
+      .filter(([k, v]) => v >= minVal && (!pred || pred(k, v)))
+      .sort((a, b) => b[1] - a[1]);
+    return entries.length ? entries[0][0] : null;
+  };
+
+  let bestSpotId = homes[0][0];
+  let bestModeId = null;
+  for (const [sid] of homes) {
+    const sDef = SPOTS.find((x) => x.id === sid);
+    if (!sDef) continue;
+    for (const m of sDef.modes) {
+      if (m === 'tai' && bestEntry(sp.bait, 0.05)) { bestSpotId = sid; bestModeId = m; break; }
+      if (m === 'lure' && bestEntry(sp.lure, 0.1, (k) => LURES.some((l) => l.id === k && (sid === 'coast' || !l.sea)))) { bestSpotId = sid; bestModeId = m; break; }
+      if (m === 'sea' && (bestEntry(sp.lure, 0.1, (k) => k === 'jig' || k === 'popper' || k === 'live')
+        || Object.values(BAITFISH).some((bf) => (bf.water === 'sea' || bf.water === 'both') && (bf.eats[targetId] || 0) >= 0.5))) {
+        bestSpotId = sid; bestModeId = m; break;
+      }
+      if (m === 'fly' && bestEntry(sp.fly, 0.1)) { bestSpotId = sid; bestModeId = m; break; }
+      if (m === 'ice' && sp.ice && sp.ice.jig > 0) { bestSpotId = sid; bestModeId = m; break; }
+    }
+    if (bestModeId) break;
+  }
+  if (!bestModeId) {
+    // Fallback: check live-bait tai if a predator is in a tai-only spot
+    for (const [sid] of homes) {
+      const sDef = SPOTS.find((x) => x.id === sid);
+      if (!sDef) continue;
+      if (sDef.modes.includes('tai') && Object.values(BAITFISH).some((bf) => (bf.water === 'fresh' || bf.water === 'both') && (bf.eats[targetId] || 0) >= 0.5)) {
+        bestSpotId = sid; bestModeId = 'tai'; break;
+      }
+    }
+  }
+  const spotDef = SPOTS.find((x) => x.id === bestSpotId) || SPOTS[1];
+  if (!bestModeId) bestModeId = spotDef.modes[0] || 'tai';
+
+  let bestItemId = null;
+  let bestSeaRig = 'jig';
+  let bestSeaZone = 'kuroshio';
+  let bestLiveBait = null;
+  if (bestModeId === 'tai') {
+    bestItemId = bestEntry(sp.bait, 0.05);
+    if (!bestItemId) {
+      const bfEntry = Object.entries(BAITFISH)
+        .filter(([, bf]) => (bf.water === 'fresh' || bf.water === 'both') && (bf.eats[targetId] || 0) >= 0.5)
+        .sort((a, b) => (b[1].eats[targetId] || 0) - (a[1].eats[targetId] || 0))[0];
+      if (bfEntry) { bestLiveBait = bfEntry[0]; bestItemId = bestLiveBait; }
+      else bestItemId = 'worm';
+    }
+  } else if (bestModeId === 'lure') {
+    bestItemId = bestEntry(sp.lure, 0.1, (k) => LURES.some((l) => l.id === k && (bestSpotId === 'coast' || !l.sea))) || 'softbait';
+  } else if (bestModeId === 'fly') {
+    bestItemId = bestEntry(sp.fly, 0.1) || 'dry';
+  } else if (bestModeId === 'ice') {
+    bestItemId = 'icejig';
+  } else if (bestModeId === 'sea') {
+    const jigW = (sp.lure && sp.lure.jig) || 0;
+    const popW = (sp.lure && sp.lure.popper) || 0;
+    if (popW > jigW && depthRange[0] <= 8) {
+      bestSeaRig = 'topwater';
+      bestItemId = 'topwater';
+    } else if (jigW >= 0.1) {
+      bestSeaRig = 'jig';
+      bestItemId = 'jig';
+    } else {
+      bestSeaRig = 'live';
+      bestItemId = 'live';
+    }
+    if (depthRange[0] >= 20 && depthRange[1] <= 90) bestSeaZone = 'reef';
+    else if (depthRange[1] > 95) bestSeaZone = 'trench';
+    else if (depthRange[1] <= 32) bestSeaZone = 'reef';
+    else bestSeaZone = 'kuroshio';
+  }
+
+  const [itemZh, itemEn] = rigItemLabel(bestModeId === 'tai' ? 'bait' : bestModeId, bestItemId);
+  const modeDef = MODES[bestModeId] || { zh: bestModeId, en: bestModeId };
+  return {
+    marketOnly: false,
+    bestSpotId,
+    bestSpotZh: spotDef.zh,
+    bestSpotEn: spotDef.en,
+    bestModeId,
+    bestModeZh: modeDef.zh,
+    bestModeEn: modeDef.en,
+    bestItemId,
+    bestLiveBait,
+    bestSeaRig,
+    bestSeaZone,
+    bestBaitZh: itemZh,
+    bestBaitEn: itemEn,
+    bestRigDescZh: `${modeDef.zh} · ${itemZh}`,
+    bestRigDescEn: `${modeDef.en} · ${itemEn}`,
+    depthRange
+  };
+}
+
+export function evaluateDevTargetEcology(targetId, spotId = null, modeId = null, opts = {}) {
+  const sp = SPECIES[targetId];
+  if (!sp) {
+    return {
+      ok: false,
+      reason: 'unknown',
+      targetId,
+      habitatOk: false,
+      modeOk: false,
+      baitOk: false,
+      depthOk: false,
+      hookOk: false
+    };
+  }
+  const curSpotId = spotId || profile.lastSpot || 'reservoir';
+  const curModeId = modeId || profile.lastMode || 'tai';
+  const plan = recommendRigForSpecies(targetId);
+  const dLo = (sp.depth && sp.depth[0]) ?? 0.5;
+  const dHi = (sp.depth && sp.depth[1]) ?? 3.0;
+
+  if (plan && plan.marketOnly) {
+    return {
+      ...plan,
+      ok: false,
+      reason: 'market_only',
+      targetId,
+      speciesZh: sp.zh,
+      speciesEn: sp.en,
+      habitatOk: false,
+      modeOk: false,
+      baitOk: false,
+      depthOk: false,
+      hookOk: false,
+      toastZh: `⚠️【${sp.zh}】为滤食贝类绝不咬钩！可在开发者面板或海鲜摊直接购入`,
+      toastEn: `⚠️ [${sp.en}] is a filter-feeding bivalve and never bites hooks! Acquire it via Auto-Rig / Market.`
+    };
+  }
+
+  const spotDef = SPOTS.find((s) => s.id === curSpotId);
+  const habitatOk = !!((sp.where || {})[curSpotId] > 0);
+  const modeOk = !!(spotDef && curModeId && spotDef.modes.includes(curModeId) && curModeId !== 'raid');
+
+  const minKg = (sp.a * Math.pow(sp.len[0], sp.b)) / 1000;
+  const maxKg = (sp.a * Math.pow(sp.len[1], sp.b)) / 1000;
+  const hk = hookFor(curModeId === 'raid' ? 'tai' : curModeId);
+  const hookOk = !hk
+    ? true
+    : hk.sabiki
+      ? !!(BAITFISH[targetId] || minKg <= 0.40)
+      : maxKg >= hk.min * 0.5;
+
+  let baitOk = false;
+  let curItemZh = '';
+  let curItemEn = '';
+  let seaLureKey = 'jig';
+  if (modeOk) {
+    if (curModeId === 'tai') {
+      const live = opts.liveBait !== undefined ? opts.liveBait : liveBaitFor('tai');
+      if (hk && hk.sabiki) {
+        baitOk = !!(BAITFISH[targetId] || minKg <= 0.40);
+        curItemZh = '串钩'; curItemEn = 'Sabiki';
+      } else if (live) {
+        baitOk = (((BAITFISH[live] && BAITFISH[live].eats) || {})[targetId] || 0) >= 0.5;
+        [curItemZh, curItemEn] = rigItemLabel('bait', live);
+      } else {
+        const usedBait = opts.bait || profile.bait || 'dough';
+        baitOk = ((sp.bait || {})[usedBait] || 0) >= 0.05;
+        [curItemZh, curItemEn] = rigItemLabel('bait', usedBait);
+      }
+    } else if (curModeId === 'lure') {
+      const usedLure = opts.lure || profile.lure || 'minnow';
+      baitOk = ((sp.lure || {})[usedLure] || 0) >= 0.1;
+      [curItemZh, curItemEn] = rigItemLabel('lure', usedLure);
+    } else if (curModeId === 'fly') {
+      const usedFly = opts.fly || opts.lure || profile.fly || 'dry';
+      baitOk = ((sp.fly || {})[usedFly] || 0) >= 0.1;
+      [curItemZh, curItemEn] = rigItemLabel('fly', usedFly);
+    } else if (curModeId === 'ice') {
+      baitOk = !!(sp.ice && sp.ice.jig > 0);
+      [curItemZh, curItemEn] = rigItemLabel('ice', 'icejig');
+    } else if (curModeId === 'sea') {
+      const rawLure = opts.lure;
+      if (rawLure === 'popper' || rawLure === 'pencil' || rawLure === 'topwater') seaLureKey = 'popper';
+      else if (rawLure === 'live') seaLureKey = 'live';
+      else if (rawLure === 'jig') seaLureKey = 'jig';
+      else {
+        const rigNow = opts.seaRig || profile.seaRig || 'jig';
+        seaLureKey = rigNow === 'topwater' ? 'popper' : rigNow;
+      }
+      if (hk && hk.sabiki && seaLureKey === 'jig') {
+        baitOk = !!(BAITFISH[targetId] || minKg <= 0.40);
+      } else if (seaLureKey === 'live') {
+        baitOk = ((sp.lure || {}).live || 0) >= 0.1
+          || Object.values(BAITFISH).some((bf) => (bf.water === 'sea' || bf.water === 'both') && (bf.eats[targetId] || 0) >= 0.5);
+      } else {
+        baitOk = ((sp.lure || {})[seaLureKey] || 0) >= 0.1;
+      }
+      [curItemZh, curItemEn] = rigItemLabel('sea', seaLureKey);
+    }
+  }
+
+  let depthOk = true;
+  if (opts.hasExplicitDepth && Number.isFinite(opts.depth)) {
+    const d = opts.depth;
+    if (curModeId === 'sea') {
+      if (seaLureKey === 'popper') depthOk = ((sp.lure || {}).popper || 0) >= 0.1;
+      else depthOk = d >= Math.max(0, dLo - 8) && d <= dHi + 16;
+    } else if (curModeId === 'ice') {
+      depthOk = d >= Math.max(0.25, dLo - 1.6) && d <= dHi + 3.0;
+    } else if (curModeId === 'tai') {
+      depthOk = d >= Math.max(0.15, Math.min(0.75, dLo - 1.2)) && d <= dHi + 3.5;
+    }
+  }
+
+  const ok = habitatOk && modeOk && baitOk && hookOk && depthOk;
+  let reason = 'ok';
+  let reasonZh = '';
+  let reasonEn = '';
+  if (!habitatOk) {
+    reason = 'spot';
+    reasonZh = `不栖息于当前水域（需前往【${plan.bestSpotZh}】）`;
+    reasonEn = `does not inhabit this water (go to ${plan.bestSpotEn})`;
+  } else if (!modeOk || !baitOk) {
+    reason = 'bait';
+    reasonZh = `当前钓法/饵料不对口（需【${plan.bestRigDescZh}】）`;
+    reasonEn = `wrong method/bait (use ${plan.bestRigDescEn})`;
+  } else if (!hookOk) {
+    reason = 'hook';
+    reasonZh = `当前钩号与体型不匹配`;
+    reasonEn = `current hook size mismatches target fish`;
+  } else if (!depthOk) {
+    reason = 'depth';
+    reasonZh = `当前水深不对层（需水深 ${dLo}–${dHi}m）`;
+    reasonEn = `wrong water layer (needs ${dLo}–${dHi}m)`;
+  }
+
+  return {
+    ...plan,
+    ok,
+    reason,
+    targetId,
+    speciesZh: sp.zh,
+    speciesEn: sp.en,
+    spotId: curSpotId,
+    modeId: curModeId,
+    habitatOk,
+    modeOk,
+    baitOk,
+    hookOk,
+    depthOk,
+    curSummaryZh: `${spotDef ? spotDef.zh : curSpotId} · ${curItemZh || curModeId}`,
+    curSummaryEn: `${spotDef ? spotDef.en : curSpotId} · ${curItemEn || curModeId}`,
+    toastZh: ok ? '' : `⚠️【${sp.zh}】${reasonZh}！可在开发者面板点「⚡ 一键配齐最佳钓组并直达钓场」`,
+    toastEn: ok ? '' : `⚠️ [${sp.en}] ${reasonEn}! Click "⚡ Auto-Rig & Go" in Dev Panel.`
+  };
+}
+
+let _lastDevMismatchAt = 0;
+let _lastDevMismatchKey = '';
+function emitDevTargetMismatchThrottled(info) {
+  const now = Date.now();
+  const key = `${info.targetId}|${info.spotId}|${info.modeId}|${info.reason}`;
+  if (now - _lastDevMismatchAt < 2600 && key === _lastDevMismatchKey) return;
+  _lastDevMismatchAt = now;
+  _lastDevMismatchKey = key;
+  bus.emit('dev-target-mismatch', info);
+}
+
+export function autoEquipAndGoForSpecies(speciesId, ui, game) {
+  const sp = SPECIES[speciesId];
+  if (!sp) return null;
+  const zh = !profile.settings || profile.settings.lang !== 'en';
+  const plan = recommendRigForSpecies(speciesId);
+  if (!plan) return null;
+
+  if (plan.marketOnly) {
+    const mc = recordMarket(speciesId);
+    save();
+    if (ui && ui.renderAll) ui.renderAll();
+    if (ui && ui.toast) {
+      ui.toast(zh ? `🛒【${sp.zh}】不咬鱼钩，已直接从海鲜摊购入并点亮图鉴！` : `🛒 Bought [${sp.en}] from Fish Market & unlocked in log!`);
+    }
+    return { ok: true, market: true, catch: mc, plan };
+  }
+
+  const targetLen = (profile.devTarget && profile.devTarget.id === speciesId && Number.isFinite(profile.devTarget.len))
+    ? profile.devTarget.len
+    : sp.len[0] + (sp.len[1] - sp.len[0]) * 0.78;
+  profile.devTarget = { id: speciesId, len: targetLen };
+  const targetKg = (sp.a * Math.pow(targetLen, sp.b)) / 1000;
+  const maxKg = (sp.a * Math.pow(sp.len[1], sp.b)) / 1000;
+
+  const { bestSpotId, bestModeId } = plan;
+  profile.spots = profile.spots || {};
+  profile.spots[bestSpotId] = true;
+
+  // 1. Appropriate line strength for target weight
+  const wantBreak = (sp.boss || maxKg >= 40) ? 200 : Math.max(2.2, Math.max(targetKg * 1.9, maxKg * 0.75));
+  const chosenLine = LINES.find((l) => l.breakKg >= wantBreak) || LINES[LINES.length - 1];
+  profile.lines = profile.lines || {};
+  profile.lines[chosenLine.id] = true;
+  profile.line = profile.line || {};
+  profile.line[bestModeId] = chosenLine.id;
+
+  // 2. Appropriate rod power & non-sabiki hook matching target size
+  const powers = ROD_POWERS[bestModeId] || [];
+  let chosenPower = powers[Math.floor(powers.length / 2)] || powers[0];
+  if (powers.length) {
+    if (sp.boss || targetKg >= 22) chosenPower = powers[powers.length - 1];
+    else if (targetKg >= 4.5) chosenPower = powers[Math.min(powers.length - 1, Math.ceil(powers.length * 0.72))];
+    else if (targetKg < 0.55) chosenPower = powers[0];
+  }
+  if (chosenPower) {
+    profile.rods = profile.rods || {};
+    profile.rods[`${bestModeId}:${chosenPower.id}`] = true;
+  }
+  const gearSpec = GEAR[bestModeId];
+  let chosenHook = null;
+  if (gearSpec && Array.isArray(gearSpec.hooks)) {
+    const stdHooks = gearSpec.hooks.filter((h) => !h.sabiki);
+    chosenHook = stdHooks.find((h) => targetKg >= h.min && targetKg <= h.max * 0.85)
+      || stdHooks.find((h) => targetKg >= h.min && targetKg <= h.max)
+      || (targetKg < stdHooks[0].min ? stdHooks[0] : stdHooks[stdHooks.length - 1]);
+  }
+  setGear(bestModeId, {
+    ...(chosenPower ? { power: chosenPower.id } : {}),
+    ...(chosenHook ? { hook: chosenHook.id } : {})
+  });
+
+  // 3. Appropriate bait / lure / fly / sea rig & depth tuning
+  profile.liveBait = null;
+  if (bestModeId === 'tai') {
+    if (plan.bestLiveBait) {
+      bucketAdd(plan.bestLiveBait, 6);
+      profile.liveBait = plan.bestLiveBait;
+    } else if (plan.bestItemId) {
+      profile.baits = profile.baits || {};
+      profile.baits[plan.bestItemId] = true;
+      profile.bait = plan.bestItemId;
+    }
+    const bottomFeeder = (sp.depth && sp.depth[0] >= 1.1);
+    profile.floatTune = bottomFeeder ? { tiao: 4, diao: 2 } : { tiao: 3, diao: 4 };
+  } else if (bestModeId === 'lure') {
+    profile.lures = profile.lures || {};
+    profile.lures[plan.bestItemId] = true;
+    profile.lure = plan.bestItemId;
+  } else if (bestModeId === 'fly') {
+    profile.flies = profile.flies || {};
+    profile.flies[plan.bestItemId] = true;
+    profile.fly = plan.bestItemId;
+  } else if (bestModeId === 'sea') {
+    profile.seaRig = plan.bestSeaRig || 'jig';
+    if (profile.seaRig === 'topwater') profile.seaTopLure = 'popper';
+    profile.lures = profile.lures || {};
+    profile.lures.jig = true;
+    profile.lures.popper = true;
+  }
+  save();
+
+  const applySpotExtras = () => {
+    if (!game) return;
+    if (bestSpotId === 'harbor' && game.spot && game.spot.setSeaZone) {
+      game.spot.setSeaZone(plan.bestSeaZone || 'kuroshio', { instant: true });
+      if (game.mode && game.mode.setRig && plan.bestSeaRig && game.mode.rig !== plan.bestSeaRig) {
+        game.mode.setRig(plan.bestSeaRig);
+      }
+    }
+    if (bestSpotId === 'ice' && game.mode && typeof game.mode.spotIdx === 'number') {
+      const wantIdx = plan.depthRange[0] >= 3.0 ? 2 : plan.depthRange[0] >= 1.2 ? 1 : 0;
+      game.mode.spotIdx = wantIdx;
+    }
+    if (sp.night && game.setTime) {
+      game.setTime('night');
+    }
+  };
+
+  if (ui && typeof ui.go === 'function') {
+    let applied = false;
+    const off = bus.on('spot-loaded', ({ spot }) => {
+      if (applied) return;
+      if (spot && spot.id === bestSpotId) {
+        applied = true;
+        off();
+        applySpotExtras();
+      }
+    });
+    ui.go(bestSpotId, bestModeId);
+    if (!applied && game && game.spotDef && game.spotDef.id === bestSpotId && game.modeId === bestModeId) {
+      applied = true;
+      off();
+      applySpotExtras();
+    }
+    if (ui.toast) {
+      ui.toast(zh
+        ? `⚡ 已配齐【${sp.zh}】最佳钓组（${plan.bestRigDescZh}）并直达【${plan.bestSpotZh}】！`
+        : `⚡ Auto-rigged for [${sp.en}] (${plan.bestRigDescEn}) -> [${plan.bestSpotEn}]!`);
+    }
+  } else if (game && typeof game.load === 'function') {
+    game.load(bestSpotId, bestModeId);
+    game.state = 'play';
+    applySpotExtras();
+  }
+
+  return {
+    ok: true,
+    speciesId,
+    spotId: bestSpotId,
+    modeId: bestModeId,
+    lineId: chosenLine.id,
+    powerId: chosenPower && chosenPower.id,
+    hookId: chosenHook && chosenHook.id,
+    plan
+  };
+}
+
 /* Pick what takes the bait. Returns a catch description before the fight. */
-export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
-  const spot = SPOTS.find((s) => s.id === spotId);
-  // developer target: every bite is this fish until it is cleared
+export function rollBite(arg = {}) {
+  const { spotId, mode, bait, lure, chum = 0 } = arg;
+  const hasExplicitDepth = arg.depth !== undefined && arg.depth !== null;
+  const depth = hasExplicitDepth ? arg.depth : 1;
+  const spot = SPOTS.find((s) => s.id === spotId) || SPOTS[1];
+  // developer target: gated by ecological compatibility unless dev.forceBypassEco is explicitly set
   if (isDev && profile.devTarget && SPECIES[profile.devTarget.id] && !dev.nextKind && !dev.nextSpecies) {
     const t = profile.devTarget;
     const sp = SPECIES[t.id];
-    const c = t.len ? makeFishLen(t.id, sp, t.len) : makeFish(t.id, sp, t.q != null ? t.q : rollQuality(spot));
-    if (Number.isFinite(t.weightKg) && t.weightKg > 0) {
-      c.weightKg = Math.round(t.weightKg * 100) / 100;
-      const impliedL = Math.pow((t.weightKg * 1000) / sp.a, 1 / sp.b);
-      if (Number.isFinite(impliedL) && impliedL > c.lengthCm) c.lengthCm = Math.round(impliedL * 10) / 10;
+    const eco = dev.forceBypassEco
+      ? { ok: true }
+      : evaluateDevTargetEcology(t.id, spotId, mode, { bait, lure, depth, hasExplicitDepth });
+    if (eco.ok) {
+      const c = t.len ? makeFishLen(t.id, sp, t.len) : makeFish(t.id, sp, t.q != null ? t.q : rollQuality(spot));
+      if (Number.isFinite(t.weightKg) && t.weightKg > 0) {
+        c.weightKg = Math.round(t.weightKg * 100) / 100;
+        const impliedL = Math.pow((t.weightKg * 1000) / sp.a, 1 / sp.b);
+        if (Number.isFinite(impliedL) && impliedL > c.lengthCm) c.lengthCm = Math.round(impliedL * 10) / 10;
+      }
+      return c;
     }
-    return c;
+    emitDevTargetMismatchThrottled(eco);
   }
   if (dev.nextKind || dev.nextSpecies) {
     const kind = dev.nextKind, id = dev.nextSpecies, q = dev.nextQ;
@@ -626,7 +1097,7 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
     // less junk on a fed swim: the fish beat the rubbish to the bait
     return w;
   });
-  const [id, sp] = pick;
+  const [id, sp] = pick || ['crucian', SPECIES.crucian];
   // kinship and meal buffs also draw the bigger ones of a species to the bait
   const mealSizeBoost = mealBig * 0.85 + mealLuck * 0.45;
   const q = clamp(Math.round(rollQuality(spot, chum) * (1 + luck.bonus * 0.6 + mealSizeBoost)), 0, 100);
@@ -698,22 +1169,32 @@ export function recordMarket(id) {
   return c;
 }
 
+export function formatWeightKg(kg) {
+  const n = Math.max(0, Number(kg) || 0);
+  return `${n >= 100 ? n.toFixed(1) : n.toFixed(2)} kg`;
+}
+
+export function formatLengthCm(cm) {
+  const n = Math.max(0, Number(cm) || 0);
+  return `${n.toFixed(1)} cm`;
+}
+
 /* a fish of an exact length (developer mode): quality follows from where it sits in the range */
 export function makeFishLen(id, sp, lenCm) {
-  const L = clamp(lenCm, sp.len[0], sp.len[1]);
-  const q = Math.round(100 * Math.pow((L - sp.len[0]) / Math.max(1e-6, sp.len[1] - sp.len[0]), 1 / 0.9));
+  const L = Math.round(clamp(lenCm, sp.len[0], sp.len[1]) * 10) / 10;
+  const q = clamp(Math.round(100 * Math.pow((L - sp.len[0]) / Math.max(1e-6, sp.len[1] - sp.len[0]), 1 / 0.9)), 0, 100);
   const c = makeFish(id, sp, q);
-  c.lengthCm = Math.round(L * 10) / 10;
+  c.lengthCm = L;
   c.weightKg = Math.round((sp.a * Math.pow(L, sp.b)) / 1000 * 100) / 100;
   return c;
 }
 
 export function makeFish(id, sp, q) {
   const t = clamp(Math.pow(q / 100, 0.9) + (Math.random() - 0.5) * 0.08, 0, 1);
-  const L = lerp(sp.len[0], sp.len[1], t);
+  const L = Math.round(lerp(sp.len[0], sp.len[1], t) * 10) / 10;
   const weightKg = (sp.a * Math.pow(L, sp.b)) / 1000;
   return {
-    kind: 'fish', id, look: sp.look, q, lengthCm: Math.round(L * 10) / 10, weightKg: Math.round(weightKg * 100) / 100,
+    kind: 'fish', id, look: sp.look, q, lengthCm: L, weightKg: Math.round(weightKg * 100) / 100,
     rarity: sp.rarity, power: sp.power, run: sp.run, jump: sp.jump, boss: !!sp.boss,
     task: dataTag(sp.domain, q), at: Date.now()
   };

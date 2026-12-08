@@ -13,6 +13,7 @@ import hmac
 import json
 import math
 import secrets
+import sys
 
 import rules_slimshi as R
 from rules_slimshi import BALANCE as B, dumps, now
@@ -284,8 +285,13 @@ class Api:
                     db.execute(
                         'CREATE TABLE IF NOT EXISTS presence '
                         '(user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL, '
-                        ' spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0)'
+                        ' spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0, '
+                        ' is_dev INTEGER NOT NULL DEFAULT 0)'
                     )
+                    try:
+                        db.execute('ALTER TABLE presence ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
+                    except Exception:
+                        pass
             except Exception:
                 pass
         mode = str(getattr(self.store, 'storage_mode', '') or '')
@@ -482,7 +488,91 @@ class Api:
         merged['cloudUid'] = uid
         return merged, new_rev, saved_at
 
-    def _presence_payload(self, body, fallback_spot=None, fallback_mode=None, report=None):
+    @staticmethod
+    def _parse_dev_flag(val):
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)):
+            return bool(int(val))
+        if isinstance(val, str):
+            s = val.strip().lower()
+            if s in ('1', 'true', 'yes', 'dev'):
+                return True
+            if s in ('0', 'false', 'no', 'player'):
+                return False
+        return None
+
+    def _extract_is_dev(self, ctx=None, body=None):
+        if isinstance(ctx, dict):
+            if 'is_dev' in ctx and ctx['is_dev'] is not None:
+                parsed = self._parse_dev_flag(ctx['is_dev'])
+                if parsed is not None:
+                    return parsed
+            hdrs = ctx.get('headers')
+            if hdrs:
+                raw_h = hdrs.get('X-Fida-Dev') if hasattr(hdrs, 'get') else None
+                if raw_h is None and isinstance(hdrs, dict):
+                    for hk, hv in hdrs.items():
+                        if isinstance(hk, str) and hk.lower() == 'x-fida-dev':
+                            raw_h = hv
+                            break
+                parsed = self._parse_dev_flag(raw_h)
+                if parsed is not None:
+                    return parsed
+        try:
+            for depth in (1, 2, 3, 4):
+                frame = sys._getframe(depth)
+                h_obj = frame.f_locals.get('h')
+                hdrs = getattr(h_obj, 'headers', None) if h_obj is not None else None
+                if hdrs is None:
+                    continue
+                raw_h = hdrs.get('X-Fida-Dev') if hasattr(hdrs, 'get') else None
+                if raw_h is None and isinstance(hdrs, dict):
+                    for hk, hv in hdrs.items():
+                        if isinstance(hk, str) and hk.lower() == 'x-fida-dev':
+                            raw_h = hv
+                            break
+                parsed = self._parse_dev_flag(raw_h)
+                if parsed is not None:
+                    return parsed
+                break
+        except Exception:
+            pass
+        if isinstance(body, dict):
+            for key in ('devMode', 'isDev'):
+                if key in body and body[key] is not None:
+                    parsed = self._parse_dev_flag(body[key])
+                    if parsed is not None:
+                        return parsed
+            pr = body.get('presence')
+            if isinstance(pr, dict):
+                for key in ('devMode', 'isDev'):
+                    if key in pr and pr[key] is not None:
+                        parsed = self._parse_dev_flag(pr[key])
+                        if parsed is not None:
+                            return parsed
+        return None
+
+    def _user_is_dev(self, uid, override=None, db=None):
+        if override is not None:
+            return bool(override)
+        if not uid:
+            return False
+        try:
+            if db is not None:
+                row = db.execute('SELECT is_dev FROM presence WHERE user_id=?', (uid,)).fetchone()
+                if row is not None:
+                    return bool(int(_row_get(row, 'is_dev', 0) or 0))
+            else:
+                row = self.store.one('SELECT is_dev FROM presence WHERE user_id=?', (uid,))
+                if row is not None:
+                    return bool(int(_row_get(row, 'is_dev', 0) or 0))
+        except Exception:
+            pass
+        mem = self._presence_mem.get(uid)
+        return bool(mem.get('is_dev')) if isinstance(mem, dict) else False
+
+    def _presence_payload(self, body, fallback_spot=None, fallback_mode=None, report=None, ctx=None):
         src = body.get('presence') if isinstance(body, dict) and isinstance(body.get('presence'), dict) else {}
         spot = _word(src.get('spot') or fallback_spot, 24)
         mode = _word(src.get('mode') or fallback_mode, 16)
@@ -491,6 +581,9 @@ class Api:
             out['spot'] = spot
         if mode and mode != 'raid':
             out['mode'] = mode
+        dev_flag = self._extract_is_dev(ctx, body)
+        if dev_flag is not None:
+            out['is_dev'] = bool(dev_flag)
         raw_report = report if isinstance(report, dict) else src.get('report')
         if isinstance(raw_report, dict):
             rep = {}
@@ -556,40 +649,53 @@ class Api:
                     }
         return {'spot': spot, 'mode': mode, 'count': 1 + len(others), 'others': others, 'recent': recent}
 
-    def touch_online(self, uid, force=False, presence=None):
+    def touch_online(self, uid, force=False, presence=None, is_dev=None):
         if not uid:
             return
         t = now()
         presence = presence if isinstance(presence, dict) else {}
+        explicit_dev = is_dev
+        if explicit_dev is None and 'is_dev' in presence and presence['is_dev'] is not None:
+            explicit_dev = bool(presence['is_dev'])
+        if explicit_dev is None:
+            explicit_dev = self._extract_is_dev()
         prev = self._presence_mem.get(uid) or {}
-        changed = any(prev.get(k) != presence.get(k) for k in ('spot', 'mode'))
+        dev_changed = explicit_dev is not None and prev.get('is_dev') is not bool(explicit_dev)
+        changed = dev_changed or any(prev.get(k) != presence.get(k) for k in ('spot', 'mode'))
         report = presence.get('report') if isinstance(presence.get('report'), dict) else None
         report_at = round(float(report.get('at') or t), 3) if report else float(prev.get('report_at') or 0.0)
         if not force and not changed and not report and (t - float(prev.get('seen_at') or 0.0)) < 15.0:
             return
+        effective_dev = bool(explicit_dev) if explicit_dev is not None else bool(prev.get('is_dev', False))
         self._presence_mem[uid] = {
             'seen_at': t,
             'spot': presence.get('spot') if presence.get('spot') is not None else prev.get('spot'),
             'mode': presence.get('mode') if presence.get('mode') is not None else prev.get('mode'),
             'report_at': report_at,
+            'is_dev': effective_dev,
         }
+        dev_int = 1 if effective_dev else 0
+        has_explicit = 1 if explicit_dev is not None else 0
         try:
             with self.store.tx() as db:
                 db.execute(
-                    '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at)
-                       VALUES (?, ?, ?, ?, ?, ?)
+                    '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(user_id) DO UPDATE SET
                          seen_at=excluded.seen_at,
                          spot=COALESCE(excluded.spot, presence.spot),
                          mode=COALESCE(excluded.mode, presence.mode),
                          report_json=COALESCE(excluded.report_json, presence.report_json),
-                         report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END''',
+                         report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END,
+                         is_dev=CASE WHEN ? = 1 THEN excluded.is_dev ELSE presence.is_dev END''',
                     (
                         uid, t,
                         presence.get('spot'),
                         presence.get('mode'),
                         dumps(report) if report else None,
                         report_at if report else 0,
+                        dev_int,
+                        has_explicit,
                     ),
                 )
         except Exception:
@@ -652,7 +758,7 @@ class Api:
                              (name, key, salt, digest, PBKDF2_ITERS, now())).lastrowid
         ctx['token'] = self.issue(uid)
         self._sync_public_career_from_save(uid, self._load_account_save(uid))
-        self.touch_online(uid, force=True)
+        self.touch_online(uid, force=True, presence=self._presence_payload(body, ctx=ctx))
         return {'user': {'id': uid, 'name': name}}
 
     def login(self, ctx, body):
@@ -699,7 +805,7 @@ class Api:
             )
         ctx['token'] = self.issue(row['id'])
         self._sync_public_career_from_save(row['id'], self._load_account_save(row['id']))
-        self.touch_online(row['id'], force=True)
+        self.touch_online(row['id'], force=True, presence=self._presence_payload(body, ctx=ctx))
         return {'user': {'id': row['id'], 'name': row['name']}}
 
     def _valid_restore_fish(self, item):
@@ -906,7 +1012,7 @@ class Api:
                     pond_map, _ = self._populate_restored_account(db, uid, key, body, t)
                 restored_empty = True
             ctx['token'] = self.issue(uid)
-            self.touch_online(uid, force=True)
+            self.touch_online(uid, force=True, presence=self._presence_payload(body, ctx=ctx))
             return {
                 'user': {'id': uid, 'name': row['name']},
                 'restored': restored_empty,
@@ -941,7 +1047,7 @@ class Api:
                 ).lastrowid
                 pond_map, restored_species = self._populate_restored_account(db, uid, key, body, t)
         ctx['token'] = self.issue(uid)
-        self.touch_online(uid, force=True)
+        self.touch_online(uid, force=True, presence=self._presence_payload(body, ctx=ctx))
         return {
             'user': {'id': uid, 'name': name},
             'restored': not renewed_existing,
@@ -983,11 +1089,11 @@ class Api:
     def me(self, ctx, body):
         self._maybe_purge_stale_server_data()
         uid = ctx['uid']
-        self.touch_online(uid, presence=self._presence_payload(body))
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
         u = self.user(uid)
         saved_at = self.store.val('SELECT updated FROM saves WHERE user_id=?', (uid,), None)
         all_counts = self.counts(uid)
-        return {'user': {'id': u['id'], 'name': u['name']}, 'all': all_counts,
+        return {'user': {'id': u['id'], 'name': u['name'], 'isDev': self._user_is_dev(uid)}, 'all': all_counts,
                 'week': self.counts(uid, R.week_start()), 'luck': self.luck(uid),
                 'slots': self.slots(uid, kinds=all_counts['species']),
                 'unseen': self.store.val('SELECT COUNT(*) FROM notices WHERE user_id=? AND seen=0', (uid,)),
@@ -1002,7 +1108,7 @@ class Api:
 
     def save_pull(self, ctx, body):
         uid = ctx['uid']
-        self.touch_online(uid, presence=self._presence_payload(body))
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
         row = self.store.one('SELECT data, updated, rev, saved_at FROM saves WHERE user_id=?', (uid,))
         if not row:
             return {'save': None, 'updated': None, 'rev': 0, 'savedAt': 0}
@@ -1056,7 +1162,7 @@ class Api:
                     ).rowcount
                 if done == 1:
                     self._sync_public_career_from_save(uid, merged, db=db)
-                    self.touch_online(uid, presence=self._presence_payload(body))
+                    self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
                     return {'ok': True, 'updated': t, 'rev': new_rev, 'savedAt': saved_at, 'save': merged}
         raise Bad(409, 'busy', 'Your save changed mid-sync. Try again.')
 
@@ -1098,7 +1204,7 @@ class Api:
                 raise Bad(429, 'busy', 'Too many fish on at once.')
             db.execute('INSERT INTO tickets (id,user_id,species,kg,cm,q,spot,mode,created,state) VALUES (?,?,?,?,?,?,?,?,?,?)',
                        (tid, uid, species, round(kg, 3), round(cm, 1), q, spot, mode, now(), 'open'))
-        self.touch_online(uid, presence=self._presence_payload(body, fallback_spot=spot, fallback_mode=mode))
+        self.touch_online(uid, presence=self._presence_payload(body, fallback_spot=spot, fallback_mode=mode, ctx=ctx))
         return {'ticket': tid, 'ttl': B['ticket_ttl_s']}
 
     def land(self, ctx, body):
@@ -1159,6 +1265,7 @@ class Api:
                 fallback_spot=tk['spot'],
                 fallback_mode=tk['mode'],
                 report={'species': species, 'kg': tk['kg'], 'spot': tk['spot'], 'mode': tk['mode']},
+                ctx=ctx,
             ),
         )
         return {
@@ -1183,7 +1290,7 @@ class Api:
             db.execute('''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
                           VALUES (?,?,?,?,?,?,?,?,?,'lost')''',
                        (uid, tid, tk['species'], tk['kg'], tk['cm'], tk['q'], tk['spot'], tk['mode'], now()))
-        self.touch_online(uid, presence=self._presence_payload(body, fallback_spot=tk['spot'], fallback_mode=tk['mode']))
+        self.touch_online(uid, presence=self._presence_payload(body, fallback_spot=tk['spot'], fallback_mode=tk['mode'], ctx=ctx))
         return {'ok': True}
 
     # ------------------------------------------------------------ ponds
@@ -1201,8 +1308,9 @@ class Api:
     def pond(self, ctx, body):
         """A tank: your own when no user is given, otherwise someone's to visit."""
         uid = ctx.get('uid') or 0
+        caller_dev_hdr = self._extract_is_dev(ctx, body)
         if uid:
-            self.touch_online(uid)
+            self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx), is_dev=caller_dev_hdr)
         if not uid and body.get('user') is None:
             raise Bad(401, 'login', 'Sign in first.')
         owner = uid if body.get('user') in (None, uid) and uid else _id(body.get('user'))
@@ -1212,20 +1320,82 @@ class Api:
         if not u:
             raise Bad(404, 'none', 'No such player.')
         mine = bool(uid and owner == uid)
+        t_now = now()
+        owner_pr = self.store.one('SELECT seen_at, spot, mode, is_dev FROM presence WHERE user_id=?', (owner,)) or {}
+        owner_is_dev = bool(caller_dev_hdr) if (mine and caller_dev_hdr is not None) else bool(int(_row_get(owner_pr, 'is_dev', 0) or 0))
+        owner_seen = float(_row_get(owner_pr, 'seen_at', 0) or 0)
+        owner_online = bool(mine or (owner_seen > 0 and (t_now - owner_seen) <= ONLINE_WINDOW_S))
+        owner_spot = _row_get(owner_pr, 'spot') if owner_online else None
+        owner_mode = _row_get(owner_pr, 'mode') if owner_online else None
         rows = self.store.all("SELECT * FROM pond WHERE owner_id=? AND state='alive' ORDER BY kept", (owner,))
         dishes = self.store.all('''SELECT id,kitchen,stars,species,kg,at FROM dishes
                                    WHERE host_id=? AND eaten_by IS NULL AND at>? ORDER BY at DESC''',
-                                (owner, now() - B['dish_life_s']))
-        out = {'owner': {'id': u['id'], 'name': u['name']}, 'mine': mine,
-               'fish': [self.fish_out(r, mine) for r in rows], 'dishes': dishes,
-               'slots': self.slots(owner), 'guarded': sum(1 for r in rows if r['guarded']),
-               'stats': self.counts(owner)}
-        if not mine:
+                                (owner, t_now - B['dish_life_s']))
+        out = {
+            'owner': {
+                'id': u['id'],
+                'name': u['name'],
+                'isDev': owner_is_dev,
+                'online': owner_online,
+                'spot': owner_spot,
+                'mode': owner_mode,
+            },
+            'mine': mine,
+            'fish': [self.fish_out(r, mine) for r in rows], 'dishes': dishes,
+            'slots': self.slots(owner), 'guarded': sum(1 for r in rows if r['guarded']),
+            'stats': self.counts(owner),
+        }
+        if mine:
+            guest_rows = self.store.all(
+                '''SELECT m.eater_id, u.name, m.hearts, m.at, d.species, d.kitchen,
+                          COALESCE((SELECT k.points FROM kin k
+                                    WHERE (k.a=m.eater_id AND k.b=m.host_id)
+                                       OR (k.b=m.eater_id AND k.a=m.host_id)), 0) AS kinship
+                   FROM meals m
+                   JOIN users u ON u.id=m.eater_id
+                   LEFT JOIN dishes d ON d.id=m.dish_id
+                   WHERE m.host_id=?
+                   ORDER BY m.at DESC, m.id DESC
+                   LIMIT 12''',
+                (owner,),
+            )
+            out['recentGuests'] = [
+                {
+                    'id': int(_row_get(gr, 'eater_id', 0) or 0),
+                    'name': _row_get(gr, 'name') or '?',
+                    'hearts': round(float(_row_get(gr, 'hearts', 0) or 0), 2),
+                    'at': float(_row_get(gr, 'at', 0) or 0),
+                    'species': _row_get(gr, 'species'),
+                    'kitchen': _row_get(gr, 'kitchen'),
+                    'kinship': round(float(_row_get(gr, 'kinship', 0) or 0), 1),
+                }
+                for gr in guest_rows
+            ]
+            kin_rows = self.store.all(
+                '''SELECT CASE WHEN k.a=? THEN k.b ELSE k.a END AS friend_id, u.name, k.points
+                   FROM kin k
+                   JOIN users u ON u.id = (CASE WHEN k.a=? THEN k.b ELSE k.a END)
+                   WHERE k.a=? OR k.b=?
+                   ORDER BY k.points DESC, u.id ASC
+                   LIMIT 16''',
+                (owner, owner, owner, owner),
+            )
+            out['kinFriends'] = [
+                {
+                    'id': int(_row_get(kr, 'friend_id', 0) or 0),
+                    'name': _row_get(kr, 'name') or '?',
+                    'kinship': round(float(_row_get(kr, 'points', 0) or 0), 1),
+                    'bonus': R.kin_bonus(float(_row_get(kr, 'points', 0) or 0)),
+                }
+                for kr in kin_rows
+            ]
+        else:
             if uid:
+                caller_is_dev = self._user_is_dev(uid, override=caller_dev_hdr)
                 k = self.kinship(uid, owner)
                 out['kinship'] = round(k, 1)
                 out['bonus'] = R.kin_bonus(k)
-                out['raid'] = self.raid_state(uid, owner)
+                out['raid'] = self.raid_state(uid, owner, caller_is_dev=caller_is_dev, owner_is_dev=owner_is_dev)
                 out['mealsHere'] = self.store.val('SELECT COUNT(*) FROM meals WHERE eater_id=? AND host_id=? AND at>=?',
                                                   (uid, owner, R.day_start()))
             else:
@@ -1234,23 +1404,63 @@ class Api:
                 out['raid'] = {
                     'stealsLeft': 0, 'ownerLossesLeft': B['owner_losses_day'],
                     'stealWait': 0, 'blastWait': 0, 'needCatches': B['raider_min_catches'],
+                    'sandboxBlocked': bool(caller_dev_hdr) != owner_is_dev if caller_dev_hdr is not None else owner_is_dev,
                 }
                 out['mealsHere'] = 0
         return out
 
-    def raid_state(self, uid, owner):
+    def raid_state(self, uid, owner, caller_is_dev=None, owner_is_dev=None, db=None):
+        c_dev = self._user_is_dev(uid, override=caller_is_dev, db=db)
+        o_dev = self._user_is_dev(owner, override=owner_is_dev, db=db)
+        if c_dev != o_dev:
+            return {
+                'stealsLeft': 0,
+                'ownerLossesLeft': 0,
+                'stealWait': 0,
+                'blastWait': 0,
+                'needCatches': 0,
+                'sandboxBlocked': True,
+                'sandboxCode': 'dev_sandbox',
+                'callerIsDev': c_dev,
+                'ownerIsDev': o_dev,
+            }
+        if c_dev and o_dev:
+            return {
+                'stealsLeft': 99,
+                'ownerLossesLeft': 99,
+                'stealWait': 0,
+                'blastWait': 0,
+                'needCatches': 0,
+                'sandboxBlocked': False,
+                'callerIsDev': True,
+                'ownerIsDev': True,
+            }
         t, day = now(), R.day_start()
-        pair = self.store.one('''SELECT MAX(CASE WHEN kind='steal' THEN at END) last_steal,
-                                        SUM(CASE WHEN kind='steal' AND at>=? THEN 1 ELSE 0 END) steals_today,
-                                        MAX(CASE WHEN kind='miss' THEN at END) last_miss,
-                                        MAX(CASE WHEN kind='blast' THEN at END) last_blast
-                                 FROM raids WHERE raider_id=? AND owner_id=?''', (day, uid, owner)) or {}
-        mine_today = self.store.val("SELECT COUNT(*) FROM raids WHERE raider_id=? AND kind='steal' AND at>=?", (uid, day))
-        lost_today = self.store.val("SELECT COALESCE(SUM(n),0) FROM raids WHERE owner_id=? AND kind IN ('steal','blast') AND at>=?",
-                                    (owner, day))
-        last_blast_any = self.store.val("SELECT MAX(at) FROM raids WHERE raider_id=? AND kind='blast'", (uid,), 0)
-        victim_blast = self.store.val("SELECT MAX(at) FROM raids WHERE owner_id=? AND kind='blast'", (owner,), 0)
-        landed = self.counts(uid)['landed']
+        if db is not None:
+            pair_row = db.execute('''SELECT MAX(CASE WHEN kind='steal' THEN at END) last_steal,
+                                            SUM(CASE WHEN kind='steal' AND at>=? THEN 1 ELSE 0 END) steals_today,
+                                            MAX(CASE WHEN kind='miss' THEN at END) last_miss,
+                                            MAX(CASE WHEN kind='blast' THEN at END) last_blast
+                                     FROM raids WHERE raider_id=? AND owner_id=?''', (day, uid, owner)).fetchone()
+            pair = dict(pair_row) if pair_row else {}
+            mine_today = int(db.execute("SELECT COUNT(*) FROM raids WHERE raider_id=? AND kind='steal' AND at>=?", (uid, day)).fetchone()[0] or 0)
+            lost_today = int(db.execute("SELECT COALESCE(SUM(n),0) FROM raids WHERE owner_id=? AND kind IN ('steal','blast') AND at>=?",
+                                        (owner, day)).fetchone()[0] or 0)
+            last_blast_any = float(db.execute("SELECT COALESCE(MAX(at),0) FROM raids WHERE raider_id=? AND kind='blast'", (uid,)).fetchone()[0] or 0)
+            victim_blast = float(db.execute("SELECT COALESCE(MAX(at),0) FROM raids WHERE owner_id=? AND kind='blast'", (owner,)).fetchone()[0] or 0)
+            landed = int(db.execute("SELECT COUNT(*) FROM catches WHERE user_id=? AND state='landed'", (uid,)).fetchone()[0] or 0)
+        else:
+            pair = self.store.one('''SELECT MAX(CASE WHEN kind='steal' THEN at END) last_steal,
+                                            SUM(CASE WHEN kind='steal' AND at>=? THEN 1 ELSE 0 END) steals_today,
+                                            MAX(CASE WHEN kind='miss' THEN at END) last_miss,
+                                            MAX(CASE WHEN kind='blast' THEN at END) last_blast
+                                     FROM raids WHERE raider_id=? AND owner_id=?''', (day, uid, owner)) or {}
+            mine_today = self.store.val("SELECT COUNT(*) FROM raids WHERE raider_id=? AND kind='steal' AND at>=?", (uid, day))
+            lost_today = self.store.val("SELECT COALESCE(SUM(n),0) FROM raids WHERE owner_id=? AND kind IN ('steal','blast') AND at>=?",
+                                        (owner, day))
+            last_blast_any = self.store.val("SELECT MAX(at) FROM raids WHERE raider_id=? AND kind='blast'", (uid,), 0)
+            victim_blast = self.store.val("SELECT MAX(at) FROM raids WHERE owner_id=? AND kind='blast'", (owner,), 0)
+            landed = self.counts(uid)['landed']
         wait_steal = max(
             (pair.get('last_steal') or 0) + B['steal_pair_gap_s'] - t,
             (pair.get('last_miss') or 0) + 20 - t, 0)
@@ -1262,12 +1472,16 @@ class Api:
             'ownerLossesLeft': max(0, B['owner_losses_day'] - int(lost_today or 0)),
             'stealWait': int(wait_steal), 'blastWait': int(wait_blast),
             'needCatches': max(0, B['raider_min_catches'] - landed),
+            'sandboxBlocked': False,
+            'callerIsDev': False,
+            'ownerIsDev': False,
         }
 
     def keep(self, ctx, body):
         uid, cid = ctx['uid'], _id(body.get('catch'))
         if cid is None:
             raise Bad(400, 'bad', 'Which fish?')
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
         with self.store.tx() as db:
             c = db.execute("SELECT * FROM catches WHERE id=? AND user_id=? AND state='landed'", (cid, uid)).fetchone()
             if not c:
@@ -1317,8 +1531,9 @@ class Api:
         """Real registered players directory, online anglers & closest friends first."""
         self._maybe_purge_stale_server_data()
         uid = ctx.get('uid') or 0
+        caller_dev_hdr = self._extract_is_dev(ctx, body)
         if uid:
-            self.touch_online(uid)
+            self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx), is_dev=caller_dev_hdr)
         t_now = now()
         include_self = 1 if (isinstance(body, dict) and (body.get('includeSelf') or body.get('all'))) else 0
         rows = self.store.all(
@@ -1333,7 +1548,10 @@ class Api:
                  (SELECT COUNT(DISTINCT c.species) FROM catches c WHERE c.user_id=u.id AND c.state='landed') AS "speciesCount",
                  COALESCE((SELECT MAX(c.at) FROM catches c WHERE c.user_id=u.id), 0) AS "lastCatchAt",
                  COALESCE((SELECT MAX(s.updated) FROM saves s WHERE s.user_id=u.id), 0) AS "lastSaveAt",
-                 COALESCE((SELECT seen_at FROM presence pr WHERE pr.user_id=u.id), 0) AS "lastSeenAt"
+                 COALESCE((SELECT seen_at FROM presence pr WHERE pr.user_id=u.id), 0) AS "lastSeenAt",
+                 COALESCE((SELECT is_dev FROM presence pr_d WHERE pr_d.user_id=u.id), 0) AS "isDev",
+                 (SELECT spot FROM presence pr_sp WHERE pr_sp.user_id=u.id) AS "spot",
+                 (SELECT mode FROM presence pr_md WHERE pr_md.user_id=u.id) AS "mode"
                FROM users u
                WHERE (? = 1 OR (? = 0 OR u.id <> ?))
                ORDER BY CASE WHEN u.id = ? THEN 0 ELSE 1 END,
@@ -1350,8 +1568,14 @@ class Api:
                 float(_row_pick(r, 'lastSeenAt', dflt=0, pop=True) or 0),
                 t_now if is_me else 0.0,
             )
+            raw_is_dev = bool(int(_row_pick(r, 'isDev', dflt=0, pop=True) or 0))
+            raw_spot = _row_pick(r, 'spot', dflt=None, pop=True)
+            raw_mode = _row_pick(r, 'mode', dflt=None, pop=True)
             r['isMe'] = is_me
+            r['isDev'] = bool(caller_dev_hdr) if (is_me and caller_dev_hdr is not None) else raw_is_dev
             r['online'] = bool(is_me or (last_at > 0 and (t_now - last_at) <= ONLINE_WINDOW_S))
+            r['spot'] = raw_spot if r['online'] else None
+            r['mode'] = raw_mode if r['online'] else None
             r['kin'] = round(float(r['kin'] or 0), 1)
             r['bonus'] = R.kin_bonus(r['kin'])
             r['alive'] = int(r['alive'] or 0)
@@ -1435,15 +1659,23 @@ class Api:
 
     # ------------------------------------------------------------ raids
 
-    def raid_checks(self, db, uid, owner, kind):
+    def raid_checks(self, db, uid, owner, kind, caller_is_dev=None):
         if owner == uid:
             raise Bad(400, 'self', 'That is your own pond.')
-        if not db.execute('SELECT 1 FROM users WHERE id=?', (owner,)).fetchone():
+        owner_row = db.execute('SELECT name FROM users WHERE id=?', (owner,)).fetchone()
+        if not owner_row:
             raise Bad(404, 'none', 'No such player.')
-        landed = db.execute("SELECT COUNT(*) FROM catches WHERE user_id=? AND state='landed'", (uid,)).fetchone()[0]
-        if landed < B['raider_min_catches']:
-            raise Bad(403, 'new', f"Land {B['raider_min_catches']} fish of your own before raiding anyone.")
-        st = self.raid_state(uid, owner)
+        c_dev = self._user_is_dev(uid, override=caller_is_dev, db=db)
+        o_dev = self._user_is_dev(owner, db=db)
+        if c_dev and not o_dev:
+            raise Bad(403, 'dev_sandbox', '开发者模式禁止对普通模式玩家鱼塘进行偷鱼或炸鱼操作！')
+        if not c_dev and o_dev:
+            raise Bad(403, 'dev_sandbox', '普通模式禁止对开发者模式玩家鱼塘进行偷鱼或炸鱼操作！')
+        if not (c_dev and o_dev):
+            landed = db.execute("SELECT COUNT(*) FROM catches WHERE user_id=? AND state='landed'", (uid,)).fetchone()[0]
+            if landed < B['raider_min_catches']:
+                raise Bad(403, 'new', f"Land {B['raider_min_catches']} fish of your own before raiding anyone.")
+        st = self.raid_state(uid, owner, caller_is_dev=c_dev, owner_is_dev=o_dev, db=db)
         if st['ownerLossesLeft'] <= 0:
             raise Bad(429, 'owner', 'That pond has lost enough today. Leave it be.')
         if kind == 'steal':
@@ -1453,15 +1685,19 @@ class Api:
                 raise Bad(429, 'wait', f"The owner is watching. Wait {st['stealWait']} s.")
         elif st['blastWait'] > 0:
             raise Bad(429, 'wait', f"Too soon for another charge. Wait {st['blastWait']} s.")
+        st['ownerName'] = _row_get(owner_row, 'name') or '?'
         return st
 
     def steal(self, ctx, body):
         uid, owner, fid = ctx['uid'], _id(body.get('owner')), _id(body.get('fish'))
         if owner is None or fid is None:
             raise Bad(400, 'bad', 'Whose fish?')
+        req_dev = self._extract_is_dev(ctx, body)
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx), is_dev=req_dev)
         t = now()
         with self.store.tx() as db:
-            self.raid_checks(db, uid, owner, 'steal')
+            st = self.raid_checks(db, uid, owner, 'steal', caller_is_dev=req_dev)
+            owner_name = st.get('ownerName') or '?'
             r = db.execute("SELECT * FROM pond WHERE id=? AND owner_id=? AND state='alive'", (fid, owner)).fetchone()
             if not r:
                 raise Bad(409, 'gone', 'That fish is not there any more.')
@@ -1481,15 +1717,23 @@ class Api:
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'steal',1,?)", (uid, owner, t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (owner, t, 'stolen', dumps({'by': uid, 'species': r['species'], 'kg': r['kg']})))
+            db.execute('INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)',
+                       (uid, t, 'my_steal', dumps({
+                           'target': owner_name, 'targetId': owner,
+                           'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q'], 'count': 1,
+                       })))
         return {'ok': True, 'fish': {'id': fid, 'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q']}}
 
     def blast(self, ctx, body):
         uid, owner = ctx['uid'], _id(body.get('owner'))
         if owner is None:
             raise Bad(400, 'bad', 'Whose pond?')
+        req_dev = self._extract_is_dev(ctx, body)
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx), is_dev=req_dev)
         t = now()
         with self.store.tx() as db:
-            st = self.raid_checks(db, uid, owner, 'blast')
+            st = self.raid_checks(db, uid, owner, 'blast', caller_is_dev=req_dev)
+            owner_name = st.get('ownerName') or '?'
             n = min(B['blast_max_fish'], st['ownerLossesLeft'])
             rows = db.execute('''SELECT * FROM pond WHERE owner_id=? AND state='alive' AND guarded=0
                                  ORDER BY kg DESC LIMIT ?''', (owner, n)).fetchall()
@@ -1508,6 +1752,16 @@ class Api:
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'blast',?,?)", (uid, owner, len(dead), t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (owner, t, 'blasted', dumps({'by': uid, 'fish': [[d['species'], d['kg']] for d in dead]})))
+            top_sp = dead[0]['species'] if dead else None
+            top_kg = dead[0]['kg'] if dead else 0
+            total_coins = sum(int(d.get('price') or 0) for d in dead)
+            db.execute('INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)',
+                       (uid, t, 'my_blast', dumps({
+                           'target': owner_name, 'targetId': owner,
+                           'species': top_sp, 'kg': top_kg, 'count': len(dead),
+                           'fish': [[d['species'], d['kg']] for d in dead],
+                           'coins': total_coins,
+                       })))
         return {'dead': dead}
 
     def carcasses(self, ctx, body):
@@ -1532,28 +1786,49 @@ class Api:
     # ------------------------------------------------------------ kitchens and meals
 
     def cook(self, ctx, body):
-        uid, cid, kitchen = ctx['uid'], _id(body.get('catch')), _word(body.get('kitchen'), 16)
+        uid = ctx['uid']
+        cid = _id(body.get('catch'))
+        hospitality = bool(body.get('hospitality'))
+        kitchen = _word(body.get('kitchen') or ('siji' if hospitality else None), 16)
         cooks = R.CONTENT.reload().cooks
-        if cid is None or kitchen not in cooks:
+        if kitchen not in cooks or (cid is None and not hospitality):
             raise Bad(400, 'bad', 'Which fish, which kitchen?')
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
+        t = now()
         with self.store.tx() as db:
-            c = db.execute("SELECT * FROM catches WHERE id=? AND user_id=? AND state='landed'", (cid, uid)).fetchone()
-            if not c:
-                raise Bad(404, 'none', 'No such catch.')
-            if c['used']:
-                raise Bad(409, 'used', 'That fish has already gone somewhere.')
             if db.execute('SELECT COUNT(*) FROM dishes WHERE host_id=? AND eaten_by IS NULL AND at>?',
-                          (uid, now() - B['dish_life_s'])).fetchone()[0] >= B['table_max']:
+                          (uid, t - B['dish_life_s'])).fetchone()[0] >= B['table_max']:
                 raise Bad(409, 'full', 'The table is full.')
-            db.execute("UPDATE catches SET used='dish' WHERE id=?", (cid,))
+            if cid is not None:
+                c = db.execute("SELECT * FROM catches WHERE id=? AND user_id=? AND state='landed'", (cid, uid)).fetchone()
+                if not c:
+                    raise Bad(404, 'none', 'No such catch.')
+                if c['used']:
+                    raise Bad(409, 'used', 'That fish has already gone somewhere.')
+                db.execute("UPDATE catches SET used='dish' WHERE id=?", (cid,))
+                sp_id, kg_val = c['species'], c['kg']
+            else:
+                sp_id = _word(body.get('species') or 'crucian', 24)
+                if sp_id not in R.CONTENT.species:
+                    sp_id = 'crucian'
+                sp_def = R.CONTENT.species.get(sp_id) or {}
+                lo_l, hi_l = (sp_def.get('len') or [15.0, 38.0])[:2]
+                cm_val = round(float(lo_l) + (float(hi_l) - float(lo_l)) * 0.55, 1)
+                kg_val = round(R.weight_kg(sp_def, cm_val), 2) if sp_def.get('a') else 0.72
+                cid = db.execute(
+                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
+                       VALUES (?,?,?,?,?,?,'reservoir','tai',?,'hospitality','dish')''',
+                    (uid, 'hosp_' + secrets.token_hex(14), sp_id, kg_val, cm_val, 80, t),
+                ).lastrowid
             did = db.execute('INSERT INTO dishes (host_id,catch_id,kitchen,stars,species,kg,at) VALUES (?,?,?,?,?,?,?)',
-                             (uid, cid, kitchen, cooks[kitchen], c['species'], c['kg'], now())).lastrowid
-        return {'dish': did}
+                             (uid, cid, kitchen, cooks[kitchen], sp_id, kg_val, t)).lastrowid
+        return {'dish': did, 'hospitality': hospitality, 'species': sp_id, 'kg': kg_val, 'kitchen': kitchen, 'stars': cooks[kitchen]}
 
     def eat(self, ctx, body):
         uid, did = ctx['uid'], _id(body.get('dish'))
         if did is None:
             raise Bad(400, 'bad', 'Which dish?')
+        self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
         t, day = now(), R.day_start()
         with self.store.tx() as db:
             d = db.execute('SELECT * FROM dishes WHERE id=?', (did,)).fetchone()
@@ -1571,6 +1846,8 @@ class Api:
             hearts = min(R.meal_hearts(d['stars'], here), max(0.0, B['hearts_day'] - today))
             if db.execute('UPDATE dishes SET eaten_by=?, eaten_at=? WHERE id=? AND eaten_by IS NULL', (uid, t, did)).rowcount != 1:
                 raise Bad(409, 'gone', 'Someone got there first.')
+            host_row = db.execute('SELECT name FROM users WHERE id=?', (host,)).fetchone()
+            host_name = _row_get(host_row, 'name') or '?'
             a, b = min(uid, host), max(uid, host)
             db.execute(
                 '''INSERT INTO kin (a,b,points)
@@ -1583,13 +1860,20 @@ class Api:
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (host, t, 'meal', dumps({'by': uid, 'species': d['species'], 'kitchen': d['kitchen'], 'hearts': hearts})))
             pts = db.execute('SELECT points FROM kin WHERE a=? AND b=?', (a, b)).fetchone()[0]
+            db.execute('INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)',
+                       (uid, t, 'my_meal', dumps({
+                           'target': host_name, 'targetId': host,
+                           'species': d['species'], 'kg': d['kg'],
+                           'kitchen': d['kitchen'], 'dish': d['kitchen'], 'stars': d['stars'],
+                           'hearts': hearts, 'kinship': round(pts, 1),
+                       })))
         return {'hearts': hearts, 'kinship': round(pts, 1), 'bonus': R.kin_bonus(pts), 'luck': self.luck(uid)}
 
     # ------------------------------------------------------------ notices
 
     def notices(self, ctx, body):
-        self.touch_online(ctx['uid'], presence=self._presence_payload(body))
-        rows = self.store.all('SELECT id,at,kind,data,seen FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 30', (ctx['uid'],))
+        self.touch_online(ctx['uid'], presence=self._presence_payload(body, ctx=ctx))
+        rows = self.store.all('SELECT id,at,kind,data,seen FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 80', (ctx['uid'],))
         names = {}
         for r in rows:
             try:

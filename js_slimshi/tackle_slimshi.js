@@ -755,6 +755,8 @@ export function hookMesh(size = 1, mat = null, opts = null) {
   }
   unit.scale.setScalar(size);
   g.add(unit);
+  g.frustumCulled = false;
+  g.traverse((o) => { o.frustumCulled = false; });
   return g;
 }
 
@@ -779,6 +781,8 @@ export function trebleHook(size = 1, mat = null) {
   cap.scale.setScalar(size);
   cap.position.y = 0.0135 * size;
   g.add(collar, weld, cap);
+  g.frustumCulled = false;
+  g.traverse((o) => { o.frustumCulled = false; });
   return g;
 }
 
@@ -1527,6 +1531,8 @@ export function createLure(kind) {
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   let t = 0;
+  g.frustumCulled = false;
+  g.traverse((o) => { o.frustumCulled = false; });
   return { group: g, kind, actionPart, tieLocal: new THREE.Vector3(...tieVec), update: update ? (dt, wob) => { t += dt; update(dt, t, wob); } : null };
 }
 
@@ -1646,6 +1652,8 @@ export function hookBait(kind) {
   }
   m.castShadow = true;
   g.add(m);
+  g.frustumCulled = false;
+  g.traverse((o) => { o.frustumCulled = false; });
   return g;
 }
 

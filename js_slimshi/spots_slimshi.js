@@ -1844,6 +1844,357 @@ const islandRockMat = () => {
   return m;
 };
 
+let SHARED_SEA_SURF_FOAM_TEX = null;
+function getSeaSurfFoamTex() {
+  if (SHARED_SEA_SURF_FOAM_TEX) return SHARED_SEA_SURF_FOAM_TEX;
+  SHARED_SEA_SURF_FOAM_TEX = PL.canvasTex(128, 128, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const img = g.createImageData(w, h);
+    const rng = seeded(314);
+    const N = 24;
+    const grid = Array.from({ length: N * N }, () => rng());
+    const at = (ix, iy) => grid[((iy % N + N) % N) * N + ((ix % N + N) % N)];
+    const vn = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v)
+        + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = (x - w * 0.5) / (w * 0.5);
+        const dy = (y - h * 0.5) / (h * 0.5);
+        const r = Math.hypot(dx, dy);
+        const n = vn(x / 11, y / 11) * 0.58 + vn(x / 4.5 + 3.7, y / 4.5 + 1.9) * 0.42;
+        const ringBand = Math.exp(-Math.pow((r - 0.62) / 0.24, 2)) * 0.95 + clamp(1 - r * 1.12, 0, 1) * 0.35;
+        const lace = clamp((n - 0.26) * 2.6, 0, 1);
+        const a = clamp(ringBand * (0.42 + 0.78 * lace) * clamp((1.0 - r) * 3.4, 0, 1), 0, 1);
+        const k = (y * w + x) * 4;
+        img.data[k] = 240;
+        img.data[k + 1] = 248;
+        img.data[k + 2] = 252;
+        img.data[k + 3] = Math.round(a * 255);
+      }
+    }
+    g.putImageData(img, 0, 0);
+  });
+  SHARED_SEA_SURF_FOAM_TEX.userData.shared = true;
+  return SHARED_SEA_SURF_FOAM_TEX;
+}
+
+let SHARED_KUROSHIO_SEAM_TEX = null;
+function getKuroshioSeamTex() {
+  if (SHARED_KUROSHIO_SEAM_TEX) return SHARED_KUROSHIO_SEAM_TEX;
+  SHARED_KUROSHIO_SEAM_TEX = PL.canvasTex(128, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const img = g.createImageData(w, h);
+    const rng = seeded(709);
+    const N = 32;
+    const grid = Array.from({ length: N * N }, () => rng());
+    const at = (ix, iy) => grid[((iy % N + N) % N) * N + ((ix % N + N) % N)];
+    const vn = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v)
+        + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+    };
+    for (let y = 0; y < h; y++) {
+      const v = y / h;
+      const endFade = Math.sin(v * Math.PI);
+      for (let x = 0; x < w; x++) {
+        const u = (x / w) * 2 - 1; // -1..1 across seam width
+        const meander = (vn(2.3, v * 9.5) - 0.5) * 0.28;
+        const d = Math.abs(u - meander);
+        const n = vn(x / 7.5, y / 14) * 0.6 + vn(x / 3.2 + 5.1, y / 6.2) * 0.4;
+        const sheen = Math.exp(-Math.pow(d / 0.58, 2));
+        const foam = Math.exp(-Math.pow(d / 0.16, 2)) * clamp((n - 0.30) * 2.9, 0, 1);
+        const streak = Math.exp(-Math.pow((d - 0.28) / 0.10, 2)) * clamp((n - 0.42) * 2.5, 0, 1);
+        const fMix = clamp(foam + streak * 0.65, 0, 1);
+        const a = clamp((sheen * 0.46 + fMix * 0.72) * Math.pow(endFade, 0.55), 0, 1);
+        const k = (y * w + x) * 4;
+        img.data[k] = Math.round(lerp(36, 244, fMix));
+        img.data[k + 1] = Math.round(lerp(196, 250, fMix));
+        img.data[k + 2] = Math.round(lerp(208, 255, fMix));
+        img.data[k + 3] = Math.round(a * 255);
+      }
+    }
+    g.putImageData(img, 0, 0);
+  });
+  SHARED_KUROSHIO_SEAM_TEX.userData.shared = true;
+  return SHARED_KUROSHIO_SEAM_TEX;
+}
+
+let SHARED_SEA_GULL_GEO = null;
+function getSeaGullGeo() {
+  if (SHARED_SEA_GULL_GEO) return SHARED_SEA_GULL_GEO;
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array([
+    // sleek body + tail
+    0.00, 0.00, 0.34,  -0.07, 0.01, 0.03,   0.07, 0.01, 0.03,
+   -0.07, 0.01, 0.03,   0.00, -0.01, -0.34, 0.07, 0.01, 0.03,
+    // swept cambered wings
+   -0.06, 0.01, 0.05,  -0.68, 0.08, -0.14, -0.03, 0.00, -0.12,
+    0.06, 0.01, 0.05,   0.03, 0.00, -0.12,  0.68, 0.08, -0.14,
+   -0.68, 0.08, -0.14, -0.96, -0.02, -0.30,-0.34, 0.04, -0.18,
+    0.68, 0.08, -0.14,  0.34, 0.04, -0.18,  0.96, -0.02, -0.30
+  ]);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  g.userData.shared = true;
+  SHARED_SEA_GULL_GEO = g;
+  return g;
+}
+
+function buildShipwreckProp() {
+  const g = new THREE.Group();
+  const rustHullMat = new THREE.MeshStandardMaterial({ color: 0x6b3522, roughness: 0.90, metalness: 0.38, side: THREE.DoubleSide });
+  const darkRustMat = new THREE.MeshStandardMaterial({ color: 0x3f2219, roughness: 0.94, metalness: 0.32 });
+  const deckWoodMat = new THREE.MeshStandardMaterial({ color: 0x564739, roughness: 0.92, metalness: 0.05 });
+  const mastSteelMat = new THREE.MeshStandardMaterial({ color: 0x5c473c, roughness: 0.80, metalness: 0.52 });
+
+  // Flared V-bow hull shell rising out of reef shoal (length ~16m, beam ~5.2m)
+  const hullGeo = new THREE.ConeGeometry(3.2, 15.5, 6, 4, true);
+  hullGeo.rotateX(Math.PI * 0.5);
+  hullGeo.scale(0.86, 0.72, 1.0);
+  const hp = hullGeo.attributes.position;
+  for (let i = 0; i < hp.count; i++) {
+    const x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
+    const flare = y > 0 ? 1 + y * 0.16 : 0.82;
+    const sheer = Math.max(0, (z + 4.0) / 11.5) * 1.45;
+    hp.setXYZ(i, x * flare, y + sheer, z);
+  }
+  hullGeo.computeVertexNormals();
+  const bowShell = new THREE.Mesh(hullGeo, rustHullMat);
+  bowShell.position.set(0, 0.8, 1.2);
+  g.add(bowShell);
+
+  // Foredeck planking & torn steel ribs at broken midships bulkhead
+  const foreDeck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.22, 10.6), deckWoodMat);
+  foreDeck.position.set(0, 1.85, -0.6);
+  foreDeck.rotation.x = -0.10;
+  g.add(foreDeck);
+  for (let i = 0; i < 5; i++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.22), darkRustMat);
+    rib.position.set((i - 2) * 0.95, 1.6 + (i % 2) * 0.25, -5.6 - (i % 2) * 0.4);
+    rib.rotation.z = (i - 2) * 0.12;
+    g.add(rib);
+  }
+  // Corroded port/starboard bulwark rails + hawsepipe + anchor chain
+  for (const sx of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.88, 9.8), rustHullMat);
+    rail.position.set(sx * 2.15 * 0.92, 2.42, -0.2);
+    rail.rotation.y = -sx * 0.16;
+    g.add(rail);
+  }
+  const winch = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.5, 10), darkRustMat);
+  winch.rotation.z = Math.PI * 0.5;
+  winch.position.set(0, 2.45, 3.2);
+  g.add(winch);
+  for (let c = 0; c < 7; c++) {
+    const link = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.05, 6, 10), darkRustMat);
+    link.position.set(-1.35, 2.35 - c * 0.52, 4.9 + c * 0.12);
+    link.rotation.y = (c % 2) * 1.4;
+    g.add(link);
+  }
+  // Canted wheelhouse remnant
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.3, 2.8), rustHullMat);
+  cabin.position.set(0, 3.1, -3.4);
+  g.add(cabin);
+  const cabinRoof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 3.1), darkRustMat);
+  cabinRoof.position.set(0, 4.3, -3.4);
+  g.add(cabinRoof);
+
+  // Tall broken steel foremast + crosstree yardarm + stays sticking high above the surf
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.22, 11.4, 10), mastSteelMat);
+  mast.position.set(0, 7.2, 0.6);
+  mast.rotation.z = 0.06;
+  g.add(mast);
+  const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 4.6, 8), mastSteelMat);
+  yard.rotation.z = Math.PI * 0.5 + 0.08;
+  yard.position.set(0, 9.8, 0.6);
+  g.add(yard);
+  const crowNest = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.36, 0.65, 10, 1, true), darkRustMat);
+  crowNest.position.set(0, 8.5, 0.6);
+  g.add(crowNest);
+  for (const sx of [-1, 1]) {
+    const stay = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 9.6, 5), darkRustMat);
+    stay.position.set(sx * 1.05, 6.4, 0.5);
+    stay.rotation.z = sx * 0.22;
+    g.add(stay);
+  }
+
+  return P.bakeStatic(g);
+}
+
+function buildNoaaWeatherBuoy() {
+  const root = new THREE.Group();
+  const staticGrp = new THREE.Group();
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2b91e, roughness: 0.42, metalness: 0.18 });
+  const redBandMat = new THREE.MeshStandardMaterial({ color: 0xc93b24, roughness: 0.48, metalness: 0.14 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xb7c2ca, roughness: 0.36, metalness: 0.84 });
+  const solarMat = new THREE.MeshStandardMaterial({ color: 0x102c54, roughness: 0.20, metalness: 0.65 });
+
+  // Heavy 4.6m-diameter marine discus hull + fender rim + guard rail
+  const hull = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 1.95, 1.15, 24), yellowMat);
+  hull.position.y = 0.28;
+  staticGrp.add(hull);
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(2.28, 2.28, 0.24, 24), redBandMat);
+  stripe.position.y = 0.52;
+  staticGrp.add(stripe);
+  const deckRing = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.055, 8, 24), steelMat);
+  deckRing.rotation.x = Math.PI * 0.5;
+  deckRing.position.y = 1.28;
+  staticGrp.add(deckRing);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.46, 6), steelMat);
+    post.position.set(Math.cos(a) * 2.05, 1.05, Math.sin(a) * 2.05);
+    staticGrp.add(post);
+  }
+
+  // Tripod steel lattice tower rising 6.8m above waterline
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.3;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.095, 5.9, 8), yellowMat);
+    leg.position.set(Math.cos(a) * 0.72, 3.65, Math.sin(a) * 0.72);
+    leg.rotation.z = Math.cos(a) * 0.11;
+    leg.rotation.x = -Math.sin(a) * 0.11;
+    staticGrp.add(leg);
+  }
+  for (const hY of [2.3, 3.8, 5.2, 6.45]) {
+    const rRing = lerp(0.95, 0.42, (hY - 2.0) / 4.8);
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(rRing, 0.04, 6, 16), yellowMat);
+    hoop.rotation.x = Math.PI * 0.5;
+    hoop.position.y = hY;
+    staticGrp.add(hoop);
+  }
+
+  // Twin angled photovoltaic solar panels mid-tower
+  for (const sx of [-1, 1]) {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.78), steelMat);
+    frame.position.set(sx * 0.88, 3.85, 0.12);
+    frame.rotation.z = -sx * 0.48;
+    frame.rotation.x = 0.24;
+    staticGrp.add(frame);
+    const cell = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.07, 0.70), solarMat);
+    cell.position.copy(frame.position);
+    cell.rotation.copy(frame.rotation);
+    staticGrp.add(cell);
+  }
+
+  // Octagonal corner-cube radar reflector + marine anemometer crossarm
+  const r1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), steelMat);
+  r1.position.set(0, 5.55, 0);
+  staticGrp.add(r1);
+  const rDisc = new THREE.Mesh(new THREE.CircleGeometry(0.46, 8), steelMat);
+  rDisc.position.set(0, 5.55, 0);
+  staticGrp.add(rDisc);
+  const crossArm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.75, 6), steelMat);
+  crossArm.rotation.z = Math.PI * 0.5;
+  crossArm.position.set(0, 6.55, 0);
+  staticGrp.add(crossArm);
+  const mastTop = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.42, 12), yellowMat);
+  mastTop.position.set(0, 6.72, 0);
+  staticGrp.add(mastTop);
+
+  root.add(P.bakeStatic(staticGrp));
+
+  // Flashing amber LED beacon dome + soft additive glow halo (zero PointLight -> NewProg = 0!)
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xffc44d,
+    emissive: 0xff9d14,
+    emissiveIntensity: 3.2,
+    roughness: 0.2
+  });
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), beaconMat);
+  beacon.position.set(0, 7.05, 0);
+  beacon.userData.keep = true;
+  // Soft radial amber glow texture (zero PointLight -> NewProg = 0!)
+  const haloTex = PL.canvasTex(64, 64, (g, w, h) => {
+    const gr = g.createRadialGradient(w * 0.5, h * 0.5, 2, w * 0.5, h * 0.5, w * 0.5);
+    gr.addColorStop(0.0, 'rgba(255, 236, 170, 0.95)');
+    gr.addColorStop(0.32, 'rgba(255, 184, 58, 0.52)');
+    gr.addColorStop(1.0, 'rgba(255, 140, 20, 0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+  });
+  haloTex.userData.shared = true;
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: haloTex,
+    color: 0xffb838,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+  const haloA = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), haloMat);
+  haloA.position.set(0, 7.05, 0);
+  haloA.userData.keep = true;
+  const haloB = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), haloMat);
+  haloB.position.set(0, 7.05, 0);
+  haloB.rotation.y = Math.PI * 0.5;
+  haloB.userData.keep = true;
+  root.add(beacon, haloA, haloB);
+  root.userData.beaconMat = beaconMat;
+  root.userData.haloMat = haloMat;
+  return root;
+}
+
+function buildDistantContainerShip() {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x1b2838, roughness: 0.78, metalness: 0.25 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x6e2924, roughness: 0.82, metalness: 0.15 });
+  const bridgeMat = new THREE.MeshStandardMaterial({ color: 0xdbe2e8, roughness: 0.65, metalness: 0.12 });
+  const stackCols = [0x8b3a2b, 0x2b5478, 0xb87b28, 0x2c6b5e];
+  const stackMats = stackCols.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.80, metalness: 0.22 }));
+
+  // 92m ocean freighter hull + bow flare + red antifouling waterline
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(14.5, 7.2, 76), hullMat);
+  hull.position.set(0, 3.2, -4);
+  g.add(hull);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(10.3, 22, 4), hullMat);
+  bow.rotation.x = Math.PI * 0.5;
+  bow.rotation.z = Math.PI * 0.25;
+  bow.scale.set(0.98, 0.52, 1.0);
+  bow.position.set(0, 3.8, 44);
+  g.add(bow);
+  const boot = new THREE.Mesh(new THREE.BoxGeometry(14.8, 1.8, 78), bootMat);
+  boot.position.set(0, 0.5, -3);
+  g.add(boot);
+
+  // Stacked intermodal container bays along deck
+  for (let bz = -24; bz <= 28; bz += 10.5) {
+    for (let bx = -4.4; bx <= 4.5; bx += 4.4) {
+      const hTier = 3.2 + ((Math.abs(bz * 3 + bx * 7) | 0) % 3) * 1.6;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(3.9, hTier, 9.2),
+        stackMats[Math.abs(Math.round(bz + bx)) % stackMats.length]
+      );
+      box.position.set(bx, 6.8 + hTier * 0.5, bz);
+      g.add(box);
+    }
+  }
+
+  // White aft bridge superstructure + funnel + radar mast
+  const superA = new THREE.Mesh(new THREE.BoxGeometry(13.2, 8.5, 9.5), bridgeMat);
+  superA.position.set(0, 10.8, -32);
+  g.add(superA);
+  const bridgeWing = new THREE.Mesh(new THREE.BoxGeometry(16.2, 2.2, 3.6), bridgeMat);
+  bridgeWing.position.set(0, 15.6, -29.5);
+  g.add(bridgeWing);
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.1, 6.2, 10), stackMats[0]);
+  funnel.position.set(0, 16.5, -35.2);
+  g.add(funnel);
+  const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.45, 7.5, 6), bridgeMat);
+  radarMast.position.set(0, 19.8, -29.5);
+  g.add(radarMast);
+
+  return P.bakeStatic(g);
+}
+
 export function buildHarbor(ctx) {
   const root = new THREE.Group();
   const islandRock = islandRockMat();
@@ -1907,21 +2258,85 @@ export function buildHarbor(ctx) {
   abyssDisc.userData.keep = true;
   root.add(abyssDisc);
 
-  // Panoramic coastal cliff & sea-mist horizon backdrop cylinder (1180..1400 m)
-  root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 1.0, botFeather: 0.32, topFeather: 0.64 }));
+  // Panoramic coastal cliff & sea-mist horizon backdrop cylinder (1180..1400 m; hidden in 'trench' for 360° open sea)
+  const vistaHorizon = createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 1.0, botFeather: 0.32, topFeather: 0.64 });
+  vistaHorizon.userData.keep = true;
+  root.add(vistaHorizon);
 
   const b = patchBoatTeak(sportBoat());
   root.add(b);
 
-  /* Islands with real coastlines: a ridged heightfield each, rock at the waterline, scrub
-     and trees on the crest of the two nearest, a skerry or two off their points. */
+  // Twin-propeller aerated whitewater wake trailing astern behind the yacht's twin outboards (visible from 'stern'!)
+  const sternWakeGroup = new THREE.Group();
+  sternWakeGroup.userData.keep = true;
+  const surfFoamTex = getSeaSurfFoamTex();
+  const wakePlumes = [];
+  const propBoils = [];
+  {
+    const plumeMat = new THREE.MeshBasicMaterial({
+      map: surfFoamTex,
+      color: 0xeef8fc,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true
+    });
+    for (const sx of [-1, 1]) {
+      const geo = new THREE.PlaneGeometry(1.65, 16.5, 4, 16);
+      geo.rotateX(-Math.PI * 0.5);
+      const gp = geo.attributes.position;
+      const baseXZ = new Float32Array(gp.count * 2);
+      for (let i = 0; i < gp.count; i++) {
+        const lx = gp.getX(i), lz = gp.getZ(i); // lz in [-8.25, +8.25] -> aft is negative z
+        const aftU = clamp((8.25 - lz) / 16.5, 0, 1); // 0 at transom (-6.1m), 1 far astern (-22.6m)
+        const wx = sx * (0.44 + aftU * 1.35) + lx * (0.38 + aftU * 1.45);
+        const wz = -6.05 - aftU * 16.5;
+        gp.setXYZ(i, wx, 0.035, wz);
+        baseXZ[i * 2] = wx;
+        baseXZ[i * 2 + 1] = wz;
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, plumeMat);
+      mesh.renderOrder = 6.62;
+      mesh.frustumCulled = false;
+      mesh.userData.noAO = true;
+      mesh.userData.noReflect = true;
+      mesh.userData.keep = true;
+      sternWakeGroup.add(mesh);
+      wakePlumes.push({ mesh, geo, baseXZ, sx });
+
+      const boilMat = new THREE.MeshBasicMaterial({
+        map: surfFoamTex,
+        color: 0xf6fcff,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        fog: true
+      });
+      const boil = new THREE.Mesh(new THREE.CircleGeometry(0.92, 18), boilMat);
+      boil.rotation.x = -Math.PI * 0.5;
+      boil.position.set(sx * 0.46, 0.04, -6.38);
+      boil.renderOrder = 6.64;
+      boil.userData.noAO = true;
+      boil.userData.noReflect = true;
+      boil.userData.keep = true;
+      sternWakeGroup.add(boil);
+      propBoils.push({ mesh: boil, mat: boilMat, sx });
+    }
+  }
+  root.add(sternWakeGroup);
+
+  /* Shared coastal archipelago group: prominent nearshore in 'reef', pushed into distant misty
+     silhouette in 'kuroshio', and completely hidden in 'trench' (360° boundless pelagic ocean). */
+  const coastLandGroup = new THREE.Group();
+  coastLandGroup.userData.keep = true;
   const irng = seeded(88);
   for (const [x, z, sd, r, hh] of [[-420, -900, 1, 170, 80], [600, -1300, 2, 280, 130], [-1100, -600, 3, 130, 46], [260, -520, 4, 60, 26], [1250, -1000, 5, 150, 60]]) {
     const isl = islandMesh(sd, { r, h: hh, n: Math.min(72, Math.round(r / 3)) });
     isl.position.set(x, 0, z);
-    root.add(isl);
+    coastLandGroup.add(isl);
     const ih = isl.userData.heightFn;
-    // forest on the near islands, as impostors — at half a kilometre that is all you can see
     if (r < 200) {
       const pts = [];
       const nIsl = Math.round(2600 * Math.max(0.4, (ctx.quality || { grass: 0.7 }).grass));
@@ -1935,34 +2350,145 @@ export function buildHarbor(ctx) {
       if (pts.length) {
         const pineMap = tex('pine_card_slimshi.png'); pineMap.wrapS = pineMap.wrapT = THREE.ClampToEdgeWrapping;
         const imp = bakeImpostor(pineTemplate(31, { height: 13 }), { leafMap: pineMap, leafColor: 0x8fa894, barkMap: tex('bark_albedo_slimshi.jpg'), key: 'isl-pine' });
-        root.add(impostorForest(imp, pts, { tint: 0.3 }));
+        coastLandGroup.add(impostorForest(imp, pts, { tint: 0.3 }));
       }
     }
-    // skerries: bare rocks off the island's points, awash
     for (let k = 0; k < 3; k++) {
       const a = irng() * 6.283, rr = r * (1.1 + irng() * 0.4);
       const g = rockMass(400 + sd * 11 + k, { R: 4 + irng() * 9, H: 3 + irng() * 10, cols: 20, rows: 10, taper: 0.5, base: -10 });
       const m = new THREE.Mesh(g, islandRock);
       m.position.set(x + Math.cos(a) * rr, 0, z + Math.sin(a) * rr);
       m.rotation.y = irng() * 6.283;
-      root.add(m);
+      coastLandGroup.add(m);
     }
   }
-  const lh = PL.lighthouse(); lh.position.set(262, 8, -512); root.add(lh);
-  // Harbor timber mooring jetty at the foot of the lighthouse headland + barnacle-encrusted channel piling dolphins
+  root.add(coastLandGroup);
+
+  const gullGeo = getSeaGullGeo();
+  const gullSharedMat = new THREE.MeshStandardMaterial({
+    color: 0xf3f4ef,
+    roughness: 0.82,
+    metalness: 0.02,
+    side: THREE.DoubleSide
+  });
+
+  /* ---------- Zone 1 ('reef'): Nearshore Shipwreck, Emergent Basalt Sea-Stacks & Headland Lighthouse ---------- */
+  const reefGroup = new THREE.Group();
+  reefGroup.userData.keep = true;
+  const reefBuoys = [];
+  const reefSurfRings = [];
+  const reefPerchedGulls = [];
+  const basaltMat = cliffMaterial({ strata: 1.35, wet: 3.1, tint: [0.30, 0.32, 0.35] });
+  if (basaltMat.userData && basaltMat.userData.u && basaltMat.userData.u.tGRock) {
+    applyCustomMap(basaltMat.userData.u.tGRock, 'value', 'wet_moss_rock_slimshi.jpg', { repeat: [1, 1] });
+  }
+  const reefStacksSpec = [
+    [-33, -11, 5.2, 8.8, 501],
+    [-47, 23, 6.6, 12.6, 502],
+    [-63, -36, 5.9, 9.6, 503],
+    [-29, 15, 4.1, 3.4, 504],
+    [-76, 48, 7.6, 14.2, 505],
+    [-42, -55, 4.9, 6.9, 506],
+    [-56, -3, 4.5, 5.4, 507]
+  ];
+  for (const [rx, rz, rRad, rH, sd] of reefStacksSpec) {
+    const rg = rockMass(sd, { R: rRad, H: rH, cols: 24, rows: 12, taper: 0.56, base: -9 });
+    const rm = new THREE.Mesh(rg, basaltMat);
+    rm.position.set(rx, 0, rz);
+    rm.rotation.y = (sd * 1.7) % 6.283;
+    rm.castShadow = Math.hypot(rx, rz) < 42;
+    rm.receiveShadow = true;
+    reefGroup.add(rm);
+
+    const surfMat = new THREE.MeshBasicMaterial({
+      map: surfFoamTex,
+      color: 0xf2faff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true
+    });
+    const surf = new THREE.Mesh(new THREE.RingGeometry(rRad * 0.68, rRad * 1.52, 24), surfMat);
+    surf.rotation.x = -Math.PI * 0.5;
+    surf.position.set(rx, 0.05, rz);
+    surf.renderOrder = 6.64;
+    surf.userData.noAO = true;
+    surf.userData.noReflect = true;
+    surf.userData.keep = true;
+    reefGroup.add(surf);
+    reefSurfRings.push({ mesh: surf, mat: surfMat, x: rx, z: rz, baseScale: 1.0, phase: sd * 0.7 });
+  }
+
+  // Dramatic tilted rusted shipwreck bow & broken mast sticking above the waves (~38.5m off port)
+  const wreckPivot = new THREE.Group();
+  wreckPivot.position.set(-38.0, -0.35, 6.5);
+  wreckPivot.rotation.set(-0.44, 0.62, -0.36);
+  wreckPivot.userData.keep = true;
+  wreckPivot.add(buildShipwreckProp());
+  for (const [gx, gy, gz, gry] of [
+    [0.0, 12.95, 0.6, 0.4],
+    [-1.85, 9.95, 0.6, 1.2],
+    [1.72, 9.75, 0.6, -0.8],
+    [0.0, 3.85, 6.4, 0.9],
+    [-1.4, 4.48, -3.2, -1.5]
+  ]) {
+    const pg = new THREE.Mesh(gullGeo, gullSharedMat);
+    pg.position.set(gx, gy, gz);
+    pg.rotation.set(0.08, gry, 0);
+    pg.scale.setScalar(0.72);
+    pg.userData.noAO = true;
+    pg.userData.keep = true;
+    wreckPivot.add(pg);
+    reefPerchedGulls.push({ mesh: pg, baseY: gy, baseRy: gry, phase: gx * 2.1 + gz });
+  }
+  reefGroup.add(wreckPivot);
+  {
+    const wSurfMat = new THREE.MeshBasicMaterial({
+      map: surfFoamTex,
+      color: 0xf4fbff,
+      transparent: true,
+      opacity: 0.84,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true
+    });
+    const wSurf = new THREE.Mesh(new THREE.RingGeometry(3.8, 9.2, 28), wSurfMat);
+    wSurf.rotation.x = -Math.PI * 0.5;
+    wSurf.position.set(-38.0, 0.055, 6.5);
+    wSurf.scale.set(1.0, 1.35, 1.0);
+    wSurf.renderOrder = 6.65;
+    wSurf.userData.noAO = true;
+    wSurf.userData.noReflect = true;
+    wSurf.userData.keep = true;
+    reefGroup.add(wSurf);
+    reefSurfRings.push({ mesh: wSurf, mat: wSurfMat, x: -38.0, z: 6.5, baseScale: 1.0, stretchZ: 1.35, phase: 1.9 });
+  }
+
+  // Prominent coastal headland cliff & lighthouse off port bow (-146, 0, 68) + harbor channel lighthouse & pilings
+  const headland = islandMesh(9, { r: 58, h: 24, n: 28 });
+  headland.position.set(-148, 0, 72);
+  reefGroup.add(headland);
+  const lhHeadland = PL.lighthouse();
+  lhHeadland.position.set(-138, 10.5, 66);
+  lhHeadland.scale.setScalar(1.18);
+  reefGroup.add(lhHeadland);
+
+  const lh = PL.lighthouse();
+  lh.position.set(262, 8, -512);
+  reefGroup.add(lh);
   {
     const pierJetty = scanProp('modular_wooden_pier', { scale: 1.15, ry: -0.75, ground: false, keep: ['modular_wooden_pier_section_01', 'modular_wooden_pier_section_02', 'modular_wooden_pier_section_03'] });
     pierJetty.position.set(232, -2.4, -468);
-    root.add(pierJetty);
+    reefGroup.add(pierJetty);
     for (const [x, y, z, ry, s] of [[229.6, 0.24, -467.6, 0.28, 0.95], [233.8, 0.24, -470.8, -0.62, 0.92]]) {
       const bollard = PL.mooringBollard();
       bollard.position.set(x, y, z);
       bollard.rotation.y = ry;
       bollard.scale.setScalar(s);
-      root.add(bollard);
+      reefGroup.add(bollard);
     }
-    // 3-pile lashed offshore channel-marker timber dolphins encrusted with barnacles & sea-lettuce at waterline
-    root.add(buildBarnaclePilingCluster([
+    reefGroup.add(buildBarnaclePilingCluster([
       { x: -35.8, z: -57.8, botY: -3.2, topY: 2.35, r: 0.16, leanX: 0.04, leanZ: 0.03 },
       { x: -36.5, z: -58.3, botY: -3.2, topY: 2.28, r: 0.15, leanX: -0.03, leanZ: 0.04 },
       { x: -36.1, z: -58.9, botY: -3.2, topY: 2.22, r: 0.15, leanX: 0.03, leanZ: -0.04 },
@@ -1971,9 +2497,162 @@ export function buildHarbor(ctx) {
       { x: 28.1, z: -93.5, botY: -3.4, topY: 2.24, r: 0.15, leanX: -0.03, leanZ: 0.03 }
     ], { lashing: true }));
   }
-  const buoys = [];
-  for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) { const b0 = PL.buoy(c); b0.position.set(x, 0, z); root.add(b0); buoys.push(b0); }
-  const other = patchBoatTeak(sportBoat()); other.scale.setScalar(0.9); other.position.set(-160, 0, -260); other.rotation.y = 1.2; root.add(other);
+  for (const [x, z, c] of [[-38, -60, 0xe05a2a], [-80, -30, 0xf0d040], [30, -95, 0xe05a2a]]) {
+    const b0 = PL.buoy(c);
+    b0.position.set(x, 0, z);
+    reefGroup.add(b0);
+    reefBuoys.push(b0);
+  }
+  root.add(reefGroup);
+
+  /* ---------- Zone 2 ('kuroshio'): Shimmering Rip-Line Seam, 16-Gull Baitball Boil & Distant Sister Yacht ---------- */
+  const kuroshioGroup = new THREE.Group();
+  kuroshioGroup.userData.keep = true;
+
+  // 260m sinuous turquoise-cobalt current rip-line / foam convergence seam across the sea
+  const seamGeo = new THREE.PlaneGeometry(10.5, 260, 6, 52);
+  seamGeo.rotateX(-Math.PI * 0.5);
+  const seamPos = seamGeo.attributes.position;
+  const seamBaseXZ = new Float32Array(seamPos.count * 2);
+  for (let i = 0; i < seamPos.count; i++) {
+    const lx = seamPos.getX(i), lz = seamPos.getZ(i);
+    const curveX = -38.0 + Math.sin(lz * 0.024) * 11.5 + Math.cos(lz * 0.011 + 0.8) * 6.0;
+    const wx = curveX + lx;
+    const wz = lz;
+    seamPos.setXYZ(i, wx, 0.045, wz);
+    seamBaseXZ[i * 2] = wx;
+    seamBaseXZ[i * 2 + 1] = wz;
+  }
+  seamGeo.computeVertexNormals();
+  const seamMat = new THREE.MeshBasicMaterial({
+    map: getKuroshioSeamTex(),
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: true
+  });
+  const seamMesh = new THREE.Mesh(seamGeo, seamMat);
+  seamMesh.renderOrder = 6.61;
+  seamMesh.frustumCulled = false;
+  seamMesh.userData.noAO = true;
+  seamMesh.userData.noReflect = true;
+  seamMesh.userData.keep = true;
+  kuroshioGroup.add(seamMesh);
+
+  // Boiling silver baitball ripple patch + 16 wheeling/diving seabirds (1 InstancedMesh draw call!)
+  const KURO_GULL_COUNT = 16;
+  const kuroBirds = new THREE.InstancedMesh(gullGeo, gullSharedMat, KURO_GULL_COUNT);
+  kuroBirds.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  kuroBirds.frustumCulled = false;
+  kuroBirds.userData.noAO = true;
+  kuroBirds.userData.keep = true;
+  kuroshioGroup.add(kuroBirds);
+
+  const kuroBoilCoreMat = new THREE.MeshBasicMaterial({
+    map: surfFoamTex,
+    color: 0xdff8ff,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    fog: true
+  });
+  const kuroBoilCore = new THREE.Mesh(new THREE.CircleGeometry(6.8, 28), kuroBoilCoreMat);
+  kuroBoilCore.rotation.x = -Math.PI * 0.5;
+  kuroBoilCore.position.set(-35.5, 0.05, 8.0);
+  kuroBoilCore.renderOrder = 6.63;
+  kuroBoilCore.userData.noAO = true;
+  kuroBoilCore.userData.noReflect = true;
+  kuroBoilCore.userData.keep = true;
+  kuroshioGroup.add(kuroBoilCore);
+
+  const kuroBoilRings = [];
+  for (let i = 0; i < 5; i++) {
+    const rm = new THREE.MeshBasicMaterial({
+      color: 0xecf9ff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.84, 1.0, 24), rm);
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.renderOrder = 6.64;
+    ring.frustumCulled = false;
+    ring.userData.noAO = true;
+    ring.userData.noReflect = true;
+    ring.userData.keep = true;
+    kuroshioGroup.add(ring);
+    kuroBoilRings.push({ mesh: ring, mat: rm, phase: i / 5, offX: Math.cos(i * 2.3) * 2.2, offZ: Math.sin(i * 2.3) * 2.2 });
+  }
+  const kuroGullDummy = new THREE.Object3D();
+  const kuroGullSeeds = Array.from({ length: KURO_GULL_COUNT }, (_, i) => ({
+    ang0: (i / KURO_GULL_COUNT) * Math.PI * 2,
+    rad: 3.2 + (i % 5) * 1.45,
+    alt: 4.6 + (i % 4) * 2.1,
+    spd: (0.52 + (i % 3) * 0.16) * (i % 2 === 0 ? 1 : -1),
+    divePeriod: 5.5 + (i % 5) * 1.35,
+    diveOffset: i * 0.83,
+    scale: 0.68 + (i % 4) * 0.08
+  }));
+  // Initialize kuroBirds matrices immediately so warmup bounding/compile sees valid matrices
+  for (let i = 0; i < KURO_GULL_COUNT; i++) {
+    const gs = kuroGullSeeds[i];
+    kuroGullDummy.position.set(-35.5 + Math.cos(gs.ang0) * gs.rad, gs.alt, 8.0 + Math.sin(gs.ang0) * gs.rad);
+    kuroGullDummy.rotation.set(0, gs.ang0, 0);
+    kuroGullDummy.scale.setScalar(gs.scale);
+    kuroGullDummy.updateMatrix();
+    kuroBirds.setMatrixAt(i, kuroGullDummy.matrix);
+  }
+  kuroBirds.instanceMatrix.needsUpdate = true;
+
+  // Distant sportfishing sister yacht on the Kuroshio horizon
+  const sisterYacht = patchBoatTeak(sportBoat());
+  sisterYacht.scale.setScalar(0.94);
+  sisterYacht.position.set(-148, 0, 108);
+  sisterYacht.rotation.y = -0.72;
+  sisterYacht.userData.keep = true;
+  kuroshioGroup.add(sisterYacht);
+  root.add(kuroshioGroup);
+
+  /* ---------- Zone 3 ('trench'): 360° Boundless Pelagic Sea, NOAA Weather-Buoy Tower & Container Ship ---------- */
+  const trenchGroup = new THREE.Group();
+  trenchGroup.userData.keep = true;
+
+  // Tall yellow-and-steel offshore NOAA oceanographic weather-buoy tower (~44.7m off port bow)
+  const noaaBuoy = buildNoaaWeatherBuoy();
+  noaaBuoy.position.set(-34.0, 0, 29.0);
+  noaaBuoy.userData.keep = true;
+  trenchGroup.add(noaaBuoy);
+  {
+    const bSurfMat = new THREE.MeshBasicMaterial({
+      map: surfFoamTex,
+      color: 0xeaf6ff,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true
+    });
+    const bSurf = new THREE.Mesh(new THREE.RingGeometry(2.1, 4.3, 24), bSurfMat);
+    bSurf.rotation.x = -Math.PI * 0.5;
+    bSurf.position.set(-34.0, 0.05, 29.0);
+    bSurf.renderOrder = 6.63;
+    bSurf.userData.noAO = true;
+    bSurf.userData.noReflect = true;
+    bSurf.userData.keep = true;
+    trenchGroup.add(bSurf);
+    noaaBuoy.userData.surfRing = bSurf;
+  }
+
+  // Distant container ship silhouette on the deep-indigo pelagic horizon
+  const containerShip = buildDistantContainerShip();
+  containerShip.position.set(-410, -0.4, -175);
+  containerShip.rotation.y = 0.42;
+  containerShip.userData.keep = true;
+  trenchGroup.add(containerShip);
+  root.add(trenchGroup);
 
   /* ---------- Multi-Station Deck Positions ('port' | 'stern' | 'bow') ---------- */
   const stationDefs = [
@@ -1981,22 +2660,25 @@ export function buildHarbor(ctx) {
       id: 'port',
       zh: '左舷铁板位',
       en: 'Port Jigging Rail',
-      pos: new THREE.Vector3(-1.24, 2.04, -0.45),
-      look: new THREE.Vector3(-0.88, -0.18, -0.44).normalize()
+      // Facing abeam port (-X open sea side), crisp view of rod over port gunwale
+      pos: new THREE.Vector3(-1.18, 2.05, -0.45),
+      look: new THREE.Vector3(-0.982, -0.165, -0.09).normalize()
     },
     {
       id: 'stern',
       zh: '船尾主搏鱼甲板',
       en: 'Stern Fighting Cockpit',
-      pos: new THREE.Vector3(-1.22, 2.04, -4.72),
-      look: new THREE.Vector3(-0.66, -0.18, -0.73).normalize()
+      // Facing aft (-Z / stern wake) overlooking the cockpit, transom, and twin-propeller whitewater wake
+      pos: new THREE.Vector3(-0.72, 2.08, -3.15),
+      look: new THREE.Vector3(-0.18, -0.17, -0.968).normalize()
     },
     {
       id: 'bow',
       zh: '船头抛投高台',
       en: 'Bow Casting Platform',
-      pos: new THREE.Vector3(-0.62, 2.42, 2.74),
-      look: new THREE.Vector3(-0.76, -0.18, 0.62).normalize()
+      // Elevated on the foredeck looking forward-port over the bow pulpit & open horizon
+      pos: new THREE.Vector3(-0.56, 2.46, 2.68),
+      look: new THREE.Vector3(-0.52, -0.11, 0.847).normalize()
     }
   ];
   for (const st of stationDefs) Object.defineProperty(stationDefs, st.id, { value: st, enumerable: false });
@@ -2013,8 +2695,9 @@ export function buildHarbor(ctx) {
       underFog: 0x165e68,
       underTint: 0x23757c,
       underFogDensity: 0.065,
+      fogDensity: 0.00135,
       depthFn: (x, z) => {
-        const wreckMound = Math.exp(-((x + 14) * (x + 14) + (z + 20) * (z + 20)) / 210) * 8.5;
+        const wreckMound = Math.exp(-((x + 38) * (x + 38) + (z - 6.5) * (z - 6.5)) / 220) * 9.5;
         return clamp(38 + fbm(x * 0.026 + 3.1, z * 0.026 - 1.7, 3) * 14 - wreckMound, 28, 48);
       }
     },
@@ -2028,6 +2711,7 @@ export function buildHarbor(ctx) {
       underFog: 0x0b3a52,
       underTint: 0x1f6070,
       underFogDensity: 0.070,
+      fogDensity: 0.00120,
       depthFn: (x, z) => clamp(70 + fbm(x * 0.015 + 9.4, z * 0.015 + 2.2, 3) * 21, 55, 85)
     },
     {
@@ -2040,6 +2724,7 @@ export function buildHarbor(ctx) {
       underFog: 0x061e36,
       underTint: 0x0c2e4a,
       underFogDensity: 0.088,
+      fogDensity: 0.00085,
       depthFn: (x, z) => clamp(126 + fbm(x * 0.012 - 4.5, z * 0.012 + 6.8, 3) * 44, 95, 160)
     }
   ];
@@ -2058,20 +2743,61 @@ export function buildHarbor(ctx) {
 
   const ride = boatRide(b, water, { angler });
 
+  function syncSeaZoneScene(zid) {
+    const isReef = zid === 'reef';
+    const isKuro = zid === 'kuroshio';
+    const isTrench = zid === 'trench';
+
+    reefGroup.visible = isReef;
+    reefGroup.userData.keepHidden = !isReef;
+    kuroshioGroup.visible = isKuro;
+    kuroshioGroup.userData.keepHidden = !isKuro;
+    trenchGroup.visible = isTrench;
+    trenchGroup.userData.keepHidden = !isTrench;
+
+    if (isTrench) {
+      // 360° boundless pelagic ocean: hide all land, islands & coastal cliff horizon!
+      coastLandGroup.visible = false;
+      coastLandGroup.userData.keepHidden = true;
+      vistaHorizon.visible = false;
+      vistaHorizon.userData.keepHidden = true;
+    } else if (isKuro) {
+      // Coast pushed into distant misty silhouette on the far horizon
+      coastLandGroup.visible = true;
+      coastLandGroup.userData.keepHidden = false;
+      coastLandGroup.position.set(-240, -8, -740);
+      coastLandGroup.scale.set(1.16, 0.56, 1.16);
+      vistaHorizon.visible = true;
+      vistaHorizon.userData.keepHidden = false;
+    } else {
+      // 'reef': prominent coastal islands, skerries & headland cliffs
+      coastLandGroup.visible = true;
+      coastLandGroup.userData.keepHidden = false;
+      coastLandGroup.position.set(0, 0, 0);
+      coastLandGroup.scale.set(1, 1, 1);
+      vistaHorizon.visible = true;
+      vistaHorizon.userData.keepHidden = false;
+    }
+  }
+
   function rebuildSeaCover() {
-    const landmarks = [
-      { type: 'piling', kind: 'piling', x: -38, z: -60, r: 2.2, zh: '航标锚链', en: 'Buoy mooring chain' },
-      { type: 'piling', kind: 'piling', x: -80, z: -30, r: 2.2, zh: '西侧浮标锚链', en: 'West buoy mooring' },
-      { type: 'piling', kind: 'piling', x: 30, z: -95, r: 2.2, zh: '外海航标链', en: 'Offshore buoy chain' }
-    ];
+    const landmarks = [];
     if (activeZone.id === 'reef') {
-      landmarks.unshift(
-        { type: 'snag', kind: 'snag', x: -14, z: -20, r: 6.5, depth: 30, zh: '近海古沉船残骸', en: 'Sunken hull wreck' },
-        { type: 'reef', kind: 'rocks', x: -24, z: -34, r: 8.0, depth: 29, zh: '海底暗礁尖峰', en: 'Submerged reef pinnacle' }
+      landmarks.push(
+        { type: 'snag', kind: 'snag', x: -38, z: 6.5, r: 8.2, depth: 29, zh: '近海倾斜沉船残骸', en: 'Tilted sunken wreck' },
+        { type: 'reef', kind: 'rocks', x: -33, z: -11, r: 6.8, depth: 28, zh: '出水玄武岩暗礁', en: 'Emergent basalt stack' },
+        { type: 'reef', kind: 'rocks', x: -29, z: 15, r: 5.5, depth: 28, zh: '白浪暗礁盘', en: 'Awash reef ledge' },
+        { type: 'piling', kind: 'piling', x: -38, z: -60, r: 2.2, zh: '航标锚链', en: 'Buoy mooring chain' },
+        { type: 'piling', kind: 'piling', x: 30, z: -95, r: 2.2, zh: '外海航标链', en: 'Offshore buoy chain' }
       );
     } else if (activeZone.id === 'trench') {
-      landmarks.unshift(
-        { type: 'reef', kind: 'rocks', x: -18, z: -26, r: 9.0, depth: 98, zh: '海沟断崖岩壁', en: 'Trench drop-off ledge' }
+      landmarks.push(
+        { type: 'piling', kind: 'piling', x: -34, z: 29, r: 4.4, depth: 98, zh: '深海气象浮标锚链', en: 'NOAA weather-buoy mooring' },
+        { type: 'reef', kind: 'rocks', x: -18, z: -26, r: 9.0, depth: 105, zh: '海沟断崖岩壁', en: 'Trench drop-off ledge' }
+      );
+    } else {
+      landmarks.push(
+        { type: 'weeds', kind: 'weeds', x: -36, z: 8, r: 6.8, depth: 58, zh: '黑潮锋面流藻饵球带', en: 'Kuroshio current rip seam' }
       );
     }
     populateSpotStructures(spot, { water, seed: 88, spawnCount: 0, landmarks });
@@ -2100,7 +2826,7 @@ export function buildHarbor(ctx) {
       return hy + HULL.TOE + 0.008;
     },
     clampInWater(p, margin = 0.25) {
-      // Keep surface lures / near-surface fish outside the yacht's hull waterline & channel timber dolphins
+      // Keep surface lures / near-surface fish outside the yacht's hull waterline & zone obstacles
       if (p.y == null || p.y > -1.15) {
         const m = clamp(margin, 0.08, 1.5);
         const rxH = 1.85 + m, rzH = 4.75 + m;
@@ -2114,8 +2840,16 @@ export function buildHarbor(ctx) {
             p.x = -rxH;
           }
         }
-        pushOutCircleXZ(p, -36.1, -58.3, 0.85 + m, 1, 0);
-        pushOutCircleXZ(p, 28.1, -92.9, 0.85 + m, -1, 0);
+        if (activeZone.id === 'reef') {
+          pushOutCircleXZ(p, -38.0, 6.5, 6.2 + m, 1, 0);
+          for (const [rx, rz, rRad] of reefStacksSpec) {
+            pushOutCircleXZ(p, rx, rz, rRad * 0.95 + m, 1, 0);
+          }
+          pushOutCircleXZ(p, -36.1, -58.3, 0.85 + m, 1, 0);
+          pushOutCircleXZ(p, 28.1, -92.9, 0.85 + m, -1, 0);
+        } else if (activeZone.id === 'trench') {
+          pushOutCircleXZ(p, -34.0, 29.0, 2.8 + m, 1, -1);
+        }
       }
       return p;
     },
@@ -2127,7 +2861,15 @@ export function buildHarbor(ctx) {
     stationId: 'port',
     seaZones: seaZoneDefs,
     seaZoneId: 'kuroshio',
-    setStation(id, { instant = false } = {}) {
+    zoneGroups: {
+      reef: reefGroup,
+      kuroshio: kuroshioGroup,
+      trench: trenchGroup,
+      coast: coastLandGroup,
+      vista: vistaHorizon,
+      sternWake: sternWakeGroup
+    },
+    setStation(id, { instant = false, silent = false } = {}) {
       const st = stationDefs.find((s) => s.id === id) || stationDefs[0];
       spot.stationId = st.id;
       stationGoalPos.copy(st.pos);
@@ -2141,13 +2883,16 @@ export function buildHarbor(ctx) {
         station: st,
         angler: spot.angler,
         look: spot.look,
+        goalPos: stationGoalPos,
+        goalLook: stationGoalLook,
+        instant: !!instant,
         yaw: Math.atan2(-stationGoalLook.x, -stationGoalLook.z),
         pitch: Math.asin(clamp(stationGoalLook.y, -1, 1))
       };
-      bus.emit('sea-station', info);
+      if (!silent) bus.emit('sea-station', info);
       return info;
     },
-    setSeaZone(id, { instant = false } = {}) {
+    setSeaZone(id, { instant = false, silent = false } = {}) {
       const zn = seaZoneDefs.find((z) => z.id === id) || seaZoneDefs[1];
       activeZone = zn;
       spot.seaZoneId = zn.id;
@@ -2155,6 +2900,7 @@ export function buildHarbor(ctx) {
       spot.heightFn = (x, z) => -zn.depthFn(x || 0, z || 0);
       spot.underTint = zn.underTint;
       spot.underFogDensity = zn.underFogDensity;
+      if (spot.fog && zn.fogDensity != null) spot.fog.density = zn.fogDensity;
       zoneGoalDeep.set(zn.deep);
       zoneGoalShallow.set(zn.shallow);
       zoneGoalUnderFog.set(zn.underFog);
@@ -2163,9 +2909,10 @@ export function buildHarbor(ctx) {
         water.uniforms.uShallow.value.copy(zoneGoalShallow);
         water.uniforms.uUnderFog.value.copy(zoneGoalUnderFog);
       }
+      syncSeaZoneScene(zn.id);
       rebuildSeaCover();
       const info = { id: zn.id, zone: zn, depthRange: zn.depthRange, depthAt: spot.depthAt };
-      bus.emit('sea-zone', info);
+      if (!silent) bus.emit('sea-zone', info);
       return info;
     },
     boat: {
@@ -2180,23 +2927,136 @@ export function buildHarbor(ctx) {
       const ks = 1 - Math.exp(-6.5 * Math.max(0, dt));
       if (spot.angler.distanceToSquared(stationGoalPos) > 1e-6) {
         spot.angler.lerp(stationGoalPos, ks);
+      } else {
+        spot.angler.copy(stationGoalPos);
       }
       if (spot.look.distanceToSquared(stationGoalLook) > 1e-6) {
         spot.look.lerp(stationGoalLook, ks).normalize();
+      } else {
+        spot.look.copy(stationGoalLook);
       }
+
       // Smoothly transition ocean deep/shallow absorption colors when setSeaZone() changes ground
       const kz = 1 - Math.exp(-2.8 * Math.max(0, dt));
       water.uniforms.uDeep.value.lerp(zoneGoalDeep, kz);
       water.uniforms.uShallow.value.lerp(zoneGoalShallow, kz);
       water.uniforms.uUnderFog.value.lerp(zoneGoalUnderFog, kz);
 
-      lh.userData.lamp.material.emissiveIntensity = 2 + Math.sin(t * 1.5) * 1.5;
-      for (const bb of buoys) { bb.position.y = water.heightAt(bb.position.x, bb.position.z, t) - 0.1; bb.rotation.z = Math.sin(t * 0.9 + bb.position.x) * 0.15; }
-      other.position.y = water.heightAt(other.position.x, other.position.z, t) - 0.1; other.rotation.z = Math.sin(t * 0.7) * 0.06;
+      // Always-on twin-propeller stern whitewater wake riding ocean swells behind transom
+      for (const pl of wakePlumes) {
+        const gp = pl.geo.attributes.position;
+        const bxz = pl.baseXZ;
+        for (let i = 0; i < gp.count; i++) {
+          const wx = b.position.x + bxz[i * 2] + Math.sin(t * 2.6 + i * 0.25) * 0.08 * pl.sx;
+          const wz = b.position.z + bxz[i * 2 + 1];
+          gp.setXYZ(i, wx, water.heightAt(wx, wz, t) + 0.036, wz);
+        }
+        gp.needsUpdate = true;
+      }
+      for (const pb of propBoils) {
+        const bx = b.position.x + pb.sx * 0.46;
+        const bz = b.position.z - 6.38;
+        pb.mesh.position.set(bx, water.heightAt(bx, bz, t) + 0.045, bz);
+        pb.mesh.rotation.z = t * 2.4 * pb.sx;
+        const pulse = 0.88 + 0.16 * Math.sin(t * 9.5 + pb.sx);
+        pb.mesh.scale.setScalar(pulse);
+        pb.mat.opacity = 0.68 + 0.16 * Math.cos(t * 8.2 - pb.sx);
+      }
+
+      // Zone-specific live 3D animations (only tick active zone to save CPU!)
+      if (activeZone.id === 'reef') {
+        const lampI = 2.2 + Math.sin(t * 1.65) * 1.6;
+        if (lhHeadland.userData.lamp) lhHeadland.userData.lamp.material.emissiveIntensity = lampI;
+        if (lh.userData.lamp) lh.userData.lamp.material.emissiveIntensity = 2.0 + Math.cos(t * 1.4) * 1.4;
+        for (const bb of reefBuoys) {
+          bb.position.y = water.heightAt(bb.position.x, bb.position.z, t) - 0.1;
+          bb.rotation.z = Math.sin(t * 0.9 + bb.position.x) * 0.15;
+        }
+        for (const sr of reefSurfRings) {
+          const wy = water.heightAt(sr.x, sr.z, t);
+          sr.mesh.position.y = wy + 0.05;
+          const surge = 0.92 + 0.15 * Math.sin(t * 1.85 + sr.phase);
+          sr.mesh.scale.set(sr.baseScale * surge, (sr.stretchZ || 1) * sr.baseScale * surge, 1);
+          sr.mat.opacity = 0.56 + 0.26 * (0.5 + 0.5 * Math.sin(t * 1.85 + sr.phase));
+        }
+        for (const pg of reefPerchedGulls) {
+          pg.mesh.rotation.y = pg.baseRy + Math.sin(t * 1.3 + pg.phase) * 0.28;
+          pg.mesh.position.y = pg.baseY + Math.sin(t * 2.1 + pg.phase) * 0.015;
+        }
+      } else if (activeZone.id === 'kuroshio') {
+        // Conform Kuroshio convergence seam ribbon to live swells
+        for (let i = 0; i < seamPos.count; i++) {
+          const wx = seamBaseXZ[i * 2] + Math.sin(t * 0.55 + seamBaseXZ[i * 2 + 1] * 0.04) * 0.45;
+          const wz = seamBaseXZ[i * 2 + 1];
+          seamPos.setXYZ(i, wx, water.heightAt(wx, wz, t) + 0.045, wz);
+        }
+        seamPos.needsUpdate = true;
+
+        // Boiling silver baitball patch + 16 wheeling & plunge-diving seabirds
+        const boilCx = -35.5 + Math.sin(t * 0.14) * 5.5;
+        const boilCz = 8.0 + Math.cos(t * 0.11) * 9.5;
+        const boilWy = water.heightAt(boilCx, boilCz, t);
+        kuroBoilCore.position.set(boilCx, boilWy + 0.05, boilCz);
+        kuroBoilCore.rotation.z = t * 0.22;
+        kuroBoilCore.scale.setScalar(0.92 + 0.12 * Math.sin(t * 3.1));
+        for (const br of kuroBoilRings) {
+          const u = (t * 0.62 + br.phase) % 1;
+          const rx = boilCx + br.offX;
+          const rz = boilCz + br.offZ;
+          br.mesh.position.set(rx, water.heightAt(rx, rz, t) + 0.055, rz);
+          br.mesh.scale.setScalar(1.2 + u * 5.4);
+          br.mat.opacity = (1 - u) * 0.46;
+        }
+        for (let i = 0; i < KURO_GULL_COUNT; i++) {
+          const gs = kuroGullSeeds[i];
+          const ang = gs.ang0 + t * gs.spd;
+          const diveCyc = ((t + gs.diveOffset) % gs.divePeriod) / gs.divePeriod;
+          const diving = diveCyc < 0.22 ? Math.sin((diveCyc / 0.22) * Math.PI) : 0;
+          const rNow = gs.rad * lerp(1.0, 0.32, diving);
+          const gx = boilCx + Math.cos(ang) * rNow;
+          const gz = boilCz + Math.sin(ang) * rNow;
+          const gy = lerp(boilWy + gs.alt + Math.sin(t * 2.2 + i) * 0.38, boilWy + 0.28, diving);
+          const dirSign = gs.spd >= 0 ? 1 : -1;
+          const yaw = Math.atan2(-Math.sin(ang) * dirSign, Math.cos(ang) * dirSign);
+          const pitch = diving > 0.02 ? (diveCyc < 0.11 ? 0.65 * diving : -0.55 * diving) : Math.sin(t * 3.4 + i) * 0.06;
+          const bank = dirSign * (0.26 + diving * 0.24);
+          kuroGullDummy.position.set(gx, gy, gz);
+          kuroGullDummy.rotation.set(pitch, yaw, bank, 'YXZ');
+          const flapY = 1 + Math.sin(t * 9.2 + i * 1.3) * 0.18 * (1 - diving * 0.6);
+          kuroGullDummy.scale.set(gs.scale, gs.scale * flapY, gs.scale);
+          kuroGullDummy.updateMatrix();
+          kuroBirds.setMatrixAt(i, kuroGullDummy.matrix);
+        }
+        kuroBirds.instanceMatrix.needsUpdate = true;
+
+        sisterYacht.position.y = water.heightAt(sisterYacht.position.x, sisterYacht.position.z, t) - 0.10;
+        sisterYacht.rotation.z = Math.sin(t * 0.72) * 0.055;
+        sisterYacht.rotation.x = Math.cos(t * 0.58) * 0.035;
+      } else if (activeZone.id === 'trench') {
+        // NOAA oceanographic weather buoy bobbing & flashing amber double-pulse beacon
+        const bx = noaaBuoy.position.x, bz = noaaBuoy.position.z;
+        const wyC = water.heightAt(bx, bz, t);
+        const wyX = water.heightAt(bx + 1.6, bz, t) - water.heightAt(bx - 1.6, bz, t);
+        const wyZ = water.heightAt(bx, bz + 1.6, t) - water.heightAt(bx, bz - 1.6, t);
+        noaaBuoy.position.y = wyC - 0.08;
+        noaaBuoy.rotation.z = clamp(wyX * 0.22, -0.18, 0.18);
+        noaaBuoy.rotation.x = clamp(-wyZ * 0.22, -0.18, 0.18);
+        if (noaaBuoy.userData.surfRing) {
+          noaaBuoy.userData.surfRing.position.y = wyC + 0.045;
+          noaaBuoy.userData.surfRing.scale.setScalar(0.94 + 0.10 * Math.sin(t * 1.9));
+        }
+        const cyc = t % 3.2;
+        const flash = (cyc < 0.18 || (cyc > 0.42 && cyc < 0.60)) ? 1.0 : 0.08;
+        if (noaaBuoy.userData.beaconMat) noaaBuoy.userData.beaconMat.emissiveIntensity = 0.45 + flash * 4.2;
+        if (noaaBuoy.userData.haloMat) noaaBuoy.userData.haloMat.opacity = 0.06 + flash * 0.86;
+
+        containerShip.position.y = water.heightAt(containerShip.position.x, containerShip.position.z, t) * 0.35 - 0.4;
+        containerShip.rotation.z = Math.sin(t * 0.32) * 0.018;
+      }
     },
     dispose() {}
   };
-  rebuildSeaCover();
+  spot.setSeaZone('kuroshio', { instant: true, silent: true });
   return spot;
 }
 

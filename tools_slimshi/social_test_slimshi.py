@@ -31,11 +31,12 @@ checks = []
 
 
 class Client:
-    def __init__(self):
+    def __init__(self, dev=None):
         self.cookie = None
         self.token = None
         self.user_id = None
         self.account = None
+        self.dev = dev
 
     def post(self, name, body=None, headers=None, raw=None, token=None):
         data = raw if raw is not None else json.dumps(body or {}).encode()
@@ -44,6 +45,8 @@ class Client:
         tok = token if token is not None else self.token
         if tok:
             req.add_header('Authorization', 'Bearer ' + tok)
+        if self.dev is not None:
+            req.add_header('X-Fida-Dev', '1' if self.dev else '0')
         for k, v in (headers or {}).items():
             req.add_header(k, v)
         try:
@@ -78,9 +81,12 @@ def name(prefix):
     return prefix + str(int(time.time() * 1000) % 10 ** 9)[-6:] + str(len(checks))
 
 
-def register(cls, label=None):
-    c = Client()
-    st, out = c.post('register', {'account': cls, 'name': cls, 'password': 'trout42x', 'pin': 'trout42x'})
+def register(cls, label=None, dev=None):
+    c = Client(dev=dev)
+    payload = {'account': cls, 'name': cls, 'password': 'trout42x', 'pin': 'trout42x'}
+    if dev is not None:
+        payload['devMode'] = bool(dev)
+    st, out = c.post('register', payload)
     if st == 200 and isinstance(out, dict):
         c.user_id = out.get('user', {}).get('id')
         c.account = cls
@@ -333,6 +339,241 @@ def main():
     st, out = b.post('ponds', {})
     check('the pond list names other players', st == 200 and any(p['name'] == A for p in out.get('ponds', [])), str(out)[:200])
 
+    # --- Wave-4: Dev<->Dev zero-wait blast/steal, Strict 403 dev_sandbox isolation,
+    #             Normal<->Normal cooldowns, Mutual dining + kinship + bilateral history notices
+    time.sleep(0.8)
+    dev_a_name, dev_b_name = name('deva'), name('devb')
+    norm_e_name, norm_f_name = name('norme'), name('normf')
+    dev_a = register(dev_a_name, dev=True)
+    dev_b = register(dev_b_name, dev=True)
+    norm_e = register(norm_e_name, dev=False)
+    norm_f = register(norm_f_name, dev=False)
+
+    # Verify /api/me, /api/ponds & /api/pond expose isDev accurately
+    st, out = dev_a.post('me', {'presence': {'spot': 'villa', 'mode': 'tai', 'devMode': True}})
+    check('dev account me exposes isDev=True', st == 200 and out.get('user', {}).get('isDev') is True, f'{st} {out}')
+    st, out = norm_e.post('me', {'presence': {'spot': 'reservoir', 'mode': 'tai', 'devMode': False}})
+    check('normal account me exposes isDev=False', st == 200 and out.get('user', {}).get('isDev') is False, f'{st} {out}')
+
+    st, out = dev_b.post('ponds', {'includeSelf': True})
+    ponds_by_id = {p['id']: p for p in out.get('ponds', [])} if st == 200 else {}
+    check('/api/ponds marks dev_a as isDev=True and spot=villa',
+          st == 200 and ponds_by_id.get(dev_a.user_id, {}).get('isDev') is True
+          and ponds_by_id.get(dev_a.user_id, {}).get('spot') == 'villa',
+          str(ponds_by_id.get(dev_a.user_id)))
+    check('/api/ponds marks norm_e as isDev=False and spot=reservoir',
+          st == 200 and ponds_by_id.get(norm_e.user_id, {}).get('isDev') is False
+          and ponds_by_id.get(norm_e.user_id, {}).get('spot') == 'reservoir',
+          str(ponds_by_id.get(norm_e.user_id)))
+
+    # Stock dev_a's pond with 6 unprotected fish so consecutive Dev<->Dev blasts & steals have targets
+    dev_a_pond_ids = []
+    for _ in range(6):
+        st_f, out_f, _ = fish(dev_a)
+        if st_f == 200 and out_f.get('catch'):
+            st_k, out_k = dev_a.post('keep', {'catch': out_f['catch']})
+            if st_k == 200 and out_k.get('fish'):
+                dev_a_pond_ids.append(out_k['fish'])
+    check('dev_a stocked 6 fish in pond', len(dev_a_pond_ids) == 6, str(dev_a_pond_ids))
+
+    # Stock norm_e's pond with 3 fish, and give norm_f 3 landed catches so norm_f qualifies for Normal<->Normal raids
+    norm_e_pond_ids = []
+    for _ in range(3):
+        st_f, out_f, _ = fish(norm_e)
+        if st_f == 200 and out_f.get('catch'):
+            st_k, out_k = norm_e.post('keep', {'catch': out_f['catch']})
+            if st_k == 200 and out_k.get('fish'):
+                norm_e_pond_ids.append(out_k['fish'])
+    check('norm_e stocked 3 fish in pond', len(norm_e_pond_ids) == 3, str(norm_e_pond_ids))
+
+    # Before norm_f lands 3 catches, Normal<->Normal raid is still blocked by needCatches
+    st, out = norm_f.post('steal', {'owner': norm_e.user_id, 'fish': norm_e_pond_ids[0]})
+    check('normal player with 0 catches still blocked from normal raid (403 new)',
+          st == 403 and out.get('error') == 'new', f'{st} {out}')
+
+    # Notice dev_b currently has 0 catches — yet Dev<->Dev sets needCatches == 0!
+    st, out = dev_b.post('pond', {'user': dev_a.user_id})
+    raid_dd = out.get('raid', {}) if st == 200 else {}
+    check('Dev<->Dev pond visit shows owner.isDev=True, needCatches=0, blastWait=0, stealWait=0',
+          st == 200 and out.get('owner', {}).get('isDev') is True
+          and raid_dd.get('needCatches') == 0 and raid_dd.get('blastWait') == 0
+          and raid_dd.get('stealWait') == 0 and raid_dd.get('sandboxBlocked') is False,
+          f'{st} {out}')
+
+    # 1) Dev<->Dev zero-wait consecutive blasts succeed!
+    st1, out1 = dev_b.post('blast', {'owner': dev_a.user_id})
+    check('Dev<->Dev first blast succeeds with 0 prior catches',
+          st1 == 200 and len(out1.get('dead', [])) >= 1, f'{st1} {out1}')
+    st_mid, out_mid = dev_b.post('pond', {'user': dev_a.user_id})
+    check('Dev<->Dev blastWait remains 0 immediately after first blast',
+          st_mid == 200 and out_mid.get('raid', {}).get('blastWait') == 0, f'{st_mid} {out_mid}')
+    st2, out2 = dev_b.post('blast', {'owner': dev_a.user_id})
+    check('Dev<->Dev consecutive back-to-back blast succeeds immediately',
+          st2 == 200 and isinstance(out2.get('dead'), list) and len(out2.get('dead', [])) >= 1, f'{st2} {out2}')
+
+    # Restock 2 fish into dev_a's pond to test Dev<->Dev steal + Normal->Dev 403 dev_sandbox
+    dev_a_fresh_ids = []
+    for _ in range(2):
+        st_f, out_f, _ = fish(dev_a)
+        st_k, out_k = dev_a.post('keep', {'catch': out_f['catch']})
+        dev_a_fresh_ids.append(out_k['fish'])
+
+    # Dev<->Dev steal (retry up to 6 times in case 34% net miss rolls, verifying stealWait==0 even on miss!)
+    dev_steal_ok = False
+    for _ in range(8):
+        st_s, out_s = dev_b.post('steal', {'owner': dev_a.user_id, 'fish': dev_a_fresh_ids[0]})
+        if st_s == 200 and out_s.get('ok'):
+            dev_steal_ok = True
+            break
+        check('Dev<->Dev net miss has 0s retry wait', st_s == 200 and out_s.get('miss') is True, f'{st_s} {out_s}')
+    check('Dev<->Dev steal succeeds with zero cooldown', dev_steal_ok, str(dev_steal_ok))
+
+    # 2) Strict Sandbox Isolation: Dev -> Normal MUST return 403 dev_sandbox!
+    st, out = dev_b.post('pond', {'user': norm_e.user_id})
+    check('Dev visiting Normal pond sees owner.isDev=False and raid.sandboxBlocked=True',
+          st == 200 and out.get('owner', {}).get('isDev') is False
+          and out.get('raid', {}).get('sandboxBlocked') is True, f'{st} {out}')
+    st, out = dev_b.post('steal', {'owner': norm_e.user_id, 'fish': norm_e_pond_ids[0]})
+    check('Dev->Normal steal is strictly forbidden with 403 dev_sandbox',
+          st == 403 and out.get('error') == 'dev_sandbox', f'{st} {out}')
+    st, out = dev_b.post('blast', {'owner': norm_e.user_id})
+    check('Dev->Normal blast is strictly forbidden with 403 dev_sandbox',
+          st == 403 and out.get('error') == 'dev_sandbox', f'{st} {out}')
+
+    # Give norm_f 3 real catches so norm_f is a full raid-qualified Normal player
+    for _ in range(3):
+        fish(norm_f)
+
+    # Normal -> Dev MUST ALSO return 403 dev_sandbox!
+    st, out = norm_f.post('pond', {'user': dev_a.user_id})
+    check('Normal visiting Dev pond sees owner.isDev=True and raid.sandboxBlocked=True',
+          st == 200 and out.get('owner', {}).get('isDev') is True
+          and out.get('raid', {}).get('sandboxBlocked') is True, f'{st} {out}')
+    st, out = norm_f.post('steal', {'owner': dev_a.user_id, 'fish': dev_a_fresh_ids[1]})
+    check('Normal->Dev steal is strictly forbidden with 403 dev_sandbox',
+          st == 403 and out.get('error') == 'dev_sandbox', f'{st} {out}')
+    st, out = norm_f.post('blast', {'owner': dev_a.user_id})
+    check('Normal->Dev blast is strictly forbidden with 403 dev_sandbox',
+          st == 403 and out.get('error') == 'dev_sandbox', f'{st} {out}')
+
+    # 3) Normal<->Normal preserves normal cooldowns!
+    st, out = norm_f.post('pond', {'user': norm_e.user_id})
+    check('Normal<->Normal pond visit has sandboxBlocked=False and blastWait=0 initially',
+          st == 200 and out.get('raid', {}).get('sandboxBlocked') is False
+          and out.get('raid', {}).get('blastWait') == 0, f'{st} {out}')
+    st, out = norm_f.post('blast', {'owner': norm_e.user_id})
+    check('Normal<->Normal first blast succeeds', st == 200 and len(out.get('dead', [])) >= 1, f'{st} {out}')
+    st, out = norm_f.post('pond', {'user': norm_e.user_id})
+    check('Normal<->Normal sets positive blastWait cooldown after blast',
+          st == 200 and out.get('raid', {}).get('blastWait', 0) > 3600, f'{st} {out}')
+    st, out = norm_f.post('blast', {'owner': norm_e.user_id})
+    check('Normal<->Normal consecutive blast is refused with 429 wait',
+          st == 429 and out.get('error') == 'wait', f'{st} {out}')
+
+    # 4) Mutual cook -> eat kinship gain + 1-click hospitality banquet + bilateral notices!
+    time.sleep(0.6)
+    st_f, out_f, _ = fish(norm_e)
+    st_c, out_c = norm_e.post('cook', {'catch': out_f['catch'], 'kitchen': 'taomilao'})
+    check('norm_e cooks a 5-star dish for guests', st_c == 200 and out_c.get('dish'), f'{st_c} {out_c}')
+    dish_e1 = out_c.get('dish')
+
+    # 1-click hospitality dish (no catch id needed, must NOT inflate landed leaderboard count!)
+    st_me_before, out_me_before = norm_f.post('me', {})
+    landed_before = out_me_before.get('all', {}).get('landed', 0)
+    st_h, out_h = norm_f.post('cook', {'kitchen': 'siji', 'hospitality': True, 'species': 'crucian'})
+    check('1-click hospitality banquet dish succeeds without consuming a landed catch',
+          st_h == 200 and out_h.get('dish') and out_h.get('hospitality') is True, f'{st_h} {out_h}')
+    dish_f1 = out_h.get('dish')
+    st_me_after, out_me_after = norm_f.post('me', {})
+    check('hospitality dish does not inflate landed catch count',
+          st_me_after == 200 and out_me_after.get('all', {}).get('landed') == landed_before,
+          f'{landed_before} vs {out_me_after.get("all")}')
+
+    # Mutual eating: norm_f eats norm_e's dish, and norm_e eats norm_f's hospitality dish!
+    st_e1, out_e1 = norm_f.post('eat', {'dish': dish_e1})
+    check('norm_f eats norm_e dish and gains kinship',
+          st_e1 == 200 and out_e1.get('hearts', 0) > 0 and out_e1.get('kinship', 0) >= 8, f'{st_e1} {out_e1}')
+    st_e2, out_e2 = norm_e.post('eat', {'dish': dish_f1})
+    check('norm_e mutually eats norm_f hospitality dish and shared kinship compounds',
+          st_e2 == 200 and out_e2.get('hearts', 0) > 0 and out_e2.get('kinship', 0) > out_e1.get('kinship', 0),
+          f'{st_e2} {out_e2}')
+
+    # Check host pond view exposes recentGuests & kinFriends
+    st_p, out_p = norm_e.post('pond', {})
+    check('own pond exposes recentGuests with eater name and kinship',
+          st_p == 200 and any(g.get('name') == norm_f_name and g.get('kinship', 0) >= 14 for g in out_p.get('recentGuests', [])),
+          str(out_p.get('recentGuests')))
+    check('own pond exposes kinFriends summary',
+          st_p == 200 and any(kf.get('name') == norm_f_name and kf.get('kinship', 0) >= 14 for kf in out_p.get('kinFriends', [])),
+          str(out_p.get('kinFriends')))
+
+    # Verify bilateral history notices:
+    # - dev_b has my_steal & my_blast (with seen=1 so unseen stays 0!)
+    st_me_db, out_me_db = dev_b.post('me', {})
+    check('actor outbound notices (my_steal/my_blast) have seen=1 and do not spam unseen count',
+          st_me_db == 200 and out_me_db.get('unseen') == 0, f'{st_me_db} {out_me_db}')
+    st_nb, out_nb = dev_b.post('notices', {})
+    nb_list = out_nb.get('notices', []) if st_nb == 200 else []
+    my_steal_n = next((n for n in nb_list if n.get('kind') == 'my_steal'), None)
+    my_blast_n = next((n for n in nb_list if n.get('kind') == 'my_blast'), None)
+    check('raider receives my_steal actor history notice with target & species & seen=1',
+          bool(my_steal_n) and my_steal_n.get('seen') == 1
+          and my_steal_n.get('data', {}).get('target') == dev_a_name
+          and bool(my_steal_n.get('data', {}).get('species')),
+          str(my_steal_n))
+    check('blaster receives my_blast actor history notice with target & count & seen=1',
+          bool(my_blast_n) and my_blast_n.get('seen') == 1
+          and my_blast_n.get('data', {}).get('target') == dev_a_name
+          and my_blast_n.get('data', {}).get('count', 0) >= 1,
+          str(my_blast_n))
+
+    # - dev_a received victim notices ('stolen' & 'blasted' with seen=0)
+    st_na, out_na = dev_a.post('notices', {})
+    na_kinds = {n.get('kind') for n in out_na.get('notices', [])} if st_na == 200 else set()
+    check('victim dev_a receives stolen and blasted notices',
+          'stolen' in na_kinds and 'blasted' in na_kinds, str(na_kinds))
+
+    # - norm_e and norm_f BOTH have 'meal' (host notice, seen=0) AND 'my_meal' (actor history, seen=1)!
+    st_ne, out_ne = norm_e.post('notices', {})
+    ne_list = out_ne.get('notices', []) if st_ne == 200 else []
+    ne_meal = next((n for n in ne_list if n.get('kind') == 'meal'), None)
+    ne_my_meal = next((n for n in ne_list if n.get('kind') == 'my_meal'), None)
+    check('norm_e receives host meal notice (seen=0) when norm_f eats',
+          bool(ne_meal) and ne_meal.get('seen') == 0 and ne_meal.get('data', {}).get('by') == norm_f_name,
+          str(ne_meal))
+    check('norm_e receives actor my_meal notice (seen=1) when eating at norm_f pond',
+          bool(ne_my_meal) and ne_my_meal.get('seen') == 1
+          and ne_my_meal.get('data', {}).get('target') == norm_f_name
+          and ne_my_meal.get('data', {}).get('hearts', 0) > 0,
+          str(ne_my_meal))
+
+    st_nf, out_nf = norm_f.post('notices', {})
+    nf_list = out_nf.get('notices', []) if st_nf == 200 else []
+    nf_meal = next((n for n in nf_list if n.get('kind') == 'meal'), None)
+    nf_my_meal = next((n for n in nf_list if n.get('kind') == 'my_meal'), None)
+    nf_my_blast = next((n for n in nf_list if n.get('kind') == 'my_blast'), None)
+    check('norm_f receives both host meal (seen=0), actor my_meal (seen=1), and actor my_blast (seen=1)',
+          bool(nf_meal) and nf_meal.get('seen') == 0
+          and bool(nf_my_meal) and nf_my_meal.get('seen') == 1 and nf_my_meal.get('data', {}).get('target') == norm_e_name
+          and bool(nf_my_blast) and nf_my_blast.get('seen') == 1 and nf_my_blast.get('data', {}).get('target') == norm_e_name,
+          str([n.get('kind') for n in nf_list]))
+
+    # Verify Postgres / Neon HTTP SQL translation & schema evolutions include presence.is_dev
+    import cloud_store_slimshi as CS
+    check('PG_EVOLUTIONS includes idempotent presence.is_dev column',
+          any('presence' in s and 'is_dev' in s and 'IF NOT EXISTS' in s for s in CS.PG_EVOLUTIONS),
+          str(CS.PG_EVOLUTIONS))
+    check('SQLITE_EVOLUTIONS includes presence.is_dev column',
+          any('ALTER TABLE presence ADD COLUMN is_dev' in s for s in CS.SQLITE_EVOLUTIONS),
+          str(CS.SQLITE_EVOLUTIONS))
+    pg_q, pg_ret = CS._sqlite_to_pg_numbered(
+        "INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)"
+    )
+    check('Neon HTTP SQL numbered translator handles seen=1 actor notice INSERT RETURNING id',
+          pg_ret is True and '$1,$2,$3,$4,1' in pg_q and pg_q.endswith('RETURNING id'),
+          f'{pg_q} ret={pg_ret}')
+    time.sleep(0.6)
+
     # --- protocol
     # hooking faster than fish bite
     codes = [a.post('hook', catch_valid(a))[0] for _ in range(16)]
@@ -373,21 +614,33 @@ def main():
 
 
 def serve():
+    global URL
     import socket
-    with socket.socket() as so:
-        if so.connect_ex(('127.0.0.1', int(URL.rsplit(':', 1)[1].strip('/')))) == 0:
-            raise SystemExit('port is already in use: pick a free one, or pass --running')
-    """Start our own server on the port in URL with an empty records folder; stop it after."""
     import shutil
     import subprocess
     import tempfile
-    port = URL.rsplit(':', 1)[1].strip('/')
-    data = tempfile.mkdtemp(prefix='fida_api_test_', suffix='_slimshi')
+    port = int(URL.rsplit(':', 1)[1].strip('/'))
+    with socket.socket() as so:
+        if so.connect_ex(('127.0.0.1', port)) == 0:
+            if '--url' in sys.argv:
+                raise SystemExit('port is already in use: pick a free one, or pass --running')
+            with socket.socket() as free_so:
+                free_so.bind(('127.0.0.1', 0))
+                port = free_so.getsockname()[1]
+            URL = f'http://127.0.0.1:{port}'
+    """Start our own server on the port in URL with an empty records folder; stop it after."""
     game = GAME
     if '--game' in sys.argv:
         game = sys.argv[sys.argv.index('--game') + 1]
-    env = dict(os.environ, FIDA_TICKET_TTL_SLIMSHI='5')
-    p = subprocess.Popen([sys.executable, os.path.join(game, 'tools_slimshi', 'serve_slimshi.py'), port, '127.0.0.1',
+    work_root = os.path.join(game, 'tmp_work_slimshi', 'w4_social_slimshi')
+    os.makedirs(work_root, exist_ok=True)
+    data = tempfile.mkdtemp(prefix='fida_api_test_', suffix='_slimshi', dir=work_root)
+    env = dict(
+        os.environ,
+        FIDA_TICKET_TTL_SLIMSHI='5',
+        PYTHONPYCACHEPREFIX=os.path.join(work_root, 'pycache'),
+    )
+    p = subprocess.Popen([sys.executable, os.path.join(game, 'tools_slimshi', 'serve_slimshi.py'), str(port), '127.0.0.1',
                           '--social', '--data', data], env=env)
     for _ in range(50):
         try:

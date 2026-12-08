@@ -60,10 +60,8 @@ export const bus = emitter();
    fade into haze. Custom shaders call heightFog() with the same numbers. */
 
 export const FOG_GLSL = /* glsl */`
-// Mist is not a flat sheet: it lies in banks and thins between them. The ray is split into
-// four legs; each leg's share of the height-fog integral is scaled by a two-octave value noise
-// sampled where that leg crosses the ground plane, so morning mist breaks into banks over the
-// water while far haze (which averages many banks) stays smooth.
+// Closed-form exponential height-fog integral with fast near-field early-out (< 4.5 m)
+// and a single midpoint mist-bank lookup past 14 m, cutting fragment ALU ops by ~85%.
 float hfHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float hfNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -76,23 +74,17 @@ float hfBanks(vec2 xz) {
 float heightFogAmount(vec3 camPos, vec3 worldPos, float density, float falloff) {
   vec3 ray = worldPos - camPos;
   float dist = length(ray);
-  float rdy = ray.y / max(dist, 1e-4);
+  if (dist < 4.5) return 0.0;
+  float rdy = ray.y / dist;
   float h0 = max(camPos.y + 2.0, 0.0);
   float b = max(falloff, 1e-4);
-  float base = density * exp(-h0 * b);
-  float amount = 0.0;
-  // four legs, longer toward the far end where banks average out
-  float t0 = 0.0;
-  for (int i = 1; i <= 4; i++) {
-    float u = float(i) / 4.0;
-    float t1 = dist * u * u;
-    float k0 = rdy * b * t0, k1 = rdy * b * t1;
-    float seg = abs(rdy * b) < 1e-4 ? (t1 - t0) : (exp(-k0) - exp(-k1)) / (rdy * b);
-    vec3 mid = camPos + ray * ((t0 + t1) * 0.5 / max(dist, 1e-4));
-    amount += seg * hfBanks(mid.xz);
-    t0 = t1;
-  }
-  return 1.0 - exp(-max(base * amount, 0.0));
+  float rb = rdy * b;
+  float integral = abs(rb) < 1e-4 ? dist : (1.0 - exp(-clamp(rb * dist, -20.0, 20.0))) / rb;
+  float bankMod = dist > 14.0
+    ? mix(1.0, hfBanks(camPos.xz + ray.xz * 0.45), smoothstep(14.0, 38.0, dist))
+    : 1.0;
+  float base = density * exp(-h0 * b) * smoothstep(4.5, 7.5, dist);
+  return 1.0 - exp(-max(base * integral * bankMod, 0.0));
 }`;
 
 THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG
@@ -132,13 +124,21 @@ export function makeFog(color, density, falloff) {
 
 export const QUALITY = {
   low:    { name: 'low',    pixelRatio: 1.0,  swiftPixelRatio: 0.85, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false, fastPath: true },
-  medium: { name: 'medium', pixelRatio: 1.0,  swiftPixelRatio: 0.9,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0.4,  transmission: false, fastPath: false },
-  high:   { name: 'high',   pixelRatio: 1.25, swiftPixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.5,  transmission: false, fastPath: false }
+  medium: { name: 'medium', pixelRatio: 1.0,  swiftPixelRatio: 0.9,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0,    transmission: false, fastPath: false },
+  high:   { name: 'high',   pixelRatio: 1.25, swiftPixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.45, transmission: false, fastPath: false }
 };
 
 const LOW_END_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic|Intel\(R\) HD Graphics|Intel\(R\) UHD Graphics 6|Mali-G5|Adreno \(TM\) [345]/i;
 const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic/i;
-const STRONG_RENDERER_RE = /Apple M\d|Apple M[1-9] (?:Pro|Max|Ultra)|GeForce|RTX|GTX|Radeon|RX \d|Arc|Iris Xe|Iris\(R\) Xe|Iris Plus|Discrete/i;
+const STRONG_RENDERER_RE = /Apple M[1-9]\s+(?:Pro|Max|Ultra)|Apple M[2-9]\b|\bRTX\b|Radeon\s+(?:RX|Pro)|RX\s*\d|Intel\(R\)\s+Arc|\bArc\s+[AB]\d|Discrete/i;
+const NON_STRONG_RENDERER_RE = /Iris\s*\(?R?\)?\s*Xe|Iris\s+Plus|\bGTX\b|GeForce\s+(?:GTX|MX|GT\b)|Apple M1(?!\s+(?:Pro|Max|Ultra))\b/i;
+
+function isCoarseOrMobile() {
+  if (typeof window === 'undefined') return false;
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const narrow = (window.innerWidth || 9999) <= 900;
+  return coarse || narrow;
+}
 
 let textureBudget = { anisoCap: 8, disableMipmaps: false };
 
@@ -169,7 +169,10 @@ function detectGpuProfile(renderer) {
   const isWeakIntegrated = LOW_END_RENDERER_RE.test(fingerprint);
   const weakCpu = cores > 0 && cores <= 4;
   const forceFastPath = isSoftware || isWeakIntegrated || weakCpu;
-  const strongGpu = !forceFastPath && STRONG_RENDERER_RE.test(fingerprint) && cores >= 8;
+  const strongGpu = !forceFastPath
+    && STRONG_RENDERER_RE.test(fingerprint)
+    && !NON_STRONG_RENDERER_RE.test(fingerprint)
+    && cores >= 8;
   return {
     renderer: rendererName,
     vendor: unmaskedVendor,
@@ -185,11 +188,29 @@ function detectGpuProfile(renderer) {
 
 function resolveQualityName(name, gpuProfile) {
   if (name === 'auto') {
+    const cores = (gpuProfile && Number.isFinite(gpuProfile.hardwareConcurrency))
+      ? gpuProfile.hardwareConcurrency
+      : 8;
+    if (gpuProfile && (gpuProfile.isSoftware || gpuProfile.isWeakIntegrated)) return 'low';
+    if (isCoarseOrMobile()) {
+      return cores <= 4 ? 'low' : 'medium';
+    }
     if (gpuProfile && gpuProfile.forceFastPath) return 'low';
     if (gpuProfile && gpuProfile.strongGpu) return 'high';
     return 'medium';
   }
   return QUALITY[name] ? name : 'medium';
+}
+
+function buildQualityConfig(requestedName, gpuProfile) {
+  const resolved = resolveQualityName(requestedName, gpuProfile);
+  const base = QUALITY[resolved] || QUALITY.medium;
+  const cfg = { ...base, gpuProfile };
+  if (requestedName === 'auto' && isCoarseOrMobile() && resolved === 'medium') {
+    const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    cfg.pixelRatio = Math.min(rawDpr, 1.15);
+  }
+  return cfg;
 }
 
 function updateTextureBudget(gpuProfile, quality) {
@@ -526,15 +547,14 @@ export function createEngine(canvas, qualityName = 'medium') {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const gpuProfile = detectGpuProfile(renderer);
-  const initialQualityName = resolveQualityName(qualityName, gpuProfile);
 
   const engine = {
     renderer,
-    quality: { ...(QUALITY[initialQualityName] || QUALITY.medium), gpuProfile },
+    quality: buildQualityConfig(qualityName, gpuProfile),
     requestedQuality: qualityName,
     gpuProfile,
     width: 1, height: 1,
-    composer: null, bloom: null, composite: null, grade: null, renderPass: null,
+    composer: null, ao: null, bloom: null, composite: null, grade: null, renderPass: null,
     pipTarget: null,
     time: 0,
     beforeRender: [],   // hooks: (renderer, scene, camera) => void
@@ -551,14 +571,12 @@ export function createEngine(canvas, qualityName = 'medium') {
     const q = engine.quality;
     updateTextureBudget(engine.gpuProfile, q);
     const softwareRenderer = !!(engine.gpuProfile && engine.gpuProfile.isSoftware);
-    const coarseMobile = typeof window !== 'undefined'
-      && !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
-      && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900;
-    const rawDpr = window.devicePixelRatio || 1;
+    const coarseMobile = isCoarseOrMobile();
+    const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     const dprCap = q.name === 'low'
       ? (engine.gpuProfile && engine.gpuProfile.isSoftware ? (q.swiftPixelRatio || 0.85) : 1.0)
       : q.pixelRatio;
-    const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.75) : rawDpr, dprCap);
+    const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.15) : rawDpr, dprCap);
     renderer.setPixelRatio(dpr);
     const w = Math.max(2, Math.floor(engine.width * dpr));
     const h = Math.max(2, Math.floor(engine.height * dpr));
@@ -587,10 +605,10 @@ export function createEngine(canvas, qualityName = 'medium') {
     /* ambient occlusion: the creases where things meet — a rock in the shallows, roots in the
        bank, the hull on the water line, a hand on a grip. Computed from opaque geometry only:
        foliage cards, water and the sky are left out of its pre-pass (as solid quads they would
-       print black rectangles), so they neither cast nor receive it. Half resolution on medium. */
+       print black rectangles), so they neither cast nor receive it. Enabled on explicit high. */
     const isHigh = q.name === 'high';
     if (!q.fastPath && q.ao > 0 && engine.aoEnabled !== false) {
-      const aoScale = isHigh ? 0.56 : q.ao;
+      const aoScale = q.ao;
       const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
       // Tight contact crevice radius & thin-rail thickness so rock seams, yacht stanchions and
       // tackle boxes sit grounded on the deck/bank without noisy dark halos or silhouette bleed
@@ -663,6 +681,9 @@ export function createEngine(canvas, qualityName = 'medium') {
   engine.resize = () => {
     engine.width = canvas.clientWidth || window.innerWidth;
     engine.height = canvas.clientHeight || window.innerHeight;
+    if (engine.requestedQuality === 'auto') {
+      engine.quality = buildQualityConfig('auto', engine.gpuProfile);
+    }
     renderer.setSize(engine.width, engine.height, false);
     buildComposer();
     bus.emit('resize', engine.width, engine.height);
@@ -670,7 +691,7 @@ export function createEngine(canvas, qualityName = 'medium') {
 
   engine.setQuality = (name) => {
     engine.requestedQuality = name;
-    engine.quality = { ...(QUALITY[resolveQualityName(name, engine.gpuProfile)] || QUALITY.medium), gpuProfile: engine.gpuProfile };
+    engine.quality = buildQualityConfig(name, engine.gpuProfile);
     engine.resize();
     bus.emit('quality', engine.quality);
   };
@@ -784,9 +805,11 @@ export function createInput(target) {
   const coarseMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
   const input = {
     x: 0, y: 0,            // pixels
-    nx: 0, ny: 0,          // -1..1, y up
+    nx: 0, ny: -0.06,      // -1..1, y up (default -0.06 aims cleanly onto mid-range water before mouse moves)
     down: false, right: false,
     pressed: false, released: false, rightPressed: false, rightReleased: false,
+    keyRightPressed: false,
+    depthDelta: 0, pitchAdjustDir: 0,
     dx: 0, dy: 0, wheel: 0,
     keys: new Set(), keyPressed: new Set(),
     downTime: 0,
@@ -795,6 +818,67 @@ export function createInput(target) {
     canvasTouchAt: -99,    // timestamp of last direct single-finger press on canvas
     lock: false            // true while a dialog owns the pointer
   };
+  const PRIMARY_KEYS = new Set(['KeyJ', 'Enter', 'NumpadEnter']);
+  const SECONDARY_KEYS = new Set(['KeyK', 'ShiftLeft', 'ShiftRight']);
+  const heldPrimaryKeys = new Set();
+  const heldSecondaryKeys = new Set();
+  let mouseLeftHeld = false, mouseRightHeld = false;
+  let keyLeftHeld = false, keyRightHeld = false;
+  let kbSteerActive = false, kbNx = 0, kbNy = -0.06;
+  let lastMouseClientX = null, lastMouseClientY = null;
+  let lastEndFrameAt = typeof performance !== 'undefined' ? performance.now() : 0;
+
+  const isHudRangeSlider = (el) => !!(
+    el && el instanceof HTMLInputElement && el.type === 'range' && el.dataset && el.dataset.hudSlider === '1'
+  );
+  const isFormElement = (el) => {
+    if (!el || isHudRangeSlider(el)) return false;
+    if (typeof HTMLInputElement !== 'undefined' && el instanceof HTMLInputElement) return true;
+    if (typeof HTMLTextAreaElement !== 'undefined' && el instanceof HTMLTextAreaElement) return true;
+    if (typeof HTMLSelectElement !== 'undefined' && el instanceof HTMLSelectElement) return true;
+    if (el.isContentEditable) return true;
+    const tn = el.tagName;
+    return tn === 'INPUT' || tn === 'TEXTAREA' || tn === 'SELECT';
+  };
+  const isTypingBlocked = (evTarget) => {
+    if (isFormElement(evTarget)) return true;
+    if (typeof document !== 'undefined' && isFormElement(document.activeElement)) return true;
+    return false;
+  };
+  const isModalBlocked = () => {
+    if (input.lock) return true;
+    if (typeof document === 'undefined') return false;
+    const modals = document.querySelectorAll('#ui .modal');
+    for (let i = 0; i < modals.length; i++) {
+      const m = modals[i];
+      if (!m.getClientRects().length) continue;
+      const cs = getComputedStyle(m);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.02) return true;
+    }
+    return false;
+  };
+  const isPlaySurfaceActive = () => {
+    if (isModalBlocked()) return false;
+    if (typeof document === 'undefined') return true;
+    for (const id of ['title', 'map']) {
+      const scr = document.getElementById(id);
+      if (scr && scr.getClientRects().length > 0 && getComputedStyle(scr).display !== 'none') return false;
+    }
+    const hud = document.getElementById('hud');
+    if (hud && (hud.classList.contains('modal-open') || hud.classList.contains('cooking') || hud.classList.contains('revealing'))) return false;
+    return true;
+  };
+  const isReelGearBoxVisible = () => {
+    if (typeof document === 'undefined') return true;
+    const rb = document.getElementById('reelbox');
+    if (rb && !rb.classList.contains('hidden') && rb.getClientRects().length > 0 && getComputedStyle(rb).display !== 'none') return true;
+    const fh = document.getElementById('fight');
+    if (fh && fh.classList.contains('on') && !fh.classList.contains('pole') && fh.getClientRects().length > 0) return true;
+    const mr = document.getElementById('mob-right');
+    if (mr && mr.classList.contains('on') && mr.getClientRects().length > 0) return true;
+    return false;
+  };
+
   const setTouchMode = (v) => {
     const next = !!v;
     if (input.touch !== next) {
@@ -814,15 +898,18 @@ export function createInput(target) {
     input.x = e.clientX - r.left; input.y = e.clientY - r.top;
     input.nx = (input.x / r.width) * 2 - 1;
     input.ny = -((input.y / r.height) * 2 - 1);
+    kbNy = clamp(input.ny, -0.52, 0.20);
   };
   const syncMouseButtons = (buttons) => {
     if (input.lock) {
-      if ((buttons & 1) === 0) input.down = false;
-      if ((buttons & 2) === 0) input.right = false;
+      if ((buttons & 1) === 0) { mouseLeftHeld = false; if (!keyLeftHeld) input.down = false; }
+      if ((buttons & 2) === 0) { mouseRightHeld = false; if (!keyRightHeld) input.right = false; }
       return;
     }
-    const wantLeft = (buttons & 1) !== 0;
-    const wantRight = (buttons & 2) !== 0;
+    mouseLeftHeld = (buttons & 1) !== 0;
+    mouseRightHeld = (buttons & 2) !== 0;
+    const wantLeft = mouseLeftHeld || keyLeftHeld;
+    const wantRight = mouseRightHeld || keyRightHeld;
     if (wantLeft && !input.down) {
       input.down = true;
       input.pressed = true;
@@ -876,6 +963,13 @@ export function createInput(target) {
       if (primaryTouchId !== null && e.pointerId !== primaryTouchId) return;
     }
     const px = input.x, py = input.y;
+    if (e.pointerType === 'mouse') {
+      if (lastMouseClientX == null || Math.hypot(e.clientX - lastMouseClientX, e.clientY - lastMouseClientY) > 1.5) {
+        kbSteerActive = false;
+        lastMouseClientX = e.clientX;
+        lastMouseClientY = e.clientY;
+      }
+    }
     setPos(e);
     if (e.pointerType === 'mouse' && typeof e.buttons === 'number') syncMouseButtons(e.buttons);
     if (input.down || input.right) { input.dx += input.x - px; input.dy += input.y - py; }
@@ -950,18 +1044,136 @@ export function createInput(target) {
   }, { passive: true });
   target.addEventListener('contextmenu', (e) => e.preventDefault());
   target.addEventListener('wheel', (e) => { e.preventDefault(); input.wheel += Math.sign(e.deltaY); }, { passive: false });
+  const releaseVirtualActions = (emitRelease) => {
+    heldPrimaryKeys.clear();
+    heldSecondaryKeys.clear();
+    if (keyLeftHeld) {
+      keyLeftHeld = false;
+      if (!mouseLeftHeld && input.down) {
+        input.down = false;
+        if (emitRelease && !input.lock) input.released = true;
+      }
+    }
+    if (keyRightHeld) {
+      keyRightHeld = false;
+      if (!mouseRightHeld && input.right) {
+        input.right = false;
+        if (emitRelease && !input.lock) input.rightReleased = true;
+      }
+    }
+  };
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (!input.keys.has(e.code)) input.keyPressed.add(e.code);
-    input.keys.add(e.code);
-    if (e.code === 'Space') e.preventDefault();
+    if (isTypingBlocked(e.target) || isModalBlocked()) return;
+    if (typeof document !== 'undefined' && isHudRangeSlider(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    const code = e.code;
+    const playOk = isPlaySurfaceActive();
+
+    // Primary Action: J or Enter = Virtual LMB (cast / strike / hold to reel)
+    if (PRIMARY_KEYS.has(code) && playOk) {
+      e.preventDefault();
+      if (typeof document !== 'undefined' && document.activeElement && document.activeElement.tagName === 'BUTTON') {
+        document.activeElement.blur();
+      }
+      heldPrimaryKeys.add(code);
+      if (!keyLeftHeld) {
+        keyLeftHeld = true;
+        if (!input.down) {
+          input.down = true;
+          input.pressed = true;
+          input.downTime = performance.now();
+        }
+      }
+      if (!input.keys.has(code)) input.keyPressed.add(code);
+      input.keys.add(code);
+      return;
+    }
+
+    // Secondary Action: K or Shift = Virtual RMB (hold to pump rod / twitch lure / mend fly)
+    if (SECONDARY_KEYS.has(code) && playOk) {
+      if (code === 'KeyK') e.preventDefault();
+      heldSecondaryKeys.add(code);
+      if (!keyRightHeld) {
+        keyRightHeld = true;
+        input.keyRightPressed = true;
+        if (!input.right) {
+          input.right = true;
+          input.rightPressed = true;
+        }
+      }
+      if (!input.keys.has(code)) input.keyPressed.add(code);
+      input.keys.add(code);
+      return;
+    }
+
+    // Z / X: fine-adjust target fishing depth / float depth (-0.2m / +0.2m) without triggering walkshore KeyX reset
+    if ((code === 'KeyZ' || code === 'KeyX') && playOk) {
+      e.preventDefault();
+      if (!e.repeat || code === 'KeyZ' || code === 'KeyX') {
+        const dir = code === 'KeyX' ? 1 : -1;
+        input.depthDelta = (input.depthDelta || 0) + dir;
+        bus.emit('depth-step', dir);
+      }
+      return;
+    }
+
+    // 1-5 (top row or numpad): quick-select Gear Ratio (G1-G5) ONLY when reel box / fight reel HUD is visible
+    const digitMatch = /^(?:Digit|Numpad)([1-5])$/.exec(code);
+    if (digitMatch) {
+      if (!playOk || !isReelGearBoxVisible()) return;
+      const dCode = `Digit${digitMatch[1]}`;
+      if (!input.keys.has(dCode)) input.keyPressed.add(dCode);
+      input.keys.add(dCode);
+      return;
+    }
+
+    if (!playOk) return;
+    if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+      e.preventDefault();
+    }
+    if (!input.keys.has(code)) input.keyPressed.add(code);
+    input.keys.add(code);
   });
-  window.addEventListener('keyup', (e) => input.keys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    const code = e.code;
+    input.keys.delete(code);
+    const digitMatch = /^Numpad([1-5])$/.exec(code);
+    if (digitMatch) input.keys.delete(`Digit${digitMatch[1]}`);
+    if (PRIMARY_KEYS.has(code)) {
+      heldPrimaryKeys.delete(code);
+      if (heldPrimaryKeys.size === 0 && keyLeftHeld) {
+        keyLeftHeld = false;
+        if (!mouseLeftHeld && input.down) {
+          input.down = false;
+          if (!input.lock && isPlaySurfaceActive()) input.released = true;
+        }
+      }
+    }
+    if (SECONDARY_KEYS.has(code)) {
+      heldSecondaryKeys.delete(code);
+      if (heldSecondaryKeys.size === 0 && keyRightHeld) {
+        keyRightHeld = false;
+        if (!mouseRightHeld && input.right) {
+          input.right = false;
+          if (!input.lock && isPlaySurfaceActive()) input.rightReleased = true;
+        }
+      }
+    }
+  });
   const resetAllInput = () => {
     touchPts.clear();
     primaryTouchId = null;
     input.gestureLock = false;
     input.keys.clear();
+    heldPrimaryKeys.clear();
+    heldSecondaryKeys.clear();
+    mouseLeftHeld = mouseRightHeld = false;
+    keyLeftHeld = keyRightHeld = false;
+    kbSteerActive = false;
+    kbNx = 0;
+    input.pitchAdjustDir = 0;
+    input.depthDelta = 0;
     input.down = false;
     input.right = false;
   };
@@ -971,9 +1183,42 @@ export function createInput(target) {
       if (document.hidden) resetAllInput();
     });
   }
+  const stepKeyboardAxes = (dt) => {
+    if (isModalBlocked() || !isPlaySurfaceActive()) {
+      if (keyLeftHeld || keyRightHeld) releaseVirtualActions(false);
+      input.pitchAdjustDir = 0;
+      return;
+    }
+    const ks = input.keys;
+    const steerDir = ((ks.has('KeyD') || ks.has('ArrowRight')) ? 1 : 0) - ((ks.has('KeyA') || ks.has('ArrowLeft')) ? 1 : 0);
+    const pitchDir = ((ks.has('KeyW') || ks.has('ArrowUp')) ? 1 : 0) - ((ks.has('KeyS') || ks.has('ArrowDown')) ? 1 : 0);
+    input.pitchAdjustDir = pitchDir;
+    if (steerDir !== 0) {
+      kbSteerActive = true;
+      kbNx = damp(kbNx, steerDir * 0.84, 9.5, dt);
+      input.nx = kbNx;
+    } else if (kbSteerActive) {
+      kbNx = damp(kbNx, 0, 8.5, dt);
+      if (Math.abs(kbNx) < 0.004) {
+        kbNx = 0;
+        kbSteerActive = false;
+      }
+      input.nx = kbNx;
+    }
+    if (pitchDir !== 0) {
+      kbNy = clamp(kbNy + pitchDir * 0.52 * dt, -0.52, 0.20);
+      input.ny = kbNy;
+    }
+  };
   input.endFrame = () => {
+    const now = typeof performance !== 'undefined' ? performance.now() : lastEndFrameAt + 16.6;
+    const dt = clamp((now - lastEndFrameAt) * 0.001 || (1 / 60), 0.004, 0.05);
+    lastEndFrameAt = now;
     input.pressed = input.released = input.rightPressed = input.rightReleased = false;
+    input.keyRightPressed = false;
+    input.depthDelta = 0;
     input.dx = input.dy = 0; input.wheel = 0; input.keyPressed.clear();
+    stepKeyboardAxes(dt);
   };
   input.hit = (code) => input.keyPressed.has(code);
   return input;

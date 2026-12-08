@@ -422,6 +422,16 @@ export const ROD_MAT = {
   }
 };
 
+/* Shared geometry cache for repeated unit collars, torus rings & pole nodes (NewProg = 0, zero redundant allocations) */
+const sharedGeoCache = new Map();
+function cachedGeo(key, build) {
+  if (sharedGeoCache.has(key)) return sharedGeoCache.get(key);
+  const g = build();
+  g.userData.shared = true;
+  sharedGeoCache.set(key, g);
+  return g;
+}
+
 /* a turned part along +y: profile [[r, y], ...] */
 function turned(profile, mat, seg = 28) {
   const m = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat);
@@ -484,22 +494,27 @@ function guide({ ring, height, blankR, rAt, wrapMat, goldTrimMat, frameMat, inse
   const feet = single ? [fz] : [fz, -fz];
   const zRing = leanFwd * height;
   if (snake) {
-    // a snake guide: a wire spiral of 1.5 turns, leading along the blank, the ends dropping to the feet
-    const N = 34, pts = [];
+    // Classic English double-foot chrome wire snake guide: crisp 2-turn teardrop helix leading smoothly to whipped feet
+    const N = 40, pts = [];
     for (let i = 0; i <= N; i++) {
-      const u = i / N, a = -Math.PI / 2 + u * Math.PI * 3;
-      pts.push(new THREE.Vector3(Math.cos(a) * R, height + Math.sin(a) * R, -fz * 0.42 + u * fz * 0.84));
+      const u = i / N, a = -Math.PI / 2 + u * Math.PI * 4;
+      const arch = 0.88 + 0.14 * Math.sin(u * Math.PI);
+      pts.push(new THREE.Vector3(Math.cos(a) * R * 0.96, height * arch + Math.sin(a) * R, -fz * 0.48 + u * fz * 0.96));
     }
     const c = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 48, Math.max(0.0003, R * 0.13), 6, false), frameMat));
-    const w = Math.max(0.0004, R * 0.16);
-    g.add(strut(pts[0], new THREE.Vector3(0, rAt(-fz * 0.42) + 0.0002, -fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat));
-    g.add(strut(pts[N], new THREE.Vector3(0, rAt(fz * 0.42) + 0.0002, fz * 0.42), w, w * 1.6, w * 0.7, w * 1.1, frameMat));
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 52, Math.max(0.00032, R * 0.135), 7, false), frameMat));
+    const w = Math.max(0.00042, R * 0.165);
+    g.add(strut(pts[0], new THREE.Vector3(0, rAt(-fz * 0.48) + 0.00022, -fz * 0.48), w, w * 1.65, w * 0.72, w * 1.12, frameMat));
+    g.add(strut(pts[N], new THREE.Vector3(0, rAt(fz * 0.48) + 0.00022, fz * 0.48), w, w * 1.65, w * 0.72, w * 1.12, frameMat));
   } else {
     // Frame ring + bevelled inner seat flange + recessed deep obsidian mirror-gloss Fuji SiC ceramic insert
-    const fr = new THREE.Mesh(new THREE.TorusGeometry(R - ft, ft, 10, 30), frameMat);
-    const frBezel = new THREE.Mesh(new THREE.TorusGeometry(R - 1.55 * ft, ft * 0.52, 8, 28), frameMat);
-    const ins = new THREE.Mesh(new THREE.TorusGeometry(R - 1.92 * ft - it, it * 1.08, 12, 32), insertMat);
+    const qR = Math.round(R * 20000);
+    const frGeo = cachedGeo(`gfr_${qR}`, () => new THREE.TorusGeometry(R - ft, ft, 10, 30));
+    const bzGeo = cachedGeo(`gbz_${qR}`, () => new THREE.TorusGeometry(R - 1.55 * ft, ft * 0.52, 8, 28));
+    const inGeo = cachedGeo(`gin_${qR}`, () => new THREE.TorusGeometry(R - 1.92 * ft - it, it * 1.08, 12, 32));
+    const fr = new THREE.Mesh(frGeo, frameMat);
+    const frBezel = new THREE.Mesh(bzGeo, frameMat);
+    const ins = new THREE.Mesh(inGeo, insertMat);
     fr.position.set(0, height, zRing);
     frBezel.position.set(0, height, zRing);
     ins.position.set(0, height, zRing);
@@ -662,17 +677,25 @@ export function createRod(spec) {
   const wrapMat = ROD_MAT.wrap(spec.wrapColor || visual.wrapColor || (kind === 'fly' ? 0x263822 : kind === 'conv' ? 0x2b1014 : 0x161c28));
   const goldTrimMat = ROD_MAT.goldTrim(trimColor);
   const shapesExtra = [];
-  /* a hook keeper: a wire loop on a short leg whose foot is whipped to the blank with thread;
-     the loop stands in the plane of the rod, its lowest point clear of the blank */
+  /* a hook keeper: a wire loop / vintage spool-ring on a short leg whose foot is whipped to the blank
+     with silk thread and twin 24K gold trim collars; stands cleanly clear of the blank */
   function keeperAt(parent, ky, sd, rk) {
-    const wr = T_([[rk * 1.0 + 0.0002, ky - 0.0045], [rk + 0.00045, ky - 0.004], [rk + 0.00045, ky + 0.0025], [rk + 0.0002, ky + 0.003]], wrapMat, 16);
-    parent.add(wr);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.006, 0.00045), frameMat);
-    foot.position.set(0, ky - 0.001, sd * (rk + 0.00045)); parent.add(foot);
-    const RL = 0.0026, wire = 0.00055;
-    const c = new THREE.Vector3(0, ky + 0.0042, sd * (rk + 0.0016 + RL));
-    parent.add(strut(new THREE.Vector3(0, ky + 0.0015, sd * (rk + 0.0006)), new THREE.Vector3(0, c.y - RL * 0.6, sd * (rk + 0.0016 + RL * 0.25)), 0.0011, 0.0009, 0.0006, 0.0005, frameMat));
-    const loop = new THREE.Mesh(new THREE.TorusGeometry(RL, wire, 6, 18), frameMat);
+    const wr = T_([[rk * 1.0 + 0.0002, ky - 0.0052], [rk + 0.00052, ky - 0.0044], [rk + 0.00052, ky + 0.0032], [rk + 0.0002, ky + 0.0040]], wrapMat, 18);
+    const kt1 = T_([[rk + 0.00055, ky - 0.0046], [rk + 0.00062, ky - 0.0042], [rk + 0.00062, ky - 0.0032], [rk + 0.00055, ky - 0.0028]], goldTrimMat, 18);
+    const kt2 = T_([[rk + 0.00055, ky + 0.0020], [rk + 0.00062, ky + 0.0024], [rk + 0.00062, ky + 0.0034], [rk + 0.00055, ky + 0.0038]], goldTrimMat, 18);
+    parent.add(wr, kt1, kt2);
+    const foot = new THREE.Mesh(cachedGeo('kp_foot', () => new THREE.BoxGeometry(0.0015, 0.0068, 0.00048)), frameMat);
+    foot.position.set(0, ky - 0.0008, sd * (rk + 0.00048)); parent.add(foot);
+    const RL = kind === 'fly' ? 0.0029 : 0.0026, wire = 0.00058;
+    const c = new THREE.Vector3(0, ky + 0.0040, sd * (rk + 0.0018 + RL));
+    parent.add(strut(new THREE.Vector3(0, ky + 0.0010, sd * (rk + 0.0006)), new THREE.Vector3(0, c.y - RL * 0.55, sd * (rk + 0.0017 + RL * 0.25)), 0.0012, 0.00095, 0.00065, 0.00052, frameMat));
+    if (kind === 'fly') {
+      // Classic English spool-collared ring hook keeper on fly rods
+      const collar = new THREE.Mesh(cachedGeo('kp_fly_col', () => new THREE.CylinderGeometry(0.0011, 0.0011, 0.0018, 12)), goldTrimMat);
+      collar.position.set(0, ky + 0.0012, sd * (rk + 0.0012));
+      parent.add(collar);
+    }
+    const loop = new THREE.Mesh(cachedGeo(`kp_loop_${Math.round(RL * 10000)}`, () => new THREE.TorusGeometry(RL, wire, 7, 20)), kind === 'fly' ? goldTrimMat : frameMat);
     loop.rotation.y = Math.PI / 2; loop.position.copy(c); parent.add(loop);
   }
   /* ---- fixed hardware near the butt (rigid, along the unbent axis) ---- */
@@ -684,34 +707,66 @@ export function createRod(spec) {
   let reelS = 0.05, foreEnd = 0.1, seatSurf = R * 1.02;
   if (kind === 'pole') {
     const poleRingMat = ROD_MAT.champagne(trimColor);
-    const grip = T_([[R * 0.9, -handle], [R * 1.28, -handle + 0.004], [R * 1.3, -handle * 0.5], [R * 1.18, -0.01], [R * 1.05, 0]], ROD_MAT.knurl(), 24);
-    const cap = T_([[0, -handle - 0.022], [R * 1.1, -handle - 0.022], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(0x17181a), 22);
-    const buttTrim = T_([[R * 1.24, -handle + 0.002], [R * 1.33, -handle + 0.0035], [R * 1.33, -handle + 0.0085], [R * 1.24, -handle + 0.010]], poleRingMat, 22);
-    const frontCheck = T_([[R * 1.16, -0.006], [R * 1.20, -0.003], [R * 1.12, 0.001], [R * 1.06, 0.004]], poleRingMat, 22);
-    const band = T_([[R * 1.07, 0.004], [R * 1.10, 0.006], [R * 1.10, 0.060], [R * 1.07, 0.062]], ROD_MAT.poleJoint(trimColor), 22);
-    const bandGold = T_([[R * 1.08, 0.058], [R * 1.11, 0.059], [R * 1.11, 0.0625], [R * 1.06, 0.064]], goldTrimMat, 22);
-    hw.add(grip, cap, buttTrim, frontCheck, band, bandGold);
-    foreEnd = 0.06;
+    const grip = T_([[R * 0.9, -handle], [R * 1.28, -handle + 0.004], [R * 1.32, -handle * 0.54], [R * 1.24, -handle * 0.18], [R * 1.18, -0.01], [R * 1.05, 0]], ROD_MAT.knurl(), 26);
+    const cap = T_([[0, -handle - 0.024], [R * 0.92, -handle - 0.024], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(0x17181a), 24);
+    const buttPlug = T_([[0, -handle - 0.0265], [R * 0.86, -handle - 0.0262], [R * 0.94, -handle - 0.0235]], poleRingMat, 22);
+    const buttTrim = T_([[R * 1.24, -handle + 0.0015], [R * 1.35, -handle + 0.0032], [R * 1.35, -handle + 0.0092], [R * 1.26, -handle + 0.011]], poleRingMat, 24);
+    const midAccent = T_([[R * 1.25, -handle * 0.22 - 0.003], [R * 1.29, -handle * 0.22 - 0.0015], [R * 1.29, -handle * 0.22 + 0.0025], [R * 1.24, -handle * 0.22 + 0.004]], goldTrimMat, 24);
+    const frontCheck = T_([[R * 1.20, -0.008], [R * 1.24, -0.0045], [R * 1.15, 0.0005], [R * 1.08, 0.0045]], poleRingMat, 24);
+    const band = T_([[R * 1.07, 0.0045], [R * 1.11, 0.007], [R * 1.11, 0.060], [R * 1.07, 0.0625]], ROD_MAT.poleJoint(trimColor), 24);
+    const bandGoldA = T_([[R * 1.09, 0.0065], [R * 1.12, 0.0075], [R * 1.12, 0.0102], [R * 1.09, 0.011]], goldTrimMat, 24);
+    const bandGoldB = T_([[R * 1.08, 0.058], [R * 1.12, 0.0592], [R * 1.12, 0.0628], [R * 1.06, 0.0642]], goldTrimMat, 24);
+    hw.add(grip, cap, buttPlug, buttTrim, midAccent, frontCheck, band, bandGoldA, bandGoldB);
+    foreEnd = 0.064;
   } else if (kind === 'fly') {
-    const fb = T_([[0, -0.045], [R * 1.6, -0.044], [R * 1.75, -0.03], [R * 1.5, -0.006], [R * 1.25, 0]], ROD_MAT.cork(0.045, { color: corkTint }), 22);
-    // an up-locking seat: a fixed cap at the butt, the wood insert the foot lies on, and the
-    // threaded barrel with its knurled ring in front; each part ends where the next begins, so
-    // nothing passes through the cork above it
+    const flyChampagne = ROD_MAT.champagne(0xdab464);
+    const fb = T_([[0, -0.044], [R * 1.56, -0.043], [R * 1.74, -0.028], [R * 1.48, -0.006], [R * 1.28, -0.001]], ROD_MAT.cork(0.045, { color: corkTint }), 24);
+    const fbCap = T_([[0, -0.0475], [R * 1.22, -0.0472], [R * 1.58, -0.0435], [R * 1.50, -0.0415]], flyChampagne, 24);
+    // Classic uplocking burled-walnut + champagne-ring reel seat:
+    // champagne butt hood + twin knurled uplocking lock-nuts + French-polished walnut burl spacer + sliding uplocking hood
     const footHalf = (reel && reel.footHalf) || 0.026, footTop = (reel && reel.footTop) || 0.0045;
-    const seatR = R * 1.3, Rh = seatR + footTop + 0.0012;
+    const seatR = R * 1.30, Rh = seatR + footTop + 0.0012;
     seatSurf = seatR;
     reelS = 0.045;
-    const capS = T_([[R * 1.25, 0], [Rh, 0.002], [Rh, reelS - footHalf + 0.006], [seatR + 0.0006, reelS - footHalf + 0.009]], ROD_MAT.hood(hoodColor), 24);
-    const insert = T_([[seatR, reelS - footHalf + 0.006], [seatR, reelS + footHalf - 0.006]], ROD_MAT.wood(0x6a3a1e), 24);
-    const ring = T_([[seatR + 0.0006, reelS + footHalf - 0.009], [Rh, reelS + footHalf - 0.006], [Rh + 0.0008, reelS + footHalf + 0.004], [Rh, 0.083], [R * 1.42, 0.085]], ROD_MAT.hood(hoodColor), 28);
-    // full-wells cork: swells under the palm, flares at both ends
+    const rRear = reelS - footHalf;
+    const rFront = reelS + footHalf;
+    const lockNutA = T_([[R * 1.26, -0.001], [Rh + 0.0012, 0.0015], [Rh + 0.0012, 0.0068], [seatR + 0.0010, 0.0080]], flyChampagne, 28);
+    const lockKnurlA = T_([[Rh + 0.0008, 0.0022], [Rh + 0.0018, 0.0030], [Rh + 0.0018, 0.0058], [Rh + 0.0008, 0.0065]], ROD_MAT.knurl(), 28);
+    const lockNutB = T_([[seatR + 0.0010, 0.0082], [Rh + 0.0014, 0.0095], [Rh + 0.0014, 0.0148], [Rh + 0.0004, rRear + 0.0055], [seatR + 0.0005, rRear + 0.0085]], flyChampagne, 28);
+    // Contoured burled-walnut spacer insert (胡桃树瘤衬木)
+    const insert = T_([
+      [seatR, rRear + 0.0055],
+      [seatR * 1.06, reelS - 0.009],
+      [seatR * 1.03, reelS],
+      [seatR * 1.06, reelS + 0.009],
+      [seatR, rFront - 0.0055]
+    ], ROD_MAT.wood(0x6a3a1e), 30);
+    // Fixed upper champagne hood recessed cleanly into cork mortise
+    const ring = T_([
+      [seatR + 0.0005, rFront - 0.0085],
+      [Rh + 0.0006, rFront - 0.0050],
+      [Rh + 0.0014, rFront + 0.0035],
+      [Rh + 0.0006, 0.0825],
+      [R * 1.44, 0.085]
+    ], flyChampagne, 28);
+    const seatTrimBand = T_([[Rh + 0.0008, 0.0785], [Rh + 0.0018, 0.0795], [Rh + 0.0018, 0.0822], [Rh + 0.0006, 0.0830]], goldTrimMat, 26);
+    // Full-wells AAAA cork: swells under the palm, flares at both ends, finished with stepped champagne winding check
     const L = handle, y0 = 0.085;
     const cprof = [];
-    for (let i = 0; i <= 16; i++) { const u = i / 16; const r = R * (1.35 + 0.55 * Math.sin(u * Math.PI) * (u < 0.3 ? 1.1 : 1) + (u > 0.9 ? (u - 0.9) * 4 : 0) - (u < 0.08 ? (0.08 - u) * 3 : 0)); cprof.push([Math.max(r, u < 0.05 ? R * 1.42 : 0), y0 + u * L]); }
-    cprof.push([R * 1.05, y0 + L + 0.004]);
-    const cork = T_(cprof, ROD_MAT.cork(L, { color: corkTint }), 26);
-    hw.add(fb, capS, insert, ring, cork);
-    keeperAt(hw, y0 + L + 0.03, -1, radiusAt((y0 + L + 0.03) / length));
+    for (let i = 0; i <= 16; i++) {
+      const u = i / 16;
+      const r = R * (1.35 + 0.55 * Math.sin(u * Math.PI) * (u < 0.3 ? 1.1 : 1) + (u > 0.9 ? (u - 0.9) * 4 : 0) - (u < 0.08 ? (0.08 - u) * 3 : 0));
+      cprof.push([Math.max(r, u < 0.05 ? R * 1.44 : 0), y0 + u * L]);
+    }
+    cprof.push([R * 1.12, y0 + L + 0.003]);
+    const cork = T_(cprof, ROD_MAT.cork(L, { color: corkTint }), 28);
+    const rcFly = radiusAt((y0 + L) / length);
+    const flyCheck = T_([[rcFly * 1.68, y0 + L + 0.0015], [rcFly * 1.56, y0 + L + 0.0042], [rcFly * 1.28, y0 + L + 0.0068], [rcFly * 1.06, y0 + L + 0.0088]], flyChampagne, 24);
+    const flyWrap = T_([[rcFly * 1.02, y0 + L + 0.0088], [rcFly * 1.08, y0 + L + 0.0108], [rcFly * 1.08, y0 + L + 0.0225], [rcFly * 1.02, y0 + L + 0.0245]], wrapMat, 22);
+    const flyGt1 = T_([[rcFly * 1.085, y0 + L + 0.0102], [rcFly * 1.095, y0 + L + 0.0110], [rcFly * 1.095, y0 + L + 0.0128], [rcFly * 1.085, y0 + L + 0.0135]], goldTrimMat, 22);
+    const flyGt2 = T_([[rcFly * 1.085, y0 + L + 0.0205], [rcFly * 1.095, y0 + L + 0.0212], [rcFly * 1.095, y0 + L + 0.0230], [rcFly * 1.085, y0 + L + 0.0238]], goldTrimMat, 22);
+    hw.add(fb, fbCap, lockNutA, lockKnurlA, lockNutB, insert, ring, seatTrimBand, cork, flyCheck, flyWrap, flyGt1, flyGt2);
+    keeperAt(hw, y0 + L + 0.032, -1, radiusAt((y0 + L + 0.032) / length));
     foreEnd = y0 + L;
   } else {
     // rear grip, reel seat, foregrip; cork on the rods that are sold with it, EVA on the rest
@@ -798,21 +853,31 @@ export function createRod(spec) {
       hw.add(seatShell);
     }
     if (kind === 'bait') {
-      // a trigger under the seat for the index finger: a hooked tab moulded to the seat, curving
-      // back toward the butt
+      // Fuji ACS/ECS ergonomic palming trigger grip: blank-through underside saddle + sculpted hooked trigger blade
       const tp = [];
-      for (let i = 0; i <= 10; i++) { const u = i / 10, a = u * Math.PI * 0.68; tp.push(new THREE.Vector3(0, seatLen * 0.38 - Math.sin(a) * 0.0068 - u * 0.0052, -(R * 1.02 + (1 - Math.cos(a)) * 0.005 + u * 0.015))); }
-      const trig = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 16, 0.0028, 8, false), ROD_MAT.graphite(seatBodyColor));
-      trig.scale.x = 1.9; hw.add(trig);
-      shapesExtra.push({ t: 'cap', n: 'trigger', a: tp[0].clone(), b: tp[10].clone(), r: 0.0034, hw: true });
+      for (let i = 0; i <= 12; i++) {
+        const u = i / 12, a = u * Math.PI * 0.72;
+        tp.push(new THREE.Vector3(0, seatLen * 0.38 - Math.sin(a) * 0.0074 - u * 0.0056, -(R * 1.02 + (1 - Math.cos(a)) * 0.0056 + u * 0.0158)));
+      }
+      const trig = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 18, 0.0031, 10, false), ROD_MAT.graphite(seatBodyColor));
+      trig.scale.x = 2.05;
+      const trigBase = new THREE.Mesh(new RoundedBoxGeometry(0.0156, 0.028, 0.0096, 3, 0.0032), ROD_MAT.graphite(seatBodyColor));
+      trigBase.position.set(0, seatLen * 0.34, -(R * 0.95));
+      const trigCheck = T_([[Rh + 0.0012, r0 - 0.0145], [Rh + 0.0024, r0 - 0.0132], [Rh + 0.0024, r0 - 0.0112], [R * 1.12, r0 - 0.0102]], ringMat, 24);
+      hw.add(trig, trigBase, trigCheck);
+      shapesExtra.push({ t: 'cap', n: 'trigger', a: tp[0].clone(), b: tp[12].clone(), r: 0.0034, hw: true });
     }
     const foreLen = kind === 'conv' ? 0.2 : kind === 'inline' ? 0 : 0.085;
     if (foreLen > 0) {
       const sl = r1 + 0.028;
-      const fore = T_([[R * 1.02, sl], [R * 1.20, sl + 0.006], [R * 1.22, sl + foreLen * 0.36], [R * 1.14, sl + foreLen * 0.76], [R * 1.02, sl + foreLen]], foreGripMat, 24);
-      const foreRingA = T_([[R * 1.01, sl - 0.003], [R * 1.12, sl - 0.0015], [R * 1.12, sl + 0.0015], [R * 1.01, sl + 0.003]], ringMat, 18);
-      const foreRingB = T_([[R * 1.01, sl + foreLen - 0.004], [R * 1.10, sl + foreLen - 0.003], [R * 1.10, sl + foreLen - 0.001], [R * 1.01, sl + foreLen]], ringMat, 18);
+      const fore = T_([[R * 1.02, sl], [R * 1.22, sl + 0.006], [R * 1.24, sl + foreLen * 0.36], [R * 1.15, sl + foreLen * 0.76], [R * 1.03, sl + foreLen]], foreGripMat, 26);
+      const foreRingA = T_([[R * 1.02, sl - 0.0035], [R * 1.18, sl - 0.0018], [R * 1.18, sl + 0.0022], [R * 1.02, sl + 0.0040]], ringMat, 22);
+      const foreRingB = T_([[R * 1.02, sl + foreLen - 0.0048], [R * 1.16, sl + foreLen - 0.0032], [R * 1.16, sl + foreLen - 0.0006], [R * 1.02, sl + foreLen + 0.001]], ringMat, 22);
       hw.add(fore, foreRingA, foreRingB);
+      if (kind === 'conv') {
+        const seaMidCheck = T_([[R * 1.22, sl + foreLen * 0.50 - 0.003], [R * 1.26, sl + foreLen * 0.50 - 0.0012], [R * 1.26, sl + foreLen * 0.50 + 0.0018], [R * 1.21, sl + foreLen * 0.50 + 0.0032]], goldTrimMat, 24);
+        hw.add(seaMidCheck);
+      }
       foreEnd = sl + foreLen;
     } else foreEnd = Math.max(seatLen, r1 + 0.028);
     // a stepped anodized metallic winding check where the foregrip meets the blank + glossy epoxy wrap & double gold trim rings
@@ -895,41 +960,75 @@ export function createRod(spec) {
       } else if (kind === 'inline') {
         ring = lerp(0.0046, Math.max(0.0023, tipRingR * 1.08), u) * (visual.guideScale || 1);
         height = lerp(0.012, hTipEnd, u) * (visual.guideScale || 1);
+      } else if (kind === 'bait') {
+        // Baitcasting low-profile micro-guide train (微物低趴导环): compact 2-guide KW reduction -> tight Fuji KT micro-runners
+        const microR = Math.max(0.00205, tipRingR * 0.96);
+        const microH = Math.max(0.0032, tipStand * 0.98);
+        ring = (i === 0 ? 0.0049 : i === 1 ? 0.0036 : lerp(0.0028, microR, clamp((u - 0.22) / 0.78, 0, 1))) * (visual.guideScale || 1);
+        height = (i === 0 ? 0.0106 : i === 1 ? 0.0074 : lerp(0.0052, microH, clamp((u - 0.22) / 0.78, 0, 1))) * (visual.guideScale || 1);
+        leanFwd = lerp(0.22, 0.10, u);
       } else {
-        ring = lerp(0.0062, Math.max(0.0025, tipRingR * 1.12), u) * (visual.guideScale || 1);
-        height = lerp(0.014, hTipEnd, u) * (visual.guideScale || 1);
-        leanFwd = lerp(0.14, 0.07, u);
+        // Heavy conventional offshore stand-up double-foot roller/SiC guides
+        ring = lerp(0.0068, Math.max(0.0028, tipRingR * 1.16), u) * (visual.guideScale || 1);
+        height = lerp(0.0155, hTipEnd * 1.06, u) * (visual.guideScale || 1);
+        leanFwd = lerp(0.15, 0.08, u);
       }
       const br = radiusAt(s);
       const gd = guide({
         ring, height, blankR: br,
         rAt: (dz) => radiusAt(clamp(s + dz / length, 0, 1)) * 1.002,
         wrapMat, goldTrimMat, frameMat, insertMat,
-        single: visual.forceDoubleFoot ? false : u > 0.45,
+        single: kind === 'bait' ? i >= 2 : (visual.forceDoubleFoot ? false : u > 0.45),
         snake: kind === 'fly' && i > 0,
         leanFwd
       });
       gd.s = s; group.add(gd.group); parts.push(gd);
     }
   } else if (kind === 'pole') {
-    // Telescopic section mouths: 1K carbon reinforcement + Tamakuchi urushi + CNC titanium anti-lock collar (玉口防抱死环)
+    // Telescopic section mouths & bamboo/carbon nodes: 1K carbon reinforcement + Tamakuchi urushi + stepped CNC metallic anti-lock winding checks (玉口防爆金属环)
     const poleJointMat = ROD_MAT.poleJoint(trimColor);
+    const poleCheckMat = ROD_MAT.champagne(trimColor);
+    const unitCollarGeo = cachedGeo('pole_joint_collar', () => {
+      const g = new THREE.LatheGeometry([
+        new THREE.Vector2(1.005, -0.0210),
+        new THREE.Vector2(1.055, -0.0185),
+        new THREE.Vector2(1.068, -0.0062),
+        new THREE.Vector2(1.094, -0.0048),
+        new THREE.Vector2(1.094, -0.0012),
+        new THREE.Vector2(1.040, 0.0002)
+      ], 24);
+      g.rotateX(Math.PI / 2);
+      return g;
+    });
+    const unitCheckGeo = cachedGeo('pole_joint_check', () => {
+      const g = new THREE.LatheGeometry([
+        new THREE.Vector2(1.096, -0.0052),
+        new THREE.Vector2(1.118, -0.0038),
+        new THREE.Vector2(1.118, -0.0008),
+        new THREE.Vector2(1.028, 0.0010)
+      ], 24);
+      g.rotateX(Math.PI / 2);
+      return g;
+    });
+    const unitGoldGeo = cachedGeo('pole_joint_gold', () => {
+      const g = new THREE.CylinderGeometry(1.074, 1.074, 0.0016, 24, 1, true);
+      g.rotateX(Math.PI / 2);
+      return g;
+    });
     for (const js of jointAt) {
       const jr = radiusAt(js) * 1.015;
       const jg = new THREE.Group();
-      const collarProf = [
-        new THREE.Vector2(jr * 1.01, -0.0175),
-        new THREE.Vector2(jr * 1.055, -0.0155),
-        new THREE.Vector2(jr * 1.065, -0.0052),
-        new THREE.Vector2(jr * 1.085, -0.0042),
-        new THREE.Vector2(jr * 1.085, -0.0006),
-        new THREE.Vector2(jr * 1.035, 0.0002)
-      ];
-      const ew = new THREE.Mesh(new THREE.LatheGeometry(collarProf, 22), poleJointMat);
-      ew.rotation.x = Math.PI / 2;
-      const gt = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.092, jr * 1.092, 0.0018, 22, 1, true), goldTrimMat);
-      gt.rotation.x = Math.PI / 2; gt.position.z = -0.0046;
-      jg.add(ew, gt);
+      const ew = new THREE.Mesh(unitCollarGeo, poleJointMat);
+      ew.scale.set(jr, jr, 1);
+      const chk = new THREE.Mesh(unitCheckGeo, poleCheckMat);
+      chk.scale.set(jr, jr, 1);
+      const gtRear = new THREE.Mesh(unitGoldGeo, goldTrimMat);
+      gtRear.scale.set(jr, jr, 1);
+      gtRear.position.z = -0.0172;
+      const gtFront = new THREE.Mesh(unitGoldGeo, goldTrimMat);
+      gtFront.scale.set(jr * 1.025, jr * 1.025, 1);
+      gtFront.position.z = -0.0058;
+      jg.add(ew, chk, gtRear, gtFront);
       const gd = { group: mergeByMaterial(jg), s: js };
       group.add(gd.group);
       jointParts.push(gd);

@@ -1,7 +1,7 @@
 /* Game feel: 6-DOF second-order underdamped camera spring inertia, trophy hookset
    recoil, -1.8° FOV focus breath, high-tension / drag-run physiological
-   micro-tremor, cast follow-through breath, and offshore horizon stabilization.
-   Every effect answers a physical event the player can read without ever slowing time. */
+   micro-tremor, cast follow-through breath, documentary trophy breach micro-slow-mo,
+   and offshore horizon stabilization. */
 
 import { bus, clamp, damp, noise1 } from './core_slimshi.js';
 import { profile } from './profile_slimshi.js';
@@ -62,6 +62,7 @@ export function createFeel(game, engine) {
     radial: 0,            // speed blur toward the centre
     vig: 0,               // extra vignette
     timeScale: 1,
+    jumpSlowT: -1, jumpSlowDur: 0.20,
     strain: 0, strainPhase: 0,
     castBreathT: -1, castBreathPow: 0, _lastCastAt: -9, _prevModeState: null, _prevModeRef: null,
     spring: sp, springVel: sv,
@@ -70,6 +71,23 @@ export function createFeel(game, engine) {
     t: 0, phase: 0, crank: 0,
     modes: CAM_SHAKE_MODES
   };
+
+  function resolveHookedWeightKg(ev) {
+    if (ev && typeof ev === 'object') {
+      if (Number.isFinite(ev.weightKg)) return ev.weightKg;
+      if (ev.c && Number.isFinite(ev.c.weightKg)) return ev.c.weightKg;
+    } else if (Number.isFinite(ev)) {
+      return ev;
+    }
+    const m = game && game.mode;
+    const c = (m && (m.catch || (m.fight && m.fight.c) || (m.handFight && m.handFight.c)))
+      || (game && game.catch)
+      || null;
+    if (!c) return 0;
+    if (c.kind === 'lurker') return 28;
+    if (c.kind === 'shiba') return Number(c.fakeKg) || 12;
+    return Number(c.weightKg) || 0;
+  }
 
   const vibrate = (p) => { try { if (navigator.vibrate && game.input.touch) navigator.vibrate(p); } catch (_) { /* not supported */ } };
   const kick = (trauma, punch, pulse = 0, ca = 0) => {
@@ -154,11 +172,17 @@ export function createFeel(game, engine) {
     vibrate(isTrophy ? [75, 35, 145] : [60, 40, 120]);
   });
 
-  bus.on('fish-jump', () => {
+  bus.on('fish-jump', (ev) => {
     kick(0.45, 4, 0.6, 0.6);
     sv.pitch += 0.42 * getShakeMode().punchMul;
     F.sat = 0.35;
     vibrate([80, 50, 80]);
+    const kg = resolveHookedWeightKg(ev);
+    const cinematicOn = !(profile && profile.settings && profile.settings.cinematicJump === false);
+    if (cinematicOn && kg >= 3.2) {
+      F.jumpSlowT = 0;
+      F.jumpSlowDur = 0.20;
+    }
   });
   bus.on('landing', () => { kick(0.2, -2, 0.3); });
   bus.on('fish-run', () => {
@@ -254,7 +278,28 @@ export function createFeel(game, engine) {
     F.pulse = damp(F.pulse, 0, 3.2, dt);
     F.ca = damp(F.ca, f ? clamp(r - 0.7, 0, 0.3) : 0, 3, dt);
 
-    F.timeScale = 1;
+    // Documentary Trophy Breach Micro-Slow-Mo (>= 3.2 kg): smooth bell curve dipping to 0.74 for 0.20s, never < 0.72
+    if (F.jumpSlowT >= 0) {
+      const cinematicOn = !(profile && profile.settings && profile.settings.cinematicJump === false);
+      if (!cinematicOn) {
+        F.jumpSlowT = -1;
+        F.timeScale = 1;
+      } else {
+        F.jumpSlowT += dt;
+        const dur = F.jumpSlowDur || 0.20;
+        if (F.jumpSlowT >= dur) {
+          F.jumpSlowT = -1;
+          F.timeScale = 1;
+        } else {
+          const u = clamp(F.jumpSlowT / dur, 0, 1);
+          const bell = Math.sin(Math.PI * u);
+          const env = bell * bell;
+          F.timeScale = clamp(1.0 - 0.26 * env, 0.74, 1.0);
+        }
+      }
+    } else {
+      F.timeScale = 1;
+    }
 
     // ---- Field-of-view spring (underdamped focus/breath) ----
     const fovStep = Math.min(dt, 0.033);

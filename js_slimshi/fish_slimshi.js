@@ -2897,7 +2897,7 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         map: fTex,
         bumpMap: fTex.userData && fTex.userData.finBump ? fTex.userData.finBump : null,
         bumpScale: 0.0045,
-        transparent: true, side: THREE.DoubleSide, depthWrite: false,
+        transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false,
         roughness: 0.36, clearcoat: 0.86, clearcoatRoughness: 0.11,
         iridescence: clamp(0.12 + L.silver * 0.24, 0.12, 0.42), iridescenceIOR: 1.34,
         opacity: 1
@@ -3867,7 +3867,9 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
   if (L.kind) {
     const sf = buildSeafood(k, L, { variant, detail });
     if (sf) {
+      sf.group.frustumCulled = false;
       sf.group.traverse((o) => {
+        o.frustumCulled = false;
         if (!o.isMesh) return;
         o.userData.noAO = true;
         if (!o.material || o.material.clearcoat === undefined) return;
@@ -3890,12 +3892,16 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
   const iriSpecies = clamp(0.26 + L.silver * 0.52 + (L.gold ? 0.24 : 0) + (L.pattern && L.pattern.glow ? 0.16 : 0), 0.24, 0.92);
   U.uWet.value.set(1.0, iriSpecies, 0.95, L.scale > 0 ? 1.0 : 0.42);
   const group = new THREE.Group();
+  group.frustumCulled = false;
   const matBySlot = {};
   for (const p of tpl.parts) {
     const mat = matBySlot[p.slot] || (matBySlot[p.slot] = makeFishMaterial(p.slot, k, L, variant, U));
     let geo = p.geometry;
     if (cloneGeo) { geo = geo.clone(); geo.userData = { ...geo.userData, shared: false }; }
     const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    if (p.slot === 'finSoft' || p.slot === 'finSpiny') m.renderOrder = 2;
+    else if (p.slot === 'cornea') m.renderOrder = 3;
     const silCaster = !NO_SHADOW_FISH_SLOTS.has(p.slot);
     m.castShadow = silCaster;
     m.receiveShadow = p.receiveShadow;

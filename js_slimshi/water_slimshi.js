@@ -189,7 +189,7 @@ void main(){
 const POND_FRAG = /* glsl */`
 uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed, uRain, uRainFx;
 uniform vec2 uFlow;
-uniform sampler2D uNormal, uRefl, uBed, uFoam;
+uniform sampler2D uNormal, uRefl, uBed, uFoam, uCaustic;
 uniform vec4 uBedRect;     // minX, minZ, sizeX, sizeZ
 uniform float uBedMax;
 uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uScum;
@@ -382,6 +382,23 @@ void main(){
   body *= 0.35 + 0.65 * sunUp + uNight * 0.2;
   body += uScum * uMurk * 0.35 * (0.6 + 0.4 * sin(uv.x * 0.7 + uv.y * 0.5));
 
+  // Dual-wave refractive Sunlight Caustics on shallow submerged beds (depth < 1.8 m, peaking near 0.2 m shore)
+  vec3 shallowCaustic = vec3(0.0);
+  float sunCausticK = smoothstep(0.015, 0.34, uSunDir.y) * (1.0 - uNight * 0.92) * clamp(1.0 - uRain * 0.65, 0.16, 1.0);
+  if (uHasBed > 0.5 && depth > 0.012 && depth < 1.80 && viewDist < 28.0 && sunCausticK > 0.004) {
+    vec2 sunSlant = uSunDir.xz / max(uSunDir.y + 0.32, 0.35);
+    vec2 bedHit = uv - sunSlant * (depth * 0.42) + N.xz * (depth * 0.52 + 0.035);
+    float ca1 = texture2D(uCaustic, bedHit * 0.62 + vec2(t * 0.038, t * 0.027) - fl * 0.18).r;
+    float ca2 = texture2D(uCaustic, bedHit * 0.47 - vec2(t * 0.031, -t * 0.023) - fl * 0.14).r;
+    float cWeb = smoothstep(0.16, 0.85, min(ca1, ca2)) * 0.72 + pow(max(ca1 * ca2, 0.0), 1.6) * 1.15;
+    float cDepthEnv = smoothstep(0.012, 0.08, depth) * (1.0 - smoothstep(0.38, 1.80, depth));
+    float cDistEnv = 1.0 - smoothstep(14.0, 28.0, viewDist);
+    float cClarity = clamp(uClarity * (1.0 - uMurk * 0.68), 0.14, 1.25) * exp(-depth * absorbK * 0.48);
+    vec3 causticTint = mix(vec3(0.74, 0.96, 0.86), uSunColor + vec3(0.18, 0.14, 0.05), 0.62);
+    shallowCaustic = causticTint * (cWeb * cDepthEnv * cDistEnv * sunCausticK * cClarity * 0.44);
+    body += shallowCaustic;
+  }
+
   vec3 H = normalize(uSunDir + V);
   float nh = max(dot(N, H), 0.0);
   // sun glitter broken up by fine chop; polarized lenses tame harsh sun sparkles
@@ -392,6 +409,23 @@ void main(){
 
   float shallowF = clamp(fres * mix(1.0, 0.76, trans * 0.45), 0.005, 0.88);
   vec3 col = mix(body, refl, shallowF) + uSunColor * spec * sunUp;
+  // Project dancing light webs onto ultra-shallow (< 0.52 m) water-edge pebbles where baseAlpha is thin
+  col += shallowCaustic * (1.0 - shallowF) * (1.0 - smoothstep(0.08, 0.52, depth)) * 0.58;
+
+  // Warm golden-hour low-sun specular sparkle corridor ("浮光跃金")
+  float goldenK = smoothstep(-0.015, 0.05, uSunDir.y) * (1.0 - smoothstep(0.16, 0.42, uSunDir.y)) * (1.0 - uNight) * clamp(1.0 - uRain * 0.7, 0.15, 1.0);
+  if (goldenK > 0.001) {
+    vec2 viewXZ = normalize(-V.xz + vec2(1e-5));
+    vec2 sunXZ = normalize(uSunDir.xz + vec2(1e-5));
+    float chopTilt = clamp(length(N.xz) * 4.0, 0.0, 1.0);
+    float sunCorridor = pow(max(dot(viewXZ, sunXZ), 0.0), mix(14.0, 5.5, chopTilt));
+    float facetSpark = smoothstep(0.30, 0.76, grain + length(N.xz) * 0.55);
+    float goldSpark = pow(nh, 48.0) * 1.35 + sunCorridor * (pow(facetSpark, 3.0) * 1.45 + pow(nh, 18.0) * 0.28);
+    goldSpark *= mix(1.0, 0.50, uPolarized) * (1.0 - smoothstep(45.0, 160.0, viewDist) * 0.55);
+    vec3 warmGold = mix(uSunColor, vec3(1.42, 0.86, 0.36), 0.56);
+    col += warmGold * goldSpark * goldenK * 0.60;
+    spec += goldSpark * goldenK * 0.35;
+  }
 
   // Shoreline (< 0.35 m): wet capillary darkening margin where thin water meets bank & stones
   float wetBand = (1.0 - smoothstep(0.0, 0.35, depth)) * uHasBed;
@@ -440,7 +474,8 @@ void main(){
   baseAlpha = max(baseAlpha, depthAlphaFloor);
   float alpha = mix(baseAlpha, 1.0, shallowF);
   alpha = max(alpha, depthAlphaFloor * (0.96 + 0.04 * shallowF));
-  alpha = max(alpha, clamp(spec * sunUp * 0.28, 0.0, 0.95));
+  alpha = max(alpha, clamp(spec * max(sunUp, goldenK * 0.85) * 0.28, 0.0, 0.95));
+  alpha = max(alpha, clamp(dot(shallowCaustic, vec3(0.333)) * 0.42, 0.0, 0.45));
   alpha = max(alpha, foamA * 0.88);
   if (uHasBed > 0.5) {
     alpha *= smoothstep(0.0, 0.075, depth);
@@ -474,6 +509,7 @@ export function createPond(opts = {}) {
     uRiver: { value: opts.river || 0 }, uFlow: { value: new THREE.Vector2(...(opts.flow || [0, 0])) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
+    uCaustic: SHARED.uCaustic,
     uRefl: { value: mirror.rt.texture }, uTexMatrix: { value: mirror.texMatrix },
     uBed: { value: bed ? bed.texture : null }, uBedRect: { value: bed ? bed.rect : new THREE.Vector4(-1, -1, 2, 2) },
     uBedMax: { value: bed ? bed.max : 6 },
@@ -498,6 +534,14 @@ export function createPond(opts = {}) {
   mesh.userData.noReflect = true;
   mesh.userData.water = true;
   mesh.frustumCulled = false;
+
+  let reflTick = 0;
+  let hasCachedRefl = false;
+  let lastReflOk = false;
+  let lastReflW = 0;
+  let lastReflH = 0;
+  const lastCamQuat = new THREE.Quaternion();
+  const lastCamPos = new THREE.Vector3();
 
   const pond = {
     mesh, mirror, uniforms, level, kind: 'pond', hide: [mesh],
@@ -542,9 +586,46 @@ export function createPond(opts = {}) {
     renderReflection(renderer, scene, camera, quality, w, h) {
       const on = quality.reflect > 0 && mirror.enabled;
       uniforms.uUseRefl.value = on ? 1 : 0;
-      if (!on) return;
-      mirror.setSize(w * quality.reflect, h * quality.reflect);
+      if (!on) {
+        hasCachedRefl = false;
+        return;
+      }
+      const tw = Math.max(64, Math.floor(w * quality.reflect));
+      const th = Math.max(64, Math.floor(h * quality.reflect));
+      const sizeChanged = tw !== lastReflW || th !== lastReflH;
+      if (sizeChanged) {
+        mirror.setSize(tw, th);
+        lastReflW = tw;
+        lastReflH = th;
+        hasCachedRefl = false;
+      }
+      const camY = camera.matrixWorld ? camera.matrixWorld.elements[13] : camera.position.y;
+      if (camY < level) {
+        uniforms.uUseRefl.value = 0;
+        hasCachedRefl = false;
+        return;
+      }
+      const isMedium = quality.name === 'medium';
+      const liveBake = !!(typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.liveBakeActive);
+      if (isMedium && !liveBake && hasCachedRefl && !sizeChanged) {
+        const qDot = Math.abs(camera.quaternion.dot(lastCamQuat));
+        const rapidRot = (1 - qDot) > 0.00014;
+        const rapidMove = camera.position.distanceToSquared(lastCamPos) > 0.022;
+        reflTick = (reflTick + 1) & 1023;
+        if ((reflTick & 1) === 1 && !rapidRot && !rapidMove) {
+          uniforms.uUseRefl.value = lastReflOk ? 1 : 0;
+          return;
+        }
+      } else {
+        reflTick = 0;
+      }
       const ok = mirror.render(renderer, scene, camera, pond.hide);
+      lastReflOk = ok;
+      hasCachedRefl = ok;
+      if (ok) {
+        lastCamQuat.copy(camera.quaternion);
+        lastCamPos.copy(camera.position);
+      }
       if (!ok) uniforms.uUseRefl.value = 0;
     }
   };
@@ -609,7 +690,7 @@ void main(){
 const OCEAN_FRAG = /* glsl */`
 uniform float uTime, uEnvI, uNight, uPolarized, uRain, uRainFx;
 uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore; uniform vec2 uShoreDir;
-uniform sampler2D uNormal, uFoam;
+uniform sampler2D uNormal, uFoam, uCaustic;
 uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uUnderFog;
 uniform vec4 uRip[${MAX_RIPPLES}];
 uniform vec3 fogColor; uniform float fogNear, fogFar;
@@ -765,8 +846,36 @@ void main(){
   vec3 body = mix(deepBody, shallowLit, beer);
   body = mix(body, turquoiseShelf, midTurq * 0.85);
 
+  vec3 seaCaustic = vec3(0.0);
+  float sunSeaCausticK = smoothstep(0.015, 0.34, uSunDir.y) * (1.0 - uNight * 0.92) * clamp(1.0 - uRain * 0.65, 0.16, 1.0);
+  if (uShore > 0.5 && edgeFade > 0.01 && depth > 0.012 && depth < 1.80 && dist < 28.0 && sunSeaCausticK > 0.004) {
+    vec2 sunSlantO = uSunDir.xz / max(uSunDir.y + 0.32, 0.35);
+    vec2 bedHitO = uv - sunSlantO * (depth * 0.40) + N.xz * (depth * 0.48 + 0.03);
+    float co1 = texture2D(uCaustic, bedHitO * 0.58 + vec2(t * 0.036, t * 0.025)).r;
+    float co2 = texture2D(uCaustic, bedHitO * 0.44 - vec2(t * 0.029, -t * 0.021)).r;
+    float cWebO = smoothstep(0.16, 0.85, min(co1, co2)) * 0.70 + pow(max(co1 * co2, 0.0), 1.6) * 1.12;
+    float cDepO = smoothstep(0.012, 0.08, depth) * (1.0 - smoothstep(0.38, 1.80, depth)) * edgeFade;
+    float cDistO = 1.0 - smoothstep(14.0, 28.0, dist);
+    vec3 cTintO = mix(vec3(0.68, 0.96, 0.94), uSunColor + vec3(0.16, 0.14, 0.05), 0.58);
+    seaCaustic = cTintO * (cWebO * cDepO * cDistO * sunSeaCausticK * 0.42);
+    body += seaCaustic;
+  }
+
   float shallowFres = clamp(fres * mix(1.0, 0.75, transSea * 0.5), 0.005, 0.62);
   vec3 col = mix(body, refl, shallowFres) + uSunColor * spec * sunUp;
+  col += seaCaustic * (1.0 - shallowFres) * (1.0 - smoothstep(0.08, 0.52, depth)) * 0.55;
+
+  float goldenSeaK = smoothstep(-0.015, 0.05, uSunDir.y) * (1.0 - smoothstep(0.16, 0.42, uSunDir.y)) * (1.0 - uNight) * clamp(1.0 - uRain * 0.7, 0.15, 1.0);
+  if (goldenSeaK > 0.001) {
+    vec2 viewSeaXZ = normalize(-V.xz + vec2(1e-5));
+    vec2 sunSeaXZ = normalize(uSunDir.xz + vec2(1e-5));
+    float seaCorridor = pow(max(dot(viewSeaXZ, sunSeaXZ), 0.0), mix(12.0, 5.0, clamp(length(N.xz) * 3.0, 0.0, 1.0)));
+    float seaGrain = clamp((n3.x * 0.5 + 0.5) * (n4.z * 0.5 + 0.5) + length(N.xz) * 0.35, 0.0, 1.0);
+    float seaGoldSpark = pow(nh, 56.0) * 1.5 + seaCorridor * (pow(smoothstep(0.28, 0.78, seaGrain), 3.0) * 1.4 + pow(nh, 20.0) * 0.3);
+    seaGoldSpark *= mix(1.0, 0.50, uPolarized) * (1.0 - smoothstep(80.0, 320.0, dist) * 0.55);
+    col += mix(uSunColor, vec3(1.45, 0.86, 0.36), 0.56) * seaGoldSpark * goldenSeaK * 0.62;
+    spec += seaGoldSpark * goldenSeaK * 0.35;
+  }
 
   // foam on steep open crests, torn into streaks downwind
   float streak = texture2D(uFoam, vec2(uv.x * 0.05 + uv.y * 0.02, uv.y * 0.18) + vec2(t * 0.012, t * 0.004)).r;
@@ -812,7 +921,7 @@ void main(){
   }
 
   col = mix(col, vec3(0.9, 0.93, 0.95) * (0.3 + 0.7 * sunUp + uNight * 0.1), foam * 0.85);
-  seaAlpha = max(seaAlpha, clamp(foam * 0.92 + spec * sunUp * 0.25, 0.0, 1.0));
+  seaAlpha = max(seaAlpha, clamp(foam * 0.92 + spec * max(sunUp, goldenSeaK * 0.85) * 0.25 + dot(seaCaustic, vec3(0.333)) * 0.4, 0.0, 1.0));
   // the sea keeps its colour into the distance and only washes toward the sky at the horizon
   float fogAmt = heightFogAmount(cameraPosition, vWorld, fogNear, fogFar);
   vec3 seaHaze = mix(uDeep * 1.5 + uShallow * 0.18, fogColor, 0.5);
@@ -869,6 +978,7 @@ export function createOcean(opts = {}) {
     uW: { value: WAVES.map((w) => new THREE.Vector4(...w)) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
+    uCaustic: SHARED.uCaustic,
     uDeep: { value: new THREE.Color(deep) }, uShallow: { value: new THREE.Color(shallow) },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color(1, 1, 1) },
     uUnderFog: { value: new THREE.Color(0x0b3a52) },

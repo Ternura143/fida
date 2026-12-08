@@ -25,7 +25,7 @@ import {
 } from './bait_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import {
-  initSlimUI, renderSlimAccentPicker, springPop, syncRangeFill
+  initSlimUI, renderSlimAccentPicker, springPop, syncRangeFill, createSlimTour
 } from './slimui_slimshi.js';
 import {
   createGearPreviewStudio, descriptorBadges, buildCurveBadge, stillAssetForDescriptor, studioToneForUrl
@@ -267,6 +267,137 @@ function ensureArmoryStyles() {
       gap: 8px;
       flex-wrap: wrap;
       min-width: 0;
+      padding-right: 42px;
+    }
+    .arm-tour-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(47, 111, 174, 0.22);
+      background: var(--sl-paper-2, #f4f8fd);
+      color: var(--sl-accent, #2f6fae);
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background .16s ease, transform .18s ease;
+    }
+    .arm-tour-btn:hover {
+      background: #ffffff;
+      transform: translateY(-1px);
+    }
+    .arm-search-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 1px solid rgba(18, 40, 62, 0.12);
+      min-width: 148px;
+      max-width: 220px;
+      flex: 0 1 200px;
+    }
+    .arm-search-in {
+      border: 0;
+      outline: none;
+      background: transparent;
+      width: 100%;
+      font-family: var(--sl-ui-font, var(--serif));
+      font-size: 12px;
+      color: var(--sl-ink, #1d3a50);
+    }
+    /* v3 2-Pane Master-Detail Atelier Split (Desktop & Landscape >= 860px) */
+    .arm-atelier-chrome {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .arm-atelier-split {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(310px, 376px);
+      gap: 14px;
+      align-items: stretch;
+      overflow: hidden;
+    }
+    .arm-catalog-pane {
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+    }
+    .arm-catalog-toolbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .arm-catalog-toolbar .arm-cats-slot {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .arm-inspector-pane {
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .arm-inspector-pane .arm-preview-stage {
+      grid-template-columns: 1fr;
+      gap: 8px;
+      padding: 10px 11px;
+      height: auto;
+    }
+    .arm-inspector-pane .arm-preview-canvas-wrap {
+      max-height: 184px;
+    }
+    .arm-inspector-pane .arm-preview-info {
+      gap: 6px;
+    }
+    @media (max-width: 859px), (max-height: 460px) {
+      .arm-head-right { padding-right: 38px; }
+      .arm-atelier-split {
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        gap: 10px;
+      }
+      .arm-catalog-pane {
+        overflow: visible;
+        flex: 0 0 auto;
+      }
+      .arm-catalog-pane .arm-scroll {
+        overflow: visible;
+        flex: 0 0 auto;
+      }
+      .arm-inspector-pane {
+        order: -1;
+        overflow: visible;
+        flex: 0 0 auto;
+      }
+      .arm-catalog-toolbar {
+        flex-wrap: wrap;
+      }
+      .arm-search-wrap {
+        max-width: 100%;
+        flex: 1 1 160px;
+      }
     }
     .arm-head-right .sl-accent-picker {
       padding: 4px 8px;
@@ -2268,7 +2399,8 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       const status = act ? act.status : 'equipped';
       if (status === 'equipped') {
         previewChrome.cornerPill.className = 'arm-visual-pill jade';
-        previewChrome.cornerPill.textContent = Z('已装备', 'Equipped');
+        previewChrome.cornerPill.innerHTML = '';
+        previewChrome.cornerPill.append(h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), Z('已装备', 'Equipped'));
       } else if (status === 'locked') {
         previewChrome.cornerPill.className = 'arm-visual-pill locked';
         previewChrome.cornerPill.textContent = Z('未解锁', 'Locked');
@@ -2796,7 +2928,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       }
     }
     if (visualStatus === 'equipped') {
-      visual.append(h('span', { class: 'arm-visual-pill jade' }, Z('已装备', 'Equipped')));
+      visual.append(h('span', { class: 'arm-visual-pill jade' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), Z('已装备', 'Equipped')));
     } else if (visualStatus === 'locked') {
       visual.append(h('span', { class: 'arm-visual-pill locked' }, Z('未解锁', 'Locked')));
     }
@@ -2830,7 +2962,13 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     const cardEl = h('div', {
       class: `cell arm-gear-card ${active ? 'on' : ''} ${isSelected ? 'is-selected' : ''} ${shouldAnimateCards ? 'is-entering' : ''}`.trim(),
       'data-preview-key': previewKey,
+      'data-search-hay': `${String(title || '')} ${summary || ''} ${(preview && preview.subtitle) || ''}`.toLowerCase(),
       tabindex: '0',
+      onmousedown: (e) => {
+        if (e.target && e.target.closest && e.target.closest('input, select')) return;
+        // Prevent browser auto-scroll-on-focus jump when clicking partially visible cards
+        e.preventDefault();
+      },
       onclick: (e) => {
         if (e.target && e.target.closest && e.target.closest('button, a, input')) return;
         if (preview) {
@@ -2948,6 +3086,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     if (x) x.click();
   });
 
+  let cleanupArmoryTour = null;
   ui.modal((paper, close) => {
     paper.id = 'armory';
     paper.classList.add('arm-paper');
@@ -2955,16 +3094,95 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     const root = h('div', { class: 'arm-root' });
     paper.append(root);
 
+    let activeArmoryTour = null;
+    let searchQuery = '';
+
     const headHost = h('header', { class: 'arm-head' });
-    const scrollBox = h('div', { class: 'arm-scroll' });
     const topBarHost = h('div', { class: 'arm-topbar-slot' });
     const rigBarHost = h('div', { class: 'arm-rigbar-slot' });
-    const heroStageEl = renderPreviewShowcase();
+    const topChrome = h('div', { class: 'arm-atelier-chrome' }, topBarHost, rigBarHost);
+
     const catsHost = h('div', { class: 'arm-cats-slot' });
+    const searchInput = h('input', {
+      type: 'search',
+      class: 'arm-search-in',
+      placeholder: Z('搜索竿/轮/线/饵…', 'Search gear…'),
+      'aria-label': Z('搜索装备', 'Search gear'),
+      oninput: (e) => {
+        searchQuery = (e.currentTarget.value || '').trim().toLowerCase();
+        applySearchFilter();
+      }
+    });
+    const searchWrap = h('label', { class: 'arm-search-wrap' },
+      h('span', { 'aria-hidden': 'true', style: 'font-size:12px;opacity:.65' }, '🔍'),
+      searchInput
+    );
+    const catalogToolbar = h('div', { class: 'arm-catalog-toolbar' }, catsHost, searchWrap);
+
+    const scrollBox = h('div', { class: 'arm-scroll' });
     const sectionsHost = h('div', { class: 'arm-sections' });
     sectionsHostRef = sectionsHost;
-    scrollBox.append(topBarHost, rigBarHost, catsHost, heroStageEl, sectionsHost);
-    root.append(headHost, scrollBox);
+    scrollBox.append(sectionsHost);
+
+    const heroStageEl = renderPreviewShowcase();
+    const catalogPane = h('div', { class: 'arm-catalog-pane' }, catalogToolbar, scrollBox);
+    const inspectorPane = h('aside', { class: 'arm-inspector-pane' }, heroStageEl);
+    const splitWrap = h('div', { class: 'arm-atelier-split' }, catalogPane, inspectorPane);
+
+    cleanupArmoryTour = () => {
+      if (activeArmoryTour && activeArmoryTour.active) activeArmoryTour.end(false);
+      activeArmoryTour = null;
+    };
+    root.append(headHost, topChrome, splitWrap);
+
+    function applySearchFilter() {
+      const q = searchQuery;
+      for (const card of sectionsHost.querySelectorAll('.arm-gear-card')) {
+        if (!q) {
+          card.style.display = '';
+        } else {
+          const hay = (card.dataset.searchHay || card.textContent || '').toLowerCase();
+          card.style.display = hay.includes(q) ? '' : 'none';
+        }
+      }
+    }
+
+    function startArmoryTour() {
+      if (activeArmoryTour && activeArmoryTour.active) {
+        activeArmoryTour.end(false);
+        return;
+      }
+      const mkTour = createSlimTour || window.__fidaCreateSlimTour;
+      if (typeof mkTour !== 'function') return;
+      activeArmoryTour = mkTour({
+        scopeEl: paper,
+        zh: () => profile.settings.lang !== 'en',
+        storageKey: 'fida_tour_armory_slimshi',
+        steps: [
+          {
+            sel: '.arm-top-capsules',
+            title: () => Z('切换钓法与装备库/商店', 'Switch Method & Locker/Shop'),
+            body: () => Z('顶部一键切换台钓、路亚、海钓、飞蝇与冰钓配装，右侧可在「我的装备箱」与「渔具小铺」间自由切换。', 'Switch fishing methods at the top and toggle between your owned locker and the tackle shop.')
+          },
+          {
+            sel: '.arm-rigbar-slot',
+            title: () => Z('一线到底 · 五步可视化链路', '5-Step Visual Rig Chain'),
+            body: () => Z('实时展示当前「竿 → 轮/线 → 钩/漂/饵 → 起鱼器」完整搭配与竿线平衡体检，点击任意环节直达对应分类。', 'Inspect your live Rod → Line/Reel → Hook/Float → Bait → Landing setup and rod-line balance check.')
+          },
+          {
+            sel: '.arm-catalog-pane',
+            title: () => Z('左栏分类检索 · 悬停免点击直滚', 'Hover-Scrollable Gear Catalog'),
+            body: () => Z('鼠标悬停左栏任意位置直接拨动滚轮即可丝滑浏览全部装备卡片，也可用搜索框秒找目标拟饵或鱼竿。', 'Hover anywhere and spin the mouse wheel without clicking to browse gear cards, or filter by keyword.')
+          },
+          {
+            sel: '.arm-inspector-pane',
+            title: () => Z('右栏常驻影棚精拍 & 3D 微距台', 'Persistent Studio & 3D Inspector'),
+            body: () => Z('点击任意卡片右侧即刻交叉淡入淡出展示高清实拍图，亦可切换「🔄 3D 微距」拖拽旋转检视细节并一键换装！', 'Click any card to crossfade its DSLR studio photo on the right, toggle 3D Macro orbit view, and equip in 1 click!')
+          }
+        ]
+      });
+      activeArmoryTour.start(0);
+    }
 
     function getRigSummary(mk) {
       const g = GEAR[mk] || GEAR.tai;
@@ -3155,6 +3373,15 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
             `Spot: ${spotLabel}${modeLabel ? ` · ${modeLabel}` : ''}`
           ))),
         h('div', { class: 'arm-head-right' },
+          h('button', {
+            type: 'button',
+            class: 'arm-tour-btn',
+            onclick: (e) => {
+              springPop(e.currentTarget, 0.93, 1.05);
+              sfx.click && sfx.click();
+              startArmoryTour();
+            }
+          }, Z('📖 配装指引', '📖 Rig Tour')),
           renderSlimAccentPicker(h, zh),
           h('div', { class: 'arm-wallet' },
             h('span', {}, Z('金币', 'Coins')),
@@ -4389,6 +4616,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
 
     function paint({ preserveScroll = true } = {}) {
       const savedScrollTop = scrollBox ? scrollBox.scrollTop : 0;
+      const savedSplitScrollTop = splitWrap ? splitWrap.scrollTop : 0;
       cat = normalizeWorkbenchCategory(targetMode, cat);
 
       const nextListSig = `${tab}|${cat}|${targetMode}`;
@@ -4448,8 +4676,10 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         animateInfo: !wantWelcome
       });
 
-      if (preserveScroll && scrollBox) {
-        scrollBox.scrollTop = savedScrollTop;
+      if (searchQuery) applySearchFilter();
+      if (preserveScroll) {
+        if (scrollBox) scrollBox.scrollTop = savedScrollTop;
+        if (splitWrap && savedSplitScrollTop) splitWrap.scrollTop = savedSplitScrollTop;
       }
 
       // Post-render tactile spring micro-interactions
@@ -4471,6 +4701,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
   }, {
     wide: true,
     onClose: () => {
+      if (cleanupArmoryTour) cleanupArmoryTour();
       stopKoiLoader();
       lastHeroUrl = '';
       if (previewStage) {

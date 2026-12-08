@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { clamp, lerp, damp, tex } from './core_slimshi.js';
+import { clamp, lerp, damp, tex, bus } from './core_slimshi.js';
 import { backdropTexForSpot, customTexRecord } from './customtex_slimshi.js';
 
 /* Shared live atmospheric uniforms driven every frame by createSky(), consumed by
@@ -471,12 +471,12 @@ const CLOUD_FRAG = /* glsl */`
 uniform sampler2D uNoise; uniform float uTime, uCover, uNight;
 uniform vec3 uSunDir, uLit, uDark;
 varying vec3 vDir;
-// procedural value noise, so cloud shapes never show a texture's repeat
+// procedural value noise, so cloud shapes never show a texture's repeat (4 octaves + clear-sky early-out)
 float h2(vec2 p){ p = fract(p * vec2(233.34, 851.73)); p += dot(p, p + 23.45); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float a = 0.5, s = 0.0; mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
-  for (int i = 0; i < 6; i++) { s += a * vn(p); p = m * p; a *= 0.5; } return s; }
+float fbm(vec2 p){ float a = 0.533333, s = 0.0; mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 4; i++) { s += a * vn(p); p = m * p; a *= 0.5; } return s; }
 // a cloud deck: domain-warped fbm gives cumulus heaps with torn edges and clear blue between
 float deck(vec2 p, float thr){
   vec2 q = vec2(fbm(p + vec2(0.0, 0.0)), fbm(p + vec2(5.2, 1.3)));
@@ -496,9 +496,10 @@ void main(){
   float c = deck(p * 0.55 + wind, thr);
   // a second, higher thin layer of cirrus streaks
   float ci = smoothstep(0.55, 0.85, fbm(vec2(p.x * 0.35, p.y * 1.3) + wind * 2.0)) * (0.25 + 0.35 * (1.0 - cover));
-  // self-shadowing: sample the deck a little toward the sun; denser there means this side is in shade
+  if (c < 0.002 && ci < 0.002) discard;
+  // self-shadowing: sample the deck toward the sun only where cumulus density is non-zero
   vec2 toSun = normalize(uSunDir.xz + 1e-4) * 0.06;
-  float cs = deck(p * 0.55 + wind + toSun, thr);
+  float cs = c > 0.003 ? deck(p * 0.55 + wind + toSun, thr) : 0.0;
   float shade = clamp(0.42 + (c - cs) * 2.6 + (1.0 - c) * 0.45, 0.0, 1.0);
   vec3 col = mix(uDark, uLit, shade);
   // forward scattering round the sun: thin cloud edges glow
@@ -581,7 +582,7 @@ export function createSky(scene, renderer) {
 
   const sun = new THREE.DirectionalLight(0xffffff, 3);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1536, 1536);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   const sc = sun.shadow.camera;
@@ -589,6 +590,18 @@ export function createSky(scene, renderer) {
   // layer 2 holds small things kept out of the water mirror; they still cast shadows
   sc.layers.enable(2);
   scene.add(sun, sun.target);
+  const applyShadowMapQuality = (q) => {
+    const want = (q && Number.isFinite(q.shadows) && q.shadows > 0) ? q.shadows : 1536;
+    if (sun.shadow.mapSize.x !== want || sun.shadow.mapSize.y !== want) {
+      sun.shadow.mapSize.set(want, want);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+      renderer.shadowMap.needsUpdate = true;
+    }
+  };
+  const offQuality = bus.on('quality', applyShadowMapQuality);
   const hemi = new THREE.HemisphereLight(0xbcd8f2, 0x505a40, 0.6);
   scene.add(hemi);
 
@@ -656,6 +669,8 @@ export function createSky(scene, renderer) {
     state.envDirty = true;
   };
 
+  const _moonDir = new THREE.Vector3();
+  const _greyCol = new THREE.Color();
   function applySky(c, w) {
     const phi = THREE.MathUtils.degToRad(90 - c.elev);
     const theta = THREE.MathUtils.degToRad(c.azim);
@@ -671,8 +686,8 @@ export function createSky(scene, renderer) {
     renderer.toneMappingExposure = c.exposure * (w.storm ? 0.72 : 1);
     // The light comes from the sun while it is up, then from the moon.
     const up = clamp((c.elev + 2) / 6);
-    const moonDir = new THREE.Vector3(-state.sunDir.x, Math.abs(state.sunDir.y) + 0.35, -state.sunDir.z).normalize();
-    const lightDir = up > 0.02 ? state.sunDir : moonDir;
+    _moonDir.set(-state.sunDir.x, Math.abs(state.sunDir.y) + 0.35, -state.sunDir.z).normalize();
+    const lightDir = up > 0.02 ? state.sunDir : _moonDir;
     sun.position.copy(state.focus).addScaledVector(lightDir, 120);
     sun.target.position.copy(state.focus);
     sun.color.set(c.sun);
@@ -684,19 +699,26 @@ export function createSky(scene, renderer) {
     cu.uCover.value = clamp(c.cloud + w.cloud, 0, 0.92);
     cu.uSunDir.value.copy(state.sunDir);
     const grey = w.grey;
-    cu.uLit.value.setRGB(...c.cloudLit).lerp(new THREE.Color(0.55, 0.57, 0.6).multiplyScalar(c.night ? 0.2 : 1), grey * 0.7);
+    _greyCol.setRGB(0.55, 0.57, 0.6).multiplyScalar(c.night ? 0.2 : 1);
+    cu.uLit.value.setRGB(...c.cloudLit).lerp(_greyCol, grey * 0.7);
     cu.uDark.value.setRGB(...c.cloudDark).multiplyScalar(1 - grey * 0.35);
     starMat.uniforms.uAlpha.value = c.stars * (1 - grey);
-    moon.position.copy(moonDir).multiplyScalar(1400);
+    moon.position.copy(_moonDir).multiplyScalar(1400);
     moon.lookAt(0, 0, 0);
-    moonGlow.position.copy(moonDir).multiplyScalar(1390);
+    moonGlow.position.copy(_moonDir).multiplyScalar(1390);
     moonGlow.lookAt(0, 0, 0);
     moon.material.opacity = c.night * (1 - grey * 0.8);
     moonGlow.material.uniforms.uA.value = c.night * 0.5 * (1 - grey * 0.6);
     if (state.fog) {
       state.fog.color.set(c.fog);
-      if (grey > 0) state.fog.color.lerp(new THREE.Color(0x8c949a).multiplyScalar(c.night ? 0.25 : 1), grey * 0.5);
-      if (w.storm) state.fog.color.lerp(new THREE.Color(0x3c434a).multiplyScalar(c.night ? 0.3 : 1), 0.65);
+      if (grey > 0) {
+        _greyCol.setHex(0x8c949a).multiplyScalar(c.night ? 0.25 : 1);
+        state.fog.color.lerp(_greyCol, grey * 0.5);
+      }
+      if (w.storm) {
+        _greyCol.setHex(0x3c434a).multiplyScalar(c.night ? 0.3 : 1);
+        state.fog.color.lerp(_greyCol, 0.65);
+      }
       state.fog.near = c.fogD * w.fogMul;
       state.fog.far = c.fogF * (w.fogFall || 1);
     }
@@ -805,6 +827,7 @@ export function createSky(scene, renderer) {
   };
   state.envMaterials = new Set();
   state.dispose = () => {
+    if (typeof offQuality === 'function') offQuality();
     if (envRT) envRT.dispose();
     pmrem.dispose();
   };

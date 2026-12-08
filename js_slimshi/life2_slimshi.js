@@ -50,6 +50,52 @@ const STREAM_BUB_SPEC = {
   life: 1.65, vx: 0, vy: 0.26, vz: 0, grav: -0.18, drag: 0.8,
   size: 0.009, grow: 0.2, alpha: 0.54, color: STREAM_BUB_COLOR, water: 'below', wobble: 0.14
 };
+const FIREFLY_SPOTS = new Set(['reservoir', 'villa', 'ditch', 'stream', 'neighbor']);
+
+const FIREFLY_VERT = /* glsl */`
+attribute vec4 aSeed;
+uniform float uTime, uPixScale, uWind, uWaterLevel;
+varying float vGlow;
+varying float vWarmth;
+void main() {
+  float t = uTime;
+  float ph = aSeed.x * 6.2831853;
+  float rad = 0.42 + aSeed.y * 0.78;
+  vec3 wp = position;
+  // Gentle figure-8 hovering & reed-skimming bob with light wind sway
+  wp.x += sin(t * (0.48 + aSeed.z * 0.26) + ph) * rad + cos(t * 0.23 + ph * 1.7) * 0.28 + uWind * 0.08 * sin(t * 0.7 + ph);
+  wp.z += cos(t * (0.41 + aSeed.y * 0.24) + ph * 1.3) * rad + sin(t * 0.29 + ph * 0.8) * 0.26;
+  wp.y += sin(t * (1.15 + aSeed.z * 0.55) + ph * 2.1) * 0.22 + cos(t * 0.52 + ph) * 0.12;
+  wp.y = max(wp.y, uWaterLevel + 0.14);
+  // Organic Luciola courtship lantern pulse (soft swell + warm linger + restful pause)
+  float cyc = fract(t * (0.16 + aSeed.z * 0.15) + aSeed.x);
+  float pulse = smoothstep(0.04, 0.26, cyc) * (1.0 - smoothstep(0.46, 0.86, cyc));
+  vGlow = 0.10 + 0.90 * pow(pulse, 1.2);
+  vWarmth = aSeed.w;
+  vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+  float distFade = 1.0 - smoothstep(18.0, 30.0, -mv.z);
+  vGlow *= distFade;
+  gl_PointSize = clamp((0.052 + 0.028 * aSeed.y) * uPixScale / max(1.1, -mv.z), 2.2, 24.0);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const FIREFLY_FRAG = /* glsl */`
+uniform float uAlpha;
+varying float vGlow;
+varying float vWarmth;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+  float halo = pow(max(0.0, 1.0 - r), 2.6);
+  float core = exp(-r * r * 14.0);
+  float a = (halo * 0.58 + core * 0.92) * vGlow * uAlpha;
+  if (a < 0.004) discard;
+  // Warm chartreuse-gold lantern palette
+  vec3 outerCol = mix(vec3(1.38, 1.92, 0.40), vec3(1.92, 1.62, 0.34), vWarmth);
+  vec3 col = mix(outerCol, vec3(2.25, 2.42, 1.08), core * 0.72);
+  gl_FragColor = vec4(col * a, a);
+}`;
 
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -1060,12 +1106,115 @@ export function createLife2(game, spot) {
     }
   }
 
+  /* Dusk / Night Shoreline Reed Fireflies (1 THREE.Points mesh, zero draw-call bloat!) */
+  let fireflies = null;
+  if (cfg.fireflies !== false && FIREFLY_SPOTS.has(spot.id)) {
+    const fastPath = !!(game.engine && game.engine.quality && game.engine.quality.fastPath);
+    const N_FF = fastPath ? 18 : 32;
+    const ffPos = new Float32Array(N_FF * 3);
+    const ffSeed = new Float32Array(N_FF * 4);
+    const baseWl = water && typeof water.level === 'number' ? water.level : 0;
+    const isReedMargin = (x, z) => {
+      if (typeof spot.heightFn === 'function') {
+        const relH = spot.heightFn(x, z) - baseWl;
+        return relH > -0.65 && relH < 0.58;
+      }
+      if (typeof spot.depthAt === 'function') {
+        const d = spot.depthAt(x, z);
+        return d >= 0 && d < 0.88;
+      }
+      return isShallowMargin(x, z);
+    };
+    const sampleReedPoint = (idx) => {
+      for (let tr = 0; tr < 64; tr++) {
+        const a = rand(-1.48, 1.48);
+        const d = rand(2.6, 23.5);
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const x = anglerXZ.x + (look.x * ca - look.y * sa) * d;
+        const z = anglerXZ.y + (look.x * sa + look.y * ca) * d;
+        if (isReedMargin(x, z)) {
+          T[11].set(x, baseWl + rand(0.28, 1.28), z);
+          return T[11];
+        }
+      }
+      const side = (idx & 1) ? 1 : -1;
+      const sideAng = side * rand(0.55, 1.32);
+      const ca = Math.cos(sideAng), sa = Math.sin(sideAng);
+      const dist = rand(3.5, 15.0);
+      const fx = anglerXZ.x + (look.x * ca - look.y * sa) * dist;
+      const fz = anglerXZ.y + (look.x * sa + look.y * ca) * dist;
+      const wy = water && water.heightAt ? water.heightAt(fx, fz, 0) : baseWl;
+      return T[11].set(fx, wy + rand(0.32, 1.18), fz);
+    };
+    for (let i = 0; i < N_FF; i++) {
+      const p = sampleReedPoint(i);
+      ffPos[i * 3] = p.x;
+      ffPos[i * 3 + 1] = p.y;
+      ffPos[i * 3 + 2] = p.z;
+      ffSeed[i * 4] = Math.random();
+      ffSeed[i * 4 + 1] = Math.random();
+      ffSeed[i * 4 + 2] = Math.random();
+      ffSeed[i * 4 + 3] = Math.random();
+    }
+    const ffGeo = new THREE.BufferGeometry();
+    ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+    ffGeo.setAttribute('aSeed', new THREE.BufferAttribute(ffSeed, 4));
+    const ffUniforms = {
+      uTime: { value: 0 },
+      uAlpha: { value: 0 },
+      uPixScale: { value: 720 },
+      uWind: { value: 0.5 },
+      uWaterLevel: { value: baseWl }
+    };
+    const ffMat = new THREE.ShaderMaterial({
+      uniforms: ffUniforms,
+      vertexShader: FIREFLY_VERT,
+      fragmentShader: FIREFLY_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const ffMesh = new THREE.Points(ffGeo, ffMat);
+    ffMesh.name = 'shoreline-reed-fireflies';
+    ffMesh.frustumCulled = false;
+    ffMesh.visible = false;
+    ffMesh.renderOrder = 7.2;
+    ffMesh.userData.noAO = true;
+    scene.add(ffMesh);
+    fireflies = { mesh: ffMesh, uniforms: ffUniforms, alpha: 0, count: N_FF };
+  }
+
+  function updateFireflies(dt, time, night) {
+    if (!fireflies) return;
+    const rain = game.sky ? (game.sky.weather.rain || 0) : 0;
+    const wind = game.sky ? (game.sky.weather.wind || 0.5) : 0.5;
+    const activeWant = (night > 0.25 && rain < 0.65 && !game.scared)
+      ? clamp((night - 0.25) / 0.20, 0, 1) * (1 - clamp(rain * 1.35, 0, 1))
+      : 0;
+    fireflies.alpha = damp(fireflies.alpha, activeWant, 2.4, dt);
+    if (fireflies.alpha <= 0.006) {
+      fireflies.mesh.visible = false;
+      return;
+    }
+    fireflies.mesh.visible = true;
+    const eng = game.engine;
+    const pr = eng && eng.renderer && eng.renderer.getPixelRatio ? eng.renderer.getPixelRatio() : 1;
+    fireflies.uniforms.uPixScale.value = Math.max(360, ((eng && eng.height) || 720) * pr);
+    fireflies.uniforms.uTime.value = time;
+    fireflies.uniforms.uAlpha.value = fireflies.alpha;
+    fireflies.uniforms.uWind.value = wind;
+    if (water && typeof water.level === 'number') {
+      fireflies.uniforms.uWaterLevel.value = water.level;
+    }
+  }
+
   L.debug = () => ({
     fly: fly && { state: fly.state, t: +fly.t.toFixed(1), pos: fly.pos.toArray().map((v) => +v.toFixed(2)) },
     damsels: damsels ? damsels.items.length : 0,
     heron: heron && { state: heron.state, pos: heron.pos.toArray().map((v) => +v.toFixed(1)) },
     ducks: ducks.length,
-    leaves: leaves ? leaves.items.length : 0
+    leaves: leaves ? leaves.items.length : 0,
+    fireflies: fireflies ? { count: fireflies.count, visible: fireflies.mesh.visible, alpha: +fireflies.alpha.toFixed(2) } : null
   });
   L.update = (dt, time, opts) => {
     const night = opts ? (opts.night || 0) : 0;
@@ -1075,13 +1224,15 @@ export function createLife2(game, spot) {
     updateDucks(dt, time);
     updateLeaves(dt, time);
     updateMistAndInsects(dt, time, night);
+    updateFireflies(dt, time, night);
     updatePoles(dt, time);
   };
   L.owns = (o) => (fly && o === fly.m.group)
     || (damsels && (o === damsels.mesh.body || o === damsels.mesh.wings))
     || (heron && o === heron.m.group)
     || ducks.some((k) => k.d.group === o)
-    || (leaves && o === leaves.mesh);
+    || (leaves && o === leaves.mesh)
+    || (fireflies && o === fireflies.mesh);
   L.dispose = () => {
     game.dragonflyOnFloat = null;
     const drop = (o) => { scene.remove(o); disposeTree(o); };
@@ -1090,6 +1241,7 @@ export function createLife2(game, spot) {
     if (heron) drop(heron.m.group);
     for (let i = 0; i < ducks.length; i++) drop(ducks[i].d.group);
     if (leaves) drop(leaves.mesh);
+    if (fireflies) drop(fireflies.mesh);
   };
   return L;
 }

@@ -3,12 +3,13 @@
      model continuous hydrodynamic & aerodynamic boundary-layer flow using seamless circularly
      filtered pink + velvet turbulence — zero Minnaert chirping bubbles, zero narrowband formants
      that warble under pitch shift, and zero granular pulsing.
-   - Water impact textures ('plopS', 'plopB', 'splashS', 'splashB', 'boilS', 'boilB', 'wallow')
-     use three physical layers: low-frequency hydrodynamic water-mass surge (80-220 Hz),
-     mid-frequency wet surface slap (300-1650 Hz), and fine droplet scatter tail (1.8-6.0 kHz),
-     with zero plastic sine-wave pitch sweeps.
-   - Mechanical textures ('pawl*', 'dragLoop*', 'groan', 'reel', 'creak*') model crisp metallic
-     spring-pawl transients, subtle spool-cup resonances, and carbon/brass structural modes. */
+  - Water impact textures ('plopS', 'plopB', 'splashS', 'splashB', 'boilS', 'boilB', 'wallow')
+    blend four physical layers: low-frequency hydrodynamic water-mass surge (95-220 Hz),
+    upward-chirping Helmholtz air-cavity pinch-off resonance (f0 -> 1.42x over 28-55 ms),
+    mid-frequency wet surface slap (300-1650 Hz), and fine droplet scatter tail (1.8-6.0 kHz).
+  - Mechanical textures ('pawl*', 'dragLoop*', 'groan', 'reel', 'creak*') model crisp metallic
+    spring-pawl transients, inharmonic 1 : 2.72 : 4.65 titanium spool-skirt shell modes,
+    and carbon/brass structural resonances. */
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -375,24 +376,29 @@ export function drops(sr, seconds = 3.0, seed = 14) {
 }
 
 /* Drag ratchet loop:
-   - Spinning reel (heavy = 0): crisp stainless leaf-spring pawl (~1.8-2.8 ms transient) +
-     short damped anodized aluminum spool-skirt resonance (~3.05 kHz & ~5.55 kHz).
+   - Spinning reel (heavy = 0): crisp stainless leaf-spring pawl (~1.6-2.4 ms transient) +
+     CNC forged titanium-lip spool-skirt shell modes in 1 : 2.72 : 4.65 ratios (~1.96 kHz, ~5.33 kHz, ~9.11 kHz).
      Irregular micro-jitter prevents harmonic buzzsaw fusion on fast runs!
    - Heavy baitcaster / sea conventional clicker (heavy = 1): crisp machined brass ratchet tooth +
-     steel dog spring (~1.18 kHz, ~2.52 kHz, ~4.15 kHz) with tight spool-frame knock (~680 Hz). */
+     steel dog spring with 1 : 2.72 : 4.65 shell modes (~1.18 kHz, ~3.21 kHz, ~5.49 kHz). */
 export function ratchet(sr, rate, seconds = 1.6, seed = 21, heavy = 0) {
   const rnd = rng(seed);
   const targetRate = heavy ? 54 : 88;
   const rUse = rate ? (rate > 100 ? 88 : rate < 80 ? 54 : rate) : targetRate;
   const clicks = Math.max(1, Math.round(rUse * seconds));
   const n = Math.floor(sr * clicks / rUse), x = new Float32Array(n);
+  const nyqCap = sr * 0.43;
 
+  const fCup = heavy ? 1180 : 1960;
   const pawlModes = heavy
-    ? [[690, 0.0036, 0.30], [1240, 0.0029, 0.62], [2520, 0.0020, 0.60], [4180, 0.0012, 0.34]]
-    : [[3050, 0.0021, 0.72], [5520, 0.0014, 0.52], [7680, 0.00075, 0.28]];
-  const spoolBell = heavy
-    ? [[940, 0.0068, 0.13], [1960, 0.0052, 0.09]]
-    : [[2960, 0.0065, 0.14], [5380, 0.0046, 0.09]];
+    ? [[720, 0.0028, 0.24], [1620, 0.0021, 0.52], [3380, 0.0013, 0.42]]
+    : [[3420, 0.0018, 0.58], [6180, 0.0011, 0.40]];
+  // Inharmonic titanium/duralumin spool-skirt flexural shell ratios 1 : 2.72 : 4.65
+  const spoolBell = [
+    [fCup,        heavy ? 0.0064 : 0.0068, heavy ? 0.24 : 0.28],
+    [fCup * 2.72, heavy ? 0.0034 : 0.0036, heavy ? 0.18 : 0.22],
+    [Math.min(nyqCap, fCup * 4.65), heavy ? 0.0015 : 0.0016, heavy ? 0.09 : 0.12]
+  ];
 
   for (let c = 0; c < clicks; c++) {
     // Realistic tooth-profile + spring rebound jitter (±6.5%) eliminates electronic pitch buzz
@@ -402,39 +408,44 @@ export function ratchet(sr, rate, seconds = 1.6, seed = 21, heavy = 0) {
     const a = (0.72 + rnd() * 0.28) * rotAccent;
 
     // Crisp metallic spring-tip contact impulse
-    grain(x, sr, i0, heavy ? 0.00085 : 0.00052, a * (heavy ? 0.42 : 0.38), rnd, { loop: true, hp: 0.82 });
+    grain(x, sr, i0, heavy ? 0.00072 : 0.00046, a * (heavy ? 0.36 : 0.32), rnd, { loop: true, hp: 0.85 });
 
     for (const [f, d, g] of pawlModes) {
-      const detune = 0.968 + rnd() * 0.064;
-      mode(x, sr, i0, f * detune, a * g * (0.82 + rnd() * 0.36), d, { loop: true, att: 0.00009 });
+      const detune = 0.972 + rnd() * 0.056;
+      mode(x, sr, i0, Math.min(nyqCap, f * detune), a * g * (0.84 + rnd() * 0.32), d, { loop: true, att: 0.00008 });
     }
+    const cupDet = 0.988 + rnd() * 0.024;
     for (const [f, d, g] of spoolBell) {
-      mode(x, sr, (i0 + 3) % n, f * (0.985 + rnd() * 0.03), a * g, d, { loop: true, att: 0.00028 });
+      mode(x, sr, (i0 + 2) % n, Math.min(nyqCap, f * cupDet), a * g, d, { loop: true, att: 0.00020 });
     }
   }
-  circHP(x, sr, heavy ? 260 : 620);
-  return normalise(softTame(noDC(x), 1.18), 0.82);
+  circHP(x, sr, heavy ? 280 : 680);
+  return normalise(softTame(noDC(x), 1.16), 0.82);
 }
 
-/* Reel retrieve loop: precision brass main-gear & pinion mesh + smooth bearing whirr */
+/* Reel retrieve loop: precision helical Micromodule brass main-gear mesh + silky bearing whirr */
 export function reelLoop(sr, seed = 22) {
-  const rnd = rng(seed), turns = 4, perTurn = 0.5, teeth = 22;
+  const rnd = rng(seed), turns = 4, perTurn = 0.5, teeth = 26;
   const n = Math.floor(sr * turns * perTurn), x = new Float32Array(n);
   for (let k = 0; k < turns * teeth; k++) {
-    const i0 = Math.floor((k + (rnd() - 0.5) * 0.06) / (turns * teeth) * n + n) % n;
-    mode(x, sr, i0, 1480 + rnd() * 90, 0.15 + rnd() * 0.05, 0.0030, { loop: true, att: 0.00045 });
-    mode(x, sr, i0, 2860 + rnd() * 140, 0.075, 0.0017, { loop: true, att: 0.00035 });
+    const i0 = Math.floor((k + (rnd() - 0.5) * 0.05) / (turns * teeth) * n + n) % n;
+    mode(x, sr, i0, 1560 + rnd() * 75, 0.12 + rnd() * 0.04, 0.0028, { loop: true, att: 0.00055 });
+    mode(x, sr, i0, 3180 + rnd() * 120, 0.058, 0.0016, { loop: true, att: 0.00040 });
   }
   for (let tn = 0; tn < turns; tn++) {
     const i0 = Math.floor((tn + 0.37) / turns * n);
-    mode(x, sr, i0, 2350, 0.16, 0.0036, { loop: true, att: 0.0004 });
-    mode(x, sr, (i0 + Math.floor(sr * 0.007)) % n, 2680, 0.11, 0.0026, { loop: true, att: 0.0004 });
+    mode(x, sr, i0, 2180, 0.12, 0.0038, { loop: true, att: 0.0005 });
+    mode(x, sr, (i0 + Math.floor(sr * 0.007)) % n, 2760, 0.085, 0.0026, { loop: true, att: 0.00045 });
   }
-  const w = seamlessPinkVelvet(n, sr, rnd, 0.18);
-  circLP(w, sr, 820);
-  circHP(w, sr, 180);
-  for (let i = 0; i < n; i++) x[i] += w[i] * 0.40 * (0.70 + 0.30 * Math.sin(TAU * turns * i / n));
-  return normalise(noDC(x), 0.78);
+  const w = seamlessPinkVelvet(n, sr, rnd, 0.24);
+  circLP(w, sr, 1280);
+  circHP(w, sr, 210);
+  const silk = circReson(w, sr, 690, 0.95, 0.55);
+  for (let i = 0; i < n; i++) {
+    const mod = 0.74 + 0.26 * Math.sin(TAU * turns * i / n);
+    x[i] += (w[i] * 0.36 + silk[i] * 0.28) * mod;
+  }
+  return normalise(softTame(noDC(x), 1.12), 0.78);
 }
 
 /* Bait-bucket aerator loop (only active when a physical bait bucket stands on shore) */
@@ -452,17 +463,43 @@ export function aeratorLoop(sr, seconds = 3, seed = 23) {
 
 /* ---------- Physical One-Shot Textures ---------- */
 
+/* Upward-chirping Helmholtz / Minnaert submerged water-bubble cavity pinch-off resonance:
+   When a sinker, bait, lure, or fish pierces the surface, hydrostatic pressure pinches off the
+   entrained air neck into a contracting cavity whose resonant frequency sweeps cleanly upward
+   (f0 -> f0 * chirpRatio, ~1.42x over 28-55 ms), giving water its unmistakable liquid "啵 / 咕咚" depth. */
+function helmholtzCavity(out, sr, i0, f0, chirpRatio = 1.42, durS = 0.038, amp = 0.32) {
+  const N = Math.max(12, Math.floor(sr * durS));
+  const att = Math.max(6, Math.floor(sr * 0.0022));
+  const n = out.length;
+  let ph1 = 0, ph2 = 0;
+  for (let k = 0; k < N; k++) {
+    const j = i0 + k;
+    if (j >= n) break;
+    const u = k / N;
+    const fInst = f0 * (1 + (chirpRatio - 1) * Math.pow(u, 0.74));
+    const w = TAU * fInst / sr;
+    ph1 += w;
+    ph2 += w * 1.98;
+    const wAtt = k < att ? (0.5 - 0.5 * Math.cos(Math.PI * k / att)) : 1;
+    const wTail = Math.sin(Math.PI * Math.min(1, (1 - u) * 3.5 > 1 ? 1 : (1 - u) * 3.5 * 0.5));
+    const env = amp * wAtt * wTail * Math.exp(-u * 3.15);
+    out[j] += env * (Math.sin(ph1) + 0.11 * Math.exp(-u * 2.4) * Math.sin(ph2));
+  }
+}
+
 /* Dedicated water-entry plop for baits, floats, flies & lures:
-   Zero plastic sine pitch sweeps! Built from three natural fluid components:
+   Built from four natural fluid components:
    1) Low-frequency water-pocket displacement surge (105-240 Hz damped fluid impulse)
    2) Mid-frequency wet surface-film puncture & pocket closure (360-1350 Hz)
-   3) Fine water-bead crown settle (1.8-5.0 kHz) */
+   3) Upward-chirping Helmholtz air-cavity pinch-off (520->740 Hz "啵/叮咚" for small baits,
+      225->320 Hz "咕咚" for floats/lures)
+   4) Fine water-bead crown settle (1.8-5.0 kHz) */
 function plopEntry(sr, size = 0.3, seed = 35) {
   const rnd = rng(seed);
   const k = Math.max(0.08, Math.min(1, size));
-  const dur = 0.15 + k * 0.14, n = Math.floor(sr * dur), x = new Float32Array(n);
+  const dur = 0.16 + k * 0.14, n = Math.floor(sr * dur), x = new Float32Array(n);
 
-  // 1. Low-frequency water-pocket mass displacement (105-240 Hz, filtered fluid thump)
+  // 1. Low-frequency water-pocket mass displacement (105-240 Hz, filtered fluid surge)
   const surgeLen = Math.floor(sr * (0.048 + k * 0.052));
   const surge = new Float32Array(surgeLen);
   for (let i = 0; i < surgeLen; i++) {
@@ -470,11 +507,11 @@ function plopEntry(sr, size = 0.3, seed = 35) {
     const att = Math.min(1, i / Math.max(4, sr * 0.0022));
     surge[i] = (rnd() * 2 - 1) * att * Math.exp(-u * 4.4);
   }
-  const pocketF = 235 - k * 105;
-  addInto(x.subarray(Math.floor(sr * 0.002)), reson(surge, sr, pocketF, 1.35, 1), 1.35 + k * 0.55);
+  const pocketF = 235 - k * 95;
+  addInto(x.subarray(Math.floor(sr * 0.002)), reson(surge, sr, pocketF, 1.35, 1), 1.25 + k * 0.48);
   onePoleLP(surge, sr, 280);
-  onePoleHP(surge, sr, 80);
-  addInto(x.subarray(Math.floor(sr * 0.001)), surge, 0.85 + k * 0.35);
+  onePoleHP(surge, sr, 95);
+  addInto(x.subarray(Math.floor(sr * 0.001)), surge, 0.76 + k * 0.30);
 
   // 2. Mid-frequency wet surface puncture & cavity closure slap (360-1350 Hz)
   const slapLen = Math.floor(sr * (0.028 + k * 0.028));
@@ -484,10 +521,22 @@ function plopEntry(sr, size = 0.3, seed = 35) {
     const att = Math.min(1, i / Math.max(3, sr * 0.0012));
     slapMid[i] = (rnd() * 2 - 1) * att * Math.exp(-u * 5.2);
   }
-  addInto(x, reson(slapMid, sr, 540 - k * 150, 1.15, 1), 0.92);
-  addInto(x.subarray(Math.floor(sr * (0.006 + k * 0.005))), reson(slapMid, sr, 880 - k * 240, 1.25, 1), 0.58);
+  addInto(x, reson(slapMid, sr, 540 - k * 150, 1.15, 1), 0.88);
+  addInto(x.subarray(Math.floor(sr * (0.006 + k * 0.005))), reson(slapMid, sr, 880 - k * 240, 1.25, 1), 0.54);
 
-  // 3. Delicate crown micro-droplet settle (1.8-5.0 kHz)
+  // 3. Liquid Helmholtz water-bubble cavity pinch-off (f0 -> 1.42x over 29-46 ms):
+  //    k = 0.18 (plopS) -> 528 -> 750 Hz crisp "啵/叮咚"; k = 0.55 (plopB) -> 228 -> 324 Hz liquid "咕咚"
+  const cavF0 = k <= 0.30
+    ? (628 - (k / 0.30) * 165)
+    : Math.max(185, 463 - ((k - 0.30) / 0.70) * 410);
+  const cavDur = 0.029 + k * 0.026;
+  const cavDelay = Math.floor(sr * (0.0045 + k * 0.0075));
+  helmholtzCavity(x, sr, cavDelay, cavF0 * (0.98 + rnd() * 0.04), 1.42, cavDur, 0.34 + k * 0.08);
+  // Subtle secondary Worthington-jet daughter droplet pinch ("叮咚" liquid double-bloom)
+  const jetDelay = cavDelay + Math.floor(sr * (0.018 + k * 0.014));
+  helmholtzCavity(x, sr, jetDelay, Math.min(1180, cavF0 * 1.56), 1.36, cavDur * 0.62, 0.11);
+
+  // 4. Delicate crown micro-droplet settle (1.8-5.0 kHz)
   const dropsN = Math.floor(8 + k * 18);
   const tail = new Float32Array(n);
   for (let i = 0; i < dropsN; i++) {
@@ -502,16 +551,17 @@ function plopEntry(sr, size = 0.3, seed = 35) {
   return edges(normalise(softTame(noDC(x), 1.15), 0.86), sr, 0.0004, 0.025);
 }
 
-/* Three-layer physical splash (fish jump, tail slap, landing net break):
-   Layer 1: Low-frequency hydrodynamic water-mass surge (85-220 Hz, zero plastic sine sweeps)
-   Layer 2: Mid-frequency wet slap & water-sheet collapse (320-1650 Hz)
-   Layer 3: High-frequency fine water-droplet scatter tail (1.8-6.0 kHz) */
+/* Four-layer physical splash (fish jump, tail slap, heavy lure plunge, landing net break):
+   Layer 1: Low-frequency hydrodynamic water-mass surge (95-225 Hz)
+   Layer 2: Rich liquid Helmholtz air-pocket collapse (185->263 Hz "咕咚/哗" upward cavity sweep)
+   Layer 3: Mid-frequency wet slap & water-sheet collapse (320-1650 Hz)
+   Layer 4: High-frequency fine water-droplet scatter tail (1.8-6.0 kHz) */
 export function splash(sr, size = 0.6, seed = 31) {
   const rnd = rng(seed);
   const k = Math.max(0.15, Math.min(1.4, size));
   const dur = 0.44 + k * 0.58, n = Math.floor(sr * dur), x = new Float32Array(n);
 
-  // Layer 1: Low-frequency water-mass surge (85-220 Hz)
+  // Layer 1: Low-frequency water-mass surge (95-225 Hz)
   const surgeLen = Math.floor(sr * (0.17 + k * 0.23));
   const surgeRaw = new Float32Array(surgeLen);
   for (let i = 0; i < surgeLen; i++) {
@@ -519,13 +569,19 @@ export function splash(sr, size = 0.6, seed = 31) {
     const envS = Math.pow(Math.sin(Math.PI * Math.min(1, Math.pow(u, 0.42))), 1.05) * Math.exp(-u * 2.15);
     surgeRaw[i] = (rnd() * 2 - 1) * envS;
   }
-  onePoleLP(surgeRaw, sr, 225);
-  onePoleHP(surgeRaw, sr, 70);
-  const surgeRes = reson(surgeRaw, sr, 140 - Math.min(1, k) * 38, 1.0, 1);
-  addInto(x.subarray(Math.floor(sr * 0.003)), surgeRaw, 1.18 + k * 0.65);
-  addInto(x.subarray(Math.floor(sr * 0.005)), surgeRes, 0.88 + k * 0.52);
+  onePoleLP(surgeRaw, sr, 230);
+  onePoleHP(surgeRaw, sr, 92);
+  const surgeRes = reson(surgeRaw, sr, 148 - Math.min(1, k) * 34, 1.0, 1);
+  addInto(x.subarray(Math.floor(sr * 0.003)), surgeRaw, 1.14 + k * 0.58);
+  addInto(x.subarray(Math.floor(sr * 0.005)), surgeRes, 0.84 + k * 0.48);
 
-  // Layer 2: Mid-frequency wet slap & secondary cavity collapse (320-1650 Hz)
+  // Layer 2: Submerged Helmholtz air-cavity collapse ("咕咚/哗", 185->263 Hz for splashB, 235->334 Hz for splashS)
+  const cavF0 = Math.max(182, 268 - Math.min(1.1, k) * 90);
+  const cavDur = Math.min(0.055, 0.036 + k * 0.020);
+  helmholtzCavity(x, sr, Math.floor(sr * (0.011 + k * 0.005)), cavF0 * (0.98 + rnd() * 0.04), 1.42, cavDur, 0.28 + Math.min(1, k) * 0.12);
+  helmholtzCavity(x, sr, Math.floor(sr * (0.046 + rnd() * 0.018)), cavF0 * 1.62, 1.38, cavDur * 0.68, 0.12 + Math.min(1, k) * 0.05);
+
+  // Layer 3: Mid-frequency wet slap & secondary cavity collapse (320-1650 Hz)
   const crests = k > 0.6 ? 2 : 1;
   for (let c = 0; c < crests; c++) {
     const tOff = c === 0 ? 0 : Math.floor(sr * (0.046 + rnd() * 0.034));
@@ -762,29 +818,33 @@ export function creak(sr, seed = 61) {
 }
 
 /* Single discrete drag pawl click:
-   - Spinning (heavy = 0): crisp 1.8-2.8 ms stainless spring-pawl transient + subtle anodized
-     aluminum spool-cup resonance (~3.02 kHz & ~5.48 kHz).
+   - Spinning (heavy = 0): crisp stainless spring-pawl transient + CNC forged titanium-lip
+     spool-skirt shell modes in 1 : 2.72 : 4.65 ratios (~1.96 kHz, ~5.33 kHz, ~9.11 kHz).
    - Baitcast / Sea Conventional (heavy = 1): solid machined brass ratchet tooth + steel dog
-     spring snap (~1.22 kHz, ~2.52 kHz, ~4.15 kHz) with tight spool housing knock (~690 Hz). */
+     spring snap with 1 : 2.72 : 4.65 shell modes (~1.18 kHz, ~3.21 kHz, ~5.49 kHz). */
 export function pawlClick(sr, seed = 71, heavy = 0) {
   const rnd = rng(seed);
-  const n = Math.floor(sr * (heavy ? 0.044 : 0.030)), x = new Float32Array(n);
-  const a = 0.85 + rnd() * 0.15;
+  const n = Math.floor(sr * (heavy ? 0.042 : 0.032)), x = new Float32Array(n);
+  const a = 0.86 + rnd() * 0.14;
+  const nyqCap = sr * 0.43;
+  const fCup = (heavy ? 1180 : 1960) * (0.988 + rnd() * 0.024);
   const pawlModes = heavy
-    ? [[690, 0.0040, 0.32], [1240, 0.0032, 0.64], [2520, 0.0022, 0.60], [4180, 0.0013, 0.34]]
-    : [[3050, 0.0022, 0.72], [5520, 0.0015, 0.52], [7680, 0.00080, 0.28]];
-  const spoolBell = heavy
-    ? [[940, 0.0078, 0.15], [1960, 0.0058, 0.10]]
-    : [[2960, 0.0076, 0.16], [5380, 0.0052, 0.11]];
+    ? [[720, 0.0030, 0.24], [1620, 0.0022, 0.52], [3380, 0.0014, 0.42]]
+    : [[3420, 0.0019, 0.58], [6180, 0.0012, 0.40]];
+  const spoolBell = [
+    [fCup,        heavy ? 0.0074 : 0.0080, heavy ? 0.28 : 0.32],
+    [fCup * 2.72, heavy ? 0.0040 : 0.0044, heavy ? 0.20 : 0.24],
+    [Math.min(nyqCap, fCup * 4.65), heavy ? 0.0017 : 0.0019, heavy ? 0.10 : 0.13]
+  ];
 
-  grain(x, sr, 2, heavy ? 0.00085 : 0.00052, a * (heavy ? 0.42 : 0.38), rnd, { hp: 0.82 });
+  grain(x, sr, 2, heavy ? 0.00072 : 0.00046, a * (heavy ? 0.36 : 0.32), rnd, { hp: 0.85 });
   for (const [f, d, g] of pawlModes) {
-    mode(x, sr, 2, f * (0.975 + rnd() * 0.05), a * g * (0.85 + rnd() * 0.3), d, { att: 0.00009 });
+    mode(x, sr, 2, Math.min(nyqCap, f * (0.976 + rnd() * 0.048)), a * g * (0.86 + rnd() * 0.28), d, { att: 0.00008 });
   }
   for (const [f, d, g] of spoolBell) {
-    mode(x, sr, 4, f * (0.986 + rnd() * 0.028), a * g, d, { att: 0.00028 });
+    mode(x, sr, 4, f, a * g, d, { att: 0.00020 });
   }
-  onePoleHP(x, sr, heavy ? 240 : 600);
+  onePoleHP(x, sr, heavy ? 280 : 680);
   return edges(normalise(softTame(noDC(x), 1.15), 0.88), sr, 0.00005, heavy ? 0.006 : 0.004);
 }
 

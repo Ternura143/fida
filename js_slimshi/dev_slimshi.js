@@ -2,9 +2,11 @@
    F2 (or the DEV chip) shows and hides it. */
 
 import { SPOTS, MODES, SPECIES, JUNK, RANKS } from './content_slimshi.js';
-import { profile, save, dev, addXp, setPlayMode, resetProfile, unlockDex } from './profile_slimshi.js';
+import { profile, save, dev, addXp, setPlayMode, resetProfile, unlockDex, evaluateDevTargetEcology, autoEquipAndGoForSpecies } from './profile_slimshi.js';
 import { bus } from './core_slimshi.js';
 import { createDevTour } from './devtour_slimshi.js';
+
+export { evaluateDevTargetEcology, autoEquipAndGoForSpecies };
 
 const css = `
 #devpanel { position: fixed; left: 14px; top: 92px; bottom: 14px; width: 300px; z-index: 6; overflow: auto; pointer-events: auto;
@@ -25,6 +27,23 @@ const css = `
 }
 #devpanel button.tour-launch:hover { filter: brightness(1.04); transform: translateY(-1px) scale(1.015); }
 #devpanel button.tour-launch:active { transform: scale(.96); }
+#devpanel .eco-pill {
+  margin: 5px 0 4px; padding: 5px 8px; border-radius: 6px; font-size: 11px; line-height: 1.4;
+  border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: #cfdcd6;
+}
+#devpanel .eco-pill.ok {
+  background: rgba(36, 118, 86, .34); border-color: rgba(114, 224, 174, .48); color: #dcffef;
+}
+#devpanel .eco-pill.warn {
+  background: rgba(132, 82, 20, .38); border-color: rgba(246, 188, 92, .52); color: #ffeac2;
+}
+#devpanel button.auto-rig-go {
+  width: 100%; margin: 4px 0 5px; padding: 6px 10px; border: 1px solid rgba(246, 208, 120, .55); border-radius: 6px;
+  background: linear-gradient(135deg, #f3d78a 0%, #9ce2c6 100%); color: #122422;
+  font-weight: 700; font-size: 12px; text-align: center; cursor: pointer;
+}
+#devpanel button.auto-rig-go:hover { filter: brightness(1.05); }
+#devpanel button.auto-rig-go:disabled { opacity: .42; cursor: default; filter: none; }
 #devpanel .top { display: flex; justify-content: space-between; align-items: center; }
 #devpanel .top b { font-size: 13px; color: #f0d49a; }
 #devpanel input[type=range] { width: 120px; vertical-align: middle; }
@@ -97,38 +116,92 @@ export function createDevPanel(game, ui, engine) {
     const lenK = (id, len) => { const sp = SPECIES[id]; return sp && len ? (len - sp.len[0]) / (sp.len[1] - sp.len[0]) : 0.8; };
     const tq = document.createElement('input'); tq.type = 'range'; tq.min = 0; tq.max = 1000; tq.value = Math.round(lenK(tsel.value, profile.devTarget && profile.devTarget.len) * 1000);
     const tqv = document.createElement('span');
+    const ecoPill = document.createElement('div');
+    ecoPill.className = 'eco-pill';
+    const autoRigBtn = document.createElement('button');
+    autoRigBtn.className = 'auto-rig-go';
+    autoRigBtn.textContent = t('⚡ 一键配齐最佳钓组并直达钓场', '⚡ Auto-Rig Best Tackle & Go');
+
+    const evalLiveEco = (id) => {
+      const curSpotId = (game.spotDef && game.spotDef.id) || profile.lastSpot || 'reservoir';
+      const curModeId = game.modeId || profile.lastMode || 'tai';
+      const seaRig = game.mode && game.mode.rig ? game.mode.rig : profile.seaRig;
+      return evaluateDevTargetEcology(id, curSpotId, curModeId, { seaRig });
+    };
+    const refreshEcoStatus = () => {
+      const id = tsel.value;
+      autoRigBtn.disabled = !id;
+      if (!id || !SPECIES[id]) {
+        ecoPill.className = 'eco-pill';
+        ecoPill.textContent = t('未指定目标鱼 · 按当前钓场自然生态咬口', 'Off · Rolling natural native catches');
+        return;
+      }
+      if (dev.forceBypassEco) {
+        ecoPill.className = 'eco-pill warn';
+        ecoPill.textContent = t('🔓 已开启强制跨生态限制（仅供测试）', '🔓 Force ecology bypass active');
+        return;
+      }
+      const eco = evalLiveEco(id);
+      if (eco.ok) {
+        ecoPill.className = 'eco-pill ok';
+        ecoPill.textContent = t(
+          `✅ 当前钓场与饵料对口（${eco.curSummaryZh} · 水深 ${eco.depthRange[0]}–${eco.depthRange[1]}m）`,
+          `✅ Habitat & rig matched (${eco.curSummaryEn} · ${eco.depthRange[0]}–${eco.depthRange[1]}m)`
+        );
+      } else if (eco.marketOnly) {
+        ecoPill.className = 'eco-pill warn';
+        ecoPill.textContent = t(
+          `⚠️ 需前往【海鲜摊】直接购入 · 滤食贝类不咬钩`,
+          `⚠️ Market-only bivalve · Click Auto-Rig to buy`
+        );
+      } else {
+        ecoPill.className = 'eco-pill warn';
+        ecoPill.textContent = t(
+          `⚠️ 需前往【${eco.bestSpotZh}】· 使用【${eco.bestRigDescZh}】· 水深 ${eco.depthRange[0]}–${eco.depthRange[1]}m`,
+          `⚠️ Go to [${eco.bestSpotEn}] · Use [${eco.bestRigDescEn}] · ${eco.depthRange[0]}–${eco.depthRange[1]}m`
+        );
+      }
+    };
     const setTarget = () => {
       const sp = SPECIES[tsel.value];
       profile.devTarget = sp ? { id: tsel.value, len: sp.len[0] + (sp.len[1] - sp.len[0]) * (+tq.value / 1000) } : null; save();
       tqv.textContent = sp ? sizeText(tsel.value, +tq.value / 1000) : '';
+      refreshEcoStatus();
     };
     tsel.onchange = setTarget;
     tq.oninput = setTarget;
     tqv.textContent = tsel.value ? sizeText(tsel.value, +tq.value / 1000) : '';
-    const goHome = () => {
-      const id = tsel.value; if (!id) return;
-      const sp = SPECIES[id];
-      // where it is most common, with a method that can catch it
-      const homes = Object.entries(sp.where).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]);
-      for (const [sid] of homes) {
-        const s0 = SPOTS.find((x) => x.id === sid); if (!s0) continue;
-        const can = (m) => (m === 'tai' ? Object.keys(sp.bait || {}).length : m === 'fly' ? Object.keys(sp.fly || {}).length : m === 'ice' ? !!sp.ice : Object.keys(sp.lure || {}).length);
-        const m = s0.modes.find(can) || s0.modes[0];
-        // equip the bait, lure or fly it likes best
-        const best = (o) => Object.entries(o || {}).sort((a, b) => b[1] - a[1])[0];
-        if (m === 'tai' && best(sp.bait)) profile.bait = best(sp.bait)[0];
-        if ((m === 'lure' || m === 'sea') && best(sp.lure)) profile.lure = best(sp.lure)[0];
-        if (m === 'fly' && best(sp.fly)) profile.fly = best(sp.fly)[0];
-        save();
-        ui.go(sid, m);
-        return;
-      }
+    refreshEcoStatus();
+
+    autoRigBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (!tsel.value) return;
+      setTarget();
+      autoEquipAndGoForSpecies(tsel.value, ui, game);
+      paint();
     };
-    panel.append(row(tsel), row(tq, tqv), row(
-      btn(t('去它住的地方', 'Go where it lives'), goHome),
-      btn(t('立即中这条', 'Hook it now'), () => { setTarget(); hookNow(); }),
-      btn(t('清除', 'Clear'), () => { profile.devTarget = null; save(); })
-    ));
+
+    panel.append(
+      row(tsel),
+      row(tq, tqv),
+      ecoPill,
+      autoRigBtn,
+      row(
+        btn(t('立即中这条', 'Hook it now'), () => {
+          setTarget();
+          if (tsel.value && !dev.forceBypassEco) {
+            const eco = evalLiveEco(tsel.value);
+            if (!eco.ok) {
+              bus.emit('dev-target-mismatch', eco);
+              return;
+            }
+          }
+          hookNow();
+        }),
+        btn(t('清除', 'Clear'), () => { profile.devTarget = null; save(); }),
+        btn(t('破除生态锁', 'Bypass Eco'), () => { dev.forceBypassEco = !dev.forceBypassEco; }, !!dev.forceBypassEco)
+      )
+    );
     panel.append(head(t('下一口', 'Next bite')));
     const sel = document.createElement('select');
     const opt = (v, l) => { const o = document.createElement('option'); o.value = v; o.textContent = l; return o; };
@@ -211,6 +284,13 @@ export function createDevPanel(game, ui, engine) {
     if (e.code === 'F2' || e.code === 'Backquote') { e.preventDefault(); chip.onclick(); }
   });
   bus.on('spot-loaded', () => { if (!panel.classList.contains('hidden')) paint(); });
+  bus.on('sea-zone', () => { if (!panel.classList.contains('hidden')) paint(); });
+  bus.on('dev-target-mismatch', () => { if (!panel.classList.contains('hidden')) paint(); });
+  if (typeof window !== 'undefined' && window.__fida) {
+    window.__fida.dev = dev;
+    window.__fida.evaluateDevTargetEcology = evaluateDevTargetEcology;
+    window.__fida.autoEquipAndGoForSpecies = autoEquipAndGoForSpecies;
+  }
 
   let acc = 0;
   return {
