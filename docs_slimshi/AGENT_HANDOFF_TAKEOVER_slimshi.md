@@ -1,74 +1,56 @@
-# Fida 钓场 (`fishing-game/fida`) — 完整工程交接文档 (Agent Takeover Handoff)
+# Fida 钓场 (`fishing-game/fida`) — 完整工程交接与晨间验收文档 (Agent Takeover Handoff)
 
-> **交接更新时间**：2026-12-08 23:10 (UTC+8)
+> **交接更新时间**：2026-12-09 06:00 (UTC+8)
 > **仓库根目录**：`/Users/slimshi/VSCode/Tencent/fishing-game/fida`
-> **线上远端**：`origin` → `git@github.com:Slimshilin/fida.git`（主分支 `main`，备份分支 `nightly-3a-overhaul`）
+> **线上远端**：`origin` → `git@github.com:Slimshilin/fida.git`（主分支 `main`）
 > **本地联机开发服务**：`http://127.0.0.1:8820/`（进程 `python3 tools_slimshi/serve_slimshi.py 8820 127.0.0.1 --social`，PID `23403` 常驻勿杀）
+> **Service Worker 缓存版本**：`fida-slimshi-v8`（自动清理旧版缓存）
 
 ---
 
-## ✅ 当前状态总览（Wave-1 + Wave-2 + Wave-3 已全量合入并通过全部 6 道红队与性能硬门禁）
+## ✅ 彻夜交付总览（Wave-4 + Wave-5 + Wave-6 全量合入并通过全部 7 道硬门禁）
 
-1. **首屏、字体覆盖与抗卡死状态（100% 绿灯）**：
-   - 实测冷启动进入 `#title` 仅 **`441 ms`**（远低于 `< 1.0s` 目标；`low=414ms / medium=423ms / high=414ms`），Service Worker 缓存版本已升级至 **`fida-slimshi-v6`**（自动驱逐旧版缓存）。
-   - **中文字体二进制全量封口**：下线缺字残片并补齐 `Noto Serif SC`（`400/600` 正文汉字覆盖率 **`100.0%`，`0` 缺字**）与 `Ma Shan Zheng` 扩展切片（含 `的 U+7684` 等高频字，共 `351` 个 `*_slimshi.woff2` 零孤儿、零坏链）。
-   - `adversarial_boot_guard_slimshi.py` **`8/8 PASSED`**；`big_fish_profiler_slimshi.py --strict` 七大硬件 GPU + 实时 WebAudio + 对象池争用场景 **`7/7 PASS`**（`AudioContext = running`、`PoolMiss = 0`、`NewProg = 0`、`>33ms = 0`、`errs = 0`，最高单帧工作耗时仅 `17.20 ms`）；`#curtain` 增设无条件 `setTimeout` Fail-open 守护；`social_slimshi.js` 中鱼钩票上报延迟 `32 ms` 避开中鱼关键帧 IPC。
-2. **Wave-3 核心交付摘要**：
-   - **渔具中心 `#armory` v2 工业棚拍全系换装 + 3D 微距双模精修**：全量接入 44 张 `#E8ECF0` / `#2B313A` 商业微距单反棚拍单品图（覆盖路亚竿 `UL~H`、海钓铁板/波爬/金枪立钓竿、飞蝇竿、冰钓竿、纺车/水滴/鼓式/飞蝇/冰钓轮、全系主线/拟饵/立漂/裸钩/鲜活饵/硅胶抄网/316 搭钩/流金钛翼三叉戟），配合多视口零重叠 HUD 布局与可爱小锦鲤过渡加载器。
-   - **Pack K1–K6 共 24 张纯 3D 厨房料理、起鱼器与临水岸沿 PBR 微距贴图实装**：全量挂载清蒸/红烧/香煎/烤炙熟鱼表皮、刺身肌节/鲑鳟雪花纹/松鼠翻花/蒜瓣白肉切面、湘式双色剁椒酱堆+法线、麻辣烤鱼红油、浓醇奶白鱼汤/清蒸琥珀豉油/刨冰碎晶床+法线、纯黑去底透明硅胶蜂窝抄网镂空+法线、钛金三叉戟凹槽金属与蓝宝石滚花套筒法线、临水湿润老杉木板/青石岸沿/溪流苔石法线；当前 `assets_slimshi/custom_slimshi/` 共 **`482` 张 `*_slimshi.jpg` + `23` 张 `*_slimshi.png`（合计 `505` 张）**，打包器校验 **`1183` 文件、`missing assets: 0`**。
-   - **零计数 `InstancedMesh` 预热加固**：`warmup_slimshi.js` 对初始 `count = 0` 的 `InstancedMesh`（如 `walkshore_slimshi.js` 海鸟群）统一注入单位实例矩阵参与异步编译与微渲染，彻底消除海港作钓中途首次刷出饵球海鸟时的着色器编译抖动（`NewProg = 0`）。
-3. **当前生效的生图提示词文档（已清理废弃旧表）**：
-   - `docs_slimshi/ASSET_PROMPTS_ARMORY_STUDIO_CATALOG_slimshi.md`：`#armory` 渔具中心工业级微距棚拍生图总目录（v2 物理比例修正版，`Pack A–K`，全部 44 张 v2 棚拍单品已落盘挂载）。
-   - `docs_slimshi/ASSET_PROMPTS_3D_KITCHEN_AND_MICRO_V2_slimshi.md`：`Pack K1–K6` 共 24 张 3D 厨房料理、硅胶抄网/钛金三叉戟与 `0.2m` 临水岸沿无缝正交微距 PBR 贴图总手册（v2 防串味精校版，已全量落盘挂载）。
-   - `docs_slimshi/ASSET_PROMPTS_3D_MODEL_UV_ATLAS_slimshi.md`：`Pack 17–24` 纯 3D 模型微距 UV / 法线 / 镂空贴图总表（`Pack 20–24` 已挂载生效；`Pack 17–19` 为 v2 严格真骨鱼生物物理规范备选提示词）。
-   - `docs_slimshi/ASSET_PROMPTS_OVERNIGHT_MASTER_slimshi.md`：早期主批次提示词归档参考。
-
----
-
-## 🔒 一、机主铁律与工程红线（NON-NEGOTIABLE，接手必读！）
-
-1. **沟通语言**：全程使用中文向机主汇报，坦诚直接、不粉饰未实测通过的结果。
-2. **临时文件零弹窗规范**：
-   - 严禁读写 `/tmp/...`（会触发沙盒权限审批卡死无人值守任务）；所有临时构建、`PYTHONPYCACHEPREFIX`、`TMPDIR` 与打包输出一律放在 `/Users/slimshi/VSCode/Tencent/fishing-game/fida/tmp_work_slimshi/` 下，用完通过 Python `shutil.rmtree('./tmp_work_slimshi', ignore_errors=True)` 清理。
-3. **文件命名与资产保护铁律**：
-   - 所有新增代码、贴图、脚本、文档、目录 **必须以 `_slimshi` 结尾**（仅 `README.md`, `index.html`, `vercel.json`, `api/index.py`, `.gitignore`, `.vercelignore` 豁免）。
-   - **绝对禁止删除** `/Users/slimshi/VSCode/Tencent/fishing-game/slim-web-design_20261203-1208_slimshi.zip`。
-4. **进程管理与防发热铁律**：
-   - **严禁执行 `pkill` 或 `killall`**！只能通过精确 `PID`（`kill <pid>`）回收自己拉起的测试进程（切勿杀常驻开发服 PID `23403`）。
-   - 使用 `cursor-ide-browser` 验证时**最多只开 1 个标签页**，用完立即 `unlock` + `close`，确保残留 WebGL 标签页为 `0`。
-5. **线上部署与 Neon PostgreSQL 数据绝对安全**：
-   - 每次 `git push origin main` 必须保证线上玩家零掉线、云端 Neon Postgres 存档/鱼塘/排行榜数据 100% 向后兼容不丢失。
-6. **提交前 6 道必过硬门禁与 5 段式 Commit**：
-   - Gate 1：`python3 -u tools_slimshi/check_imports_slimshi.py` → `problems: 0`；`python3 fonts_slimshi/font_audit_slimshi.py` → `Noto Serif SC` `0` 缺字、`Ma Shan Zheng` 含 `的 (U+7684)`
-   - Gate 2：`python3 tools_slimshi/ui_probe_slimshi.py --url http://127.0.0.1:8820/ --sizes 360x640,390x844,667x375,844x390,1280x600,1440x900 --langs zh --screens title,spots,aquarium --hud none` → `issues total 0`
-   - Gate 3：`python3 -u tools_slimshi/adversarial_boot_guard_slimshi.py --url http://127.0.0.1:8820/` → `8/8 PASSED`（冷启动 `< 1.0s`）
-   - Gate 4：`python3 -u tools_slimshi/big_fish_profiler_slimshi.py --strict` → `7/7 PASS`（`AudioContext = running`、`PoolMiss = 0`、`NewProg = 0`、`>33ms = 0`、`errs = 0`）
-   - Gate 5：`python3 tools_slimshi/social_test_slimshi.py` → `84/84 checks passed`
-   - Gate 6：`python3 tools_slimshi/pack_slimshi.py ./tmp_work_slimshi/pack_w3 --no-zip` → `missing assets: 0`（随后 `shutil.rmtree('./tmp_work_slimshi')` 清空）+ 单标签页真实浏览器冒烟校验后立即 `unlock + close`
-   - Commit Message 必须包含五段：`[用户需求 / Owner Requirements]`、`[已实现内容 / Implemented Features]`、`[实现方法 / Technical Approach]`、`[待实现步骤 / Pending Next Steps]`、`[潜在风险与防控 / Risks & Mitigations]`。
+### 一、机主实战反馈全量闭环（Wave-4）
+1. **偷鱼抄网「零延迟 · 消除双抄网重叠 · 锁定电影机位 · 真鱼躺入网兜出水」（`modes_slimshi.js`, `social_slimshi.js`, `game_slimshi.js`）**：
+   - 点击目标鱼帧 `0ms` 立即启动 `1.85s` 一气呵成挥网动作（与 `/api/steal` 并行且带超时兜底），当帧同步隐藏右下待机竹抄网 `heldNet`、水面瞄准环与弧线（**全屏 `0` 帧双抄网重影**）；
+   - 开启 `game.raidScoopLock` 全程锁定视角、移动、滚轮与 HUD 按钮防误操作，并从网圈切入水下（`u >= 0.24`）起将池鱼绑定进硅胶网兜带水珠连贯拎起。
+2. **鱼塘与水缸恢弘级 3D 收藏殿堂升级（`aquarium_slimshi.js`, `ui_slimshi.js`）**：
+   - **室内 · 皇家全景超白玻生态巨幕馆（`4.15m × 1.32m`）**：胡桃木与拉丝香槟金立柱底座、底部暖金氛围灯带、桧木棉麻观鱼长榻、5 联 Kessil 射灯水下丁达尔神圣光柱、青龙石峡谷拱桥沉木水草森林 / 七彩鹿角珊瑚礁剧场；
+   - **室外 · 苏式太湖石叠水华庭鱼塘（`6.3m × 4.3m`）**：汉白玉莲花望柱雕花曲栏、太湖石三叠活水飞瀑与水花涟漪、临水飞檐木构水榭美人靠与双丝绸宫灯、九荷盛放与三座江南石灯笼暖光倒影，同屏巡游上限提升至 **28 尾**，支持 `🌾 撒饵投喂`、`🧘 纯享观赏`、百鱼搜索筛选排序与 `#card` 直选「养进鱼塘 / 锁入巨缸」自动水系同步。
+3. **全局「零点击悬停即滚（Hover-to-Wheel）」智能路由（`slimui_slimshi.js`, `game_slimshi.css`）**：
+   - 基于捕获阶段 `document.elementsFromPoint(clientX, clientY)` 实装 `installSmartHoverWheelRouter` 并补齐 `#cookui.pick` 等面板完整 `pointer-events: auto` 底板——任何弹窗/侧栏一打开，**无需点击、哪怕鼠标停在标题栏或右侧静态精拍图上，直接拨动滚轮即可丝滑上下滚动主列表**。
+4. **其它实战专项清零**：
+   - **字体与克重**：预加载全部鱼种/奇物/钓场汉字 `Ma Shan Zheng` 分片并对含 `鰤/鲯/鲹/鳡` 词条整词统一粗衬线体；全链路统一 `formatWeightKg` / `formatLengthCm` 精度与真实鱼重搏鱼拉力。
+   - **起鱼零穿模 & 活饵鱼尾修复 & 海鲜热池**：修复飞鱼、抄网、316 搭钩与钛金三叉戟穿模；归一化海钓活饵 PiP 侧向镜头向量消除鱼尾闪烁；预池化全部海鲜（鱿鱼/梭子蟹/明虾/扇贝，`PoolMiss = 0`）。
+   - **三大海域 3D 景观 + 三机位转镜 + 生态门禁**：实装 `reef`（沉船桅杆礁石白浪）、`kuroshio`（黑潮暖流锋面与 16 只俯冲海鸟饵球）、`trench`（360° 深海与远洋气象浮标塔）预编译 3D 世界（`NewProg = 0`）与左舷/船尾双桨尾流/船头高台镜头转向；开发者指定目标鱼接入生态门禁与「⚡ 一键配齐最佳钓组并直达钓场」。
+   - **#armory v3 双栏检视台 · 深夜渔庄 0 像素木匾居中与真鱼 2x 现烹 · 奇物勋章阁与 12 张新画卷 · 挚友 3D 并肩同钓与 403 沙盒隔离 · 3D 竿轮精雕与按重自适应起竿抢线 / 纯键盘 / 直拖滑块 · 母带级混响与琴弦色散声学精雕**。
 
 ---
 
-## 🗺️ 二、近期 Commit 演进栈与核心模块地图
-
-| Commit | 说明与状态 |
-| :--- | :--- |
-| **Wave-3 最新提交（本次 `HEAD`）** | 全量合入 Wave-3：字体二进制 100% CJK 封口（`Noto Serif SC` `0` 缺字 + `Ma Shan Zheng` 补齐 `的`）、`#armory` 44 张 v2 工业棚拍单品图与 `Pack K1–K6` 共 24 张 3D 厨房/抄网/三叉戟/临水岸沿 PBR 微距贴图全量实装、零计数 `InstancedMesh` 预热与 `#curtain` 无条件 Fail-open 守护、中鱼钩票上报 32ms 错峰、升级 `sw_slimshi.js` 至 `v6`，6 道硬门禁（含 7/7 硬件 GPU + WebAudio 性能门禁）全绿。 |
-| `a31b36d` | Wave-2：完成第二轮水色水墨 UI 统一、挂载 `Pack 20–24` 共 19 张 3D 钓具微距贴图、清退 `Pack 17–19` 瑕疵贴图并升级 `sw_slimshi.js` 至 `v5`。 |
-| `84ad14f` | Wave-1：根治首屏/登录/钓大鱼卡顿、实装左竿牵鱼流动进度条、钛金三叉戟与 27 张高定新图。 |
-| `3948cad` | 彻夜回归封板（含软件渲染减负、厨房音效、`84/84` 联机测试）。 |
-| `d6de002` | 3A 彻夜大总装（贴图瘦身、`quality_advisor_slimshi.js`、`#curtain`、`#armory`、厨房三段式交互、`native_app_slimshi/`）。 |
-| `8f55c6d` | Neon Postgres 社交同步、鱼塘防偷强警报、2.35m 深水观漂、沿岸漫步 `walkshore_slimshi.js`、深夜渔庄 `izakaya_slimshi.js`。 |
-
-### 核心代码速查
-- **启动与渲染核心**：`index.html`, `sw_slimshi.js`, `js_slimshi/boot_stub_slimshi.js`, `js_slimshi/main_slimshi.js`, `js_slimshi/core_slimshi.js`, `js_slimshi/warmup_slimshi.js`, `js_slimshi/optimize_slimshi.js`, `js_slimshi/customtex_slimshi.js`, `js_slimshi/scan_slimshi.js`, `js_slimshi/quality_advisor_slimshi.js`, `js_slimshi/fishloader_slimshi.js`
-- **主循环与垂钓模式**：`js_slimshi/game_slimshi.js`, `js_slimshi/modes_slimshi.js`, `js_slimshi/modes2_slimshi.js`, `js_slimshi/sea_slimshi.js`, `js_slimshi/walkshore_slimshi.js`, `js_slimshi/sightfish_slimshi.js`, `js_slimshi/conditions_slimshi.js`, `js_slimshi/fighthud_slimshi.js`
-- **水体、钓场与 3D 鱼/装备**：`js_slimshi/water_slimshi.js`, `js_slimshi/spots_slimshi.js`, `js_slimshi/spots2_slimshi.js`, `js_slimshi/spots3_slimshi.js`, `js_slimshi/spots4_slimshi.js`, `js_slimshi/fish_slimshi.js`, `js_slimshi/seafood_slimshi.js`, `js_slimshi/arms_slimshi.js`, `js_slimshi/rod_slimshi.js`, `js_slimshi/reels_slimshi.js`, `js_slimshi/tackle_slimshi.js`, `js_slimshi/seagear_slimshi.js`, `js_slimshi/line_slimshi.js`, `js_slimshi/net_slimshi.js`, `js_slimshi/gaff_slimshi.js`, `js_slimshi/reveal_slimshi.js`
-- **UI、装备库、手机端与副玩法**：`js_slimshi/ui_slimshi.js`, `js_slimshi/slimui_slimshi.js`, `js_slimshi/armory_slimshi.js`, `js_slimshi/gearpreview3d_slimshi.js`, `js_slimshi/dexguide_slimshi.js`, `js_slimshi/mobile_slimshi.js`, `js_slimshi/layout_slimshi.js`, `js_slimshi/aquarium_slimshi.js`, `js_slimshi/cook_slimshi.js`, `js_slimshi/dishes_slimshi.js`, `js_slimshi/izakaya_slimshi.js`, `js_slimshi/contact_slimshi.js`, `js_slimshi/devtour_slimshi.js`
-- **云端联机与社交后端**：`api/index.py`, `server_slimshi/http_slimshi.py`, `server_slimshi/api_slimshi.py`, `server_slimshi/cloud_store_slimshi.py`, `server_slimshi/db_clean_slimshi.py`, `js_slimshi/social_slimshi.js`
+### 二、下半夜自主 3A 进化成果（Wave-5 + Wave-6）
+1. **3A 自然纪录片级动态水文气象系统（`water_slimshi.js`, `sky_slimshi.js`, `conditions_slimshi.js`, `audio_slimshi.js`, `ui_slimshi.js`）**：
+   - **水面万点程序化同心圆雨滴涟漪**：直接编译进池塘与海洋水面着色器（`0` 额外 DrawCall、`0` 额外贴图、`NewProg = 0`，低配自动切双倍频极速分支）；
+   - **随风斜织银光雨幕 + 落樱桃花瓣与翠竹修叶 3D 飘舞**：随实时风向倾斜高光雨丝，并在静水钓场（山庄/竹溪/水库）飘落 3D 翻飞花瓣与竹叶；
+   - **雨打水面与荷叶空间水珠立体声**：高通水膜表面张力微泡“滴答”环绕声（晴天 `0` 节点零开销）；
+   - **左上角 `#cond` 天时意境五档实时切换**：展开钓况胶囊即可一键切换 `🔄 自然流转` / `☀️ 晴空丁达尔` / `🌧️ 江南烟雨` / `🌅 暮色熔金` / `🌙 月华流萤`。
+2. **镇馆鱼王流光金环 · 院主荣誉铭牌 · 3D 纪念摄影棚 Photo Mode（`photomode_slimshi.js`, `aquarium_slimshi.js`, `ui_slimshi.js`）**：
+   - **镇馆鱼王水下流光金环（`champAuraGroup`）**：自动识别巨缸/私塘内头号极品大物，伴随水下流金翡翠焦散光环与微金星尘尾迹（预编译 `NewProg = 0`）；
+   - **双场景院主荣誉铭牌（`setMasterBadge`）**：在室内胡桃木铜牌与室外苏式水榭雕花匾额同步镌刻玩家称号、图鉴收录进度与镇馆鱼王纪录；
+   - **3D 纪念摄影棚（`📸 纪念摄影` / `📷 鱼拓留影` / 右侧栏 `摄影棚`）**：隐藏 UI 全屏取景旋转缩放，内置 4 款艺术画框（含宋锦宣纸鱼拓框 + 朱砂印章「渔乐珍藏」、2.35:1 电影宽银幕、鎏金鱼王框）与 3 款滤镜，一键快门合成导出高清 `.png` 纪念照。
 
 ---
 
-## 🎯 三、后续可选推进事项（供机主醒来后按需挑拣）
+## 🔒 三、必过 7 道自动化门禁清单（每次提交前 100% 必过）
 
-1. **按需复刷 `Pack 17–19` 真骨鱼活体微距 UV 贴图**：`#armory` 44 张 v2 工业棚拍单品图与 `Pack K1–K6` 24 张 3D 厨房/起鱼器/临水岸沿 PBR 贴图均已全量落盘挂载；若后续希望进一步升级活鱼虹膜、胶原鱼鳍与珍珠母鳃盖，可直接使用 `docs_slimshi/ASSET_PROMPTS_3D_MODEL_UV_ATLAS_slimshi.md`（及 `docs_slimshi/ASSET_PROMPTS_3D_KITCHEN_AND_MICRO_V2_slimshi.md` 末尾跳转说明）中已加固生物物理约束的 `Pack 17–19` 提示词（每 2 个 Pack 新开对话防串味），验收无横瞳/无竹节感后再行挂载。
+1. `python3 -u tools_slimshi/check_imports_slimshi.py` → `98 modules, problems: 0`
+2. `python3 tools_slimshi/ui_probe_slimshi.py --url http://127.0.0.1:8820/ --sizes 360x640,390x844,667x375,844x390,1280x600,1440x900 --langs zh --screens title,spots,aquarium --hud none` → `issues total 0`
+3. `python3 -u tools_slimshi/adversarial_boot_guard_slimshi.py --url http://127.0.0.1:8820/` → `8/8 PASSED`（冷启动 `~450ms < 1.0s`）
+4. `python3 -u tools_slimshi/big_fish_profiler_slimshi.py --strict` → `7/7 PASS`（`AudioContext = running`, `PoolMiss = 0`, `NewProg = 0`, `>33ms = 0`）
+5. `python3 -u tools_slimshi/all_methods_smoke_guard_slimshi.py --url http://127.0.0.1:8820/` → `16/16 (100% PASS)`
+6. `python3 tools_slimshi/social_test_slimshi.py` → `125/125 checks passed`
+7. `python3 tools_slimshi/pack_slimshi.py ./tmp_work_slimshi/pack_check --no-zip` → `missing assets: 0`（随后用 Python `shutil.rmtree('./tmp_work_slimshi')` 清空）
+
+---
+
+## 🎨 四、晨起可选生图锦上添花包（详见 `docs_slimshi/ASSET_PROMPTS_BEDTIME_AND_MORNING_WAVE4_slimshi.md`）
+- 若机主后续想把 `#armory` 里最后几组共用大类精拍图的细分单品（如 8 款独立毛钩/裸钩、4 款海鲜真饵/活饵桶单品）及飞蝇轮/水滴轮 3D 微距贴图再细分独立化，可直接按 `docs_slimshi/ASSET_PROMPTS_BEDTIME_AND_MORNING_WAVE4_slimshi.md` 里的 **Morning Pack L ~ Pack Q** 提示词按需投喂。

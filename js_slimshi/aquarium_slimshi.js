@@ -1005,15 +1005,20 @@ export function createAquarium(engine) {
     };
   });
 
-  // Brass owner nameplate on cabinet stand
-  const plaqueC = document.createElement('canvas'); plaqueC.width = 512; plaqueC.height = 96;
+  // Estate Master walnut-inlaid brushed brass honor plaque on indoor cabinet stand
+  const plaqueC = document.createElement('canvas'); plaqueC.width = 768; plaqueC.height = 192;
   const plaqueT = new THREE.CanvasTexture(plaqueC); plaqueT.colorSpace = THREE.SRGBColorSpace; plaqueT.anisotropy = 4;
   const brassMat = new THREE.MeshStandardMaterial({ color: 0x9c7a3c, roughness: 0.30, metalness: 0.92 });
   applyCustomMap(brassMat, 'map', 'brass_vintage_engraved_slimshi.jpg', { repeat: [1, 1], srgb: true });
-  const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.118, 0.014), [
-    brassMat, brassMat, brassMat, brassMat, new THREE.MeshStandardMaterial({ map: plaqueT, roughness: 0.30, metalness: 0.86 }), brassMat
+  const plaqueFaceMat = new THREE.MeshStandardMaterial({ map: plaqueT, roughness: 0.28, metalness: 0.84 });
+  const plaque = new THREE.Group();
+  const plaqueBack = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.188, 0.014, 2, 0.004), standMat);
+  const plaquePlate = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.162, 0.012), [
+    brassMat, brassMat, brassMat, brassMat, plaqueFaceMat, brassMat
   ]);
-  plaque.position.set(0, TANK.y * 0.62, (TANK.d + 0.12) / 2 + 0.008);
+  plaquePlate.position.z = 0.008;
+  plaque.add(plaqueBack, plaquePlate);
+  plaque.position.set(0, TANK.y * 0.56, (TANK.d + 0.16) * 0.5 + 0.022);
   plaque.visible = false;
   tankGroup.add(plaque);
 
@@ -1179,6 +1184,25 @@ export function createAquarium(engine) {
     markNoAO(lanternSilk);
     pavilionGroup.add(lanternSilk);
   }
+  // Carved crimson-cedar & champagne-brass Estate Master Honor Plaque ("临水水榭院主荣誉铜匾")
+  const pondPlaqueGroup = new THREE.Group();
+  const pondCedarGeo = new RoundedBoxGeometry(0.98, 0.244, 0.020, 2, 0.005);
+  pondCedarGeo.userData.shared = true;
+  const pondBrassGeo = new THREE.BoxGeometry(0.91, 0.208, 0.014);
+  pondBrassGeo.userData.shared = true;
+  const pondPlaqueMaterials = [brassMat, brassMat, brassMat, brassMat, plaqueFaceMat, brassMat];
+  for (const [pz, pry] of [[0.736, 0], [-0.736, Math.PI]]) {
+    const sub = new THREE.Group();
+    sub.position.set(0, 1.88, pz);
+    sub.rotation.y = pry;
+    const cedarBoard = new THREE.Mesh(pondCedarGeo, cedarPillarMat);
+    const brassBoard = new THREE.Mesh(pondBrassGeo, pondPlaqueMaterials);
+    brassBoard.position.z = 0.011;
+    sub.add(cedarBoard, brassBoard);
+    pondPlaqueGroup.add(sub);
+  }
+  pondPlaqueGroup.visible = false;
+  pavilionGroup.add(pondPlaqueGroup);
   pondGroup.add(pavilionGroup);
 
   const banquetGroup = new THREE.Group();
@@ -1478,6 +1502,122 @@ export function createAquarium(engine) {
   const fishGroup = new THREE.Group();
   root.add(fishGroup);
 
+  // Champion Trophy Crown Aura ("镇馆鱼王流光金环"): golden-jade caustic halo ring + rising micro-gold sparkle trail
+  // Prebuilt & precompiled once on root (zero dynamic lights, markNoAO, depthWrite: false, AdditiveBlending -> NewProg = 0!)
+  const champAuraGroup = new THREE.Group();
+  const champHaloGeo = new THREE.PlaneGeometry(1, 1);
+  champHaloGeo.rotateX(-Math.PI / 2);
+  champHaloGeo.userData.shared = true;
+  const champHaloMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: uAqTime,
+      uCaustic: uCausticMap,
+      uPulse: { value: 1.0 }
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform float uTime;
+      uniform sampler2D uCaustic;
+      uniform float uPulse;
+      varying vec2 vUv;
+      void main() {
+        float r = length(vUv);
+        if (r > 1.0) discard;
+        float ang = atan(vUv.y, vUv.x);
+        vec2 cUv1 = vUv * 0.62 + vec2(uTime * 0.055, -uTime * 0.042);
+        vec2 cUv2 = vec2(vUv.y, -vUv.x) * 0.78 - vec2(uTime * 0.038, uTime * 0.051);
+        float c1 = texture2D(uCaustic, cUv1).r;
+        float c2 = texture2D(uCaustic, cUv2).r;
+        float caust = smoothstep(0.16, 0.88, 0.55 * c1 + 0.55 * c2);
+        float crown = 0.76 + 0.24 * cos(ang * 8.0 - uTime * 1.45);
+        float outerRing = exp(-pow((r - 0.72) * 10.5, 2.0)) * crown;
+        float innerJade = exp(-pow((r - 0.45) * 11.5, 2.0)) * (0.68 + 0.32 * sin(ang * 5.0 + uTime * 1.8));
+        float coreGlow = (1.0 - smoothstep(0.0, 0.78, r)) * 0.14;
+        float edgeFade = smoothstep(1.0, 0.84, r);
+        float alpha = (outerRing * (0.52 + 0.58 * caust) + innerJade * (0.40 + 0.50 * caust) + coreGlow * caust) * edgeFade * 0.38 * uPulse;
+        if (alpha < 0.003) discard;
+        vec3 goldCol = vec3(1.0, 0.84, 0.38);
+        vec3 jadeCol = vec3(0.54, 0.96, 0.82);
+        vec3 col = mix(jadeCol, goldCol, clamp(outerRing * 1.35 + 0.32, 0.0, 1.0));
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `
+  });
+  const champHaloMesh = new THREE.Mesh(champHaloGeo, champHaloMat);
+  champHaloMesh.frustumCulled = false;
+  champHaloMesh.renderOrder = 6.8;
+  champAuraGroup.add(champHaloMesh);
+
+  const CHAMP_SPARK_N = 28;
+  const champSparkPos = new Float32Array(CHAMP_SPARK_N * 3);
+  const champSparkMeta = new Float32Array(CHAMP_SPARK_N * 3);
+  const champSparkGeo = new THREE.BufferGeometry();
+  champSparkGeo.setAttribute('position', new THREE.BufferAttribute(champSparkPos, 3).setUsage(THREE.DynamicDrawUsage));
+  champSparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(champSparkMeta, 3).setUsage(THREE.DynamicDrawUsage));
+  const champSparkMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uPixScale: uPixScale },
+    vertexShader: /* glsl */`
+      attribute vec3 aSpark;
+      uniform float uPixScale;
+      varying float vAlpha;
+      varying float vWarm;
+      void main() {
+        vAlpha = aSpark.y;
+        vWarm = aSpark.z;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSpark.x * uPixScale / max(0.35, -mv.z), 1.8, 18.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      varying float vAlpha;
+      varying float vWarm;
+      void main() {
+        if (vAlpha <= 0.003) discard;
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float star = exp(-abs(p.x) * 9.0) * exp(-abs(p.y) * 2.4) + exp(-abs(p.y) * 9.0) * exp(-abs(p.x) * 2.4);
+        float core = exp(-r * r * 7.5);
+        float a = clamp((core * 0.72 + star * 0.46) * (1.0 - smoothstep(0.75, 1.0, r)), 0.0, 1.0) * vAlpha;
+        vec3 col = mix(vec3(0.62, 0.98, 0.86), vec3(1.0, 0.86, 0.42), vWarm);
+        gl_FragColor = vec4(col * a, a);
+      }
+    `
+  });
+  const champSparkles = new THREE.Points(champSparkGeo, champSparkMat);
+  champSparkles.frustumCulled = false;
+  champSparkles.renderOrder = 7.6;
+  champAuraGroup.add(champSparkles);
+  markNoAO(champAuraGroup);
+  root.add(champAuraGroup);
+  const champSparks = Array.from({ length: CHAMP_SPARK_N }, (_, i) => ({
+    life: (i / CHAMP_SPARK_N) * 1.6,
+    maxLife: 1.2 + (i % 5) * 0.22,
+    x: 0, y: -99, z: 0,
+    vy: 0.052 + (i % 4) * 0.012,
+    sz: 0.009 + (i % 4) * 0.0024,
+    warm: (i % 3 === 0) ? 0.35 : 0.88,
+    phase: i * 1.91
+  }));
+  if (engine && engine.renderer && typeof engine.renderer.compile === 'function') {
+    try { engine.renderer.compile(champAuraGroup, camera, scene); } catch (_) { /* ignore */ }
+  }
+  champAuraGroup.visible = false;
+
   const shellMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.FrontSide,
     uniforms: { uTime: SHARED.uTime, uCol: { value: new THREE.Color(0xffe2a0) } },
@@ -1620,9 +1760,30 @@ export function createAquarium(engine) {
 
   const aq = {
     scene, camera, sceneMode: 'tank', waterType: 'fresh',
-    fish: [], allItems: [], shiba: null, focused: null,
+    fish: [], allItems: [], shiba: null, focused: null, champion: null, masterBadge: null,
     yaw: 0.12, pitch: 0.12, dist: 3.9, t: 0, _waterLocked: false
   };
+
+  function pickChampionFish() {
+    let bestTrophy = null, bestScore = -1;
+    for (let i = 0; i < aq.fish.length; i++) {
+      const f = aq.fish[i];
+      const c = f && f.c;
+      if (!c) continue;
+      const sp = SPECIES[c.id];
+      const rar = Math.max(Number(c.rarity) || 0, (sp && sp.rarity) || 0);
+      const q = Number(c.q) || 0;
+      const w = Number(c.weightKg) || 0;
+      if (q < 85 && rar < 3 && w < 5) continue;
+      const score = w * 1000 + q * 2 + rar * 25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestTrophy = f;
+      }
+    }
+    aq.champion = bestTrophy;
+    return bestTrophy;
+  }
 
   aq.exciteShiba = (fx = 0, fz = 0) => {
     if (!aq.shiba) return;
@@ -1926,6 +2087,18 @@ export function createAquarium(engine) {
       syncShibaHomePose(!wantGuarded);
     }
     spread();
+    const champNow = pickChampionFish();
+    champAuraGroup.visible = !!champNow;
+    if (champNow) {
+      for (let i = 0; i < CHAMP_SPARK_N; i++) {
+        const s = champSparks[i];
+        const back = (i / CHAMP_SPARK_N - 0.25) * champNow.len * 0.85;
+        s.x = champNow.pos.x - champNow.head.x * back + Math.sin(s.phase) * 0.06;
+        s.y = champNow.pos.y + ((i % 5) - 2) * 0.022;
+        s.z = champNow.pos.z - champNow.head.z * back + Math.cos(s.phase) * 0.06;
+        s.life = (i / CHAMP_SPARK_N) * s.maxLife;
+      }
+    }
   }
 
   aq.setWaterType = (type, opts = {}) => {
@@ -2030,19 +2203,143 @@ export function createAquarium(engine) {
     return aq.focused;
   };
 
-  aq.setOwner = (name) => {
-    plaque.visible = !!name;
-    if (!name) return;
+  function drawPlaqueBase(g, W, H) {
+    g.clearRect(0, 0, W, H);
+    const gr = g.createLinearGradient(0, 0, W, H);
+    gr.addColorStop(0, '#dec07c');
+    gr.addColorStop(0.48, '#be9548');
+    gr.addColorStop(1, '#8c6626');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, H);
+    // Subtle horizontal brushed-brass hairline sheen
+    g.fillStyle = 'rgba(255, 246, 218, 0.09)';
+    for (let y = 6; y < H; y += 6) g.fillRect(0, y, W, 1.5);
+    // Carved dark walnut outer recess + double classical Song border with corner notches
+    g.strokeStyle = 'rgba(42, 25, 8, 0.78)';
+    g.lineWidth = 6;
+    g.strokeRect(8, 8, W - 16, H - 16);
+    g.strokeStyle = 'rgba(255, 242, 204, 0.55)';
+    g.lineWidth = 2;
+    g.strokeRect(16, 16, W - 32, H - 32);
+    // Classical corner fretwork accents
+    g.strokeStyle = 'rgba(48, 28, 8, 0.62)';
+    g.lineWidth = 2.5;
+    for (const [cx, cy, sx, sy] of [[18, 18, 1, 1], [W - 18, 18, -1, 1], [18, H - 18, 1, -1], [W - 18, H - 18, -1, -1]]) {
+      g.beginPath();
+      g.moveTo(cx, cy + sy * 18); g.lineTo(cx + sx * 18, cy + sy * 18); g.lineTo(cx + sx * 18, cy);
+      g.stroke();
+    }
+  }
+
+  aq.setMasterBadge = (badge = null) => {
+    if (!badge || (!badge.name && !badge.rankTitle && !badge.bestFishText)) {
+      aq.masterBadge = null;
+      plaque.visible = false;
+      pondPlaqueGroup.visible = false;
+      return;
+    }
+    aq.masterBadge = { ...badge };
+    plaque.visible = true;
+    pondPlaqueGroup.visible = true;
+    const W = plaqueC.width, H = plaqueC.height;
     const g = plaqueC.getContext('2d');
-    g.clearRect(0, 0, 512, 96);
-    const gr = g.createLinearGradient(0, 0, 0, 96); gr.addColorStop(0, '#c9a45c'); gr.addColorStop(1, '#8c6a30');
-    g.fillStyle = gr; g.fillRect(0, 0, 512, 96);
-    g.strokeStyle = 'rgba(60,40,10,.6)'; g.lineWidth = 4; g.strokeRect(8, 8, 496, 80);
-    g.fillStyle = '#2a1c08'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    let fs = 46;
+    drawPlaqueBase(g, W, H);
+    const en = badge.lang === 'en';
+
+    // Carved cinnabar vermilion estate seal on the left
+    const sx = 38, sy = 40, ss = 112;
+    g.save();
+    g.fillStyle = '#ab2b1f';
+    g.fillRect(sx, sy, ss, ss);
+    g.strokeStyle = 'rgba(252, 242, 224, 0.9)';
+    g.lineWidth = 3;
+    g.strokeRect(sx + 7, sy + 7, ss - 14, ss - 14);
+    g.fillStyle = '#fbf2e2';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    if (en) {
+      g.font = '700 18px "Noto Serif SC", Georgia, serif';
+      g.fillText('ESTATE', sx + ss * 0.5, sy + ss * 0.36);
+      g.fillText('HONOR', sx + ss * 0.5, sy + ss * 0.66);
+    } else {
+      g.font = '700 34px "Ma Shan Zheng", "Noto Serif SC", "Songti SC", serif';
+      g.fillText('院', sx + ss * 0.70, sy + ss * 0.33);
+      g.fillText('主', sx + ss * 0.70, sy + ss * 0.70);
+      g.fillText('雅', sx + ss * 0.30, sy + ss * 0.33);
+      g.fillText('藏', sx + ss * 0.30, sy + ss * 0.70);
+    }
+    g.restore();
+
+    const textCx = Math.round((sx + ss + W - 28) * 0.5);
+    const maxW = W - (sx + ss) - 52;
+    const ownerStr = String(badge.name || (en ? 'Estate Master' : '雅苑主人')).trim();
+    const rankStr = badge.rankTitle ? String(badge.rankTitle).trim() : '';
+    const headLine = rankStr ? `${ownerStr}  ·  ${rankStr}` : ownerStr;
+
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let fsTop = 44;
+    do {
+      g.font = `700 ${fsTop}px "Noto Serif SC", "Songti SC", Georgia, serif`;
+      fsTop -= 2;
+    } while (g.measureText(headLine).width > maxW && fsTop > 20);
+    g.fillStyle = 'rgba(255, 246, 220, 0.55)';
+    g.fillText(headLine, textCx, 69.5);
+    g.fillStyle = '#241605';
+    g.fillText(headLine, textCx, 68);
+
+    // Subtle divider rule
+    g.strokeStyle = 'rgba(54, 33, 8, 0.42)';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(sx + ss + 26, 105);
+    g.lineTo(W - 42, 105);
+    g.stroke();
+
+    const dexRaw = badge.dexCount != null ? String(badge.dexCount) : '-';
+    const bestRaw = badge.bestFishText ? String(badge.bestFishText) : (en ? 'Awaiting Trophy' : '虚位以待');
+    const subLine = en
+      ? `Dex ${dexRaw}   ·   Crown Record: ${bestRaw}`
+      : `图鉴 ${dexRaw}   ·   镇馆纪录：${bestRaw}`;
+    let fsSub = 27;
+    do {
+      g.font = `600 ${fsSub}px "Noto Serif SC", "Songti SC", "Inter", serif`;
+      fsSub -= 1.5;
+    } while (g.measureText(subLine).width > maxW && fsSub > 15);
+    g.fillStyle = '#362109';
+    g.fillText(subLine, textCx, 136);
+    plaqueT.needsUpdate = true;
+  };
+
+  aq.setOwner = (name, meta = null) => {
+    if (!name) {
+      aq.masterBadge = null;
+      plaque.visible = false;
+      pondPlaqueGroup.visible = false;
+      return;
+    }
+    if (meta && typeof meta === 'object') {
+      aq.setMasterBadge({ name, ...meta });
+      return;
+    }
+    aq.masterBadge = { name: String(name) };
+    plaque.visible = true;
+    pondPlaqueGroup.visible = true;
+    const W = plaqueC.width, H = plaqueC.height;
+    const g = plaqueC.getContext('2d');
+    drawPlaqueBase(g, W, H);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let fs = 64;
     const text = String(name);
-    do { g.font = `600 ${fs}px "Noto Serif SC", "Songti SC", serif`; fs -= 2; } while (g.measureText(text).width > 460 && fs > 18);
-    g.fillText(text, 256, 50);
+    do {
+      g.font = `700 ${fs}px "Noto Serif SC", "Songti SC", Georgia, serif`;
+      fs -= 2;
+    } while (g.measureText(text).width > W - 88 && fs > 22);
+    g.fillStyle = 'rgba(255, 246, 220, 0.55)';
+    g.fillText(text, W * 0.5, H * 0.5 + 1.5);
+    g.fillStyle = '#241605';
+    g.fillText(text, W * 0.5, H * 0.5);
     plaqueT.needsUpdate = true;
   };
 
@@ -2546,6 +2843,49 @@ export function createAquarium(engine) {
     } else {
       pondSurface.material.normalMap.offset.set(aq.t * 0.016, -aq.t * 0.012);
     }
+
+    // Update #1 Champion Trophy Crown Aura (golden-jade caustic halo ring + rising micro-gold sparkle trail)
+    const champ = pickChampionFish();
+    if (champ && aq.fish.includes(champ)) {
+      champAuraGroup.visible = true;
+      const minHaloY = isPond ? (POND.yTop - POND.depth + 0.06) : (TANK.y + 0.068);
+      const haloY = clamp(champ.pos.y - champ.size.y * 0.44 - 0.018, minHaloY, surfTopY - 0.025);
+      champHaloMesh.position.set(champ.pos.x, haloY, champ.pos.z);
+      const haloScale = clamp(champ.len * 1.72, 0.38, 0.96);
+      champHaloMesh.scale.set(haloScale, 1, haloScale);
+      champHaloMat.uniforms.uPulse.value = (aq.focused === champ ? 1.24 : 1.0) * (0.90 + 0.10 * Math.sin(aq.t * 2.5));
+
+      for (let i = 0; i < CHAMP_SPARK_N; i++) {
+        const s = champSparks[i];
+        s.life += dt;
+        if (s.life >= s.maxLife || s.y < -50 || s.y > surfTopY - 0.012) {
+          s.life = 0;
+          s.maxLife = 1.15 + (i % 5) * 0.22;
+          const back = ((i % 7) / 6 - 0.15) * champ.len * 0.88;
+          const sideSpread = ((((i * 5) % 9) / 8) - 0.5) * Math.max(0.09, champ.size.x * 1.1);
+          s.x = champ.pos.x - champ.head.x * back - champ.head.z * sideSpread;
+          s.y = clamp(champ.pos.y + (((i % 5) - 2) * 0.024), minHaloY, surfTopY - 0.04);
+          s.z = champ.pos.z - champ.head.z * back + champ.head.x * sideSpread;
+        } else {
+          s.y += s.vy * dt;
+          s.x += Math.sin(aq.t * 2.6 + s.phase) * 0.018 * dt - champ.head.x * 0.014 * dt;
+          s.z += Math.cos(aq.t * 2.2 + s.phase) * 0.018 * dt - champ.head.z * 0.014 * dt;
+        }
+        const u = clamp(s.life / s.maxLife, 0, 1);
+        const envA = Math.sin(u * Math.PI) * (1 - 0.25 * u);
+        champSparkPos[i * 3] = s.x;
+        champSparkPos[i * 3 + 1] = s.y;
+        champSparkPos[i * 3 + 2] = s.z;
+        champSparkMeta[i * 3] = s.sz * (0.85 + 0.35 * envA);
+        champSparkMeta[i * 3 + 1] = envA * 0.82;
+        champSparkMeta[i * 3 + 2] = s.warm;
+      }
+      champSparkGeo.attributes.position.needsUpdate = true;
+      champSparkGeo.attributes.aSpark.needsUpdate = true;
+    } else {
+      champAuraGroup.visible = false;
+    }
+
     if (frameWaiters.length) {
       frameWaiters = frameWaiters.filter((fn) => !fn());
     }
@@ -2562,6 +2902,25 @@ export function createAquarium(engine) {
     return best;
   };
 
+  if (engine && engine.renderer && typeof engine.renderer.compile === 'function') {
+    try {
+      aq.sceneMode = 'tank';
+      applyEnvironment();
+      freshTankDecor.visible = true; saltTankDecor.visible = true;
+      plaque.visible = true; champAuraGroup.visible = true;
+      engine.renderer.compile(scene, camera);
+
+      aq.sceneMode = 'pond';
+      applyEnvironment();
+      freshPondDecor.visible = true; saltPondDecor.visible = true;
+      pondPlaqueGroup.visible = true; champAuraGroup.visible = true;
+      engine.renderer.compile(scene, camera);
+    } catch (_) { /* ignore */ }
+    aq.sceneMode = 'tank';
+    plaque.visible = false;
+    pondPlaqueGroup.visible = false;
+    champAuraGroup.visible = false;
+  }
   applyEnvironment();
   return aq;
 }

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { clamp, lerp, damp, tex, bus } from './core_slimshi.js';
 import { backdropTexForSpot, customTexRecord } from './customtex_slimshi.js';
+import { windNow, WEATHER_PRESETS, setWeatherPreset, getWeatherPreset } from './conditions_slimshi.js';
 
 /* Shared live atmospheric uniforms driven every frame by createSky(), consumed by
    createVistaHorizon() so distant mountain/cliff/alpine panoramas automatically inherit
@@ -469,6 +470,7 @@ void main(){
 }`;
 const CLOUD_FRAG = /* glsl */`
 uniform sampler2D uNoise; uniform float uTime, uCover, uNight;
+uniform vec2 uWindOff;
 uniform vec3 uSunDir, uLit, uDark;
 varying vec3 vDir;
 // procedural value noise, so cloud shapes never show a texture's repeat (4 octaves + clear-sky early-out)
@@ -490,7 +492,7 @@ void main(){
   // crowd toward the horizon as real ones do
   float yy = max(d.y, 0.035);
   vec2 p = d.xz / yy * 0.55;
-  vec2 wind = vec2(uTime * 0.006, uTime * 0.0022);
+  vec2 wind = vec2(uTime * 0.0032, uTime * 0.0012) + uWindOff;
   float cover = clamp(uCover, 0.0, 1.0);
   float thr = mix(0.60, 0.24, cover);
   float c = deck(p * 0.55 + wind, thr);
@@ -515,6 +517,267 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+const CALM_FLORA_SPOTS = new Set(['villa', 'stream', 'reservoir']);
+
+const RAIN_VEIL_VERT = /* glsl */`
+attribute vec4 aSeed;
+uniform vec3 uCam, uSunDir, uBox;
+uniform vec2 uWindXZ;
+uniform float uTime, uAmt, uAlpha;
+varying float vAlong, vSide, vFade, vGlint;
+void main() {
+  if (uAlpha <= 0.001 || aSeed.w > uAmt) {
+    vAlong = 0.0; vSide = 0.0; vFade = 0.0; vGlint = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  vec3 localP = (instanceMatrix * vec4(position, 1.0)).xyz;
+  float fallSpd = 8.5 + aSeed.z * 3.4;
+  float shearVar = 0.82 + 0.38 * fract(aSeed.x * 19.3 + aSeed.y * 7.1);
+  vec3 v = vec3(uWindXZ.x * 2.35 * shearVar, -fallSpd, uWindXZ.y * 2.35 * shearVar);
+  vec3 travel = v * uTime;
+  vec3 p = mod(aSeed.xyz * uBox + travel - uCam + uBox * 0.5, uBox) - uBox * 0.5 + uCam;
+  vec3 toCamVec = uCam - p;
+  float d = length(toCamVec) + 1e-4;
+  vec3 toCam = toCamVec / d;
+  vec3 axis = normalize(v);
+  vec3 side = cross(axis, toCam);
+  float sideLen = length(side);
+  side = sideLen > 1e-4 ? (side / sideLen) : vec3(1.0, 0.0, 0.0);
+  float len = length(v) * (0.036 + 0.024 * fract(aSeed.x * 37.1));
+  float wid = max(0.0026 + 0.0022 * fract(aSeed.y * 23.7), d * 0.0016);
+  vec3 wp = p + side * localP.x * wid - axis * (localP.y + 0.5) * len;
+  vAlong = localP.y + 0.5;
+  vSide = localP.x * 2.0;
+  float skyRim = 0.55 + 0.45 * clamp(toCam.y * 0.6 + 0.5, 0.0, 1.0);
+  float sunFwd = pow(max(dot(-toCam, normalize(vec3(uSunDir.x, max(uSunDir.y, 0.08), uSunDir.z))), 0.0), 4.0);
+  vGlint = clamp(skyRim * 0.58 + sunFwd * 0.65 + 0.22 * fract(aSeed.z * 43.9), 0.0, 1.25);
+  vFade = smoothstep(0.65, 2.2, d) * (1.0 - smoothstep(13.0, 26.0, d)) * min(1.0, 0.0052 / wid + 0.22);
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}`;
+
+const RAIN_VEIL_FRAG = /* glsl */`
+uniform vec3 uSkyCol, uSilverCol;
+uniform float uAlpha;
+varying float vAlong, vSide, vFade, vGlint;
+void main() {
+  if (vFade <= 0.001) discard;
+  float core = exp(-vSide * vSide * 5.8);
+  float bead = smoothstep(0.22, 0.02, vAlong) * core;
+  float streak = smoothstep(0.0, 0.09, vAlong) * pow(max(0.0, 1.0 - vAlong), 1.05) * (0.35 + 0.65 * core);
+  float a = (streak + bead * 0.35) * vFade * uAlpha;
+  if (a < 0.0025) discard;
+  vec3 col = mix(uSkyCol, uSilverCol, clamp(core * (0.42 + 0.58 * vGlint) + bead * 0.35, 0.0, 1.0));
+  gl_FragColor = vec4(col, min(a, 0.56));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+const FLORA_VERT = /* glsl */`
+attribute vec4 aSeed;
+uniform vec3 uCam, uSunDir, uBox;
+uniform vec2 uDrift, uWindXZ;
+uniform float uTime, uWaterLevel, uDensity, uAlpha, uLeafRatio, uNight;
+varying vec2 vUv;
+varying float vKind, vFade, vShade, vBacklit, vTintVar;
+void main() {
+  float pick = fract(aSeed.w * 13.73 + aSeed.x * 3.17);
+  if (uAlpha <= 0.001 || pick > uDensity) {
+    vUv = vec2(0.0); vKind = 0.0; vFade = 0.0; vShade = 0.0; vBacklit = 0.0; vTintVar = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  vKind = step(1.0 - uLeafRatio, fract(aSeed.w * 47.31 + aSeed.y * 5.9));
+  vTintVar = fract(aSeed.z * 29.4 + aSeed.w * 11.3);
+  vUv = uv * 2.0 - 1.0;
+
+  float ph = aSeed.w * 62.83 + aSeed.x * 19.1;
+  float fallSpd = mix(0.40, 0.62, vKind) * (0.82 + 0.36 * fract(aSeed.y * 17.9));
+  vec3 center = uCam + vec3(0.0, 2.35, 0.0);
+  vec3 travel = vec3(uDrift.x * (0.85 + 0.32 * aSeed.z), -uTime * fallSpd, uDrift.y * (0.85 + 0.32 * aSeed.z));
+  vec3 baseP = mod(aSeed.xyz * uBox + travel - center + uBox * 0.5, uBox) - uBox * 0.5 + center;
+
+  // Aerodynamic phugoid figure-8 leaf/petal glide & gentle upward breeze thermals
+  float sw1 = sin(uTime * (1.25 + 0.45 * aSeed.x) + ph);
+  float sw2 = cos(uTime * (0.88 + 0.35 * aSeed.y) + ph * 1.37);
+  baseP.x += sw1 * 0.36 + uWindXZ.x * 0.14 * sw2;
+  baseP.z += sw2 * 0.34 + uWindXZ.y * 0.14 * sw1;
+  baseP.y += sin(uTime * 1.85 + ph * 0.7) * 0.09;
+
+  vec3 localP = (instanceMatrix * vec4(position, 1.0)).xyz;
+  float sizeVar = 0.82 + 0.38 * fract(aSeed.x * 41.7);
+  vec3 cardScale = mix(vec3(0.032, 0.039, 0.032), vec3(0.022, 0.088, 0.022), vKind) * sizeVar;
+  vec3 sc = localP * cardScale;
+
+  // 3D tumble & bank into the wind
+  float yaw = ph + uTime * (0.72 + 0.48 * aSeed.z) + sw2 * 0.55;
+  float roll = sw1 * 0.95 + length(uWindXZ) * 0.28;
+  float pitch = 0.45 * sin(uTime * 1.62 + ph * 1.1) + 0.35;
+  float cy = cos(yaw), sy = sin(yaw);
+  float cr = cos(roll), sr = sin(roll);
+  float cp = cos(pitch), sp = sin(pitch);
+
+  vec3 r1 = vec3(sc.x * cr - sc.y * sr, sc.x * sr + sc.y * cr, sc.z);
+  vec3 r2 = vec3(r1.x, r1.y * cp - r1.z * sp, r1.y * sp + r1.z * cp);
+  vec3 rotP = vec3(r2.x * cy + r2.z * sy, r2.y, -r2.x * sy + r2.z * cy);
+
+  vec3 n0 = vec3(0.0, 0.0, 1.0);
+  vec3 nr1 = vec3(-n0.y * sr, n0.y * cr, n0.z);
+  vec3 nr2 = vec3(nr1.x, nr1.y * cp - nr1.z * sp, nr1.y * sp + nr1.z * cp);
+  vec3 worldN = normalize(vec3(nr2.x * cy + nr2.z * sy, nr2.y, -nr2.x * sy + nr2.z * cy));
+
+  vec3 wp = baseP + rotP;
+  float d = length(uCam - wp);
+  float aboveWater = smoothstep(uWaterLevel + 0.04, uWaterLevel + 0.44, wp.y);
+  vFade = uAlpha * aboveWater * smoothstep(0.65, 1.85, d) * (1.0 - smoothstep(15.5, 25.5, d));
+
+  vec3 L = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.10), uSunDir.z));
+  vShade = 0.52 + 0.48 * abs(dot(worldN, L));
+  vBacklit = pow(max(0.0, 1.0 - abs(dot(worldN, L))), 2.0) * (1.0 - uNight * 0.85);
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}`;
+
+const FLORA_FRAG = /* glsl */`
+uniform vec3 uSunCol, uSkyCol;
+uniform float uAutumn, uNight;
+varying vec2 vUv;
+varying float vKind, vFade, vShade, vBacklit, vTintVar;
+void main() {
+  if (vFade <= 0.003) discard;
+  float mask = 0.0;
+  vec3 baseCol;
+  if (vKind < 0.5) {
+    // Heart-notched peach / cherry blossom petal silhouette
+    float u = vUv.x;
+    float v = vUv.y;
+    float widthCurve = clamp((1.0 - v * v * 0.72) * (0.72 + 0.28 * smoothstep(-0.9, 0.35, v)), 0.0, 1.0);
+    float tipNotch = smoothstep(0.52, 1.0, v) * exp(-abs(u) * 6.5) * 0.34;
+    float d = abs(u) - max(0.0, widthCurve * 0.78 - tipNotch);
+    float ends = 1.0 - smoothstep(0.82, 1.02, abs(v));
+    mask = (1.0 - smoothstep(-0.08, 0.09, d)) * ends;
+    vec3 springInner = mix(vec3(0.96, 0.64, 0.74), vec3(0.99, 0.78, 0.84), vTintVar);
+    vec3 springOuter = mix(vec3(1.0, 0.92, 0.94), vec3(1.0, 0.96, 0.95), vTintVar);
+    vec3 springCol = mix(springInner, springOuter, smoothstep(-0.35, 0.75, v) * 0.75 + abs(u) * 0.25);
+    vec3 autumnCol = mix(vec3(0.94, 0.56, 0.24), vec3(0.98, 0.78, 0.34), vTintVar * 0.7 + 0.3 * smoothstep(-0.4, 0.7, v));
+    baseCol = mix(springCol, autumnCol, uAutumn * 0.85);
+  } else {
+    // Slender lanceolate bamboo / willow leaf blade with subtle midrib
+    float u = vUv.x;
+    float v = vUv.y;
+    float arch = max(0.0, 1.0 - v * v) * (0.86 - 0.16 * v);
+    mask = 1.0 - smoothstep(arch * 0.68, arch * 0.96 + 0.02, abs(u));
+    float midrib = exp(-abs(u) * 14.0) * (1.0 - abs(v) * 0.6);
+    vec3 greenCol = mix(vec3(0.34, 0.51, 0.27), vec3(0.49, 0.63, 0.34), vTintVar * 0.65 + midrib * 0.35);
+    vec3 goldLeaf = mix(vec3(0.68, 0.56, 0.24), vec3(0.84, 0.70, 0.30), vTintVar);
+    baseCol = mix(greenCol, goldLeaf, uAutumn * 0.72);
+  }
+  float a = mask * vFade;
+  if (a < 0.01) discard;
+  vec3 ambient = uSkyCol * (0.52 + 0.28 * (1.0 - uNight));
+  vec3 direct = uSunCol * vShade * (0.58 + 0.42 * vBacklit) * (1.0 - uNight * 0.78);
+  vec3 lit = baseCol * (ambient + direct) + baseCol * uSunCol * vBacklit * 0.24;
+  lit *= mix(1.0, 0.26, uNight);
+  gl_FragColor = vec4(lit, min(a, 0.92));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+function fillIdentityInstances(instMesh, count) {
+  const idM = new THREE.Matrix4();
+  for (let i = 0; i < count; i++) instMesh.setMatrixAt(i, idM);
+  instMesh.instanceMatrix.needsUpdate = true;
+}
+
+function createSkyRainVeil(count = 1600) {
+  const base = new THREE.PlaneGeometry(1, 1, 1, 1);
+  const geo = base.clone();
+  const seed = new Float32Array(count * 4);
+  for (let i = 0; i < count * 4; i++) seed[i] = Math.random();
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
+  const uniforms = {
+    uCam: { value: new THREE.Vector3() },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uBox: { value: new THREE.Vector3(34, 20, 34) },
+    uWindXZ: { value: new THREE.Vector2(0.5, 0.2) },
+    uTime: { value: 0 },
+    uAmt: { value: 0 },
+    uAlpha: { value: 0 },
+    uSkyCol: { value: new THREE.Color(0.72, 0.78, 0.85) },
+    uSilverCol: { value: new THREE.Color(1.18, 1.24, 1.32) }
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: RAIN_VEIL_VERT,
+    fragmentShader: RAIN_VEIL_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  fillIdentityInstances(mesh, count);
+  mesh.name = 'sky-wind-rain-veil';
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 8.8;
+  mesh.layers.set(1);
+  mesh.userData.noAO = true;
+  mesh.userData.noReflect = true;
+  mesh.userData.keep = true;
+  mesh.visible = true;
+  return { mesh, uniforms };
+}
+
+function createDriftingFlora(count = 96) {
+  const geo = new THREE.PlaneGeometry(1, 1, 2, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), py = pos.getY(i);
+    pos.setZ(i, (px * px * 0.24 - py * py * 0.08));
+  }
+  pos.needsUpdate = true;
+  const seed = new Float32Array(count * 4);
+  for (let i = 0; i < count * 4; i++) seed[i] = Math.random();
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
+  const uniforms = {
+    uCam: { value: new THREE.Vector3() },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uBox: { value: new THREE.Vector3(28, 10.5, 28) },
+    uDrift: { value: new THREE.Vector2(0, 0) },
+    uWindXZ: { value: new THREE.Vector2(0.4, 0.18) },
+    uTime: { value: 0 },
+    uWaterLevel: { value: 0 },
+    uDensity: { value: 0.75 },
+    uAlpha: { value: 0 },
+    uLeafRatio: { value: 0.35 },
+    uAutumn: { value: 0 },
+    uNight: { value: 0 },
+    uSunCol: { value: new THREE.Color(1, 0.96, 0.9) },
+    uSkyCol: { value: new THREE.Color(0.75, 0.84, 0.94) }
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FLORA_VERT,
+    fragmentShader: FLORA_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  fillIdentityInstances(mesh, count);
+  mesh.name = 'sky-drifting-flora';
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 7.4;
+  mesh.layers.set(1);
+  mesh.userData.noAO = true;
+  mesh.userData.noReflect = true;
+  mesh.userData.keep = true;
+  mesh.visible = true;
+  return { mesh, uniforms };
+}
+
 export function createSky(scene, renderer) {
   const sky = new Sky();
   sky.scale.setScalar(4000);
@@ -526,6 +789,7 @@ export function createSky(scene, renderer) {
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
       uNoise: { value: noise }, uTime: { value: 0 }, uCover: { value: 0.4 }, uNight: { value: 0 },
+      uWindOff: { value: new THREE.Vector2(0, 0) },
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uLit: { value: new THREE.Color(1, 1, 1) }, uDark: { value: new THREE.Color(0.5, 0.5, 0.5) }
     },
@@ -580,6 +844,19 @@ export function createSky(scene, renderer) {
   );
   scene.add(moon, moonGlow);
 
+  const rainVeil = createSkyRainVeil(1600);
+  const flora = createDriftingFlora(96);
+  scene.add(rainVeil.mesh, flora.mesh);
+
+  let activeSpotId = 'reservoir';
+  let activeSeason = 'spring';
+  const offSpotLoaded = bus.on('spot-loaded', (ev) => {
+    if (ev && ev.spot && ev.spot.id) activeSpotId = ev.spot.id;
+  });
+  const offSeason = bus.on('season', (s) => {
+    if (typeof s === 'string' && s) activeSeason = s;
+  });
+
   const sun = new THREE.DirectionalLight(0xffffff, 3);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1536, 1536);
@@ -614,6 +891,8 @@ export function createSky(scene, renderer) {
 
   const state = {
     sky, clouds, stars, sun, hemi, moon,
+    rainVeil: rainVeil.mesh, flora: flora.mesh,
+    wind: { x: 0.42, z: 0.18, speed: 0.46, gust: 1, dirRad: 0.4 },
     current: { ...TIMES.morning }, target: { ...TIMES.morning },
     weather: WEATHER.clear, weatherName: 'clear', timeName: 'morning',
     focus: new THREE.Vector3(0, 0, -10),
@@ -788,7 +1067,11 @@ export function createSky(scene, renderer) {
 
   state.envIntensity = 1;
   let clockEnvT = 0, lastEnvElev = -999, lastEnvAzim = -999;
+  let warmParticleFrames = 0, rainVeilAmt = 0, floraAlpha = 0, autumnSmooth = 0;
+  const windVecXZ = new THREE.Vector2(0.42, 0.18);
+  const _veilBaseCol = new THREE.Color();
   state.update = (dt, time) => {
+    const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.25);
     if (state.clock) {
       clockSky();
       // refresh the sky probe only when calm and the sun has actually moved > 1°, never mid-fight/reveal
@@ -809,9 +1092,96 @@ export function createSky(scene, renderer) {
     }
     weatherLook(state.current, state.weather);
     applySky(state.current, state.weather);
+
+    // Sync live wind vector from conditions_slimshi.js + attach weather preset helpers on __fida
+    const fida = typeof window !== 'undefined' && window.__fida ? window.__fida : null;
+    if (fida && !fida.setWeatherPreset) {
+      fida.WEATHER_PRESETS = WEATHER_PRESETS;
+      fida.setWeatherPreset = setWeatherPreset;
+      fida.getWeatherPreset = getWeatherPreset;
+    }
+    const g = fida && fida.game ? fida.game : null;
+    if (g && g.spotDef && g.spotDef.id) activeSpotId = g.spotDef.id;
+    const liveDay = (state.clock && state.clock.day) || (g && g.day) || 105;
+    const liveHour = (state.clock && state.clock.hour) ?? (g && g.hour) ?? 9;
+    activeSeason = seasonOf(liveDay);
+    windNow({ spotId: activeSpotId, weather: state.weatherName, hour: liveHour, time, out: state.wind });
+    windVecXZ.x += (state.wind.x - windVecXZ.x) * Math.min(1, safeDt * 2.5);
+    windVecXZ.y += (state.wind.z - windVecXZ.y) * Math.min(1, safeDt * 2.5);
+    if (g && g.fx) g.fx.rainWind = state.wind.speed;
+
     cloudMat.uniforms.uTime.value = time;
+    cloudMat.uniforms.uWindOff.value.x += windVecXZ.x * safeDt * 0.0045;
+    cloudMat.uniforms.uWindOff.value.y += windVecXZ.y * safeDt * 0.0045;
     starMat.uniforms.uTime.value = time;
     VISTA_LIGHT.uTime.value = time;
+
+    const camPos = (g && g.camera && g.camera.position) ? g.camera.position : sky.position;
+    const q = (fida && fida.engine && fida.engine.quality) || null;
+    const lowQ = !!(q && (q.fastPath || q.low || q.name === 'low'));
+    const hideAtmos = !!(g && (g.view === 'aquarium' || g.state === 'cook' || g.state === 'reveal'));
+
+    // 1. Wind-sheared specular silver rain veil
+    const rainGoal = hideAtmos ? 0 : clamp(state.weather.rain || 0, 0, 1.5);
+    rainVeilAmt = damp(rainVeilAmt, rainGoal, rainGoal > rainVeilAmt ? 1.8 : 3.4, safeDt);
+    const warmingNow = warmParticleFrames < 2;
+    if (warmingNow || rainVeilAmt > 0.008) {
+      rainVeil.mesh.visible = true;
+      const ru = rainVeil.uniforms;
+      ru.uCam.value.copy(camPos);
+      ru.uSunDir.value.copy(state.sunDir);
+      ru.uWindXZ.value.copy(windVecXZ);
+      ru.uTime.value = time;
+      ru.uAmt.value = warmingNow && rainVeilAmt <= 0.008 ? 0.0 : clamp((lowQ ? 0.36 : 0.62) * Math.min(1.25, rainVeilAmt), 0, 1);
+      ru.uAlpha.value = warmingNow && rainVeilAmt <= 0.008 ? 0.0 : (0.24 + 0.18 * Math.min(1, rainVeilAmt));
+      if (state.fog) _veilBaseCol.copy(state.fog.color).multiplyScalar(1.32).addScalar(0.06);
+      else _veilBaseCol.copy(hemi.color).multiplyScalar(0.85);
+      ru.uSkyCol.value.copy(_veilBaseCol);
+      ru.uSilverCol.value.setRGB(
+        _veilBaseCol.r * 1.52 + 0.14,
+        _veilBaseCol.g * 1.52 + 0.17,
+        _veilBaseCol.b * 1.52 + 0.21
+      );
+    } else {
+      rainVeil.mesh.visible = false;
+    }
+
+    // 2. Gentle drifting blossom petals & bamboo leaves over calm freshwater spots
+    const isFreezingOrStorming = state.weatherName === 'snow'
+      || !!state.weather.snow
+      || state.weatherName === 'storm'
+      || !!state.weather.storm
+      || activeSpotId === 'ice';
+    const calmFresh = CALM_FLORA_SPOTS.has(activeSpotId)
+      && !isFreezingOrStorming
+      && !hideAtmos;
+    floraAlpha = damp(floraAlpha, calmFresh ? 1 : 0, 2.2, safeDt);
+    autumnSmooth = damp(autumnSmooth, activeSeason === 'autumn' ? 1 : 0, 1.5, safeDt);
+    flora.uniforms.uDrift.value.x += windVecXZ.x * safeDt * 0.92;
+    flora.uniforms.uDrift.value.y += windVecXZ.y * safeDt * 0.92;
+    if (warmingNow || floraAlpha > 0.005) {
+      flora.mesh.visible = true;
+      const fu = flora.uniforms;
+      fu.uCam.value.copy(camPos);
+      fu.uSunDir.value.copy(state.sunDir);
+      fu.uWindXZ.value.copy(windVecXZ);
+      fu.uTime.value = time;
+      fu.uWaterLevel.value = (g && g.water && Number.isFinite(g.water.level)) ? g.water.level : 0;
+      const seasonDens = activeSeason === 'winter' ? 0.68 : 1.0;
+      const baseDens = (activeSpotId === 'villa' ? 0.92 : activeSpotId === 'stream' ? 0.74 : 0.56) * seasonDens;
+      fu.uDensity.value = baseDens * (lowQ ? 0.48 : 1.0) * (rainVeilAmt > 0.2 ? 0.68 : 1.0);
+      const baseLeafRatio = activeSpotId === 'villa' ? 0.34 : activeSpotId === 'stream' ? 0.74 : 0.68;
+      fu.uLeafRatio.value = activeSeason === 'winter' ? Math.max(baseLeafRatio, 0.72) : baseLeafRatio;
+      fu.uAutumn.value = autumnSmooth;
+      fu.uNight.value = state.current.night;
+      fu.uSunCol.value.copy(sun.color).multiplyScalar(Math.min(1.45, 0.35 + sun.intensity * 0.32));
+      fu.uSkyCol.value.copy(hemi.color);
+      fu.uAlpha.value = warmingNow && floraAlpha <= 0.005 ? 0.0 : floraAlpha * 0.92;
+    } else {
+      flora.mesh.visible = false;
+    }
+    if (warmParticleFrames < 4) warmParticleFrames++;
+
     state.envIntensity = state.current.envI * (1 - state.weather.grey * 0.3);
     if (state.envDirty) {
       state.envDirty = false;
@@ -828,6 +1198,8 @@ export function createSky(scene, renderer) {
   state.envMaterials = new Set();
   state.dispose = () => {
     if (typeof offQuality === 'function') offQuality();
+    if (typeof offSpotLoaded === 'function') offSpotLoaded();
+    if (typeof offSeason === 'function') offSeason();
     if (envRT) envRT.dispose();
     pmrem.dispose();
   };

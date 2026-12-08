@@ -187,7 +187,7 @@ void main(){
 }`;
 
 const POND_FRAG = /* glsl */`
-uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed, uRain, uRainFx;
+uniform float uTime, uWave, uLevel, uUseRefl, uClarity, uMurk, uEnvI, uNight, uRiver, uPolarized, uHasBed, uRain, uRainFx, uRainLod;
 uniform vec2 uFlow;
 uniform sampler2D uNormal, uRefl, uBed, uFoam, uCaustic;
 uniform vec4 uBedRect;     // minX, minZ, sizeX, sizeZ
@@ -252,28 +252,60 @@ float rainHash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-vec2 rainRingGrid(vec2 p, float t, float cell, float speed, float jitter) {
+vec2 rainHash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 rainConcentricOctave(vec2 p, float t, float cell, float speed, float density, float multiRing) {
   vec2 g = p / cell;
   vec2 id = floor(g);
   vec2 f = fract(g) - 0.5;
-  vec2 c = vec2(rainHash12(id + 1.7), rainHash12(id + 9.2)) - 0.5;
-  float phase = fract(rainHash12(id + 5.3) + t * speed);
-  vec2 d = f - c * jitter;
+  float rawT = t * speed + rainHash12(id * vec2(1.37, 2.91));
+  float cyc = floor(rawT);
+  float dropOn = step(1.0 - density, rainHash12(id * 3.13 + cyc * 11.71));
+  if (dropOn < 0.5) return vec3(0.0);
+  float phase = fract(rawT);
+  vec2 c = (rainHash22(id + cyc * vec2(7.13, 3.71)) - 0.5) * 0.44;
+  vec2 d = f - c;
   float dist = length(d) + 1e-4;
-  float ringR = 0.05 + phase * 0.38;
-  float ring = exp(-abs(dist - ringR) * (22.0 + phase * 14.0));
-  float body = exp(-phase * 2.6) * (1.0 - smoothstep(0.42, 0.66, dist));
-  return (d / dist) * (ring * body);
+  float edge = 1.0 - smoothstep(0.215, 0.276, dist);
+  if (edge <= 0.001) return vec3(0.0);
+  float front = 0.012 + pow(phase, 0.78) * 0.232;
+  float x = dist - front;
+  float packet = exp(-x * x * 520.0);
+  if (multiRing > 0.5) {
+    packet += 0.56 * exp(-(x + 0.044) * (x + 0.044) * 680.0) * smoothstep(0.10, 0.24, phase);
+    packet += 0.28 * exp(-(x + 0.084) * (x + 0.084) * 820.0) * smoothstep(0.22, 0.38, phase);
+  }
+  float life = smoothstep(0.0, 0.045, phase) * exp(-phase * 2.35) * edge;
+  float osc = sin(x * 136.0);
+  vec2 slope = (d / dist) * (osc * packet * life);
+  float crown = (1.0 - smoothstep(0.0, 0.085, phase)) * (1.0 - smoothstep(0.005, 0.028, dist)) * edge;
+  float crestGlint = max(0.0, cos(x * 136.0)) * packet * life;
+  return vec3(slope, crown * 0.85 + crestGlint * 0.44);
 }
 
-vec2 rainSlope(vec2 p, float t, float rainK) {
-  vec2 r1 = rainRingGrid(p + vec2(t * 0.7, -t * 0.45), t, 0.72, 1.75, 0.82);
-  vec2 r2 = rainRingGrid(p * 1.35 - vec2(t * 0.35, t * 0.22), t, 1.08, 1.18, 0.78);
-  return (r1 * 0.010 + r2 * 0.008) * rainK;
+vec3 rainImpactField(vec2 p, float t, float rainAmt, float rainFx, float lod) {
+  float dens = clamp(0.26 + rainAmt * 0.54, 0.0, 0.96);
+  float amp = clamp(rainAmt, 0.0, 1.6) * rainFx;
+  mat2 rotA = mat2(0.80, -0.60, 0.60, 0.80);
+  vec3 r1 = rainConcentricOctave(p, t, 0.94, 1.52, dens, lod);
+  vec3 r2 = rainConcentricOctave(rotA * p + vec2(3.7, -2.1), t, 1.46, 1.12, dens * 0.88, lod);
+  vec3 acc = r1 * vec3(0.072, 0.072, 0.56) + r2 * vec3(0.056, 0.056, 0.44);
+  if (lod > 0.5) {
+    mat2 rotB = mat2(0.60, 0.80, -0.80, 0.60);
+    vec3 r3 = rainConcentricOctave(rotB * p + vec2(-5.3, 4.4), t, 0.58, 1.96, dens * 0.92, 1.0);
+    acc += r3 * vec3(0.058, 0.058, 0.48);
+  }
+  return acc * amp;
 }
 
 void main(){
-  vec3 V = normalize(cameraPosition - vWorld);
+  vec3 toCam = cameraPosition - vWorld;
+  float viewDist = length(toCam);
+  vec3 V = toCam / max(viewDist, 1e-4);
   float t = uTime;
   vec2 uv = vWorld.xz;
   // a river carries its ripples downstream; still water just breathes
@@ -283,9 +315,12 @@ void main(){
   vec3 n3 = texture2D(uNormal, uv * 0.37 + vec2(-t * 0.02, t * 0.015) - fl * 0.37 * 1.2).xzy * 2.0 - 1.0;
   vec3 N = normalize(vec3(0.0, 1.0, 0.0) + (n1 * vec3(1,0,1)) * 0.22 * uWave + (n2 * vec3(1,0,1)) * 0.16 * uWave + (n3 * vec3(1,0,1)) * (0.08 + uRiver * 0.25) * uWave);
   N = normalize(N + rippleSlope(uv));
-  if (uRainFx > 0.001 && uRain > 0.001) {
-    vec2 rainN = rainSlope(uv, t, clamp(uRain, 0.0, 1.6) * uRainFx);
-    N = normalize(N + vec3(rainN.x, 0.0, rainN.y));
+  float rainGlint = 0.0;
+  float rainDistFade = 1.0 - smoothstep(14.0, 34.0, viewDist);
+  if (uRain > 0.02 && uRainFx > 0.002 && rainDistFade > 0.004) {
+    vec3 rf = rainImpactField(uv - fl * 0.55, t, uRain, uRainFx * rainDistFade, uRainLod);
+    N = normalize(N + vec3(rf.x, 0.0, rf.y));
+    rainGlint = clamp(rf.z, 0.0, 1.25);
   }
 
   bool below = cameraPosition.y < uLevel;
@@ -312,7 +347,6 @@ void main(){
 
   vec3 R = reflect(-V, N);
   R.y = abs(R.y);
-  float viewDist = length(cameraPosition - vWorld);
   // a rough reflection: the further and the flatter the angle, the more the facets scatter it
   float rough = clamp(0.02 + viewDist * 0.0035 + (1.0 - NdV) * 0.06, 0.02, 0.22);
   vec3 skyRefl = textureCubeUV(envMap, R, rough).rgb * uEnvI;
@@ -409,6 +443,10 @@ void main(){
 
   float shallowF = clamp(fres * mix(1.0, 0.76, trans * 0.45), 0.005, 0.88);
   vec3 col = mix(body, refl, shallowF) + uSunColor * spec * sunUp;
+  if (rainGlint > 0.001) {
+    vec3 rainRimCol = mix(featherRefl * 0.85 + vec3(0.14, 0.18, 0.22), vec3(0.72, 0.79, 0.86) * (0.26 + 0.74 * sunUp + uNight * 0.24), 0.46);
+    col += rainRimCol * rainGlint * (0.18 + 0.32 * fres) * mix(1.0, 0.68, uPolarized);
+  }
   // Project dancing light webs onto ultra-shallow (< 0.52 m) water-edge pebbles where baseAlpha is thin
   col += shallowCaustic * (1.0 - shallowF) * (1.0 - smoothstep(0.08, 0.52, depth)) * 0.58;
 
@@ -477,6 +515,7 @@ void main(){
   alpha = max(alpha, clamp(spec * max(sunUp, goldenK * 0.85) * 0.28, 0.0, 0.95));
   alpha = max(alpha, clamp(dot(shallowCaustic, vec3(0.333)) * 0.42, 0.0, 0.45));
   alpha = max(alpha, foamA * 0.88);
+  alpha = max(alpha, clamp(rainGlint * 0.34, 0.0, 0.42));
   if (uHasBed > 0.5) {
     alpha *= smoothstep(0.0, 0.075, depth);
   }
@@ -505,7 +544,7 @@ export function createPond(opts = {}) {
   const uniforms = {
     uTime: { value: 0 }, uWave: { value: wave }, uLevel: { value: level },
     uUseRefl: { value: 1 }, uClarity: { value: clarity }, uMurk: { value: murk }, uEnvI: { value: 1 }, uNight: { value: 0 },
-    uPolarized: { value: 0 }, uHasBed: { value: bed ? 1 : 0 }, uRain: { value: 0 }, uRainFx: { value: 0 },
+    uPolarized: { value: 0 }, uHasBed: { value: bed ? 1 : 0 }, uRain: { value: 0 }, uRainFx: { value: 0 }, uRainLod: { value: 1 },
     uRiver: { value: opts.river || 0 }, uFlow: { value: new THREE.Vector2(...(opts.flow || [0, 0])) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
@@ -560,13 +599,17 @@ export function createPond(opts = {}) {
         ? (ctx.polarized ? 1 : 0)
         : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
       uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
-      if (ctx && ctx.sky) {
-        const weather = ctx.sky.weather || {};
-        const q = ctx.quality || null;
-        const fastSkip = !!(q && (q.fastPath || q.low || q.water <= 0.45 || q.reflect <= 0.01));
-        const rainTarget = clamp(weather.rain || 0, 0, 1.6);
+      if (ctx && (ctx.sky || ctx.conditions || ctx.rain != null)) {
+        const weather = (ctx.sky && ctx.sky.weather) || ctx.conditions || {};
+        const q = ctx.quality
+          || (typeof window !== 'undefined' && window.__fida && window.__fida.engine && window.__fida.engine.quality)
+          || null;
+        const lowTier = !!(softwareWaterProfile() || (q && (q.fastPath || q.low || q.name === 'low' || q.water <= 0.45)));
+        const rainRaw = ctx.rain != null ? ctx.rain : (ctx.conditions && ctx.conditions.rain != null ? ctx.conditions.rain : (weather.rain || 0));
+        const rainTarget = clamp(rainRaw, 0, 1.6);
+        uniforms.uRainLod.value = lowTier ? 0.0 : 1.0;
         uniforms.uRain.value += (rainTarget - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
-        uniforms.uRainFx.value += (((rainTarget > 0.02 && !fastSkip) ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+        uniforms.uRainFx.value += ((rainTarget > 0.02 ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
       } else {
         uniforms.uRain.value += (0 - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
         uniforms.uRainFx.value += (0 - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
@@ -688,7 +731,7 @@ void main(){
 }`;
 
 const OCEAN_FRAG = /* glsl */`
-uniform float uTime, uEnvI, uNight, uPolarized, uRain, uRainFx;
+uniform float uTime, uEnvI, uNight, uPolarized, uRain, uRainFx, uRainLod;
 uniform sampler2D uBed; uniform vec4 uBedRect; uniform float uBedMax, uShore; uniform vec2 uShoreDir;
 uniform sampler2D uNormal, uFoam, uCaustic;
 uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uUnderFog;
@@ -706,24 +749,53 @@ float rainHash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-vec2 rainRingGrid(vec2 p, float t, float cell, float speed, float jitter) {
+vec2 rainHash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 rainConcentricOctave(vec2 p, float t, float cell, float speed, float density, float multiRing) {
   vec2 g = p / cell;
   vec2 id = floor(g);
   vec2 f = fract(g) - 0.5;
-  vec2 c = vec2(rainHash12(id + 2.4), rainHash12(id + 8.7)) - 0.5;
-  float phase = fract(rainHash12(id + 6.1) + t * speed);
-  vec2 d = f - c * jitter;
+  float rawT = t * speed + rainHash12(id * vec2(1.43, 2.83));
+  float cyc = floor(rawT);
+  float dropOn = step(1.0 - density, rainHash12(id * 3.17 + cyc * 11.53));
+  if (dropOn < 0.5) return vec3(0.0);
+  float phase = fract(rawT);
+  vec2 c = (rainHash22(id + cyc * vec2(7.31, 3.89)) - 0.5) * 0.44;
+  vec2 d = f - c;
   float dist = length(d) + 1e-4;
-  float ringR = 0.05 + phase * 0.34;
-  float ring = exp(-abs(dist - ringR) * (18.0 + phase * 10.0));
-  float body = exp(-phase * 2.1) * (1.0 - smoothstep(0.44, 0.70, dist));
-  return (d / dist) * (ring * body);
+  float edge = 1.0 - smoothstep(0.215, 0.276, dist);
+  if (edge <= 0.001) return vec3(0.0);
+  float front = 0.014 + pow(phase, 0.78) * 0.230;
+  float x = dist - front;
+  float packet = exp(-x * x * 480.0);
+  if (multiRing > 0.5) {
+    packet += 0.52 * exp(-(x + 0.046) * (x + 0.046) * 640.0) * smoothstep(0.10, 0.25, phase);
+  }
+  float life = smoothstep(0.0, 0.045, phase) * exp(-phase * 2.20) * edge;
+  float osc = sin(x * 128.0);
+  vec2 slope = (d / dist) * (osc * packet * life);
+  float crown = (1.0 - smoothstep(0.0, 0.085, phase)) * (1.0 - smoothstep(0.006, 0.030, dist)) * edge;
+  float crestGlint = max(0.0, cos(x * 128.0)) * packet * life;
+  return vec3(slope, crown * 0.80 + crestGlint * 0.40);
 }
 
-vec2 rainSlope(vec2 p, float t, float rainK) {
-  vec2 r1 = rainRingGrid(p + vec2(t * 0.9, -t * 0.55), t, 0.86, 1.65, 0.82);
-  vec2 r2 = rainRingGrid(p * 1.22 - vec2(t * 0.28, t * 0.18), t, 1.34, 1.10, 0.76);
-  return (r1 * 0.013 + r2 * 0.010) * rainK;
+vec3 rainImpactField(vec2 p, float t, float rainAmt, float rainFx, float lod) {
+  float dens = clamp(0.26 + rainAmt * 0.54, 0.0, 0.96);
+  float amp = clamp(rainAmt, 0.0, 1.6) * rainFx;
+  mat2 rotA = mat2(0.80, -0.60, 0.60, 0.80);
+  vec3 r1 = rainConcentricOctave(p, t, 1.04, 1.48, dens, lod);
+  vec3 r2 = rainConcentricOctave(rotA * p + vec2(4.1, -2.7), t, 1.62, 1.08, dens * 0.86, lod);
+  vec3 acc = r1 * vec3(0.068, 0.068, 0.50) + r2 * vec3(0.052, 0.052, 0.40);
+  if (lod > 0.5) {
+    mat2 rotB = mat2(0.60, 0.80, -0.80, 0.60);
+    vec3 r3 = rainConcentricOctave(rotB * p + vec2(-5.8, 3.9), t, 0.66, 1.88, dens * 0.90, 1.0);
+    acc += r3 * vec3(0.054, 0.054, 0.44);
+  }
+  return acc * amp;
 }
 
 void main(){
@@ -749,9 +821,12 @@ void main(){
   float detail = 1.0 - smoothstep(60.0, 500.0, dist);
   float near = 1.0 - smoothstep(4.0, 40.0, dist);
   vec3 N = normalize(vNormal + (n1 * vec3(1,0,1) * 0.42 + n2 * vec3(1,0,1) * 0.3) * detail + (n3 * vec3(1,0,1) * 0.22 + n4 * vec3(1,0,1) * 0.16) * near);
-  if (uRainFx > 0.001 && uRain > 0.001) {
-    vec2 rainN = rainSlope(uv, t, clamp(uRain, 0.0, 1.6) * uRainFx);
-    N = normalize(N + vec3(rainN.x, 0.0, rainN.y));
+  float rainGlintO = 0.0;
+  float rainDistFadeO = 1.0 - smoothstep(16.0, 38.0, dist);
+  if (uRain > 0.02 && uRainFx > 0.002 && rainDistFadeO > 0.004) {
+    vec3 rfO = rainImpactField(uv, t, uRain, uRainFx * rainDistFadeO, uRainLod);
+    N = normalize(N + vec3(rfO.x, 0.0, rfO.y));
+    rainGlintO = clamp(rfO.z, 0.0, 1.2);
   }
   vec2 ripS = vec2(0.0);
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
@@ -863,6 +938,10 @@ void main(){
 
   float shallowFres = clamp(fres * mix(1.0, 0.75, transSea * 0.5), 0.005, 0.62);
   vec3 col = mix(body, refl, shallowFres) + uSunColor * spec * sunUp;
+  if (rainGlintO > 0.001) {
+    vec3 seaRainRim = mix(refl * 0.85 + vec3(0.14, 0.19, 0.24), vec3(0.70, 0.78, 0.86) * (0.26 + 0.74 * sunUp + uNight * 0.22), 0.45);
+    col += seaRainRim * rainGlintO * (0.16 + 0.30 * fres) * mix(1.0, 0.68, uPolarized);
+  }
   col += seaCaustic * (1.0 - shallowFres) * (1.0 - smoothstep(0.08, 0.52, depth)) * 0.55;
 
   float goldenSeaK = smoothstep(-0.015, 0.05, uSunDir.y) * (1.0 - smoothstep(0.16, 0.42, uSunDir.y)) * (1.0 - uNight) * clamp(1.0 - uRain * 0.7, 0.15, 1.0);
@@ -974,7 +1053,7 @@ export function createOcean(opts = {}) {
   const { deep = 0x07243a, shallow = 0x2a8a8a, amp = 1.0, bed = null, shoreDir = [0, 1], shoalJS = false } = opts;
   const ripples = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
   const uniforms = {
-    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 }, uPolarized: { value: 0 }, uRain: { value: 0 }, uRainFx: { value: 0 },
+    uTime: { value: 0 }, uAmp: { value: amp }, uEnvI: { value: 1 }, uNight: { value: 0 }, uPolarized: { value: 0 }, uRain: { value: 0 }, uRainFx: { value: 0 }, uRainLod: { value: 1 },
     uW: { value: WAVES.map((w) => new THREE.Vector4(...w)) },
     uNormal: { value: tex('water_normal_slimshi.jpg', { srgb: false }) },
     uFoam: { value: tex('foam_slimshi.jpg', { srgb: false }) },
@@ -1080,13 +1159,17 @@ export function createOcean(opts = {}) {
         ? (ctx.polarized ? 1 : 0)
         : (typeof window !== 'undefined' && window.__fida && window.__fida.game && window.__fida.game.polarized ? 1 : 0);
       uniforms.uPolarized.value += (polTarget - uniforms.uPolarized.value) * Math.min(1, Math.max(0, dt) * 6);
-      if (ctx && ctx.sky) {
-        const weather = ctx.sky.weather || {};
-        const q = ctx.quality || null;
-        const fastSkip = !!(q && (q.fastPath || q.low || q.water <= 0.45 || q.reflect <= 0.01));
-        const rainTarget = clamp(weather.rain || 0, 0, 1.6);
+      if (ctx && (ctx.sky || ctx.conditions || ctx.rain != null)) {
+        const weather = (ctx.sky && ctx.sky.weather) || ctx.conditions || {};
+        const q = ctx.quality
+          || (typeof window !== 'undefined' && window.__fida && window.__fida.engine && window.__fida.engine.quality)
+          || null;
+        const lowTier = !!(softwareWaterProfile() || (q && (q.fastPath || q.low || q.name === 'low' || q.water <= 0.45)));
+        const rainRaw = ctx.rain != null ? ctx.rain : (ctx.conditions && ctx.conditions.rain != null ? ctx.conditions.rain : (weather.rain || 0));
+        const rainTarget = clamp(rainRaw, 0, 1.6);
+        uniforms.uRainLod.value = lowTier ? 0.0 : 1.0;
         uniforms.uRain.value += (rainTarget - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
-        uniforms.uRainFx.value += (((rainTarget > 0.02 && !fastSkip) ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
+        uniforms.uRainFx.value += ((rainTarget > 0.02 ? 1 : 0) - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);
       } else {
         uniforms.uRain.value += (0 - uniforms.uRain.value) * Math.min(1, Math.max(0, dt) * 4);
         uniforms.uRainFx.value += (0 - uniforms.uRainFx.value) * Math.min(1, Math.max(0, dt) * 5);

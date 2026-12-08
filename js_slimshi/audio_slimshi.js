@@ -738,11 +738,223 @@ export function setBaitBucket(on, pan = 0.35) {
   }
 }
 
+let rainPatterBuf = null;
+let rainPatterNode = null;
+let ambRainTarget = 0;
+let ambRainSmooth = 0;
+let lastSkyWeatherRain = null;
+let rainDropAcc = 0;
+
+/* Synthesize a seamless 2.5s stereo circular buffer of delicate high-passed water-droplet
+   surface-tension touches & micro-bubble capillary pings (lazy-built once only when rain > 0). */
+function getRainPatterBuf() {
+  if (rainPatterBuf || !ctx) return rainPatterBuf;
+  const sr = ctx.sampleRate;
+  const seconds = 2.5;
+  const len = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, len, sr);
+  const chL = buf.getChannelData(0);
+  const chR = buf.getChannelData(1);
+  let seed = 0x6A09E667 >>> 0;
+  const rnd = () => {
+    seed = (seed + 0x9E3779B9) >>> 0;
+    let z = seed;
+    z = Math.imul(z ^ (z >>> 16), 0x85EBCA6B);
+    z = Math.imul(z ^ (z >>> 13), 0xC2B2AE35);
+    return ((z ^ (z >>> 16)) >>> 0) / 4294967296;
+  };
+  const tau = Math.PI * 2;
+  const dropEvents = 136;
+  for (let e = 0; e < dropEvents; e++) {
+    const i0 = Math.floor(rnd() * len);
+    const pan = (rnd() * 2 - 1) * 0.84;
+    const angle = (pan + 1) * (Math.PI * 0.25);
+    const gL = Math.cos(angle), gR = Math.sin(angle);
+    const distAtt = 0.28 + 0.72 * Math.pow(rnd(), 1.35);
+
+    // 1. Delicate high-passed water-skin meniscus touch (1600..3650 Hz, 2.2..4.6 ms)
+    const durTouch = 0.0022 + rnd() * 0.0024;
+    const nTouch = Math.max(12, Math.floor(durTouch * sr));
+    const fTouch0 = 1600 + rnd() * 2050;
+    const fTouch1 = fTouch0 * (0.76 + rnd() * 0.16);
+    const ampTouch = (0.11 + rnd() * 0.12) * distAtt;
+    let phT = rnd() * tau;
+    for (let k = 0; k < nTouch; k++) {
+      const u = k / nTouch;
+      const win = (0.5 - 0.5 * Math.cos(tau * u)) * Math.exp(-u * 2.4);
+      const fq = fTouch0 + (fTouch1 - fTouch0) * u;
+      phT += tau * fq / sr;
+      const s = Math.sin(phT) * win * ampTouch;
+      const idx = (i0 + k) % len;
+      chL[idx] += s * gL;
+      chR[idx] += s * gR;
+    }
+
+    // 2. Crystalline capillary micro-bubble upward chirp ("滴·答" 940..1820 Hz -> 1.34x, ~32% of drops)
+    if (rnd() < 0.34) {
+      const iBubble = (i0 + Math.floor((0.0018 + rnd() * 0.0025) * sr)) % len;
+      const durBub = 0.0095 + rnd() * 0.0095;
+      const nBub = Math.max(24, Math.floor(durBub * sr));
+      const fB0 = 940 + rnd() * 880;
+      const fB1 = Math.min(3400, fB0 * (1.28 + rnd() * 0.12));
+      const ampBub = (0.075 + rnd() * 0.085) * distAtt;
+      let phB = rnd() * tau;
+      for (let k = 0; k < nBub; k++) {
+        const u = k / nBub;
+        const win = Math.sin(Math.PI * u) * Math.exp(-u * 2.1);
+        const fq = fB0 + (fB1 - fB0) * (u * u);
+        phB += tau * fq / sr;
+        const s = (Math.sin(phB) + 0.16 * Math.sin(phB * 2.0)) * win * ampBub;
+        const idx = (iBubble + k) % len;
+        chL[idx] += s * gL;
+        chR[idx] += s * gR;
+      }
+    }
+  }
+
+  let meanL = 0, meanR = 0, peak = 0;
+  for (let i = 0; i < len; i++) { meanL += chL[i]; meanR += chR[i]; }
+  meanL /= len; meanR /= len;
+  for (let i = 0; i < len; i++) {
+    chL[i] -= meanL;
+    chR[i] -= meanR;
+    const m = Math.max(Math.abs(chL[i]), Math.abs(chR[i]));
+    if (m > peak) peak = m;
+  }
+  if (peak > 1e-5) {
+    const scale = 0.40 / peak;
+    for (let i = 0; i < len; i++) { chL[i] *= scale; chR[i] *= scale; }
+  }
+  rainPatterBuf = buf;
+  return rainPatterBuf;
+}
+
+function stopRainPatterNode() {
+  if (!rainPatterNode) return;
+  const n = rainPatterNode;
+  rainPatterNode = null;
+  try { n.src.stop(); } catch (_) {}
+  try {
+    n.src.disconnect();
+    n.hp.disconnect();
+    n.lp.disconnect();
+    n.g.disconnect();
+    if (n.sg) n.sg.disconnect();
+  } catch (_) {}
+}
+
+function ensureRainPatterNode() {
+  if (rainPatterNode || !ctx) return rainPatterNode;
+  const buf = getRainPatterBuf();
+  if (!buf) return null;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 820;
+  hp.Q.value = 0.65;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 4500;
+  lp.Q.value = 0.55;
+  const g = ctx.createGain();
+  g.gain.value = 0.0001;
+  src.connect(hp);
+  hp.connect(lp);
+  lp.connect(g);
+  g.connect(duck);
+  let sg = null;
+  const r = room();
+  if (r) {
+    sg = ctx.createGain();
+    sg.gain.value = 0.15;
+    g.connect(sg);
+    sg.connect(r);
+  }
+  src.start(ctx.currentTime, Math.random() * buf.duration);
+  rainPatterNode = { src, hp, lp, g, sg };
+  return rainPatterNode;
+}
+
+/* Delicate spatial single droplet kissing calm pond water or lotus pad */
+function playRainWaterDroplet(rainAmt = 0.8) {
+  if (!ctx || fight.on) return;
+  const t = ctx.currentTime;
+  const rk = finClamp(rainAmt, 0.05, 1.5, 0.8);
+  const panVal = worldAzimuthPan(rand(-Math.PI, Math.PI), 0.88);
+  const distK = rand(0.35, 0.92);
+  const f0 = rand(960, 1980);
+  const dur = rand(0.014, 0.025);
+
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.min(3400, f0 * 1.34), t + dur);
+
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 780;
+  hp.Q.value = 0.65;
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = finClamp(2400 + distK * 1900, 2100, 4600, 3400);
+
+  const g = ctx.createGain();
+  const pk = posGain((0.0036 + 0.0052 * Math.min(1.2, rk)) * distK, 0.00015);
+  env(g, t, 0.0016, pk, dur);
+
+  const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  o.connect(hp);
+  hp.connect(lp);
+  lp.connect(g);
+  const out = p || g;
+  if (p) {
+    p.pan.value = panVal;
+    g.connect(p);
+  }
+  out.connect(duck);
+  let sg = null;
+  const r = room();
+  if (r) {
+    sg = ctx.createGain();
+    sg.gain.value = 0.14 * (1.15 - distK * 0.5);
+    out.connect(sg);
+    sg.connect(r);
+  }
+  o.onended = () => {
+    try { o.disconnect(); hp.disconnect(); lp.disconnect(); g.disconnect(); if (p) p.disconnect(); if (sg) sg.disconnect(); } catch (_) {}
+  };
+  o.start(t);
+  o.stop(t + dur + 0.015);
+}
+
+export function setRain(rain = 0) {
+  ambRainTarget = finClamp(rain, 0, 1.6, 0);
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  if (ambRainTarget > 0.005) {
+    const pn = ensureRainPatterNode();
+    if (pn) {
+      const patterG = 0.058 * clamp(ambRainTarget, 0, 1.25);
+      safeTarget(pn.g.gain, patterG, now, 0.28, 0);
+    }
+  } else if (rainPatterNode) {
+    safeTarget(rainPatterNode.g.gain, 0, now, 0.25, 0);
+  }
+}
+
 export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
+  ambRainTarget = finClamp(rain, 0, 1.6, 0);
   if (!ctx) return;
   const nightK = finClamp(night, 0, 1, 0);
-  const rainK = finClamp(rain, 0, 1.5, 0);
+  const rainK = ambRainTarget;
   stopLoops();
+  if (rainK <= 0.005 && rainPatterNode) {
+    stopRainPatterNode();
+    ambRainSmooth = 0;
+  }
   amb.gain.cancelScheduledValues(ctx.currentTime);
   amb.gain.setValueAtTime(0, ctx.currentTime);
   amb.gain.linearRampToValueAtTime(0.9, ctx.currentTime + 2.5);
@@ -799,8 +1011,13 @@ export function setAmbience(kind, { night = 0, rain = 0 } = {}) {
   if (rainK > 0) {
     const stormK = clamp((rainK - 0.95) / 0.45, 0, 1);
     const softRain = clamp(rainK * (1 - stormK * 0.28), 0, 1.2);
-    loopNoise('rain', { type: 'bandpass', freq: 1750, q: 0.42, gain: 0.038 * softRain, lfo: 0.24, lfoDepth: 0.22, lp: 4600, panDrift: 0.18 });
-    loopNoise('rainWater', { type: 'bandpass', freq: 1180, q: 0.52, gain: 0.028 * rainK, lfo: 0.31, lfoDepth: 0.28, lp: 3200, panDrift: 0.22 });
+    loopNoise('rain', { type: 'bandpass', freq: 1750, q: 0.42, gain: 0.034 * softRain, lfo: 0.24, lfoDepth: 0.22, lp: 4500, panDrift: 0.18 });
+    loopNoise('rainWater', { type: 'bandpass', freq: 1180, q: 0.52, gain: 0.025 * rainK, lfo: 0.31, lfoDepth: 0.28, lp: 3200, panDrift: 0.22 });
+    const pn = ensureRainPatterNode();
+    if (pn) {
+      ambRainSmooth = Math.max(ambRainSmooth, Math.min(0.35, rainK * 0.5));
+      safeTarget(pn.g.gain, 0.058 * clamp(rainK, 0, 1.25), ctx.currentTime, 0.35, 0);
+    }
     scheduler('rainReeds', () => rand(stormK > 0.2 ? 2.2 : 3.8, stormK > 0.2 ? 5.2 : 8.4), reedRustle);
     if (stormK > 0.02) {
       loopNoise('stormWash', { type: 'lowpass', freq: 340, q: 0.55, gain: 0.026 * stormK, lfo: 0.08, lfoDepth: 0.58, panDrift: 0.34 });
@@ -2470,6 +2687,55 @@ export function updateAudio(dtRaw) {
     const target = 1 - 0.42 * activity;
     safeTarget(duck.gain, target, now, target < duckCur ? 0.14 : 0.7, 1);
     duckCur = target;
+  }
+
+  /* Smooth rain-on-water droplet patter modulation (strictly 0 CPU & 0 active nodes when rain === 0) */
+  {
+    if (typeof window !== 'undefined'
+      && window.__fida
+      && window.__fida.game
+      && window.__fida.game.sky
+      && window.__fida.game.sky.weather) {
+      const liveRain = finClamp(window.__fida.game.sky.weather.rain || 0, 0, 1.6, 0);
+      if (liveRain !== lastSkyWeatherRain) {
+        lastSkyWeatherRain = liveRain;
+        ambRainTarget = liveRain;
+      }
+    }
+
+    if (ambRainTarget > 0.001 || ambRainSmooth > 0.0005) {
+      const rate = ambRainTarget > ambRainSmooth ? 2.6 : 1.8;
+      ambRainSmooth += (ambRainTarget - ambRainSmooth) * Math.min(1, dt * rate);
+      if (ambRainTarget <= 0.001 && ambRainSmooth < 0.0008) {
+        ambRainSmooth = 0;
+        rainDropAcc = 0;
+        stopRainPatterNode();
+      } else {
+        const pn = ensureRainPatterNode();
+        if (pn) {
+          const rk = clamp(ambRainSmooth, 0, 1.35);
+          safeTarget(pn.g.gain, 0.058 * Math.min(1.25, rk), now, 0.18, 0);
+          safeTarget(pn.hp.frequency, 920 - 150 * Math.min(1, rk), now, 0.22, 820);
+          safeTarget(pn.lp.frequency, 3750 + 850 * Math.min(1, rk), now, 0.22, 4400);
+        }
+        if (loops.rain && loops.rain.g) {
+          const stormK = clamp((ambRainSmooth - 0.95) / 0.45, 0, 1);
+          const softR = clamp(ambRainSmooth * (1 - stormK * 0.28), 0, 1.2);
+          safeTarget(loops.rain.g.gain, 0.034 * softR * 0.72, now, 0.25, 0);
+        }
+        if (loops.rainWater && loops.rainWater.g) {
+          safeTarget(loops.rainWater.g.gain, 0.025 * ambRainSmooth * 0.72, now, 0.25, 0);
+        }
+        if (!fight.on && ambRainSmooth > 0.03) {
+          const dropsPerSec = 3.2 + 5.8 * Math.min(1.2, ambRainSmooth);
+          rainDropAcc += dt * dropsPerSec * rand(0.7, 1.3);
+          if (rainDropAcc >= 1) {
+            rainDropAcc = Math.min(0.35, rainDropAcc - 1);
+            playRainWaterDroplet(ambRainSmooth);
+          }
+        }
+      }
+    }
   }
 
   /* cont.heart intentionally silent: fights rely on physical drag ratchets, rod creaks, and line shear */

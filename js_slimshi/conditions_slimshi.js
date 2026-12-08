@@ -14,8 +14,173 @@
 
 import { SPECIES } from './content_slimshi.js';
 import { rigFit } from './gear_slimshi.js';
+import { bus } from './core_slimshi.js';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+
+const WEATHER_PRESET_LIST = [
+  Object.freeze({
+    id: 'auto',
+    key: 'auto',
+    icon: '🔄',
+    zh: '🔄 自然流转',
+    labelZh: '🔄 自然流转',
+    nameZh: '自然流转',
+    en: '🔄 Natural Cycle',
+    labelEn: '🔄 Natural Cycle',
+    nameEn: 'Natural Cycle',
+    timeName: null,
+    weather: null,
+    timeFlow: true,
+    tipZh: '随昼夜日照与锋面气压自然流转',
+    tipEn: 'Follows live solar path & barometric fronts'
+  }),
+  Object.freeze({
+    id: 'clear',
+    key: 'clear',
+    icon: '☀️',
+    zh: '☀️ 晴空丁达尔',
+    labelZh: '☀️ 晴空丁达尔',
+    nameZh: '晴空丁达尔',
+    en: '☀️ Sunlit Tyndall',
+    labelEn: '☀️ Sunlit Tyndall',
+    nameEn: 'Sunlit Tyndall',
+    timeName: 'morning',
+    weather: 'clear',
+    timeFlow: false,
+    tipZh: '清透晨光穿林丁达尔光束，浅滩焦散粼粼',
+    tipEn: 'Crisp morning Tyndall shafts & shallow sun caustics'
+  }),
+  Object.freeze({
+    id: 'rain',
+    key: 'rain',
+    icon: '🌧️',
+    zh: '🌧️ 江南烟雨',
+    labelZh: '🌧️ 江南烟雨',
+    nameZh: '江南烟雨',
+    en: '🌧️ Jiangnan Drizzle',
+    labelEn: '🌧️ Jiangnan Drizzle',
+    nameEn: 'Jiangnan Drizzle',
+    timeName: 'morning',
+    weather: 'rain',
+    timeFlow: false,
+    tipZh: '风斜银丝细雨、水面同心雨纹扩散，表层富氧大鱼巡浅',
+    tipEn: 'Wind-sheared silver rain & concentric ripples boost shallow oxygen'
+  }),
+  Object.freeze({
+    id: 'sunset',
+    key: 'sunset',
+    icon: '🌅',
+    zh: '🌅 暮色熔金',
+    labelZh: '🌅 暮色熔金',
+    nameZh: '暮色熔金',
+    en: '🌅 Molten Sunset',
+    labelEn: '🌅 Molten Sunset',
+    nameEn: 'Molten Sunset',
+    timeName: 'golden',
+    weather: 'clear',
+    timeFlow: false,
+    tipZh: '落日浮光跃金长廊，晨昏掠食窗口期全面开启',
+    tipEn: 'Golden-hour specular corridor & prime dusk predator blitz'
+  }),
+  Object.freeze({
+    id: 'night',
+    key: 'night',
+    icon: '🌙',
+    zh: '🌙 月华流萤',
+    labelZh: '🌙 月华流萤',
+    nameZh: '月华流萤',
+    en: '🌙 Moonlit Fireflies',
+    labelEn: '🌙 Moonlit Fireflies',
+    nameEn: 'Moonlit Fireflies',
+    timeName: 'night',
+    weather: 'clear',
+    timeFlow: false,
+    tipZh: '清辉月色映水、岸草流萤点点，夜行巨物贴边巡食',
+    tipEn: 'Silver moonlight & shore fireflies draw nocturnal giants'
+  })
+];
+
+const WEATHER_PRESET_BY_ID = Object.create(null);
+for (const p of WEATHER_PRESET_LIST) {
+  WEATHER_PRESET_BY_ID[p.id] = p;
+  Object.defineProperty(WEATHER_PRESET_LIST, p.id, { value: p, enumerable: false });
+}
+export const WEATHER_PRESETS = Object.freeze(WEATHER_PRESET_LIST);
+
+const PRESET_ALIAS = {
+  natural: 'auto',
+  cycle: 'auto',
+  default: 'auto',
+  sunny: 'clear',
+  tyndall: 'clear',
+  drizzle: 'rain',
+  golden: 'sunset',
+  dusk: 'sunset',
+  moon: 'night',
+  moonlight: 'night'
+};
+
+let activeWeatherPreset = 'auto';
+
+function normalizeWeatherPresetId(id) {
+  if (!id || typeof id !== 'string') return 'auto';
+  const k = id.trim().toLowerCase();
+  if (WEATHER_PRESET_BY_ID[k]) return k;
+  return PRESET_ALIAS[k] || 'auto';
+}
+
+export function getWeatherPreset() {
+  return activeWeatherPreset;
+}
+
+export function setWeatherPreset(id, gameOverride = null) {
+  const nextId = normalizeWeatherPresetId(id);
+  const preset = WEATHER_PRESET_BY_ID[nextId] || WEATHER_PRESET_BY_ID.auto;
+  activeWeatherPreset = preset.id;
+
+  const root = typeof globalThis !== 'undefined' ? globalThis : null;
+  const fida = root && root.__fida ? root.__fida : null;
+  if (fida) {
+    fida.WEATHER_PRESETS = WEATHER_PRESETS;
+    fida.setWeatherPreset = setWeatherPreset;
+    fida.getWeatherPreset = getWeatherPreset;
+  }
+  const prof = fida && fida.profile ? fida.profile : null;
+  if (prof && prof.settings) {
+    prof.settings.weatherPreset = preset.id;
+    prof.settings.timeOverride = preset.timeName;
+    prof.settings.weatherOverride = preset.weather;
+  }
+
+  const g = gameOverride || (fida && fida.game) || null;
+  if (g && typeof g.setTime === 'function') {
+    if (preset.id === 'auto') {
+      const natTime = (g.spotDef && g.spotDef.time)
+        || (g.spot && g.spot.defaults && g.spot.defaults.time)
+        || g.timeName
+        || 'morning';
+      const natWeather = (g.spotDef && g.spotDef.weather)
+        || (g.spot && g.spot.defaults && g.spot.defaults.weather)
+        || 'clear';
+      g.timeFlow = !(prof && prof.settings && prof.settings.timeFlow === false);
+      g.setTime(natTime, natWeather);
+    } else {
+      g.timeFlow = false;
+      g.setTime(preset.timeName, preset.weather);
+    }
+    if (typeof document !== 'undefined') {
+      const condEl = document.getElementById('cond');
+      if (condEl) condEl._html = '';
+    }
+    if (g.ui && typeof g.ui.renderWhere === 'function') {
+      try { g.ui.renderWhere(); } catch (_) { /* ignore when panel closed */ }
+    }
+  }
+
+  bus.emit('weather-preset', { id: preset.id, preset });
+  return preset.id;
+}
 
 /* Thermal comfort bands (°C) grounded in real ichthyology:
    - burbot / char: true ice-water specialists, peak at 2–14 °C;
@@ -201,6 +366,48 @@ export function pressureNow({ spotId = 'villa', weather = 'clear', season = 'sum
     p.shortEn = `〰️ Transitional ${rounded}${trendGlyph}hPa`;
   }
   return p;
+}
+
+function makeWindSlot() {
+  return { x: 0.42, z: 0.18, speed: 0.46, gust: 1, dirRad: 0.4 };
+}
+
+const WIND_SPEED_BY_WEATHER = { clear: 0.62, cloudy: 0.94, mist: 0.28, rain: 1.32, snow: 1.02, storm: 2.12 };
+const RAIN_BY_WEATHER = { clear: 0, cloudy: 0, mist: 0, rain: 1.0, snow: 0, storm: 1.4 };
+
+/* Real-time 2D surface & canopy wind vector (world xz):
+   Supplies gentle valley/courtyard breeze veer & organic gusts for rain streaks, clouds & drifting petals. */
+export function windNow({ spotId = 'villa', weather = 'clear', hour = 12, time = 0, out = null } = {}) {
+  const w = out || makeWindSlot();
+  const wk = weatherKey(weather);
+  const t = Number.isFinite(time) ? time : 0;
+  const h = Number.isFinite(hour) ? hour : 12;
+  const phase = pressurePhaseForSpot(spotId);
+
+  const baseDir = spotId === 'villa' ? 0.58
+    : spotId === 'stream' ? 0.22
+    : spotId === 'reservoir' ? 0.88
+    : (spotId === 'coast' || spotId === 'harbor') ? 1.28
+    : spotId === 'ice' ? -0.72
+    : 0.46;
+  const shelter = spotId === 'villa' ? 0.76
+    : spotId === 'ditch' ? 0.80
+    : spotId === 'stream' ? 0.88
+    : (spotId === 'coast' || spotId === 'harbor') ? 1.22
+    : 1.0;
+
+  const diurnal = 0.82 + 0.24 * clamp(Math.sin(((h - 7) / 13) * Math.PI), 0, 1);
+  const gust = 0.84 + 0.16 * Math.sin(t * 0.31 + phase) + 0.09 * Math.sin(t * 0.79 + phase * 1.7 + 0.6);
+  const veer = 0.14 * Math.sin(t * 0.11 + phase * 0.8) + 0.06 * Math.cos(t * 0.27 - phase);
+  const dirRad = baseDir + veer;
+  const speed = (WIND_SPEED_BY_WEATHER[wk] ?? 0.62) * shelter * diurnal * gust;
+
+  w.x = Math.cos(dirRad) * speed;
+  w.z = Math.sin(dirRad) * speed;
+  w.speed = speed;
+  w.gust = gust;
+  w.dirRad = dirRad;
+  return w;
 }
 
 /* Pre-allocated default hydrology return slot for zero-GC hot-loop queries when `out` is passed */
@@ -495,6 +702,8 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
   let layer = layerNow({ spotId, season, weather, hour, sunElev, bottom });
   const hydro = spotHydrology(spotId, zoneIdx, time);
   const pressure = pressureNow({ spotId, weather, season, hour, time });
+  const wind = windNow({ spotId, weather, hour, time });
+  const rain = RAIN_BY_WEATHER[weatherKey(weather)] ?? 0;
   const light = lightNow(sunElev, weather);
   const isDawnDusk = sunElev > -6 && sunElev < 14;
   const dawnDusk = isDawnDusk ? 1.32 : 1;
@@ -604,7 +813,9 @@ export function conditions({ spotId, modes = [], season, weather, hour, sunElev,
   })();
 
   return {
-    temp, light, activity, layer, hydro, pressure, method, bait, lure,
+    temp, light, activity, layer, hydro, pressure, wind, rain, method, bait, lure,
+    weatherPreset: activeWeatherPreset,
+    weatherPresetDef: WEATHER_PRESET_BY_ID[activeWeatherPreset] || WEATHER_PRESET_BY_ID.auto,
     species: ranked.slice(0, 3),
     sayingZh: sz[0], sayingEn: sz[1],
     layerZh: LAYER_ZH[layer.name], layerEn: LAYER_EN[layer.name],

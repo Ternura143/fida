@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { bus, clamp, lerp } from './core_slimshi.js';
 import { tackleFor, REEL_KINDS, TEXT, SPOTS, MODES, SPECIES, JUNK, SPECIALS, RARITY, LINES, BAITS, BAITFISH, LURES, FLIES, RANKS, IDENTITIES, TOPUPS, ACHIEVEMENTS, REVIEWS } from './content_slimshi.js';
 import { env } from './profile_slimshi.js';
-import { conditions, spotHydrology } from './conditions_slimshi.js';
+import { conditions, spotHydrology, WEATHER_PRESETS, setWeatherPreset, getWeatherPreset } from './conditions_slimshi.js';
 import { GEAR, setGear, hookFor, lineDiameter, liftKgFor, ownsRod } from './gear_slimshi.js';
 import { FLOAT_SKINS } from './tackle_slimshi.js';
 import { createMapArt, createTitleArt, warmMapArt } from './map_slimshi.js';
@@ -16,6 +16,7 @@ import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
 import { openArmory } from './armory_slimshi.js';
+import { openPhotoMode } from './photomode_slimshi.js';
 import {
   addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
   lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
@@ -1240,7 +1241,21 @@ export function createUI(game, engine) {
   let hudGeomRev = 1;
   const bumpHudGeom = () => { hudGeomRev++; };
   /* 钓况: today's conditions at this swim — a one-line strip that opens into a card */
-  const cond = h('div', { id: 'cond', class: 'hidden', role: 'button', tabindex: 0, onclick: () => { cond.classList.toggle('open'); sfx.click(); paintCond(true); bumpHudGeom(); } });
+  const cond = h('div', { id: 'cond', class: 'hidden', role: 'button', tabindex: 0, onclick: (e) => {
+    const wBtn = e.target && e.target.closest && e.target.closest('[data-wpreset]');
+    if (wBtn) {
+      e.stopPropagation();
+      sfx.click && sfx.click();
+      setWeatherPreset(wBtn.dataset.wpreset, game);
+      paintCond(true);
+      bumpHudGeom();
+      return;
+    }
+    cond.classList.toggle('open');
+    sfx.click();
+    paintCond(true);
+    bumpHudGeom();
+  } });
   // touch: the two actions a mouse gives with Space and the right button
   const tSpace = h('button', { class: 'tbtn', onpointerdown: (e) => { e.stopPropagation(); game.input.keyPressed.add('Space'); sfx.click(); } });
   const tTwitch = h('button', { class: 'tbtn alt', onpointerdown: (e) => { e.stopPropagation(); game.injectTwitch = true; } });
@@ -1670,6 +1685,15 @@ export function createUI(game, engine) {
     run: () => { ui.closeModals && ui.closeModals(); ui.izakaya && ui.izakaya.open(); }
   });
   rail.add({ id: 'dex', group: 'grow', order: 20, icon: ICON.book, label: () => T().actions.dex, run: () => ui.dex() });
+  rail.add({
+    id: 'photo',
+    group: 'grow',
+    order: 25,
+    icon: ICON.camera,
+    label: () => (zhNow() ? '摄影棚' : 'Studio'),
+    when: () => !isFastProbeMode(),
+    run: () => openPhotoMode({ game, ui, context: { source: 'swim' } })
+  });
   rail.add({ id: 'tasks', group: 'grow', order: 40, icon: ICON.tasks, label: () => (zhNow() ? '任务/赛' : 'Quests'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), goldDot: true, run: () => meta('open') });
   rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
   rail.add({ id: 'review', group: 'grow', order: 50, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
@@ -1687,6 +1711,7 @@ export function createUI(game, engine) {
   };
   ui.renderRail = renderRail;
   ui.renderLedger = renderLedger;
+  ui.openPhotoMode = (ctx = null) => openPhotoMode({ game, ui, context: ctx });
 
   /* ---------- the hint line ----------
      What the hands do now, as key caps and a few words (hints_slimshi.js). A line stays until
@@ -2018,6 +2043,16 @@ export function createUI(game, engine) {
         }, zh ? `锁入巨缸 (${usedTankSlots}/${maxTankSlots})` : `To Giant Tank`));
       }
       out.push(h('button', { class: 'btn jade utility', onclick: () => ui.review(c.task.review, () => { c.reviewed = true; showCard(c); }), disabled: c.reviewed }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
+      if (!isFastProbeMode()) {
+        out.push(h('button', {
+          type: 'button',
+          class: 'btn utility card-photo-btn',
+          onclick: () => {
+            sfx.click && sfx.click();
+            openPhotoMode({ game, ui, context: { source: 'card', catchItem: c } });
+          }
+        }, zh ? '📷 鱼拓留影' : '📷 Photo'));
+      }
       out.push(h('button', { class: 'btn utility', onclick: () => done('chum') }, `${cc.chum} +${chumValue(c)}`));
       out.push(h('button', { class: 'btn utility', onclick: () => done('release') }, cc.release));
       // a small fish of a known bait species can go in the bait bucket
@@ -2326,6 +2361,41 @@ export function createUI(game, engine) {
     game.openAquarium(startMode);
     game.paused = true;
 
+    const syncMasterPlaque = () => {
+      if (!game.aq || !game.aq.setMasterBadge) return;
+      const z = zhNow();
+      const ownerName = (game.social && game.social.user && game.social.user.name)
+        || profile.cloudAccount
+        || (profile.identity && profile.identity !== 'guest' ? profile.identity : (z ? '雅苑主人' : 'Estate Master'));
+      const rankTitle = L(RANKS[profile.rank || 0] || RANKS[0]);
+      const spIds = Object.keys(SPECIES);
+      const gotDex = spIds.filter((id) => profile.dex && profile.dex[id]).length;
+      let bestId = null, bestKg = 0;
+      for (const it of (profile.aquarium || [])) {
+        if (it && it.kind === 'fish' && SPECIES[it.id] && (Number(it.weightKg) || 0) > bestKg) {
+          bestKg = Number(it.weightKg) || 0;
+          bestId = it.id;
+        }
+      }
+      for (const [id, d] of Object.entries(profile.dex || {})) {
+        if (SPECIES[id] && d && (Number(d.best) || 0) > bestKg) {
+          bestKg = Number(d.best) || 0;
+          bestId = id;
+        }
+      }
+      const bestFishText = bestId
+        ? `${L(SPECIES[bestId])} ${bestKg >= 100 ? bestKg.toFixed(1) : bestKg.toFixed(2)}kg`
+        : (z ? '虚位以待' : 'Awaiting Trophy');
+      game.aq.setMasterBadge({
+        name: ownerName,
+        rankTitle,
+        dexCount: `${gotDex}/${spIds.length}`,
+        bestFishText,
+        lang: z ? 'zh' : 'en'
+      });
+    };
+    syncMasterPlaque();
+
     let aqFilter = 'all';   // 'all' | 'guarded' | 'pond' | 'prime'
     let aqQuery = '';
     let aqSort = 'weight';  // 'weight' | 'quality' | 'newest'
@@ -2459,6 +2529,7 @@ export function createUI(game, engine) {
     };
 
     function paint() {
+      syncMasterPlaque();
       const prevScroll = (() => {
         const oldList = panel.querySelector('.aq-list');
         return oldList ? oldList.scrollTop : 0;
@@ -2575,6 +2646,14 @@ export function createUI(game, engine) {
             setZen(true);
           }
         }, zh ? '🧘 纯享观赏' : '🧘 Zen View'),
+        h('button', {
+          type: 'button',
+          class: 'btn sm aq-photo-btn',
+          onclick: () => {
+            sfx.click && sfx.click();
+            openPhotoMode({ game, ui, context: { source: 'aquarium' } });
+          }
+        }, zh ? '📸 纪念摄影' : '📸 Photo'),
         h('button', {
           type: 'button',
           class: 'btn sm seal',
@@ -3139,7 +3218,14 @@ export function createUI(game, engine) {
       const hydroRow = hy && (hy.labelZh || hy.labelEn)
         ? `<div class="row"><label>${zh ? '实时水文' : 'Hydrology'}</label><span>${zh ? hy.labelZh : hy.labelEn}</span></div>`
         : '';
+      const curPreset = getWeatherPreset();
+      const presetPills = WEATHER_PRESETS.map((p) => {
+        const on = p.id === curPreset;
+        return `<button type="button" data-wpreset="${p.id}" style="border:1px solid ${on ? 'rgba(47,111,174,.55)' : 'rgba(83,104,129,.22)'};background:${on ? 'rgba(224,240,252,.95)' : 'rgba(255,255,255,.55)'};color:${on ? '#164d82' : 'var(--ink-2)'};border-radius:999px;padding:2px 8px;font:600 11.5px/1.35 var(--serif);cursor:pointer;">${zh ? p.zh : p.en}</button>`;
+      }).join('');
+      const weatherRow = `<div class="row"><label>${zh ? '天时意境' : 'Atmosphere'}</label><span style="display:flex;flex-wrap:wrap;gap:4px;">${presetPills}</span></div>`;
       body = `<div class="more"><p>${zh ? c.whyZh : c.whyEn}</p>
+        ${weatherRow}
         ${hydroRow}
         ${stationRow}
         <div class="row"><label>${zh ? '季节口诀' : 'Season rule'}</label><span>${zh ? c.sayingZh : c.sayingEn}</span></div>
