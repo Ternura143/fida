@@ -45,21 +45,31 @@ export function syncClip(F) {
 }
 
 /* The opaque part's extent in the world as it is posed now (for resting a curled prawn or a
-   turned crab on a plate by its real lowest point) */
-export function worldBox(F, step = 2) {
+   shucked lower scallop valve on a pan/steamer/slate by its real lowest visible point) */
+export function worldBox(F, step = 1) {
   F.pivot.updateWorldMatrix(true, true);
   const box = new THREE.Box3(), v = V3();
   F.fish.group.traverse((o) => {
-    if (!o.isMesh || !o.visible || (o.material && o.material.transparent)) return;
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || !o.geometry || !o.geometry.attributes.position) return;
+    if (o.material && o.material.transparent) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) {
+      if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    }
+    if (!vis) return;
     const p = o.geometry.attributes.position;
-    for (let i = 0; i < p.count; i += step) box.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld));
+    const st = Math.max(1, Math.min(step, Math.floor(p.count / 2400) || 1));
+    for (let i = 0; i < p.count; i += st) box.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld));
   });
   return box;
 }
-/* put F so its posed lowest point is on y and its middle over (x, z) */
+/* put F so its posed lowest visible point sits cleanly on y (with anti-sink clearance) and its middle over (x, z) */
 export function restWorld(F, x, y, z) {
-  const b = worldBox(F, 3), c = b.getCenter(V3());
-  F.pivot.position.add(V3(x - c.x, y - b.min.y, z - c.z));
+  const b = worldBox(F, 1);
+  if (b.isEmpty()) return;
+  const c = b.getCenter(V3());
+  const pad = F && F.kind === 'scallop' ? 0.0018 : F && F.kind === 'prawn' ? 0.0016 : 0.0008;
+  F.pivot.position.add(V3(x - c.x, (y + pad) - b.min.y, z - c.z));
 }
 /* where F's pivot would be if it were rested so (its pose as it is now), without moving it */
 export function restPos(F, x, y, z) {
@@ -230,10 +240,19 @@ export function boardRestPos(F, x, bt, z, clearance = 0.0006) {
 }
 
 /* Seat posed food F on lathed vessel `dish` centered at (x, z) so no opaque/fin kept vertex goes below
-   the vessel's curved inner surface (minimum vertical clearance = `clearance` metres). */
+   the vessel's curved inner surface (with vessel- & species-aware anti-sink floor clearance). */
 export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
   syncClip(F);
   F.pivot.updateWorldMatrix(true, true);
+  const dName = dish && dish.name ? dish.name : '';
+  const fKind = F && F.kind ? F.kind : '';
+  const minClear = dName === 'sandPot' ? 0.0095
+    : dName === 'deepBowl' ? 0.0040
+    : dName === 'fishPlatter' ? 0.0024
+    : fKind === 'scallop' ? 0.0024
+    : fKind === 'prawn' ? 0.0026
+    : 0.0012;
+  const effClear = Math.max(clearance, minClear);
   const opaqueBox = new THREE.Box3(), fullBox = new THREE.Box3(), v = V3();
   const keepW = (pw) => {
     if (!F.clipWorld) return true;
@@ -248,7 +267,7 @@ export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
     if (!vis) return;
     const isFin = !!(o.material && o.material.transparent);
     const p = o.geometry.attributes.position;
-    const st = Math.max(1, Math.floor(p.count / (isFin ? 600 : 1200)));
+    const st = Math.max(1, Math.floor(p.count / (isFin ? 900 : 3600)));
     for (let i = 0; i < p.count; i += st) {
       v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
       if (!keepW(v)) continue;
@@ -268,13 +287,13 @@ export function restOnVessel(F, dish, x, z, clearance = 0.0006) {
   let dyNeed = -1e9;
   for (const p of pts) {
     const sy = dish ? vesselInnerY(dish, p.x + dx, p.z + dz) : floorFallback;
-    if (sy != null) dyNeed = Math.max(dyNeed, sy + clearance - p.y);
+    if (sy != null) dyNeed = Math.max(dyNeed, sy + effClear - p.y);
   }
   for (const p of finPts) {
     const sy = dish ? vesselInnerY(dish, p.x + dx, p.z + dz) : null;
-    if (sy != null) dyNeed = Math.max(dyNeed, sy + Math.min(0.0004, clearance * 0.5) - p.y);
+    if (sy != null) dyNeed = Math.max(dyNeed, sy + Math.min(0.0010, effClear * 0.5) - p.y);
   }
-  if (dyNeed < -1e8) dyNeed = floorFallback + clearance - (opaqueBox.isEmpty() ? fullBox : opaqueBox).min.y;
+  if (dyNeed < -1e8) dyNeed = floorFallback + effClear - (opaqueBox.isEmpty() ? fullBox : opaqueBox).min.y;
   F.pivot.position.add(V3(dx, dyNeed, dz));
   F.pivot.updateWorldMatrix(true, true);
   syncClip(F);
@@ -298,7 +317,12 @@ export function partBox(F) {
   const box = new THREE.Box3(), v = V3(), m = new THREE.Matrix4();
   const keep = (p) => { if (!F.clipLocal) return true; for (const q of F.clipLocal) if (q.distanceToPoint(p) < 0) return false; return true; };
   F.fish.group.traverse((o) => {
-    if (!o.isMesh || (o.material && o.material.transparent)) return;
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || (o.material && o.material.transparent)) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) {
+      if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    }
+    if (!vis) return;
     m.multiplyMatrices(inv, o.matrixWorld);
     const p = o.geometry.attributes.position;
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); if (keep(v)) box.expandByPoint(v); }
@@ -640,7 +664,14 @@ export function squidRig(F) {
 /* ------------------------------------------------------------------ scattered garnish */
 
 const GEO = {};
-const geo = (k, f) => GEO[k] || (GEO[k] = f());
+const geo = (k, f) => {
+  if (!GEO[k]) {
+    const g = f();
+    g.userData.shared = true;
+    GEO[k] = g;
+  }
+  return GEO[k];
+};
 const GM = {};
 export function gm(name) {
   if (GM[name]) return GM[name];

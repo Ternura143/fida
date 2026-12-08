@@ -34,30 +34,90 @@ const MAT = {
     return m;
   },
   bloodRed: () => new THREE.MeshPhysicalMaterial({ color: 0xc8141a, roughness: 0.18, metalness: 0.82, clearcoat: 0.92, clearcoatRoughness: 0.06, emissive: 0x380406, emissiveIntensity: 0.18 }),
-  blackNickelHook: () => {
-    const m = new THREE.MeshPhysicalMaterial({
-      color: 0xc6cfd8,
-      metalness: 0.96,
-      roughness: 0.18,
-      clearcoat: 0.52,
-      clearcoatRoughness: 0.08
-    });
-    applyOptionalCustomStem(m, 'hook_black_nickel_forged_wire', { repeat: [2, 4], srgb: true });
-    return m;
-  },
+  blackNickelHook: () => blackNickelHookMat(),
   gunmetal: () => new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.35, metalness: 0.85 }),
   eva: () => new THREE.MeshStandardMaterial({ color: 0x1b1d1e, roughness: 0.95 }),
   cork: () => new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.9 })
 };
-function oxidizedLeadMat() {
+let blackNickelHookMatCache = null;
+function blackNickelHookMat() {
+  if (blackNickelHookMatCache) return blackNickelHookMatCache;
   const m = new THREE.MeshPhysicalMaterial({
-    color: 0x929aa4,
-    metalness: 0.82,
-    roughness: 0.34,
-    clearcoat: 0.18,
-    clearcoatRoughness: 0.28
+    color: 0xbcc6d2,
+    metalness: 0.97,
+    roughness: 0.14,
+    clearcoat: 0.62,
+    clearcoatRoughness: 0.06,
+    reflectivity: 1.0
   });
-  applyOptionalCustomStem(m, 'sinker_lead_oxidized_dimpled', { repeat: [1.2, 1.2], srgb: true });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'hook_black_nickel_forged_wire', {
+    repeat: [1, 3], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xc8d2de); }
+  });
+  applyOptionalCustomStem(m, 'bumpMap', 'hook_black_nickel_forged_wire', {
+    repeat: [1, 3], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.00038; }
+  });
+  blackNickelHookMatCache = m;
+  return m;
+}
+let snellRedMatCache = null, snellGoldMatCache = null;
+function snellRedMat() {
+  if (snellRedMatCache) return snellRedMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xb8161c,
+    roughness: 0.14,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03
+  });
+  m.userData.shared = true;
+  applyCustomMap(m, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
+    repeat: [1, 1], srgb: true, clampS: true, clampT: false, rotation: Math.PI / 2,
+    onApply: (mt) => { mt.color.setHex(0xe85a5e); }
+  });
+  applyCustomMap(m, 'bumpMap', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
+    repeat: [1, 1], srgb: false, clampS: true, clampT: false, rotation: Math.PI / 2,
+    onApply: (mt) => { mt.bumpScale = 0.00018; }
+  });
+  snellRedMatCache = m;
+  return m;
+}
+function snellGoldMat() {
+  if (snellGoldMatCache) return snellGoldMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xe6b84c,
+    metalness: 1.0,
+    roughness: 0.14,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.06
+  });
+  m.userData.shared = true;
+  snellGoldMatCache = m;
+  return m;
+}
+let oxidizedLeadMatCache = null;
+function oxidizedLeadMat() {
+  if (oxidizedLeadMatCache) return oxidizedLeadMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0x8e96a0,
+    metalness: 0.84,
+    roughness: 0.36,
+    clearcoat: 0.20,
+    clearcoatRoughness: 0.26
+  });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'sinker_lead_oxidized_dimpled', {
+    repeat: [1.4, 1.4], srgb: true,
+    onApply: (mt) => { mt.color.setHex(0xa8b0ba); }
+  });
+  applyOptionalCustomStem(m, 'roughnessMap', 'sinker_lead_oxidized_dimpled', { repeat: [1.4, 1.4], srgb: false });
+  applyOptionalCustomStem(m, 'bumpMap', 'sinker_lead_oxidized_dimpled', {
+    repeat: [1.4, 1.4], srgb: false,
+    onApply: (mt) => { mt.bumpScale = 0.00085; }
+  });
+  oxidizedLeadMatCache = m;
   return m;
 }
 
@@ -392,7 +452,7 @@ function floatBodyMat() {
   applyCustomMap(m, 'bumpMap', 'float_peacock_quill_body_slimshi.jpg', {
     repeat: [2, 1], srgb: false,
     onApply: (mat, quillTex) => {
-      mat.bumpScale = 0.00024;
+      mat.bumpScale = 0.00032;
       paintFloatBodyCanvas(x, W, H, quillTex.image);
       floatBodyTexCache.needsUpdate = true;
     }
@@ -436,29 +496,39 @@ export function createFloat(skinId = 'ry') {
   const colours = Array.from({ length: FLOAT.segs }, (_, i) => ((FLOAT.segs - 1 - i) % 2 === 0 ? RED : SECOND));
   const tailMats = [];
   for (let i = 0; i < FLOAT.segs; i++) {
+    const isTop = i === FLOAT.segs - 1;
     const c = colours[i % colours.length];
-    const m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.28, clearcoat: 0.65, clearcoatRoughness: 0.12, emissive: c, emissiveIntensity: 0.08 });
-    applyCustomMap(m, 'map', 'float_tail_fluorescent_segments_slimshi.jpg', {
-      repeat: [1, 1.6],
-      srgb: true
+    // Crisp 一目一色 fluorescent paint: keep pure pigment per segment (especially the high-vis red top eye!)
+    // and use float_tail_fluorescent_segments solely for subtle matte lacquer micro-grain relief
+    const m = new THREE.MeshPhysicalMaterial({
+      color: c,
+      roughness: isTop ? 0.20 : 0.24,
+      clearcoat: 0.86,
+      clearcoatRoughness: 0.06,
+      emissive: c,
+      emissiveIntensity: isTop ? 0.16 : 0.09
     });
     applyCustomMap(m, 'bumpMap', 'float_tail_fluorescent_segments_slimshi.jpg', {
-      repeat: [1, 1.6],
+      repeat: [1, 0.32],
       srgb: false,
-      onApply: (mat) => { mat.bumpScale = 0.00045; }
+      onApply: (mat) => { mat.bumpScale = 0.00018; }
     });
     tailMats.push(m);
-    const r0 = 0.0024 - 0.00055 * (i / FLOAT.segs), r1 = 0.0024 - 0.00055 * ((i + 1) / FLOAT.segs);
-    const seg = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, segH * 0.86, 12), m);
+    // Subtle amplified sight-tip swell (醒目加粗顶目) on the top red eye for crisp bite reading on water
+    const rBase0 = 0.0024 - 0.00055 * (i / FLOAT.segs);
+    const rBase1 = 0.0024 - 0.00055 * ((i + 1) / FLOAT.segs);
+    const r0 = isTop ? rBase0 * 1.08 : rBase0;
+    const r1 = isTop ? rBase1 * 1.16 : rBase1;
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, segH * 0.86, 14), m);
     seg.position.y = segH * (i + 0.5);
     g.add(seg);
     if (i < FLOAT.segs - 1) {
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(r1 + 0.00006, r1 + 0.00006, segH * 0.14, 12), SEP_MAT);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(r1 + 0.00008, r1 + 0.00008, segH * 0.14, 14), SEP_MAT);
       ring.position.y = segH * (i + 1);
       g.add(ring);
     }
   }
-  { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.00188, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), SEP_MAT); cap.position.y = FLOAT.tail; g.add(cap); }
+  { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.00215, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), tailMats[FLOAT.segs - 1] || SEP_MAT); cap.position.y = FLOAT.tail - segH * 0.07; g.add(cap); }
 
   const goldRingMat = new THREE.MeshPhysicalMaterial({ color: 0xe2b244, metalness: 1.0, roughness: 0.16, clearcoat: 0.7 });
   const body = new THREE.Mesh(floatBodyGeo(), floatBodyMat());
@@ -516,42 +586,80 @@ function cachedGeo(key, build) {
   return geo;
 }
 
-export function hookMesh(size = 1, mat = null) {
+export function hookMesh(size = 1, mat = null, opts = null) {
   const g = new THREE.Group();
+  const withSnell = !(opts && opts.snell === false);
   // Unit forged high-carbon hook geometry (shared in VRAM, scaled by `size`)
   const tube = cachedGeo('hook_tube', () => {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.012, 0), new THREE.Vector3(0, 0.0, 0), new THREE.Vector3(0, -0.008, 0.0012),
-      new THREE.Vector3(0.0005, -0.0120, 0.0054), new THREE.Vector3(0.0008, -0.0109, 0.0098), new THREE.Vector3(0.00095, -0.0066, 0.0114),
-      new THREE.Vector3(0.00055, -0.0022, 0.0100), new THREE.Vector3(-0.00010, -0.0006, 0.0088)
+      new THREE.Vector3(0, 0.0124, 0), new THREE.Vector3(0, 0.0, 0), new THREE.Vector3(0, -0.0080, 0.0012),
+      new THREE.Vector3(0.0005, -0.0121, 0.0054), new THREE.Vector3(0.0008, -0.0110, 0.0099), new THREE.Vector3(0.00095, -0.0066, 0.0115),
+      new THREE.Vector3(0.00055, -0.0021, 0.0101), new THREE.Vector3(-0.00010, -0.0005, 0.0088)
     ]);
-    const tb = new THREE.TubeGeometry(curve, 36, 0.00070, 8);
-    const pp = tb.attributes.position, segs = 33, rad = 8;
-    for (let i = 0; i < segs; i++) {
-      const u = i / (segs - 1);
-      // Forged flattened bend (stronger against opening out) + needle spear taper over last fifth
-      const k = u > 0.76 ? 1 - (u - 0.76) / 0.24 * 0.92 : (u > 0.24 && u < 0.70 ? 1.10 : 1);
-      const c = curve.getPointAt(Math.min(1, u));
-      for (let j = 0; j < rad; j++) {
-        const idx = i * rad + j; if (idx >= pp.count) continue;
-        const claw = u > 0.78 ? 1 - (u - 0.78) / 0.22 * 0.32 : 1;
-        pp.setXYZ(idx, c.x + (pp.getX(idx) - c.x) * k * 0.84, c.y + (pp.getY(idx) - c.y) * k, c.z + (pp.getZ(idx) - c.z) * k * claw);
+    const segs = 36, rad = 8;
+    const tb = new THREE.TubeGeometry(curve, segs, 0.00072, rad, false);
+    const pp = tb.attributes.position, ringStride = rad + 1;
+    const c = new THREE.Vector3();
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      curve.getPointAt(Math.min(1, u), c);
+      // Flattened spade neck below eye (u < 0.11), laterally forged flat bend (0.24..0.72), needle spear point (> 0.76)
+      const spade = u < 0.11 ? 1 + (1 - u / 0.11) * 0.42 : 1;
+      const forgedBend = (u > 0.22 && u < 0.72) ? Math.sin(Math.PI * (u - 0.22) / 0.50) : 0;
+      const k = u > 0.76 ? 1 - (u - 0.76) / 0.24 * 0.93 : (1 + 0.16 * forgedBend);
+      const flatX = u < 0.11 ? (1 - (1 - u / 0.11) * 0.34) : (0.86 - 0.22 * forgedBend);
+      const claw = u > 0.78 ? 1 - (u - 0.78) / 0.22 * 0.34 : (1 + 0.08 * forgedBend) * spade;
+      for (let j = 0; j < ringStride; j++) {
+        const idx = i * ringStride + j; if (idx >= pp.count) continue;
+        pp.setXYZ(
+          idx,
+          c.x + (pp.getX(idx) - c.x) * k * flatX,
+          c.y + (pp.getY(idx) - c.y) * k * spade,
+          c.z + (pp.getZ(idx) - c.z) * k * claw
+        );
       }
     }
     tb.computeVertexNormals();
     return tb;
   });
-  const barbGeo = cachedGeo('hook_barb', () => new THREE.ConeGeometry(0.00042, 0.0025, 5));
-  const eyeGeo = cachedGeo('hook_eye', () => new THREE.TorusGeometry(0.0016, 0.00048, 7, 16));
+  const barbGeo = cachedGeo('hook_barb', () => new THREE.ConeGeometry(0.00040, 0.0026, 6));
+  const eyeGeo = cachedGeo('hook_eye', () => {
+    const eg = new THREE.TorusGeometry(0.00155, 0.00050, 8, 18);
+    // Slightly forged flattened ringed/spade eye profile
+    eg.scale(1.0, 1.08, 0.78);
+    return eg;
+  });
+  const snellWhipGeo = cachedGeo('hook_snell_whip', () => {
+    const prof = [];
+    for (let i = 0; i <= 8; i++) {
+      const u = i / 8;
+      const rib = 1 + 0.045 * Math.sin(u * Math.PI * 7);
+      const dome = Math.sin(Math.PI * u);
+      const r = (0.00082 + 0.00032 * Math.pow(dome, 0.55)) * rib;
+      prof.push(new THREE.Vector2(r, (u - 0.5) * 0.0036));
+    }
+    return new THREE.LatheGeometry(prof, 14);
+  });
+  const snellTrimGeo = cachedGeo('hook_snell_trim', () => new THREE.TorusGeometry(0.00102, 0.00018, 6, 14));
   const steel = mat || MAT.blackNickelHook();
   const unit = new THREE.Group();
   const m = new THREE.Mesh(tube, steel);
-  // Crisp backward micro-barb (带微倒刺钩尖)
+  // Crisp backward micro-barb (带微倒刺针尖)
   const barb = new THREE.Mesh(barbGeo, steel);
-  barb.position.set(0.00028, -0.0024, 0.0086); barb.rotation.x = Math.PI + 0.82; barb.rotation.z = 0.10;
+  barb.position.set(0.00026, -0.0023, 0.0087); barb.rotation.x = Math.PI + 0.84; barb.rotation.z = 0.10;
   const eye = new THREE.Mesh(eyeGeo, steel);
-  eye.position.y = 0.0136; eye.rotation.y = Math.PI / 2;
+  eye.position.y = 0.0138; eye.rotation.y = Math.PI / 2;
   unit.add(m, barb, eye);
+  if (withSnell) {
+    // Crimson silk & 24K gold whipped snell-knot collar (绑钩子线红金缠绕结)
+    const whip = new THREE.Mesh(snellWhipGeo, snellRedMat());
+    whip.position.y = 0.0102;
+    const gTop = new THREE.Mesh(snellTrimGeo, snellGoldMat());
+    gTop.rotation.x = Math.PI / 2; gTop.position.y = 0.0117;
+    const gBot = new THREE.Mesh(snellTrimGeo, snellGoldMat());
+    gBot.rotation.x = Math.PI / 2; gBot.position.y = 0.0087;
+    unit.add(whip, gTop, gBot);
+  }
   unit.scale.setScalar(size);
   g.add(unit);
   return g;
@@ -561,7 +669,7 @@ export function trebleHook(size = 1, mat = null) {
   const g = new THREE.Group();
   const steel = mat || MAT.blackNickelHook();
   for (let i = 0; i < 3; i++) {
-    const h = hookMesh(size, steel);
+    const h = hookMesh(size, steel, { snell: false });
     h.rotation.y = (i / 3) * Math.PI * 2;
     h.rotation.z = (i - 1) * 0.035;
     g.add(h);
@@ -582,8 +690,39 @@ export function trebleHook(size = 1, mat = null) {
 }
 
 export function splitShot() {
-  const geo = cachedGeo('split_shot', () => new THREE.CylinderGeometry(0.0022, 0.0022, 0.02, 12));
-  return new THREE.Mesh(geo, oxidizedLeadMat());
+  const g = new THREE.Group();
+  // Olive-spindle rolled lead-sheet / split-shot plummet sinker with longitudinal crimp seam & brass core collars
+  const leadGeo = cachedGeo('split_shot_olive', () => {
+    const prof = [];
+    const N = 16;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const swell = Math.sin(Math.PI * u);
+      const r = 0.00135 + 0.00155 * Math.pow(swell, 0.72);
+      prof.push(new THREE.Vector2(r, (u - 0.5) * 0.019));
+    }
+    const lg = new THREE.LatheGeometry(prof, 18);
+    const p = lg.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      const a = Math.atan2(z, x);
+      // Longitudinal split-shot / rolled lead-sheet seam groove
+      const seam = 1 - 0.14 * Math.exp(-Math.pow(a / 0.18, 2));
+      p.setX(i, x * seam);
+      p.setZ(i, z * seam);
+    }
+    lg.computeVertexNormals();
+    return lg;
+  });
+  const brassCollarGeo = cachedGeo('split_shot_collar', () => new THREE.CylinderGeometry(0.00145, 0.00145, 0.0022, 14));
+  const body = new THREE.Mesh(leadGeo, oxidizedLeadMat());
+  body.castShadow = true;
+  const topRing = new THREE.Mesh(brassCollarGeo, snellGoldMat());
+  topRing.position.y = 0.0102;
+  const botRing = new THREE.Mesh(brassCollarGeo, snellGoldMat());
+  botRing.position.y = -0.0102;
+  g.add(body, topRing, botRing);
+  return g;
 }
 
 /* ---------- lures ---------- */

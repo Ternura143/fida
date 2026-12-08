@@ -98,7 +98,7 @@ function dialScale() {
   bezel.position.z = 0.013;
   const c = document.createElement('canvas'); c.width = c.height = 512;
   const ctx = c.getContext('2d');
-  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.generateMipmaps = false; tx.minFilter = THREE.LinearFilter;
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.generateMipmaps = false; tx.minFilter = THREE.LinearFilter; tx.userData = { shared: true };
   const face = new THREE.Mesh(new THREE.CircleGeometry(R0, 64), new THREE.MeshBasicMaterial({ map: tx, toneMapped: false }));
   face.position.z = 0.0132;
   // the glass: a faint sheen over the face
@@ -121,7 +121,7 @@ function dialScale() {
   const hookCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, -R0 + 0.002, 0), new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.012, -0.118, 0), new THREE.Vector3(0.016, -0.1, 0)]);
   const hook = new THREE.Mesh(new THREE.TubeGeometry(hookCurve, 14, 0.0024, 6), MAT.chrome());
   g.add(body, bezel, face, glass, needle, hub, ring, stem, hook);
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData = o.userData || {}; o.userData.noAO = true; } });
 
   const A0 = Math.PI * 0.75, SPAN = Math.PI * 1.5;          // 270° of scale, zero at lower left
   const CAPS = [1, 2, 5, 10, 20, 50, 100, 200];
@@ -318,7 +318,7 @@ export function createReveal(engine, mainScene) {
       const jaw = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0028, 6, 14, Math.PI * 0.8), ss);
       jaw.position.set(0, 0.014, sd * 0.004); jaw.rotation.set(0, Math.PI / 2, -Math.PI / 2 + sd * 0.2); g.add(jaw);
     }
-    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData = o.userData || {}; o.userData.noAO = true; } });
     g.visible = false;
     scene.add(g);
     return g;
@@ -374,6 +374,10 @@ export function createReveal(engine, mainScene) {
   function tuneRevealFish(fish, isDead = false) {
     if (!fish || !fish.group) return fish;
     fish.group.traverse((o) => {
+      o.frustumCulled = false;
+      o.userData = o.userData || {};
+      o.userData.noAO = true;
+      if (o.isMesh) o.castShadow = false;
       if (!o.isMesh || !o.material || o.material.clearcoat === undefined) return;
       if (isDead) {
         o.material.clearcoat = Math.min(o.material.clearcoat, 0.55);
@@ -418,6 +422,7 @@ export function createReveal(engine, mainScene) {
 
   function createShibaItem() {
     const shiba = buildShiba();
+    shiba.group.traverse((o) => { o.frustumCulled = false; o.userData = o.userData || {}; o.userData.noAO = true; if (o.isMesh) o.castShadow = false; });
     const holder = new THREE.Group();
     holder.userData.look = 'shiba';
     holder.add(shiba.group);
@@ -428,6 +433,7 @@ export function createReveal(engine, mainScene) {
 
   function createJunkItem(junkId) {
     const junk = buildJunk(junkId);
+    junk.traverse((o) => { o.frustumCulled = false; o.userData = o.userData || {}; o.userData.noAO = true; if (o.isMesh) o.castShadow = false; });
     const holder = new THREE.Group();
     holder.userData.look = `junk:${junkId}`;
     holder.add(junk);
@@ -479,6 +485,13 @@ export function createReveal(engine, mainScene) {
     else if (item.poolType === 'shiba') stashPooledItem(item, shibaPool);
     return true;
   }
+
+  R.ensureWarmFishItem = (lookId) => (lookId ? ensureFishItem(lookId) : null);
+
+  R.hasWarmFishItem = (lookId) => {
+    const list = lookId ? fishPool.get(lookId) : null;
+    return !!(list && list.length > 0);
+  };
 
   R.warmSpotLooks = (looks = [], { includeShiba = true, junkKinds = [] } = {}) => {
     for (const lookId of [...new Set((looks || []).filter(Boolean))]) ensureFishItem(lookId);

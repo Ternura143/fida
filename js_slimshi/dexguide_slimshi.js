@@ -14,7 +14,10 @@ import {
   dexCardUrl as customSpeciesCardUrl,
   dexHeaderUrl,
   dishCardUrl,
-  achBadgeUrl
+  achBadgeUrl,
+  buffEmblemUrl,
+  DEX_HEADER_NATURALIST_URL,
+  RARE_FISH_KING_CREST_URL
 } from './customtex_slimshi.js';
 import { springPop } from './slimui_slimshi.js';
 
@@ -468,19 +471,22 @@ export function injectDexGuideStyles() {
       border-radius: 20px;
       padding: 14px 52px 14px 18px;
       background:
-        linear-gradient(125deg, color-mix(in srgb, var(--sl-accent-soft, #e3f0fb) 78%, #ffffff) 0%, #ffffff 56%, color-mix(in srgb, var(--mint-soft, #e2f4ed) 68%, #ffffff) 100%);
-      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.15));
+        linear-gradient(90deg, rgba(252, 249, 242, 0.80) 0%, rgba(254, 252, 248, 0.93) 26%, rgba(255, 255, 255, 0.95) 54%, rgba(250, 248, 242, 0.82) 100%);
+      box-shadow: var(--sl-shadow-1, 0 8px 22px -10px rgba(29,58,80,.15)), inset 0 0 0 1px rgba(176, 152, 114, 0.22);
       overflow: hidden;
       flex: none;
     }
     .dg-banner-bg {
       position: absolute;
       inset: 0;
+      background-image: url("${DEX_HEADER_NATURALIST_URL}");
       background-size: cover;
-      background-position: right center;
-      opacity: 0.13;
+      background-position: center;
+      opacity: 0.34;
       pointer-events: none;
       mix-blend-mode: multiply;
+      -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.38) 28%, rgba(0,0,0,.34) 72%, rgba(0,0,0,.95) 100%);
+      mask-image: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.38) 28%, rgba(0,0,0,.34) 72%, rgba(0,0,0,.95) 100%);
       transition: background-image .35s ease;
     }
     .dg-banner-top {
@@ -502,7 +508,8 @@ export function injectDexGuideStyles() {
       margin: 0 !important;
       font-size: 24px !important;
       line-height: 1.15;
-      color: var(--sl-ink, #1d3a50);
+      color: #13283a;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -513,11 +520,11 @@ export function injectDexGuideStyles() {
       gap: 10px;
       padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.88);
-      box-shadow: 0 2px 10px -4px rgba(29, 58, 80, .14);
+      background: rgba(255, 255, 255, 0.94);
+      box-shadow: 0 2px 10px -4px rgba(29, 58, 80, .16);
       font-size: 12.5px;
-      font-weight: 600;
-      color: var(--sl-ink, #1d3a50);
+      font-weight: 700;
+      color: #142a3d;
       font-variant-numeric: tabular-nums;
     }
     .dg-prog-track {
@@ -834,6 +841,51 @@ export function injectDexGuideStyles() {
     .dg-card-badge.caught {
       background: var(--mint-soft, #e2f4ed);
       color: var(--mint-deep, #24806a);
+    }
+    .dg-card-king-crest {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: 26px !important;
+      height: 26px !important;
+      object-fit: contain !important;
+      filter: drop-shadow(0 2px 6px rgba(34, 18, 6, 0.38)) !important;
+      mix-blend-mode: normal !important;
+      opacity: 1 !important;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .dg-hero-king-crest {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 44px !important;
+      height: 44px !important;
+      max-height: 44px !important;
+      object-fit: contain !important;
+      filter: drop-shadow(0 4px 10px rgba(34, 18, 6, 0.36)) !important;
+      mix-blend-mode: normal !important;
+      opacity: 1 !important;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .dg-king-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px 3px 6px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: linear-gradient(135deg, #fdf3d7, #f9e4ae);
+      color: #543206;
+      box-shadow: 0 2px 8px -3px rgba(128, 76, 12, 0.28), inset 0 1px 0 rgba(255,255,255,0.85);
+    }
+    .dg-king-tag img {
+      width: 17px;
+      height: 17px;
+      object-fit: contain;
+      display: block;
     }
     .dg-card-rate {
       position: absolute;
@@ -1502,9 +1554,7 @@ export function createDexGuide(game, ui) {
       function updateBannerHeader() {
         const loggedCount = allEntries.filter(([id]) => !!(profile.dex && profile.dex[id])).length;
         const pct = Math.round((loggedCount / totalSpecies) * 100);
-        const selSp = SPECIES[state.selectedId];
-        const useSaltScroll = state.eco === 'ocean' || state.eco === 'seafood' || (selSp && isSaltwaterFish(state.selectedId));
-        const hUrl = dexHeaderUrl(useSaltScroll ? 'salt' : 'fresh');
+        const hUrl = state.eco === 'ocean' ? dexHeaderUrl('salt') : (dexHeaderUrl('naturalist') || DEX_HEADER_NATURALIST_URL);
         bannerBg.style.backgroundImage = hUrl ? `url("${hUrl}")` : 'none';
 
         progHolder.innerHTML = '';
@@ -1624,6 +1674,9 @@ export function createDexGuide(game, ui) {
 
         const pbCm = unlocked ? estimatePbCm(sp, d.best) : null;
         const maxKg = maxWeightKg(sp);
+        const isKingSpecies = Boolean(sp.boss || (sp.rarity || 0) >= 4);
+        const hasKingRecord = Boolean(unlocked && ((d.bestQ || 0) >= 88 || (d.best > 0 && d.best >= maxKg * 0.80 && (sp.rarity || 0) >= 3)));
+        const showKingCrest = isKingSpecies || hasKingRecord;
 
         // 1) Hero Illustration + PB Trio
         const artBox = elH('div', { class: `dg-hero-art ${unlocked ? '' : 'locked'}` },
@@ -1631,6 +1684,12 @@ export function createDexGuide(game, ui) {
             src: artUrl,
             alt: zh ? sp.zh : sp.en,
             onerror: (e) => { e.currentTarget.style.display = 'none'; }
+          }),
+          showKingCrest && RARE_FISH_KING_CREST_URL && elH('img', {
+            class: 'dg-hero-king-crest',
+            src: RARE_FISH_KING_CREST_URL,
+            alt: '',
+            onerror: (e) => { e.currentTarget.remove(); }
           }),
           elH('span', { class: 'dg-hero-stamp' },
             unlocked
@@ -1663,7 +1722,13 @@ export function createDexGuide(game, ui) {
                 elH('span', { class: `dg-tag ${rarTone}` }, `✦ ${zh ? rar.zh : rar.en}`),
                 elH('span', { class: 'dg-tag slate' }, `${biomeDef.icon} ${zh ? biomeDef.zh : biomeDef.en}`),
                 elH('span', { class: 'dg-tag mint' }, `📏 ${sp.len[0]}–${sp.len[1]} cm`),
-                sp.boss && elH('span', { class: 'dg-tag gold' }, zh ? '👑 镇塘鱼王 Boss' : '👑 Pond Leviathan')
+                sp.boss && elH('span', { class: 'dg-tag gold' }, zh ? '👑 镇塘鱼王 Boss' : '👑 Pond Leviathan'),
+                showKingCrest && RARE_FISH_KING_CREST_URL && elH('span', { class: 'dg-king-tag' },
+                  elH('img', { src: RARE_FISH_KING_CREST_URL, alt: '', onerror: (e) => { e.currentTarget.remove(); } }),
+                  hasKingRecord
+                    ? (zh ? '鱼王纪录 · 御印加冕' : 'King Record Crowned')
+                    : (zh ? '传世鱼王名录' : 'Legendary Fish King')
+                )
               )
             ),
             elH('div', { class: 'dg-pb-grid' },
@@ -1860,11 +1925,15 @@ export function createDexGuide(game, ui) {
               ? matchedDishes.slice(0, 6).map((dish) => {
                   const dTitle = dishName(dish, sampleCatch, zh ? 'zh' : 'en', sp.zh, sp.en, sp.look);
                   const buff = DISH_BUFFS[dish.buff];
+                  const buffImg = buffEmblemUrl(dish.buff);
                   const cookId = dish.cooks && dish.cooks[0];
                   const cookLabel = cookId && KITCHEN_NAMES[cookId] ? (zh ? KITCHEN_NAMES[cookId][0] : KITCHEN_NAMES[cookId][1]) : '';
                   const tone = dish.buff === 'calm' ? 'mint' : dish.buff === 'power' ? 'apricot' : dish.buff === 'luck' ? 'sky' : 'gold';
                   return elH('span', { class: `dg-tag ${tone}` },
-                    `${buff ? buff.icon : '🍲'} ${dTitle}`,
+                    buffImg
+                      ? elH('img', { src: buffImg, alt: '', style: { width: '16px', height: '16px', objectFit: 'contain' }, onerror: (e) => { e.currentTarget.remove(); } })
+                      : (buff ? buff.icon : '🍲'),
+                    dTitle,
                     cookLabel && elH('span', { style: { opacity: '0.72', fontWeight: '500' } }, `· ${cookLabel}`)
                   );
                 })
@@ -2023,6 +2092,13 @@ export function createDexGuide(game, ui) {
                   alt: '',
                   loading: 'lazy',
                   onerror: (e) => { e.currentTarget.style.display = 'none'; }
+                }),
+                (sp.boss || (sp.rarity || 0) >= 4 || (unlocked && (d.bestQ || 0) >= 88)) && RARE_FISH_KING_CREST_URL && elH('img', {
+                  class: 'dg-card-king-crest',
+                  src: RARE_FISH_KING_CREST_URL,
+                  alt: '',
+                  loading: 'lazy',
+                  onerror: (e) => { e.currentTarget.remove(); }
                 }),
                 elH('span', { class: `dg-card-badge ${unlocked ? 'caught' : ''}` },
                   unlocked ? (zh ? '✓ 已录' : '✓') : '🔒'

@@ -577,11 +577,8 @@ export function createEngine(canvas, qualityName = 'medium') {
       engine.pipTarget.dispose();
       engine.pipTarget = null;
     }
-    if (q.fastPath) {
-      if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
-      return;
-    }
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: q.msaa });
+    if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: q.fastPath ? 0 : q.msaa });
     const composer = new EffectComposer(renderer, rt);
     composer.setPixelRatio(1);
     composer.setSize(w, h);
@@ -591,9 +588,8 @@ export function createEngine(canvas, qualityName = 'medium') {
        bank, the hull on the water line, a hand on a grip. Computed from opaque geometry only:
        foliage cards, water and the sky are left out of its pre-pass (as solid quads they would
        print black rectangles), so they neither cast nor receive it. Half resolution on medium. */
-    if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
     const isHigh = q.name === 'high';
-    if (q.ao > 0 && engine.aoEnabled !== false) {
+    if (!q.fastPath && q.ao > 0 && engine.aoEnabled !== false) {
       const aoScale = isHigh ? 0.56 : q.ao;
       const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
       // Tight contact crevice radius & thin-rail thickness so rock seams, yacht stanchions and
@@ -620,31 +616,36 @@ export function createEngine(canvas, qualityName = 'medium') {
       engine.ao = ao;
     }
     for (const p of engine.extraPasses) composer.addPass(p);
-    const atmos = new ShaderPass(AtmosShader);
-    atmos.uniforms.uAspect.value = w / h;
-    atmos.uniforms.uSamples.value = q.name === 'low' ? 10 : q.name === 'medium' ? 14 : 24;
-    composer.addPass(atmos);
-    engine.atmos = atmos;
+    if (!q.fastPath && !softwareRenderer) {
+      const atmos = new ShaderPass(AtmosShader);
+      atmos.uniforms.uAspect.value = w / h;
+      atmos.uniforms.uSamples.value = q.name === 'low' ? 10 : q.name === 'medium' ? 14 : 24;
+      composer.addPass(atmos);
+      engine.atmos = atmos;
+    }
     // High-tier twilight soft bloom (threshold ~ 1.08): wraps sunset golden ripples, specular water
     // glints, stone lanterns, and night-glow float tips in a velvety halo while keeping diffuse
     // white fish scales and xuan-paper surfaces (< 1.0) completely crisp and unblurred.
-    const bloomStrength = isHigh ? 0.24 : 0.20;
-    const bloomRadius = isHigh ? 0.62 : 0.50;
-    const bloomThreshold = isHigh ? 1.08 : 1.48;
-    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(2, w >> 1), Math.max(2, h >> 1)), bloomStrength, bloomRadius, bloomThreshold);
-    if (bloom.materialHighPass && bloom.materialHighPass.fragmentShader && !bloom.materialHighPass.userData._hdrSafe) {
-      bloom.materialHighPass.fragmentShader = bloom.materialHighPass.fragmentShader.replace(
-        'vec4 texel = texture2D( tDiffuse, vUv );',
-        `vec4 texel = texture2D( tDiffuse, vUv );
-        bvec3 _badB = bvec3(!(texel.r >= 0.0 && texel.r < 60000.0), !(texel.g >= 0.0 && texel.g < 60000.0), !(texel.b >= 0.0 && texel.b < 60000.0));
-        texel.rgb = vec3(_badB.r ? 0.0 : texel.r, _badB.g ? 0.0 : texel.g, _badB.b ? 0.0 : texel.b);
-        texel.rgb = mix(texel.rgb, 5.5 + 4.5 * (1.0 - exp(-max(texel.rgb - 5.5, vec3(0.0)) / 4.5)), step(vec3(5.5), texel.rgb));`
-      );
-      bloom.materialHighPass.userData._hdrSafe = true;
-      bloom.materialHighPass.needsUpdate = true;
+    let bloom = null;
+    if (!q.fastPath && q.bloom) {
+      const bloomStrength = isHigh ? 0.24 : 0.20;
+      const bloomRadius = isHigh ? 0.62 : 0.50;
+      const bloomThreshold = isHigh ? 1.08 : 1.48;
+      bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(2, w >> 1), Math.max(2, h >> 1)), bloomStrength, bloomRadius, bloomThreshold);
+      if (bloom.materialHighPass && bloom.materialHighPass.fragmentShader && !bloom.materialHighPass.userData._hdrSafe) {
+        bloom.materialHighPass.fragmentShader = bloom.materialHighPass.fragmentShader.replace(
+          'vec4 texel = texture2D( tDiffuse, vUv );',
+          `vec4 texel = texture2D( tDiffuse, vUv );
+          bvec3 _badB = bvec3(!(texel.r >= 0.0 && texel.r < 60000.0), !(texel.g >= 0.0 && texel.g < 60000.0), !(texel.b >= 0.0 && texel.b < 60000.0));
+          texel.rgb = vec3(_badB.r ? 0.0 : texel.r, _badB.g ? 0.0 : texel.g, _badB.b ? 0.0 : texel.b);
+          texel.rgb = mix(texel.rgb, 5.5 + 4.5 * (1.0 - exp(-max(texel.rgb - 5.5, vec3(0.0)) / 4.5)), step(vec3(5.5), texel.rgb));`
+        );
+        bloom.materialHighPass.userData._hdrSafe = true;
+        bloom.materialHighPass.needsUpdate = true;
+      }
+      bloom.enabled = true;
+      composer.addPass(bloom);
     }
-    bloom.enabled = q.bloom;
-    composer.addPass(bloom);
     const composite = new ShaderPass(CompositeShader);
     composer.addPass(composite);
     composer.addPass(new OutputPass());
@@ -726,7 +727,7 @@ export function createEngine(canvas, qualityName = 'medium') {
       renderer.setRenderTarget(null);
       if (pip.restore) pip.restore();
       comp.uPip.value.set(pip.center[0], pip.center[1], pip.radius, 1);
-    } else {
+    } else if (comp) {
       comp.uPip.value.w = 0;
     }
     if (wantShadow) {

@@ -27,6 +27,7 @@
    direction at the tip. */
 
 import * as THREE from 'three';
+import { customNormalTex } from './customtex_slimshi.js';
 
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const UPV = new THREE.Vector3(0, 1, 0);
@@ -201,6 +202,56 @@ function bandOf(sFromEnd, arr, o) {
   peBraidColor(sFromEnd, arr, o, BAND_OPTS);
 }
 
+let braidWeaveNormTex = null;
+function getBraidWeaveNormTex() {
+  if (!braidWeaveNormTex) {
+    braidWeaveNormTex = customNormalTex('line_pe8_braided_weave_normal_map', { repeat: [1, 1] });
+  }
+  return braidWeaveNormTex;
+}
+
+function enhanceWetBraidLineMaterial(mat, cacheTag = 'water') {
+  const normTex = getBraidWeaveNormTex();
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBraidNorm = { value: normTex };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float aArc;
+varying float vLineArc;
+varying float vLineDist;
+varying float vWetGlint;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+vLineArc = aArc;
+vLineDist = length( mvPosition.xyz );
+{
+  vec3 vDir = normalize( -mvPosition.xyz + vec3( 0.0, 0.0, 1e-5 ) );
+  vec3 skyDir = normalize( ( viewMatrix * vec4( 0.24, 0.92, 0.30, 0.0 ) ).xyz );
+  vec3 hDir = normalize( vDir + skyDir );
+  vWetGlint = pow( max( 0.0, hDir.y * 0.65 + 0.35 ), 14.0 ) * 0.14 + ( 1.0 - abs( vDir.y ) ) * 0.05;
+}`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uBraidNorm;
+varying float vLineArc;
+varying float vLineDist;
+varying float vWetGlint;`)
+      .replace('#include <opaque_fragment>', `{
+  // Close-up (< 2.2 m) 8-carrier PE braided weave detail + wet water-film sheen; fades to 0 at distance for zero shimmer
+  float closeFade = 1.0 - smoothstep( 0.28, 2.20, vLineDist );
+  if ( closeFade > 0.005 ) {
+    vec3 bn = texture2D( uBraidNorm, vec2( fract( vLineArc * 145.0 ), 0.5 ) ).xyz * 2.0 - 1.0;
+    float carrierShade = 1.0 + bn.x * 0.11 * closeFade;
+    float carrierSpec = max( 0.0, bn.y ) * 0.09 * closeFade;
+    outgoingLight = outgoingLight * carrierShade + vec3( 0.94, 0.98, 1.0 ) * carrierSpec;
+  }
+  outgoingLight += vec3( 0.92, 0.97, 1.0 ) * vWetGlint * ( 0.45 + 0.55 * closeFade );
+}
+#include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => `fida-pe8-wet-line-${cacheTag}-v1`;
+  return mat;
+}
+
 export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weight = 0.00012 } = {}) {
   const N = points;
   const p = Array.from({ length: N }, () => new THREE.Vector3());
@@ -215,8 +266,14 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
   const rgb = new Float32Array(N * 3);
   const colAttr = new THREE.BufferAttribute(rgb, 3).setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('color', colAttr);
+  const arcArr = new Float32Array(N);
+  const arcAttr = new THREE.BufferAttribute(arcArr, 1).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('aArc', arcAttr);
   const baseTint = new THREE.Color(color).lerp(WHITE_C, 0.86);
-  const mat = new THREE.LineBasicMaterial({ color: baseTint, vertexColors: true, transparent: true, opacity, fog: true });
+  const mat = enhanceWetBraidLineMaterial(
+    new THREE.LineBasicMaterial({ color: baseTint, vertexColors: true, transparent: true, opacity, fog: true }),
+    'water'
+  );
   const mesh = new THREE.Line(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 6;
@@ -519,10 +576,12 @@ export function createLine({ points = 64, color = 0xe8efe8, opacity = 0.85, weig
         // Exact arc-length conservation: s = 0 is pinned at terminal end p[N-1] (lure/sinker),
         // s = Lout at p[0] (rod tip-top ring).
         const sFromEnd = invDl > 0 ? (dl - cumArc[i]) * invDl * Lout : Lout * (1 - i / Math.max(1, N - 1));
+        arcArr[i] = sFromEnd;
         bandOf(sFromEnd, rgb, i * 3);
       }
       geo.attributes.position.needsUpdate = true;
       colAttr.needsUpdate = true;
+      arcAttr.needsUpdate = true;
       outDir.subVectors(p[1], p[0]);
       if (outDir.lengthSq() < 1e-10) outDir.subVectors(b, a);
       if (outDir.lengthSq() < 1e-10) outDir.set(0, -1, 0);
@@ -740,9 +799,14 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   const rgb = new Float32Array(MAXP * 3);
   const colAttr = new THREE.BufferAttribute(rgb, 3).setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('color', colAttr);
+  const rodArcArr = new Float32Array(MAXP);
+  const rodArcAttr = new THREE.BufferAttribute(rodArcArr, 1).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('aArc', rodArcAttr);
   const isFly = rod.kind === 'fly';
   const rodTint = isFly ? new THREE.Color(color) : new THREE.Color(color).lerp(WHITE_C, 0.86);
-  const mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: rodTint, vertexColors: true, transparent: true, opacity }));
+  const rodLineMat = new THREE.LineBasicMaterial({ color: rodTint, vertexColors: true, transparent: true, opacity });
+  if (!isFly) enhanceWetBraidLineMaterial(rodLineMat, 'rod');
+  const mesh = new THREE.Line(geo, rodLineMat);
   mesh.frustumCulled = false;
   mesh.layers.set(1);                 // like the hardware: not in the water's mirror
   rod.group.add(mesh);
@@ -944,6 +1008,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
     const gLen = rl.guideLen || 0;
     if (isFly) {
       for (let i = 0; i < m; i++) {
+        rodArcArr[i] = Lout + (gLen - rodCumArc[i]);
         rgb[i * 3] = 0.96; rgb[i * 3 + 1] = 0.97; rgb[i * 3 + 2] = 0.92;
       }
     } else {
@@ -951,10 +1016,12 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
         // Exact continuity with water line: at tip-top (i = m-1), rodCumArc = gLen -> s = Lout;
         // moving back down the blank toward the reel (i -> 0), s grows to Lout + gLen.
         const sFromEnd = Lout + (gLen - rodCumArc[i]);
+        rodArcArr[i] = sFromEnd;
         bandOf(sFromEnd, rgb, i * 3);
       }
     }
     colAttr.needsUpdate = true;
+    rodArcAttr.needsUpdate = true;
     if (reel && reel.syncLineColor) reel.syncLineColor(Lout + gLen, Lout);
   }
 

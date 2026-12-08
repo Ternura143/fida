@@ -6,7 +6,7 @@ const CACHE = 'game-__BUILD__';
 const LONG = /\/(assets_slimshi|fonts_slimshi|vendor_slimshi)\//;
 
 function isCacheableResponse(res) {
-  return !!res && res.status === 200 && res.type === 'basic';
+  return !!res && res.status === 200 && res.type !== 'opaque';
 }
 
 function remember(cache, req, res) {
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (e) => {
     }))));
     return;
   }
-  e.respondWith(fetch(req).then((res) => {
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {
     if (isCacheableResponse(res)) caches.open(CACHE).then((c) => remember(c, req, res));
     return res;
   }).catch(() => caches.match(req).then((hit) => hit || Response.error())));

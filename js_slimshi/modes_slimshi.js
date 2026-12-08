@@ -146,6 +146,7 @@ function pressureCatchScore(c) {
 
 function pressureBoostCatch(c, pressure, qBoost = 0) {
   if (!pressure || !c || c.kind !== 'fish' || !SPECIES[c.id]) return c;
+  if (profile.devTarget && profile.devTarget.id === c.id) return c;
   let next = c;
   if (pressure.frenzyWindow && Math.random() < 0.35) {
     const alt = makeCatch(c.id, SPECIES[c.id], Math.min(100, Math.round((c.q || 52) + 12 + Math.random() * 12)));
@@ -565,6 +566,34 @@ export function createFight(c, { mode, lineKg, dragKg = null, maxDist = 40, land
   return f;
 }
 
+export function ensureSnagRing(game) {
+  if (!game || !game.scene) return null;
+  if (!game._snagRing) {
+    const rg = new THREE.Group();
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 1.08, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff9840, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
+    );
+    outer.rotation.x = -Math.PI / 2;
+    outer.userData.noAO = true;
+    outer.frustumCulled = false;
+    const inner = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.62, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffe498, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+    );
+    inner.rotation.x = -Math.PI / 2;
+    inner.userData.noAO = true;
+    inner.frustumCulled = false;
+    rg.add(outer, inner);
+    rg.renderOrder = 7.2;
+    rg.visible = false;
+    rg.userData.keepAlive = true;
+    rg.userData.noAO = true;
+    game.scene.add(rg);
+    game._snagRing = { group: rg, outer, inner };
+  }
+  return game._snagRing;
+}
 /* ---------- fight sound and motion ----------
    Called every fight frame: the line hisses through the water when the fish moves,
    sings and trembles under tension, the rod tip quivers, a run swooshes, a tired fish
@@ -589,26 +618,7 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
   }
   // 3D Floating Snag Danger Ring right on the water surface so the player visually sees the hazard & escape progress!
   if (game && game.scene) {
-    if (!game._snagRing) {
-      const rg = new THREE.Group();
-      const outer = new THREE.Mesh(
-        new THREE.RingGeometry(0.95, 1.08, 48),
-        new THREE.MeshBasicMaterial({ color: 0xff9840, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
-      );
-      outer.rotation.x = -Math.PI / 2;
-      const inner = new THREE.Mesh(
-        new THREE.RingGeometry(0.55, 0.62, 40),
-        new THREE.MeshBasicMaterial({ color: 0xffe498, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
-      );
-      inner.rotation.x = -Math.PI / 2;
-      rg.add(outer, inner);
-      rg.renderOrder = 7.2;
-      rg.visible = false;
-      rg.userData.keepAlive = true;
-      game.scene.add(rg);
-      game._snagRing = { group: rg, outer, inner };
-    }
-    const sr = game._snagRing;
+    const sr = ensureSnagRing(game);
     if (f && f.coverWorld && (f.coverTarget || f.inCover) && !f.canLand) {
       const wy = game.water ? game.water.heightAt(f.coverWorld.x, f.coverWorld.z, game.time) : 0;
       const rad = clamp(f.coverWorld.r || 1.8, 1.0, 2.8);
@@ -900,6 +910,55 @@ export function keepWet(spot, water, t, p, R, { air = false } = {}) {
    otherwise it turns toward the pull and weaves side to side as it is drawn in, more as it
    tires. Places the model at fp and returns the hook point (in the corner of the jaw),
    which is where the line must end. toRod: from the fish toward where the line comes from. */
+/* Optimize a live/pooled fish group so SoftGTAOPass skips all deformed fish submeshes
+   (userData.noAO = true) and WebGLShadowMap skips non-silhouette internal anatomy
+   (cornea, iris, ball, gill, lam, cavity, teeth, raker, tongue, pit, barbel) without
+   ever touching receiveShadow shader #defines. */
+export function optimizeLiveFishGroup(group) {
+  if (!group) return group;
+  if (group.userData && group.userData._fishOptimized) return group;
+  const hasSwim = !!(group.userData && group.userData.swim);
+  const lookName = group.userData && group.userData.look;
+  group.userData = group.userData || {};
+  group.userData.noAO = true;
+  group.userData._fishOptimized = true;
+  group.userData._shadowSub = false;
+  let meshIdx = 0;
+  group.traverse((o) => {
+    o.frustumCulled = false;
+    o.userData = o.userData || {};
+    o.userData.noAO = true;
+    if (!o.isMesh) return;
+    if (!hasSwim) {
+      const keepCast = !!o.castShadow;
+      o.userData.silhouetteCaster = keepCast;
+      return;
+    }
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    const shadeMode = mat && mat.userData ? mat.userData.shadeMode : '';
+    const isBody = o.receiveShadow === true || shadeMode === 'body' || meshIdx === 0;
+    const isFin = shadeMode === 'fin' && !!(mat && (mat.transparent || (mat.color && mat.color.getHex() !== 0xc8302c)));
+    const isBill = lookName === 'marlin' && !!(mat && mat.isMeshStandardMaterial && !mat.map && mat.color && mat.color.getHex() === 0x1a2236);
+    const silhouette = isBody || isFin || isBill;
+    o.userData.silhouetteCaster = silhouette;
+    o.castShadow = silhouette;
+    meshIdx++;
+  });
+  return group;
+}
+
+function setFishShadowSubmerged(group, submerged) {
+  if (!group || !group.userData) return;
+  const want = !!submerged;
+  if (group.userData._shadowSub === want) return;
+  group.userData._shadowSub = want;
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = !want && o.userData.silhouetteCaster === true;
+    }
+  });
+}
+
 const hpTmp = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {}) {
   if (f) sanitizeFightDist(f, 5);
@@ -908,11 +967,18 @@ export function hookedPose(R, model, fp, toRod, f, dt, t, { jump = false } = {})
   // net sets the whole pose
   const np = R.state === 'landing' && R.game && R.game.netPose;
   if (np && np.quat) {
+    setFishShadowSubmerged(g, false);
     g.position.copy(np.pos); g.quaternion.copy(np.quat); g.updateMatrixWorld(true);
     return hpTmp[2].copy(model.mouthLocal || hpTmp[2].set(0, 0, 0.47)).applyMatrix4(g.matrixWorld);
   }
   if (np) fp = np.pos;
   if (!isFiniteVec3(fp)) fp = isFiniteVec3(R.fishPos) ? R.fishPos : g.position;
+  if (R.game && R.game.water && !jump && R.state !== 'landing') {
+    const wy = R.game.water.heightAt(fp.x, fp.z, t);
+    setFishShadowSubmerged(g, fp.y < wy - 0.25);
+  } else {
+    setFishShadowSubmerged(g, false);
+  }
   g.position.copy(fp);
   const pull = hpTmp[0].copy(toRod); pull.y = 0;
   if (pull.lengthSq() < 1e-8) pull.set(0, 0, 1);
@@ -991,12 +1057,18 @@ function applyHookedScale(model, c) {
 }
 
 export function borrowHookedFish(game, c) {
-  if (c.kind === 'junk') return { group: buildJunk(c.junk), animate() {}, junk: true };
+  if (c.kind === 'junk') {
+    const jg = buildJunk(c.junk);
+    jg.traverse((o) => { o.userData = o.userData || {}; o.userData.noAO = true; });
+    return { group: jg, animate() {}, junk: true };
+  }
   const lookId = hookedLookId(c);
   const pooled = lookId && game && game.warmup && game.warmup.acquireFish
     ? game.warmup.acquireFish(lookId)
     : null;
-  return applyHookedScale(pooled || buildFish(lookId), c);
+  const model = pooled || buildFish(lookId);
+  if (model && model.group) optimizeLiveFishGroup(model.group);
+  return applyHookedScale(model, c);
 }
 
 export function releaseHookedFish(game, model) {
@@ -1008,9 +1080,11 @@ export function releaseHookedFish(game, model) {
 
 /* The fish model that is on the line: built when hooked, removed on landing. */
 export function hookedModel(game, c, { preferPool = true } = {}) {
-  if (c.kind === 'junk') return { group: buildJunk(c.junk), animate() {}, junk: true };
+  if (c.kind === 'junk') return borrowHookedFish(game, c);
   if (preferPool) return borrowHookedFish(game, c);
-  return applyHookedScale(buildFish(hookedLookId(c)), c);
+  const model = buildFish(hookedLookId(c));
+  if (model && model.group) optimizeLiveFishGroup(model.group);
+  return applyHookedScale(model, c);
 }
 
 /* 炮台: a stainless pole rest clamped to the platform edge, a telescopic stem and a rubber

@@ -1,9 +1,15 @@
-const CACHE_VERSION = 'fida-slimshi-v2';
+const CACHE_VERSION = 'fida-slimshi-v4';
 const CODE_CACHE = `${CACHE_VERSION}-code`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('message', (event) => {
+  if (event && event.data === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -38,7 +44,7 @@ function isCacheableResponse(response) {
 async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache: 'no-cache' });
     if (isCacheableResponse(response)) cache.put(request, response.clone());
     return response;
   } catch (_) {

@@ -48,7 +48,6 @@ export const MAX_HARBOR_ROLL_RAD = (0.85 * Math.PI) / 180;
 
 export function createFeel(game, engine) {
   if (profile && profile.settings && !profile.settings.camShake) profile.settings.camShake = 'natural';
-  const g = engine.grade.uniforms;
 
   // 6-DOF 2nd-order underdamped spring state (angles in rad, translation in metres)
   const sp = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0 };
@@ -359,11 +358,14 @@ export function createFeel(game, engine) {
     F.offset.z     = sp.z + stZ + castZ + seaZ;
 
     // colour
-    g.uPulse.value = F.pulse;
-    g.uSatAdd.value = F.sat;
-    g.uCA.value = 1 + F.ca * 6;
-    g.uRadial.value = F.radial;
-    g.uVigAdd.value = F.vig + F.pulse * 0.12;
+    const g = engine.grade && engine.grade.uniforms;
+    if (g) {
+      g.uPulse.value = F.pulse;
+      g.uSatAdd.value = F.sat;
+      g.uCA.value = 1 + F.ca * 6;
+      g.uRadial.value = F.radial;
+      g.uVigAdd.value = F.vig + F.pulse * 0.12;
+    }
   };
   return F;
 }

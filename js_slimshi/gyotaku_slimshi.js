@@ -2,6 +2,15 @@ import { bus, clamp } from './core_slimshi.js';
 import { SPECIES, SPOTS } from './content_slimshi.js';
 import { profile } from './profile_slimshi.js';
 import { sfx } from './audio_slimshi.js';
+import {
+  GYOTAKU_PAPER_URL,
+  GYOTAKU_INK_EDGE_URL,
+  GYOTAKU_SEAL_PACK_URL,
+  GYOTAKU_SEAL_MAP,
+  GYOTAKU_SEAL_URLS,
+  RARE_FISH_KING_CREST_URL,
+  dexCardUrl
+} from './customtex_slimshi.js';
 
 const ALBUM_KEY = 'fida_gyotaku_album_v1_slimshi';
 const STYLE_KEY = 'fida_gyotaku_style_v1_slimshi';
@@ -44,7 +53,56 @@ const STYLE_DEFS = {
 };
 
 const textureCache = new Map();
+const studioAssetCache = new Map();
 let workshop = null;
+
+// Normalized 2048x2048 bounding boxes on GYOTAKU_SEAL_PACK_URL as fallback if individual slice not yet warm
+const SEAL_SHEET_BOXES = [
+  [96 / 2048, 112 / 2048, 556 / 2048, 548 / 2048],
+  [728 / 2048, 88 / 2048, 592 / 2048, 600 / 2048],
+  [1392 / 2048, 116 / 2048, 560 / 2048, 544 / 2048],
+  [76 / 2048, 740 / 2048, 576 / 2048, 596 / 2048],
+  [732 / 2048, 756 / 2048, 560 / 2048, 540 / 2048],
+  [1368 / 2048, 740 / 2048, 596 / 2048, 608 / 2048],
+  [356 / 2048, 1408 / 2048, 576 / 2048, 560 / 2048],
+  [1076 / 2048, 1380 / 2048, 608 / 2048, 616 / 2048]
+];
+
+function isKingTrophyCatch(catchItem, species = (catchItem && SPECIES[catchItem.id]) || {}) {
+  if (!catchItem) return false;
+  const q = Number(catchItem.q) || 0;
+  const rar = Math.max(Number(species && species.rarity) || 0, Number(catchItem.rarity) || 0);
+  return Boolean(q >= 88 || (species && species.boss) || rar >= 3);
+}
+
+function loadStudioAsset(url) {
+  if (!url) return Promise.resolve(null);
+  if (studioAssetCache.has(url)) return studioAssetCache.get(url);
+  const candidates = [url];
+  try {
+    const clean = String(url).replace(/^\.\//, '');
+    candidates.unshift(new URL(`../${clean}`, import.meta.url).href);
+  } catch (_) {}
+  const task = (async () => {
+    for (const src of candidates) {
+      const img = await tryLoad(src);
+      if (img) return img;
+    }
+    return null;
+  })();
+  studioAssetCache.set(url, task);
+  return task;
+}
+
+function hashSeed(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
 
 export function openGyotakuModal(catchItem) {
   return workshop ? workshop.open(catchItem) : null;
@@ -196,6 +254,7 @@ function createWorkshop(game, ui) {
     const modalState = {
       catchItem: initialCatch,
       styleId: currentStyleId(initialCatch),
+      sealVariant: 0,
       renderSeq: 0
     };
 
@@ -209,8 +268,8 @@ function createWorkshop(game, ui) {
       const note = document.createElement('p');
       note.className = 'note';
       note.textContent = tr(
-        '纯 2D Canvas 秒开秒成卷：融合鱼身比例、鳞纹与可读肌理，生成可收藏、可导出的宣纸鱼拓。',
-        'Instant pure-2D canvas gyotaku with fish proportions, scales and paper texture, ready to archive or export.'
+        '手工宣纸纤维底纹 × 水墨晕染边栏 × 朱砂石刻闲章：秒成可收藏、可导出的馆藏级宣纸鱼拓。',
+        'Handmade Xuan-paper fibers, sumi-e ink wash border & carved cinnabar seals, ready to archive or export.'
       );
 
       const wrap = document.createElement('div');
@@ -222,13 +281,26 @@ function createWorkshop(game, ui) {
       const styleWrap = document.createElement('div');
       styleWrap.className = 'gyo-style-wrap';
 
+      const kingPill = document.createElement('span');
+      kingPill.className = 'gyo-king-pill';
+      kingPill.hidden = true;
+      const kingPillImg = document.createElement('img');
+      kingPillImg.src = RARE_FISH_KING_CREST_URL;
+      kingPillImg.alt = '';
+      const kingPillTxt = document.createElement('span');
+      kingPill.append(kingPillImg, kingPillTxt);
+
       const toolbar = document.createElement('div');
       toolbar.className = 'gyo-toolbar';
+
+      const sheetFrame = document.createElement('div');
+      sheetFrame.className = 'gyo-sheet-frame';
 
       const canvas = document.createElement('canvas');
       canvas.className = 'gyo-canvas';
       canvas.width = 2200;
       canvas.height = 1480;
+      sheetFrame.append(canvas);
 
       const meta = document.createElement('div');
       meta.className = 'gyo-meta';
@@ -254,11 +326,27 @@ function createWorkshop(game, ui) {
 
       const renderNow = async () => {
         const seq = ++modalState.renderSeq;
-        const result = await paintGyotaku(canvas, modalState.catchItem, STYLE_DEFS[modalState.styleId], ctxRef.game, zh);
+        const result = await paintGyotaku(
+          canvas,
+          modalState.catchItem,
+          STYLE_DEFS[modalState.styleId],
+          ctxRef.game,
+          zh,
+          modalState.sealVariant
+        );
         if (seq !== modalState.renderSeq) return;
         meta.textContent = getMetaLine(modalState.catchItem);
         if (result && result.textureUsed) {
-          meta.textContent += tr(' · 已融入鱼卡灰度肌理', ' · card texture fused');
+          meta.textContent += tr(' · 已融入博物插画鳞理', ' · naturalist scale texture fused');
+        }
+        if (result && result.sealsStamped) {
+          meta.textContent += tr(' · 已钤朱砂斋印', ' · cinnabar seals stamped');
+        }
+        const crowned = Boolean(result && result.kingCrested);
+        kingPill.hidden = !crowned;
+        if (crowned) {
+          kingPillTxt.textContent = tr('鱼王御印加冕', 'Fish King Crest');
+          meta.textContent += tr(' · 已加盖极品鱼王徽记', ' · crowned with Fish King crest');
         }
       };
 
@@ -351,12 +439,13 @@ function createWorkshop(game, ui) {
 
       redrawBtn.onclick = () => {
         tap();
+        modalState.sealVariant = (modalState.sealVariant + 1) % 8;
         renderNow();
       };
 
-      controls.append(styleWrap);
+      controls.append(styleWrap, kingPill);
       toolbar.append(saveBtn, exportBtn, redrawBtn);
-      wrap.append(controls, toolbar, canvas, meta, galleryWrap);
+      wrap.append(controls, toolbar, sheetFrame, meta, galleryWrap);
       panel.append(title, note, wrap);
 
       renderGallery();
@@ -427,24 +516,54 @@ function createWorkshop(game, ui) {
   };
 }
 
-function paintGyotaku(canvas, catchItem, style, game, zhFn) {
+function paintGyotaku(canvas, catchItem, style, game, zhFn, sealVariant = 0) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const width = canvas.width;
   const height = canvas.height;
   const species = SPECIES[catchItem.id] || {};
   const morph = buildMorphology(catchItem, species, width, height);
+  const king = isKingTrophyCatch(catchItem, species);
 
-  drawPaper(ctx, width, height, style);
-  drawMounting(ctx, width, height);
-  drawMistWash(ctx, width, height, style);
-  drawFishShadow(ctx, morph, style);
+  const seed = hashSeed(`${catchItem.id}|${catchItem.lengthCm}|${catchItem.q}|${sealVariant}`);
+  const roundKeys = ['meixiang', 'qingfeng', 'yixing', 'songfeng'];
+  const squareKeys = ['chenghuai', 'hanmo', 'shijiu', 'shanshui'];
+  const leadKey = roundKeys[seed % roundKeys.length];
+  const mainKey = squareKeys[(seed >>> 3) % squareKeys.length];
+  const subKey = roundKeys[(seed + 1 + ((seed >>> 5) % 3)) % roundKeys.length];
+  const cornerKey = 'shanshui';
 
-  return loadTextureImage(catchItem.id).then((texture) => {
+  return Promise.all([
+    loadTextureImage(catchItem.id),
+    loadStudioAsset(GYOTAKU_PAPER_URL),
+    loadStudioAsset(GYOTAKU_INK_EDGE_URL),
+    loadStudioAsset(GYOTAKU_SEAL_MAP[leadKey]),
+    loadStudioAsset(GYOTAKU_SEAL_MAP[mainKey]),
+    loadStudioAsset(GYOTAKU_SEAL_MAP[subKey]),
+    loadStudioAsset(GYOTAKU_SEAL_MAP[cornerKey]),
+    loadStudioAsset(GYOTAKU_SEAL_PACK_URL),
+    king ? loadStudioAsset(RARE_FISH_KING_CREST_URL) : Promise.resolve(null)
+  ]).then(([texture, paperImg, inkEdgeImg, leadSeal, mainSeal, subSeal, cornerSeal, sealSheetImg, kingCrestImg]) => {
+    drawPaper(ctx, width, height, style, paperImg);
+    drawMounting(ctx, width, height, inkEdgeImg, style);
+    drawMistWash(ctx, width, height, style);
+    drawFishShadow(ctx, morph, style);
     drawFishBody(ctx, morph, style, texture);
     drawFishDetails(ctx, morph, style);
     drawCalligraphy(ctx, catchItem, style, game, zhFn);
-    drawSeals(ctx, style, catchItem, zhFn);
-    return { textureUsed: !!texture };
+    const sealsStamped = drawSeals(ctx, style, catchItem, zhFn, {
+      leadSeal,
+      mainSeal,
+      subSeal,
+      cornerSeal,
+      sealSheetImg,
+      seed,
+      kingCrestImg: king ? kingCrestImg : null
+    });
+    return {
+      textureUsed: !!texture,
+      sealsStamped,
+      kingCrested: Boolean(king && kingCrestImg)
+    };
   });
 }
 
@@ -537,7 +656,7 @@ function buildMorphology(catchItem, species, width, height) {
   };
 }
 
-function drawPaper(ctx, width, height, style) {
+function drawPaper(ctx, width, height, style, paperImg = null) {
   const bg = ctx.createLinearGradient(0, 0, width, height);
   bg.addColorStop(0, '#f7f0e2');
   bg.addColorStop(0.48, '#fbf6eb');
@@ -545,34 +664,59 @@ function drawPaper(ctx, width, height, style) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  for (let i = 0; i < 1450; i++) {
-    const x = Math.random() * width;
-    const y = Math.random() * height;
-    const len = 6 + Math.random() * 18;
-    ctx.strokeStyle = `rgba(124, 101, 75, ${0.015 + Math.random() * 0.03})`;
-    ctx.lineWidth = 0.4 + Math.random() * 0.8;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + len, y + (-2 + Math.random() * 4));
-    ctx.stroke();
+  if (paperImg && (paperImg.naturalWidth || paperImg.width)) {
+    const srcW = paperImg.naturalWidth || paperImg.width;
+    const srcH = paperImg.naturalHeight || paperImg.height;
+    const cover = fitCover(srcW, srcH, width, height);
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.drawImage(paperImg, (width - cover.w) * 0.5, (height - cover.h) * 0.5, cover.w, cover.h);
+    // Soft ivory sizing glaze so ink contrast stays crisp across natural mulberry fibers
+    ctx.globalAlpha = 1;
+    const glaze = ctx.createRadialGradient(width * 0.5, height * 0.5, width * 0.08, width * 0.5, height * 0.5, width * 0.68);
+    glaze.addColorStop(0, 'rgba(253, 249, 240, 0.30)');
+    glaze.addColorStop(1, 'rgba(244, 233, 212, 0.14)');
+    ctx.fillStyle = glaze;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else {
+    for (let i = 0; i < 1450; i++) {
+      const x = Math.random() * width;
+      const y = Math.random() * height;
+      const len = 6 + Math.random() * 18;
+      ctx.strokeStyle = `rgba(124, 101, 75, ${0.015 + Math.random() * 0.03})`;
+      ctx.lineWidth = 0.4 + Math.random() * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y + (-2 + Math.random() * 4));
+      ctx.stroke();
+    }
+    for (let i = 0; i < 1200; i++) {
+      ctx.fillStyle = `rgba(88, 74, 56, ${0.01 + Math.random() * 0.018})`;
+      ctx.fillRect(Math.random() * width, Math.random() * height, 1, 1);
+    }
   }
 
-  for (let i = 0; i < 1200; i++) {
-    ctx.fillStyle = `rgba(88, 74, 56, ${0.01 + Math.random() * 0.018})`;
-    ctx.fillRect(Math.random() * width, Math.random() * height, 1, 1);
-  }
-
+  ctx.save();
+  ctx.globalAlpha = paperImg ? 0.58 : 1;
   ctx.fillStyle = style.wash;
   ctx.fillRect(42, 42, width - 84, height - 84);
+  ctx.restore();
 }
 
-function drawMounting(ctx, width, height) {
+function drawMounting(ctx, width, height, inkEdgeImg = null, style = null) {
+  if (inkEdgeImg && (inkEdgeImg.naturalWidth || inkEdgeImg.width)) {
+    ctx.save();
+    ctx.globalAlpha = style && style.id === 'vermilion' ? 0.52 : style && style.id === 'celadon' ? 0.62 : 0.70;
+    ctx.drawImage(inkEdgeImg, 24, 24, width - 48, height - 48);
+    ctx.restore();
+  }
   ctx.save();
-  ctx.strokeStyle = 'rgba(92, 63, 31, 0.18)';
+  ctx.strokeStyle = 'rgba(92, 63, 31, 0.20)';
   ctx.lineWidth = 24;
   ctx.strokeRect(26, 26, width - 52, height - 52);
   ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(133, 97, 63, 0.24)';
+  ctx.strokeStyle = 'rgba(133, 97, 63, 0.26)';
   ctx.strokeRect(54, 54, width - 108, height - 108);
   ctx.restore();
 }
@@ -810,11 +954,71 @@ function drawCalligraphy(ctx, catchItem, style, game, zhFn) {
   ctx.restore();
 }
 
-function drawSeals(ctx, style, catchItem, zhFn) {
+function stampCinnabarImage(ctx, img, sheetImg, sheetIdx, x, y, size, angleDeg = 0, alpha = 0.90) {
+  const hasSlice = img && (img.naturalWidth || img.width);
+  const hasSheet = !hasSlice && sheetImg && (sheetImg.naturalWidth || sheetImg.width);
+  if (!hasSlice && !hasSheet) return false;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = alpha;
+  if (hasSlice) {
+    ctx.drawImage(img, -size * 0.5, -size * 0.5, size, size);
+  } else {
+    const sw = sheetImg.naturalWidth || sheetImg.width;
+    const sh = sheetImg.naturalHeight || sheetImg.height;
+    const box = SEAL_SHEET_BOXES[sheetIdx % SEAL_SHEET_BOXES.length];
+    ctx.drawImage(
+      sheetImg,
+      box[0] * sw,
+      box[1] * sh,
+      box[2] * sw,
+      box[3] * sh,
+      -size * 0.5,
+      -size * 0.5,
+      size,
+      size
+    );
+  }
+  ctx.restore();
+  return true;
+}
+
+function drawSeals(ctx, style, catchItem, zhFn, assets = {}) {
   const zh = typeof zhFn === 'function' ? zhFn() : true;
-  drawSeal(ctx, ctx.canvas.width * 0.84, ctx.canvas.height * 0.82, 88, zh ? '渔隐' : 'YU');
-  drawSeal(ctx, ctx.canvas.width * 0.73, ctx.canvas.height * 0.84, 106, zh ? '得鱼忘筌' : 'CATCH');
-  drawSeal(ctx, ctx.canvas.width * 0.2, ctx.canvas.height * 0.82, 92, getSignatureText(zhFn, catchItem), style.stamp);
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  const { leadSeal, mainSeal, subSeal, cornerSeal, sealSheetImg, seed = 0, kingCrestImg } = assets;
+  const jitter = (n) => (((((seed >>> n) & 15) / 15) - 0.5) * 7.5);
+
+  let usedReal = false;
+  // Upper-right lead seal (引首闲章)
+  usedReal = stampCinnabarImage(ctx, leadSeal, sealSheetImg, 1, w * 0.945, h * 0.145, 96, jitter(1), 0.86) || usedReal;
+  // Lower-right colophon pair (压角斋印 + 雅集圆印)
+  const s1 = stampCinnabarImage(ctx, mainSeal, sealSheetImg, 4, w * 0.845, h * 0.815, 134, jitter(3), 0.92);
+  const s2 = stampCinnabarImage(ctx, subSeal, sealSheetImg, 7, w * 0.742, h * 0.838, 122, jitter(6), 0.88);
+  usedReal = s1 || s2 || usedReal;
+  if (!s1) drawSeal(ctx, w * 0.84, h * 0.82, 88, zh ? '渔隐' : 'YU');
+  if (!s2) drawSeal(ctx, w * 0.73, h * 0.84, 106, zh ? '得鱼忘筌' : 'CATCH');
+
+  // Lower-left angler personal signature seal + landscape leisure chop
+  stampCinnabarImage(ctx, cornerSeal, sealSheetImg, 6, w * 0.258, h * 0.835, 110, jitter(9), 0.86);
+  drawSeal(ctx, w * 0.172, h * 0.825, 90, getSignatureText(zhFn, catchItem), style.stamp);
+
+  // Crown trophy / king catches (q >= 88 or boss/rare species) with rare_fish_king_crest_slimshi.png
+  if (kingCrestImg && (kingCrestImg.naturalWidth || kingCrestImg.width)) {
+    const crestSize = 218;
+    ctx.save();
+    ctx.shadowColor = 'rgba(72, 34, 14, 0.24)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    ctx.globalAlpha = 0.95;
+    ctx.drawImage(kingCrestImg, w * 0.068, h * 0.072, crestSize, crestSize);
+    ctx.restore();
+  }
+
+  return usedReal;
 }
 
 function drawSeal(ctx, x, y, size, text, color = '#b63a2b') {
@@ -961,13 +1165,46 @@ function ensureStyleTag() {
 .gyo-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
 .gyo-action.soft { background: rgba(240, 240, 240, 0.96); color: #5a5a5a; }
 .gyo-action.mini { padding: 6px 10px; font-size: 11px; }
+.gyo-king-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(252, 241, 214, 0.96), rgba(246, 224, 178, 0.96));
+  color: #6e3b12;
+  font: 700 12px/1.2 inherit;
+  box-shadow: 0 6px 18px -10px rgba(122, 62, 18, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+.gyo-king-pill img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  display: block;
+}
+.gyo-sheet-frame {
+  position: relative;
+  border-radius: 20px;
+  padding: 6px;
+  background-color: #f3e8d4;
+  background-image:
+    linear-gradient(180deg, rgba(252, 247, 237, 0.36), rgba(238, 225, 201, 0.48)),
+    url("${GYOTAKU_PAPER_URL}");
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px rgba(121, 93, 60, 0.14), 0 22px 48px -26px rgba(61, 43, 26, 0.42);
+}
 .gyo-canvas {
+  display: block;
   width: 100%;
   max-height: min(72dvh, 760px);
   object-fit: contain;
-  border-radius: 18px;
-  background: linear-gradient(180deg, #f8f2e7 0%, #efe3cd 100%);
-  box-shadow: inset 0 0 0 1px rgba(121, 93, 60, 0.08), 0 20px 46px -26px rgba(61, 43, 26, 0.38);
+  border-radius: 15px;
+  background-color: #f5ebd8;
+  background-image: url("${GYOTAKU_PAPER_URL}");
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px rgba(121, 93, 60, 0.10);
 }
 .gyo-meta { color: #5d4a36; font-size: 12px; line-height: 1.6; }
 .gyo-gallery-wrap {
@@ -1027,14 +1264,22 @@ function ensureStyleTag() {
 }
 
 function textureCandidates(id) {
+  const dexUrl = dexCardUrl(id);
   const file = `fish_card_${id}_slimshi.png`;
-  return [
+  const list = [
     new URL(`../art_slimshi/${file}`, import.meta.url).href,
     new URL(`../img_slimshi/${file}`, import.meta.url).href,
     new URL(`../tex_slimshi/${file}`, import.meta.url).href,
     new URL(`./${file}`, import.meta.url).href,
     file
   ];
+  if (dexUrl) {
+    try {
+      list.unshift(new URL(`../${String(dexUrl).replace(/^\.\//, '')}`, import.meta.url).href);
+    } catch (_) {}
+    list.unshift(dexUrl);
+  }
+  return list;
 }
 
 function loadTextureImage(id) {

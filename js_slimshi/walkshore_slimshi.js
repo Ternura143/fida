@@ -145,6 +145,7 @@ export function createWalkShoreSystem(game) {
   );
   birds.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   birds.frustumCulled = false;
+  birds.userData.noAO = true;
   birds.count = 0;
   root.add(birds);
 
@@ -164,6 +165,7 @@ export function createWalkShoreSystem(game) {
     mesh.visible = false;
     mesh.renderOrder = 3.2;
     mesh.frustumCulled = false;
+    mesh.userData.noAO = true;
     root.add(mesh);
     rings[i] = mesh;
   }
@@ -182,6 +184,7 @@ export function createWalkShoreSystem(game) {
     mesh.visible = false;
     mesh.renderOrder = 3.4;
     mesh.frustumCulled = false;
+    mesh.userData.noAO = true;
     root.add(mesh);
     flashes[i] = mesh;
   }

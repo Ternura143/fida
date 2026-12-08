@@ -1370,7 +1370,8 @@ export function createDevTour(game, ui, engine) {
         lbl.textContent = tr('🖐️ 第一人称手部实时切换：', '🖐️ Live 1st-Person Hand Style:');
         const seg = document.createElement('div');
         seg.className = 'dt-seg';
-        const curVal = !profile.settings.showHands ? 'off' : (profile.settings.handStyle || 'glove');
+        const handsOn = !!(game.isHandsEnabled ? game.isHandsEnabled() : (profile.settings.showHands === true && profile.settings.handsUserOptIn === true));
+        const curVal = !handsOn ? 'off' : (profile.settings.handStyle || 'glove');
         const opts = [
           ['off', tr('关闭', 'Off')],
           ['glove', tr('🧤 半指路亚手套', '🧤 Glove')],
@@ -1386,12 +1387,16 @@ export function createDevTour(game, ui, engine) {
             sfx.click && sfx.click();
             markDone(11);
             if (val === 'off') {
-              if (game.setHandsVisible) game.setHandsVisible(false);
-              else { profile.settings.showHands = false; save(); }
+              profile.settings.handsUserOptIn = false;
+              profile.settings.showHands = false;
+              if (game.setHandsVisible) game.setHandsVisible(false, { userOptIn: false });
+              else save();
             } else {
               profile.settings.handStyle = val;
-              if (game.setHandsVisible) game.setHandsVisible(true);
-              else { profile.settings.showHands = true; save(); }
+              profile.settings.handsUserOptIn = true;
+              profile.settings.showHands = true;
+              if (game.setHandsVisible) game.setHandsVisible(true, { userOptIn: true });
+              else save();
             }
             ui.renderAll && ui.renderAll();
             refreshControls();
@@ -1405,9 +1410,11 @@ export function createDevTour(game, ui, engine) {
         {
           zh: '🚀 切至野水库暖金光持竿近景检视', en: '🚀 Golden-Light Rod Grip View', tone: 'sky',
           run: () => goSwimAndRun('reservoir', 'lure', () => {
-            if (!profile.settings.showHands) {
+            if (!(game.isHandsEnabled && game.isHandsEnabled())) {
               profile.settings.handStyle = profile.settings.handStyle || 'glove';
-              if (game.setHandsVisible) game.setHandsVisible(true);
+              profile.settings.handsUserOptIn = true;
+              profile.settings.showHands = true;
+              if (game.setHandsVisible) game.setHandsVisible(true, { userOptIn: true });
             }
             game.setTime('golden', 'clear');
             ensureRigDeployedInWater(13, { depthOffset: 0.24 });

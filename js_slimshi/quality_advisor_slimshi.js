@@ -507,7 +507,7 @@ function currentLockedQuality() {
 function currentDisplayedLevel(engine, recommendation) {
   const locked = currentLockedQuality();
   if (locked === 'low' || locked === 'medium' || locked === 'high') return locked;
-  return (recommendation && recommendation.level) || (engine && engine.quality && engine.quality.name) || 'medium';
+  return (engine && engine.quality && engine.quality.name) || (recommendation && recommendation.level) || 'medium';
 }
 
 function shouldSkipOptionalHDMaps(engine, recommendation) {
@@ -538,8 +538,11 @@ function maybeAutoApply(state, { force = false } = {}) {
   if (!state.engine || !state.recommendation) return false;
   if (currentLockedQuality() !== 'auto') return false;
   const active = state.engine && state.engine.quality && state.engine.quality.name;
-  const next = state.recommendation.level;
+  // In 'auto' mode, default to silky 'medium' (downgrading to 'low' only on weak/software GPUs);
+  // 'high' remains recommended on strong hardware so the player can opt into it anytime!
+  const next = state.recommendation.level === 'low' ? 'low' : 'medium';
   if (!force && active === next) return false;
+  if (active === next) return false;
   if (state.game && (state.game.state === 'play' || state.game.state === 'reveal')) return false;
   try {
     state.engine.setQuality(next);

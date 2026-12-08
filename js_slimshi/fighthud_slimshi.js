@@ -40,7 +40,11 @@ function setTxt(el, s) {
   if (el._t !== s) { el.textContent = s; el._t = s; }
 }
 function setCls(el, c) {
-  if (el._c !== c) { el.className = c; el._c = c; }
+  if (el._c !== c) {
+    if (typeof el.className === 'string') el.className = c;
+    else el.setAttribute('class', c);
+    el._c = c;
+  }
 }
 function setAttr(el, k, v) {
   const key = '_a_' + k;

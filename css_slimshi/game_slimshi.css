@@ -106,10 +106,10 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   box-shadow: 0 0 0 1px rgba(255,235,220,.28) inset, 0 8px 24px rgba(179,53,42,.42); transform: rotate(-3deg); }
 #boot .mark { font-family: var(--brush); font-size: clamp(46px, 8vw, 68px); color: var(--paper); letter-spacing: .08em; text-align: center; text-shadow: 0 6px 28px rgba(0,0,0,.6); }
 #boot .boot-kicker { margin-top: 4px; font-family: var(--formal); font-size: 12.5px; letter-spacing: .26em; color: rgba(247,250,255,.78); text-align: center; }
-#boot .bar { width: min(340px, 74vw); height: 4px; background: rgba(239,230,210,.14); margin: 24px auto 0; overflow: hidden; border-radius: 4px; box-shadow: 0 1px 0 rgba(255,255,255,.06); }
-#boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--seal), var(--gold), #f6dfab); border-radius: 4px; transition: width .32s cubic-bezier(.22,1,.36,1); }
-#boot .sub { display: flex; justify-content: space-between; gap: 12px; width: min(340px, 74vw); margin-top: 10px; font-family: var(--serif); font-size: 13px; color: rgba(247,250,255,.84); }
-#boot .sub b { font-family: var(--sans); font-weight: 600; color: #f0d49a; font-variant-numeric: tabular-nums; }
+#boot .bar { width: min(340px, 74vw); height: 0; background: transparent; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; border-radius: 999px; box-shadow: none; }
+#boot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6fb6cf 0%, #8fd3be 46%, #f0d49a 100%); border-radius: inherit; transition: none; will-change: width; }
+#boot .sub { display: flex; justify-content: center; gap: 12px; width: min(340px, 74vw); margin-top: 6px; font-family: var(--serif); font-size: 13px; color: rgba(247,250,255,.84); }
+#boot .sub b { position: absolute; width: 0; height: 0; opacity: 0; overflow: hidden; pointer-events: none; }
 #boot .tip { margin-top: 28px; font-family: var(--serif); font-size: 13px; line-height: 1.65; color: rgba(231,239,250,.76); max-width: 32em; text-align: center; }
 #boot .fida, #title h1 .fida { font-family: var(--formal); font-size: .72em; letter-spacing: .04em; margin-right: .08em; }
 
@@ -117,10 +117,15 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 @keyframes titlePortalIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .screen { position: absolute; inset: 0; pointer-events: auto; }
-#title { display: flex; flex-direction: column; justify-content: space-between; align-items: safe center; min-height: 100dvh; max-height: 100dvh; box-sizing: border-box; padding: 68px clamp(24px, 6vw, 88px) 22px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+#title { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; align-items: safe center; min-height: 100dvh; max-height: 100dvh; box-sizing: border-box; padding: 68px clamp(24px, 6vw, 88px) 22px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   background:
     radial-gradient(ellipse at 24% 50%, rgba(6,14,16,.72), transparent 65%),
     linear-gradient(100deg, rgba(6,13,15,.82) 0%, rgba(6,13,15,.46) 52%, rgba(6,13,15,.64) 100%); }
+#title .title-hero-bg { position: fixed; inset: -2%; z-index: 0; pointer-events: none; background-size: cover; background-position: center; filter: saturate(1.04); opacity: .92; }
+#title .title-hero-bg::after { content: ''; position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse at 24% 50%, rgba(6,14,16,.72), transparent 65%),
+    linear-gradient(100deg, rgba(6,13,15,.82) 0%, rgba(6,13,15,.44) 52%, rgba(6,13,15,.66) 100%); }
 #title .title-topbar { position: absolute; top: 18px; right: clamp(18px, 4vw, 48px); display: flex; gap: 10px; align-items: center; z-index: 3; }
 #title .top-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; padding: 6px 15px; min-height: 36px; border-radius: 20px;
   background: var(--hud-paper); border: 1px solid var(--hud-border); color: var(--ink); box-shadow: var(--hud-shadow); backdrop-filter: blur(18px) saturate(155%); -webkit-backdrop-filter: blur(18px) saturate(155%); }
@@ -128,7 +133,7 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 #title .top-pill .ico { display: inline-flex; width: 15px; height: 15px; opacity: .88; }
 #title .top-pill .ico svg { width: 100%; height: 100%; }
 
-#title .title-stage { margin-block: auto; width: min(1220px, 100%); margin-inline: auto;
+#title .title-stage { position: relative; z-index: 2; margin-block: auto; width: min(1220px, 100%); margin-inline: auto;
   display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(350px, 430px); gap: clamp(24px, 4.5vw, 64px); align-items: center; padding: 8px 0 14px; }
 #title .title-brand { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 #title .mp-hero svg { width: min(600px, 100%); height: auto; filter: drop-shadow(0 10px 28px rgba(0,0,0,.42)); }
@@ -140,7 +145,7 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 #title .title-portal { padding: 20px 22px 18px; border-radius: 8px; animation: titlePortalIn .42s cubic-bezier(.22,1,.36,1) both;
   box-shadow: 0 1px 0 rgba(255,255,255,.65) inset, 0 0 0 1px rgba(90,70,30,.24), 0 28px 72px rgba(0,0,0,.55); }
 #title .title-portal::after { inset: 6px; border-radius: 5px; }
-#title .credits { flex: none; text-align: center; font-size: 12px; color: rgba(231,239,250,.76); line-height: 1.5; padding-top: 6px; text-shadow: 0 1px 3px rgba(9,16,28,.82); }
+#title .credits { position: relative; z-index: 2; flex: none; text-align: center; font-size: 12px; color: rgba(231,239,250,.76); line-height: 1.5; padding-top: 6px; text-shadow: 0 1px 3px rgba(9,16,28,.82); }
 
 /* identity card polish */
 .id-screen .id-slip { width: min(760px, 94vw); padding: 26px 28px 24px; animation: titlePortalIn .35s cubic-bezier(.22,1,.36,1) both; }
@@ -944,7 +949,7 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
   linear-gradient(90deg, rgba(255,255,255,.12), transparent 16%, transparent 84%, rgba(255,255,255,.08)),
   repeating-linear-gradient(180deg, rgba(105,86,58,.028) 0, rgba(105,86,58,.028) 1px, transparent 1px, transparent 5px); mix-blend-mode: multiply; opacity: .46; }
 #curtain.on { opacity: 1; pointer-events: auto; }
-#curtain .cn { position: relative; width: min(760px, 92vw); max-height: min(94vh, 880px); overflow: hidden;
+#curtain .cn { position: relative; width: min(760px, 92vw); max-height: min(94dvh, 880px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   border-radius: 30px; border: 1px solid rgba(16,25,35,.12);
   background: linear-gradient(180deg, rgba(255,252,247,.97), rgba(247,241,231,.985));
   box-shadow: 0 28px 80px rgba(34,39,45,.22), 0 8px 20px rgba(34,39,45,.12), inset 0 1px 0 rgba(255,255,255,.62);
@@ -953,7 +958,7 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
 #curtain .cn::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 156px; pointer-events: none;
   background: linear-gradient(180deg, rgba(255,255,255,.18), transparent 88%); }
 #curtain.on .cn { transform: none; box-shadow: 0 34px 92px rgba(34,39,45,.24), 0 10px 24px rgba(34,39,45,.12), inset 0 1px 0 rgba(255,255,255,.68); }
-#curtain .curtain-art-frame { position: relative; margin: 18px 18px 0; aspect-ratio: 16 / 9; min-height: 220px; overflow: hidden;
+#curtain .curtain-art-frame { position: relative; flex: 0 1 auto; margin: 16px 18px 0; aspect-ratio: 16 / 9; min-height: 152px; max-height: clamp(152px, 26vh, 240px); overflow: hidden;
   border-radius: 24px; background: #d7c9b2; box-shadow: inset 0 0 0 1px rgba(16,25,35,.08), inset 0 -18px 28px rgba(16,25,35,.18), 0 12px 26px rgba(31,35,41,.14); }
 #curtain .curtain-art { width: 100%; height: 100%; object-fit: cover; display: block; }
 #curtain .curtain-wash { position: absolute; inset: 0; pointer-events: none; background:
@@ -1135,11 +1140,34 @@ body.photo-on #hud, body.photo-on #devstats, body.photo-on #devchip, body.photo-
   border: 1px solid rgba(38,54,72,.14); box-shadow: 0 10px 24px rgba(16,25,35,.12), inset 0 1px 0 rgba(255,255,255,.86); }
 #curtain .curtain-species img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; background: rgba(15,25,35,.07); }
 #curtain .curtain-species-name { font-size: 11.5px; line-height: 1.35; color: #263648; text-align: center; }
-#curtain .curtain-progress { position: relative; padding-top: 16px; overflow: visible; }
-#curtain .curtain-progress .fishloader-hook--curtain { position: relative; z-index: 1; margin: 0 auto -2px; }
-#curtain .curtain-bar { position: relative; z-index: 2; width: 100%; height: 8px; border-radius: 999px; background: rgba(61,80,102,.14); margin: 0 0 9px; overflow: hidden; box-shadow: inset 0 1px 2px rgba(16,25,35,.12); }
-#curtain .curtain-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--curtain-accent), var(--curtain-accent-soft), #dff4ff); transition: width .22s ease; box-shadow: 0 0 18px rgba(99,145,167,.35); }
-#curtain .curtain-sub { display: block; font-size: 12px; color: #3d5066; letter-spacing: .04em; }
+#curtain .curtain-progress { position: relative; padding-top: 4px; overflow: visible; }
+#curtain .curtain-progress .fishloader-hook--curtain { position: relative; z-index: 1; margin: 0 auto 4px; }
+#curtain .curtain-bar { position: relative; z-index: 2; width: 100%; height: 0; border-radius: 999px; background: transparent; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; box-shadow: none; }
+#curtain .curtain-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--curtain-accent), var(--curtain-accent-soft), #9fd6eb); transition: none; will-change: width; box-shadow: 0 0 16px rgba(99,145,167,.35); }
+#curtain .curtain-progress-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; flex-wrap: wrap; }
+#curtain .curtain-sub { display: block; font-size: 12.5px; color: #2b3f54; letter-spacing: .03em; min-width: 0; flex: 1 1 200px; }
+#curtain .curtain-progress-right { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+#curtain .curtain-pct { position: absolute; width: 0; height: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+#curtain .curtain-skip { appearance: none; padding: 5px 13px; border-radius: 999px; border: 1px solid rgba(54,95,136,.24);
+  background: linear-gradient(180deg, rgba(255,255,255,.94), rgba(235,244,248,.88)); color: #18354c;
+  font-family: var(--serif); font-size: 12px; font-weight: 600; letter-spacing: .04em; cursor: pointer;
+  box-shadow: 0 4px 12px rgba(16,25,35,.08), inset 0 1px 0 rgba(255,255,255,.85);
+  opacity: 0; transform: translateY(4px) scale(.96); pointer-events: none;
+  transition: opacity .26s ease, transform .28s cubic-bezier(.34,1.56,.64,1); }
+#curtain .curtain-skip.is-visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+#curtain .curtain-skip:hover { transform: translateY(-1.5px) scale(1.025); }
+#curtain .curtain-skip:active { transform: scale(.97); }
+
+@media (max-height: 800px) {
+  #curtain { padding: 14px 14px; }
+  #curtain .curtain-art-frame { min-height: 126px; max-height: 176px; margin: 12px 14px 0; }
+  #curtain .curtain-body { padding: 12px 16px 14px; gap: 10px; }
+  #curtain .curtain-title { font-size: clamp(30px, 5.2vw, 44px); }
+  #curtain .curtain-kicker { margin-top: 4px; font-size: 13.5px; line-height: 1.5; }
+  #curtain .curtain-chip { padding: 8px 10px 9px; }
+  #curtain .curtain-species-ring { width: 56px; height: 56px; }
+  #curtain .curtain-species { width: 68px; gap: 5px; }
+}
 
 @media (max-width: 760px) {
   #curtain { padding: 18px 12px; }

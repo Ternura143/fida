@@ -16,7 +16,8 @@ import { sfx } from './audio_slimshi.js';
 import { createChefArms, gripPose, handOnHandle, handFlatOn, handPinchAt, handSamples, POSES as HP, preloadChefHands } from './cookhands_slimshi.js';
 import { buildRoom, preloadCookAssets, cookAssetsReady, probeFor, ROOM_LOOK, treeStats, attachScanInBox } from './cookset_slimshi.js';
 import { DISH, dishesFor, defaultDish, familyOf, SEAFOOD_IDS, dishBuffOf, dishName, dishAffinityOf, freshnessOf } from './dishes_slimshi.js';
-import { applyCustomMap } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { profile } from './profile_slimshi.js';
 import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
 import { RECIPES } from './recipes_slimshi.js';
 import './recipes2_slimshi.js';
@@ -608,7 +609,18 @@ function mat(name) {
     case 'blackSteel': m = new THREE.MeshPhysicalMaterial({ color: 0x17181a, roughness: 0.34, metalness: 0.9, clearcoat: 0.4, clearcoatRoughness: 0.3 }); break;
     case 'copper': m = new THREE.MeshStandardMaterial({ color: 0xb8734a, roughness: 0.32, metalness: 1.0 }); break;
     case 'brass': m = new THREE.MeshStandardMaterial({ color: 0xb99a5a, roughness: 0.3, metalness: 1.0 }); break;
-    case 'blade': m = new THREE.MeshPhysicalMaterial({ color: 0xdfe4e8, roughness: 0.14, metalness: 1.0, clearcoat: 0.4, clearcoatRoughness: 0.1 }); break;
+    case 'blade': {
+      m = new THREE.MeshPhysicalMaterial({ color: 0xdce2e8, roughness: 0.12, metalness: 1.0, clearcoat: 0.45, clearcoatRoughness: 0.08 });
+      applyOptionalCustomStem(m, 'map', 'blade_damascus_forged_steel', {
+        repeat: [2.2, 1.0], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xe8eef2); }
+      });
+      applyOptionalCustomStem(m, 'bumpMap', 'blade_damascus_forged_steel', {
+        repeat: [2.2, 1.0], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.00035; }
+      });
+      break;
+    }
     case 'herb': m = new THREE.MeshPhysicalMaterial({ color: 0x4a7a2a, roughness: 0.42, clearcoat: 0.7, clearcoatRoughness: 0.2, sheen: 0.4, sheenColor: new THREE.Color(0xd6f0a0) }); break;
     case 'herbPale': m = new THREE.MeshPhysicalMaterial({ color: 0xb9cf80, roughness: 0.5, clearcoat: 0.5 }); break;
     case 'ginger': m = new THREE.MeshPhysicalMaterial({ color: 0xe8cf9a, roughness: 0.55, clearcoat: 0.4 }); break;
@@ -1605,7 +1617,7 @@ function makeFish(c, { lookOverride = null } = {}) {
       m.clearcoatRoughness = Math.max(m.clearcoatRoughness, 0.1);
     }
     m.envMapIntensity = 1.0;
-    const cornea = m.blending === THREE.AdditiveBlending;
+    const cornea = !!(o.material.userData && o.material.userData.isCornea) || m.blending === THREE.AdditiveBlending;
     if (cornea) {
       // The game fish uses an additive highlight shell; in the cook pass that blooms into a
       // detached white orb, so treat it as a faint normal-blended cornea cap instead.
@@ -2950,12 +2962,17 @@ function restHeight(F, dish) {
   F.pivot.position.set(0, 0, 0); F.pivot.quaternion.identity(); F.pivot.updateMatrixWorld(true);
   let need = -1e9; const v = V3();
   F.fish.group.traverse((o) => {
-    if (!o.isMesh || (o.material && o.material.transparent)) return;
+    if (!o.isMesh || !o.visible || o.isInstancedMesh || (o.material && o.material.transparent)) return;
+    let vis = true;
+    for (let q = o; q && q !== F.pivot; q = q.parent) {
+      if (!q.visible || (q.userData && q.userData.noClip)) { vis = false; break; }
+    }
+    if (!vis) return;
     const p = o.geometry.attributes.position;
-    for (let i = 0; i < p.count; i += 2) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const y = yAt(v.x, v.z); if (y > -1) need = Math.max(need, y - v.y); }
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const y = yAt(v.x, v.z); if (y > -1) need = Math.max(need, y - v.y); }
   });
   F.pivot.position.copy(p0); F.pivot.quaternion.copy(q0); F.pivot.updateMatrixWorld(true);
-  return need + 0.0006;
+  return need + 0.0020;
 }
 
 /* The fins of a whole fish, laid on the dish. A fin built for water stands clear of the body:
@@ -4487,17 +4504,18 @@ export function createCook(engine) {
   }
   scene.environment = env;
   scene.environmentIntensity = 0.4;
-  /* The scanned rooms, props and the chef's hands are 25 MB: they are fetched when the player
-     first sends a catch to a kitchen, not as the title screen comes up (the public build's
-     first load has to stay inside a portal's cap). Until then `R.prep` carries the state and
-     `R.show` opens a short 正在备料… screen that waits for them. */
-  const arms = createChefArms(scene);
+  /* Chef hands are hidden by default (`profile.settings.showCookHands === true` or `?cookhands=1` opt-in)
+     so knives, ladles, spiders and chopsticks frame the food cleanly like a culinary documentary without
+     plastic forearms blocking the dish. When opted in, lazy GLBs load on demand with wide lens fade. */
+  const urlCookHands = (() => {
+    try { return typeof location !== 'undefined' && new URLSearchParams(location.search).get('cookhands') === '1'; } catch (_) { return false; }
+  })();
+  const cookHandsEnabled = () => urlCookHands || !!(profile && profile.settings && profile.settings.showCookHands === true);
+  const arms = createChefArms(scene, { lazy: !cookHandsEnabled() });
   // the counter top: hands come in over it, not up through it
   arms.setFloor(0);
-  // the lens is about half a metre from the work: the forearm may come close, the white sleeve
-  // must be gone well before it can block the shot
-  // a last resort only: the arm is placed so it never comes this close to the lens
-  arms.fade(0.05, 0.08, 0.05, 0.08);
+  // dissolve forearms & sleeves well before they can ever intrude near the close-up macro lens
+  arms.fade(0.11, 0.19, 0.16, 0.28);
 
   /* What the choreography says about the cook's hands this frame. Every call takes an
      engagement w (0 = out of the picture, 1 = on the work); the hand leads the tool, so it is
@@ -4505,12 +4523,19 @@ export function createCook(engine) {
   const _hm = new THREE.Matrix4(), _hp = V3(), _hf = V3();
   const HANDS = {
     arms,
-    begin() { arms.idle('R'); arms.idle('L'); HANDS.held.R = null; HANDS.held.L = null; HANDS.heldW.R = 0; HANDS.heldW.L = 0; },
+    begin() {
+      arms.idle('R'); arms.idle('L');
+      if (!cookHandsEnabled()) arms.show(false);
+      HANDS.held.R = null; HANDS.held.L = null; HANDS.heldW.R = 0; HANDS.heldW.L = 0;
+    },
     held: { R: null, L: null }, heldW: { R: 0, L: 0 },
-    loaded() { return arms.loaded; },
+    loaded() { return cookHandsEnabled() && arms.loaded; },
     /* hold a tool by the handle spec it carries (tool.userData.handle) */
     tool(side, tool, w, { fingers = null, handle = tool.userData.handle, lead = 0.3 } = {}) {
-      if (!arms.loaded || !handle || w <= 0.001) return;
+      if (!handle || w <= 0.001) return;
+      HANDS.held[side] = tool; HANDS.heldW[side] = w;
+      if (!cookHandsEnabled()) return;
+      if (!arms.loaded) { arms.ensureLoaded(); return; }
       const H = arms.hand(side);
       const g = gripPose(H, handle.kind || 'grip', handle.r);
       handOnHandle(H, tool, g, { c: handle.c, axis: handle.axis, up: handle.up, fingers }, _hm);
@@ -4525,11 +4550,11 @@ export function createCook(engine) {
         if (lift > 0) { tool.position.y += lift; tool.updateMatrixWorld(true); _hm.elements[13] += lift; }
       }
       arms.set(side, _hm, g.pose, clamp(w / lead));
-      HANDS.held[side] = tool; HANDS.heldW[side] = w;
     },
     /* lay a hand flat on a height field: surf(x, z) → world y (or null off it) */
     flat(side, surf, x, z, yawFwd, w, pose = HP.flat) {
-      if (!arms.loaded || w <= 0.001) return;
+      if (!cookHandsEnabled() || w <= 0.001) return;
+      if (!arms.loaded) { arms.ensureLoaded(); return; }
       const H = arms.hand(side);
       const y = surf(x, z);
       if (y == null) return;
@@ -4539,14 +4564,15 @@ export function createCook(engine) {
     },
     /* steady the fish: the palm on its flank, the fingers draping over it onto the board */
     onFish(side, F, u, v, yawFwd, w, floorY) {
-      if (!arms.loaded || w <= 0.001 || !F.topWorld) return;
+      if (!cookHandsEnabled() || !arms.loaded || w <= 0.001 || !F.topWorld) return;
       const surf = (x, z) => { const y = F.topWorld(x, z); return y == null ? floorY : y; };
       const p = F.pivot.localToWorld(V3(u * F.len, 0, v * F.w));
       HANDS.flat(side, surf, p.x, p.z, yawFwd, w);
     },
     /* pads of thumb and index at a point; the hand comes from `fromYaw` */
     pinch(side, p, yawFwd, w, up = null) {
-      if (!arms.loaded || w <= 0.001) return;
+      if (!cookHandsEnabled() || w <= 0.001) return;
+      if (!arms.loaded) { arms.ensureLoaded(); return; }
       const H = arms.hand(side);
       _hf.set(Math.sin(yawFwd), -0.5, Math.cos(yawFwd)).normalize();
       handPinchAt(H, p, _hf, up || V3(0.2 * -Math.cos(yawFwd), 1, 0.2 * Math.sin(yawFwd)).normalize(), _hm);
@@ -5257,12 +5283,14 @@ export function createCook(engine) {
   }
 
   /* ---- the kitchen's own assets, fetched when they are first needed ---- */
-  R.assetsReady = () => cookAssetsReady() && arms.loaded;
+  R.assetsReady = () => cookAssetsReady() && (!cookHandsEnabled() || arms.loaded);
   let assetsPromise = null;
   function loadKitchen() {
     if (!assetsPromise) {
       R.prep = { t: 0, state: 'loading' };
-      assetsPromise = Promise.all([preloadCookAssets(), preloadChefHands()]).then(() => {
+      const jobs = [preloadCookAssets()];
+      if (cookHandsEnabled()) jobs.push(preloadChefHands(), arms.ensureLoaded());
+      assetsPromise = Promise.all(jobs).then(() => {
         R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' };
         // the hands were built before the skin arrived: every rig keeps its own clock
         return R;
@@ -5425,7 +5453,9 @@ export function createCook(engine) {
       if (!R.doneFired) { R.doneFired = true; try { if (sfx.cookPlate) sfx.cookPlate(result && result.stars ? result.stars : 4); else sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ } } }
     }
     applyCam(R.t, dt);
-    if (R.debugCam) {
+    if (!cookHandsEnabled()) {
+      arms.show(false);
+    } else if (R.debugCam) {
       // a debug view: the arms are posed as the kitchen's own camera would see them
       R.armPass = true; applyCam(R.t, 0); R.armPass = false;
       armCam.copy(camera);
@@ -5479,7 +5509,8 @@ export function createCook(engine) {
         last.set(o, { p: _wp.clone(), q: _wq.clone() });
       }
       applyCam(t, dt);
-      arms.update(camera, dt);
+      if (cookHandsEnabled()) arms.update(camera, dt);
+      else arms.show(false);
       for (const r of clipMeasure(S, R.item, arms)) {
         // a knife is meant to go into the food; against a plate or a pot it is not
         const tol = r.bFood && r.tool ? (r.toolCut || r.tol) : r.tol;

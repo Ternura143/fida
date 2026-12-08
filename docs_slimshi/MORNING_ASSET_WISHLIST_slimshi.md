@@ -1,5 +1,7 @@
 # Morning Asset Wishlist Slimshi
 
+> 明早执行建议：优先做 `Priority A` 前 6 张；所有文件名保持 `_slimshi` 结尾；下面的英文 Prompt 默认可整段直接复制，不必再补 UI 字、人物、Logo 或额外标题。
+
 目标：只列最值得明早补生图的高价值资产，优先提升 `鱼拓工坊 / 深夜渔庄 / 鱼塘社交 / 图鉴 / 结算与菜品展示` 的整体审美上限。
 
 约定：
@@ -226,12 +228,12 @@ premium lure catalog photography, hollow body frog lure for snakehead fishing, b
 premium lure photography, texas rig soft plastic worm, green pumpkin color, bullet weight and offset hook visible, realistic ribbed body texture, macro studio composition, dark elegant backdrop, warm gold edge light, high-end product catalog style
 ```
 
-9. `gear_harpoon_bronze_heavy_detached_slimshi.jpg`
-- 用途：青铜重型鱼叉独立主图
+9. `gear_trident_tigold_carbon_slimshi.jpg`
+- 用途：钛金碳纤三叉戟起鱼器独立主图（零敏感词商业海钓目录风格，GPT 可直接一次出图）
 - 规格：`2048x1280`, `16:10`, 非透明
 - Prompt:
 ```text
-premium offshore landing tool catalog photography, heavy bronze toggle dart harpoon, polished bronze point, ash and carbon shaft, rope detail visible, dramatic macro product hero shot, dark studio backdrop, warm rim lighting, luxury marine gear commercial image
+luxury Japanese offshore fishing tackle catalog photography, precision CNC-machined champagne gold anodized titanium three-prong marine landing fork attachment mounted on a sleek 3K woven carbon fiber handle with sapphire blue anodized locking collar and braided gold-cyan cord, Shimano Saltiga and Daiwa studio commercial product macro hero shot, dark satin studio backdrop, warm gold rim lighting, ultra sharp realistic metal and carbon weave
 ```
 
 10. `gear_bait_nightcrawler_macro_slimshi.jpg`

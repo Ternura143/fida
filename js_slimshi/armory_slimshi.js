@@ -28,6 +28,7 @@ import {
   initSlimUI, renderSlimAccentPicker, springPop, syncRangeFill
 } from './slimui_slimshi.js';
 import { createGearPreviewStudio } from './gearpreview3d_slimshi.js';
+import { gearCoutureCardUrl } from './customtex_slimshi.js';
 
 initSlimUI();
 
@@ -1941,17 +1942,48 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     };
   };
 
-  const makePreview = (family, key, title, subtitle, callouts, tip, accent, meta = {}, extra = {}) => ({
-    family,
-    key,
-    title,
-    subtitle,
-    callouts,
-    tip,
-    accent,
-    meta,
-    ...extra
-  });
+  const resolveCoutureHref = (rawUrl) => {
+    if (!rawUrl) return null;
+    try {
+      return new URL(String(rawUrl).replace(/^\.\//, '../'), import.meta.url).href;
+    } catch (_) {
+      return rawUrl;
+    }
+  };
+
+  const syncCoutureImgInHost = (hostEl, coutureUrl, selector, fallbackClass, altText = '') => {
+    if (!hostEl || !coutureUrl) return;
+    const existing = hostEl.querySelector(selector);
+    if (existing) {
+      existing.src = coutureUrl;
+      return;
+    }
+    if (!hostEl.querySelector('img, canvas')) {
+      hostEl.innerHTML = '';
+      const img = document.createElement('img');
+      img.className = fallbackClass;
+      img.alt = altText || '';
+      img.decoding = 'async';
+      img.src = coutureUrl;
+      hostEl.append(img);
+    }
+  };
+
+  const makePreview = (family, key, title, subtitle, callouts, tip, accent, meta = {}, extra = {}) => {
+    const rawCouture = extra.coutureUrl || gearCoutureCardUrl({ family, key, ...(meta || {}) });
+    return {
+      family,
+      key,
+      title,
+      subtitle,
+      callouts,
+      tip,
+      accent,
+      meta,
+      coutureUrl: resolveCoutureHref(rawCouture),
+      ...extra
+    };
+  };
 
   const previewNarrative = (desc = {}) => {
     if (!desc) return ['', ''];
@@ -1966,6 +1998,9 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     if (!desc) return;
     if (previewStage) previewStage.setDescriptor(desc);
     if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
+    if (desc.coutureUrl && previewChrome && previewChrome.canvasWrap) {
+      syncCoutureImgInHost(previewChrome.canvasWrap, desc.coutureUrl, 'img.arm-preview-still-img', 'arm-preview-still-img', desc.title);
+    }
     if (previewChrome) {
       const [feel, scene] = previewNarrative(desc);
       previewChrome.title.textContent = desc.title || '';
@@ -2014,24 +2049,42 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     };
   };
 
+  const TAI_COUTURE_FINISH = {
+    '3.6': { zh: '竹金段涂 3.6m', en: '3.6m Bamboo-Gold', subZh: '近岸高频抽鲫 · 竹金大漆握把', subEn: 'Near-bank fast pole · bamboo-gold lacquer' },
+    '4.5': { zh: '墨玉青瓷 4.5m', en: '4.5m Ink-Jade', subZh: '山庄清波细线 · 墨玉漆饰竿节', subEn: 'Estate finesse · ink-jade lacquer trim' },
+    '5.4': { zh: '鹤银莳绘 5.4m', en: '5.4m Silver-Crane', subZh: '水库综合主战 · 银鹤云纹节口', subEn: 'All-round flagship · silver crane motif' },
+    '6.3': { zh: '秋枫朱漆 6.3m', en: '6.3m Autumn-Red', subZh: '深坎远投守大鲤 · 秋红高碳竿身', subEn: 'Deep drop-off reach · autumn crimson carbon' },
+    '7.2': { zh: '霁夜星蓝 7.2m', en: '7.2m Midnight-Blue', subZh: '老坑百斤镇场 · 午夜金星蓝涂装', subEn: 'Monster tamer · midnight metallic blue' }
+  };
+
   const buildRodPreview = (mk, base, len, powerObj) => {
     const line = lineFor(mk) || LINES[0];
     const prettyMode = L(MODES[mk]);
+    const taiMeta = mk === 'tai' ? TAI_COUTURE_FINISH[len.toFixed(1)] : null;
+    const isMhBass = mk === 'lure' && String(powerObj.id).toUpperCase() === 'MH';
     return makePreview(
       'rod',
       `rod:${mk}:${powerObj.id}:${len.toFixed(2)}`,
-      Z(`${prettyMode} ${L(powerObj)}`, `${prettyMode} ${L(powerObj)}`),
-      Z(`${len.toFixed(len < 1 ? 2 : 1)}m 手持同源 3D 检视`, `${len.toFixed(len < 1 ? 2 : 1)}m in-engine rod showcase`),
+      taiMeta
+        ? Z(`${taiMeta.zh} · ${L(powerObj)}`, `${taiMeta.en} · ${L(powerObj)}`)
+        : Z(`${prettyMode} ${L(powerObj)}`, `${prettyMode} ${L(powerObj)}`),
+      taiMeta
+        ? Z(taiMeta.subZh, taiMeta.subEn)
+        : isMhBass
+          ? Z(`${len.toFixed(1)}m 哑光石墨碳布 · MH 全能黑鲈主战竿`, `${len.toFixed(1)}m matte graphite MH bass rod`)
+          : Z(`${len.toFixed(len < 1 ? 2 : 1)}m 手持同源 3D 检视`, `${len.toFixed(len < 1 ? 2 : 1)}m in-engine rod showcase`),
       [
-        { label: Z('握把', 'Grip'), text: mk === 'sea' ? Z('EVA 重载握把', 'Heavy EVA rear grip') : Z('软木 / EVA 复合握把', 'Cork/EVA blended grip') },
+        { label: Z('握把', 'Grip'), text: mk === 'sea' ? Z('EVA 重载握把', 'Heavy EVA rear grip') : isMhBass ? Z('分体 EVA + 阳极轮座', 'Split EVA & anodized seat') : Z('软木 / 大漆复合握把', 'Cork/lacquer blended grip') },
         { label: Z('导环', 'Guides'), text: Z('红金环氧导环斜切特写', 'Red-gold guide wraps & inserts') },
-        { label: Z('竿身', 'Blank'), text: Z(`调性 ${powerObj.id} · 碳布涂装`, `${powerObj.id} action carbon blank`) },
+        { label: Z('竿身', 'Blank'), text: taiMeta ? Z(`${taiMeta.zh} · ${powerObj.id}`, `${taiMeta.en} · ${powerObj.id}`) : Z(`调性 ${powerObj.id} · 碳布涂装`, `${powerObj.id} action carbon blank`) },
         { label: Z('主线', 'Line'), text: Z(`${line.breakKg}kg 主线实装`, `${line.breakKg}kg line dressed`) }
       ],
-      Z('拖拽可 360° 看清握把、轮座、导环排布与竿身涂装。', 'Drag to inspect the grip, reel seat, guide train, and blank finish.'),
+      Z('可切换「高清精拍」鉴赏单品棚拍图，或「3D 细节把玩」360° 旋看竿身涂装。', 'Toggle Still Shot for luxury catalog photography or 3D Inspect to orbit the blank.'),
       '#8cbde8',
       {
         mode: mk,
+        length: len,
+        powerId: powerObj.id,
         rodSpec: { ...deriveRodSpec(base, len, powerObj), actionId: mk === 'tai' ? null : powerObj.id },
         actionId: mk === 'tai' ? null : powerObj.id,
         reelKind: activeReelKind(mk),
@@ -2160,24 +2213,28 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         { label: Z('手感', 'Feel'), text: Z('顶部橱窗支持 360° 看羽材层次', 'Drag the showroom to inspect layered materials') }
       ]
       : [
-        { label: Z('本体', 'Body'), text: id === 'minnow' ? Z('米诺侧闪反光体', 'Minnow flash flank') : id === 'popper' ? Z('波爬撞水凹杯', 'Popper cup & splash face') : id === 'spinner' ? Z('旋转亮片刀叶', 'Spinner blade & wire arm') : id === 'softbait' ? Z('软虫肋纹与尾摆', 'Softbait ribs & paddle tail') : id === 'vib' ? Z('VIB 高频震颤体', 'VIB vibration body') : id === 'jig' ? Z('海钓铁板全息涂层', 'Metal jig holo finish') : Z('立体拟饵局部', '3D lure detail') },
-        { label: Z('钩组', 'Hooks'), text: Z('别针 / 分环 / 三本钩清晰可见', 'Snap, rings, and trebles clearly staged') },
-        { label: Z('泳层', 'Lane'), text: id === 'popper' ? Z('水面', 'Topwater') : id === 'softbait' ? Z('贴底搜索', 'Bottom search') : Z('中层到全层', 'Mid to all water columns') },
-        { label: Z('涂装', 'Finish'), text: Z('清漆高光与金属反射实时呈现', 'Live lacquer highlights and metal reflections') }
+        { label: Z('本体', 'Body'), text: id === 'minnow' ? Z('米诺侧闪反光体', 'Minnow flash flank') : id === 'popper' ? (targetMode === 'sea' ? Z('海钓撞水凹杯波爬', 'Offshore chugger cup') : Z('黑金雷强蛙 / 水面激浪体', 'Black-gold Raigyo frog / topwater body')) : id === 'spinner' ? Z('旋转亮片刀叶', 'Spinner blade & wire arm') : id === 'softbait' ? Z('德州钓组绿南瓜软虫 + 子弹铅', 'Texas-rig green pumpkin worm & bullet weight') : id === 'vib' ? Z('VIB 高频震颤体', 'VIB vibration body') : id === 'jig' ? Z('海钓铁板全息涂层', 'Metal jig holo finish') : Z('立体拟饵局部', '3D lure detail') },
+        { label: Z('钩组', 'Hooks'), text: id === 'softbait' ? Z('曲柄防挂钩藏尖配装', 'Weedless offset worm hook') : id === 'popper' && targetMode !== 'sea' ? Z('贴身双钩专克荷叶草洞黑鱼', 'Twin weedless hooks for snakehead pads') : Z('别针 / 分环 / 三本钩清晰可见', 'Snap, rings, and trebles clearly staged') },
+        { label: Z('泳层', 'Lane'), text: id === 'popper' ? Z('水面草区炸水', 'Topwater strike') : id === 'softbait' ? Z('乱石草底精细跳底', 'Bottom Texas hop') : Z('中层到全层', 'Mid to all water columns') },
+        { label: Z('涂装', 'Finish'), text: Z('高定棚拍精图与 3D 模组双检视', 'Couture still shot & live 3D inspect') }
       ];
     return makePreview(
       family,
-      key,
-      L(item),
+      `${key}:${targetMode}`,
+      id === 'popper' && targetMode !== 'sea'
+        ? Z(`${L(item)} · 黑金雷强蛙特装`, `${L(item)} · Raigyo Frog Couture`)
+        : id === 'softbait'
+          ? Z(`${L(item)} · 德州绿南瓜钓组`, `${L(item)} · Green-Pumpkin Texas Rig`)
+          : L(item),
       family === 'fly'
         ? Z('山溪毛钩微距拆解', 'Stream-fly macro breakdown')
-        : Z('真实 3D 拟饵 / 铁板缩略图', 'True 3D lure / jig thumbnail'),
+        : Z('单品高定精拍 / 3D 拟饵双视角', 'Couture macro still & 3D lure showcase'),
       callouts,
       Z('悬停不同拟饵时，顶部橱窗会保留同一舞台方便横向比较。', 'Hovering different lures keeps the same showroom stage for fast side-by-side comparison.'),
       family === 'fly' ? '#d8c4f4' : '#9fd8ef',
       family === 'fly'
-        ? { flyId: id }
-        : { lureId: id }
+        ? { flyId: id, mode: targetMode }
+        : { lureId: id, mode: targetMode }
     );
   };
 
@@ -2256,7 +2313,12 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
 
   function renderGearCard({ preview, active = false, title, badges = [], summary = '', metrics = [], price, action }) {
     const visual = h('div', { class: 'arm-gear-visual', tabindex: 0 });
-    if (preview) previewStudio.attachThumbnail(visual, preview);
+    if (preview) {
+      previewStudio.attachThumbnail(visual, preview);
+      if (preview.coutureUrl) {
+        syncCoutureImgInHost(visual, preview.coutureUrl, 'img.arm-gear-art', 'arm-gear-art', preview.title || String(title || ''));
+      }
+    }
     return h('div', bindPreview({ class: `cell arm-gear-card ${active ? 'on' : ''}`, title: summary || String(title || '') }, preview),
       visual,
       h('div', { class: 't' }, title, ...badges),
@@ -2300,6 +2362,7 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
 
     const shell = h('div', { class: 'arm-preview-stage' }, canvasWrap, info);
     previewChrome = {
+      canvasWrap,
       title: titleEl,
       subtitle: subtitleEl,
       line1: line1El,
@@ -2311,8 +2374,12 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
     applyFeaturedPreview(desc);
     requestAnimationFrame(() => {
       if (!canvasWrap.isConnected) return;
-      previewStage = previewStudio.mountStage(canvasWrap, desc);
+      previewStage = previewStudio.mountStage(canvasWrap, featuredPreview || desc);
       if (previewStage && previewStage.setView) previewStage.setView(previewViewMode);
+      const activeDesc = featuredPreview || desc;
+      if (activeDesc && activeDesc.coutureUrl) {
+        syncCoutureImgInHost(canvasWrap, activeDesc.coutureUrl, 'img.arm-preview-still-img', 'arm-preview-still-img', activeDesc.title);
+      }
     });
     return shell;
   };
@@ -2721,20 +2788,60 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         const curLen = pk.len || base.length;
         const curPow = pk.power || rodPowerNear(mk, base.stiffness || 1).id;
 
-        if (tab === 'mine') {
+        const curPowObj = g.powers.find((rw) => rw.id === curPow) || rodPowerNear(mk, base.stiffness || 1) || g.powers[0];
+
+        if (mk === 'tai') {
           box.append(
-            h('div', { class: 'sec' }, `${L(MODES[mk])} · ${Z('竿长一键切换（短竿频快近岸 · 长竿守深水大物）', 'Select Rod Length')}`),
-            h('div', { class: 'seg tkseg', style: { marginBottom: '10px' } }, g.lens.map((len) =>
-              h('button', {
+            h('div', { class: 'sec' }, `${L(MODES[mk])} · ${Z('五尺段高定名竿货架（竹金 3.6m · 墨玉 4.5m · 鹤银 5.4m · 秋红 6.3m · 夜蓝 7.2m）', 'Tai Master Couture Pole Shelf (3.6m – 7.2m)')}`),
+            h('div', { class: 'arm-card-grid', style: { marginBottom: '10px' } }, g.lens.map((len) => {
+              const onLen = Math.abs(len - curLen) < 0.02;
+              const fMeta = TAI_COUTURE_FINISH[len.toFixed(1)] || {};
+              const lenPreview = buildRodPreview(mk, base, len, curPowObj);
+              return renderGearCard({
+                preview: lenPreview,
+                active: onLen,
+                title: Z(fMeta.zh || `${len.toFixed(1)}m 台钓竿`, fMeta.en || `${len.toFixed(1)}m Tai Pole`),
+                badges: [onLen ? h('span', { class: 'arm-pill-tag' }, Z('当前尺段', 'Selected')) : null],
+                summary: Z(fMeta.subZh || '', fMeta.subEn || ''),
+                metrics: [
+                  { label: Z('尺段', 'Length'), value: `${len.toFixed(1)} m` },
+                  { label: Z('配调', 'Action'), value: L(curPowObj) }
+                ],
+                price: h('span', { class: 'price' }, Z('全尺段自由切换', 'Included Lengths')),
+                action: h('button', {
+                  class: `btn ${onLen ? '' : 'jade'}`,
+                  disabled: onLen,
+                  onclick: () => {
+                    sfx.click();
+                    setGear(mk, { len });
+                    if (mk === game.modeId) refreshLiveRigIfSafe();
+                    pendingBounceStep = 'rods';
+                    featuredPreview = lenPreview;
+                    paint();
+                  }
+                }, onLen ? Z('在用尺段', 'Active') : Z('选此尺段', 'Select'))
+              });
+            }))
+          );
+          box.append(h('div', { class: 'sec' }, `${L(MODES[mk])} · ${Z('竿身调性（决定护线缓冲与回鱼速度）', 'Blank Action & Power')}`));
+        } else {
+          box.append(
+            h('div', { class: 'sec' }, `${L(MODES[mk])} · ${Z('竿长一键切换（短竿频快近岸 · 长竿远投守大物）', 'Select Rod Length')}`),
+            h('div', { class: 'seg tkseg', style: { marginBottom: '10px' } }, g.lens.map((len) => {
+              const lenPreview = buildRodPreview(mk, base, len, curPowObj);
+              return h('button', bindPreview({
                 class: Math.abs(len - curLen) < 0.02 ? 'on' : '',
                 onclick: () => {
                   sfx.click();
                   setGear(mk, { len });
                   if (mk === game.modeId) refreshLiveRigIfSafe();
                   pendingBounceStep = 'rods';
+                  featuredPreview = lenPreview;
                   paint();
                 }
-              }, `${len.toFixed(len < 1 ? 2 : 1)} m`))));
+              }, lenPreview), `${len.toFixed(len < 1 ? 2 : 1)} m`);
+            }))
+          );
         }
 
         const list = tab === 'mine'

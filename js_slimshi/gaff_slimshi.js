@@ -1,28 +1,33 @@
-/* Offshore big-game landing tools: Sea Gaff (船钩) & Pelagic Harpoon + Tail-Rope Rig (铜镖鱼叉与尾绳套件).
+/* Offshore big-game landing tools: Sea Gaff (船钩) & Luxury Ti-Gold 3K Carbon Trident Rig (钛金碳纤三叉戟 / 流金钛翼三叉起鱼杆).
 
    Regulatory & sporting basis (HANDOVER §6.2 / U.S. 50 CFR 635.19):
-   Used exclusively on saltwater gamefish already hooked on rod & reel and played to boatside:
+   Used exclusively on saltwater & trophy gamefish already hooked on rod & reel and played to boatside/bankside:
    - createSeaGaff(): for 8–45 kg offshore/reef fish (yellowtail, amberjack, grouper, mahi-mahi,
      skipjack). Anodised marine-blue/gunmetal tapered composite shaft, dual X-flock EVA grips,
      machined gimbal butt with wrist lanyard, branded ferrule collar, and a cold-forged 316
      stainless steel hook with variable bevelled section, needle taper and micro-barb.
-   - createHarpoonRig(): for > 45 kg pelagic giants (bluefin tuna, marlin/billfish) secured
-     alongside the hull rather than hoisted onto the deck. Teak/carbon cockpit harpoon pole,
-     weighted naval-brass shank, detachable phosphor-bronze toggle dart, braided Kevlar dart
-     line, heavy 3-strand marine tail noose round the caudal peduncle, and a stainless gunwale
-     horn cleat with figure-eight locking wraps.
+   - createHarpoonRig(): Luxury Shimano/Saltiga-grade Ti-Gold & 3K Carbon Offshore Trident for
+     trophy & pelagic giants secured alongside the hull or bankside. Tapered 3K cross-woven Toray
+     carbon shaft, CNC diamond-knurled champagne-gold & deep ocean-sapphire locking collars,
+     sculpted quick-release sapphire/316L trident manifold block, three cold-forged TiN champagne
+     titanium-gold + mirror-316L fluted prongs with recessed micro-barbs, gold-cyan braided
+     Spectra recovery tether, tail-cinch loop, and pre-warmed 3D strike/water-crown/cavitation VFX.
 
    Every static geometry and shared procedural texture carries `userData.shared = true` so
    shader warmup and scene disposal never reallocate or drop shared GPU assets. */
 
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from './core_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import {
+  applyCustomMap, applyOptionalCustomStem, customNormalTex, customCutoutAlphaTex
+} from './customtex_slimshi.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-const V = Array.from({ length: 32 }, () => new THREE.Vector3());
-const Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), Q3 = new THREE.Quaternion();
-const M0 = new THREE.Matrix4(), M1 = new THREE.Matrix4();
+const V = Array.from({ length: 48 }, () => new THREE.Vector3());
+const Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), Q3 = new THREE.Quaternion(), Q4 = new THREE.Quaternion();
+const M0 = new THREE.Matrix4(), M1 = new THREE.Matrix4(), M2 = new THREE.Matrix4();
+const S0 = new THREE.Vector3();
+const E0 = new THREE.Euler();
 
 function sharedGeo(g) {
   if (g) g.userData = { ...g.userData, shared: true };
@@ -132,39 +137,70 @@ function gaffNameplateTex() {
   });
 }
 
-function harpoonWoodCarbonTex() {
-  return onceTex('harpoon-pole', () => {
+function tridentCarbonTex() {
+  return onceTex('trident-carbon-pole', () => {
     const W = 512, H = 128;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
     const gr = g.createLinearGradient(0, 0, W, 0);
-    gr.addColorStop(0.0, '#181a1d');   // front carbon reinforcement socket
-    gr.addColorStop(0.16, '#1e2124');
-    gr.addColorStop(0.20, '#6e4726');  // varnished marine ash/teak shaft
-    gr.addColorStop(0.55, '#865830');
-    gr.addColorStop(0.84, '#6b4423');
-    gr.addColorStop(0.88, '#1b1e21');  // rear carbon wrap
-    gr.addColorStop(1.0, '#16181b');
+    gr.addColorStop(0.0, '#131b26');   // sapphire-graphite nose reinforcement
+    gr.addColorStop(0.14, '#18283c');
+    gr.addColorStop(0.24, '#1a2029');  // 3K Toray cross-woven carbon blank
+    gr.addColorStop(0.58, '#202733');
+    gr.addColorStop(0.84, '#182230');
+    gr.addColorStop(1.0, '#131820');
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
-    // Wood grain fibres along x (the pole axis)
-    for (let i = 0; i < 220; i++) {
-      const y = Math.random() * H;
-      g.strokeStyle = `rgba(${i % 3 ? '36,20,8' : '185,135,82'},${0.06 + Math.random() * 0.10})`;
-      g.lineWidth = 0.8 + Math.random() * 1.8;
-      g.beginPath();
-      g.moveTo(W * 0.18, y);
-      g.bezierCurveTo(W * 0.4, y + (Math.random() - 0.5) * 6, W * 0.65, y + (Math.random() - 0.5) * 6, W * 0.86, y);
-      g.stroke();
-    }
-    // Woven carbon-fibre bands at ends
-    g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 1.4;
-    for (const [x0, x1] of [[0, W * 0.19], [W * 0.86, W]]) {
-      for (let x = x0 - 32; x < x1 + 32; x += 7) {
-        g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 32, H); g.stroke();
+    // Crisp 3K 2x2 twill & X-wrap helical carbon ribbon weave
+    for (let y = 0; y < H; y += 8) {
+      for (let x = 0; x < W; x += 8) {
+        const alt = ((x >> 3) + (y >> 3)) & 1;
+        g.fillStyle = alt ? 'rgba(210,228,255,0.065)' : 'rgba(6,10,16,0.24)';
+        g.fillRect(x, y, 7, 3.5);
+        g.fillStyle = alt ? 'rgba(8,12,18,0.22)' : 'rgba(186,212,246,0.055)';
+        g.fillRect(x, y + 4, 7, 3.5);
       }
+    }
+    g.strokeStyle = 'rgba(116,174,242,0.09)'; g.lineWidth = 1.5;
+    for (let x = -H; x < W + H; x += 18) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H, H); g.stroke();
+      g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke();
+    }
+    // Champagne-gold & ocean-sapphire accent pinstripes near nose & butt
+    for (const xp of [W * 0.13, W * 0.87]) {
+      g.fillStyle = 'rgba(34,106,196,0.55)'; g.fillRect(xp - 5, 0, 10, H);
+      g.fillStyle = 'rgba(228,188,96,0.75)'; g.fillRect(xp - 1.5, 0, 3, H);
     }
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  });
+}
+const harpoonWoodCarbonTex = tridentCarbonTex;
+
+function tridentNameplateTex() {
+  return onceTex('trident-plate', () => {
+    const W = 512, H = 128;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0.0, '#0d1e36');
+    gr.addColorStop(0.5, '#163864');
+    gr.addColorStop(1.0, '#0b192d');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#e2b857';
+    g.fillRect(0, 5, W, 5); g.fillRect(0, 14, W, 2);
+    g.fillRect(0, H - 10, W, 5); g.fillRect(0, H - 16, W, 2);
+    g.fillStyle = '#f4d98c';
+    g.font = '700 32px Georgia, "Times New Roman", serif';
+    g.textBaseline = 'middle';
+    g.fillText('FIDA · SALTIGA CUSTOM', 24, H * 0.43);
+    g.fillStyle = 'rgba(182,228,255,0.92)';
+    g.font = '600 19px "Menlo", monospace';
+    g.fillText('TiN GOLD · 3K CARBON TRIDENT', 26, H * 0.73);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
     return t;
@@ -176,22 +212,31 @@ function braidedRopeTex(kind = 'manila') {
     const SZ = 128;
     const c = document.createElement('canvas'); c.width = c.height = SZ;
     const g = c.getContext('2d');
-    const base = kind === 'kevlar' ? '#c8b45a' : '#dfd6c2';
-    const dark = kind === 'kevlar' ? '#584e22' : '#8c8068';
-    const hi = kind === 'kevlar' ? '#efe298' : '#f7f3ea';
-    g.fillStyle = base; g.fillRect(0, 0, SZ, SZ);
-    // 3-strand / braided diagonal lays
-    for (let k = -SZ; k < SZ * 2; k += 16) {
-      g.strokeStyle = dark; g.lineWidth = 5;
-      g.beginPath(); g.moveTo(0, k); g.lineTo(SZ, k + 48); g.stroke();
-      g.strokeStyle = hi; g.lineWidth = 3.5;
-      g.beginPath(); g.moveTo(0, k + 6); g.lineTo(SZ, k + 54); g.stroke();
-    }
-    if (kind === 'kevlar') {
-      // Black tracer flecks typical of offshore Kevlar/Spectra dart cord
-      g.fillStyle = 'rgba(24,28,22,0.55)';
+    if (kind === 'spectra') {
+      // High-visibility champagne-gold & ice-cyan 8-carrier braided Spectra/Dyneema tether
+      g.fillStyle = '#dfc068'; g.fillRect(0, 0, SZ, SZ);
+      for (let k = -SZ; k < SZ * 2; k += 16) {
+        g.strokeStyle = '#9c7828'; g.lineWidth = 4.6;
+        g.beginPath(); g.moveTo(0, k); g.lineTo(SZ, k + 48); g.stroke();
+        g.strokeStyle = '#fff0b8'; g.lineWidth = 3.2;
+        g.beginPath(); g.moveTo(0, k + 5); g.lineTo(SZ, k + 53); g.stroke();
+        g.strokeStyle = '#3cc8f8'; g.lineWidth = 3.0;
+        g.beginPath(); g.moveTo(SZ, k + 2); g.lineTo(0, k + 50); g.stroke();
+      }
+      g.fillStyle = 'rgba(20,92,168,0.48)';
       for (let y = 0; y < SZ; y += 16) {
         for (let x = ((y / 16) & 1) * 16; x < SZ; x += 32) g.fillRect(x, y, 6, 5);
+      }
+    } else {
+      const base = kind === 'kevlar' ? '#d8be64' : '#e6dcc6';
+      const dark = kind === 'kevlar' ? '#685824' : '#968668';
+      const hi = kind === 'kevlar' ? '#f5e8a4' : '#faf6ee';
+      g.fillStyle = base; g.fillRect(0, 0, SZ, SZ);
+      for (let k = -SZ; k < SZ * 2; k += 16) {
+        g.strokeStyle = dark; g.lineWidth = 5;
+        g.beginPath(); g.moveTo(0, k); g.lineTo(SZ, k + 48); g.stroke();
+        g.strokeStyle = hi; g.lineWidth = 3.5;
+        g.beginPath(); g.moveTo(0, k + 6); g.lineTo(SZ, k + 54); g.stroke();
       }
     }
     const t = new THREE.CanvasTexture(c);
@@ -199,6 +244,152 @@ function braidedRopeTex(kind = 'manila') {
     t.repeat.set(2, 18);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
+    return t;
+  });
+}
+
+function vfxThrustStreakTex() {
+  return onceTex('vfx-trident-thrust', () => {
+    const W = 256, H = 256;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    // V=0 front leading gold edge -> V=0.35 bright aqua-gold -> V=1 feathered tail
+    const baseGr = g.createLinearGradient(0, H, 0, 0);
+    baseGr.addColorStop(0.0, 'rgba(255,232,158,0.0)');
+    baseGr.addColorStop(0.10, 'rgba(255,224,132,0.88)');
+    baseGr.addColorStop(0.38, 'rgba(110,236,255,0.56)');
+    baseGr.addColorStop(0.75, 'rgba(64,196,255,0.18)');
+    baseGr.addColorStop(1.0, 'rgba(32,140,220,0.0)');
+    g.fillStyle = baseGr;
+    g.fillRect(0, 0, W, H);
+    // Crisp longitudinal kinetic speed filaments around circumference U
+    for (let i = 0; i < 28; i++) {
+      const x = (i / 28) * W + ((i * 17) % 7);
+      const w = 1.5 + (i % 3) * 1.4;
+      const isGold = (i % 3) === 0;
+      const stGr = g.createLinearGradient(0, H, 0, 0);
+      stGr.addColorStop(0.0, 'rgba(255,255,255,0)');
+      stGr.addColorStop(0.14, isGold ? 'rgba(255,236,164,0.95)' : 'rgba(180,248,255,0.90)');
+      stGr.addColorStop(0.68, isGold ? 'rgba(242,196,92,0.34)' : 'rgba(72,212,255,0.30)');
+      stGr.addColorStop(1.0, 'rgba(255,255,255,0)');
+      g.fillStyle = stGr;
+      g.fillRect(x % W, 0, w, H);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+}
+
+function vfxWaterCrownTex() {
+  return onceTex('vfx-trident-crown', () => {
+    const W = 512, H = 256;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    const spikes = 14;
+    // Draw translucent turquoise-white water sheet rising from bottom (y=H) to scalloped coronet tips
+    for (let x = 0; x < W; x++) {
+      const u = (x / W) * spikes * Math.PI * 2;
+      const spike = Math.pow(0.5 + 0.5 * Math.cos(u), 1.8);
+      const sub = Math.pow(0.5 + 0.5 * Math.cos(u * 2 + 0.9), 2.4) * 0.32;
+      const crestH = (0.46 + 0.42 * spike + sub * 0.12) * H;
+      const yTop = H - crestH;
+      const colGr = g.createLinearGradient(0, H, 0, yTop);
+      colGr.addColorStop(0.0, 'rgba(148,232,252,0.12)');
+      colGr.addColorStop(0.26, 'rgba(208,246,255,0.68)');
+      colGr.addColorStop(0.76, 'rgba(246,252,255,0.92)');
+      colGr.addColorStop(0.94, 'rgba(255,246,214,0.96)');
+      colGr.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      g.fillStyle = colGr;
+      g.fillRect(x, yTop, 1.2, crestH);
+    }
+    // Detached crown rim droplets & lacy foam perforations
+    for (let s = 0; s < spikes; s++) {
+      const cx = ((s + 0.0) / spikes) * W;
+      const bx = (((s + 0.5) / spikes) * W) % W;
+      g.fillStyle = 'rgba(255,252,240,0.96)';
+      g.beginPath(); g.arc(cx % W, H * 0.09, 4.4, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc((cx + 5) % W, H * 0.16, 2.8, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(228,250,255,0.86)';
+      g.beginPath(); g.arc(bx, H * 0.30, 3.1, 0, Math.PI * 2); g.fill();
+    }
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 85; i++) {
+      const hx = ((i * 73) % W);
+      const hy = H * (0.36 + ((i * 41) % 52) / 100);
+      const rx = 2.5 + (i % 5) * 1.8;
+      const ry = rx * 1.45;
+      g.fillStyle = `rgba(0,0,0,${0.22 + (i % 4) * 0.14})`;
+      g.beginPath(); g.ellipse(hx, hy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+}
+
+function vfxImpactHaloTex() {
+  return onceTex('vfx-trident-halo', () => {
+    const SZ = 256;
+    const c = document.createElement('canvas'); c.width = c.height = SZ;
+    const g = c.getContext('2d');
+    const half = SZ * 0.5;
+    const gr = g.createRadialGradient(half, half, 0, half, half, half);
+    gr.addColorStop(0.0, 'rgba(255,246,204,0.96)');
+    gr.addColorStop(0.22, 'rgba(248,208,108,0.72)');
+    gr.addColorStop(0.48, 'rgba(72,232,245,0.48)');
+    gr.addColorStop(0.76, 'rgba(38,168,224,0.18)');
+    gr.addColorStop(1.0, 'rgba(18,96,164,0.0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, SZ, SZ);
+    // Crisp concentric shockwave caustic ring
+    g.strokeStyle = 'rgba(225,252,255,0.58)';
+    g.lineWidth = 4.5;
+    g.beginPath(); g.arc(half, half, half * 0.62, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(255,226,142,0.42)';
+    g.lineWidth = 2.4;
+    g.beginPath(); g.arc(half, half, half * 0.38, 0, Math.PI * 2); g.stroke();
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+}
+
+function vfxShockFoamRingTex() {
+  return onceTex('vfx-trident-foam-ring', () => {
+    const SZ = 256;
+    const c = document.createElement('canvas'); c.width = c.height = SZ;
+    const g = c.getContext('2d');
+    const half = SZ * 0.5;
+    g.clearRect(0, 0, SZ, SZ);
+    const gr = g.createRadialGradient(half, half, half * 0.34, half, half, half * 0.98);
+    gr.addColorStop(0.0, 'rgba(120,228,250,0.0)');
+    gr.addColorStop(0.32, 'rgba(162,240,255,0.34)');
+    gr.addColorStop(0.68, 'rgba(244,252,255,0.92)');
+    gr.addColorStop(0.86, 'rgba(255,244,208,0.78)');
+    gr.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(half, half, half * 0.98, 0, Math.PI * 2); g.fill();
+    // Organic seafoam lace filaments around azimuth
+    for (let i = 0; i < 64; i++) {
+      const a0 = (i / 64) * Math.PI * 2;
+      const r0 = half * (0.56 + ((i * 19) % 28) / 100);
+      const x = half + Math.cos(a0) * r0;
+      const y = half + Math.sin(a0) * r0;
+      g.fillStyle = (i % 5 === 0) ? 'rgba(255,240,192,0.82)' : 'rgba(255,255,255,0.85)';
+      g.beginPath(); g.arc(x, y, 2.2 + (i % 3) * 1.5, 0, Math.PI * 2); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
     return t;
   });
 }
@@ -600,6 +791,7 @@ export function createSeaGaff({ shaftLen = 1.82, maxReach = 2.55 } = {}) {
 
   const gaff = {
     group: root,
+    root,
     maxReach,
     shaftLen,
     hookSeatLocal: hook.hookSeatLocal.clone(),

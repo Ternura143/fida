@@ -37,6 +37,8 @@ const SPOT_NEIGHBORS = {
 const loader = new GLTFLoader();
 const cache = new Map();          // name -> Promise<gltf scene>
 const ready = new Map();          // name -> scene once loaded
+const failed = new Set();         // name -> settled with error so warmup never deadlocks
+const inFlightFrac = new Map();   // name -> 0..0.95 byte download progress
 
 export function preloadScans() { return Promise.all(FILES.map((f) => load(f).catch(() => null))); }
 function scansForSpot(spotId) {
@@ -73,17 +75,33 @@ export function queueIdleScanWarmup(spotId) {
 }
 function load(name) {
   if (!cache.has(name)) {
-    cache.set(name, new Promise((res, rej) => loader.load(ROOT + name + '_slimshi.glb', (g) => {
-      g.scene.traverse((o) => {
-        if (!o.isMesh) return;
-        o.castShadow = true; o.receiveShadow = true;
-        if (o.geometry) o.geometry.userData.shared = true;
-        // the scan's maps are loaded once and shared by every swim: never freed on unload
-        for (const m of [].concat(o.material)) for (const k in m) if (m[k] && m[k].isTexture) m[k].userData.shared = true;
-      });
-      ready.set(name, g.scene);
-      res(g.scene);
-    }, undefined, rej)));
+    cache.set(name, new Promise((res, rej) => loader.load(
+      ROOT + name + '_slimshi.glb',
+      (g) => {
+        inFlightFrac.delete(name);
+        failed.delete(name);
+        g.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = true; o.receiveShadow = true;
+          if (o.geometry) o.geometry.userData.shared = true;
+          // the scan's maps are loaded once and shared by every swim: never freed on unload
+          for (const m of [].concat(o.material)) for (const k in m) if (m[k] && m[k].isTexture) m[k].userData.shared = true;
+        });
+        ready.set(name, g.scene);
+        res(g.scene);
+      },
+      (ev) => {
+        if (ev && ev.lengthComputable && ev.total > 0) {
+          inFlightFrac.set(name, Math.min(0.95, Math.max(0, ev.loaded / ev.total)));
+        }
+      },
+      (err) => {
+        inFlightFrac.delete(name);
+        failed.add(name);
+        cache.delete(name);
+        rej(err);
+      }
+    )));
   }
   return cache.get(name);
 }
@@ -257,7 +275,23 @@ export function scanScatter(name, points, { shadow = false } = {}) {
   });
   return group;
 }
-export function scanReady(spotId = null) {
+export function scanWarmProgress(spotId = null) {
   const wanted = spotId ? scansForSpot(spotId) : FILES;
-  return wanted.every((f) => ready.has(f));
+  const total = wanted.length;
+  if (!total) return { done: 0, total: 0, ready: true, fraction: 1 };
+  let done = 0;
+  let partial = 0;
+  for (const f of wanted) {
+    if (ready.has(f) || failed.has(f)) done++;
+    else partial += inFlightFrac.get(f) || 0;
+  }
+  return {
+    done,
+    total,
+    ready: done >= total,
+    fraction: Math.min(1, (done + partial) / total)
+  };
+}
+export function scanReady(spotId = null) {
+  return scanWarmProgress(spotId).ready;
 }

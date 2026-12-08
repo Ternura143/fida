@@ -175,7 +175,7 @@ function descriptorBadges(desc = {}) {
   if (desc.family === 'landing') {
     out.eyebrow = 'LANDING TOOL';
     out.primary = desc.title || 'LANDING';
-    out.secondary = meta.kind === 'net' ? 'SILICONE CRADLE' : meta.kind === 'gaff' ? '316 GAFF' : meta.kind === 'harpoon' ? 'BRONZE HARPOON' : 'NET / GAFF / HARPOON';
+    out.secondary = meta.kind === 'net' ? 'SILICONE CRADLE' : meta.kind === 'gaff' ? '316 GAFF' : meta.kind === 'harpoon' ? 'TI-GOLD TRIDENT' : 'NET / GAFF / TRIDENT';
     return out;
   }
   out.primary = desc.title || '';

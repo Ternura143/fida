@@ -447,6 +447,36 @@ export function createAquarium(engine) {
   win.position.set(-4.57, 2.05, 0.8); win.rotation.y = Math.PI / 2;
   tankGroup.add(backWall, leftWall, win);
 
+  // Ambient East Asian gallery wall mural behind the tank stand (softly blended into room wall)
+  const uGalleryMuralReady = { value: 0 };
+  const galleryWallMuralMat = new THREE.MeshBasicMaterial({
+    color: 0xd8cfc2,
+    transparent: true,
+    opacity: 0.44,
+    depthWrite: false
+  });
+  applyCustomMap(galleryWallMuralMat, 'map', 'indoor_giant_tank_backwall_mural_slimshi.jpg', {
+    repeat: [1, 1], srgb: true, clampEdge: true,
+    onApply: () => { uGalleryMuralReady.value = 1; }
+  });
+  galleryWallMuralMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uReady = uGalleryMuralReady;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGwUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvGwUv = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uReady;\nvarying vec2 vGwUv;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float gwEdgeX = smoothstep(0.0, 0.16, vGwUv.x) * smoothstep(1.0, 0.84, vGwUv.x);
+        float gwEdgeY = smoothstep(0.0, 0.14, vGwUv.y) * smoothstep(1.0, 0.86, vGwUv.y);
+        diffuseColor.a *= uReady * gwEdgeX * gwEdgeY;`);
+  };
+  galleryWallMuralMat.customProgramCacheKey = () => 'aq-gallery-wall-mural-r1';
+  const galleryWallMural = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 3.85), galleryWallMuralMat);
+  galleryWallMural.position.set(0, 2.08, -1.636);
+  markNoAO(galleryWallMural);
+  tankGroup.add(galleryWallMural);
+
   const lightRigMat = new THREE.MeshStandardMaterial({ color: 0xc3cbd3, roughness: 0.28, metalness: 0.88 });
   const lightGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.97, 0.92) });
   const lightCoolGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.80, 0.91, 1.0) });
@@ -495,28 +525,32 @@ export function createAquarium(engine) {
   stand.position.y = (TANK.y - 0.02) / 2; stand.castShadow = stand.receiveShadow = true;
   tankGroup.add(stand);
 
-  // Back-wall mural inside tank back glass
+  // Back-wall mural inside tank back glass (framed onto moonlit water depth & veiled so 3D fish silhouettes pop!)
   let muralLoaded = false;
+  const uMuralVeilCol = { value: new THREE.Color(0x183c38) };
   const bgMuralMat = new THREE.MeshBasicMaterial({ color: 0x264844 });
-  applyCustomMap(bgMuralMat, 'map', 'aquarium_rock_root_bg_slimshi.jpg', {
-    repeat: [1, 1], srgb: true, clampEdge: true,
-    onApply: (m) => { muralLoaded = true; m.color.setHex(aq.waterType === 'salt' ? 0x7cb8ee : 0xd8ece8); }
+  applyCustomMap(bgMuralMat, 'map', 'indoor_giant_tank_backwall_mural_slimshi.jpg', {
+    repeat: [0.60, 0.52], center: [0.60, 0.78], srgb: true, clampEdge: true,
+    onApply: (m) => { muralLoaded = true; m.color.setHex(aq.waterType === 'salt' ? 0x8cc2f2 : 0xd4eae6); }
   });
   bgMuralMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uVeilCol = uMuralVeilCol;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vMuralUv;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMuralUv = uv;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vMuralUv;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uVeilCol;\nvarying vec2 vMuralUv;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float sideV = smoothstep(0.02, 0.20, vMuralUv.x) * smoothstep(0.98, 0.80, vMuralUv.x);
-        float topV = smoothstep(0.00, 0.12, vMuralUv.y) * smoothstep(1.00, 0.86, vMuralUv.y);
-        float depthFade = 0.82 + 0.20 * smoothstep(0.10, 0.88, vMuralUv.y);
-        float vignette = mix(0.68, 1.0, sideV * topV);
-        diffuseColor.rgb *= depthFade * vignette;
-        diffuseColor.rgb += vec3(0.03, 0.04, 0.05) * pow(1.0 - vMuralUv.y, 2.2) * 0.18;`);
+        float sideV = smoothstep(0.02, 0.22, vMuralUv.x) * smoothstep(0.98, 0.78, vMuralUv.x);
+        float topV = smoothstep(0.00, 0.14, vMuralUv.y) * smoothstep(1.00, 0.85, vMuralUv.y);
+        float depthFade = 0.76 + 0.22 * smoothstep(0.10, 0.88, vMuralUv.y);
+        float vignette = mix(0.62, 1.0, sideV * topV);
+        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 calmRgb = mix(vec3(lum), diffuseColor.rgb, 0.78) * 0.76;
+        diffuseColor.rgb = mix(calmRgb, uVeilCol, 0.34) * depthFade * vignette;
+        diffuseColor.rgb += vec3(0.03, 0.05, 0.06) * pow(vMuralUv.y, 2.0) * 0.16;`);
   };
-  bgMuralMat.customProgramCacheKey = () => 'aq-bg-mural-r2';
+  bgMuralMat.customProgramCacheKey = () => 'aq-bg-mural-r3';
   const bgMural = new THREE.Mesh(new THREE.PlaneGeometry(TANK.w - 0.02, TANK.h - 0.04), bgMuralMat);
   bgMural.position.set(0, TANK.y + TANK.h * 0.5, -TANK.d / 2 + 0.008);
   markNoAO(bgMural);
@@ -957,6 +991,50 @@ export function createAquarium(engine) {
   patio.receiveShadow = patio.castShadow = true;
   pondGroup.add(patio);
 
+  // Moon-Gate & Courtyard Distant Night Vista Cyclorama ('private_pond_moon_gate_scene_slimshi.jpg')
+  const uPondVistaReady = { value: 0 };
+  const uPondVistaTint = { value: new THREE.Color(0xf5eee2) };
+  const pondVistaGeo = new THREE.CylinderGeometry(5.55, 5.55, 3.55, 64, 1, true, Math.PI * 0.54, Math.PI * 0.92);
+  const pvUv = pondVistaGeo.attributes.uv;
+  for (let i = 0; i < pvUv.count; i++) {
+    pvUv.setX(i, 1 - pvUv.getX(i));
+  }
+  pvUv.needsUpdate = true;
+  pondVistaGeo.scale(1, 1, 0.68);
+  pondVistaGeo.userData.shared = true;
+  const pondVistaMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false
+  });
+  applyCustomMap(pondVistaMat, 'map', 'private_pond_moon_gate_scene_slimshi.jpg', {
+    repeat: [1, 1], srgb: true, clampEdge: true,
+    onApply: () => { uPondVistaReady.value = 1; }
+  });
+  pondVistaMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uVistaReady = uPondVistaReady;
+    sh.uniforms.uVistaTint = uPondVistaTint;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vVistaUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvVistaUv = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uVistaReady;\nuniform vec3 uVistaTint;\nvarying vec2 vVistaUv;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float hEdge = smoothstep(0.0, 0.14, vVistaUv.x) * smoothstep(1.0, 0.86, vVistaUv.x);
+        float bEdge = smoothstep(0.0, 0.14, vVistaUv.y);
+        float tEdge = smoothstep(1.0, 0.84, vVistaUv.y);
+        diffuseColor.rgb *= uVistaTint;
+        diffuseColor.a *= uVistaReady * hEdge * bEdge * tEdge;`);
+  };
+  pondVistaMat.customProgramCacheKey = () => 'aq-pond-moongate-vista-r1';
+  const pondVista = new THREE.Mesh(pondVistaGeo, pondVistaMat);
+  pondVista.position.set(0, POND.yTop + 1.80, 0);
+  pondVista.renderOrder = 1;
+  markNoAO(pondVista);
+  pondGroup.add(pondVista);
+
   // Waterside weathered timber deck + Hinoki Banquet Table for cooked dishes!
   const deckMat = woodMat(1.2, 0x8c7358);
   applyCustomMap(deckMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [2, 2], srgb: true });
@@ -1314,7 +1392,10 @@ export function createAquarium(engine) {
     waterBox.material.opacity = isSalt ? 0.085 : 0.072;
     tankSurface.material.color.setHex(isSalt ? 0x9ed8ff : 0xc2ece8);
     tankSurface.material.opacity = isSalt ? 0.18 : 0.15;
-    bgMuralMat.color.setHex(muralLoaded ? (isSalt ? 0x7cb8ee : 0xd8ece8) : (isSalt ? 0x16385c : 0x264844));
+    bgMuralMat.color.setHex(muralLoaded ? (isSalt ? 0x8cc2f2 : 0xd4eae6) : (isSalt ? 0x16385c : 0x264844));
+    uMuralVeilCol.value.setHex(isSalt ? 0x0e2a4a : 0x163632);
+    uPondVistaTint.value.setHex(isSalt ? 0xb8d4f0 : 0xf5eee2);
+    pondVistaMat.opacity = isSalt ? 0.78 : 0.92;
     tankLight.color.setHex(isSalt ? 0x86d0ff : 0xbceaff);
     tankLight.intensity = isSalt ? 7.1 : 6.2;
     tankCoolFill.color.setHex(isSalt ? 0x9ad8ff : 0xd4edff);

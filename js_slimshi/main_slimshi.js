@@ -2,6 +2,18 @@
 
 import * as THREE from 'three';
 import './appbridge_slimshi.js';
+
+if (typeof SVGElement !== 'undefined') {
+  const svgClsDesc = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'className');
+  if (svgClsDesc && svgClsDesc.configurable && typeof svgClsDesc.get === 'function' && !svgClsDesc.set) {
+    Object.defineProperty(SVGElement.prototype, 'className', {
+      configurable: true,
+      enumerable: svgClsDesc.enumerable,
+      get: svgClsDesc.get,
+      set(v) { this.setAttribute('class', v == null ? '' : String(v)); }
+    });
+  }
+}
 import { createEngine, createInput, bus, clamp, tex } from './core_slimshi.js';
 import { createGame } from './game_slimshi.js';
 import { createUI } from './ui_slimshi.js';
@@ -21,14 +33,22 @@ import { installQualityAdvisor } from './quality_advisor_slimshi.js';
 
 const params = new URLSearchParams(location.search);
 if (params.get('lang')) profile.settings.lang = params.get('lang');
+const qOverride = params.get('q');
+if (qOverride === 'low' || qOverride === 'medium' || qOverride === 'high' || qOverride === 'auto') {
+  profile.settings.quality = qOverride;
+}
 const markBootPhase = (phase) => {
   if (typeof window === 'undefined') return;
   window.__fidaBootPhase = phase;
-  const boot = document.querySelector('[data-boot-stub-slimshi]');
-  if (boot) {
-    boot.setAttribute('data-phase', phase);
-    boot.innerHTML = `正在预热钓场与渔具细节...<small>${phase}</small>`;
+  if (typeof window.__fidaNotifyBootPhase === 'function') {
+    window.__fidaNotifyBootPhase(phase);
   }
+  if (document.getElementById('boot')) {
+    document.querySelectorAll('[data-boot-stub-slimshi]').forEach((el) => el.remove());
+    return;
+  }
+  const boot = document.querySelector('[data-boot-stub-slimshi]');
+  if (boot) boot.setAttribute('data-phase', phase);
 };
 const idleYield = () => new Promise((resolve) => setTimeout(resolve, 0));
 markBootPhase('module-start');
@@ -36,13 +56,11 @@ const canvas = document.getElementById('gl');
 const initialSpot = params.get('spot') || profile.lastSpot || 'reservoir';
 const initialMode = params.get('mode') || profile.lastMode || 'tai';
 // Pick optimal quality UP FRONT before compiling shaders so we NEVER trigger a mid-gameplay MSAA recompile stall!
+// When quality === 'auto' (and no ?q=), default to 'medium' (均衡丝滑) so first-time entry is silky 60fps out of the box.
 function detectInitialQuality() {
   if (params.get('q')) return params.get('q');
   if (profile.settings.quality && profile.settings.quality !== 'auto') return profile.settings.quality;
-  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || Math.min(window.innerWidth, window.innerHeight) < 620;
-  if (mobile) return 'medium';
-  const cores = navigator.hardwareConcurrency || 4;
-  return cores >= 6 ? 'high' : 'medium';
+  return 'medium';
 }
 const startQuality = detectInitialQuality();
 markBootPhase('quality-picked');
@@ -62,16 +80,57 @@ function syncPerfHints() {
   setFishPerfHints({ mobile, fastPath, software: !!(engine.gpuProfile && engine.gpuProfile.isSoftware) });
 }
 syncPerfHints();
-// fetch every texture up front so a swim never shows untextured black on its first visit
-for (const n of ["bark_albedo_slimshi.jpg", "bark_normal_slimshi.jpg", "caustics_slimshi.jpg", "cloudnoise_slimshi.jpg", "concrete_albedo_slimshi.jpg", "concrete_normal_slimshi.jpg", "foam_slimshi.jpg", "grass_albedo_slimshi.jpg", "grass_card_slimshi.png", "grass_normal_slimshi.jpg", "ice_albedo_slimshi.jpg", "ice_normal_slimshi.jpg", "lakebed_albedo_slimshi.jpg", "lakebed_normal_slimshi.jpg", "leaves_autumn_card_slimshi.png", "leaves_card_slimshi.png", "lotus_leaf_slimshi.png", "mud_albedo_slimshi.jpg", "mud_normal_slimshi.jpg", "mud_rough_slimshi.jpg", "pine_card_slimshi.png", "reed_card_slimshi.png", "rock_albedo_slimshi.jpg", "rock_normal_slimshi.jpg", "sand_albedo_slimshi.jpg", "sand_normal_slimshi.jpg", "snow_albedo_slimshi.jpg", "snow_normal_slimshi.jpg", "water_normal_slimshi.jpg", "willow_card_slimshi.png", "wood_albedo_slimshi.jpg", "wood_normal_slimshi.jpg", "wood_rough_slimshi.jpg"]) tex(n, { srgb: !["bark_normal_slimshi.jpg", "caustics_slimshi.jpg", "cloudnoise_slimshi.jpg", "concrete_normal_slimshi.jpg", "foam_slimshi.jpg", "grass_normal_slimshi.jpg", "ice_normal_slimshi.jpg", "lakebed_normal_slimshi.jpg", "mud_normal_slimshi.jpg", "mud_rough_slimshi.jpg", "rock_normal_slimshi.jpg", "sand_normal_slimshi.jpg", "snow_normal_slimshi.jpg", "water_normal_slimshi.jpg", "wood_normal_slimshi.jpg", "wood_rough_slimshi.jpg"].includes(n) });
-// only pull the launch swim's scans up front; the rest stream in behind the curtain or on idle.
-// Kick off the launch spot scan stream early, but never block module evaluation on it.
-// The boot curtain already waits on `game.scanWarmStatus.ready`, so software renderers can
-// reach frame 0 quality detection immediately instead of stalling DOMContentLoaded.
-preloadScansForSpot(initialSpot).catch(() => null);
+const SHARED_TERRAIN_TEXTURES = [
+  'bark_albedo_slimshi.jpg', 'bark_normal_slimshi.jpg', 'caustics_slimshi.jpg', 'cloudnoise_slimshi.jpg',
+  'concrete_albedo_slimshi.jpg', 'concrete_normal_slimshi.jpg', 'foam_slimshi.jpg', 'grass_albedo_slimshi.jpg',
+  'grass_card_slimshi.png', 'grass_normal_slimshi.jpg', 'ice_albedo_slimshi.jpg', 'ice_normal_slimshi.jpg',
+  'lakebed_albedo_slimshi.jpg', 'lakebed_normal_slimshi.jpg', 'leaves_autumn_card_slimshi.png', 'leaves_card_slimshi.png',
+  'lotus_leaf_slimshi.png', 'mud_albedo_slimshi.jpg', 'mud_normal_slimshi.jpg', 'mud_rough_slimshi.jpg',
+  'pine_card_slimshi.png', 'reed_card_slimshi.png', 'rock_albedo_slimshi.jpg', 'rock_normal_slimshi.jpg',
+  'sand_albedo_slimshi.jpg', 'sand_normal_slimshi.jpg', 'snow_albedo_slimshi.jpg', 'snow_normal_slimshi.jpg',
+  'water_normal_slimshi.jpg', 'willow_card_slimshi.png', 'wood_albedo_slimshi.jpg', 'wood_normal_slimshi.jpg',
+  'wood_rough_slimshi.jpg'
+];
+const SHARED_TERRAIN_LINEAR = new Set([
+  'bark_normal_slimshi.jpg', 'caustics_slimshi.jpg', 'cloudnoise_slimshi.jpg', 'concrete_normal_slimshi.jpg',
+  'foam_slimshi.jpg', 'grass_normal_slimshi.jpg', 'ice_normal_slimshi.jpg', 'lakebed_normal_slimshi.jpg',
+  'mud_normal_slimshi.jpg', 'mud_rough_slimshi.jpg', 'rock_normal_slimshi.jpg', 'sand_normal_slimshi.jpg',
+  'snow_normal_slimshi.jpg', 'water_normal_slimshi.jpg', 'wood_normal_slimshi.jpg', 'wood_rough_slimshi.jpg'
+]);
+let terrainTexCursor = 0;
+let terrainTexTimer = 0;
+function requestOneTerrainTex(name) {
+  tex(name, { srgb: !SHARED_TERRAIN_LINEAR.has(name) });
+}
+function ensureSharedTerrainTextures() {
+  if (terrainTexTimer) {
+    clearTimeout(terrainTexTimer);
+    terrainTexTimer = 0;
+  }
+  while (terrainTexCursor < SHARED_TERRAIN_TEXTURES.length) {
+    requestOneTerrainTex(SHARED_TERRAIN_TEXTURES[terrainTexCursor++]);
+  }
+}
+function warmSharedTerrainTextures({ delayMs = 250, batchSize = 4, stepMs = 60 } = {}) {
+  if (terrainTexCursor >= SHARED_TERRAIN_TEXTURES.length || terrainTexTimer) return;
+  const pump = () => {
+    terrainTexTimer = 0;
+    const end = Math.min(SHARED_TERRAIN_TEXTURES.length, terrainTexCursor + batchSize);
+    while (terrainTexCursor < end) {
+      requestOneTerrainTex(SHARED_TERRAIN_TEXTURES[terrainTexCursor++]);
+    }
+    if (terrainTexCursor < SHARED_TERRAIN_TEXTURES.length) {
+      terrainTexTimer = setTimeout(pump, stepMs);
+    }
+  };
+  terrainTexTimer = setTimeout(pump, delayMs);
+}
+// only pull the launch swim's scans up front when ?go=1 is set; the rest stream in behind the curtain or on idle.
+if (params.has('go')) preloadScansForSpot(initialSpot).catch(() => null);
 const input = createInput(canvas);
 markBootPhase('input-ready');
 const game = createGame(engine, input);
+game.onBeforeSpotLoad = () => ensureSharedTerrainTextures();
 markBootPhase('game-ready');
 const ui = createUI(game, engine);
 markBootPhase('ui-ready');
@@ -159,7 +218,8 @@ function bootInitialSpot() {
   queueIdleScanWarmup(initialSpot);
   markBootPhase('spot-load-done');
 }
-setTimeout(bootInitialSpot, 0);
+const directGo = params.has('go');
+if (directGo) bootInitialSpot();
 bus.on('spot-loaded', ({ spot }) => {
   if (spot && spot.id) queueIdleScanWarmup(spot.id);
 });
@@ -171,11 +231,9 @@ window.addEventListener('keydown', firstGesture);
 const manual = params.has('manual');
 let last = performance.now();
 const bootStartAt = performance.now();
-let frames = 0, bootShown = true, bootSmoothStreak = 0, bootSweepIdx = 0;
-const BOOT_YAW_SWEEP = [-0.68, 0.68, -0.28, 0.28, 0];
-const BOOT_MIN_MS = 1500;
-const BOOT_SOFT_MS = 2600;
-const BOOT_HARD_MS = 28000;
+let frames = 0, bootShown = true;
+const BOOT_TITLE_MIN_MS = 180;
+const BOOT_TITLE_HARD_MS = 800;
 let autoT = 0, autoN = 0, autoSum = 0, autoWorkSum = 0, autoCooldown = 0;
 let curtainProbeT = 0, curtainProbeN = 0, curtainProbeWork = 0, curtainProbeLocked = false, curtainGatePrev = true;
 const isAutoQuality = () => profile.settings.quality === 'auto' && !params.has('q');
@@ -186,168 +244,138 @@ bus.on('quality', () => {
 });
 window.addEventListener('resize', syncPerfHints, { passive: true });
 
-function customReadyForBoot(ct, bootElapsed) {
-  void bootElapsed;
-  return !ct || !!ct.ready;
-}
-
-function warmupReadyForBoot(wst, bootElapsed) {
-  void bootElapsed;
-  return !wst || !!wst.ready;
-}
-
-function thumbsReadyForBoot() {
-  return !ui.thumbsReady || ui.thumbsReady();
-}
-
-function scansReadyForBoot(scanStatus) {
-  return !scanStatus || scanStatus.ready !== false;
-}
-
 function frame(now, fixedDt = null, draw = true) {
-  const rawDt = (now - last) / 1000;
-  const dt = fixedDt != null ? fixedDt : Math.min(0.05, Math.max(0.0005, rawDt));
-  last = now;
-  const t0 = performance.now();
-  const bootElapsed = now - bootStartAt;
-  const scanWarmReady = scansReadyForBoot(game.scanWarmStatus);
-
-  if (!bootShown && game.warmup) game.warmingCurtain = !(game.warmup.status.ready && scanWarmReady);
-  const warmGate = bootShown || game.warmingCurtain;
-  if (warmGate !== curtainGatePrev) {
-    curtainGatePrev = warmGate;
-    curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0; curtainProbeLocked = false;
-  }
-  const deferRuntimeMutations = !warmGate && (game.state === 'play' || game.state === 'reveal');
-  setCustomTexMutationDefer(deferRuntimeMutations);
-  setFishAssetMutationDefer(deferRuntimeMutations);
-  flushCustomTexDecodeWork({ budgetMs: warmGate ? 7 : 2.2, maxTasks: warmGate ? 6 : 1 });
-  if (warmGate) {
-    flushDeferredFishAssetWork({ budgetMs: 8, maxTasks: 12 });
-    flushDeferredCustomTexMutations(24);
-  } else {
-    flushDeferredFishAssetWork({ budgetMs: 2.5, maxTasks: 2 });
-    flushDeferredCustomTexMutations(4);
-  }
-  flushCustomTexGPU(engine.renderer, warmGate ? 24 : 4);
-  if (game.warmup && !game.warmup.status.ready) {
-    const passes = warmGate ? 12 : 1;
-    const stepDt = warmGate ? 0.0065 : 0.003;
-    for (let i = 0; i < passes && !game.warmup.status.ready; i++) game.warmup.update(stepDt);
-  }
-
-  if (bootShown) {
-    game.warmingCurtain = true;
-    const ct = customTexStatus();
-    const wst = game.warmup && game.warmup.status;
-    const scanBootReady = scansReadyForBoot(game.scanWarmStatus);
-    const tw = ui.thumbWarmState || { total: 0, done: 0, ready: true };
-    const customBootReady = customReadyForBoot(ct, bootElapsed);
-    const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
-    const thumbBootReady = thumbsReadyForBoot();
-    const scanBootFrac = scanBootReady ? 1 : 0.22;
-    const customBootFrac = ct.ready ? 1 : (ct.total > 0 ? clamp(ct.done / ct.total, 0, 0.98) : clamp(bootElapsed / BOOT_SOFT_MS, 0.25, 0.9));
-    const warmBootFrac = !wst ? 1 : wst.ready ? 1 : (wst.looksTotal > 0 ? clamp(wst.looksDone / wst.looksTotal, 0, 0.96) : clamp(bootElapsed / BOOT_SOFT_MS, 0.2, 0.9));
-    const thumbBootFrac = tw.ready ? 1 : (tw.total > 0 ? clamp(tw.done / tw.total, 0, 0.98) : 1);
-    const baseDone = loadedOnce ? 1 : 0.45;
-    if (loadedOnce && scanBootReady && customBootReady && warmBootReady && thumbBootReady && bootSweepIdx < BOOT_YAW_SWEEP.length) {
-      game.preBakeYaw = BOOT_YAW_SWEEP[bootSweepIdx++];
-      engine.renderer.shadowMap.needsUpdate = true;
-    } else {
-      game.preBakeYaw = null;
+  try {
+    const rawDt = (now - last) / 1000;
+    const dt = fixedDt != null ? fixedDt : Math.min(0.05, Math.max(0.0005, rawDt));
+    last = now;
+    const t0 = performance.now();
+    const bootElapsed = now - bootStartAt;
+    const curtainOpen = !!(ui.isCurtainOpen && ui.isCurtainOpen());
+    const screenCovered = bootShown || curtainOpen;
+    game.warmingCurtain = curtainOpen;
+    const warmGate = screenCovered;
+    if (warmGate !== curtainGatePrev) {
+      curtainGatePrev = warmGate;
+      curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0; curtainProbeLocked = false;
     }
-    const sweepFrac = bootSweepIdx / BOOT_YAW_SWEEP.length;
-    const overall = clamp(baseDone * 0.18 + scanBootFrac * 0.14 + customBootFrac * 0.22 + warmBootFrac * 0.23 + thumbBootFrac * 0.10 + sweepFrac * 0.13, 0.05, 0.99);
-    if (ui.bootDetail) {
-      if (!loadedOnce) ui.bootDetail(overall, '正在载入核心场景资源…', 'Loading core scene assets…');
-      else if (!scanBootReady) ui.bootDetail(overall, '正在按当前钓场预载实景扫描件…', 'Streaming current spot scan set…');
-      else if (!customBootReady) ui.bootDetail(overall, `正在预热首屏高清材质 (${ct.done}/${Math.max(1, ct.total)})…`, `Warming launch textures (${ct.done}/${Math.max(1, ct.total)})…`);
-      else if (wst && !warmBootReady && wst.stage === 'live-bake') ui.bootDetail(overall, '正在执行真管线实景预烘焙…', 'Running true live-pipeline bake…');
-      else if (wst && !warmBootReady) ui.bootDetail(overall, `正在预编译首屏鱼池与展台管线 (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`, `Compiling launch fish pools & reveal shaders (${wst.looksDone}/${Math.max(1, wst.looksTotal)})…`);
-      else if (!thumbBootReady) ui.bootDetail(overall, `正在预载鱼类缩略图 (${tw.done}/${Math.max(1, tw.total)})…`, `Preloading fish thumbnails (${tw.done}/${Math.max(1, tw.total)})…`);
-      else ui.bootDetail(overall, '正在执行全视角帧缓冲稳帧校验…', 'Stabilizing full-viewport framebuffers…');
+    const activeAction = !warmGate && !!(
+      game.netAnim
+      || game.swingAnim
+      || game.state === 'reveal'
+      || game.state === 'cook'
+      || (game.mode && ['casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland'].includes(game.mode.state))
+    );
+    const deferRuntimeMutations = !warmGate && (game.state === 'play' || game.state === 'reveal' || game.state === 'cook');
+    setCustomTexMutationDefer(deferRuntimeMutations);
+    setFishAssetMutationDefer(deferRuntimeMutations);
+    if (warmGate) {
+      flushCustomTexDecodeWork({ budgetMs: 7, maxTasks: 6 });
+      flushDeferredFishAssetWork({ budgetMs: 8, maxTasks: 12 });
+      flushCustomTexGPU(engine.renderer, 24);
+      flushDeferredCustomTexMutations(24);
+    } else if (!deferRuntimeMutations && !activeAction) {
+      flushCustomTexDecodeWork({ budgetMs: 1.8, maxTasks: 1 });
+      flushDeferredFishAssetWork({ budgetMs: 2.0, maxTasks: 1 });
+      flushCustomTexGPU(engine.renderer, 2);
+      flushDeferredCustomTexMutations(4);
     }
-  }
-
-  game.update(dt);
-  engine.renderer.info.autoReset = false;
-  if (draw) {
-    const armedLiveBake = !!(game.warmup && game.warmup.beginLiveBakeFrame && game.warmup.beginLiveBakeFrame());
-    engine.renderer.info.reset();
-    try {
-      game.render();
-    } finally {
-      if (armedLiveBake && game.warmup && game.warmup.endLiveBakeFrame) game.warmup.endLiveBakeFrame();
-    }
-  }
-  ui.update(dt);
-  meta.update(dt);
-  music.update(dt, game);
-  if (devPanel) devPanel.update(dt);
-  input.endFrame();
-  const workMs = performance.now() - t0;
-  engine.sample(workMs);
-  frames++;
-
-  if (isAutoQuality() && warmGate && fixedDt == null && !document.hidden) {
-    curtainProbeT += dt;
-    curtainProbeN++;
-    curtainProbeWork += workMs;
-    if (!curtainProbeLocked && curtainProbeT >= 1.4 && curtainProbeN >= 18) {
-      const avgWork = curtainProbeWork / curtainProbeN;
-      const cur = engine.quality.name;
-      curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0;
-      if (cur === 'high' && avgWork > 23) {
-        bootSweepIdx = 0;
-        bootSmoothStreak = 0;
-        engine.setQuality('medium');
-      } else if (cur === 'medium' && avgWork > 29) {
-        bootSweepIdx = 0;
-        bootSmoothStreak = 0;
-        engine.setQuality('low');
-      } else {
-        curtainProbeLocked = true;
+    if (game.warmup && !game.warmup.status.ready && (warmGate || (!deferRuntimeMutations && !activeAction))) {
+      const warmBudgetMs = warmGate ? 10 : 2.5;
+      const warmDeadline = performance.now() + warmBudgetMs;
+      const maxPasses = warmGate ? 8 : 1;
+      const stepDt = warmGate ? Math.max(0.016, dt) : 0.004;
+      for (let i = 0; i < maxPasses && !game.warmup.status.ready; i++) {
+        game.warmup.update(stepDt);
+        if (performance.now() >= warmDeadline) break;
       }
     }
-  }
 
-  if (bootShown) {
-    const ct = customTexStatus();
-    const wst = game.warmup && game.warmup.status;
-    const scanBootReady = scansReadyForBoot(game.scanWarmStatus);
-    const customBootReady = customReadyForBoot(ct, bootElapsed);
-    const warmBootReady = warmupReadyForBoot(wst, bootElapsed);
-    const thumbBootReady = thumbsReadyForBoot();
-    const bootCanExit = loadedOnce && scanBootReady && customBootReady && warmBootReady && thumbBootReady && bootSweepIdx >= BOOT_YAW_SWEEP.length;
-    if (bootCanExit && workMs < 25) bootSmoothStreak++;
-    else if (bootCanExit) bootSmoothStreak = Math.max(0, bootSmoothStreak - 1);
-    if ((bootCanExit && bootElapsed >= BOOT_MIN_MS && bootSmoothStreak >= 3) || (bootCanExit && bootElapsed >= BOOT_HARD_MS) || manual) {
-      bootShown = false;
-      game.warmingCurtain = false;
-      game.preBakeYaw = null;
-      ui.hideBoot();
-      if (params.has('go')) ui.go(params.get('spot') || 'reservoir', params.get('mode') || 'tai');
-      else ui.title();
+    if (bootShown && ui.bootDetail) {
+      const frameFrac = clamp(frames / 2, 0, 1);
+      const timeFrac = clamp(bootElapsed / BOOT_TITLE_MIN_MS, 0, 1);
+      const quickProg = clamp(0.82 + (frameFrac * 0.55 + timeFrac * 0.45) * 0.16, 0.82, 0.985);
+      ui.bootDetail(quickProg, '正在展开水墨卷轴…', 'Opening Song-ink title scroll…');
     }
-  }
 
-  // During play we only touch zero-recompile knobs (reflection / shadow refresh cadence), never MSAA/composer quality.
-  if (isAutoQuality() && !bootShown && !game.warmingCurtain && fixedDt == null && !document.hidden && rawDt < 0.25) {
-    if (autoCooldown > 0) autoCooldown -= dt;
-    else if (game.state === 'play' && game.applyRuntimePerfGuard) {
-      autoT += dt; autoN++; autoSum += dt; autoWorkSum += workMs;
-      if (autoT >= 3.0 && autoN >= 45) {
-        const avgDt = autoSum / autoN;
-        const avgWork = autoWorkSum / autoN;
-        autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0;
-        game.applyRuntimePerfGuard(avgDt, avgWork);
-        autoCooldown = 10;
+    game.update(dt);
+    engine.renderer.info.autoReset = false;
+    if (draw) {
+      let armedLiveBake = false;
+      engine.renderer.info.reset();
+      try {
+        if (screenCovered && game.warmup && game.warmup.beginLiveBakeFrame) {
+          armedLiveBake = !!game.warmup.beginLiveBakeFrame();
+        }
+        game.render();
+      } finally {
+        if (armedLiveBake && game.warmup && game.warmup.endLiveBakeFrame) game.warmup.endLiveBakeFrame();
       }
     }
-  } else if (game.applyRuntimePerfGuard && game.perfGuardLevel) {
-    game.applyRuntimePerfGuard(0.016, 12);
+    ui.update(dt);
+    meta.update(dt);
+    music.update(dt, game);
+    if (devPanel) devPanel.update(dt);
+    input.endFrame();
+    const workMs = performance.now() - t0;
+    engine.sample(workMs);
+    frames++;
+
+    if (isAutoQuality() && curtainOpen && fixedDt == null && !document.hidden) {
+      curtainProbeT += dt;
+      curtainProbeN++;
+      curtainProbeWork += workMs;
+      if (!curtainProbeLocked && curtainProbeT >= 1.4 && curtainProbeN >= 18) {
+        const avgWork = curtainProbeWork / curtainProbeN;
+        const cur = engine.quality.name;
+        curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0;
+        if (cur === 'high' && avgWork > 23) {
+          engine.setQuality('medium');
+        } else if (cur === 'medium' && avgWork > 29) {
+          engine.setQuality('low');
+        } else {
+          curtainProbeLocked = true;
+        }
+      }
+    }
+
+    if (bootShown) {
+      const readyForTitle = frames >= 2 && bootElapsed >= BOOT_TITLE_MIN_MS;
+      const forceBootExit = bootElapsed >= BOOT_TITLE_HARD_MS;
+      if (readyForTitle || forceBootExit || manual) {
+        bootShown = false;
+        game.warmingCurtain = false;
+        game.preBakeYaw = null;
+        ui.hideBoot();
+        markBootPhase('boot-done');
+        if (directGo) {
+          ui.go(initialSpot, initialMode, { reuseLoaded: !!game.spot });
+        } else {
+          ui.title();
+          warmSharedTerrainTextures({ delayMs: 250, batchSize: 4, stepMs: 60 });
+        }
+      }
+    }
+
+    // During play we only touch zero-recompile knobs (reflection / shadow refresh cadence), never MSAA/composer quality.
+    if (isAutoQuality() && !bootShown && !game.warmingCurtain && fixedDt == null && !document.hidden && rawDt < 0.25) {
+      if (autoCooldown > 0) autoCooldown -= dt;
+      else if (game.state === 'play' && game.applyRuntimePerfGuard) {
+        autoT += dt; autoN++; autoSum += dt; autoWorkSum += workMs;
+        if (autoT >= 3.0 && autoN >= 45) {
+          const avgDt = autoSum / autoN;
+          const avgWork = autoWorkSum / autoN;
+          autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0;
+          game.applyRuntimePerfGuard(avgDt, avgWork);
+          autoCooldown = 10;
+        }
+      }
+    } else if (game.applyRuntimePerfGuard && game.perfGuardLevel) {
+      game.applyRuntimePerfGuard(0.016, 12);
+    }
+  } finally {
+    if (!manual && fixedDt == null) requestAnimationFrame(frame);
   }
-  if (!manual) requestAnimationFrame(frame);
 }
 if (!manual) requestAnimationFrame(frame);
 

@@ -20,7 +20,7 @@ import {
   addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
   lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
   rarityOf, checkAchievements, dishBuffOf, activeMealBuff, grantMealBuff,
-  hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch
+  hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch, isHandsOptedIn
 } from './profile_slimshi.js';
 import { sfx, setSound, initAudio } from './audio_slimshi.js';
 import { baitBucket, openBucket, openBaitShop, openRodShop, dexBaits } from './bait_slimshi.js';
@@ -36,6 +36,8 @@ import {
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
   customTexStatus, flushCustomTexGPU
 } from './customtex_slimshi.js';
+import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
+import './fishloader_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -362,43 +364,148 @@ export function createUI(game, engine) {
   ui.thumbsReady = () => !!thumbWarmState.ready;
   ui.thumbWarmState = thumbWarmState;
 
+  /* ---------- Real + Continuous Asymptotic Progress Engine ----------
+     Combines genuine weighted asset/shader telemetry (`realPct`) with an asymptotic
+     stage ceiling (`stageCapPct`) and gentle minimum velocity (~1.8%/s below 98.5%)
+     so progress bars NEVER jump backward, NEVER stall mid-download/compile, and glide at 60fps. */
+  function createAsymptoticProgress(initialPct = 10) {
+    let shownPct = clamp(Number(initialPct) || 0, 0, 99.4);
+    let hwmPct = shownPct;
+    return {
+      get value() { return hwmPct; },
+      step(dtSec, realPct, stageCapPct = 0, { sprint = false } = {}) {
+        const dt = clamp(Number.isFinite(dtSec) ? dtSec : 1 / 60, 0.001, 0.08);
+        const targetReal = clamp(Number(realPct) || 0, 0, 100);
+        if (targetReal > shownPct) {
+          const chaseRate = sprint ? 22 : 9.5;
+          shownPct += (targetReal - shownPct) * Math.min(1, dt * chaseRate);
+        }
+        const cap = Math.min(99.2, Math.max(targetReal + 12, Number(stageCapPct) || 0));
+        if (shownPct < cap) {
+          const asym = (cap - shownPct) * Math.min(1, dt * 0.85);
+          const minVel = shownPct < 98.5 ? Math.min(cap - shownPct, dt * 1.85) : 0;
+          shownPct += Math.max(asym, minVel);
+        } else if (shownPct < 98.5) {
+          shownPct = Math.min(98.5, shownPct + dt * 1.85);
+        }
+        hwmPct = clamp(Math.max(hwmPct, shownPct), 0, sprint ? 99.8 : 99.2);
+        shownPct = hwmPct;
+        return hwmPct;
+      },
+      finish() {
+        shownPct = 100;
+        hwmPct = 100;
+        return 100;
+      }
+    };
+  }
+
   /* ---------- boot ----------
-     The bar is real: the first 70 % is the textures and scanned models arriving (three's
-     loading manager calls bootProgress), then the swim is built, then the first frames compile
-     the shaders. Each stage says what it is doing, so a slow machine never looks frozen. */
+     Hands off seamlessly from boot_stub_slimshi.js (`window.__fidaBootProgress`) and runs
+     at 60fps until the first WebGL sky/water frames settle and #title opens. */
   const bootZh = profile.settings.lang !== 'en';
-  const bootPct = h('b', {}, '0%');
-  const bootSub = h('span', {}, bootZh ? '正在载入水体与高精度模型' : 'Loading waters & 3D assets');
+  const handoffFrac = clamp(Number(typeof window !== 'undefined' && window.__fidaBootProgress) || 0.62, 0.08, 0.88);
+  const bootProg = createAsymptoticProgress(handoffFrac * 100);
+  let bootRealTargetPct = Math.max(bootProg.value, 76);
+  let bootStageCapPct = 92;
+  let bootCopyZh = '正在展开水墨卷轴…';
+  let bootCopyEn = 'Opening Song-ink title scroll…';
+  let bootExited = false;
+
+  const bootPct = h('b', {}, `${Math.round(bootProg.value)}%`);
+  const bootSub = h('span', {}, bootZh ? bootCopyZh : bootCopyEn);
+  const bootBarFill = h('i', { style: { width: `${bootProg.value.toFixed(2)}%`, transition: 'none' } });
+  const bootBar = h('div', {
+    class: 'bar',
+    role: 'progressbar',
+    'aria-valuemin': 0,
+    'aria-valuemax': 100,
+    'aria-valuenow': Math.round(bootProg.value)
+  }, bootBarFill);
   const boot = h('div', { id: 'boot' },
     h('div', { class: 'boot-bg', style: { backgroundImage: `url("${TITLE_HERO_URL}")` } }),
     h('div', { class: 'in' },
       h('div', { class: 'boot-seal', 'aria-hidden': 'true' }, '钓'),
       h('div', { class: 'mark' }, h('span', { class: 'fida' }, 'Fida'), bootZh ? ' 钓场' : ' Waters'),
       h('div', { class: 'boot-kicker' }, bootZh ? '第一人称写实垂钓 · 鲜鱼料理 · 鱼塘江湖' : 'FIRST-PERSON REALISTIC ANGLING & CULINARY'),
-      h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i')),
+      bootBar,
       h('div', { class: 'sub' }, bootSub, bootPct),
       h('div', { class: 'tip' }, bootZh ? '垂钓要诀：台钓盯漂看顿口与黑漂；大物发力出线时稳住角度，待其翻白再下抄网。' : 'Tip: strike on a sharp sink or lift of the float; let trophy runs peel drag before netting.')));
+  const clearBootStub = () => {
+    document.querySelectorAll('[data-boot-stub-slimshi]').forEach((el) => el.remove());
+  };
   document.body.append(boot);
-  let bootV = 0;
+  if (typeof window !== 'undefined' && typeof window.initJumpingFishLoaders === 'function') {
+    try { window.initJumpingFishLoaders(); } catch (_) { /* ignore */ }
+  }
+  clearBootStub();
+
+  function applyBootVisuals(pct) {
+    const rounded = Math.round(pct);
+    bootBarFill.style.width = `${pct.toFixed(2)}%`;
+    bootBar.setAttribute('aria-valuenow', String(rounded));
+    const pctStr = `${rounded}%`;
+    if (bootPct.textContent !== pctStr) bootPct.textContent = pctStr;
+    const nextSub = bootZh ? bootCopyZh : bootCopyEn;
+    if (bootSub.textContent !== nextSub) bootSub.textContent = nextSub;
+    if (typeof window !== 'undefined') {
+      window.__fidaBootProgress = Math.max(Number(window.__fidaBootProgress) || 0, pct / 100);
+    }
+    const ctrl = bootBar.__fishloaderController;
+    if (ctrl) {
+      ctrl.setProgress(pct / 100);
+      ctrl.setLabel(bootCopyZh, bootCopyEn);
+    }
+  }
+  applyBootVisuals(bootProg.value);
+
   const bootSet = (v, zh, en) => {
-    bootV = Math.max(bootV, v);
-    boot.querySelector('.bar i').style.width = `${(bootV * 100).toFixed(1)}%`;
-    boot.querySelector('.bar').setAttribute('aria-valuenow', Math.round(bootV * 100));
-    bootPct.textContent = `${Math.round(bootV * 100)}%`;
-    if (zh) bootSub.textContent = bootZh ? zh : en;
+    const nextPct = clamp((Number(v) || 0) * 100, 0, 100);
+    if (nextPct >= bootRealTargetPct - 1) {
+      bootRealTargetPct = Math.max(bootRealTargetPct, nextPct);
+      bootStageCapPct = Math.max(bootStageCapPct, Math.min(99.2, bootRealTargetPct + 10));
+      if (zh) {
+        bootCopyZh = zh;
+        bootCopyEn = en || zh;
+      }
+    }
   };
   ui.bootProgress = (v) => {
-    if (v >= 1) bootSet(0.32, '基础场景模型已就绪，正在解码高清贴图…', 'Base models in, decoding PBR maps…');
-    else bootSet(v * 0.28, '正在加载基础贴图与扫描场景…', 'Fetching base textures and models…');
+    const frac = clamp(Number(v) || 0, 0, 1);
+    bootRealTargetPct = Math.max(bootRealTargetPct, 60 + frac * 18);
   };
   ui.bootDetail = (v, zh, en) => bootSet(v, zh, en);
-  ui.hideBoot = () => { bootSet(1, '满帧稳态校验通过，欢迎垂钓！', 'Pipeline warm & ready!'); boot.classList.add('gone'); setTimeout(() => boot.remove(), 900); };
-  // the first frame: the swim is built and the shaders are compiling
+  ui.hideBoot = () => {
+    bootExited = true;
+    clearBootStub();
+    document.querySelectorAll('[data-boot-skip-slimshi]').forEach((el) => el.remove());
+    bootCopyZh = '满帧稳态校验通过，欢迎垂钓！';
+    bootCopyEn = 'Pipeline warm & ready!';
+    applyBootVisuals(bootProg.finish());
+    boot.classList.add('gone');
+    setTimeout(() => boot.remove(), 900);
+  };
+
+  let lastBootRaf = performance.now();
+  const tickBootLoop = (now) => {
+    if (bootExited || !boot.isConnected || boot.classList.contains('gone')) return;
+    const dt = (now - lastBootRaf) / 1000;
+    lastBootRaf = now;
+    const pct = bootProg.step(dt, bootRealTargetPct, bootStageCapPct);
+    applyBootVisuals(pct);
+    requestAnimationFrame(tickBootLoop);
+  };
+  requestAnimationFrame(tickBootLoop);
   let bootFramed = false;
-  const bootFrame = () => { if (bootFramed || !boot.isConnected || boot.classList.contains('gone')) return; bootFramed = true; bootSet(0.9, '点亮水面', 'Lighting the water'); };
+  const bootFrame = () => {
+    if (bootFramed || bootExited || !boot.isConnected || boot.classList.contains('gone')) return;
+    bootFramed = true;
+    bootSet(0.91, '点亮水面 · 正在展开水墨卷轴…', 'Lighting the water & opening title scroll…');
+  };
 
   /* ---------- screens ---------- */
   function setScreen(el) {
+    clearBootStub();
     if (ui.screen) ui.screen.remove();
     ui.screen = el;
     if (el) root.append(el);
@@ -437,58 +544,134 @@ export function createUI(game, engine) {
       h('figcaption', { class: 'curtain-species-name' }, name));
   }
 
-  function curtainWarmCopy(zh, ct, st, tw) {
-    if (!ct.ready) {
-      return zh
-        ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})...`
-        : `Decoding high-res scene textures (${ct.done}/${Math.max(1, ct.total)})...`;
+  function curtainWarmDescriptor(zh, { sceneBuilt, scanProg, ct, st, tw, sweepIdx = 0, sweepTotal = 5 }) {
+    if (!sceneBuilt) {
+      return {
+        headZh: '地形与水体光影',
+        headEn: 'Terrain & Water Optics',
+        detail: zh ? '正在构建钓场地形与水体光影…' : 'Building spot terrain & water optics…'
+      };
     }
-    if (tw && !tw.ready) {
-      return zh
-        ? `正在预载鱼类圆章头像 (${tw.done}/${Math.max(1, tw.total)})...`
-        : `Preloading fish portrait seals (${tw.done}/${Math.max(1, tw.total)})...`;
+    if (scanProg && !scanProg.ready && scanProg.total > 0) {
+      return {
+        headZh: '3D 岸景模型预载',
+        headEn: '3D Shore Scan Stream',
+        detail: zh
+          ? `正在载入本水域 3D 岸景与礁石 (${scanProg.done}/${scanProg.total})…`
+          : `Loading 3D shore & rock scans (${scanProg.done}/${scanProg.total})…`
+      };
+    }
+    if (ct && !ct.ready) {
+      return {
+        headZh: '高清场景画卷材质',
+        headEn: 'HD Scene Texture Decode',
+        detail: zh
+          ? `正在解码高清场景材质 (${ct.done}/${Math.max(1, ct.total)})…`
+          : `Decoding high-res scene textures (${ct.done}/${Math.max(1, ct.total)})…`
+      };
     }
     if (st && !st.ready) {
       const done = st.looksDone || 0;
       const total = Math.max(1, st.looksTotal || 1);
       switch (st.stage) {
         case 'looks':
-          return zh
-            ? `正在归拢本水域招牌鱼群 (${done}/${total})...`
-            : `Gathering spot species set (${done}/${total})...`;
+        case 'wait-scans':
+          return {
+            headZh: '水域鱼群归拢',
+            headEn: 'Spot Species Assembly',
+            detail: zh
+              ? `正在归拢本水域招牌鱼群 (${done}/${total})…`
+              : `Gathering spot species set (${done}/${total})…`
+          };
         case 'wait-customtex':
-          return zh
-            ? '正在等待场景画卷材质全部入列...'
-            : 'Waiting for bespoke scene textures to settle...';
+          return {
+            headZh: '高清场景画卷材质',
+            headEn: 'HD Scene Texture Decode',
+            detail: zh
+              ? '正在等待场景画卷材质全部入列…'
+              : 'Waiting for bespoke scene textures to settle…'
+          };
         case 'compile-main':
         case 'waiting-main':
-          return zh
-            ? `正在预编译水体光影与鱼模骨架 (${done}/${total})...`
-            : `Compiling water, light, and fish rigs (${done}/${total})...`;
+          return {
+            headZh: '鱼模与水影着色器',
+            headEn: 'Water & Fish GPU Shaders',
+            detail: zh
+              ? `正在预编译水体光影与鱼模骨架 (${done}/${total})…`
+              : `Compiling water, light, and fish rigs (${done}/${total})…`
+          };
         case 'compile-reveal':
         case 'waiting-reveal':
-          return zh
-            ? '正在烘焙入境卷轴与展台光影...'
-            : 'Baking arrival-card and reveal lighting...';
-        case 'live-bake':
-          return zh
-            ? '正在执行环视稳帧采样...'
-            : 'Sampling sweep frames for smooth arrival...';
+          return {
+            headZh: '展台与卷轴光影',
+            headEn: 'Reveal Studio Lighting',
+            detail: zh
+              ? '正在烘焙入境卷轴与称重展台光影…'
+              : 'Baking arrival-card and reveal lighting…'
+          };
+        case 'live-bake': {
+          const bDone = st.bakeDone || 0;
+          const bTot = Math.max(1, st.bakeTotal || 1);
+          return {
+            headZh: '实景光影预烘焙',
+            headEn: 'Live Viewport Pre-Bake',
+            detail: zh
+              ? `正在执行实景光影预烘焙 (${bDone}/${bTot})…`
+              : `Pre-baking live viewport passes (${bDone}/${bTot})…`
+          };
+        }
         default:
-          return zh
-            ? `正在预编译本水域鱼群 (${done}/${total})...`
-            : `Pre-compiling spot species (${done}/${total})...`;
+          return {
+            headZh: '鱼群着色器预编译',
+            headEn: 'Species Shader Warmup',
+            detail: zh
+              ? `正在预编译本水域鱼群 (${done}/${total})…`
+              : `Pre-compiling spot species (${done}/${total})…`
+          };
       }
     }
-    return zh ? '正在执行环视帧缓冲稳帧预热...' : 'Warming 360-degree viewport framebuffers...';
+    if (tw && !tw.ready && tw.total > 0) {
+      return {
+        headZh: '丹青鱼章预载',
+        headEn: 'Fish Portrait Seals',
+        detail: zh
+          ? `正在预载鱼类圆章头像 (${tw.done}/${Math.max(1, tw.total)})…`
+          : `Preloading fish portrait seals (${tw.done}/${Math.max(1, tw.total)})…`
+      };
+    }
+    return {
+      headZh: '环视光影稳帧校验',
+      headEn: '360° Frame Verification',
+      detail: zh
+        ? `正在执行 360° 环视稳帧采样 (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
+        : `Sampling 360° viewport stability (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
+    };
   }
 
-  function buildArrivalCurtain(spotId, mode) {
+  function buildArrivalCurtain(spotId, mode, onSkip) {
     const sp = SPOTS.find((it) => it.id === spotId) || SPOTS[1];
     const meta = arrivalMetaFor(spotId);
     const zh = profile.settings.lang !== 'en';
-    const barFill = h('i', { style: { width: '10%' } });
-    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在铺展水体与解码高清贴图...' : 'Preparing water & decoding high-res maps...');
+    const barFill = h('i', { style: { width: '12.00%', transition: 'none' } });
+    const barWrap = h('div', {
+      class: 'curtain-bar',
+      role: 'progressbar',
+      'aria-valuemin': 0,
+      'aria-valuemax': 100,
+      'aria-valuenow': 12
+    }, barFill);
+    const subTxt = h('small', { class: 'curtain-sub' }, zh ? '正在构建钓场地形与水体光影…' : 'Building spot terrain & water optics…');
+    const pctTxt = h('b', { class: 'curtain-pct' }, '12%');
+    const skipBtn = h('button', {
+      type: 'button',
+      class: 'curtain-skip',
+      disabled: true,
+      onclick: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onSkip) onSkip();
+      }
+    }, zh ? '应急进入钓场 ›' : 'Emergency enter ›');
     const title = zh ? sp.zh : sp.en;
     const kicker = zh ? meta.kickerZh : meta.kickerEn;
     const seal = zh ? meta.sealZh : meta.sealEn;
@@ -521,10 +704,15 @@ export function createUI(game, engine) {
             h('span', { class: 'curtain-section-sub' }, zh ? '先行预热的本水域常驻明星鱼' : 'Priority species warmed for this water')),
           h('div', { class: 'curtain-species-list' }, meta.species.map((speciesId) => arrivalSpeciesThumb(speciesId)))),
         h('div', { class: 'curtain-progress' },
-          h('div', { class: 'curtain-bar' }, barFill),
-          subTxt))));
+          barWrap,
+          h('div', { class: 'curtain-progress-meta' },
+            subTxt,
+            h('div', { class: 'curtain-progress-right' }, pctTxt, skipBtn))))));
     curtain.classList.add('on');
-    return { barFill, subTxt, zh };
+    if (typeof window !== 'undefined' && typeof window.initJumpingFishLoaders === 'function') {
+      try { window.initJumpingFishLoaders(); } catch (_) { /* ignore */ }
+    }
+    return { barWrap, barFill, subTxt, pctTxt, skipBtn, zh };
   }
 
   function enterDefaultSpotFromTitle() {
@@ -565,6 +753,7 @@ export function createUI(game, engine) {
       : ['9 Realistic Waters', '5 Angling Methods', '13 Culinary Dishes', 'Cloud Save & Ponds'];
 
     const el = h('div', { class: 'screen', id: 'title' },
+      !game.spot && h('div', { class: 'title-hero-bg', style: { backgroundImage: `url("${TITLE_HERO_URL}")` }, 'aria-hidden': 'true' }),
       h('div', { class: 'lang title-topbar' },
         h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.closeModals && ui.closeModals(); ui.izakaya && ui.izakaya.openTrial(); } },
           h('span', { class: 'ico', html: ICON.lantern }), zh ? '🏮 深夜渔庄' : '🏮 Night Bistro'),
@@ -695,6 +884,8 @@ export function createUI(game, engine) {
   /* travelling to a swim: hold the Xuan-paper mist curtain until 100% of spot fishes & shaders are warmed! */
   const curtain = h('div', { id: 'curtain' });
   root.append(curtain);
+  let curtainRunSeq = 0;
+  ui.isCurtainOpen = () => curtain.classList.contains('on');
   const manual = new URLSearchParams(location.search).has('manual');
   const arrive = (spotId, mode, { reuseLoaded = false } = {}) => {
     disposeMapArt();
@@ -706,62 +897,242 @@ export function createUI(game, engine) {
     coach.start(game.modeId);
   };
   ui.go = (spotId, mode, { reuseLoaded = false } = {}) => {
+    clearBootStub();
+    preloadScansForSpot(spotId).catch(() => null);
     if (ui.primeSpotThumbs) ui.primeSpotThumbs(spotId);
     if (manual) return arrive(spotId, mode, { reuseLoaded });
-    const { barFill, subTxt, zh } = buildArrivalCurtain(spotId, mode);
+
+    const runId = ++curtainRunSeq;
+    const targetSpot = SPOTS.find((it) => it.id === spotId) || SPOTS[1];
+    const targetSpotId = targetSpot.id;
+    const curtainProg = createAsymptoticProgress(12);
+    let sceneBuilt = false;
+    let finished = false;
+    let emergencySkipArmed = false;
+    let sprintFrames = 0;
+
+    let releaseCurtain = null;
+    const { barWrap, barFill, subTxt, pctTxt, skipBtn, zh } = buildArrivalCurtain(targetSpotId, mode, () => {
+      if (!emergencySkipArmed || !sceneBuilt || !game.spot) return;
+      sfx.click();
+      if (releaseCurtain) releaseCurtain('skip');
+    });
     sfx.whoosh(0.3);
-    setTimeout(() => {
-      game.warmingCurtain = true;
-      arrive(spotId, mode, { reuseLoaded });
-      const tStart = performance.now();
-      let lastFrameAt = tStart;
-      let sweepIdx = 0, smoothStreak = 0;
-      const YAW_SWEEP = [-0.72, 0.72, -0.32, 0.32, 0];
-      const wait = () => {
-        const now = performance.now();
-        const frameDt = now - lastFrameAt;
-        lastFrameAt = now;
-        flushCustomTexGPU(engine.renderer, 24);
-        if (game.warmup && !game.warmup.status.ready) {
-          for (let i = 0; i < 10 && !game.warmup.status.ready; i++) game.warmup.update(0.0065);
-        }
-        const ct = customTexStatus();
-        const st = game.warmup && game.warmup.status;
-        const tw = ui.thumbWarmState || { ready: true, total: 0, done: 0 };
-        const ctFrac = ct.total > 0 ? ct.done / ct.total : 1;
-        const lkFrac = st && st.looksTotal > 0 ? st.looksDone / st.looksTotal : 1;
-        const thFrac = tw.total > 0 ? tw.done / tw.total : 1;
-        const shaderReady = !st || !!st.ready;
-        const thumbReady = !!tw.ready;
-        if (ct.ready && shaderReady && sweepIdx < YAW_SWEEP.length) {
-          game.preBakeYaw = YAW_SWEEP[sweepIdx++];
-          engine.renderer.shadowMap.needsUpdate = true;
-        } else {
-          game.preBakeYaw = null;
-        }
-        const allCompiled = ct.ready && shaderReady && thumbReady && sweepIdx >= YAW_SWEEP.length;
-        if (allCompiled && frameDt < 26) smoothStreak++;
-        else if (allCompiled) smoothStreak = Math.max(0, smoothStreak - 1);
 
-        const pct = Math.min(99, Math.round(
-          8 + ctFrac * 24 + lkFrac * 27 + thFrac * 12 + (shaderReady ? 10 : 0) + (sweepIdx / YAW_SWEEP.length) * 10 + Math.min(1, smoothStreak / 4) * 8
-        ));
-        barFill.style.width = `${pct}%`;
-        subTxt.textContent = curtainWarmCopy(zh, ct, st, tw);
+    const syncCurtainUI = (pct, desc) => {
+      const rounded = Math.round(pct);
+      barFill.style.width = `${pct.toFixed(2)}%`;
+      barWrap.setAttribute('aria-valuenow', String(rounded));
+      const pctStr = `${rounded}%`;
+      if (pctTxt.textContent !== pctStr) pctTxt.textContent = pctStr;
+      if (desc && subTxt.textContent !== desc.detail) subTxt.textContent = desc.detail;
+      const ctrl = barWrap.__fishloaderController;
+      if (ctrl) {
+        ctrl.setProgress(pct / 100);
+        if (desc) ctrl.setLabel(desc.headZh, desc.headEn);
+      }
+    };
 
-        if (allCompiled && smoothStreak >= 4) {
-          barFill.style.width = '100%';
-          subTxt.textContent = zh ? '满帧就绪 · 步入钓位' : 'Ready · Stepping up to the water';
-          game.warmingCurtain = false;
-          game.preBakeYaw = null;
-          if (game.startWalkIn) game.startWalkIn(1.28);
-          setTimeout(() => curtain.classList.remove('on'), 120);
-        } else {
-          requestAnimationFrame(wait);
-        }
+    releaseCurtain = (reason = 'ready') => {
+      if (finished || runId !== curtainRunSeq) return;
+      finished = true;
+      emergencySkipArmed = false;
+      skipBtn.classList.remove('is-visible');
+      skipBtn.disabled = true;
+      const doneDesc = {
+        headZh: '满帧就绪 · 步入钓位',
+        headEn: 'Ready · Stepping Up',
+        detail: zh ? '满帧就绪 · 步入钓位' : 'Ready · Stepping up to the water'
       };
+      syncCurtainUI(curtainProg.finish(), doneDesc);
+      game.warmingCurtain = false;
+      game.preBakeYaw = null;
+      if (game.startWalkIn) game.startWalkIn(1.28);
+      setTimeout(() => {
+        if (runId === curtainRunSeq) curtain.classList.remove('on');
+      }, reason === 'skip' || reason === 'timeout' ? 40 : 90);
+    };
+
+    syncCurtainUI(curtainProg.value, curtainWarmDescriptor(zh, { sceneBuilt: false }));
+
+    const tCurtainOpen = performance.now();
+    const CURTAIN_SUBGATE_FAILOPEN_MS = 8800;
+    const CURTAIN_EMERGENCY_BTN_MS = 11500;
+    const CURTAIN_ABS_CAP_MS = 13200;
+    const YAW_SWEEP = [-0.72, 0.72, -0.32, 0.32, 0];
+    let lastFrameAt = tCurtainOpen;
+    let preArriveFrames = 0;
+    let postArriveFrames = 0;
+    let arriveQueued = false;
+    let sweepIdx = 0;
+    let smoothStreak = 0;
+    let compiledFrames = 0;
+
+    function computeWarmupFraction(st) {
+      if (!st || st.ready || st.stage === 'done') return 1;
+      const lkFrac = st.looksTotal > 0 ? clamp(st.looksDone / st.looksTotal, 0, 1) : 1;
+      const bakeFrac = st.bakeTotal > 0 ? clamp(st.bakeDone / st.bakeTotal, 0, 1) : 0;
+      switch (st.stage) {
+        case 'idle':
+        case 'looks':
+          return lkFrac * 0.42;
+        case 'compile-main':
+        case 'waiting-main':
+          return 0.54;
+        case 'compile-reveal':
+        case 'waiting-reveal':
+          return 0.72;
+        case 'pool-topup':
+        case 'wait-scans':
+        case 'wait-customtex':
+          return 0.76 + lkFrac * 0.08;
+        case 'live-bake':
+          return 0.86 + bakeFrac * 0.14;
+        default:
+          return lkFrac * 0.45;
+      }
+    }
+
+    const wait = (nowTs) => {
+      if (finished || runId !== curtainRunSeq) return;
+      const now = typeof nowTs === 'number' ? nowTs : performance.now();
+      const frameDtMs = now - lastFrameAt;
+      const dtSec = clamp(frameDtMs / 1000, 0.001, 0.08);
+      lastFrameAt = now;
+      const totalElapsedMs = now - tCurtainOpen;
+
+      // Guarantee at least 2 smooth animation frames on #curtain BEFORE synchronous arrive() builds terrain!
+      if (!sceneBuilt) {
+        preArriveFrames++;
+        const preReal = clamp(12 + preArriveFrames * 3.5, 12, 21);
+        const pct = curtainProg.step(dtSec, preReal, 24);
+        syncCurtainUI(pct, curtainWarmDescriptor(zh, { sceneBuilt: false }));
+        if (preArriveFrames >= 2 && totalElapsedMs >= 110 && !arriveQueued) {
+          arriveQueued = true;
+          // Run arrive() right after this painted frame commits
+          setTimeout(() => {
+            if (finished || runId !== curtainRunSeq) return;
+            game.warmingCurtain = true;
+            arrive(targetSpotId, mode, { reuseLoaded });
+            sceneBuilt = true;
+            lastFrameAt = performance.now();
+            requestAnimationFrame(wait);
+          }, 0);
+          return;
+        }
+        requestAnimationFrame(wait);
+        return;
+      }
+
+      postArriveFrames++;
+      // Emergency manual button ONLY past 11500ms for dead-socket resilience
+      if (!emergencySkipArmed && game.spot && totalElapsedMs >= CURTAIN_EMERGENCY_BTN_MS) {
+        emergencySkipArmed = true;
+        skipBtn.disabled = false;
+        skipBtn.classList.add('is-visible');
+      }
+
+      flushCustomTexGPU(engine.renderer, 20);
+
+      const scanProg = scanWarmProgress(targetSpotId);
+      const ct = customTexStatus();
+      const st = game.warmup && game.warmup.status;
+      const tw = ui.thumbWarmState || { ready: true, total: 0, done: 0 };
+
+      const subGateTimedOut = totalElapsedMs >= CURTAIN_SUBGATE_FAILOPEN_MS;
+      const scanReady = (scanProg.ready && (!game.scanWarmStatus || game.scanWarmStatus.ready !== false)) || subGateTimedOut;
+      const ctReady = ct.ready || subGateTimedOut;
+      const shaderReady = !st || !!st.ready;
+      const thumbReady = !!tw.ready || subGateTimedOut;
+
+      if (ctReady && shaderReady && scanReady && sweepIdx < YAW_SWEEP.length) {
+        game.preBakeYaw = YAW_SWEEP[sweepIdx++];
+        engine.renderer.shadowMap.needsUpdate = true;
+      } else {
+        game.preBakeYaw = null;
+      }
+
+      const allCompiled = ctReady && shaderReady && thumbReady && scanReady && sweepIdx >= YAW_SWEEP.length;
+      if (allCompiled) {
+        compiledFrames++;
+        if (frameDtMs < 38) smoothStreak++;
+        else smoothStreak = Math.max(0, smoothStreak - 1);
+      }
+
+      // Genuine weighted telemetry across all 5 stages (0% -> 100%):
+      // 1. Scene & terrain build: 0% -> 22%
+      // 2. Spot 3D scan assets:   22% -> 38% (16%)
+      // 3. Custom HD textures:    38% -> 58% (20%)
+      // 4. Fish & GPU shaders:    58% -> 84% (26%)
+      // 5. Seals + sweep + settle:84% -> 100% (16%)
+      const scanFrac = scanReady ? 1 : (scanProg.total > 0 ? clamp(scanProg.fraction ?? (scanProg.done / scanProg.total), 0, 1) : 1);
+      const ctFrac = ctReady ? 1 : (ct.total > 0 ? clamp(ct.done / ct.total, 0, 1) : 1);
+      const warmFrac = computeWarmupFraction(st);
+      const thFrac = thumbReady ? 1 : (tw.total > 0 ? clamp(tw.done / tw.total, 0, 1) : 1);
+      const sweepFrac = clamp(sweepIdx / YAW_SWEEP.length, 0, 1);
+      const settleFrac = clamp(Math.max(smoothStreak / 2, compiledFrames / 3), 0, 1);
+
+      const realPct = clamp(
+        22 +
+        scanFrac * 16 +
+        ctFrac * 20 +
+        warmFrac * 26 +
+        thFrac * 5 +
+        sweepFrac * 6 +
+        settleFrac * 5,
+        22,
+        100
+      );
+
+      let stageCapPct = 99.4;
+      if (!scanReady) stageCapPct = 44;
+      else if (!ctReady) stageCapPct = 64;
+      else if (!shaderReady) {
+        const s = st && st.stage;
+        if (s === 'compile-main' || s === 'waiting-main') stageCapPct = 79;
+        else if (s === 'compile-reveal' || s === 'waiting-reveal') stageCapPct = 85;
+        else if (s === 'pool-topup' || s === 'wait-scans' || s === 'wait-customtex') stageCapPct = 88;
+        else if (s === 'live-bake') stageCapPct = 93;
+        else stageCapPct = 74;
+      } else if (!thumbReady) {
+        stageCapPct = 95;
+      }
+
+      const settledReady = allCompiled && (smoothStreak >= 2 || compiledFrames >= 3);
+      const forceOpen = totalElapsedMs >= CURTAIN_ABS_CAP_MS && postArriveFrames >= 6;
+
+      const pct = curtainProg.step(dtSec, (settledReady || forceOpen) ? 100 : realPct, stageCapPct, { sprint: settledReady });
+      const desc = curtainWarmDescriptor(zh, {
+        sceneBuilt: true,
+        scanProg,
+        ct,
+        st,
+        tw,
+        sweepIdx,
+        sweepTotal: YAW_SWEEP.length
+      });
+      syncCurtainUI(pct, desc);
+
+      if (forceOpen) {
+        releaseCurtain('timeout');
+        return;
+      }
+      if (settledReady) {
+        sprintFrames++;
+        if (pct >= 98.5 || sprintFrames >= 6) {
+          releaseCurtain('ready');
+          return;
+        }
+      }
       requestAnimationFrame(wait);
-    }, 260);
+    };
+
+    // Frame 1 -> Frame 2 smooth rAF glide before arrive()
+    requestAnimationFrame((t1) => {
+      if (finished || runId !== curtainRunSeq) return;
+      requestAnimationFrame(() => wait(performance.now()));
+      void t1;
+    });
   };
 
   /* ---------- HUD ----------
@@ -1962,15 +2333,19 @@ export function createUI(game, engine) {
           row(Z('路亚偏振墨镜', 'Polarized Lens'), seg([[true, Z('戴上透水视鱼 (G)', 'On (Key G)')], [false, Z('摘下自然反光', 'Off (Natural)')]], !!game.polarized, (v) => { if (game.setPolarized) game.setPolarized(v); renderWhere(); })),
           row(Z('第一人称手部', '1st-Person Hands'), seg(
             [['off', Z('关闭(清爽默认)', 'Off (Clean)')], ['glove', Z('户外半指路亚手套', 'Angling Glove')], ['bare', Z('写实次表面素手', 'Realistic Bare')]],
-            !profile.settings.showHands ? 'off' : (profile.settings.handStyle || 'glove'),
+            !(game.isHandsEnabled ? game.isHandsEnabled() : isHandsOptedIn(profile)) ? 'off' : (profile.settings.handStyle || 'glove'),
             (v) => {
               if (v === 'off') {
-                if (game.setHandsVisible) game.setHandsVisible(false);
-                else { profile.settings.showHands = false; save(); }
+                profile.settings.handsUserOptIn = false;
+                profile.settings.showHands = false;
+                if (game.setHandsVisible) game.setHandsVisible(false, { userOptIn: false });
+                else save();
               } else {
                 profile.settings.handStyle = v;
-                if (game.setHandsVisible) game.setHandsVisible(true);
-                else { profile.settings.showHands = true; save(); }
+                profile.settings.handsUserOptIn = true;
+                profile.settings.showHands = true;
+                if (game.setHandsVisible) game.setHandsVisible(true, { userOptIn: true });
+                else save();
               }
             }
           )),

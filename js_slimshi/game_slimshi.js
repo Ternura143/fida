@@ -6,7 +6,7 @@ import { bus, clamp, damp, lerp, rand, smooth, V } from './core_slimshi.js';
 import { createSky, hourFor, nameAt, seasonOf, sunTimes } from './sky_slimshi.js';
 import { SHARED } from './nature_slimshi.js';
 import { SPOT_BUILDERS } from './spots_slimshi.js';
-import { MODE_BUILDERS as MB1 } from './modes_slimshi.js';
+import { MODE_BUILDERS as MB1, ensureSnagRing, optimizeLiveFishGroup } from './modes_slimshi.js';
 import { MODE_BUILDERS2 } from './modes2_slimshi.js';
 import { createSea } from './sea_slimshi.js';
 const MODE_BUILDERS = { ...MB1, ...MODE_BUILDERS2, sea: createSea };
@@ -20,7 +20,7 @@ import { createLandingNet } from './net_slimshi.js';
 import { createSeaGaff, createHarpoonRig } from './gaff_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
-import { profile, save, recordCatch, heatNow, checkAchievements, makeFish, env, lineFor } from './profile_slimshi.js';
+import { profile, save, recordCatch, heatNow, checkAchievements, makeFish, env, lineFor, isHandsOptedIn } from './profile_slimshi.js';
 import { SPOTS, SPECIES } from './content_slimshi.js';
 import { initAudio, setAmbience, updateAudio, sfx, setContinuous, setLineState } from './audio_slimshi.js';
 import { createAquarium } from './aquarium_slimshi.js';
@@ -31,7 +31,7 @@ import { createSightFishing } from './sightfish_slimshi.js';
 import { flushCustomTexGPU } from './customtex_slimshi.js';
 import { enforceCameraSafeShell, obstacleRodLift, resolveFishRestHeight } from './contact_slimshi.js';
 import { createWalkShoreSystem } from './walkshore_slimshi.js';
-import { preloadScansForSpot } from './scan_slimshi.js';
+import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
 
 /* the day of the year a season stands for; the frozen lake is always winter */
 export function seasonDayOf(season, spotId) {
@@ -68,6 +68,14 @@ export function createGame(engine, input) {
   camera.layers.enable(1);
   const sky = createSky(scene, renderer);
   const fx = createFx(scene);
+  // Prevent duplicate `attribute vec4 color` GLSL redefinition on custom wake ShaderMaterials
+  scene.traverse((o) => {
+    const m = o && o.material;
+    if (m && m.isShaderMaterial && m.vertexColors && typeof m.vertexShader === 'string' && /attribute\s+vec4\s+color\b/.test(m.vertexShader)) {
+      m.vertexColors = false;
+      m.needsUpdate = true;
+    }
+  });
   const reveal = createReveal(engine, scene);
   engine.extraPasses.push(reveal.pass);
   // the kitchen: a landed fish can be cooked in one of four kitchens (cook_slimshi.js)
@@ -76,11 +84,12 @@ export function createGame(engine, input) {
   engine.resize();
   bus.on('resize', (w, h) => { camera.aspect = w / h; camera.updateProjectionMatrix(); reveal.resize(); cook.resize(); });
 
-  /* The first-person hands can be enabled via ?hands=1 or toggled live in settings
-     (game.setHandsVisible(on)), backed by biomechanical IK in body_slimshi.js / arms_slimshi.js. */
+  /* The first-person hands & lower body are ONLY enabled when ?hands=1 is in URL OR
+     the player explicitly opted in via Settings (showHands === true && handsUserOptIn === true). */
   const urlHands = new URLSearchParams(location.search).get('hands') === '1';
-  let handsEnabled = urlHands || profile.settings.showHands === true;
+  let handsEnabled = urlHands || isHandsOptedIn(profile);
   let arms = handsEnabled ? createBody(scene) : null;
+  let legs = handsEnabled ? createLowerBody(scene) : null;
   const net = createLandingNet();
   net.group.visible = false;
   const gaff = createSeaGaff();
@@ -100,7 +109,7 @@ export function createGame(engine, input) {
     state: 'idle',        // idle (menus over a live scene) | play | reveal
     catch: null, pipOn: profile.settings.pipOn !== false, polarized: !!profile.settings.polarized, paused: false,
     warmingCurtain: false, preBakeYaw: null, walkIn: null, liveBakeActive: false, perfGuardLevel: 0,
-    scanWarmStatus: { spotId: null, ready: true, pending: 0 },
+    scanWarmStatus: { spotId: null, ready: true, pending: 0, done: 0, total: 0 },
     floaters: [],         // blasted fish floating belly up
     view: 'swim', aq: null
   };
@@ -152,9 +161,10 @@ export function createGame(engine, input) {
   /* ---------- the home aquarium & dynamic first-person hands ---------- */
   game.feel = null;
   game.arms = arms;
-  game.setHandsVisible = (on) => {
-    handsEnabled = !!on;
-    if (handsEnabled && !arms) {
+  game.legs = legs;
+  game.isHandsEnabled = () => handsEnabled;
+  function ensureBodyMeshes() {
+    if (!arms) {
       arms = createBody(scene);
       if (game.persistent) {
         game.persistent.add(arms.right.group);
@@ -163,26 +173,44 @@ export function createGame(engine, input) {
       }
       game.arms = arms;
     }
-    if (arms && arms.setVisible) arms.setVisible(handsEnabled);
-    profile.settings.showHands = handsEnabled;
+    if (!legs) {
+      legs = createLowerBody(scene);
+      if (game.persistent) {
+        game.persistent.add(legs.group);
+      }
+      game.legs = legs;
+    }
+  }
+  game.setHandsVisible = (on, { userOptIn } = {}) => {
+    const want = !!on;
+    if (want) {
+      profile.settings.handsUserOptIn = userOptIn !== false;
+      profile.settings.showHands = !!profile.settings.handsUserOptIn;
+    } else {
+      profile.settings.showHands = false;
+      if (userOptIn === false) profile.settings.handsUserOptIn = false;
+    }
+    handsEnabled = urlHands || isHandsOptedIn(profile);
+    if (handsEnabled) ensureBodyMeshes();
+    if (arms && arms.setVisible) arms.setVisible(handsEnabled && game.state === 'play' && game.view === 'swim');
+    if (legs && legs.setVisible) legs.setVisible(handsEnabled && game.state === 'play' && game.view === 'swim' && !(game.spot && game.spot.boat));
     save();
   };
   bus.on('profile-restored', () => {
-    handsEnabled = urlHands || profile.settings.showHands === true;
-    if (handsEnabled && !arms) {
-      arms = createBody(scene);
-      if (game.persistent) {
-        game.persistent.add(arms.right.group);
-        game.persistent.add(arms.left.group);
-        game.persistent.add(arms.chest);
-      }
-      game.arms = arms;
-    }
+    handsEnabled = urlHands || isHandsOptedIn(profile);
+    if (handsEnabled) ensureBodyMeshes();
     if (arms && arms.setVisible) arms.setVisible(handsEnabled && game.state === 'play' && game.view === 'swim');
+    if (legs && legs.setVisible) legs.setVisible(handsEnabled && game.state === 'play' && game.view === 'swim' && !(game.spot && game.spot.boat));
     if (profile.settings.pipOn !== undefined) game.pipOn = profile.settings.pipOn !== false;
   });
-  const legs = createLowerBody(scene);
-  game.legs = legs;
+  ensureSnagRing(game);
+  game.isActiveAction = () => !!(
+    game.netAnim
+    || game.swingAnim
+    || game.state === 'reveal'
+    || game.state === 'cook'
+    || (game.mode && ['casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland'].includes(game.mode.state))
+  );
   game.reelGear = 3;
   game.openAquarium = (sceneMode) => {
     if (!game.aq) game.aq = createAquarium(engine);
@@ -204,15 +232,21 @@ export function createGame(engine, input) {
 
   function primeSpotScans(spotId) {
     const tag = `${spotId}|${Date.now()}|${Math.random().toString(36).slice(2, 8)}`;
+    const initProg = scanWarmProgress(spotId);
     game.scanWarmTag = tag;
     game.scanWarmStatus.spotId = spotId;
-    game.scanWarmStatus.pending = 1;
-    game.scanWarmStatus.ready = false;
+    game.scanWarmStatus.done = initProg.done;
+    game.scanWarmStatus.total = initProg.total;
+    game.scanWarmStatus.pending = initProg.ready ? 0 : 1;
+    game.scanWarmStatus.ready = initProg.ready;
     const p = preloadScansForSpot(spotId);
     game.pendingScanWarmup = p;
     p.catch(() => null).finally(() => {
       Promise.resolve().then(() => {
         if (game.scanWarmTag !== tag || game.scanWarmStatus.spotId !== spotId) return;
+        const endProg = scanWarmProgress(spotId);
+        game.scanWarmStatus.done = endProg.done;
+        game.scanWarmStatus.total = endProg.total;
         game.scanWarmStatus.pending = 0;
         game.scanWarmStatus.ready = true;
         bus.emit('scan-preload-ready', { spotId });
@@ -222,6 +256,7 @@ export function createGame(engine, input) {
   }
 
   game.load = (spotId, modeId) => {
+    if (typeof game.onBeforeSpotLoad === 'function') game.onBeforeSpotLoad(spotId);
     game.warmingCurtain = true;
     game.liveBakeActive = false;
     game.perfGuardLevel = 0;
@@ -285,10 +320,13 @@ export function createGame(engine, input) {
     bus.emit('spot-loaded', { spot: def, mode: game.modeId });
   };
   const TIMES_NIGHT = { dusk: 0.3, night: 1 };
-  const ambienceOf = () => (game.spot && game.spot.ambience) || (game.spotDef.id === 'harbor' ? 'sea' : game.spotDef.id === 'ditch' ? 'ditch' : 'pond');
+  const ambienceOf = () => {
+    const id = game.spotDef && game.spotDef.id;
+    return (game.spot && game.spot.ambience) || (id === 'harbor' ? 'sea' : id === 'ditch' ? 'ditch' : 'pond');
+  };
 
   game.setMode = (modeId) => {
-    if (!game.spotDef.modes.includes(modeId)) return;
+    if (!game.spotDef || !game.spotDef.modes.includes(modeId)) return;
     game.warmingCurtain = true;
     game.liveBakeActive = false;
     game.perfGuardLevel = 0;
@@ -659,6 +697,7 @@ export function createGame(engine, input) {
         c.kind = 'dead'; c.deadBy = 'blast';
         dead.push(c);
         const model = buildFish(sp.look);
+        optimizeLiveFishGroup(model.group);
         model.group.scale.setScalar(c.lengthCm / 100);
         const p = at.clone().add(new THREE.Vector3(rand(-3.2, 3.2), 0, rand(-3.2, 3.2)));
         const side = Math.random() < 0.5 ? -1 : 1;
@@ -1494,6 +1533,28 @@ export function createGame(engine, input) {
       return;
     }
     if (!game.feel) game.feel = createFeel(game, engine);
+    if (!game.spot) {
+      game.feel.update(dt);
+      game.dt = dt;
+      game.time += dt;
+      engine.time = game.time;
+      SHARED.uTime.value = game.time;
+      sky.holdEnv = true;
+      sky.update(dt, game.time);
+      camera.position.set(0, 1.72, 0);
+      camera.rotation.set(-0.03, Math.sin(game.time * 0.045) * 0.22, 0, 'YXZ');
+      camera.fov = 50;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      sky.sky.position.copy(camera.position);
+      reveal.update(dt, null);
+      cook.update(dt, null);
+      updateAudio(dt);
+      const g = engine.grade.uniforms;
+      const c = sky.current;
+      g.uTint.value.setRGB(...c.tint); g.uLift.value.setRGB(...c.lift); g.uSat.value = c.sat;
+      return;
+    }
     game.feel.update(dt);
     dt *= game.feel.timeScale;
     game.dt = dt;
@@ -1881,13 +1942,15 @@ export function createGame(engine, input) {
     const hasRod = m && m.rod && game.state === 'play' && game.view === 'swim' && !rodless;
     const showHandsNow = handsEnabled && !!hasRod && game.showArms !== false && !game.photo;
     if (arms) arms.setVisible(showHandsNow);
-    // the lower body: only where the angler stands on ground (not on a boat deck)
-    const showLegs = !!hasRod && !game.photo && !spot.boat;
-    legs.setVisible(showLegs);
-    if (showLegs) {
-      // the eye point is set 1.68 m above whatever the angler stands on (bank, platform, ice)
-      const ground = spot.angler.y - 1.68;
-      legs.update(camera, m.camOffset && m.camOffset.y < -0.3 ? 'sit' : 'stand', ground, game.camYaw, { seat: game.modeId === 'ice' ? 'bucket' : 'none' });
+    // the lower body: only when handsEnabled and the angler stands on ground (not on a boat deck)
+    const showLegs = handsEnabled && !!hasRod && !game.photo && !spot.boat;
+    if (legs) {
+      legs.setVisible(showLegs);
+      if (showLegs) {
+        // the eye point is set 1.68 m above whatever the angler stands on (bank, platform, ice)
+        const ground = spot.angler.y - 1.68;
+        legs.update(camera, m.camOffset && m.camOffset.y < -0.3 ? 'sit' : 'stand', ground, game.camYaw, { seat: game.modeId === 'ice' ? 'bucket' : 'none' });
+      }
     }
     if (arms && showHandsNow && !(m && m.rodBroken)) {
       const bodyYaw = spot.boat ? (game.camYaw + game.lookYaw) : (game.camYaw + clamp(game.lookYaw * 0.75, -1.45, 1.45));
@@ -1996,7 +2059,7 @@ export function createGame(engine, input) {
       if (game.warmingCurtain === true) {
         flushCustomTexGPU(renderer);
         for (let i = 0; i < 6 && !game.warmup.status.ready; i++) game.warmup.update(0.005);
-      } else {
+      } else if (!game.isActiveAction()) {
         game.warmup.update(dt);
       }
     }
@@ -2023,6 +2086,23 @@ export function createGame(engine, input) {
   /* PiP: the float cam or the lure cam, if the method has one right now. */
   const underFog = new THREE.Color(0x2f6a5c), underTintC = new THREE.Color();
   game.pip = () => {
+    if (game.liveBakePip && engine.pipTarget) {
+      return {
+        camera,
+        center: [0.84, 0.50],
+        radius: 0.12,
+        label: 'warm',
+        prepare() {
+          motes.visible = true;
+          motes.position.copy(camera.position);
+          if (game.water && game.water.uniforms.uUseRefl) { game.water._refl = game.water.uniforms.uUseRefl.value; game.water.uniforms.uUseRefl.value = 0; }
+        },
+        restore() {
+          motes.visible = false;
+          if (game.water && game.water.uniforms.uUseRefl) game.water.uniforms.uUseRefl.value = game.water._refl;
+        }
+      };
+    }
     if (!game.pipOn || game.photo || game.state !== 'play' || !game.mode || !game.mode.pipInfo) return null;
     const info = game.mode.pipInfo();
     if (!info) return null;

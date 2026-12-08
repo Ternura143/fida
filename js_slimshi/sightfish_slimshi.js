@@ -8,7 +8,7 @@ import { SPECIES, SPOTS, BAITFISH } from './content_slimshi.js';
 import { profile, makeFish, liveBaitFor } from './profile_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { rigFit, hookFor, hookFit } from './gear_slimshi.js';
-import { hookedModel, lineEntry } from './modes_slimshi.js';
+import { hookedModel, releaseHookedFish, lineEntry } from './modes_slimshi.js';
 import { clamp, lerp, damp, rand, smooth, bus, weightedPick } from './core_slimshi.js';
 import {
   getSightVisDepthM,
@@ -620,6 +620,8 @@ export function createSightFishing(game) {
         if (o.isMesh) {
           o.frustumCulled = true;
           o.castShadow = false;
+          o.userData = o.userData || {};
+          o.userData.noAO = true;
           if (Array.isArray(o.material)) {
             for (let mi = 0; mi < o.material.length; mi++) {
               const src = o.material[mi];
@@ -1230,10 +1232,7 @@ export function createSightFishing(game) {
 
     if (modeId === 'lure' && m.state === 'retrieve') {
       if (m.pendingModel) {
-        if (m.pendingModel.group && m.pendingModel.group.parent && game.scene) {
-          game.scene.remove(m.pendingModel.group);
-        }
-        disposeTree(m.pendingModel.group);
+        releaseHookedFish(game, m.pendingModel);
         m.pendingModel = null;
       }
       m.state = 'bite';
@@ -1277,10 +1276,7 @@ export function createSightFishing(game) {
       } else {
         // Cleanly clear any previous non-matching approacher and inject sightCatch into tai's native bite schedule
         if (m.approach && m.approach.model && m.approach.c !== catchObj) {
-          if (m.approach.model.group && m.approach.model.group.parent) {
-            m.approach.model.group.parent.remove(m.approach.model.group);
-          }
-          disposeTree(m.approach.model.group);
+          releaseHookedFish(game, m.approach.model);
           m.approach = null;
         }
         m.sightCatch = catchObj;

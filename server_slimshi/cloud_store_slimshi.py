@@ -7,10 +7,12 @@ Priority order (automatic, zero manual code changes):
   4. Local / Vercel instant mode  -> Store (local SQLite in server_slimshi/data_slimshi, or /tmp on Vercel)
 """
 import base64
+import http.client
 import json
 import os
 import re
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -18,6 +20,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from store_slimshi import SCHEMA, Store
 
@@ -135,6 +138,7 @@ PG_EVOLUTIONS = [
 ]
 
 SQLITE_EVOLUTIONS = [
+    "CREATE TABLE IF NOT EXISTS presence (user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL, spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0)",
     "ALTER TABLE saves ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE saves ADD COLUMN saved_at REAL NOT NULL DEFAULT 0",
     "ALTER TABLE presence ADD COLUMN spot TEXT",
@@ -155,11 +159,14 @@ def _run_best_effort_schema(session, statements):
 
 
 def _evolve_store(store):
+    if getattr(store, '_evolved', False):
+        return store
     mode = str(getattr(store, 'storage_mode', '') or '')
     stmts = PG_EVOLUTIONS if mode in ('postgres', 'neon-http') else SQLITE_EVOLUTIONS
     try:
         with store.tx() as db:
             _run_best_effort_schema(db, stmts)
+        store._evolved = True
     except Exception:
         pass
     return store
@@ -245,10 +252,77 @@ def _neon_decode_val(v, oid=None, field=None):
     return v
 
 
+_NEON_HTTP_LOCAL = threading.local()
+_PG_READY_PROBE_SQL = """
+SELECT
+  (SELECT COUNT(DISTINCT table_name) FROM information_schema.tables
+   WHERE table_schema = current_schema()
+     AND table_name IN ('users','sessions','tickets','catches','pond','carcasses','raids','dishes','kin','meals','notices','saves','presence')) AS tc,
+  (SELECT COUNT(DISTINCT table_name || '.' || column_name) FROM information_schema.columns
+   WHERE table_schema = current_schema()
+     AND ((table_name = 'saves' AND column_name IN ('rev', 'saved_at'))
+       OR (table_name = 'presence' AND column_name IN ('spot', 'mode', 'report_json', 'report_at'))
+       OR (table_name = 'notices' AND column_name = 'seen'))) AS cc
+""".strip()
+
+
+def _neon_post_json(endpoint, payload_bytes, headers, timeout=10):
+    parsed = urlparse(endpoint)
+    scheme = (parsed.scheme or '').lower()
+    host = parsed.hostname
+    if scheme != 'https' or not host:
+        req = urllib.request.Request(endpoint, data=payload_bytes, headers=headers, method='POST')
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+
+    port = parsed.port or 443
+    path = parsed.path or '/sql'
+    if parsed.query:
+        path = f'{path}?{parsed.query}'
+    conns = getattr(_NEON_HTTP_LOCAL, 'conns', None)
+    if conns is None:
+        conns = {}
+        _NEON_HTTP_LOCAL.conns = conns
+    key = (host, port)
+    req_headers = dict(headers)
+    req_headers['Connection'] = 'keep-alive'
+
+    for attempt in range(2):
+        conn = conns.get(key)
+        if conn is None:
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ssl.create_default_context())
+            conns[key] = conn
+        else:
+            conn.timeout = timeout
+        try:
+            conn.request('POST', path, body=payload_bytes, headers=req_headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            if 200 <= resp.status < 300:
+                return json.loads(raw.decode('utf-8'))
+            if resp.status >= 500:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conns.pop(key, None)
+            msg = raw.decode('utf-8', errors='replace')[:240]
+            raise RuntimeError(f'Neon HTTP {resp.status}: {msg}')
+        except (http.client.HTTPException, OSError, ssl.SSLError, EOFError):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conns.pop(key, None)
+            if attempt == 1:
+                raise
+
+
 class _NeonHttpTx:
-    def __init__(self, endpoint, dsn):
+    def __init__(self, endpoint, dsn, timeout=10):
         self.endpoint = endpoint
         self.dsn = dsn
+        self.timeout = timeout
 
     def execute(self, sql, args=()):
         pg_sql, ret_id = _sqlite_to_pg_numbered(sql)
@@ -256,24 +330,18 @@ class _NeonHttpTx:
             'query': pg_sql,
             'params': [_neon_encode_arg(a) for a in args],
         }).encode('utf-8')
-        req = urllib.request.Request(
-            self.endpoint,
-            data=payload,
-            headers={
-                'Content-Type': 'application/json',
-                'Neon-Connection-String': self.dsn,
-                'Neon-Array-Mode': 'true',
-                'Neon-Pool-Opt-In': 'true',
-            },
-            method='POST',
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            out = json.loads(resp.read().decode('utf-8'))
+        headers = {
+            'Content-Type': 'application/json',
+            'Neon-Connection-String': self.dsn,
+            'Neon-Array-Mode': 'true',
+            'Neon-Pool-Opt-In': 'true',
+        }
+        out = _neon_post_json(self.endpoint, payload, headers, timeout=self.timeout)
         rowcount = int(out.get('rowCount') or 0)
         raw_rows = out.get('rows') or []
         raw_fields = out.get('fields') or ()
         fields = [f.get('name', f'c{i}') for i, f in enumerate(raw_fields)]
-        oids = [f.get('dataTypeID') for f in raw_fields]
+        oids = [f.get('dataTypeID') for i, f in enumerate(raw_fields)]
         if ret_id:
             lid = int(raw_rows[0][0]) if raw_rows and raw_rows[0] and raw_rows[0][0] is not None else None
             return ExecResult((), lastrowid=lid, rowcount=rowcount)
@@ -292,7 +360,6 @@ class NeonHttpStore:
     storage_mode = 'neon-http'
 
     def __init__(self, dsn):
-        from urllib.parse import urlparse
         parsed = urlparse(dsn)
         if not parsed.hostname:
             raise ValueError('Invalid POSTGRES_URL hostname')
@@ -300,16 +367,26 @@ class NeonHttpStore:
         override_ep = os.environ.get('FIDA_NEON_HTTP_ENDPOINT_SLIMSHI')
         self.endpoint = override_ep.strip() if override_ep else f'https://{parsed.hostname}/sql'
         self._inited = False
+        self._evolved = False
         self._ensure_schema()
 
     def _ensure_schema(self):
         if self._inited:
             return
         tx = _NeonHttpTx(self.endpoint, self.dsn)
+        try:
+            probe = tx.execute(_PG_READY_PROBE_SQL).fetchone()
+            if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 7:
+                self._inited = True
+                self._evolved = True
+                return
+        except Exception:
+            pass
         for stmt in PG_SCHEMA:
             tx.execute(stmt)
         _run_best_effort_schema(tx, PG_EVOLUTIONS)
         self._inited = True
+        self._evolved = True
 
     @contextmanager
     def tx(self):
@@ -363,22 +440,34 @@ class PgStore:
         self._psycopg = psycopg
         self.dsn = dsn
         self._inited = False
+        self._evolved = False
         self._ensure_schema()
 
     def _connect(self):
-        return self._psycopg.connect(self.dsn, autocommit=False)
+        return self._psycopg.connect(self.dsn, autocommit=False, connect_timeout=8)
 
     def _ensure_schema(self):
         if self._inited:
             return
         with self._connect() as conn:
             with conn.cursor() as cur:
+                try:
+                    cur.execute(_PG_READY_PROBE_SQL)
+                    probe = cur.fetchone()
+                    if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 7:
+                        conn.commit()
+                        self._inited = True
+                        self._evolved = True
+                        return
+                except Exception:
+                    conn.rollback()
                 for stmt in PG_SCHEMA:
                     cur.execute(stmt)
                 for stmt in PG_EVOLUTIONS:
                     cur.execute(stmt)
             conn.commit()
         self._inited = True
+        self._evolved = True
 
     @contextmanager
     def tx(self):

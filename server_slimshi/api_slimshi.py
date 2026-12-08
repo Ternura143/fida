@@ -277,16 +277,22 @@ class Api:
         self.take = R.limiter()
         self._presence_mem = {}
         self._last_stale_purge_at = 0.0
-        try:
-            with self.store.tx() as db:
-                db.execute(
-                    'CREATE TABLE IF NOT EXISTS presence '
-                    '(user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL, '
-                    ' spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0)'
-                )
-        except Exception:
-            pass
-        self._maybe_purge_stale_server_data(force=True)
+        if not getattr(self.store, '_evolved', False) or str(getattr(self.store, 'storage_mode', '') or '') not in ('neon-http', 'postgres'):
+            try:
+                with self.store.tx() as db:
+                    db.execute(
+                        'CREATE TABLE IF NOT EXISTS presence '
+                        '(user_id BIGINT PRIMARY KEY, seen_at DOUBLE PRECISION NOT NULL, '
+                        ' spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0)'
+                    )
+            except Exception:
+                pass
+        mode = str(getattr(self.store, 'storage_mode', '') or '')
+        if mode in ('neon-http', 'postgres', 'turso', 'blob-sqlite'):
+            # Defer heavy full-table cleanup so serverless cold-start ping/login/restore answers immediately
+            self._last_stale_purge_at = now() - STALE_PURGE_INTERVAL_S + 45.0
+        else:
+            self._maybe_purge_stale_server_data(force=True)
         # name -> (handler, needs a signed-in user)
         self.routes = {
             'register': (self.register, False), 'login': (self.login, False),
@@ -380,36 +386,54 @@ class Api:
 
         inserted = updated = 0
         t = round(now(), 3)
+        agg_rows = db.execute(
+            """SELECT species, COUNT(*) AS cnt, MAX(kg) AS top_kg
+               FROM catches
+               WHERE user_id=? AND state='landed'
+               GROUP BY species""",
+            (uid,),
+        ).fetchall()
+        existing_by_sp = {
+            str(_row_get(r, 'species') or ''): (
+                int(_row_get(r, 'cnt', 0) or 0),
+                float(_row_get(r, 'top_kg', 0.0) or 0.0),
+            )
+            for r in agg_rows
+        }
+        batch_rows = []
         for species, count_target, catch in planned:
-            rows = db.execute(
-                """SELECT id, kg FROM catches
-                   WHERE user_id=? AND state='landed' AND species=?
-                   ORDER BY kg DESC, id DESC""",
-                (uid, species),
-            ).fetchall()
-            current_count = len(rows)
-            top_row = rows[0] if rows else None
-            if catch:
+            current_count, top_kg = existing_by_sp.get(species, (0, 0.0))
+            if catch and current_count > 0:
                 _, cm, kg, q, spot, mode = catch
-                top_kg = float(_row_get(top_row, 'kg', 0) or 0.0) if top_row else 0.0
-                if top_row and kg > top_kg + 0.0005:
-                    db.execute(
-                        """UPDATE catches
-                           SET kg=?, cm=?, q=?, spot=?, mode=?, at=CASE WHEN at>0 THEN at ELSE ? END
-                           WHERE id=? AND user_id=?""",
-                        (kg, cm, q, spot, mode, t, _row_get(top_row, 'id'), uid),
-                    )
-                    updated += 1
+                if kg > top_kg + 0.0005:
+                    top_row = db.execute(
+                        """SELECT id FROM catches
+                           WHERE user_id=? AND state='landed' AND species=?
+                           ORDER BY kg DESC, id DESC LIMIT 1""",
+                        (uid, species),
+                    ).fetchone()
+                    if top_row:
+                        db.execute(
+                            """UPDATE catches
+                               SET kg=?, cm=?, q=?, spot=?, mode=?, at=CASE WHEN at>0 THEN at ELSE ? END
+                               WHERE id=? AND user_id=?""",
+                            (kg, cm, q, spot, mode, t, _row_get(top_row, 'id'), uid),
+                        )
+                        updated += 1
             if not catch or count_target <= current_count:
                 continue
             _, cm, kg, q, spot, mode = catch
             for _ in range(count_target - current_count):
-                db.execute(
-                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
-                       VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
-                    (uid, 'sync_' + secrets.token_hex(14), species, kg, cm, q, spot, mode, t),
-                )
+                batch_rows.append((uid, 'sync_' + secrets.token_hex(14), species, kg, cm, q, spot, mode, t))
                 inserted += 1
+        for start_i in range(0, len(batch_rows), 20):
+            chunk = batch_rows[start_i:start_i + 20]
+            placeholders = ','.join("(?,?,?,?,?,?,?,?,?,'landed')" for _ in chunk)
+            flat_args = [val for tup in chunk for val in tup]
+            db.execute(
+                f'INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state) VALUES {placeholders}',
+                tuple(flat_args),
+            )
         return {'inserted': inserted, 'updated': updated, 'species': len(planned)}
 
     def _save_clock(self, sv, row=None):
@@ -800,14 +824,11 @@ class Api:
                 valid_catches.append((vf, max(1, min(60, cnt))))
 
         # Pass 1: guarantee every unlocked species & personal best kg is recorded in catches
+        restore_batch = []
         for (species, cm, kg, q, spot, mode), cnt in valid_catches:
             if species not in distinct_species or kg > species_best_kg.get(species, 0.0) + 0.005:
                 tid = 'rst_' + secrets.token_hex(14)
-                db.execute(
-                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
-                       VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
-                    (uid, tid, species, kg, cm, q, spot, mode, t),
-                )
+                restore_batch.append((uid, tid, species, kg, cm, q, spot, mode, t))
                 distinct_species.add(species)
                 species_counts[species] = species_counts.get(species, 0) + 1
                 species_best_kg[species] = max(species_best_kg.get(species, 0.0), kg)
@@ -820,13 +841,18 @@ class Api:
             extra = min(cnt - species_counts.get(species, 0), max_restore_catches - total_catches_inserted)
             for _ in range(max(0, extra)):
                 tid = 'rst_' + secrets.token_hex(14)
-                db.execute(
-                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state)
-                       VALUES (?,?,?,?,?,?,?,?,?,'landed')''',
-                    (uid, tid, species, kg, cm, q, spot, mode, t),
-                )
+                restore_batch.append((uid, tid, species, kg, cm, q, spot, mode, t))
                 species_counts[species] = species_counts.get(species, 0) + 1
                 total_catches_inserted += 1
+
+        for start_i in range(0, len(restore_batch), 20):
+            chunk = restore_batch[start_i:start_i + 20]
+            placeholders = ','.join("(?,?,?,?,?,?,?,?,?,'landed')" for _ in chunk)
+            flat_args = [val for tup in chunk for val in tup]
+            db.execute(
+                f'INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state) VALUES {placeholders}',
+                tuple(flat_args),
+            )
 
         max_slots = int(min(B['protect_max'], B['protect_base'] + len(distinct_species) // B['protect_per_species']))
         guarded_used = 0
@@ -930,9 +956,9 @@ class Api:
         return {'landed': int(r.get('landed') or 0), 'lost': int(r.get('lost') or 0),
                 'best': round(r.get('best') or 0, 2), 'species': int(r.get('kinds') or 0)}
 
-    def slots(self, uid):
-        kinds = self.counts(uid)['species']
-        return int(min(B['protect_max'], B['protect_base'] + kinds // B['protect_per_species']))
+    def slots(self, uid, kinds=None):
+        sp_cnt = self.counts(uid)['species'] if kinds is None else int(kinds or 0)
+        return int(min(B['protect_max'], B['protect_base'] + sp_cnt // B['protect_per_species']))
 
     def kinship(self, a, b):
         return float(self.store.val('SELECT points FROM kin WHERE a=? AND b=?', (min(a, b), max(a, b)), 0.0))
@@ -953,8 +979,10 @@ class Api:
         self.touch_online(uid, presence=self._presence_payload(body))
         u = self.user(uid)
         saved_at = self.store.val('SELECT updated FROM saves WHERE user_id=?', (uid,), None)
-        return {'user': {'id': u['id'], 'name': u['name']}, 'all': self.counts(uid),
-                'week': self.counts(uid, R.week_start()), 'luck': self.luck(uid), 'slots': self.slots(uid),
+        all_counts = self.counts(uid)
+        return {'user': {'id': u['id'], 'name': u['name']}, 'all': all_counts,
+                'week': self.counts(uid, R.week_start()), 'luck': self.luck(uid),
+                'slots': self.slots(uid, kinds=all_counts['species']),
                 'unseen': self.store.val('SELECT COUNT(*) FROM notices WHERE user_id=? AND seen=0', (uid,)),
                 'carcasses': self.store.val('SELECT COUNT(*) FROM carcasses WHERE holder_id=? AND sold IS NULL', (uid,)),
                 'savedAt': saved_at,

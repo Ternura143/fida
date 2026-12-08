@@ -85,7 +85,7 @@ function fresh() {
     spots: { ditch: true, reservoir: true }, lastSpot: 'reservoir', lastMode: 'tai',
     aquarium: [], dead: [], dex: {}, achievements: {},
     stats: { catches: 0, heipiao: 0, junk: 0, reviews: 0, blasts: 0, shiba: 0, giant: 0, lurker: 0, rank: 0, boughtSurge: 0, coldBlanks: 0, kept: 0 },
-    tutorial: {}, settings: { lang: 'zh', quality: 'auto', sound: true, volume: 0.7 },
+    tutorial: {}, settings: { lang: 'zh', quality: 'auto', sound: true, volume: 0.7, showHands: false, handsUserOptIn: false },
     // the reel's drag setting per method, as a share of the line's rating: set any time, so the
     // angler does not have to wait for a fish to dial it in (Q/E, or Shift+wheel)
     drag: { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45 },
@@ -110,6 +110,24 @@ function devFresh() {
   });
   p.tutorial = { tai: true, lure: true, sea: true, raid: true };
   return p;
+}
+
+function sanitizeHandsSettings(p) {
+  if (!p) return p;
+  p.settings = { lang: 'zh', quality: 'auto', sound: true, volume: 0.7, showHands: false, handsUserOptIn: false, ...(p.settings || {}) };
+  if (p.settings.showHands === true && p.settings.handsUserOptIn !== true) {
+    p.settings.showHands = false;
+    p.settings.handsUserOptIn = false;
+  }
+  if (p.settings.handsUserOptIn !== true) {
+    p.settings.handsUserOptIn = false;
+    p.settings.showHands = false;
+  }
+  return p;
+}
+
+export function isHandsOptedIn(p = profile) {
+  return !!(p && p.settings && p.settings.showHands === true && p.settings.handsUserOptIn === true);
 }
 
 export const profile = load();
@@ -146,6 +164,7 @@ function load() {
       // drag became a setting that can be dialled any time (it used to exist only in a fight)
       p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
       if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
+      sanitizeHandsSettings(p);
       grantRankGear(p);
       return isDev ? devPowers(p) : p;
     }
@@ -154,6 +173,13 @@ function load() {
 }
 
 let saveTimer = null, saveIdle = 0, saveDirty = false;
+function isBusyActionFrame() {
+  const g = typeof globalThis !== 'undefined' && globalThis.__fida && globalThis.__fida.game;
+  if (!g) return false;
+  if (g.state === 'reveal' && g.reveal && g.reveal.t < 2.35) return true;
+  if (typeof g.isActiveAction === 'function' && g.state !== 'reveal') return g.isActiveAction();
+  return false;
+}
 function flushSave(emitCloud = true) {
   if (!saveDirty) return;
   saveDirty = false;
@@ -161,21 +187,35 @@ function flushSave(emitCloud = true) {
   try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch (_) { /* storage full */ }
   if (emitCloud) bus.emit('profile-saved', profile);
 }
-function scheduleSave(delayMs = 240) {
+function scheduleSave(delayMs = 420) {
   saveDirty = true;
   clearTimeout(saveTimer);
   if (saveIdle && typeof cancelIdleCallback === 'function') { cancelIdleCallback(saveIdle); saveIdle = 0; }
+  const waitMs = Math.max(360, delayMs | 0);
   saveTimer = setTimeout(() => {
-    if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(() => { saveIdle = 0; flushSave(true); }, { timeout: 800 });
-    else flushSave(true);
-  }, Math.max(0, delayMs | 0));
+    saveTimer = null;
+    if (isBusyActionFrame()) {
+      scheduleSave(460);
+      return;
+    }
+    const runFlush = () => {
+      saveIdle = 0;
+      if (isBusyActionFrame()) {
+        scheduleSave(460);
+        return;
+      }
+      flushSave(true);
+    };
+    if (typeof requestIdleCallback === 'function') saveIdle = requestIdleCallback(runFlush, { timeout: 1400 });
+    else saveTimer = setTimeout(runFlush, 16);
+  }, waitMs);
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => flushSave(true));
   window.addEventListener('beforeunload', () => flushSave(true));
 }
 export function save(opts = {}) {
-  const delayMs = typeof opts === 'number' ? opts : (opts && Number.isFinite(opts.delayMs) ? opts.delayMs : 240);
+  const delayMs = typeof opts === 'number' ? opts : (opts && Number.isFinite(opts.delayMs) ? opts.delayMs : 420);
   scheduleSave(delayMs);
 }
 
@@ -189,6 +229,8 @@ export function setPlayMode(wantDev, { live = false } = {}) {
   const keepSound = profile.settings && profile.settings.sound;
   const keepVol = profile.settings && profile.settings.volume;
   const keepQual = profile.settings && profile.settings.quality;
+  const keepHandsOptIn = isHandsOptedIn(profile);
+  const keepHandStyle = profile.settings && profile.settings.handStyle;
   isDev = nextDev;
   KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
   const loaded = load();
@@ -198,6 +240,13 @@ export function setPlayMode(wantDev, { live = false } = {}) {
   if (keepSound !== undefined) profile.settings.sound = keepSound;
   if (keepVol !== undefined) profile.settings.volume = keepVol;
   if (keepQual) profile.settings.quality = keepQual;
+  if (keepHandsOptIn) {
+    profile.settings.showHands = true;
+    profile.settings.handsUserOptIn = true;
+    if (keepHandStyle) profile.settings.handStyle = keepHandStyle;
+  } else {
+    sanitizeHandsSettings(profile);
+  }
   try {
     const u = new URL(location.href);
     if (isDev) u.searchParams.set('dev', '1');
@@ -232,6 +281,7 @@ export function applyCloudSave(rawObj, uid) {
   p.learned = p.learned || {};
   p.drag = { tai: 0.45, lure: 0.45, sea: 0.4, fly: 0.45, ice: 0.45, ...(p.drag || {}) };
   if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
+  sanitizeHandsSettings(p);
   grantRankGear(p);
   p.cloudUid = uid;
   for (const k of Object.keys(profile)) delete profile[k];
@@ -248,6 +298,7 @@ export function resetForAccount(uid) {
   const f = fresh();
   f.rods = rodsInUse(f);
   f.settings = { ...profile.settings };
+  sanitizeHandsSettings(f);
   f.cloudUid = uid;
   for (const k of Object.keys(profile)) delete profile[k];
   Object.assign(profile, f);
@@ -260,6 +311,7 @@ export function resetProfile() {
   const f = isDev ? devFresh() : fresh();
   if (!isDev) f.rods = rodsInUse(f);
   f.settings = { ...profile.settings };
+  sanitizeHandsSettings(f);
   for (const k of Object.keys(profile)) delete profile[k];
   Object.assign(profile, f);
   save();
@@ -481,8 +533,14 @@ export function rollBite({ spotId, mode, bait, lure, depth = 1, chum = 0 }) {
   // developer target: every bite is this fish until it is cleared
   if (isDev && profile.devTarget && SPECIES[profile.devTarget.id] && !dev.nextKind && !dev.nextSpecies) {
     const t = profile.devTarget;
-    if (t.len) return makeFishLen(t.id, SPECIES[t.id], t.len);
-    return makeFish(t.id, SPECIES[t.id], t.q != null ? t.q : rollQuality(spot));
+    const sp = SPECIES[t.id];
+    const c = t.len ? makeFishLen(t.id, sp, t.len) : makeFish(t.id, sp, t.q != null ? t.q : rollQuality(spot));
+    if (Number.isFinite(t.weightKg) && t.weightKg > 0) {
+      c.weightKg = Math.round(t.weightKg * 100) / 100;
+      const impliedL = Math.pow((t.weightKg * 1000) / sp.a, 1 / sp.b);
+      if (Number.isFinite(impliedL) && impliedL > c.lengthCm) c.lengthCm = Math.round(impliedL * 10) / 10;
+    }
+    return c;
   }
   if (dev.nextKind || dev.nextSpecies) {
     const kind = dev.nextKind, id = dev.nextSpecies, q = dev.nextQ;
@@ -930,7 +988,7 @@ export function recordCatch(c) {
     const d = profile.dex[c.id] || { n: 0, best: 0 };
     d.n += 1; profile.dex[c.id] = d;
   }
-  addXp(catchXp(c), { saveDelayMs: 80 });
+  addXp(catchXp(c), { saveDelayMs: 420 });
 }
 
 export function applyChoice(c, choice) {

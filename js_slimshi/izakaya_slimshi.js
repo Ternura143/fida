@@ -4,7 +4,12 @@
 import { SPECIES } from './content_slimshi.js';
 import { profile, save, sellValue, makeFish } from './profile_slimshi.js';
 import { DISH, dishesFor, dishBuffOf, dishName } from './dishes_slimshi.js';
-import { dishCardUrl, buffEmblemUrl } from './customtex_slimshi.js';
+import {
+  dishCardUrl,
+  buffEmblemUrl,
+  NIGHT_BISTRO_SIGNBOARD_URL,
+  NIGHT_BISTRO_LANTERNS_URL
+} from './customtex_slimshi.js';
 import { baitBucket } from './bait_slimshi.js';
 import { sfx, initAudio } from './audio_slimshi.js';
 
@@ -13,7 +18,7 @@ const COURSE_ORDER = ['appetizer', 'main', 'soup'];
 
 const COURSE_META = {
   appetizer: { icon: '🥢', zh: '前菜', en: 'Appetizer', dishIds: ['cishen', 'qingzheng', 'shanbei'] },
-  main: { icon: '🔥', zh: '主菜', en: 'Main', dishIds: ['hongshao', 'songshu', 'kaoyu', 'youmen'] },
+  main: { icon: '🔥', zh: '主菜', en: 'Main', dishIds: ['hongshao', 'songshu', 'suancai', 'xiangjian', 'kaoyu', 'youmen'] },
   soup: { icon: '🍲', zh: '汤品', en: 'Soup', dishIds: ['yutang'] }
 };
 
@@ -99,11 +104,11 @@ const GUEST_POOLS = {
       id: 'lin-merchant',
       nameZh: '海商林掌柜',
       nameEn: 'Merchant Lin',
-      prefZh: '慕远海刺身重肴',
-      prefEn: 'Seeks bold sea flavors and spectacle',
+      prefZh: '慕远海刺身重肴与香煎排面',
+      prefEn: 'Seeks bold sea flavors and pan-seared elegance',
       school: 'bounty',
       water: 'salt',
-      likes: ['youmen', 'kaoyu'],
+      likes: ['youmen', 'xiangjian', 'kaoyu'],
       finishZh: '酱香和海风一齐压上来，才算过瘾',
       finishEn: 'It needs sauce and sea wind together to satisfy'
     },
@@ -111,11 +116,11 @@ const GUEST_POOLS = {
       id: 'yan-boatman',
       nameZh: '严伯',
       nameEn: 'Old Yan',
-      prefZh: '好炭火酱香与夜酒下肴',
-      prefEn: 'Loves charcoal, sauce, and drinking dishes',
+      prefZh: '好炭火酱香、酸汤与夜酒下肴',
+      prefEn: 'Loves charcoal, red braise, and tangy hot broth',
       school: 'power',
       water: 'fresh',
-      likes: ['hongshao', 'kaoyu'],
+      likes: ['hongshao', 'suancai', 'kaoyu'],
       finishZh: '夜里就该有这股火气，才镇得住酒',
       finishEn: 'A night dish needs this heat to stand with the wine'
     },
@@ -123,11 +128,11 @@ const GUEST_POOLS = {
       id: 'shen-younglord',
       nameZh: '沈二爷',
       nameEn: 'Young Lord Shen',
-      prefZh: '讲究排场与收尾回甘',
-      prefEn: 'Wants drama up front and sweetness at the finish',
+      prefZh: '讲究花刀排场与黄油回甘',
+      prefEn: 'Wants banquet spectacle up front and sweet richness',
       school: 'bounty',
       water: 'fresh',
-      likes: ['songshu', 'hongshao'],
+      likes: ['songshu', 'xiangjian', 'hongshao'],
       finishZh: '有排场，也有回甘，这桌算立住了',
       finishEn: 'Grand and graceful: that makes a table memorable'
     }
@@ -619,10 +624,69 @@ function injectStyles() {
   margin-top: 14px;
 }
 .izk-title {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+.izk-title-main {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding-right: 112px;
+}
+.izk-signboard-plaque {
+  position: relative;
+  width: 248px;
+  aspect-ratio: 3 / 2;
+  border-radius: 18px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, rgba(56, 36, 22, .32), rgba(20, 34, 48, .08));
+  box-shadow: 0 16px 34px -20px rgba(24, 38, 52, .52), inset 0 1px 0 rgba(255,255,255,.72);
+}
+.izk-signboard-plaque img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 8px 16px rgba(26, 16, 8, .28));
+}
+.izk-signboard-calligraphy {
+  position: absolute;
+  left: 52%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  padding: 2px 10px;
+  font: 800 17px/1.15 "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  letter-spacing: .16em;
+  color: #fff3d1;
+  text-shadow: 0 1px 2px rgba(18, 9, 4, .95), 0 0 12px rgba(235, 176, 84, .48);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.izk-lantern-cluster {
+  position: absolute;
+  top: -8px;
+  right: 12px;
+  width: 124px;
+  height: 124px;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 1;
+  filter: drop-shadow(0 10px 22px rgba(232, 134, 46, .34));
+  opacity: .96;
+}
+.izk-buff-emblem {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  filter: drop-shadow(0 2px 4px rgba(28, 44, 62, .18));
 }
 .izk-title h2 {
   margin: 0;
@@ -1004,7 +1068,20 @@ function injectStyles() {
     grid-template-columns: 1fr;
   }
   .izk-title {
-    flex-direction: column;
+    grid-template-columns: 1fr;
+  }
+  .izk-title-main {
+    padding-right: 0;
+  }
+  .izk-signboard-plaque {
+    width: min(240px, 74vw);
+  }
+  .izk-lantern-cluster {
+    width: 88px;
+    height: 88px;
+    top: -4px;
+    right: 6px;
+    opacity: .88;
   }
   .izk-footer {
     position: absolute;
@@ -1046,6 +1123,25 @@ function scoreBar(score) {
     h('i'));
 }
 
+function buffEmblemNode(buffKind, fallbackIcon = '✨', size = 20) {
+  const src = buffEmblemUrl(buffKind);
+  if (!src) return fallbackIcon;
+  const wrap = h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
+    h('img', {
+      class: 'izk-buff-emblem',
+      src,
+      alt: '',
+      loading: 'lazy',
+      style: { width: `${size}px`, height: `${size}px` },
+      onerror: (e) => {
+        const p = e.currentTarget.parentNode;
+        if (p) p.textContent = fallbackIcon || '✨';
+      }
+    })
+  );
+  return wrap;
+}
+
 function dishArt(dishId) {
   const src = dishCardUrl(dishId);
   return h('span', { class: 'izk-card-art' },
@@ -1059,7 +1155,6 @@ function selectionCard(sel) {
   const c = sel.entry.catch;
   const dish = sel.dish;
   const buff = dishBuffOf(dish.id, c, { potency: 1 });
-  const icon = buffEmblemUrl(buff.kind);
   return h('div', { class: 'izk-selection on' },
     dishArt(dish.id),
     h('h5', {}, dishLabel(dish, c)),
@@ -1068,7 +1163,7 @@ function selectionCard(sel) {
       h('span', { class: 'izk-chip' }, `${fishName(c)} · Fida ${c.q}`),
       h('span', { class: 'izk-chip' }, `${c.weightKg} kg`),
       h('span', { class: 'izk-chip' },
-        icon ? h('img', { src: icon, alt: '', style: { width: '16px', height: '16px', objectFit: 'contain' } }) : buff.icon,
+        buffEmblemNode(buff.kind, buff.icon, 20),
         zhNow() ? buff.titleZh : buff.titleEn)),
     h('p', {}, zhNow() ? buff.flavorZh : buff.flavorEn));
 }
@@ -1094,7 +1189,9 @@ function choiceCard(st, courseId, opt, repaint) {
     h('span', { class: 'izk-src' }, opt.entry.label),
     h('span', { class: 'izk-chip' }, `${fishName(c)} · Fida ${c.q}`),
     h('span', { class: 'izk-chip' }, `${c.weightKg} kg`),
-    h('span', { class: 'izk-chip' }, `${buff.icon} ${zhNow() ? buff.titleZh : buff.titleEn}`)),
+    h('span', { class: 'izk-chip' },
+      buffEmblemNode(buff.kind, buff.icon, 18),
+      zhNow() ? buff.titleZh : buff.titleEn)),
   h('p', {}, zhNow() ? buff.descZh : buff.descEn));
 }
 
@@ -1166,7 +1263,9 @@ function renderResults(st) {
         h('div', { class: 'izk-result-meta', style: { marginTop: '8px' } },
           h('span', { class: 'izk-chip' }, `Fida +${scorePct}%`),
           h('span', { class: 'izk-chip' }, `+${fmt(row.revenue)} ${tr('金币', 'coins')}`),
-          h('span', { class: 'izk-chip' }, `${row.buff.icon} ${zhNow() ? row.buff.titleZh : row.buff.titleEn}`)),
+          h('span', { class: 'izk-chip' },
+            buffEmblemNode(row.buff.kind, row.buff.icon, 18),
+            zhNow() ? row.buff.titleZh : row.buff.titleEn)),
         h('p', {}, zhNow() ? row.quoteZh : row.quoteEn));
     })));
 }
@@ -1200,16 +1299,35 @@ export function createIzakaya(ui) {
       const menuReady = COURSE_ORDER.every((courseId) => getSelection(st, courseId, entries));
 
       const heroSection = h('div', { class: 'izk-hero' },
+        NIGHT_BISTRO_LANTERNS_URL && h('img', {
+          class: 'izk-lantern-cluster',
+          src: NIGHT_BISTRO_LANTERNS_URL,
+          alt: '',
+          loading: 'eager',
+          onerror: (e) => { e.currentTarget.remove(); }
+        }),
         h('div', { class: 'izk-kicker' }, tr('courtyard izakaya / fish bistro', 'courtyard izakaya / fish bistro')),
         h('div', { class: 'izk-title' },
-          h('div', { class: 'izk-title-note' },
-            h('h2', {}, tr('🏮 江南庭院深夜渔庄', '🏮 Jiangnan Courtyard Night Fish Bistro')),
-            h('p', {}, tr('白日蓄鱼，入夜开席。仅从露天私家鱼塘借鲜点席，受保护巨缸珍鱼自动跳过，绝不误卖。', 'Stock fish by day, open lanterns by night. Only outdoor pond fish are borrowed for service, and protected indoor trophies are skipped automatically.'))),
-          h('div', { class: 'izk-badges' },
-            h('span', { class: 'izk-pill gold' }, `★ ${level.level} · ${zhNow() ? level.zh : level.en}`),
-            h('span', { class: 'izk-pill sky' }, `+${st.reputation} ${tr('口碑', 'rep')}`),
-            rewards.length ? h('span', { class: 'izk-pill mint' }, `${rewards.length} ${tr('项可领奖', 'reward(s) ready')}`) : null,
-            st.badgeTitle ? h('span', { class: 'izk-pill warm' }, st.badgeTitle) : null)),
+          h('div', { class: 'izk-signboard-plaque' },
+            NIGHT_BISTRO_SIGNBOARD_URL && h('img', {
+              src: NIGHT_BISTRO_SIGNBOARD_URL,
+              alt: tr('深夜渔庄木匾招牌', 'Night Bistro Signboard'),
+              loading: 'eager',
+              onerror: (e) => { e.currentTarget.remove(); }
+            }),
+            h('span', { class: 'izk-signboard-calligraphy' }, tr('深夜渔庄', 'NIGHT BISTRO'))
+          ),
+          h('div', { class: 'izk-title-main' },
+            h('div', { class: 'izk-title-note' },
+              h('h2', {}, tr('🏮 江南庭院深夜渔庄', '🏮 Jiangnan Courtyard Night Fish Bistro')),
+              h('p', {}, tr('白日蓄鱼，入夜开席。仅从露天私家鱼塘借鲜点席，受保护巨缸珍鱼自动跳过，绝不误卖。', 'Stock fish by day, open lanterns by night. Only outdoor pond fish are borrowed for service, and protected indoor trophies are skipped automatically.'))),
+            h('div', { class: 'izk-badges' },
+              h('span', { class: 'izk-pill gold' },
+                buffEmblemNode('night_feast', '🏮', 18),
+                `★ ${level.level} · ${zhNow() ? level.zh : level.en}`),
+              h('span', { class: 'izk-pill sky' }, `+${st.reputation} ${tr('口碑', 'rep')}`),
+              rewards.length ? h('span', { class: 'izk-pill mint' }, `${rewards.length} ${tr('项可领奖', 'reward(s) ready')}`) : null,
+              st.badgeTitle ? h('span', { class: 'izk-pill warm' }, st.badgeTitle) : null))),
         h('div', { class: 'izk-subline izk-note' },
           tr('清透果冻卡片与水墨留白只做 DOM 呈现，零额外 WebGL 开销。', 'Jelly-clear cards and ink-wash whitespace are rendered in pure DOM with zero extra WebGL cost.')),
         h('div', { class: 'izk-stats' },
@@ -1229,7 +1347,10 @@ export function createIzakaya(ui) {
           const g = guests[courseId];
           return h('div', { class: 'izk-guest' },
             h('b', {}, `${COURSE_META[courseId].icon} ${g.nameZh || g.nameEn}`),
-            h('div', { style: { marginTop: '8px' } }, h('span', { class: 'izk-guest-pref' }, zhNow() ? g.prefZh : g.prefEn)),
+            h('div', { style: { marginTop: '8px' } },
+              h('span', { class: 'izk-guest-pref' },
+                buffEmblemNode(g.school, '✨', 17),
+                zhNow() ? g.prefZh : g.prefEn)),
             h('p', {}, zhNow() ? g.finishZh : g.finishEn));
         })));
 

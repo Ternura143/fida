@@ -25,7 +25,7 @@ function table(t, y) {
   for (let i = 1; i < t.length; i++) if (y <= t[i][0]) { const [y0, v0] = t[i - 1], [y1, v1] = t[i]; return lerp(v0, v1, smooth(0, 1, (y - y0) / (y1 - y0))); }
   return t[t.length - 1][1];
 }
-const DETAIL_ROOTS = ['./assets_slimshi/textures/', './assets_slimshi/fabrics/', './assets_slimshi/wardrobe/', './assets_slimshi/'];
+const DETAIL_ROOTS = ['./assets_slimshi/custom_slimshi/'];
 function solidCanvas(fill) {
   const c = document.createElement('canvas');
   c.width = c.height = 2;
@@ -39,6 +39,7 @@ function loadDetailTexture(name, { fill = '#808080', repeat = [1, 1], color = tr
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
   tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.userData.shared = true;
   tex.needsUpdate = true;
   const urls = DETAIL_ROOTS.map((root) => root + name);
   let i = 0;
@@ -53,8 +54,16 @@ function loadDetailTexture(name, { fill = '#808080', repeat = [1, 1], color = tr
   tryNext();
   return tex;
 }
-const PANT_WEAVE_TEX = loadDetailTexture('outdoor_sleeve_fabric_slimshi.jpg', { fill: '#7c816d', repeat: [8, 12] });
-const PANT_RIPSTOP_TEX = loadDetailTexture('camp_chair_ripstop_canvas_olive_slimshi.jpg', { fill: '#5f6a4c', repeat: [5, 7] });
+let pantWeaveTex = null;
+let pantRipstopTex = null;
+function getPantWeaveTex() {
+  if (!pantWeaveTex) pantWeaveTex = loadDetailTexture('outdoor_sleeve_fabric_slimshi.jpg', { fill: '#7c816d', repeat: [8, 12] });
+  return pantWeaveTex;
+}
+function getPantRipstopTex() {
+  if (!pantRipstopTex) pantRipstopTex = loadDetailTexture('camp_chair_ripstop_canvas_olive_slimshi.jpg', { fill: '#5f6a4c', repeat: [5, 7] });
+  return pantRipstopTex;
+}
 const DETAIL_GLSL = `
   float detailLuma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
   vec3 detailPerturb(vec3 surf_pos, vec3 surf_norm, float h){
@@ -75,9 +84,11 @@ function wrapCompile(material, install, key) {
   material.customProgramCacheKey = () => `${prevKey()}|${key}`;
 }
 function addTextileDetail(material, { tint = 0x758164, weaveScale = new THREE.Vector2(8, 12), ripScale = new THREE.Vector2(5, 7), strength = 0.24, roughBoost = 0.13, bump = 0.00022 } = {}) {
+  const weaveTex = getPantWeaveTex();
+  const ripstopTex = getPantRipstopTex();
   wrapCompile(material, (sh) => {
-    sh.uniforms.uWeaveTex = { value: PANT_WEAVE_TEX };
-    sh.uniforms.uRipstopTex = { value: PANT_RIPSTOP_TEX };
+    sh.uniforms.uWeaveTex = { value: weaveTex };
+    sh.uniforms.uRipstopTex = { value: ripstopTex };
     sh.uniforms.uWeaveScale = { value: weaveScale };
     sh.uniforms.uRipScale = { value: ripScale };
     sh.uniforms.uFabricTint = { value: new THREE.Color(tint) };
@@ -110,8 +121,9 @@ function addWetRubberDetail(material) {
   material.clearcoat = Math.max(material.clearcoat || 0, 0.26);
   material.clearcoatRoughness = Math.min(material.clearcoatRoughness == null ? 1 : material.clearcoatRoughness, 0.3);
   material.specularIntensity = Math.max(material.specularIntensity || 0, 0.52);
+  const wetWeaveTex = getPantWeaveTex();
   wrapCompile(material, (sh) => {
-    sh.uniforms.uWetTex = { value: PANT_WEAVE_TEX };
+    sh.uniforms.uWetTex = { value: wetWeaveTex };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;\nvarying vec3 vBootPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailUv = uv;\nvBootPos = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
@@ -120,17 +132,17 @@ function addWetRubberDetail(material) {
       uniform sampler2D uWetTex;
       float detailH = 0.0;
       float weaveL = 0.5;
+      float toeWet = 0.0;
       ${DETAIL_GLSL}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       vec3 wetTex = pow(texture2D(uWetTex, vDetailUv * vec2(7.0, 5.5)).rgb, vec3(2.2));
       weaveL = detailLuma(wetTex);
-      float toeWet = smoothstep(0.055, 0.19, -vBootPos.z) * (1.0 - smoothstep(0.045, 0.11, vBootPos.y));
+      toeWet = smoothstep(0.055, 0.19, -vBootPos.z) * (1.0 - smoothstep(0.045, 0.11, vBootPos.y));
       diffuseColor.rgb *= (0.9 + 0.16 * weaveL) * mix(1.0, 1.06, toeWet);
       detailH = (weaveL - 0.5) * 0.00028;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       normal = detailPerturb(-vViewPosition, normal, detailH);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      float toeWet = smoothstep(0.055, 0.19, -vBootPos.z) * (1.0 - smoothstep(0.045, 0.11, vBootPos.y));
       roughnessFactor = mix(clamp(roughnessFactor + (1.0 - weaveL) * 0.08, 0.0, 1.0), 0.22 + (1.0 - weaveL) * 0.05, toeWet);`);
   }, 'lowerbody-wet-rubber');
 }

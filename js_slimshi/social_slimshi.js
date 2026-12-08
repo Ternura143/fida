@@ -79,6 +79,14 @@ const ERR_ZH = {
   bad: '请输入账号和密码。',
   taken: '这个账号已经有人注册了，请换一个。',
   wrong: '账号或密码不正确。',
+  wrong_password: '密码不正确，请核对大小写或点右侧眼睛图标查看输入。',
+  no_account: '未找到该账号——新钓友可直接点下方一键注册并同步当前进度。',
+  timeout: '云端响应超时（数据库可能正在唤醒，本机进度安全无损）。',
+  net: '暂时连不上钓友云服，可点击重试，或直接先单机畅玩。',
+  offline: '当前为离线单机模式，本机存档照常自动保存。',
+  server: '云端服务正在冷启动唤醒或短暂繁忙，点重试即可连接。',
+  db_error: '云端数据库正在唤醒连接中，请点重试再试一次。',
+  busy: '云端存档正在并发同步，请稍候片刻再试。',
   slow: '操作太频繁了，请稍等片刻再试。',
   login: '先登录。',
   guarded: '这条鱼有保护，偷不走也炸不死。',
@@ -91,7 +99,20 @@ const ERR_ZH = {
   self: '这是你自己家。',
   used: '这条鱼已经处理过了。'
 };
-const errText = (r) => (zh() && ERR_ZH[r.code] ? ERR_ZH[r.code] : (r.msg || tr('出错了', 'Something went wrong')));
+const ERR_EN = {
+  timeout: 'Cloud request timed out while waking up (your local save is safe).',
+  net: 'Cannot reach the angler cloud right now. Retry or play offline.',
+  offline: 'Currently in offline mode; local progress saves automatically.',
+  server: 'Cloud service is waking up—click Retry to connect.',
+  db_error: 'Cloud database is waking from sleep—click Retry in a moment.',
+  busy: 'Cloud save is busy syncing—please retry.'
+};
+const errText = (r) => {
+  if (!r) return tr('出错了', 'Something went wrong');
+  if (zh() && ERR_ZH[r.code]) return ERR_ZH[r.code];
+  if (!zh() && ERR_EN[r.code]) return ERR_EN[r.code];
+  return r.msg || tr('出错了', 'Something went wrong');
+};
 
 const AUTH_SESSION_KEY = 'fida_auth_session_slimshi_v2';
 const USER_CACHE_KEY = 'fida_account_user_slimshi';
@@ -100,7 +121,26 @@ const CRED_MASK = 'fida_courtyard_seal_v2_slimshi';
 const PENDING_SYNC_KEY = 'fida_pending_sync_slimshi';
 const SYNC_BACKOFF_MS = [500, 1500, 4000];
 const NOTICE_POLL_MS = 12000;
+const PING_FAST_TIMEOUT_MS = 4500;
+const PING_RETRY_TIMEOUT_MS = 6500;
+const RESTORE_BG_TIMEOUT_MS = 6500;
+const AUTH_INTERACTIVE_TIMEOUT_MS = 9000;
+const BEACON_TIMEOUT_MS = 5500;
 const NOTICE_ALERT_KINDS = new Set(['stolen', 'blasted', 'sold', 'meal']);
+
+async function fetchWithTimeout(url, init = {}, timeoutMs = AUTH_INTERACTIVE_TIMEOUT_MS) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), Math.max(250, timeoutMs | 0));
+  try {
+    const res = await fetch(url, { ...init, signal: ctl.signal });
+    return { res, timedOut: false, err: null };
+  } catch (err) {
+    const isAbort = !!(err && (err.name === 'AbortError' || ctl.signal.aborted));
+    return { res: null, timedOut: isAbort, err };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function alertedNoticeKey(uid) {
   return `fida_alerted_notices_slimshi_${uid || 0}`;
@@ -391,8 +431,215 @@ function isTransientSyncError(r) {
   return !!(r && !r.ok && (
     r.status === 0 || r.status === 408 || r.status === 425 ||
     r.status === 500 || r.status === 502 || r.status === 503 || r.status === 504 ||
-    r.code === 'net' || r.code === 'server'
+    r.code === 'net' || r.code === 'timeout' || r.code === 'server' || r.code === 'db_error'
   ));
+}
+
+const AUTH_STAGE_SPECS = Object.freeze({
+  connect: {
+    idx: 0, floor: 8, ceil: 38, tau: 1.9,
+    zh: '正在连接钓友云服…',
+    en: 'Connecting to angler cloud…'
+  },
+  verify: {
+    idx: 1, floor: 38, ceil: 72, tau: 2.5,
+    zh: '正在唤醒云端数据库与校验账号…',
+    en: 'Verifying account & waking cloud DB…'
+  },
+  sync: {
+    idx: 2, floor: 72, ceil: 96, tau: 2.2,
+    zh: '正在同步鱼护、装备与私家鱼塘存档…',
+    en: 'Syncing creel, tackle & private pond…'
+  },
+  done: {
+    idx: 3, floor: 100, ceil: 100, tau: 0.25,
+    zh: '同步完成 · 欢迎登塘！',
+    en: 'Sync complete · Welcome to the waters!'
+  }
+});
+
+const AUTH_STEP_PILLS = Object.freeze([
+  { zh: '① 连云服', en: '① Cloud' },
+  { zh: '② 验账号', en: '② Verify' },
+  { zh: '③ 同鱼塘', en: '③ Sync' },
+  { zh: '④ 登塘', en: '④ Ready' }
+]);
+
+function createAuthProgressTelemetry(h, { initialStage = 'connect', subNote = '' } = {}) {
+  const spinEl = h('i', { class: 'so-ap-spin', 'aria-hidden': 'true' });
+  const titleTxtEl = h('span', { class: 'so-ap-title-txt' });
+  const pctEl = h('span', { class: 'so-ap-pct' }, '8%');
+  const fillEl = h('i', { class: 'so-ap-fill', style: { '--ap-scale': '0.08' } });
+  const stepEls = AUTH_STEP_PILLS.map((p) => h('span', { class: 'so-ap-step' }, tr(p.zh, p.en)));
+  const subEl = h('div', { class: 'so-ap-sub' });
+  const root = h('div', { class: 'so-auth-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '8' },
+    h('div', { class: 'so-ap-head' },
+      h('span', { class: 'so-ap-title' }, spinEl, titleTxtEl),
+      pctEl),
+    h('div', { class: 'so-ap-track' }, fillEl),
+    h('div', { class: 'so-ap-steps' }, stepEls),
+    subEl);
+
+  let stageKey = AUTH_STAGE_SPECS[initialStage] ? initialStage : 'connect';
+  let customTitle = '';
+  let customSub = subNote || '';
+  let curPct = AUTH_STAGE_SPECS[stageKey].floor;
+  let rafId = 0;
+  let lastFrameAt = 0;
+  let startedAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  let detachedSince = 0;
+  let destroyed = false;
+  let lastPctStr = '';
+  let lastTitleStr = '';
+  let lastSubStr = null;
+
+  function syncLabels(nowMs) {
+    const spec = AUTH_STAGE_SPECS[stageKey] || AUTH_STAGE_SPECS.connect;
+    const titleStr = customTitle || tr(spec.zh, spec.en);
+    if (titleStr !== lastTitleStr) {
+      lastTitleStr = titleStr;
+      titleTxtEl.textContent = titleStr;
+    }
+    stepEls.forEach((el, idx) => {
+      const pill = AUTH_STEP_PILLS[idx];
+      const lbl = tr(pill.zh, pill.en);
+      if (el.textContent !== lbl) el.textContent = lbl;
+      el.classList.toggle('is-done', idx < spec.idx || stageKey === 'done');
+      el.classList.toggle('is-active', idx === spec.idx && stageKey !== 'done');
+    });
+    const elapsedSec = Math.max(0, (nowMs - startedAt) / 1000);
+    let subStr = customSub;
+    if (!subStr && stageKey !== 'done' && elapsedSec >= 2.6) {
+      subStr = tr(
+        `云端数据库正在从休眠唤醒（已耗时 ${elapsedSec.toFixed(1)}s），请稍候…`,
+        `Waking cloud database from sleep (${elapsedSec.toFixed(1)}s)…`
+      );
+    }
+    if (subStr !== lastSubStr) {
+      lastSubStr = subStr;
+      subEl.textContent = subStr || '';
+    }
+  }
+
+  function paintBar(pctVal) {
+    const clamped = clamp(pctVal, 0, 100);
+    fillEl.style.setProperty('--ap-scale', (clamped / 100).toFixed(4));
+    const rounded = stageKey === 'done' ? 100 : Math.min(99, Math.max(1, Math.round(clamped)));
+    const pctStr = `${rounded}%`;
+    if (pctStr !== lastPctStr) {
+      lastPctStr = pctStr;
+      pctEl.textContent = pctStr;
+      root.setAttribute('aria-valuenow', String(rounded));
+    }
+  }
+
+  function frame(nowMs) {
+    rafId = 0;
+    if (destroyed) return;
+    if (!root.isConnected) {
+      if (!detachedSince) detachedSince = nowMs;
+      else if (nowMs - detachedSince > 2500) return;
+    } else {
+      detachedSince = 0;
+    }
+    const dt = lastFrameAt ? clamp((nowMs - lastFrameAt) / 1000, 0.004, 0.12) : 0.016;
+    lastFrameAt = nowMs;
+
+    const spec = AUTH_STAGE_SPECS[stageKey] || AUTH_STAGE_SPECS.connect;
+    if (stageKey === 'done') {
+      curPct += (100 - curPct) * Math.min(1, dt * 18);
+      if (curPct >= 99.6) {
+        curPct = 100;
+        root.classList.add('is-done');
+        if (spinEl.textContent !== '✓') spinEl.textContent = '✓';
+        paintBar(100);
+        syncLabels(nowMs);
+        return;
+      }
+    } else {
+      if (curPct < spec.floor) {
+        const speed = Math.max(34, (spec.floor - curPct) * 7.5);
+        curPct = Math.min(spec.floor, curPct + speed * dt);
+      } else {
+        const target = spec.ceil - 0.25;
+        if (curPct < target) {
+          // Smooth asymptotic glide + gentle minimum creep so the bar never freezes visually
+          const asym = (target - curPct) * (1 - Math.exp(-dt / spec.tau));
+          const minCreep = Math.min(target - curPct, 0.55 * dt);
+          curPct += Math.max(asym, minCreep);
+        }
+      }
+    }
+    paintBar(curPct);
+    syncLabels(nowMs);
+    if (!destroyed && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function ensureRunning() {
+    if (destroyed || rafId || typeof requestAnimationFrame !== 'function') return;
+    lastFrameAt = 0;
+    rafId = requestAnimationFrame(frame);
+  }
+
+  paintBar(curPct);
+  syncLabels(startedAt);
+  ensureRunning();
+
+  return {
+    el: root,
+    getStage: () => stageKey,
+    isActive: () => !destroyed && stageKey !== 'done',
+    setStage(nextStage, { title = '', sub = undefined } = {}) {
+      if (destroyed) return;
+      if (AUTH_STAGE_SPECS[nextStage]) {
+        stageKey = nextStage;
+        if (nextStage !== 'done') {
+          root.classList.remove('is-done');
+          if (spinEl.textContent !== '') spinEl.textContent = '';
+        }
+      }
+      customTitle = title || '';
+      if (sub !== undefined) customSub = sub || '';
+      const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      syncLabels(nowMs);
+      ensureRunning();
+    },
+    setSub(sub = '') {
+      if (destroyed) return;
+      customSub = sub || '';
+      const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      syncLabels(nowMs);
+    },
+    complete({ title = '', sub = '', autoFadeMs = 0, onGone = null } = {}) {
+      if (destroyed) return;
+      stageKey = 'done';
+      customTitle = title || '';
+      customSub = sub || '';
+      const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      syncLabels(nowMs);
+      ensureRunning();
+      if (autoFadeMs > 0) {
+        setTimeout(() => {
+          if (destroyed) return;
+          root.classList.add('is-out');
+          setTimeout(() => {
+            this.destroy();
+            if (onGone) onGone();
+          }, 260);
+        }, autoFadeMs);
+      }
+    },
+    destroy() {
+      destroyed = true;
+      if (rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (root.parentNode) root.remove();
+    }
+  };
 }
 
 export function createSocial(game, ui, engine) {
@@ -635,105 +882,171 @@ export function createSocial(game, ui, engine) {
   }
 
   let restoreInFlight = null;
-  async function attemptSessionRestore() {
+  async function attemptSessionRestore({ timeout = RESTORE_BG_TIMEOUT_MS, retries = 0, onRetry = null } = {}) {
     if (restoreInFlight) return restoreInFlight;
     restoreInFlight = (async () => {
       const sess = readAuthSession();
       const cred = decodeLocalCred(sess.savedCred);
       if (!cred || !cred.account || !cred.password) return { ok: false, code: 'nocred' };
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 12000);
+      const bodyJson = JSON.stringify(buildRestorePayload(cred.account, cred.password));
       try {
-        const r = await fetch('./api/session_restore', {
-          method: 'POST',
-          credentials: 'same-origin',
-          signal: ctl.signal,
-          headers: authHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(buildRestorePayload(cred.account, cred.password))
-        });
-        clearTimeout(timer);
-        const data = await r.json().catch(() => null);
-        if (r.ok && data && data.user) {
-          const u = data.user;
-          S.online = true;
-          S.user = u;
-          saveSignedInSession(u, data.token || getAuthToken(), cred.account, cred.password, sess.remember !== false);
-          if (data.restored) {
-            const aqList = Array.isArray(profile.aquarium) ? profile.aquarium : [];
-            for (const c of aqList) {
-              if (c && c.kind === 'fish') {
-                delete c.pondId;
-                delete c.serverCatch;
-              }
+        for (let attempt = 0; attempt <= retries; attempt++) {
+          const { res: r, timedOut } = await fetchWithTimeout('./api/session_restore', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: bodyJson
+          }, timeout);
+          if (!r) {
+            const failCode = timedOut ? 'timeout' : 'net';
+            if (attempt < retries) {
+              if (onRetry) onRetry(attempt + 1, retries + 1);
+              await sleep(550);
+              continue;
             }
-            for (const pm of (data.pondMap || [])) {
-              const target = pm && pm.idx != null ? aqList[pm.idx] : null;
-              if (target && target.kind === 'fish') {
-                target.pondId = pm.pondId;
-                target.serverCatch = pm.catchId;
-                target.guarded = !!pm.guarded;
-              }
-            }
-            goneOnServer.clear();
-            localIds = new Set(aqList.filter((c) => c && c.pondId > 0).map((c) => c.pondId));
-            profile.cloudUid = u.id;
-            profile.cloudAccount = normAccountKey(u.name);
-            save();
+            return { ok: false, status: 0, code: failCode, timedOut };
           }
-          paintChip();
-          renderTitleAuth();
-          scheduleSyncDrain(120);
-          return { ok: true, restored: !!data.restored, renewed: !!data.renewed, user: u };
+          const data = await r.json().catch(() => null);
+          if (r.ok && data && data.user) {
+            const u = data.user;
+            S.online = true;
+            S.user = u;
+            saveSignedInSession(u, data.token || getAuthToken(), cred.account, cred.password, sess.remember !== false);
+            if (data.restored) {
+              const aqList = Array.isArray(profile.aquarium) ? profile.aquarium : [];
+              for (const c of aqList) {
+                if (c && c.kind === 'fish') {
+                  delete c.pondId;
+                  delete c.serverCatch;
+                }
+              }
+              for (const pm of (data.pondMap || [])) {
+                const target = pm && pm.idx != null ? aqList[pm.idx] : null;
+                if (target && target.kind === 'fish') {
+                  target.pondId = pm.pondId;
+                  target.serverCatch = pm.catchId;
+                  target.guarded = !!pm.guarded;
+                }
+              }
+              goneOnServer.clear();
+              localIds = new Set(aqList.filter((c) => c && c.pondId > 0).map((c) => c.pondId));
+              profile.cloudUid = u.id;
+              profile.cloudAccount = normAccountKey(u.name);
+              save();
+            }
+            paintChip();
+            renderTitleAuth();
+            scheduleSyncDrain(120);
+            return { ok: true, restored: !!data.restored, renewed: !!data.renewed, user: u };
+          }
+          if (r.status === 401 && data && (data.error === 'wrong' || data.error === 'wrong_password')) {
+            S.user = null;
+            S.me = null;
+            signOutKeepRememberedName(cred.account);
+            paintChip();
+            renderTitleAuth();
+            return { ok: false, status: 401, code: data.error || 'wrong_password', msg: data.msg };
+          }
+          const transientHttp = r.status === 408 || r.status === 425 || r.status === 500 || r.status === 502 || r.status === 503 || r.status === 504;
+          if (attempt < retries && transientHttp) {
+            if (onRetry) onRetry(attempt + 1, retries + 1);
+            await sleep(550);
+            continue;
+          }
+          return { ok: false, status: r.status, code: (data && data.error) || (transientHttp ? 'server' : 'net'), msg: data && data.msg };
         }
-        if (r.status === 401 && data && (data.error === 'wrong' || data.error === 'wrong_password')) {
-          S.user = null;
-          S.me = null;
-          signOutKeepRememberedName(cred.account);
-          paintChip();
-          renderTitleAuth();
-          return { ok: false, code: data.error || 'wrong_password', msg: data.msg };
-        }
-        return { ok: false, code: (data && data.error) || 'net' };
-      } catch (_) {
-        return { ok: false, code: 'net' };
+        return { ok: false, status: 0, code: 'net' };
       } finally {
-        clearTimeout(timer);
         restoreInFlight = null;
       }
     })();
     return restoreInFlight;
   }
 
-  async function api(name, body = {}, { timeout = 9000, _retried = false } = {}) {
-    if (S.online === false) return { ok: false, status: 0, code: 'offline', msg: 'offline' };
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeout);
-    try {
-      const r = await fetch(`./api/${name}`, {
-        method: 'POST', credentials: 'same-origin', signal: ctl.signal,
-        headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body)
-      });
-      clearTimeout(timer);
+  async function api(name, body = {}, {
+    timeout = AUTH_INTERACTIVE_TIMEOUT_MS,
+    retries = 0,
+    allowOfflineProbe = false,
+    onRetry = null,
+    _retried = false
+  } = {}) {
+    if (S.online === false && !allowOfflineProbe) {
+      return { ok: false, status: 0, code: 'offline', msg: tr(ERR_ZH.offline, ERR_EN.offline) };
+    }
+    const serialized = JSON.stringify(body);
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const { res: r, timedOut } = await fetchWithTimeout(`./api/${name}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: serialized
+      }, timeout);
+      if (!r) {
+        const code = timedOut ? 'timeout' : 'net';
+        if (attempt < retries) {
+          if (onRetry) onRetry(attempt + 1, retries + 1, code);
+          await sleep(550);
+          continue;
+        }
+        return {
+          ok: false,
+          status: 0,
+          code,
+          timedOut,
+          transient: true,
+          msg: timedOut ? tr(ERR_ZH.timeout, ERR_EN.timeout) : tr(ERR_ZH.net, ERR_EN.net)
+        };
+      }
       // a body that cannot be read (cut off, aborted) is a failure, never an empty success
       const data = await r.json().catch(() => null);
-      if (!data) return { ok: false, status: r.status, code: 'net', msg: tr('服务器的回答没收全', 'The reply from the server was cut off') };
+      const transientStatus = r.status === 408 || r.status === 425 || r.status === 500 || r.status === 502 || r.status === 503 || r.status === 504;
+      if (!data) {
+        if (attempt < retries && (transientStatus || !r.ok)) {
+          if (onRetry) onRetry(attempt + 1, retries + 1, 'server');
+          await sleep(550);
+          continue;
+        }
+        return {
+          ok: false,
+          status: r.status,
+          code: transientStatus ? 'server' : 'net',
+          transient: true,
+          msg: transientStatus ? tr(ERR_ZH.server, ERR_EN.server) : tr('服务器的回答没收全', 'The reply from the server was cut off')
+        };
+      }
+      if (S.online !== true && r.status !== 404 && r.status !== 405 && !transientStatus) {
+        S.online = true;
+        paintChip();
+      }
       if (r.ok && typeof data.token === 'string' && data.token) {
         memSessionToken = data.token;
         if (readAuthSession().remember !== false) writeAuthSession({ token: data.token });
       }
+      if (!r.ok && attempt < retries && (transientStatus || data.error === 'db_error' || data.error === 'server')) {
+        if (onRetry) onRetry(attempt + 1, retries + 1, data.error || 'server');
+        await sleep(600);
+        continue;
+      }
       if (r.status === 401 && !['login', 'register', 'session_restore', 'logout'].includes(name)) {
         if (!_retried && readAuthSession().savedCred) {
-          const healed = await attemptSessionRestore();
-          if (healed.ok) return api(name, body, { timeout, _retried: true });
+          const healed = await attemptSessionRestore({ timeout: RESTORE_BG_TIMEOUT_MS });
+          if (healed.ok) return api(name, body, { timeout, retries, allowOfflineProbe, onRetry, _retried: true });
         }
         if (!readAuthSession().savedCred) {
           S.user = null; S.me = null; paintChip(); renderTitleAuth();
         }
       }
-      return r.ok ? { ok: true, status: r.status, data } : { ok: false, status: r.status, code: data.error, msg: data.msg };
-    } catch (_) {
-      return { ok: false, status: 0, code: 'net', msg: tr('连不上服务器', 'Cannot reach the server') };
-    } finally { clearTimeout(timer); }
+      return r.ok
+        ? { ok: true, status: r.status, data }
+        : {
+          ok: false,
+          status: r.status,
+          code: data.error || (transientStatus ? 'server' : 'bad'),
+          transient: transientStatus || data.error === 'db_error' || data.error === 'server',
+          msg: data.msg
+        };
+    }
+    return { ok: false, status: 0, code: 'net', transient: true, msg: tr(ERR_ZH.net, ERR_EN.net) };
   }
 
   function currentPresencePayload(extraReport = null) {
@@ -870,59 +1183,109 @@ export function createSocial(game, ui, engine) {
     return queueSync(kind, payload, { coalesce: opts.coalesce || '', waitForReplay: opts.waitForReplay !== false });
   }
 
-  // Boot can stall the main thread for seconds (shader compiles), so the timeout is generous and an
-  // offline verdict is retried with backoff: a server that comes up later is still found.
+  // Snapshot boot-time local profile so if the player clicks "Start / Continue Fishing" immediately
+  // before background cloud restore finishes, we merge safely without losing newly earned progress!
+  const bootSnapshot = {
+    updatedAt: Number(profile.updatedAt) || 0,
+    coins: Number(profile.coins) || 0,
+    chum: Number(profile.chum) || 0,
+    dynamite: Number(profile.dynamite) || 0,
+    aqRefs: new Set(Array.isArray(profile.aquarium) ? profile.aquarium : [])
+  };
+  let bootSyncDone = false;
+  let enteredBeforeBootSync = false;
+  let bootTelemetry = null;
+  let authInteractiveBusy = false;
+  let forceTitleLoginOnOffline = false;
+  const titleDraft = { name: '', pw: '', dirtyName: false };
+
+  if (ui && typeof ui.enterFromTitle === 'function' && !ui.enterFromTitle.__soWrappedSlimshi) {
+    const origEnter = ui.enterFromTitle;
+    const wrappedEnter = (...args) => {
+      if (!bootSyncDone) enteredBeforeBootSync = true;
+      return origEnter.apply(ui, args);
+    };
+    wrappedEnter.__soWrappedSlimshi = true;
+    ui.enterFromTitle = wrappedEnter;
+  }
+  bus.on('spot-loaded', () => {
+    if (!bootSyncDone) enteredBeforeBootSync = true;
+  });
+
+  // Fast non-blocking /api/ping probe (4500ms default) with cold-start retry awareness.
   let retryIn = 5000, retryTimer = 0;
-  async function ping() {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 8000);
-    let answered = false;
-    try {
-      const r = await fetch('./api/ping', {
-        signal: ctl.signal,
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: authHeaders()
-      });
-      answered = true;            // a static host that says 404 will not grow an API: no retries
-      const d = r.ok ? await r.json().catch(() => null) : null;
-      S.online = !!(d && d.ok);
-      if (S.online) {
-        S.storage = d.storage || S.storage;
-        scheduleSyncDrain(120);
-        if (d.user) {
-          S.user = d.user;
-          writeCachedUser(S.user);
-        } else {
-          // Never wipe remembered account on transient 401 / container cold start!
-          const sess = readAuthSession();
-          if (sess.savedCred) {
-            const healed = await attemptSessionRestore();
-            if (!healed.ok && (healed.code === 'wrong' || healed.code === 'wrong_password')) S.user = null;
-          } else {
+  async function ping({ timeout = PING_FAST_TIMEOUT_MS, keepConnectingOnTransient = false } = {}) {
+    let staticHostNoApi = false;
+    let transientFailure = false;
+    S.pingHasUser = false;
+    const { res: r, timedOut } = await fetchWithTimeout('./api/ping', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: authHeaders()
+    }, timeout);
+
+    if (r) {
+      if (r.status === 404 || r.status === 405) {
+        staticHostNoApi = true; // static host without /api/ — do not retry endlessly
+        S.online = false;
+      } else if (r.ok) {
+        const d = await r.json().catch(() => null);
+        if (d && d.ok) {
+          S.online = true;
+          S.storage = d.storage || S.storage;
+          scheduleSyncDrain(120);
+          if (d.user) {
+            S.pingHasUser = true;
+            S.user = d.user;
+            writeCachedUser(S.user);
+          } else if (!readAuthSession().savedCred) {
             S.user = null;
           }
+        } else {
+          transientFailure = true;
+          if (!keepConnectingOnTransient) S.online = false;
         }
+      } else {
+        transientFailure = (r.status === 408 || r.status === 425 || r.status === 429 || r.status >= 500);
+        if (!keepConnectingOnTransient || !transientFailure) S.online = false;
       }
-    } catch (_) { S.online = false; } finally { clearTimeout(timer); }
+    } else {
+      transientFailure = true;
+      if (!keepConnectingOnTransient) S.online = false;
+    }
+
     clearTimeout(retryTimer);
-    if (!S.online && !answered && !document.hidden) {
+    if (!S.online && !staticHostNoApi && !keepConnectingOnTransient && !document.hidden) {
       retryTimer = setTimeout(async () => {
-        if (await ping() && S.user) { await syncAccountSave('boot'); await refreshMe(); await pollNotices(false); syncPond(); }
+        const ok = await ping({ timeout: PING_RETRY_TIMEOUT_MS });
+        if (ok) {
+          if (!S.pingHasUser && readAuthSession().savedCred) {
+            await attemptSessionRestore({ timeout: RESTORE_BG_TIMEOUT_MS });
+          }
+          if (S.user) {
+            await Promise.all([syncAccountSave('boot'), refreshMe({ silentRender: true })]);
+            pollNotices(false);
+          }
+        }
         paintChip();
         renderTitleAuth();
       }, retryIn);
       retryIn = Math.min(retryIn * 2, 120000);
-    } else if (S.online) retryIn = 5000;
-    return S.online;
+    } else if (S.online) {
+      retryIn = 5000;
+    }
+    S.lastPingTimedOut = !!timedOut;
+    S.lastPingStaticNoApi = staticHostNoApi;
+    S.lastPingTransient = transientFailure;
+    return Boolean(S.online);
   }
 
   // Shared account across Player & Developer modes: any signed-in catch syncs live to boards & pond
   const reporting = () => Boolean(S.online && S.user);
 
-  async function refreshMe() {
+  async function refreshMe({ timeout = 7500, retries = 0, silentRender = false } = {}) {
     if (!S.online) return null;
-    const r = await api('me', withPresence({}));
+    const r = await api('me', withPresence({}), { timeout, retries });
     if (r.ok) {
       S.user = r.data.user; S.me = r.data; S.unseen = r.data.unseen;
       if (r.data.storage) S.storage = r.data.storage;
@@ -934,18 +1297,18 @@ export function createSocial(game, ui, engine) {
       S.user = null; S.me = null; setLuck(null);
     }
     paintChip();
-    renderTitleAuth();
+    if (!silentRender) renderTitleAuth();
     return S.me;
   }
 
   /* ---------- full player save cloud sync ---------- */
 
   let pushTimer = 0, pushing = false;
-  async function pushCloudSave(immediate = false) {
-    if (!S.online || !S.user || P.isDev) return false;
+  async function pushCloudSave(immediate = false, { timeout = 12000, retries = 0, onRetry = null, strictOnline = false } = {}) {
+    if ((!S.online && !strictOnline) || !S.user || P.isDev) return false;
     clearTimeout(pushTimer);
     const run = async () => {
-      if (pushing || !S.online || !S.user || P.isDev) return false;
+      if (pushing || (!S.online && !strictOnline) || !S.user || P.isDev) return false;
       const payload = exportCloudSave && exportCloudSave();
       if (!payload) return false;
       if (S.pond) pruneAquariumSnapshot(payload, S.pond);
@@ -955,7 +1318,28 @@ export function createSocial(game, ui, engine) {
       payload.cloudAccount = normAccountKey(S.user.name);
       pushing = true;
       try {
-        const r = await sendReliable('save_push', { save: payload }, { coalesce: 'save_push', waitForReplay: false });
+        if (strictOnline) {
+          const direct = await api('save_push', withPresence({ save: payload }), {
+            timeout,
+            retries,
+            allowOfflineProbe: true,
+            onRetry
+          });
+          if (direct.ok) {
+            profile.cloudUid = S.user.id;
+            profile.cloudAccount = normAccountKey(S.user.name);
+            profile.saveRev = Number(direct.data.rev || (direct.data.save && direct.data.save.saveRev) || payload.saveRev);
+            profile.savedAt = Number(direct.data.savedAt || (direct.data.save && direct.data.save.savedAt) || payload.savedAt);
+            S.lastCloudSaveAt = direct.data.updated || direct.data.savedAt || (Date.now() / 1000);
+            if (direct.data.live) applyLiveState(direct.data.live);
+            return { ok: true, data: direct.data };
+          }
+          if (isTransientSyncError(direct)) {
+            queueSync('save_push', withPresence({ save: payload }), { coalesce: 'save_push', waitForReplay: false });
+          }
+          return direct;
+        }
+        const r = await sendReliable('save_push', { save: payload }, { timeout, coalesce: 'save_push', waitForReplay: false });
         if (r.ok || r.queued) {
           profile.cloudUid = S.user.id;
           profile.cloudAccount = normAccountKey(S.user.name);
@@ -976,13 +1360,118 @@ export function createSocial(game, ui, engine) {
     return true;
   }
 
-  async function syncAccountSave(authMode = 'boot') {
+  function mergeDictFlags(a, b) {
+    const out = {};
+    for (const src of [a, b]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const [k, v] of Object.entries(src)) {
+        if (v) out[k] = out[k] || v;
+      }
+    }
+    return out;
+  }
+
+  function mergeDexLive(localDex, cloudDex) {
+    const out = {};
+    const keys = new Set([
+      ...Object.keys(cloudDex && typeof cloudDex === 'object' ? cloudDex : {}),
+      ...Object.keys(localDex && typeof localDex === 'object' ? localDex : {})
+    ]);
+    for (const sp of keys) {
+      const lc = localDex && typeof localDex[sp] === 'object' ? localDex[sp] : null;
+      const cl = cloudDex && typeof cloudDex[sp] === 'object' ? cloudDex[sp] : null;
+      if (!lc && cl) { out[sp] = JSON.parse(JSON.stringify(cl)); continue; }
+      if (lc && !cl) { out[sp] = JSON.parse(JSON.stringify(lc)); continue; }
+      if (!lc && !cl) continue;
+      const n = Math.max(Number(lc.n ?? lc.count ?? 0) || 0, Number(cl.n ?? cl.count ?? 0) || 0);
+      const best = Math.max(Number(lc.best ?? lc.bestKg ?? 0) || 0, Number(cl.best ?? cl.bestKg ?? 0) || 0);
+      const bestQ = Math.max(Number(lc.bestQ ?? lc.q ?? 0) || 0, Number(cl.bestQ ?? cl.q ?? 0) || 0);
+      out[sp] = { ...cl, ...lc, n, best };
+      if (bestQ > 0) out[sp].bestQ = bestQ;
+    }
+    return out;
+  }
+
+  function mergeCloudSaveIntoLiveSession(cloudSave, uid, curAcct, serverPond) {
+    if (!cloudSave || typeof cloudSave !== 'object' || P.isDev) return false;
+    const coinDelta = (Number(profile.coins) || 0) - bootSnapshot.coins;
+    const chumDelta = (Number(profile.chum) || 0) - bootSnapshot.chum;
+    const dynDelta = (Number(profile.dynamite) || 0) - bootSnapshot.dynamite;
+    const newAqItems = (Array.isArray(profile.aquarium) ? profile.aquarium : []).filter((c) => c && !bootSnapshot.aqRefs.has(c));
+    const keepSettings = profile.settings ? { ...profile.settings } : null;
+    const keepSpot = profile.lastSpot;
+    const keepMode = profile.lastMode;
+    const keepIdentity = profile.identity;
+    const localStats = profile.stats ? { ...profile.stats } : {};
+    const localXp = Number(profile.xp) || 0;
+    const localRank = Number(profile.rank) || 0;
+    const mergedSpots = mergeDictFlags(cloudSave.spots, profile.spots);
+    const mergedLines = mergeDictFlags(cloudSave.lines, profile.lines);
+    const mergedBaits = mergeDictFlags(cloudSave.baits, profile.baits);
+    const mergedLures = mergeDictFlags(cloudSave.lures, profile.lures);
+    const mergedFlies = mergeDictFlags(cloudSave.flies, profile.flies);
+    const mergedRods = mergeDictFlags(cloudSave.rods, profile.rods);
+    const mergedLearned = mergeDictFlags(cloudSave.learned, profile.learned);
+    const mergedTutorial = mergeDictFlags(cloudSave.tutorial, profile.tutorial);
+    const mergedAch = mergeDictFlags(cloudSave.achievements, profile.achievements);
+    const mergedDex = mergeDexLive(profile.dex, cloudSave.dex);
+
+    applyCloudSave(cloudSave, uid);
+    if (serverPond) pruneAquariumSnapshot(profile, serverPond);
+
+    profile.spots = mergeDictFlags(profile.spots, mergedSpots);
+    profile.lines = mergeDictFlags(profile.lines, mergedLines);
+    profile.baits = mergeDictFlags(profile.baits, mergedBaits);
+    profile.lures = mergeDictFlags(profile.lures, mergedLures);
+    profile.flies = mergeDictFlags(profile.flies, mergedFlies);
+    profile.rods = mergeDictFlags(profile.rods, mergedRods);
+    profile.learned = mergeDictFlags(profile.learned, mergedLearned);
+    profile.tutorial = mergeDictFlags(profile.tutorial, mergedTutorial);
+    profile.achievements = mergeDictFlags(profile.achievements, mergedAch);
+    profile.dex = mergedDex;
+    profile.xp = Math.max(Number(profile.xp) || 0, localXp);
+    profile.rank = Math.max(Number(profile.rank) || 0, localRank, P.rankOf ? P.rankOf(profile.xp) : 0);
+    if (keepIdentity && !profile.identity) profile.identity = keepIdentity;
+    if (coinDelta !== 0) profile.coins = Math.max(0, Math.round((Number(profile.coins) || 0) + coinDelta));
+    if (chumDelta !== 0) profile.chum = Math.max(0, Math.round((Number(profile.chum) || 0) + chumDelta));
+    if (dynDelta !== 0) profile.dynamite = Math.max(0, Math.round((Number(profile.dynamite) || 0) + dynDelta));
+    if (localStats.catches > ((profile.stats && profile.stats.catches) || 0)) {
+      profile.stats = { ...(profile.stats || {}), catches: localStats.catches };
+    }
+    if (newAqItems.length) {
+      const existingPondIds = new Set((profile.aquarium || []).filter((x) => x && x.pondId > 0).map((x) => x.pondId));
+      for (const item of newAqItems) {
+        if (item.pondId > 0 && existingPondIds.has(item.pondId)) continue;
+        profile.aquarium.push(item);
+      }
+    }
+    if (keepSettings) profile.settings = { ...profile.settings, ...keepSettings };
+    if (!document.getElementById('title')) {
+      if (keepSpot) profile.lastSpot = keepSpot;
+      if (keepMode) profile.lastMode = keepMode;
+    }
+    profile.cloudUid = uid;
+    profile.cloudAccount = curAcct;
+    save();
+    bus.emit('profile-restored', profile);
+    bus.emit('tasks-changed');
+    return true;
+  }
+
+  async function syncAccountSave(authMode = 'boot', { onRetry = null } = {}) {
     if (!S.online || !S.user || P.isDev) return;
     const uid = S.user.id;
     const curAcct = normAccountKey(S.user.name);
-    const pulled = await api('save_pull');
+    const isInteractive = authMode !== 'boot';
+    const [pulled, pondSnap] = await Promise.all([
+      api('save_pull', {}, {
+        timeout: isInteractive ? AUTH_INTERACTIVE_TIMEOUT_MS : 7000,
+        retries: isInteractive ? 1 : 0,
+        onRetry
+      }),
+      api('pond', {}, { timeout: isInteractive ? 7500 : 6000 })
+    ]);
     if (!pulled.ok) return;
-    const pondSnap = await api('pond');
     const serverPond = pondSnap.ok ? pondSnap.data : null;
     if (serverPond) {
       S.pond = serverPond;
@@ -997,14 +1486,24 @@ export function createSocial(game, ui, engine) {
     const localRev = Number(profile.saveRev || 0);
     const isSameOwner = (localOwner === uid) || (localAcct && localAcct === curAcct);
     const localAhead = isSameOwner && (hasPendingSync() || localRev > cloudRev || localAt > cloudAt + 3);
+    const playedDuringBoot = authMode === 'boot' && (
+      enteredBeforeBootSync ||
+      !document.getElementById('title') ||
+      (Number(profile.updatedAt) || 0) > bootSnapshot.updatedAt + 0.05
+    );
 
     if (cloudSave) {
       if (serverPond) pruneAquariumSnapshot(cloudSave, serverPond);
-      // Same user on same browser with strictly newer local edits -> push local up; otherwise restore cloud save
       if (localAhead && authMode === 'boot') {
         profile.cloudUid = uid;
         profile.cloudAccount = curAcct;
-        await pushCloudSave(true);
+        await pushCloudSave(true, { timeout: 8000 });
+      } else if (playedDuringBoot) {
+        mergeCloudSaveIntoLiveSession(cloudSave, uid, curAcct, serverPond);
+        profile.saveRev = Math.max(Number(profile.saveRev) || 0, Number(cloudSave.saveRev || cloudRev || 0));
+        profile.savedAt = Number(cloudSave.savedAt || cloudAt || profile.savedAt || 0);
+        S.lastCloudSaveAt = cloudAt;
+        pushCloudSave(false);
       } else {
         applyCloudSave(cloudSave, uid);
         if (serverPond) pruneAquariumSnapshot(profile, serverPond);
@@ -1017,10 +1516,10 @@ export function createSocial(game, ui, engine) {
     } else {
       // Brand new cloud save slot: ONLY reset if genuinely switching to a DIFFERENT account name!
       const switchedToDifferentAccount = localOwner && localOwner !== uid && (!localAcct || localAcct !== curAcct);
-      if (switchedToDifferentAccount) resetForAccount(uid);
+      if (switchedToDifferentAccount && !playedDuringBoot) resetForAccount(uid);
       profile.cloudUid = uid;
       profile.cloudAccount = curAcct;
-      await pushCloudSave(true);
+      await pushCloudSave(true, { timeout: 8500 });
       if (authMode === 'register') ui.toast(tr('账号已创建，当前进度已自动存入云端', 'Account created & progress saved to cloud'));
     }
     if (serverPond) emitPondChanged();
@@ -1051,11 +1550,13 @@ export function createSocial(game, ui, engine) {
     q.push({ id: `exit_${Date.now().toString(36)}`, kind: 'save_push', body, coalesce: 'save_push', attempt: 0, nextAt: Date.now() + nextSyncDelay(0), createdAt: Date.now() });
     writePendingSyncQueue(q);
     try {
-      fetch('./api/save_push', {
-        method: 'POST', credentials: 'same-origin', keepalive: true,
+      fetchWithTimeout('./api/save_push', {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: true,
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-      }).catch(() => {});
+      }, BEACON_TIMEOUT_MS).catch(() => {});
     } catch (_) { /* ignore unload abort */ }
   }
   addEventListener('pagehide', beaconSaveOnExit);
@@ -1206,13 +1707,99 @@ export function createSocial(game, ui, engine) {
     return { wrap, input };
   }
 
+  function renderAuthErrorBox(msgHost, r, { modeUsed, onRetryClick, onFlipMode, onGuestPlay } = {}) {
+    msgHost.innerHTML = '';
+    msgHost.classList.remove('shake');
+    const acts = h('div', { class: 'so-auth-err-acts' });
+    if (onRetryClick && (r.transient || isTransientSyncError(r) || r.code === 'slow' || r.code === 'busy')) {
+      acts.append(h('button', {
+        type: 'button',
+        class: 'btn sm seal',
+        onclick: () => { sfx.click && sfx.click(); onRetryClick(); }
+      }, tr('↻ 一键重试', '↻ Retry Now')));
+    }
+    if (onFlipMode && modeUsed === 'register' && r.code === 'taken') {
+      acts.append(h('button', {
+        type: 'button',
+        class: 'btn sm jade',
+        onclick: () => { sfx.click && sfx.click(); onFlipMode('login'); }
+      }, tr('这是我的号，直接登录 →', 'Mine? Sign in directly →')));
+    } else if (onFlipMode && modeUsed === 'login' && r.code === 'no_account') {
+      acts.append(h('button', {
+        type: 'button',
+        class: 'btn sm jade',
+        onclick: () => { sfx.click && sfx.click(); onFlipMode('register'); }
+      }, tr('新玩家？一键注册此账号 →', 'New here? Register this name →')));
+    }
+    if (onGuestPlay && (r.transient || isTransientSyncError(r) || r.code === 'offline')) {
+      acts.append(h('button', {
+        type: 'button',
+        class: 'btn sm',
+        onclick: () => { sfx.click && sfx.click(); onGuestPlay(); }
+      }, tr('先免登录畅玩 →', 'Play Offline Now →')));
+    }
+    const card = h('div', { class: 'so-auth-err' },
+      h('div', {}, errText(r)),
+      acts.childNodes.length ? acts : null);
+    msgHost.append(card);
+    void msgHost.offsetWidth;
+    msgHost.classList.add('shake');
+  }
+
+  async function runQuickSignOut(btn, prevName, afterDone) {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = tr('保存退出中…', 'Signing out…');
+    }
+    try {
+      await pushCloudSave(true, { timeout: 3500 });
+      await api('logout', {}, { timeout: 2500 });
+    } catch (_) { /* always complete local sign-out cleanly */ } finally {
+      signOutKeepRememberedName(prevName);
+      titleDraft.pw = '';
+      titleDraft.dirtyName = false;
+      titleAuthMode = 'login';
+      S.notices = [];
+      S.unseen = 0;
+      S.ownerAlerts = 0;
+      closeRaidAlert(true);
+      S.user = null;
+      S.me = null;
+      setLuck(null);
+      if (btn) btn.disabled = false;
+      paintChip();
+      renderTitleAuth();
+      if (afterDone) afterDone();
+    }
+  }
+
   let titleAuthMode = 'login';
   function renderTitleAuth() {
     const slot = document.getElementById('title-auth');
     if (!slot) return;
-    // Do not wipe input text while the player is actively typing in the title login box
+    if (authInteractiveBusy) return;
+
+    // Preserve active typing & IME composition if the player is currently typing in #title-auth!
     const active = document.activeElement;
-    if (!S.user && active && slot.contains(active) && slot.dataset.state === 'guest-online') return;
+    if (!S.user && active && slot.contains(active) && active.tagName === 'INPUT') {
+      slot.dataset.state = S.online === null ? 'connecting' : (S.online ? 'guest-online' : 'guest-offline-form');
+      const liveBootHost = slot.querySelector('[data-boot-prog-host]');
+      if (liveBootHost) {
+        if (bootTelemetry && bootTelemetry.el.parentNode !== liveBootHost) {
+          liveBootHost.innerHTML = '';
+          liveBootHost.append(bootTelemetry.el);
+        } else if (!bootTelemetry) {
+          liveBootHost.innerHTML = '';
+        }
+      }
+      const liveStorageHost = slot.querySelector('[data-storage-badge-host]');
+      if (liveStorageHost) {
+        liveStorageHost.innerHTML = '';
+        const sb = storageBadge();
+        if (sb) liveStorageHost.append(sb);
+      }
+      return;
+    }
 
     slot.innerHTML = '';
     const lastSpotDef = SPOTS.find((s) => s.id === profile.lastSpot) || SPOTS[1];
@@ -1220,12 +1807,63 @@ export function createSocial(game, ui, engine) {
     const rankDef = RANKS[Math.min(RANKS.length - 1, Math.max(0, profile.rank || 0))];
     const rankLabel = rankDef ? (zh() ? rankDef.zh : rankDef.en) : '';
 
-    if (S.online === false) {
+    if (S.online === false && !forceTitleLoginOnOffline && !titleDraft.pw && !titleDraft.dirtyName) {
       slot.dataset.state = 'offline';
+      const reconnHost = h('div', { class: 'so-auth-prog-host' });
+      const reconnBtn = h('button', {
+        type: 'button',
+        class: 'so-link',
+        onclick: async () => {
+          sfx.click();
+          reconnBtn.disabled = true;
+          const prog = createAuthProgressTelemetry(h, {
+            initialStage: 'connect',
+            subNote: tr('正在重新连接钓友云服…', 'Reconnecting to angler cloud…')
+          });
+          reconnHost.innerHTML = '';
+          reconnHost.append(prog.el);
+          try {
+            S.online = null;
+            paintChip();
+            const ok = await ping({ timeout: PING_RETRY_TIMEOUT_MS });
+            if (ok) {
+              prog.setStage('verify');
+              if (!S.pingHasUser && readAuthSession().savedCred) {
+                await attemptSessionRestore({ timeout: RESTORE_BG_TIMEOUT_MS, retries: 1 });
+              }
+              if (S.user) {
+                prog.setStage('sync');
+                await Promise.all([syncAccountSave('boot'), refreshMe({ silentRender: true })]);
+                pollNotices(false);
+              }
+              prog.complete({ autoFadeMs: 500, onGone: () => renderTitleAuth() });
+              paintChip();
+              return;
+            }
+            prog.destroy();
+            ui.toast(tr('仍未连上云服，可继续单机畅玩或稍后再试', 'Still offline—continue locally or retry in a moment'));
+          } finally {
+            reconnBtn.disabled = false;
+            paintChip();
+            if (!S.online) renderTitleAuth();
+          }
+        }
+      }, tr('↻ 重试联网', '↻ Reconnect'));
+      const openLoginLink = h('button', {
+        type: 'button',
+        class: 'so-link',
+        onclick: () => {
+          sfx.click();
+          forceTitleLoginOnOffline = true;
+          renderTitleAuth();
+        }
+      }, tr('账号登录', 'Sign In'));
+
       slot.append(h('div', { class: 'tp-section' },
         h('div', { class: 'tp-offline-banner' },
           h('span', {}, tr('离线单机模式 · 进度自动保存在本机浏览器', 'Offline mode · Progress saved locally')),
-          h('button', { class: 'so-link', onclick: async () => { S.online = null; renderTitleAuth(); await ping(); if (S.online && S.user) await refreshMe(); renderTitleAuth(); } }, tr('重试联网', 'Reconnect'))),
+          h('span', { style: { display: 'inline-flex', gap: '10px', alignItems: 'center' } }, openLoginLink, reconnBtn)),
+        reconnHost,
         h('button', { class: 'btn seal tp-cta', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
           profile.identity ? tr(`继续垂钓 · ${lastSpotLabel}`, `Continue · ${lastSpotLabel}`) : tr('开始单机垂钓', 'Start Fishing')),
         h('div', { class: 'tp-guest-row' },
@@ -1240,30 +1878,33 @@ export function createSocial(game, ui, engine) {
       const coinsFmt = Math.round(profile.coins || 0).toLocaleString(zh() ? 'zh-CN' : 'en-US');
       const dexCount = Object.keys(profile.dex || {}).length;
       const autoRemember = readAuthSession().remember !== false;
+      const syncingBoot = Boolean(bootTelemetry && bootTelemetry.isActive());
+      const bootHost = h('div', { class: 'so-auth-prog-host', 'data-boot-prog-host': '1' });
+      if (bootTelemetry) bootHost.append(bootTelemetry.el);
+
       slot.append(h('div', { class: 'tp-section tp-signed' },
         h('div', { class: 'tp-pass' },
           h('div', { class: 'tp-seal-avatar', 'aria-hidden': 'true' }, monogram),
           h('div', { class: 'tp-pass-meta' },
             h('div', { class: 'tp-pass-row' },
               h('b', { class: 'tp-username' }, S.user.name),
-              h('span', { class: 'tp-cloud-pill' }, h('i', { class: 'dot on' }),
-                autoRemember ? tr('自动登录 · 云同步在线', 'Auto Sign-in · Online') : tr('云同步在线', 'Cloud Synced'))),
+              h('span', { class: `tp-cloud-pill ${syncingBoot ? 'is-syncing' : ''}`.trim() },
+                h('i', { class: 'dot on' }),
+                syncingBoot
+                  ? tr('云存档后台同步中…', 'Syncing Cloud Save…')
+                  : (autoRemember ? tr('自动登录 · 云同步在线', 'Auto Sign-in · Online') : tr('云同步在线', 'Cloud Synced')))),
             h('div', { class: 'tp-pass-sub' }, tr('下次打开默认进入此账号 · 双模式互通', 'Default auto sign-in active · Shared across modes')),
             storageBadge()),
-          h('button', { class: 'btn sm tp-switch-btn', onclick: async () => {
-            sfx.click();
-            const prevName = S.user ? S.user.name : '';
-            await pushCloudSave(true);
-            await api('logout');
-            signOutKeepRememberedName(prevName);
-            titleAuthMode = 'login';
-            S.notices = [];
-            S.unseen = 0;
-            S.ownerAlerts = 0;
-            closeRaidAlert(true);
-            S.user = null; S.me = null; setLuck(null);
-            paintChip(); renderTitleAuth();
-          } }, tr('切换账号', 'Switch'))),
+          h('button', {
+            type: 'button',
+            class: 'btn sm tp-switch-btn',
+            onclick: (e) => {
+              sfx.click();
+              const prevName = S.user ? S.user.name : '';
+              runQuickSignOut(e.currentTarget, prevName);
+            }
+          }, tr('切换账号', 'Switch'))),
+        bootHost,
         h('div', { class: 'tp-ministats' },
           h('div', { class: 'tp-mcell' }, h('span', {}, tr('当前段位', 'Rank')), h('b', {}, rankLabel)),
           h('div', { class: 'tp-mcell' }, h('span', {}, tr('持有金币', 'Coins')), h('b', { class: 'num' }, P.isDev ? '∞' : coinsFmt)),
@@ -1280,14 +1921,16 @@ export function createSocial(game, ui, engine) {
     }
 
     // Online (or connecting) and not signed in yet: show sleek vertical Account + Password Portal
-    slot.dataset.state = S.online === null ? 'connecting' : 'guest-online';
+    slot.dataset.state = S.online === null ? 'connecting' : (S.online ? 'guest-online' : 'guest-offline-form');
 
     const rememberedName = getRememberedName();
+    const initialNameVal = titleDraft.dirtyName ? titleDraft.name : (titleAuthMode === 'login' ? rememberedName : '');
     const nameIn = h('input', {
       class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username',
-      value: titleAuthMode === 'login' ? rememberedName : '',
+      value: initialNameVal,
       placeholder: tr('请输入账号（2–16位中英文或数字）', 'Account name (2–16 chars)'),
-      'aria-label': tr('账号', 'Username')
+      'aria-label': tr('账号', 'Username'),
+      oninput: () => { titleDraft.name = nameIn.value; titleDraft.dirtyName = true; }
     });
     const nameWrap = h('div', { class: 'field-wrap' }, h('span', { class: 'f-ico', html: USER_ICO }), nameIn);
     const { wrap: pwWrap, input: pwIn } = makePasswordField(
@@ -1295,25 +1938,62 @@ export function createSocial(game, ui, engine) {
       titleAuthMode === 'register',
       'ta-in'
     );
+    if (titleDraft.pw) pwIn.value = titleDraft.pw;
+    pwIn.addEventListener('input', () => { titleDraft.pw = pwIn.value; });
+
     const rememberChk = h('input', {
       type: 'checkbox',
       checked: readAuthSession().remember !== false,
-      style: { accentColor: '#8b2f25', cursor: 'pointer', width: '15px', height: '15px', margin: '0' },
       onchange: () => writeAuthSession({ remember: rememberChk.checked })
     });
-    const rememberRow = h('label', {
-      style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', opacity: '0.88', cursor: 'pointer', userSelect: 'none', margin: '2px 0' }
-    }, rememberChk, h('span', {}, tr('记住账号自动登录（下次打开默认进入此账号）', 'Remember me & sign in automatically')));
+    const rememberRow = h('label', { class: 'tp-remember' },
+      rememberChk,
+      h('span', {}, tr('记住账号自动登录（下次打开默认进入此账号）', 'Remember me & sign in automatically')));
 
+    const bootProgHost = h('div', { class: 'so-auth-prog-host', 'data-boot-prog-host': '1' });
+    if (bootTelemetry) bootProgHost.append(bootTelemetry.el);
+    const storageHost = h('div', { 'data-storage-badge-host': '1' }, storageBadge());
+    const progHost = h('div', { class: 'so-auth-prog-host' });
     const msgEl = h('div', { class: 'so-msg ta-msg', role: 'status' });
-    const submitBtn = h('button', { class: 'btn seal tp-cta' },
-      titleAuthMode === 'login' ? tr('登录并进入钓场', 'Sign In & Enter Waters') : tr('注册账号并进入钓场', 'Create Account & Enter'));
+    const origCtaLabel = () => (titleAuthMode === 'login'
+      ? tr('登录并进入钓场', 'Sign In & Enter Waters')
+      : tr('注册账号并进入钓场', 'Create Account & Enter'));
+    const submitBtn = h('button', { type: 'button', class: 'btn seal tp-cta' }, origCtaLabel());
 
-    const tabLogin = h('button', { class: titleAuthMode === 'login' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'login'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('账号登录', 'Sign In'));
-    const tabReg = h('button', { class: titleAuthMode === 'register' ? 'on' : '', onclick: () => { sfx.click(); titleAuthMode = 'register'; slot.dataset.state = ''; renderTitleAuth(); } }, tr('注册新账号', 'Register'));
+    const setBusyBtnLabel = (txt) => {
+      submitBtn.innerHTML = '';
+      submitBtn.append(h('i', { class: 'so-btn-spin', 'aria-hidden': 'true' }), h('span', {}, txt));
+    };
+
+    const tabLogin = h('button', {
+      type: 'button',
+      class: titleAuthMode === 'login' ? 'on' : '',
+      onclick: () => {
+        if (authInteractiveBusy) return;
+        sfx.click();
+        titleAuthMode = 'login';
+        slot.dataset.state = '';
+        renderTitleAuth();
+      }
+    }, tr('账号登录', 'Sign In'));
+    const tabReg = h('button', {
+      type: 'button',
+      class: titleAuthMode === 'register' ? 'on' : '',
+      onclick: () => {
+        if (authInteractiveBusy) return;
+        sfx.click();
+        titleAuthMode = 'register';
+        slot.dataset.state = '';
+        renderTitleAuth();
+      }
+    }, tr('注册新账号', 'Register'));
 
     const doSubmit = async (overrideMode = null) => {
+      if (authInteractiveBusy) return;
       const modeUsed = typeof overrideMode === 'string' ? overrideMode : titleAuthMode;
+      titleAuthMode = modeUsed;
+      tabLogin.classList.toggle('on', modeUsed === 'login');
+      tabReg.classList.toggle('on', modeUsed === 'register');
       msgEl.classList.remove('shake');
       msgEl.innerHTML = '';
       const enteredName = nameIn.value.trim();
@@ -1324,43 +2004,100 @@ export function createSocial(game, ui, engine) {
         (!enteredName ? nameIn : pwIn).focus();
         return;
       }
-      if (S.online === null) await ping();
-      if (!S.online) { msgEl.textContent = tr('服务器连接中，请稍候再试或先单机试玩', 'Connecting to server, try again or play as guest'); return; }
-      submitBtn.disabled = true;
-      const origLabel = submitBtn.textContent;
-      submitBtn.textContent = modeUsed === 'login' ? tr('正在登录并同步档案…', 'Signing in…') : tr('正在创建云端账号…', 'Creating account…');
-      const r = await api(modeUsed, { account: enteredName, name: enteredName, password: enteredPw, pin: enteredPw });
-      submitBtn.disabled = false;
-      submitBtn.textContent = origLabel;
-      if (!r.ok) {
-        msgEl.textContent = errText(r);
-        if (modeUsed === 'register' && r.code === 'taken') {
-          msgEl.append(' ', h('button', {
-            type: 'button',
-            class: 'so-link',
-            onclick: () => { titleAuthMode = 'login'; doSubmit('login'); }
-          }, tr('这是我的号，直接登录 →', 'Mine? Sign in directly →')));
-        } else if (modeUsed === 'login' && r.code === 'no_account') {
-          msgEl.append(' ', h('button', {
-            type: 'button',
-            class: 'so-link',
-            onclick: () => { titleAuthMode = 'register'; doSubmit('register'); }
-          }, tr('新玩家？直接注册此账号 →', 'New here? Register this name →')));
-        }
-        msgEl.classList.add('shake');
-        sfx.wrong && sfx.wrong();
-        return;
+
+      if (bootTelemetry) {
+        bootTelemetry.destroy();
+        bootTelemetry = null;
+        bootProgHost.innerHTML = '';
       }
-      pwIn.value = '';
-      S.user = r.data.user;
-      saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
-      sfx.coin && sfx.coin();
-      await syncAccountSave(modeUsed);
-      await refreshMe();
-      pollNotices(false);
-      syncPond();
-      renderTitleAuth();
-      if (ui.enterFromTitle) ui.enterFromTitle();
+
+      authInteractiveBusy = true;
+      submitBtn.disabled = true;
+      submitBtn.classList.add('is-busy');
+      nameIn.readOnly = true;
+      pwIn.readOnly = true;
+
+      const prog = createAuthProgressTelemetry(h, { initialStage: 'connect' });
+      progHost.innerHTML = '';
+      progHost.append(prog.el);
+      setBusyBtnLabel(tr('正在连接钓友云服…', 'Connecting to cloud…'));
+
+      let verifyStageTimer = 0;
+      try {
+        verifyStageTimer = setTimeout(() => {
+          if (prog.getStage() === 'connect') {
+            prog.setStage('verify');
+            setBusyBtnLabel(modeUsed === 'login'
+              ? tr('正在唤醒数据库与校验账号…', 'Verifying account…')
+              : tr('正在唤醒数据库与创建账号…', 'Creating cloud account…'));
+          }
+        }, S.online === true ? 160 : 380);
+
+        const onRetry = (attemptIdx, totalAttempts) => {
+          prog.setStage('verify', {
+            sub: tr(
+              `云端数据库正在冷启动唤醒，已自动发起第 ${attemptIdx}/${totalAttempts} 次重试…`,
+              `Cloud DB waking from sleep, auto-retrying (${attemptIdx}/${totalAttempts})…`
+            )
+          });
+          setBusyBtnLabel(tr(`正在唤醒重连 (${attemptIdx}/${totalAttempts})…`, `Waking DB (${attemptIdx}/${totalAttempts})…`));
+        };
+
+        const r = await api(
+          modeUsed,
+          { account: enteredName, name: enteredName, password: enteredPw, pin: enteredPw },
+          { timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1, allowOfflineProbe: true, onRetry }
+        );
+        clearTimeout(verifyStageTimer);
+
+        if (!r.ok) {
+          prog.destroy();
+          renderAuthErrorBox(msgEl, r, {
+            modeUsed,
+            onRetryClick: () => doSubmit(modeUsed),
+            onFlipMode: (nextM) => { titleAuthMode = nextM; doSubmit(nextM); },
+            onGuestPlay: () => { if (ui.enterFromTitle) ui.enterFromTitle(); }
+          });
+          sfx.wrong && sfx.wrong();
+          return;
+        }
+
+        forceTitleLoginOnOffline = false;
+        S.online = true;
+        pwIn.value = '';
+        titleDraft.pw = '';
+        titleDraft.dirtyName = false;
+        S.user = r.data.user;
+        saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
+        sfx.coin && sfx.coin();
+
+        prog.setStage('sync', { sub: '' });
+        setBusyBtnLabel(tr('正在同步鱼护、装备与鱼塘…', 'Syncing save & pond…'));
+
+        await Promise.all([
+          syncAccountSave(modeUsed, { onRetry }),
+          refreshMe({ timeout: 7500, silentRender: true })
+        ]);
+        bootSyncDone = true;
+        pollNotices(false);
+
+        prog.complete();
+        setBusyBtnLabel(tr('同步完成 · 欢迎登塘！', 'Welcome to the waters!'));
+        await sleep(220);
+        prog.destroy();
+
+        authInteractiveBusy = false;
+        renderTitleAuth();
+        if (ui.enterFromTitle) ui.enterFromTitle();
+      } finally {
+        clearTimeout(verifyStageTimer);
+        authInteractiveBusy = false;
+        nameIn.readOnly = false;
+        pwIn.readOnly = false;
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-busy');
+        if (submitBtn.isConnected) submitBtn.textContent = origCtaLabel();
+      }
     };
 
     submitBtn.onclick = () => doSubmit();
@@ -1368,16 +2105,17 @@ export function createSocial(game, ui, engine) {
     pwIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doSubmit(); });
 
     slot.append(h('div', { class: 'tp-section tp-guest' },
+      bootProgHost,
       h('div', { class: 'tp-auth-tabs' },
         h('div', { class: 'tp-tabseg' }, tabLogin, tabReg),
         h('span', { class: 'tp-share-tag' }, tr('双模式互通账号', 'Shared Account'))),
-      h('div', { class: 'tp-form' }, nameWrap, pwWrap, rememberRow, storageBadge(), msgEl, submitBtn),
+      h('div', { class: 'tp-form' }, nameWrap, pwWrap, rememberRow, storageHost, progHost, msgEl, submitBtn),
       h('div', { class: 'tp-divider' }, h('span', {}, tr('或', 'OR'))),
       h('div', { class: 'tp-guest-row' },
-        h('button', { class: 'btn tp-guest-btn', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
+        h('button', { type: 'button', class: 'btn tp-guest-btn', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
           profile.identity ? tr(`免登录继续本机存档（${lastSpotLabel}）`, `Continue local guest save (${lastSpotLabel})`) : tr('先免登录游客试玩', 'Quick Play as Guest')),
-        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('邻家串门', 'Visit')),
-        h('button', { class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('鱼王榜', 'Boards')))));
+        h('button', { type: 'button', class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('邻家串门', 'Visit')),
+        h('button', { type: 'button', class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('鱼王榜', 'Boards')))));
   }
   S.renderTitleAuth = renderTitleAuth;
 
@@ -1631,9 +2369,9 @@ export function createSocial(game, ui, engine) {
   }
 
   /* my fish that were stolen or blasted leave my local tank too; guarded status stays synced */
-  async function syncPond() {
+  async function syncPond({ timeout = 7500 } = {}) {
     if (!S.user) return null;
-    const r = await api('pond');
+    const r = await api('pond', {}, { timeout });
     if (!r.ok) return null;
     S.pond = r.data;
     let dirty = pruneAquariumSnapshot(profile, r.data);
@@ -1693,9 +2431,9 @@ export function createSocial(game, ui, engine) {
   };
   const noticeText = (n) => (NOTICE[n.kind] ? NOTICE[n.kind](n.data) : n.kind);
 
-  async function pollNotices(toast = true) {
+  async function pollNotices(toast = true, { timeout = 7000 } = {}) {
     if (!S.user || document.hidden) return;
-    const r = await api('notices', withPresence({}));
+    const r = await api('notices', withPresence({}), { timeout });
     if (!r.ok) return;
     const prevIds = new Set((S.notices || []).map((n) => n.id));
     S.notices = r.data.notices;
@@ -1745,7 +2483,13 @@ export function createSocial(game, ui, engine) {
         clearPondsRefreshTimer();
         body.innerHTML = '';
         if (tab === 'ponds') { paintPonds(body, close); return; }
-        if (!S.online) return body.append(offlineNote(() => { tab = 'ponds'; paintTabs(); paint(); }));
+        if (!S.online && !S._modalForceLogin) {
+          return body.append(offlineNote(
+            () => { tab = 'ponds'; paintTabs(); paint(); },
+            () => { S._modalForceLogin = true; body.innerHTML = ''; body.append(loginForm(() => { S._modalForceLogin = false; paintTabs(); paint(); })); }
+          ));
+        }
+        S._modalForceLogin = false;
         if (!S.user && tab !== 'boards') return body.append(loginForm(() => { paintTabs(); paint(); }));
         ({ me: paintMe, boards: paintBoards, ponds: paintPonds, news: paintNews })[tab](body, close);
       };
@@ -1753,20 +2497,60 @@ export function createSocial(game, ui, engine) {
     }, { wide: true, onClose: () => { clearPondsRefreshTimer(); panelClose = null; } });
   };
 
-  function offlineNote(goPonds) {
+  function offlineNote(goPonds, goForceLogin = null) {
+    const progHost = h('div', { class: 'so-auth-prog-host', style: { marginTop: '10px' } });
+    const retryBtn = h('button', {
+      type: 'button',
+      class: 'btn',
+      onclick: async () => {
+        sfx.click();
+        retryBtn.disabled = true;
+        const prog = createAuthProgressTelemetry(h, {
+          initialStage: 'connect',
+          subNote: tr('正在尝试重连钓友云服…', 'Reconnecting to angler cloud…')
+        });
+        progHost.innerHTML = '';
+        progHost.append(prog.el);
+        try {
+          S.online = null;
+          paintChip();
+          const ok = await ping({ timeout: PING_RETRY_TIMEOUT_MS });
+          if (ok) {
+            prog.setStage('verify');
+            if (!S.pingHasUser && readAuthSession().savedCred) {
+              await attemptSessionRestore({ timeout: RESTORE_BG_TIMEOUT_MS, retries: 1 });
+            }
+            if (S.user) {
+              prog.setStage('sync');
+              await Promise.all([syncAccountSave('boot'), refreshMe({ silentRender: true })]);
+            }
+            prog.complete();
+            await sleep(180);
+          }
+          prog.destroy();
+          paintChip();
+          S.open();
+        } finally {
+          retryBtn.disabled = false;
+        }
+      }
+    }, tr('↻ 再试一次', '↻ Try again'));
     return h('div', { class: 'so-offline' },
       h('p', {}, tr('云账号与全服鱼王榜需要联网服务器；单机模式下照常垂钓存档，也可随时去常驻邻家钓友的江南庭院串门、品菜与偷鱼！',
         'Cloud accounts and global leaderboards need the online server; in single-player mode you can still visit resident neighbor ponds, taste banquet dishes, and raid fish!')),
-      h('p', { class: 'note' }, tr('开服务器的人用这一行启动：', 'To host it with accounts, start the server with:')),
+      h('p', { class: 'note' }, tr('本地联机服务器启动命令：', 'To host locally with accounts, run:')),
       h('code', { class: 'so-cmd' }, 'python3 tools_slimshi/serve_slimshi.py 8812 0.0.0.0 --social'),
+      progHost,
       h('div', { class: 'so-acts' },
-        goPonds && h('button', { class: 'btn jade', onclick: () => { sfx.click(); goPonds(); } }, tr('去邻家鱼塘串门', 'Visit Neighbor Ponds')),
-        h('button', { class: 'btn', onclick: async () => { S.online = null; paintChip(); await ping(); if (S.online) await refreshMe(); paintChip(); S.open(); } }, tr('再试一次', 'Try again'))));
+        goPonds && h('button', { type: 'button', class: 'btn jade', onclick: () => { sfx.click(); goPonds(); } }, tr('去邻家鱼塘串门', 'Visit Neighbor Ponds')),
+        retryBtn,
+        goForceLogin && h('button', { type: 'button', class: 'btn', onclick: () => { sfx.click(); goForceLogin(); } }, tr('输入账号直接连服', 'Sign in directly'))));
   }
 
   /* sign in or make an account: standard username + password with show/hide eye */
   function loginForm(done) {
     let mode = 'login';
+    let busy = false;
     const rememberedName = getRememberedName();
     const name = h('input', {
       class: 'so-in', type: 'text', maxlength: 16, autocomplete: 'username',
@@ -1778,15 +2562,15 @@ export function createSocial(game, ui, engine) {
     const rememberChk = h('input', {
       type: 'checkbox',
       checked: readAuthSession().remember !== false,
-      style: { accentColor: '#8b2f25', cursor: 'pointer', width: '15px', height: '15px', margin: '0' },
       onchange: () => writeAuthSession({ remember: rememberChk.checked })
     });
-    const rememberRow = h('label', {
-      style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', opacity: '0.88', cursor: 'pointer', userSelect: 'none', margin: '2px 0' }
-    }, rememberChk, h('span', {}, tr('记住账号自动登录（默认开启）', 'Remember me & sign in automatically')));
+    const rememberRow = h('label', { class: 'tp-remember' },
+      rememberChk,
+      h('span', {}, tr('记住账号自动登录（默认开启）', 'Remember me & sign in automatically')));
+    const progHost = h('div', { class: 'so-auth-prog-host' });
     const msg = h('div', { class: 'so-msg', role: 'status' });
-    const go = h('button', { class: 'btn seal' });
-    const flip = h('button', { class: 'so-link' });
+    const go = h('button', { type: 'button', class: 'btn seal' });
+    const flip = h('button', { type: 'button', class: 'so-link' });
     const paintMode = () => {
       go.textContent = mode === 'login' ? tr('登录账号', 'Sign in') : tr('注册新账号', 'Create account');
       flip.textContent = mode === 'login' ? tr('还没有账号？点此注册', 'No account yet? Register') : tr('已有账号？点此登录', 'Have an account? Sign in');
@@ -1795,9 +2579,12 @@ export function createSocial(game, ui, engine) {
       if (mode === 'login' && !name.value && rememberedName) name.value = rememberedName;
       msg.innerHTML = '';
     };
-    flip.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
+    flip.onclick = () => { if (busy) return; mode = mode === 'login' ? 'register' : 'login'; paintMode(); };
     const submit = async (overrideMode = null) => {
+      if (busy) return;
       const modeUsed = typeof overrideMode === 'string' ? overrideMode : mode;
+      mode = modeUsed;
+      paintMode();
       msg.classList.remove('shake');
       msg.innerHTML = '';
       const enteredName = name.value.trim();
@@ -1807,41 +2594,76 @@ export function createSocial(game, ui, engine) {
         msg.classList.add('shake');
         return;
       }
-      go.disabled = true; msg.textContent = tr('验证中…', 'Signing in…');
-      const r = await api(modeUsed, { account: enteredName, name: enteredName, password: enteredPw, pin: enteredPw });
-      go.disabled = false;
-      if (!r.ok) {
-        msg.textContent = errText(r);
-        if (modeUsed === 'register' && r.code === 'taken') {
-          msg.append(' ', h('button', {
-            type: 'button', class: 'so-link',
-            onclick: () => { mode = 'login'; paintMode(); submit('login'); }
-          }, tr('这是我的号，直接登录 →', 'Mine? Sign in directly →')));
-        } else if (modeUsed === 'login' && r.code === 'no_account') {
-          msg.append(' ', h('button', {
-            type: 'button', class: 'so-link',
-            onclick: () => { mode = 'register'; paintMode(); submit('register'); }
-          }, tr('新玩家？点此直接注册 →', 'New here? Register directly →')));
+      busy = true;
+      go.disabled = true;
+      name.readOnly = true;
+      pw.readOnly = true;
+      const prog = createAuthProgressTelemetry(h, { initialStage: 'connect' });
+      progHost.innerHTML = '';
+      progHost.append(prog.el);
+      go.textContent = tr('正在连接云服…', 'Connecting…');
+
+      let verifyTimer = 0;
+      try {
+        verifyTimer = setTimeout(() => {
+          if (prog.getStage() === 'connect') {
+            prog.setStage('verify');
+            go.textContent = modeUsed === 'login' ? tr('正在校验账号…', 'Verifying…') : tr('正在创建账号…', 'Creating…');
+          }
+        }, 200);
+        const onRetry = (n, total) => {
+          prog.setStage('verify', {
+            sub: tr(`云端数据库正在唤醒，自动重试 (${n}/${total})…`, `Cloud DB waking up, auto-retrying (${n}/${total})…`)
+          });
+        };
+        const r = await api(
+          modeUsed,
+          { account: enteredName, name: enteredName, password: enteredPw, pin: enteredPw },
+          { timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1, allowOfflineProbe: true, onRetry }
+        );
+        clearTimeout(verifyTimer);
+        if (!r.ok) {
+          prog.destroy();
+          renderAuthErrorBox(msg, r, {
+            modeUsed,
+            onRetryClick: () => submit(modeUsed),
+            onFlipMode: (nextM) => { mode = nextM; paintMode(); submit(nextM); }
+          });
+          sfx.wrong && sfx.wrong();
+          return;
         }
-        msg.classList.add('shake');
-        sfx.wrong && sfx.wrong();
-        return;
+        S.online = true;
+        pw.value = '';
+        S.user = r.data.user;
+        saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
+        sfx.coin && sfx.coin();
+        prog.setStage('sync', { sub: '' });
+        go.textContent = tr('正在同步存档与鱼塘…', 'Syncing save…');
+        await Promise.all([
+          syncAccountSave(modeUsed, { onRetry }),
+          refreshMe({ timeout: 7500, silentRender: true })
+        ]);
+        pollNotices(false);
+        prog.complete();
+        await sleep(180);
+        prog.destroy();
+        renderTitleAuth();
+        done();
+      } finally {
+        clearTimeout(verifyTimer);
+        busy = false;
+        name.readOnly = false;
+        pw.readOnly = false;
+        go.disabled = false;
+        if (go.isConnected) go.textContent = mode === 'login' ? tr('登录账号', 'Sign in') : tr('注册新账号', 'Create account');
       }
-      pw.value = '';
-      S.user = r.data.user;
-      saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
-      sfx.coin && sfx.coin();
-      await syncAccountSave(modeUsed);
-      await refreshMe(); await pollNotices(false); await syncPond();
-      renderTitleAuth();
-      done();
     };
     go.onclick = () => submit();
     pw.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') submit(); });
     name.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pw.focus(); });
     paintMode();
     return h('div', { class: 'so-login' },
-      h('div', { class: 'so-form' }, nameWrap, pwWrap, rememberRow, storageBadge(), h('div', { class: 'so-row' }, go, flip), msg),
+      h('div', { class: 'so-form' }, nameWrap, pwWrap, rememberRow, storageBadge(), progHost, h('div', { class: 'so-row' }, go, flip), msg),
       h('div', { class: 'so-why note' },
         h('b', {}, tr('账号与云存档说明', 'Account & Cloud Save')),
         h('p', {}, tr('密码仅以加盐哈希加密保存，服务器不存明文。默认自动登录上次账号；玩家模式与开发者模式共用同一账号，跨设备或重启后自动无感同步你的金币、渔具、鱼塘与鱼王榜纪录。',
@@ -1849,30 +2671,97 @@ export function createSocial(game, ui, engine) {
   }
 
   async function paintMe(body, close) {
-    const me = await refreshMe();
-    if (!me) { body.append(loginForm(() => S.open('me'))); return; }
+    let loadProg = null;
+    if (!S.me) {
+      loadProg = createAuthProgressTelemetry(h, { initialStage: S.online ? 'verify' : 'connect' });
+      body.append(loadProg.el);
+    }
+    const me = await refreshMe({ timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1 });
+    if (loadProg) loadProg.destroy();
+    if (!body.isConnected) return;
+    body.innerHTML = '';
+
+    if (!me) {
+      if (!S.user) {
+        body.append(loginForm(() => S.open('me')));
+        return;
+      }
+      // Signed-in locally, but /api/me timed out transiently — never strand or falsely show logged-out!
+      const retryWrap = h('div', { class: 'so-msg' });
+      renderAuthErrorBox(retryWrap, { code: 'timeout', transient: true }, {
+        onRetryClick: () => S.open('me')
+      });
+      put(body,
+        h('div', { class: 'so-who' },
+          h('span', { class: 'so-name' }, S.user.name),
+          h('button', {
+            type: 'button',
+            class: 'btn',
+            onclick: (e) => runQuickSignOut(e.currentTarget, S.user ? S.user.name : '', () => close())
+          }, tr('退出 / 切换账号', 'Sign out / Switch'))),
+        retryWrap,
+        h('div', { class: 'so-acts' },
+          h('button', { type: 'button', class: 'btn jade', onclick: () => { close(); S.openTank(null); } }, tr('我的鱼塘', 'My pond')),
+          h('button', { type: 'button', class: 'btn', onclick: () => { tab = 'ponds'; S.open(); } }, tr('去串门', 'Visit someone'))));
+      return;
+    }
+
     const stat = (label, v, sub) => h('div', { class: 'cell so-stat' }, h('div', { class: 's' }, label), h('div', { class: 't num' }, v), sub && h('div', { class: 's' }, sub));
     const L = me.luck;
+    const syncProgHost = h('div', { class: 'so-auth-prog-host', style: { marginTop: '8px' } });
+    const syncErrHost = h('div', { class: 'so-msg', style: { marginTop: '6px' } });
+    const syncNowBtn = h('button', {
+      type: 'button',
+      class: 'btn',
+      onclick: async () => {
+        sfx.click();
+        syncNowBtn.disabled = true;
+        syncErrHost.innerHTML = '';
+        const prog = createAuthProgressTelemetry(h, { initialStage: 'connect' });
+        syncProgHost.innerHTML = '';
+        syncProgHost.append(prog.el);
+        try {
+          setTimeout(() => { if (prog.getStage() === 'connect') prog.setStage('sync'); }, 180);
+          const res = await pushCloudSave(true, {
+            timeout: AUTH_INTERACTIVE_TIMEOUT_MS,
+            retries: 1,
+            strictOnline: true,
+            onRetry: (n, total) => prog.setStage('verify', {
+              sub: tr(`云端数据库正在唤醒，自动重试 (${n}/${total})…`, `Waking cloud DB, auto-retrying (${n}/${total})…`)
+            })
+          });
+          if (res && res.ok) {
+            prog.complete();
+            ui.toast(tr('玩家数据已同步到云端！换设备登录即可恢复', 'Player data saved to cloud!'));
+            await sleep(320);
+            prog.destroy();
+            if (body.isConnected) S.open('me');
+          } else {
+            prog.destroy();
+            renderAuthErrorBox(syncErrHost, res || { code: 'net', transient: true }, {
+              onRetryClick: () => syncNowBtn.click()
+            });
+          }
+        } finally {
+          syncNowBtn.disabled = false;
+        }
+      }
+    }, tr('立即同步存档', 'Sync save now'));
+
     put(body,
       h('div', { class: 'so-who' },
         h('span', { class: 'so-name', style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
           h('i', { class: 'dot on', style: { background: '#35d07f', boxShadow: '0 0 6px rgba(53,208,127,0.75)' } }),
           me.user.name,
           h('small', { class: 's', style: { fontWeight: 'normal' } }, tr('🟢 在线 · 自动登录已开启', '🟢 Online · Auto sign-in'))),
-        h('button', { class: 'btn', onclick: async () => {
-          const prevName = me.user.name;
-          await pushCloudSave(true);
-          await api('logout');
-          signOutKeepRememberedName(prevName);
-          titleAuthMode = 'login';
-          S.notices = [];
-          S.unseen = 0;
-          S.ownerAlerts = 0;
-          closeRaidAlert(true);
-          S.user = null; S.me = null; setLuck(null);
-          paintChip(); renderTitleAuth(); close();
-          ui.toast(tr('已保存云端并退出（下次登录已预填账号名）', 'Saved to cloud & signed out'));
-        } }, tr('退出 / 切换账号', 'Sign out / Switch'))),
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          onclick: (e) => runQuickSignOut(e.currentTarget, me.user.name, () => {
+            close();
+            ui.toast(tr('已保存云端并退出（下次登录已预填账号名）', 'Saved to cloud & signed out'));
+          })
+        }, tr('退出 / 切换账号', 'Sign out / Switch'))),
       P.isDev && h('p', { class: 'note' }, tr('全模式实时上榜已开启：钓获的大鱼与放入鱼塘的鱼均实时同步全服鱼王榜与庭院鱼塘（测试无限金币不会覆盖你的正式养成金币档）。', 'Real-time global sync active: catches & kept pond fish sync live to global leaderboards & courtyard pond (infinite test coins never overwrite your formal cloud save).')),
       !P.isDev && h('div', { class: 'sec' }, tr('云端玩家档案', 'Cloud player save')),
       !P.isDev && h('div', { class: 'so-luck' },
@@ -1885,12 +2774,9 @@ export function createSocial(game, ui, engine) {
           '已启用冷启动自愈保护：即使部署更新后临时实例重启，打开游戏也会全自动无感恢复账号、云存档、鱼塘与鱼王榜纪录（在 Vercel Storage 连接 Neon Postgres 或 Blob 可多端永久落盘）。',
           'Self-healing account protection active: even across ephemeral serverless restarts, your account, cloud save, pond, and leaderboard records auto-restore seamlessly.'
         )),
-        h('div', { class: 'row', style: { marginTop: '6px' } },
-          h('button', { class: 'btn', onclick: async () => {
-            const ok = await pushCloudSave(true);
-            ui.toast(ok ? tr('玩家数据已同步到云端！换设备登录即可恢复', 'Player data saved to cloud!') : tr('云端保存失败，请稍后重试', 'Cloud save failed'));
-            S.open('me');
-          } }, tr('立即同步存档', 'Sync save now')))),
+        syncProgHost,
+        syncErrHost,
+        h('div', { class: 'row', style: { marginTop: '6px' } }, syncNowBtn)),
       h('div', { class: 'sec' }, tr('本周 / 全部', 'This week / all time')),
       h('div', { class: 'so-stats' },
         stat(tr('总尾数', 'Fish landed'), `${me.week.landed} / ${me.all.landed}`),
@@ -2207,11 +3093,14 @@ export function createSocial(game, ui, engine) {
   let tankEl = null;
   let tankPanel = null;
   let tankCleanup = null;
-  S.refreshOwnerPond = async ({ alert = false } = {}) => {
+  S.refreshOwnerPond = async ({ alert = false, timeout = 5500 } = {}) => {
     if (!(S.online && S.user)) return null;
     await syncKept();
-    if (alert) await pollNotices(true);
-    return syncPond();
+    if (alert) {
+      const [, pondRes] = await Promise.all([pollNotices(true, { timeout }), syncPond({ timeout })]);
+      return pondRes;
+    }
+    return syncPond({ timeout });
   };
 
   function bindTankPanelShield(panel) {
@@ -2303,13 +3192,17 @@ export function createSocial(game, ui, engine) {
       if (!d) return;
     } else if (!ownerId) {
       if (S.online && S.user) {
-        const synced = await S.refreshOwnerPond({ alert: true });
+        const synced = await S.refreshOwnerPond({ alert: true, timeout: 3500 });
         if (synced) d = mergeLocalUnsyncedIntoMyPond(synced);
+        else {
+          // Open local pond immediately without stalling; refresh live in background once server answers
+          S.refreshOwnerPond({ alert: true, timeout: 8000 }).catch(() => {});
+        }
       }
       if (!d) d = buildLocalMyPond();
     } else {
       if (!S.online) return S.open('ponds');
-      const r = await api('pond', { user: ownerId });
+      const r = await api('pond', { user: ownerId }, { timeout: AUTH_INTERACTIVE_TIMEOUT_MS, retries: 1 });
       if (!r.ok) {
         if (r.status === 401) return S.open('me');
         ui.toast(errText(r));
@@ -2863,20 +3756,106 @@ export function createSocial(game, ui, engine) {
   S.api = api;
   S.state = () => ({ online: S.online, user: S.user && S.user.name, userId: S.user && S.user.id, luck: S.me && S.me.luck, raid: S.raid && S.raid.name, unseen: S.unseen });
   S.tankData = () => S.tank;
+
   (async () => {
+    const hasSavedAuth = Boolean(S.user || readAuthSession().savedCred);
+    const curBootProg = createAuthProgressTelemetry(h, {
+      initialStage: 'connect',
+      subNote: hasSavedAuth
+        ? tr('后台无感恢复云存档 · 无需等待，可直接点击下方按钮进钓场', 'Restoring cloud save in background · Click below anytime to start immediately')
+        : tr('正在连接钓友云服 · 可直接点击下方按钮立即畅玩', 'Connecting to angler cloud · Start playing immediately below')
+    });
+    bootTelemetry = curBootProg;
     renderTitleAuth();
-    await ping();
-    if (S.online && S.user) {
-      await syncAccountSave('boot');
-      await refreshMe();
-      await pollNotices(false);
-      syncPond();
-    } else if (!S.online && retryIn <= 5000) {
-      retryTimer = setTimeout(async () => {
-        if (await ping() && S.user) { await syncAccountSave('boot'); await refreshMe(); await pollNotices(false); syncPond(); }
-        paintChip();
+
+    // Fast non-blocking 4500ms first probe; if cold-starting, run 1 gentle background retry
+    let onlineNow = await ping({ timeout: PING_FAST_TIMEOUT_MS, keepConnectingOnTransient: true });
+    if (!onlineNow && !S.lastPingStaticNoApi && bootTelemetry === curBootProg) {
+      curBootProg.setSub(tr(
+        '云服正在冷启动唤醒，后台轻柔重连中 · 无需等待可直接进钓场',
+        'Cloud server waking from cold sleep, gently retrying · Enter waters anytime below'
+      ));
+      await sleep(700);
+      if (bootTelemetry === curBootProg && S.online === null) {
+        onlineNow = await ping({ timeout: PING_RETRY_TIMEOUT_MS, keepConnectingOnTransient: false });
+      }
+    }
+
+    if (bootTelemetry !== curBootProg) {
+      // Interactive login/register already took over
+      bootSyncDone = true;
+      paintChip();
+      return;
+    }
+
+    if (S.online) {
+      curBootProg.setStage('verify', {
+        sub: hasSavedAuth
+          ? tr('正在唤醒数据库与核验登录凭据 · 下方按钮可随时进钓场', 'Waking cloud DB & verifying session · Enter anytime below')
+          : ''
+      });
+      if (!S.pingHasUser && readAuthSession().savedCred) {
+        const healed = await attemptSessionRestore({
+          timeout: RESTORE_BG_TIMEOUT_MS,
+          retries: 1,
+          onRetry: (n, total) => {
+            if (bootTelemetry === curBootProg) {
+              curBootProg.setSub(tr(
+                `云端数据库正在唤醒，自动重连 (${n}/${total}) · 下方按钮可随时进钓场`,
+                `Waking cloud DB, auto-retrying (${n}/${total}) · Enter anytime below`
+              ));
+            }
+          }
+        });
+        if (!healed.ok && (healed.code === 'wrong' || healed.code === 'wrong_password')) {
+          S.user = null;
+        }
+      }
+      if (bootTelemetry === curBootProg && S.user) {
+        curBootProg.setStage('sync', {
+          sub: tr('正在合并云端鱼护与鱼塘存档 · 随时可进钓场', 'Syncing creel, tackle & private pond · Ready to fish anytime')
+        });
         renderTitleAuth();
-      }, 4000);
+        await Promise.all([
+          syncAccountSave('boot'),
+          refreshMe({ timeout: 7000, silentRender: true })
+        ]);
+        pollNotices(false);
+        bootSyncDone = true;
+        if (bootTelemetry === curBootProg) {
+          curBootProg.complete({
+            sub: '',
+            autoFadeMs: 850,
+            onGone: () => {
+              if (bootTelemetry === curBootProg) {
+                bootTelemetry = null;
+                renderTitleAuth();
+              }
+            }
+          });
+        }
+      } else {
+        bootSyncDone = true;
+        if (bootTelemetry === curBootProg) {
+          curBootProg.complete({
+            title: tr('钓友云服已就绪 · 可登录同步或免登录畅玩', 'Angler cloud ready · Sign in or play as guest'),
+            sub: '',
+            autoFadeMs: 520,
+            onGone: () => {
+              if (bootTelemetry === curBootProg) {
+                bootTelemetry = null;
+                renderTitleAuth();
+              }
+            }
+          });
+        }
+      }
+    } else {
+      bootSyncDone = true;
+      if (bootTelemetry === curBootProg) {
+        curBootProg.destroy();
+        bootTelemetry = null;
+      }
     }
     paintChip();
     renderTitleAuth();
@@ -2887,12 +3866,17 @@ export function createSocial(game, ui, engine) {
 
 function put(el, ...kids) { for (const k of kids.flat()) if (k != null && k !== false && k !== '') el.append(k); return el; }
 
-/* Attach once the game has booted (index.html loads this module after main). */
-const boot = setInterval(() => {
-  const F = window.__fida;
-  if (!F || !F.game || !F.ui || !F.ui.h || F.game.social) return;
-  clearInterval(boot);
+/* Attach immediately if the game has already booted, otherwise poll briskly until ready. */
+function tryAttachSocialBoot() {
+  const F = typeof window !== 'undefined' ? window.__fida : null;
+  if (!F || !F.game || !F.ui || !F.ui.h || F.game.social) return Boolean(F && F.game && F.game.social);
   const s = createSocial(F.game, F.ui, F.engine);
   F.game.social = s; F.ui.social = s; F.social = s;
   if (s.renderTitleAuth) s.renderTitleAuth();
-}, 120);
+  return true;
+}
+if (!tryAttachSocialBoot()) {
+  const boot = setInterval(() => {
+    if (tryAttachSocialBoot()) clearInterval(boot);
+  }, 60);
+}

@@ -212,9 +212,35 @@ const M = {
   steel: () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 1, roughness: 0.30 }),
   alu: (c = 0x8a9096) => new THREE.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.22 }),
   eva: () => new THREE.MeshStandardMaterial({ color: 0x161719, roughness: 0.88 }),
+  softEva: () => {
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x22262b, roughness: 0.78, clearcoat: 0.14, clearcoatRoughness: 0.55 });
+    applyCustomMap(m, 'map', 'reel_paddle_knob_eva_softtouch_slimshi.jpg', {
+      repeat: [1.6, 2.2], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xc8d0d6); }
+    });
+    applyCustomMap(m, 'bumpMap', 'reel_paddle_knob_eva_softtouch_slimshi.jpg', {
+      repeat: [1.6, 2.2], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00095; }
+    });
+    return m;
+  },
+  knurlCap: (c = 0xd2ab57) => {
+    const m = M.champagne(c);
+    applyCustomMap(m, 'map', 'reel_machined_knurl_tension_cap_slimshi.jpg', {
+      repeat: [1.5, 1.5], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xe8dfc8); }
+    });
+    applyCustomMap(m, 'bumpMap', 'reel_machined_knurl_tension_cap_slimshi.jpg', {
+      repeat: [1.5, 1.5], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00075; }
+    });
+    return applyDiamondKnurlNormal(m, { repeat: [1.8, 1.8], scale: 0.90 });
+  },
   cork: () => {
-    const m = new THREE.MeshStandardMaterial({ map: corkKnobTex(), roughness: 0.82 });
-    applyCustomMap(m, 'map', 'cork_grip_slimshi.jpg', { repeat: [1, 1], srgb: true });
+    const m = new THREE.MeshStandardMaterial({ map: corkKnobTex(), roughness: 0.80 });
+    applyCustomMap(m, 'map', 'rod_cork_grip_aaaa_pitted_slimshi.jpg', { repeat: [1, 1], srgb: true });
+    m.normalMap = customNormalTex('rod_cork_pits_normal_map', { repeat: [1, 1] });
+    m.normalScale = new THREE.Vector2(0.45, 0.45);
     return m;
   },
   carbonHandle: () => {
@@ -240,12 +266,23 @@ const M = {
     });
     return m;
   },
-  walnut: () => new THREE.MeshPhysicalMaterial({
-    map: walnutTex(),
-    roughness: 0.30,
-    clearcoat: 0.95,
-    clearcoatRoughness: 0.08
-  }),
+  walnut: () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      map: walnutTex(),
+      roughness: 0.16,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04
+    });
+    applyCustomMap(m, 'map', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+      repeat: [1.2, 1.2], srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xf4e4d4); }
+    });
+    applyCustomMap(m, 'bumpMap', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+      repeat: [1.2, 1.2], srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00085; }
+    });
+    return m;
+  },
   rubber: () => new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.7 })
 };
 
@@ -326,26 +363,33 @@ function peSpoolMat(repeat = [8, 4]) {
     color: SPOOL_COL.clone(),
     map: fb,
     normalMap: customNormalTex('line_pe8_braided_weave_normal_map', { repeat }),
-    normalScale: new THREE.Vector2(0.34, 0.34),
+    normalScale: new THREE.Vector2(0.40, 0.40),
     bumpMap: fb,
-    bumpScale: 0.0009,
-    roughness: 0.56,
+    bumpScale: 0.00095,
+    roughness: 0.52,
     metalness: 0.06,
-    sheen: 0.45,
-    sheenRoughness: 0.38,
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.32
+    sheen: 0.48,
+    sheenRoughness: 0.36,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.26
   });
-  applyOptionalCustomStem(m, 'line_pe_8braid_multicolor_macro', { repeat, srgb: true });
+  // Neutral silver-grey 8-carrier weave multiplied cleanly in real time by live 10 m PE band colour!
   applyCustomMap(m, 'map', 'braid_pe8_normal_slimshi.jpg', { repeat, srgb: true });
   applyCustomMap(m, 'bumpMap', 'braid_pe8_normal_slimshi.jpg', { repeat, srgb: false });
   return m;
 }
 function reelSpoolAccentMat(color, repeat = [1.5, 1]) {
   const m = M.anod(color);
-  applyOptionalCustomStem(m, 'reel_spool_anodized_cnc_gold', { repeat, srgb: true });
+  applyOptionalCustomStem(m, 'map', 'reel_spool_anodized_cnc_gold', {
+    repeat, srgb: true,
+    onApply: (mat) => { mat.color.setHex(color || 0xd8b256); }
+  });
+  applyOptionalCustomStem(m, 'bumpMap', 'reel_spool_anodized_cnc_gold', {
+    repeat, srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.00045; }
+  });
   m.normalMap = customNormalTex('reel_honeycomb_spool_normal_map', { repeat });
-  m.normalScale = new THREE.Vector2(0.34, 0.34);
+  m.normalScale = new THREE.Vector2(0.42, 0.42);
   return m;
 }
 /* Sculpted 3D swept crank arm from a path of [x, y, z] points with rectangular rounded cross-section */
@@ -604,16 +648,19 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     const wire = new THREE.Mesh(new THREE.TorusGeometry(BR, 0.00082, 8, 44, ARC), ch);
     wire.rotation.z = Math.PI / 2 + ARC / 2 - 0.05;      // the gap sits at the back, a touch left
     bailPivot.add(wire);
-    // the line roller: a teardrop bail-arm cam housing on +x, polished titanium/chrome line roller
+    // the line roller: one-piece tapered bail-wire transition cone + teardrop cam housing on +x + V-grooved TiN gold line roller
     const housing = new THREE.Mesh(new RoundedBoxGeometry(0.0058, 0.0080, 0.0110, 2, 0.0020), am);
     housing.position.set(BR - 0.0016, -0.0012, 0.0022); housing.rotation.z = -0.28; bailPivot.add(housing);
-    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0021, 0.0068, 20), tiGold);
-    roller.rotation.z = Math.PI / 2;
+    const wireCone = new THREE.Mesh(new THREE.CylinderGeometry(0.00084, 0.0020, 0.0054, 14), ch);
+    wireCone.position.set(BR - 0.0002, 0.0036, 0.0012); wireCone.rotation.z = 0.22; bailPivot.add(wireCone);
+    // V-grooved titanium-nitride anti-twist line roller flanked by twin stepped chrome dust shields
+    const roller = lathe([[0.0014, -0.0034], [0.0027, -0.0032], [0.0023, -0.0012], [0.0019, 0.0], [0.0023, 0.0012], [0.0027, 0.0032], [0.0014, 0.0034]], tiGold, 24);
+    roller.rotation.x = Math.PI / 2;
     roller.position.set(BR + 0.0012, -0.0016, 0.0022); bailPivot.add(roller);
-    const rollerCollarGeo = new THREE.CylinderGeometry(0.00115, 0.00115, 0.0078, 12);
-    for (const dz of [-0.0027, 0.0027]) {
+    const rollerCollarGeo = new THREE.CylinderGeometry(0.00285, 0.00265, 0.0011, 18);
+    for (const dz of [-0.0034, 0.0034]) {
       const collar = new THREE.Mesh(rollerCollarGeo, ch);
-      collar.rotation.z = Math.PI / 2;
+      collar.rotation.x = Math.PI / 2;
       collar.position.set(BR + 0.0012, -0.0016, 0.0022 + dz);
       bailPivot.add(collar);
     }
@@ -635,11 +682,21 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
   const R_SPIN_FULL = 0.0196;
   let spoolLineMat = null;
   {
-    // Rear skirt with anodized accent band + deep machined inner arbor barrel & rear cup wall
+    // Rear skirt with anodized honeycomb/gold band + machined waist grooves + deep inner arbor barrel
     spoolG.add(latheZ([
-      [0.0184, 0.0068], [0.0210, 0.0060], [0.0222, 0.0018], [0.0222, -0.0026],
-      [0.0208, -0.0034], [0.0046, -0.0036], [0.0046, -0.0230], [0.0206, -0.0234]
+      [0.0184, 0.0068], [0.0212, 0.0060], [0.0223, 0.0024], [0.0219, 0.0002],
+      [0.0223, -0.0018], [0.0209, -0.0033], [0.0046, -0.0036], [0.0046, -0.0230], [0.0206, -0.0234]
     ], spoolAm, 48));
+    for (const gz of [0.0038, -0.0014]) {
+      const grRing = new THREE.Mesh(new THREE.TorusGeometry(0.0220, 0.00032, 6, 44), tiGold);
+      grRing.position.z = gz;
+      spoolG.add(grRing);
+    }
+    // Spring-loaded shield line-clip tab on the spool skirt
+    const lineClip = new THREE.Mesh(new RoundedBoxGeometry(0.0036, 0.0009, 0.0042, 2, 0.0004), tiGold);
+    lineClip.position.set(0.0222, 0, 0.0016);
+    lineClip.rotation.y = Math.PI / 2;
+    spoolG.add(lineClip);
     // Machined lightening flutes around the skirt
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
@@ -661,11 +718,13 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
       [0.0032, -0.0035], [R_SPIN_FULL * 0.96, -0.0035], [R_SPIN_FULL, -0.0050],
       [R_SPIN_FULL, -0.0215], [R_SPIN_FULL * 0.95, -0.0231], [0.0032, -0.0231]
     ], spoolLineMat, 48));
-    // Front flange, polished AR-C propulsion lip with TiN slant ring, carbon-fibre drag washer & fluted drag knob
-    spoolG.add(latheZ([[0.0155, -0.0233], [0.0208, -0.0238], [0.0222, -0.0256], [0.0212, -0.0274], [0.0156, -0.0277]], bm, 48));
-    spoolG.add(latheZ([[0.0208, -0.0242], [0.0226, -0.0255], [0.0219, -0.0269], [0.0205, -0.0264]], tiGold, 48));
-    spoolG.add(latheZ([[0.0214, -0.0248], [0.0223, -0.0256], [0.0216, -0.0265], [0.0206, -0.0264]], ch, 48));
+    // Dual-angle AR-C V-bevelled TiN gold propulsion lip, carbon-fibre drag stack & knurled drag bezel
+    spoolG.add(latheZ([[0.0155, -0.0233], [0.0206, -0.0237], [0.0221, -0.0252], [0.0210, -0.0274], [0.0156, -0.0277]], bm, 48));
+    spoolG.add(latheZ([[0.0204, -0.0239], [0.0227, -0.0254], [0.0225, -0.0264], [0.0212, -0.0272], [0.0202, -0.0266]], tiGold, 48));
+    spoolG.add(latheZ([[0.0215, -0.0247], [0.0225, -0.0256], [0.0217, -0.0266], [0.0206, -0.0264]], ch, 48));
     spoolG.add(latheZ([[0.0096, -0.0276], [0.0156, -0.0278], [0.0166, -0.0289]], M.carbonDrag(), 36));
+    const knurlDragMat = M.knurlCap(accent);
+    spoolG.add(latheZ([[0.0108, -0.0288], [0.0124, -0.0295], [0.0124, -0.0322], [0.0112, -0.0330]], knurlDragMat, 36));
     spoolG.add(latheZ([[0, -0.0408], [0.0036, -0.0407], [0.0082, -0.0398], [0.0109, -0.0376], [0.0116, -0.0342], [0.0104, -0.0303], [0.0088, -0.0285]], rb, 42));
     for (let i = 0; i < 11; i++) {
       const a = (i / 11) * Math.PI * 2;
@@ -701,12 +760,14 @@ export function spinningReel({ size = 1, lineColor = 0x8fc2a8, accent = 0xb8862e
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0020, 0.0020, KX - 0.030, 12), st);
     stem.rotation.z = Math.PI / 2; stem.position.set(0.030 + (KX - 0.030) / 2, KY, 0); handle.add(stem);
     knobG.position.set(KX, KY, 0); handle.add(knobG);
-    // Ergonomic two-tone EVA + natural cork T-knob with anodized gold end-cap
-    const tkEva = new THREE.Mesh(new RoundedBoxGeometry(0.0122, 0.027, 0.0102, 4, 0.0046), M.eva());
+    // Contoured soft-touch EVA + natural AAAA cork T-knob with anodized gold stem collar & end-cap
+    const tkStemCollar = lathe([[0.0020, 0], [0.0040, 0.0005], [0.0040, 0.0022], [0.0032, 0.0028]], am, 18);
+    tkStemCollar.rotation.z = Math.PI / 2; tkStemCollar.position.set(-0.0061, 0, 0); knobG.add(tkStemCollar);
+    const tkEva = new THREE.Mesh(new RoundedBoxGeometry(0.0122, 0.027, 0.0102, 4, 0.0046), M.softEva());
     knobG.add(tkEva);
     const tkCork = new THREE.Mesh(new RoundedBoxGeometry(0.0086, 0.0175, 0.0108, 3, 0.0036), ck);
     knobG.add(tkCork);
-    const tc = lathe([[0, 0], [0.0036, 0], [0.0036, 0.0018], [0, 0.0024]], am, 18);
+    const tc = lathe([[0, 0], [0.0038, 0], [0.0038, 0.0018], [0, 0.0025]], tiGold, 18);
     tc.rotation.z = -Math.PI / 2; tc.position.set(0.0061, 0, 0); knobG.add(tc);
   }
   bake(body);
@@ -1113,10 +1174,10 @@ export function baitcaster({ lineColor = 0x2a5a3a, accent = 0xa8282a, body: body
     const eyeSic = new THREE.Mesh(new THREE.TorusGeometry(0.0019, 0.00045, 8, 20), M.rubber()); eyeSic.position.y = 0.0118; lwGuide.add(eyeSic);
     lw.userData.guide = lwGuide;
   }
-  // Swept 6-point star drag on the left (-x) crank axle, then the outward-swept gull-wing double crank
+  // Swept 6-point star drag on the left (-x) crank axle with knurled clicker hub, then gull-wing double crank
   const star = new THREE.Group(); star.position.set(-(HALF + 0.0085), SY - 0.001, 0.004); body.add(star);
   {
-    const hub = latheX([[0, 0], [0.0042, 0], [0.0042, -0.0032], [0, -0.0032]], am, 20); star.add(hub);
+    const hub = latheX([[0, 0.0012], [0.0052, 0.0010], [0.0054, -0.0018], [0.0044, -0.0034], [0, -0.0036]], M.knurlCap(0xd2ab57), 24); star.add(hub);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const p = new THREE.Mesh(new RoundedBoxGeometry(0.0027, 0.0148, 0.0048, 2, 0.0012), am);
@@ -1386,10 +1447,10 @@ export function conventionalReel({ body: bodyColor = 0x2a2e34, spoolCap: specCap
     handle.add(pwrArm);
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0024, 0.010, 12), st);
     stem.rotation.z = Math.PI / 2; stem.position.set(0.023, CY_KNOB, 0); handle.add(stem);
-    // Ergonomic two-tone EVA + anodized gold + cork-inlay power barrel knob (x = 0.025 .. 0.055)
-    const knBase = latheX([[0, 0], [0.0095, 0.0005], [0.0128, 0.004], [0.0128, 0.0065], [0.008, 0.007]], gold, 28);
+    // Ergonomic two-tone soft-touch EVA + anodized gold + walnut-burl inlay power barrel knob (x = 0.025 .. 0.055)
+    const knBase = latheX([[0, 0], [0.0095, 0.0005], [0.0128, 0.004], [0.0128, 0.0065], [0.008, 0.007]], M.knurlCap(0xc8962e), 28);
     knBase.position.set(0.024, CY_KNOB, 0); handle.add(knBase);
-    const knEva = latheX([[0.008, 0.0065], [0.0142, 0.011], [0.0146, 0.021], [0.0122, 0.026], [0.007, 0.027]], M.eva(), 28);
+    const knEva = latheX([[0.008, 0.0065], [0.0142, 0.011], [0.0146, 0.021], [0.0122, 0.026], [0.007, 0.027]], M.softEva(), 28);
     knEva.position.set(0.024, CY_KNOB, 0); handle.add(knEva);
     const knCork = latheX([[0.0141, 0.013], [0.0149, 0.0155], [0.0149, 0.0195], [0.0141, 0.0215]], ck, 28);
     knCork.position.set(0.024, CY_KNOB, 0); handle.add(knCork);
@@ -1503,6 +1564,10 @@ export function flyReel({ lineColor = 0xd6e84a, backing = 0xf2efe6, frameColor =
   const g = new THREE.Group();
   const body = new THREE.Group(); body.position.y = SEAT; g.add(body);
   const fm = M.flagshipBody(frameColor), am = M.champagne(accent), st = M.steel();
+  applyOptionalCustomStem(fm, 'bumpMap', 'fly_reel_perforated_face', {
+    repeat: [1, 1], srgb: false,
+    onApply: (mat) => { mat.bumpScale = 0.00055; }
+  });
   const CY = 0.060, R = 0.0425, Wd = 0.030;
   const foot = slab([[-0.026, 0.001], [0.026, 0.001], [0.0225, 0.005], [-0.0225, 0.005]], 0.012, fm, 0.001); foot.rotation.y = Math.PI / 2; body.add(foot);
   const pillar = slab([[-0.008, 0.002], [0.008, 0.002], [0.012, CY - R + 0.004], [-0.012, CY - R + 0.004]], 0.008, fm, 0.0015); pillar.rotation.y = Math.PI / 2; body.add(pillar);

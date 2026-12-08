@@ -139,7 +139,7 @@ function createRibbonMesh() {
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    vertexColors: true,
+    vertexColors: false,
     blending: THREE.NormalBlending,
     vertexShader: /* glsl */`
       attribute vec4 color;

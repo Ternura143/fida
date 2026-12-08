@@ -28,7 +28,7 @@ export function loadChefHand(side) {
   return LOADS[side];
 }
 export function preloadChefHands() { return Promise.all([loadChefHand(1), loadChefHand(-1)]).catch(() => null); }
-const DETAIL_ROOTS = ['./assets_slimshi/hands/', './assets_slimshi/textures/', './assets_slimshi/skin/', './assets_slimshi/'];
+const DETAIL_ROOTS = ['./assets_slimshi/custom_slimshi/'];
 function solidCanvas(fill) {
   const c = document.createElement('canvas');
   c.width = c.height = 2;
@@ -42,6 +42,7 @@ function loadDetailTexture(name, { fill = '#ffffff', repeat = [1, 1], color = tr
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat[0], repeat[1]);
   tex.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.userData.shared = true;
   tex.needsUpdate = true;
   const urls = DETAIL_ROOTS.map((root) => root + name);
   let i = 0;
@@ -56,8 +57,16 @@ function loadDetailTexture(name, { fill = '#ffffff', repeat = [1, 1], color = tr
   tryNext();
   return tex;
 }
-const HAND_SSS_TEX = loadDetailTexture('hand_skin_subsurface_slimshi.jpg', { fill: '#edd0c0', repeat: [1.35, 1.35] });
-const HAND_NAIL_TEX = loadDetailTexture('hand_fingernail_keratin_lunula_slimshi.jpg', { fill: '#f5dfd7', repeat: [4.2, 4.2] });
+let chefHandSssTex = null;
+let chefHandNailTex = null;
+function getChefHandSssTex() {
+  if (!chefHandSssTex) chefHandSssTex = loadDetailTexture('hand_skin_subsurface_slimshi.jpg', { fill: '#edd0c0', repeat: [1.35, 1.35] });
+  return chefHandSssTex;
+}
+function getChefHandNailTex() {
+  if (!chefHandNailTex) chefHandNailTex = loadDetailTexture('hand_fingernail_keratin_lunula_slimshi.jpg', { fill: '#f5dfd7', repeat: [4.2, 4.2] });
+  return chefHandNailTex;
+}
 
 const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
 const PHAL = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
@@ -322,8 +331,8 @@ function handSkin(info) {
     sh.uniforms.uNailN = { value: info.nailN };   // per digit, the side the nail faces
     sh.uniforms.uTh = { value: info.thumb };      // thumb: proximal, distal, tip
     sh.uniforms.uFR = { value: info.fingerR };
-    sh.uniforms.uSkinSSS = { value: HAND_SSS_TEX };
-    sh.uniforms.uNailTex = { value: HAND_NAIL_TEX };
+    sh.uniforms.uSkinSSS = { value: getChefHandSssTex() };
+    sh.uniforms.uNailTex = { value: getChefHandNailTex() };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nvarying vec2 vSkinUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;\nvSkinUv = uv;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
@@ -504,6 +513,7 @@ function jacketMaterial() {
     jacketTex = new THREE.CanvasTexture(c);
     jacketTex.wrapS = jacketTex.wrapT = THREE.RepeatWrapping;
     jacketTex.repeat.set(1, 1);
+    jacketTex.userData.shared = true;
   }
   const m = new THREE.MeshPhysicalMaterial({ color: 0xdfdbd2, roughness: 0.9, metalness: 0, normalMap: jacketTex, normalScale: new THREE.Vector2(0.55, 0.55), sheen: 0.6, sheenColor: new THREE.Color(0xf4efe6), sheenRoughness: 0.7, vertexColors: true, side: THREE.DoubleSide });
   const fade = { value: new THREE.Vector2(0.001, 0.002) };
@@ -545,7 +555,7 @@ const clonePose = (p) => mixPose(p, p, 0);
 /* ------------------------------------------------------------------ the hand */
 
 class ChefHand {
-  constructor(side) {
+  constructor(side, { lazy = false } = {}) {
     this.side = side;
     this.group = new THREE.Group();
     this.loaded = false;
@@ -555,7 +565,14 @@ class ChefHand {
     this.wristLocal = V3(0, 0, -0.07);
     this.cap = { c: V3(0, 0.006, -0.085), rx: 0.03, ry: 0.02, z: -0.085 };
     this.gripCache = new Map();
-    this.ready = loadChefHand(side).then((src) => this._init(src)).catch((e) => console.warn('chef hand', e && e.message));
+    this.ready = null;
+    if (!lazy) this.ensureLoaded();
+  }
+  ensureLoaded() {
+    if (!this.ready) {
+      this.ready = loadChefHand(this.side).then((src) => this._init(src)).catch((e) => console.warn('chef hand', e && e.message));
+    }
+    return this.ready;
   }
   _init(src) {
     const side = this.side, B = this.B;
@@ -837,9 +854,9 @@ function sweepNormals(g, nAlong, nRound) {
 }
 
 class ChefArm {
-  constructor(side, mats) {
+  constructor(side, mats, opts = {}) {
     this.side = side;
-    this.hand = new ChefHand(side);
+    this.hand = new ChefHand(side, opts);
     this.root = new THREE.Group();
     this.root.add(this.hand.group);
     this.fore = new THREE.Mesh(sweepGeometry(NA, NR), mats.arm);
@@ -979,14 +996,16 @@ class ChefArm {
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = V3(), _s = V3(1, 1, 1);
 const _a = V3(), _b = V3(), _c = V3(), _d = V3(), _e = V3();
 
-export function createChefArms(scene) {
+export function createChefArms(scene, opts = {}) {
   const mats = { arm: armSkin(), jacket: jacketMaterial() };
-  const arms = { R: new ChefArm(1, mats), L: new ChefArm(-1, mats) };
+  const arms = { R: new ChefArm(1, mats, opts), L: new ChefArm(-1, mats, opts) };
   for (const k of ['R', 'L']) scene.add(arms[k].root);
+  const ensureLoaded = () => Promise.all([arms.R.hand.ensureLoaded(), arms.L.hand.ensureLoaded()]);
   const api = {
     R: arms.R, L: arms.L, mats,
     get loaded() { return arms.R.hand.loaded && arms.L.hand.loaded; },
-    ready: Promise.all([arms.R.hand.ready, arms.L.hand.ready]),
+    get ready() { return ensureLoaded(); },
+    ensureLoaded,
     /* the height of the surface the hands must come in over (the counter top), or null */
     /* the surface the hands must come in over: a height, or a function (x, z) → height for a
        station with boards and irons standing on the counter */

@@ -12,15 +12,34 @@ const loader = new THREE.TextureLoader(mgr);
 const CACHE = new Map();
 const VARIANT_CACHE = new Map();
 const FALLBACK_NORMAL_CACHE = new Map();
+const PLACEHOLDER_TEX_CACHE = new Map();
+const PLACEHOLDER_SRGB_WHITE = new Uint8Array([255, 255, 255, 255]);
+const PLACEHOLDER_LINEAR_GRAY = new Uint8Array([128, 128, 128, 255]);
+const INITIAL_CANVAS_CACHE = new Map();
 const CUTOUT_WORK_QUEUE = [];
 const CUTOUT_WORK_KEYS = new Set();
 const gpuUploadQueue = [];
 const gpuQueued = new WeakSet();
+const gpuNeedsUpdatePending = new WeakSet();
 const gpuUploaded = new WeakSet();
+const gpuReadyListeners = new WeakMap();
+let pendingGpuListenerCount = 0;
 const deferredMatMutations = [];
 const deferredMatMutationKeys = new Set();
 let totalCustomReq = 0, doneCustomReq = 0;
 let deferMatMutations = false;
+
+/* Stems of custom *_slimshi.png RGBA overlay, seal & emblem assets verified on disk. */
+export const OPTIONAL_CUSTOM_PNG_STEMS = new Set([
+  'gyotaku_ink_wash_edge_overlay', 'gyotaku_vermilion_seal_pack', 'rare_fish_king_crest',
+  'night_bistro_courtyard_signboard', 'night_bistro_lantern_cluster', 'social_alert_scroll_strip',
+  'buff_emblem_sheet_premium',
+  'gyotaku_seal_hanmo', 'gyotaku_seal_meixiang', 'gyotaku_seal_shijiu', 'gyotaku_seal_qingfeng',
+  'gyotaku_seal_chenghuai', 'gyotaku_seal_yixing', 'gyotaku_seal_shanshui', 'gyotaku_seal_songfeng',
+  'buff_emblem_calm_float_premium', 'buff_emblem_scale_balance_premium', 'buff_emblem_wealth_bounty_premium',
+  'buff_emblem_precision_strike_premium', 'buff_emblem_power_pump_premium', 'buff_emblem_night_feast_premium',
+  'buff_emblem_sea_luck_premium'
+]);
 
 const customTexPerfHints = {
   mobile: detectCoarseMobile(),
@@ -118,7 +137,68 @@ function fallbackNormalTex({
   tex.anisotropy = 1;
   tex.needsUpdate = true;
   tex.userData.fallbackNormal = true;
+  tex.userData.isPlaceholder = true;
+  gpuUploaded.delete(tex);
+  queueGPUUpload(tex);
   FALLBACK_NORMAL_CACHE.set(key, tex);
+  return tex;
+}
+
+function initial1x1Canvas(kind = 'white') {
+  if (INITIAL_CANVAS_CACHE.has(kind)) return INITIAL_CANVAS_CACHE.get(kind);
+  if (typeof document === 'undefined') return null;
+  const cv = document.createElement('canvas');
+  cv.width = 1;
+  cv.height = 1;
+  const ctx = cv.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = kind === 'normal' ? '#8080ff' : kind === 'gray' ? '#808080' : '#ffffff';
+    ctx.fillRect(0, 0, 1, 1);
+  }
+  INITIAL_CANVAS_CACHE.set(kind, cv);
+  return cv;
+}
+
+function placeholderCustomTex(prop, {
+  repeat = [1, 1],
+  srgb = true,
+  clampEdge = false,
+  clampS = null,
+  clampT = null,
+  wrapS = null,
+  wrapT = null,
+  rotation = 0,
+  center = null
+} = {}) {
+  if (prop === 'normalMap' || prop === 'clearcoatNormalMap') {
+    return fallbackNormalTex({ repeat, clampEdge, wrapS, wrapT });
+  }
+  const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
+  const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
+  const rot = Number.isFinite(rotation) ? rotation : 0;
+  const useClampS = clampS !== null ? !!clampS : !!clampEdge;
+  const useClampT = clampT !== null ? !!clampT : !!clampEdge;
+  const wantWrapS = wrapS !== null ? wrapS : (useClampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  const wantWrapT = wrapT !== null ? wrapT : (useClampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  const cx = Array.isArray(center) && Number.isFinite(center[0]) ? center[0] : null;
+  const cy = Array.isArray(center) && Number.isFinite(center[1]) ? center[1] : null;
+  const key = `${srgb ? 1 : 0}|${wantWrapS}|${wantWrapT}|${rx}|${ry}|${rot}|${cx === null ? 'n' : cx}|${cy === null ? 'n' : cy}`;
+  if (PLACEHOLDER_TEX_CACHE.has(key)) return PLACEHOLDER_TEX_CACHE.get(key);
+  const bytes = srgb ? PLACEHOLDER_SRGB_WHITE : PLACEHOLDER_LINEAR_GRAY;
+  const tex = new THREE.DataTexture(bytes, 1, 1, THREE.RGBAFormat);
+  configureSharedTexture(tex, { srgb, clampEdge, wrapS: wantWrapS, wrapT: wantWrapT });
+  tex.repeat.set(rx, ry);
+  if (cx !== null && cy !== null) tex.center.set(cx, cy);
+  else if (rot !== 0) tex.center.set(0.5, 0.5);
+  tex.rotation = rot;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 1;
+  tex.needsUpdate = true;
+  tex.userData.isPlaceholder = true;
+  queueGPUUpload(tex);
+  PLACEHOLDER_TEX_CACHE.set(key, tex);
   return tex;
 }
 
@@ -190,7 +270,7 @@ export function flushCustomTexDecodeWork({ budgetMs = 7, maxTasks = Infinity } =
 export function customTexStatus() {
   const pending = Math.max(0, totalCustomReq - doneCustomReq);
   const gpuPending = gpuUploadQueue.length;
-  const deferred = deferredMatMutations.length;
+  const deferred = deferredMatMutations.length + pendingGpuListenerCount;
   const decodePending = CUTOUT_WORK_QUEUE.length;
   return {
     total: totalCustomReq,
@@ -231,11 +311,32 @@ function runOrDeferMatMutation(key, fn) {
   return false;
 }
 
-function queueGPUUpload(tex) {
-  if (!tex || gpuUploaded.has(tex) || gpuQueued.has(tex)) return false;
+function queueGPUUpload(tex, { armNeedsUpdate = false } = {}) {
+  if (!tex) return false;
+  if (armNeedsUpdate) {
+    gpuUploaded.delete(tex);
+    gpuNeedsUpdatePending.add(tex);
+  }
+  if (gpuUploaded.has(tex) || gpuQueued.has(tex)) return false;
   gpuQueued.add(tex);
   gpuUploadQueue.push(tex);
   return true;
+}
+
+function whenGPUUploaded(tex, cb) {
+  if (!tex || typeof cb !== 'function') return;
+  if (gpuUploaded.has(tex) && !gpuNeedsUpdatePending.has(tex)) {
+    cb(tex);
+    return;
+  }
+  queueGPUUpload(tex);
+  let list = gpuReadyListeners.get(tex);
+  if (!list) {
+    list = [];
+    gpuReadyListeners.set(tex, list);
+  }
+  list.push(cb);
+  pendingGpuListenerCount++;
 }
 
 export function flushCustomTexGPU(renderer, maxPerFrame = 8) {
@@ -247,21 +348,41 @@ export function flushCustomTexGPU(renderer, maxPerFrame = 8) {
     const t = gpuUploadQueue.shift();
     if (!t) continue;
     gpuQueued.delete(t);
-    if (gpuUploaded.has(t)) continue;
-    try { renderer.initTexture(t); } catch (_) { /* ignore */ }
-    gpuUploaded.add(t);
-    n++;
+    if (gpuNeedsUpdatePending.has(t)) {
+      gpuNeedsUpdatePending.delete(t);
+      t.needsUpdate = true;
+    }
+    if (!gpuUploaded.has(t)) {
+      try { renderer.initTexture(t); } catch (_) { /* ignore */ }
+      gpuUploaded.add(t);
+      n++;
+    }
+    const listeners = gpuReadyListeners.get(t);
+    if (listeners && listeners.length) {
+      gpuReadyListeners.delete(t);
+      pendingGpuListenerCount = Math.max(0, pendingGpuListenerCount - listeners.length);
+      for (const fn of listeners) {
+        try { fn(t); } catch (_) { /* ignore */ }
+      }
+    }
   }
   return n;
 }
 
-export function customTexRecord(filename, { srgb = true, clampEdge = false } = {}) {
+export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } = {}) {
+  const filename = normalizeCustomFilename(rawFilename);
   const key = `${filename}|${srgb ? 1 : 0}|${clampEdge ? 1 : 0}`;
   if (CACHE.has(key)) return CACHE.get(key);
   totalCustomReq++;
   const rec = { tex: null, clones: [], loaded: false, failed: false };
-  const tex = new THREE.Texture();
+  const isNormFile = /normal/i.test(filename) && !srgb;
+  const initCv = initial1x1Canvas(isNormFile ? 'normal' : srgb ? 'white' : 'gray');
+  const tex = new THREE.Texture(initCv || undefined);
   configureSharedTexture(tex, { srgb, clampEdge });
+  if (initCv) {
+    tex.needsUpdate = true;
+    queueGPUUpload(tex);
+  }
   const finish = (image, { flipY = true } = {}) => {
     if (rec.loaded || rec.failed) return;
     rec.loaded = true;
@@ -270,8 +391,7 @@ export function customTexRecord(filename, { srgb = true, clampEdge = false } = {
     if (tex.source && typeof tex.source === 'object') tex.source.data = image;
     tex.flipY = !!flipY;
     applyTexturePerfBudget(tex, image);
-    tex.needsUpdate = true;
-    queueGPUUpload(tex);
+    queueGPUUpload(tex, { armNeedsUpdate: true });
     for (const fn of rec.clones) fn(tex);
     rec.clones.length = 0;
   };
@@ -303,10 +423,23 @@ export function customTexRecord(filename, { srgb = true, clampEdge = false } = {
       return;
     }
     (async () => {
+      let blob = null;
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 4800) : 0;
       try {
-        const resp = await fetch(DIR + filename);
-        if (!resp || !resp.ok) throw new Error(`fetch ${resp && resp.status}`);
-        const blob = await resp.blob();
+        const resp = await fetch(DIR + filename, ctrl ? { signal: ctrl.signal } : undefined);
+        if (!resp || !resp.ok) {
+          fail();
+          return;
+        }
+        blob = await resp.blob();
+      } catch (_) {
+        fail();
+        return;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      try {
         const bitmap = await createImageBitmap(blob, {
           imageOrientation: 'flipY',
           premultiplyAlpha: 'none',
@@ -325,7 +458,7 @@ export function customTexRecord(filename, { srgb = true, clampEdge = false } = {
   return rec;
 }
 
-function variantCacheKey(filename, {
+function variantCacheKey(rawFilename, {
   srgb = true,
   clampEdge = false,
   clampS = null,
@@ -336,6 +469,7 @@ function variantCacheKey(filename, {
   rotation = 0,
   center = null
 } = {}) {
+  const filename = normalizeCustomFilename(rawFilename);
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
   const rot = Number.isFinite(rotation) ? rotation : 0;
@@ -344,7 +478,7 @@ function variantCacheKey(filename, {
   return `${filename}|${srgb ? 1 : 0}|${clampEdge ? 1 : 0}|${clampS === null ? 'n' : (clampS ? 1 : 0)}|${clampT === null ? 'n' : (clampT ? 1 : 0)}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}|${rot}|${cx}|${cy}`;
 }
 
-function getSharedVariantTexture(rec, filename, {
+function getSharedVariantTexture(rec, rawFilename, {
   srgb = true,
   clampEdge = false,
   clampS = null,
@@ -355,6 +489,7 @@ function getSharedVariantTexture(rec, filename, {
   rotation = 0,
   center = null
 } = {}) {
+  const filename = normalizeCustomFilename(rawFilename);
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
   const rot = Number.isFinite(rotation) ? rotation : 0;
@@ -384,10 +519,13 @@ function getSharedVariantTexture(rec, filename, {
   t.colorSpace = wantColorSpace;
   t.anisotropy = customTexPerfHints.baseAnisotropy;
   t.userData.shared = true;
-  const markReady = () => {
-    applyTexturePerfBudget(t, rec.tex && rec.tex.image);
+  if (t.image) {
     t.needsUpdate = true;
     queueGPUUpload(t);
+  }
+  const markReady = () => {
+    applyTexturePerfBudget(t, rec.tex && rec.tex.image);
+    queueGPUUpload(t, { armNeedsUpdate: true });
   };
   if (rec.loaded) markReady();
   else if (!rec.failed) rec.clones.push(markReady);
@@ -395,20 +533,44 @@ function getSharedVariantTexture(rec, filename, {
   return t;
 }
 
-/* Bind a custom texture (with independent repeat) onto a material property once loaded,
-   falling back cleanly to whatever map the material already has until the image arrives. */
-export function applyCustomMap(mat, prop, filename, {
+/* Bind a custom texture (with independent repeat) onto a material property once loaded AND
+   GPU-uploaded via renderer.initTexture(t). Assigns a matching 1x1 placeholder DataTexture
+   synchronously when mat[prop] is null/undefined so shader #defines never change mid-fight! */
+export function applyCustomMap(mat, prop, rawFilename, {
   repeat = [1, 1], srgb = true, clampEdge = false, clampS = null, clampT = null, wrapS = null, wrapT = null, rotation = 0, center = null, onApply = null
 } = {}) {
+  if (!mat || !prop) return mat;
+  const filename = normalizeCustomFilename(rawFilename);
+  if (!filename) return mat;
+  if (mat[prop] === null || mat[prop] === undefined) {
+    mat[prop] = placeholderCustomTex(prop, { repeat, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
+  }
   const wrapEdgeAll = clampEdge && clampS === null && clampT === null;
   const rec = customTexRecord(filename, { srgb, clampEdge: wrapEdgeAll });
   const bind = () => {
     const t = getSharedVariantTexture(rec, filename, { repeat, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
-    const key = mat && mat.uuid ? `${mat.uuid}|${prop}|${filename}|${srgb ? 1 : 0}` : null;
-    runOrDeferMatMutation(key, () => {
-      mat[prop] = t;
-      mat.needsUpdate = true;
-      if (onApply) onApply(mat, t);
+    whenGPUUploaded(t, (readyTex) => {
+      const key = mat && mat.uuid ? `${mat.uuid}|${prop}|${filename}|${srgb ? 1 : 0}` : null;
+      runOrDeferMatMutation(key, () => {
+        const g = typeof globalThis !== 'undefined' ? globalThis : null;
+        const liveRenderer = g && g.__fida && g.__fida.engine && g.__fida.engine.renderer;
+        if (liveRenderer && !gpuUploaded.has(readyTex)) {
+          try { liveRenderer.initTexture(readyTex); gpuUploaded.add(readyTex); } catch (_) { /* ignore */ }
+        }
+        const prevTex = mat[prop];
+        const hadCompatibleTex = !!(
+          prevTex
+          && prevTex.isTexture
+          && prevTex.colorSpace === readyTex.colorSpace
+          && prevTex.matrixAutoUpdate === readyTex.matrixAutoUpdate
+          && prevTex.channel === readyTex.channel
+        );
+        mat[prop] = readyTex;
+        if (onApply) onApply(mat, readyTex);
+        if (!hadCompatibleTex && mat.isMaterial) {
+          mat.needsUpdate = true;
+        }
+      });
     });
   };
   if (rec.loaded) bind();
@@ -419,9 +581,14 @@ export function applyCustomMap(mat, prop, filename, {
 function normalizeCustomFilename(stemOrFile) {
   if (!stemOrFile) return '';
   let s = String(stemOrFile).trim();
-  if (s.endsWith('.jpg') || s.endsWith('.png')) s = s.slice(0, -4);
-  if (!s.endsWith('_slimshi')) s += '_slimshi';
-  return `${s}.jpg`;
+  const slashIdx = s.lastIndexOf('/');
+  if (slashIdx >= 0) s = s.slice(slashIdx + 1);
+  const explicitPng = /\.png$/i.test(s);
+  if (/\.jpg$/i.test(s) || explicitPng) s = s.slice(0, -4);
+  const clean = s.replace(/_slimshi$/i, '');
+  if (!clean) return '';
+  const ext = (explicitPng || OPTIONAL_CUSTOM_PNG_STEMS.has(clean)) ? 'png' : 'jpg';
+  return `${clean}_slimshi.${ext}`;
 }
 
 function drawCutoutFallback(ctx, sz, kind) {
@@ -513,9 +680,8 @@ function createCutoutDecodeTask(entry, srcTex, {
     ctx.putImageData(state.imData, 0, 0);
     entry.ready = true;
     entry.decodeQueued = false;
-    entry.baseTex.needsUpdate = true;
     applyTexturePerfBudget(entry.baseTex, entry.canvas, { isCutout: true });
-    queueGPUUpload(entry.baseTex);
+    queueGPUUpload(entry.baseTex, { armNeedsUpdate: true });
     for (const fn of entry.listeners) fn(entry.baseTex);
     entry.listeners.length = 0;
   };
@@ -800,9 +966,8 @@ export function customCutoutAlphaTex(stem, {
   outTex.needsUpdate = true;
   const syncClone = () => {
     applyTexturePerfBudget(outTex, entry.canvas, { isCutout: true });
-    outTex.needsUpdate = true;
-    queueGPUUpload(outTex);
-    if (onReady) onReady(outTex);
+    queueGPUUpload(outTex, { armNeedsUpdate: true });
+    if (onReady) whenGPUUploaded(outTex, () => onReady(outTex));
   };
   if (entry.ready) syncClone();
   else entry.listeners.push(syncClone);
@@ -865,28 +1030,28 @@ export function backdropTexForSpot(spotId, timeName = 'morning', weatherName = '
 }
 
 export const DISH_CARD_MAP = {
-  qingzheng: 'dish_card_steamed_fish_slimshi.jpg',
+  qingzheng: 'dish_card_steamed_whole_fish_premium_slimshi.jpg',
   yutang: 'dish_card_milky_soup_slimshi.jpg',
-  hongshao: 'dish_card_braised_fish_slimshi.jpg',
+  hongshao: 'dish_card_red_braised_fish_premium_slimshi.jpg',
   cishen: 'dish_card_sashimi_boat_slimshi.jpg',
   shanbei: 'dish_card_garlic_scallops_slimshi.jpg',
   suanrong: 'dish_card_garlic_scallops_slimshi.jpg',
   suanrongshanbei: 'dish_card_garlic_scallops_slimshi.jpg',
-  suancai: 'dish_card_spicy_boiled_fish_slimshi.jpg',
-  shuizhu: 'dish_card_spicy_boiled_fish_slimshi.jpg',
+  suancai: 'dish_card_pickled_mustard_fish_premium_slimshi.jpg',
+  shuizhu: 'dish_card_pickled_mustard_fish_premium_slimshi.jpg',
   kaoyu: 'dish_card_kaoyu_slimshi.jpg',
   grilled: 'dish_card_grilled_charcoal_fish_slimshi.jpg',
   youmen: 'dish_card_braised_prawns_slimshi.jpg',
   youmenxia: 'dish_card_braised_prawns_slimshi.jpg',
-  songshu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
-  tangcu: 'dish_card_sweet_sour_squirrel_slimshi.jpg',
+  songshu: 'dish_card_squirrel_cut_fish_premium_slimshi.jpg',
+  tangcu: 'dish_card_squirrel_cut_fish_premium_slimshi.jpg',
   tieban: 'dish_card_takoyaki_squid_slimshi.jpg',
   tiebanyouyu: 'dish_card_takoyaki_squid_slimshi.jpg',
   duojiao: 'dish_card_duojiao_slimshi.jpg',
   duojiaoyutou: 'dish_card_duojiao_slimshi.jpg',
   zha: 'dish_card_zha_slimshi.jpg',
   ganzha: 'dish_card_zha_slimshi.jpg',
-  xiangjian: 'dish_card_xiangjian_slimshi.jpg',
+  xiangjian: 'dish_card_pan_seared_fish_premium_slimshi.jpg',
   baizhuo: 'dish_card_baizhuo_slimshi.jpg',
   baizhuoxia: 'dish_card_baizhuo_slimshi.jpg',
   jiaoyanxia: 'dish_card_jiaoyanxia_slimshi.jpg',
@@ -909,7 +1074,7 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'ach_junk', 'ach_lurker', 'ach_master', 'ach_photo',
   'ach_reviewer', 'ach_rich', 'ach_shiba', 'ach_slacker',
   'ach_storm', 'ach_surf', 'angler_glove_palm_suede', 'aquarium_rock_root_bg',
-  'arch_cabin_marine_teak_slats', 'arch_jiangnan_grey_clay_roof_tiles', 'arch_weathered_boardwalk_planks',
+  'arch_cabin_marine_teak_slats', 'arch_jiangnan_grey_clay_roof_tiles', 'arch_stone_lantern_carved_granite', 'arch_weathered_boardwalk_planks',
   'arch_whitewashed_stucco_damp_base',
   'backdrop_alpine_snow', 'backdrop_autumn_stream_valley', 'backdrop_coastal_cliffs', 'backdrop_golden_dawn_sea',
   'bed_stream_wet_cobblestones',
@@ -1016,8 +1181,50 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'reel_honeycomb_spool_normal_map', 'rock_coastal_barnacle_normal_map',
   'rod_finish_crimson_gold_urushi', 'rod_finish_emerald_bamboo_chameleon', 'rod_finish_sapphire_cobalt_weave', 'rod_walnut_burl_reelseat_spacer',
   'shellfish_ribbed_carapace_normal_map',
-  'vfx_chum_cloud_underwater_particles_cutout', 'vfx_ice_crack_frost_crystals_cutout', 'vfx_kitchen_rising_steam_wisp_cutout', 'vfx_stream_whitewater_foam_cascade_cutout'
+  'vfx_chum_cloud_underwater_particles_cutout', 'vfx_ice_crack_frost_crystals_cutout', 'vfx_kitchen_rising_steam_wisp_cutout', 'vfx_stream_whitewater_foam_cascade_cutout',
+  'gyotaku_xuan_paper_fiber_base', 'indoor_giant_tank_backwall_mural', 'private_pond_moon_gate_scene', 'dex_header_naturalist_scroll',
+  'dish_card_steamed_whole_fish_premium', 'dish_card_red_braised_fish_premium', 'dish_card_pickled_mustard_fish_premium',
+  'dish_card_squirrel_cut_fish_premium', 'dish_card_pan_seared_fish_premium',
+  'gear_rod_tai_master_bamboo_gold_36m', 'gear_rod_tai_master_inkjade_45m', 'gear_rod_tai_master_crane_silver_54m',
+  'gear_rod_tai_master_autumn_red_63m', 'gear_rod_tai_master_midnight_blue_72m', 'gear_rod_lure_bassgraphite_mh',
+  'gear_lure_raigyo_frog_blackgold', 'gear_lure_texas_softbait_greenpumpkin',
+  'gear_bait_nightcrawler_macro', 'gear_bait_bloodworm_cluster_macro', 'gear_bait_corn_dough_pair_macro'
 ]);
+
+export const GYOTAKU_PAPER_URL = `${DIR}gyotaku_xuan_paper_fiber_base_slimshi.jpg`;
+export const GYOTAKU_INK_EDGE_URL = `${DIR}gyotaku_ink_wash_edge_overlay_slimshi.png`;
+export const GYOTAKU_SEAL_PACK_URL = `${DIR}gyotaku_vermilion_seal_pack_slimshi.png`;
+export const GYOTAKU_SEAL_MAP = {
+  hanmo: `${DIR}gyotaku_seal_hanmo_slimshi.png`,
+  meixiang: `${DIR}gyotaku_seal_meixiang_slimshi.png`,
+  shijiu: `${DIR}gyotaku_seal_shijiu_slimshi.png`,
+  qingfeng: `${DIR}gyotaku_seal_qingfeng_slimshi.png`,
+  chenghuai: `${DIR}gyotaku_seal_chenghuai_slimshi.png`,
+  yixing: `${DIR}gyotaku_seal_yixing_slimshi.png`,
+  shanshui: `${DIR}gyotaku_seal_shanshui_slimshi.png`,
+  songfeng: `${DIR}gyotaku_seal_songfeng_slimshi.png`
+};
+export const GYOTAKU_SEAL_URLS = Object.values(GYOTAKU_SEAL_MAP);
+export function gyotakuSealUrl(keyOrIndex) {
+  if (typeof keyOrIndex === 'number' && Number.isFinite(keyOrIndex)) {
+    const n = GYOTAKU_SEAL_URLS.length;
+    return n ? GYOTAKU_SEAL_URLS[((Math.trunc(keyOrIndex) % n) + n) % n] : null;
+  }
+  if (typeof keyOrIndex === 'string' && keyOrIndex) {
+    const clean = keyOrIndex.trim().replace(/^gyotaku_seal_/i, '').replace(/_slimshi(\.png)?$/i, '');
+    return GYOTAKU_SEAL_MAP[clean] || null;
+  }
+  return null;
+}
+
+export const RARE_FISH_KING_CREST_URL = `${DIR}rare_fish_king_crest_slimshi.png`;
+export const NIGHT_BISTRO_SIGNBOARD_URL = `${DIR}night_bistro_courtyard_signboard_slimshi.png`;
+export const NIGHT_BISTRO_LANTERNS_URL = `${DIR}night_bistro_lantern_cluster_slimshi.png`;
+export const INDOOR_GIANT_TANK_MURAL_URL = `${DIR}indoor_giant_tank_backwall_mural_slimshi.jpg`;
+export const PRIVATE_POND_MOON_GATE_URL = `${DIR}private_pond_moon_gate_scene_slimshi.jpg`;
+export const DEX_HEADER_NATURALIST_URL = `${DIR}dex_header_naturalist_scroll_slimshi.jpg`;
+export const SOCIAL_ALERT_SCROLL_URL = `${DIR}social_alert_scroll_strip_slimshi.png`;
+export const BUFF_EMBLEM_SHEET_URL = `${DIR}buff_emblem_sheet_premium_slimshi.png`;
 
 const OPTIONAL_CUSTOM_STEM_ALLOWLIST = new Set();
 
@@ -1040,7 +1247,7 @@ export function registerOptionalCustomStem(stem) {
 
 export function hasOptionalCustomStem(stem) {
   const clean = normalizeOptionalStem(stem);
-  return !!clean && (OPTIONAL_CUSTOM_STEMS.has(clean) || OPTIONAL_CUSTOM_STEM_ALLOWLIST.has(clean));
+  return !!clean && (OPTIONAL_CUSTOM_STEMS.has(clean) || OPTIONAL_CUSTOM_PNG_STEMS.has(clean) || OPTIONAL_CUSTOM_STEM_ALLOWLIST.has(clean));
 }
 
 if (typeof globalThis !== 'undefined' && Array.isArray(globalThis.__SLIMSHI_OPTIONAL_CUSTOM_STEMS)) {
@@ -1049,7 +1256,9 @@ if (typeof globalThis !== 'undefined' && Array.isArray(globalThis.__SLIMSHI_OPTI
 
 function stemUrl(stem) {
   const clean = normalizeOptionalStem(stem);
-  return hasOptionalCustomStem(clean) ? `${DIR}${clean}_slimshi.jpg` : null;
+  if (!hasOptionalCustomStem(clean)) return null;
+  const ext = OPTIONAL_CUSTOM_PNG_STEMS.has(clean) ? 'png' : 'jpg';
+  return `${DIR}${clean}_slimshi.${ext}`;
 }
 
 function usesNormalLikeProp(prop) {
@@ -1068,19 +1277,18 @@ function normalizeOptionalBinding(prop, stem, opts) {
 }
 
 export function applyOptionalCustomStem(mat, prop, stem, opts = {}) {
+  if (!mat) return mat;
   const binding = normalizeOptionalBinding(prop, stem, opts);
   const clean = normalizeOptionalStem(binding.stem);
   if (!hasOptionalCustomStem(clean)) return mat;
   if (shouldSkipOptionalHDMaps() && (binding.prop === 'bumpMap' || binding.prop === 'displacementMap' || usesNormalLikeProp(binding.prop))) {
-    const key = mat && mat.uuid ? `${mat.uuid}|${binding.prop}|${clean}|skip` : null;
-    runOrDeferMatMutation(key, () => {
-      if (usesNormalLikeProp(binding.prop)) mat[binding.prop] = fallbackNormalTex(binding.opts);
-      else mat[binding.prop] = null;
-      mat.needsUpdate = true;
-    });
+    if (usesNormalLikeProp(binding.prop) && !mat[binding.prop]) {
+      mat[binding.prop] = fallbackNormalTex(binding.opts);
+    }
     return mat;
   }
-  return applyCustomMap(mat, binding.prop, `${clean}_slimshi.jpg`, binding.opts);
+  const ext = OPTIONAL_CUSTOM_PNG_STEMS.has(clean) ? 'png' : 'jpg';
+  return applyCustomMap(mat, binding.prop, `${clean}_slimshi.${ext}`, binding.opts);
 }
 
 export function dishCardUrl(dishId) {
@@ -1132,28 +1340,139 @@ export function rankBadgeUrl(rankIdx) {
 }
 
 const BUFF_EMBLEM_MAP = {
-  calm: 'buff_emblem_calm_float',
-  focus: 'buff_emblem_calm_float',
-  float: 'buff_emblem_calm_float',
-  calm_float: 'buff_emblem_calm_float',
-  power: 'buff_emblem_power_pump',
-  pump: 'buff_emblem_power_pump',
-  strength: 'buff_emblem_power_pump',
-  power_pump: 'buff_emblem_power_pump',
-  sea: 'buff_emblem_sea_luck',
-  luck: 'buff_emblem_sea_luck',
-  rare: 'buff_emblem_sea_luck',
-  sea_luck: 'buff_emblem_sea_luck',
-  wealth: 'buff_emblem_wealth_bounty',
-  gold: 'buff_emblem_wealth_bounty',
-  coin: 'buff_emblem_wealth_bounty',
-  bounty: 'buff_emblem_wealth_bounty',
-  wealth_bounty: 'buff_emblem_wealth_bounty'
+  calm: 'buff_emblem_calm_float_premium',
+  focus: 'buff_emblem_calm_float_premium',
+  float: 'buff_emblem_calm_float_premium',
+  calm_float: 'buff_emblem_calm_float_premium',
+  power: 'buff_emblem_power_pump_premium',
+  pump: 'buff_emblem_power_pump_premium',
+  strength: 'buff_emblem_power_pump_premium',
+  power_pump: 'buff_emblem_power_pump_premium',
+  sea: 'buff_emblem_sea_luck_premium',
+  luck: 'buff_emblem_sea_luck_premium',
+  rare: 'buff_emblem_sea_luck_premium',
+  sea_luck: 'buff_emblem_sea_luck_premium',
+  wealth: 'buff_emblem_wealth_bounty_premium',
+  gold: 'buff_emblem_wealth_bounty_premium',
+  coin: 'buff_emblem_wealth_bounty_premium',
+  bounty: 'buff_emblem_wealth_bounty_premium',
+  wealth_bounty: 'buff_emblem_wealth_bounty_premium',
+  scale: 'buff_emblem_scale_balance_premium',
+  balance: 'buff_emblem_scale_balance_premium',
+  weight: 'buff_emblem_scale_balance_premium',
+  scale_balance: 'buff_emblem_scale_balance_premium',
+  precision: 'buff_emblem_precision_strike_premium',
+  strike: 'buff_emblem_precision_strike_premium',
+  accuracy: 'buff_emblem_precision_strike_premium',
+  precision_strike: 'buff_emblem_precision_strike_premium',
+  feast: 'buff_emblem_night_feast_premium',
+  night_feast: 'buff_emblem_night_feast_premium',
+  bistro: 'buff_emblem_night_feast_premium',
+  izakaya: 'buff_emblem_night_feast_premium',
+  meal: 'buff_emblem_night_feast_premium',
+  sheet: 'buff_emblem_sheet_premium'
 };
 export function buffEmblemUrl(buffKey) {
   if (!buffKey) return null;
   const stem = BUFF_EMBLEM_MAP[buffKey] || (buffKey.startsWith('buff_emblem_') ? buffKey : `buff_emblem_${buffKey}`);
   return stemUrl(stem);
+}
+
+export const GEAR_COUTURE_MAP = {
+  'tai:3.6': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
+  '3.6m': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
+  '36m': 'gear_rod_tai_master_bamboo_gold_36m_slimshi.jpg',
+  'tai:4.5': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
+  '4.5m': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
+  '45m': 'gear_rod_tai_master_inkjade_45m_slimshi.jpg',
+  'tai:5.4': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
+  '5.4m': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
+  '54m': 'gear_rod_tai_master_crane_silver_54m_slimshi.jpg',
+  'tai:6.3': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
+  '6.3m': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
+  '63m': 'gear_rod_tai_master_autumn_red_63m_slimshi.jpg',
+  'tai:7.2': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
+  '7.2m': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
+  '72m': 'gear_rod_tai_master_midnight_blue_72m_slimshi.jpg',
+  'lure:MH': 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  'rod:lure:MH': 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  MH: 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  mh: 'gear_rod_lure_bassgraphite_mh_slimshi.jpg',
+  frog: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
+  raigyo: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
+  'lure:popper': 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
+  popper: 'gear_lure_raigyo_frog_blackgold_slimshi.jpg',
+  softbait: 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
+  'lure:softbait': 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
+  texas: 'gear_lure_texas_softbait_greenpumpkin_slimshi.jpg',
+  worm: 'gear_bait_nightcrawler_macro_slimshi.jpg',
+  'bait:worm': 'gear_bait_nightcrawler_macro_slimshi.jpg',
+  nightcrawler: 'gear_bait_nightcrawler_macro_slimshi.jpg',
+  red: 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
+  'bait:red': 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
+  bloodworm: 'gear_bait_bloodworm_cluster_macro_slimshi.jpg',
+  corn: 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
+  'bait:corn': 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
+  dough: 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
+  'bait:dough': 'gear_bait_corn_dough_pair_macro_slimshi.jpg',
+  corn_dough: 'gear_bait_corn_dough_pair_macro_slimshi.jpg'
+};
+
+export function gearCoutureCardUrl(itemKeyOrSpec) {
+  if (!itemKeyOrSpec) return null;
+  if (typeof itemKeyOrSpec === 'string') {
+    const raw = itemKeyOrSpec.trim();
+    if (GEAR_COUTURE_MAP[raw]) return `${DIR}${GEAR_COUTURE_MAP[raw]}`;
+    const lower = raw.toLowerCase();
+    if (GEAR_COUTURE_MAP[lower]) return `${DIR}${GEAR_COUTURE_MAP[lower]}`;
+    if (raw.startsWith('gear_')) return stemUrl(raw);
+    return null;
+  }
+  if (typeof itemKeyOrSpec === 'object') {
+    const meta = itemKeyOrSpec.meta && typeof itemKeyOrSpec.meta === 'object'
+      ? { ...itemKeyOrSpec, ...itemKeyOrSpec.meta }
+      : itemKeyOrSpec;
+    const family = String(meta.family || '');
+    const mode = String(meta.mode || '');
+    if (family === 'rod' || meta.rodSpec || meta.length != null || meta.len != null || meta.powerId || meta.actionId) {
+      if (mode === 'tai') {
+        const rawLen = Number(meta.length ?? meta.len ?? (meta.rodSpec && meta.rodSpec.length));
+        if (Number.isFinite(rawLen) && rawLen > 0) {
+          const snapped = [3.6, 4.5, 5.4, 6.3, 7.2].reduce(
+            (best, v) => (Math.abs(v - rawLen) < Math.abs(best - rawLen) ? v : best),
+            5.4
+          );
+          if (Math.abs(snapped - rawLen) <= 0.48) {
+            const f = GEAR_COUTURE_MAP[`tai:${snapped.toFixed(1)}`];
+            if (f) return `${DIR}${f}`;
+          }
+        }
+      }
+      const act = String(meta.powerId || meta.actionId || meta.power || (meta.rodSpec && meta.rodSpec.actionId) || '').toUpperCase();
+      if ((mode === 'lure' || !mode) && act === 'MH') {
+        return `${DIR}${GEAR_COUTURE_MAP['lure:MH']}`;
+      }
+    }
+    if (family === 'lure' || meta.lureId) {
+      const lid = String(meta.lureId || meta.id || '').toLowerCase();
+      if (lid === 'softbait' || lid === 'texas') {
+        return `${DIR}${GEAR_COUTURE_MAP.softbait}`;
+      }
+      if (lid === 'frog' || lid === 'raigyo' || (lid === 'popper' && mode !== 'sea')) {
+        return `${DIR}${GEAR_COUTURE_MAP.frog}`;
+      }
+    }
+    if ((family === 'bait' || meta.baitId) && !meta.live && !meta.liveId && !meta.bucket && meta.baitId !== 'bucket') {
+      const bid = String(meta.baitId || meta.id || '').toLowerCase();
+      if (GEAR_COUTURE_MAP[`bait:${bid}`]) {
+        return `${DIR}${GEAR_COUTURE_MAP[`bait:${bid}`]}`;
+      }
+    }
+    if (meta.id && GEAR_COUTURE_MAP[meta.id]) {
+      return `${DIR}${GEAR_COUTURE_MAP[meta.id]}`;
+    }
+  }
+  return null;
 }
 
 export function kitchenRoomUrl(kitchenKey) {
@@ -1186,13 +1505,19 @@ export function academyCardUrl(topicKey) {
 }
 
 export function dexHeaderUrl(waterType) {
+  if (!waterType || waterType === 'naturalist' || waterType === 'all' || waterType === 'scroll' || waterType === 'default') {
+    return stemUrl('dex_header_naturalist_scroll');
+  }
   if (waterType === 'salt' || waterType === 'saltwater' || waterType === 'sea') {
     return stemUrl('dex_header_saltwater_scroll');
   }
-  if (waterType === 'fresh' || waterType === 'freshwater') {
+  if (waterType === 'fresh_legacy' || waterType === 'freshwater_scroll') {
     return stemUrl('dex_header_freshwater_scroll');
   }
-  return null;
+  if (waterType === 'fresh' || waterType === 'freshwater') {
+    return stemUrl('dex_header_naturalist_scroll') || stemUrl('dex_header_freshwater_scroll');
+  }
+  return stemUrl('dex_header_naturalist_scroll');
 }
 
 export function tourneyBannerUrl() {

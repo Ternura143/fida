@@ -33,9 +33,21 @@
 <script type="module" src="./js_slimshi/boot_stub_slimshi.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw_slimshi.js', { scope: './' }).catch(() => {});
-  }, { once: true });
+  const registerEarlySw = () => {
+    setTimeout(() => {
+      try {
+        if (sessionStorage.getItem('fida_sw_healed_v3') === 'healing') return;
+      } catch (_) {}
+      navigator.serviceWorker.register('./sw_slimshi.js', { scope: './', updateViaCache: 'none' })
+        .then((reg) => { if (reg && reg.update) reg.update().catch(() => {}); })
+        .catch(() => {});
+    }, 80);
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', registerEarlySw, { once: true });
+  } else {
+    registerEarlySw();
+  }
 }
 </script>
 </body>

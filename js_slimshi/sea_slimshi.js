@@ -28,7 +28,7 @@ import { reelFor, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
 import { sfx, setContinuous, fightSfx } from './audio_slimshi.js';
-import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, releaseHookedFish, pumpInput } from './modes_slimshi.js';
+import { yawDir, createFight, fightFeel, hookedPose, baseRig, hookedModel, releaseHookedFish, optimizeLiveFishGroup, pumpInput } from './modes_slimshi.js';
 import { seaSfx } from './seasound_slimshi.js';
 import { pencilLure, seaPopper, liveRig, gull, chumChunk, slickMaterial, foamMaterial } from './seagear_slimshi.js';
 import { registerSeaText } from './seatext_slimshi.js';
@@ -1383,9 +1383,8 @@ export function createSea(game) {
     }
     // now and then one of the hunters clears the water
     if (!jumper && Math.random() < dt * 0.25 * B.k) {
-      const m = buildFish(SPECIES[B.id].look, { detail: 0.6 });
       const c = B.school[(Math.random() * B.school.length) | 0];
-      m.group.scale.setScalar(c.lengthCm / 100);
+      const m = hookedModel(game, c, { preferPool: true });
       scene.add(m.group);
       const a = Math.random() * 6.28, d = Math.random() * B.r;
       jumper = { m, from: new THREE.Vector3(B.pos.x + Math.cos(a) * d, 0, B.pos.z + Math.sin(a) * d), dir: new THREE.Vector3(Math.cos(a + 1.6), 0, Math.sin(a + 1.6)), t: 0, dur: rand(0.5, 0.8), h: 0.4 + c.lengthCm / 200 };
@@ -1400,7 +1399,7 @@ export function createSea(game) {
       jumper.m.group.position.copy(p);
       jumper.m.group.lookAt(W[3].copy(p).add(jumper.dir).add(W[4].set(0, Math.cos(Math.PI * u) * jumper.h * 2.2, 0)));
       jumper.m.animate(game.time, { speed: 2.5, struggle: 0.5 });
-      if (u >= 1) { fx.splash(p.x, p.z, 0.9); seaSfx.boil(dcam * 0.7); scene.remove(jumper.m.group); disposeTree(jumper.m.group); jumper = null; }
+      if (u >= 1) { fx.splash(p.x, p.z, 0.9); seaSfx.boil(dcam * 0.7); releaseHookedFish(game, jumper.m); jumper = null; }
     }
     // the birds: circling low over it, dropping in on the bait
     for (const g of gulls) {
@@ -2279,7 +2278,7 @@ export function createSea(game) {
     side: THREE.BackSide, depthWrite: true, fog: false
   });
   const abyss = new THREE.Mesh(new THREE.SphereGeometry(55, 24, 16), abyssMat);
-  abyss.layers.set(ABYSS_LAYER); abyss.frustumCulled = false; abyss.renderOrder = -5;
+  abyss.layers.set(ABYSS_LAYER); abyss.frustumCulled = false; abyss.renderOrder = -5; abyss.userData.noAO = true;
   scene.add(abyss);
   const tintC = new THREE.Color();
   function placeAbyss() {
@@ -2369,7 +2368,7 @@ export function createSea(game) {
   }
   const speckGeo = new THREE.BufferGeometry(); speckGeo.setAttribute('position', new THREE.BufferAttribute(speckPos, 3).setUsage(THREE.DynamicDrawUsage));
   const specks = new THREE.Points(speckGeo, new THREE.PointsMaterial({ color: 0xd8e6ee, size: 0.028, transparent: true, opacity: 0.9, depthWrite: false }));
-  specks.layers.set(5); specks.frustumCulled = false; specks.visible = false;
+  specks.layers.set(5); specks.frustumCulled = false; specks.visible = false; specks.userData.noAO = true;
   scene.add(specks);
   function updateSchool(dt) {
     const fighting = R.state === 'fight' || R.state === 'landing' || R.state === 'reveal';
@@ -2390,15 +2389,20 @@ export function createSea(game) {
     }
     for (const L of R.layers) if (L.schoolModels && L !== l) L.schoolModels.forEach((m) => { m.group.visible = false; });
     if (!l || !l.fish.length) return;
-    if (!l.schoolModels) {
-      l.schoolModels = l.fish.slice(0, 3).map((f, i) => {
-        const m = buildFish(SPECIES[f.id].look, { detail: 0.6 });
+    if (!l.schoolModels) l.schoolModels = [];
+    const wantSchool = Math.min(3, l.fish.length);
+    if (l.schoolModels.length < wantSchool) {
+      const i = l.schoolModels.length;
+      const f = l.fish[i];
+      if (f && SPECIES[f.id]) {
+        const m = buildFish(SPECIES[f.id].look, { detail: 0.45 });
+        optimizeLiveFishGroup(m.group);
         m.group.scale.setScalar(f.lengthCm / 100);
-        m.group.traverse((o) => o.layers.set(5));
+        m.group.traverse((o) => { o.layers.set(5); o.castShadow = false; });
         scene.add(m.group);
         m.sw = { a: i * 2.1 + Math.random(), r: 1.6 + Math.random() * 1.8, y: (Math.random() - 0.5) * 1.6, sp: 0.35 + Math.random() * 0.3 };
-        return m;
-      });
+        l.schoolModels.push(m);
+      }
     }
     for (const m of l.schoolModels) {
       const w = m.sw;
