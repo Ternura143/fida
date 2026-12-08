@@ -34,11 +34,35 @@ const MAT = {
     return m;
   },
   bloodRed: () => new THREE.MeshPhysicalMaterial({ color: 0xc8141a, roughness: 0.18, metalness: 0.82, clearcoat: 0.92, clearcoatRoughness: 0.06, emissive: 0x380406, emissiveIntensity: 0.18 }),
+  goldHook: () => forgedGoldHookMat(),
   blackNickelHook: () => blackNickelHookMat(),
   gunmetal: () => new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.35, metalness: 0.85 }),
   eva: () => new THREE.MeshStandardMaterial({ color: 0x1b1d1e, roughness: 0.95 }),
   cork: () => new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.9 })
 };
+let forgedGoldHookMatCache = null;
+function forgedGoldHookMat() {
+  if (forgedGoldHookMatCache) return forgedGoldHookMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xf4dca0,
+    metalness: 0.98,
+    roughness: 0.12,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0
+  });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'hook_forged_gold_platinum_wire_uv', {
+    repeat: [1, 1], srgb: true, clampS: true,
+    onApply: (mt) => { mt.color.setHex(0xffffff); }
+  });
+  applyOptionalCustomStem(m, 'bumpMap', 'hook_forged_gold_platinum_wire_uv', {
+    repeat: [1, 1], srgb: false, clampS: true,
+    onApply: (mt) => { mt.bumpScale = 0.00034; }
+  });
+  forgedGoldHookMatCache = m;
+  return m;
+}
 let blackNickelHookMatCache = null;
 function blackNickelHookMat() {
   if (blackNickelHookMatCache) return blackNickelHookMatCache;
@@ -66,20 +90,18 @@ let snellRedMatCache = null, snellGoldMatCache = null;
 function snellRedMat() {
   if (snellRedMatCache) return snellRedMatCache;
   const m = new THREE.MeshPhysicalMaterial({
-    color: 0xb8161c,
-    roughness: 0.14,
-    metalness: 0.08,
+    color: 0xc8181e,
+    roughness: 0.13,
+    metalness: 0.12,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03
+    clearcoatRoughness: 0.03,
+    normalMap: customNormalTex('tackle_snell_knot_whip_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.52, 0.52)
   });
   m.userData.shared = true;
-  applyCustomMap(m, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
-    repeat: [1, 1], srgb: true, clampS: true, clampT: false, rotation: Math.PI / 2,
-    onApply: (mt) => { mt.color.setHex(0xe85a5e); }
-  });
-  applyCustomMap(m, 'bumpMap', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
-    repeat: [1, 1], srgb: false, clampS: true, clampT: false, rotation: Math.PI / 2,
-    onApply: (mt) => { mt.bumpScale = 0.00018; }
+  applyOptionalCustomStem(m, 'map', 'tackle_snell_knot_crimson_gold_whip_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xffffff); }
   });
   snellRedMatCache = m;
   return m;
@@ -95,6 +117,70 @@ function snellGoldMat() {
   });
   m.userData.shared = true;
   snellGoldMatCache = m;
+  return m;
+}
+let rolledLeadSheetMatCache = null, spaceBeanMatCache = null, barrelSwivelMatCache = null;
+function rolledLeadSheetMat() {
+  if (rolledLeadSheetMatCache) return rolledLeadSheetMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0x9aa0a6,
+    metalness: 0.86,
+    roughness: 0.32,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.24,
+    normalMap: customNormalTex('tackle_terminal_rig_swivel_leadsheet_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.56, 0.56)
+  });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'tackle_sinker_rolled_copper_leadsheet_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xedf0f4); }
+  });
+  rolledLeadSheetMatCache = m;
+  return m;
+}
+function spaceBeanSiliconeMat() {
+  if (spaceBeanMatCache) return spaceBeanMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xe6f2b8,
+    roughness: 0.16,
+    metalness: 0.02,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.90,
+    transmission: 0.26,
+    thickness: 0.003
+  });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'tackle_spacebean_translucent_silicone_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xffffff); }
+  });
+  applyOptionalCustomStem(m, 'bumpMap', 'tackle_spacebean_translucent_silicone_uv', {
+    repeat: [1, 1], srgb: false, clampT: true,
+    onApply: (mt) => { mt.bumpScale = 0.00018; }
+  });
+  spaceBeanMatCache = m;
+  return m;
+}
+function barrelSwivelBodyMat() {
+  if (barrelSwivelMatCache) return barrelSwivelMatCache;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xd0c8b8,
+    metalness: 0.96,
+    roughness: 0.15,
+    clearcoat: 0.52,
+    clearcoatRoughness: 0.08,
+    normalMap: customNormalTex('tackle_terminal_rig_swivel_leadsheet_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.46, 0.46)
+  });
+  m.userData.shared = true;
+  applyOptionalCustomStem(m, 'map', 'tackle_barrel_swivel_brass_stainless_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (mt) => { mt.color.setHex(0xffffff); }
+  });
+  barrelSwivelMatCache = m;
   return m;
 }
 let oxidizedLeadMatCache = null;
@@ -350,18 +436,25 @@ export { spinningReel, conventionalReel } from './reels_slimshi.js';
 
 /* The fishing line lives in line_slimshi.js (catenary rope of a known length, water entry,
    lying on the film, contact, eased shape). Re-exported here for the modes that import it. */
-export { createLine } from './line_slimshi.js';
+import { createLine, enhanceWetMonoLineMaterial } from './line_slimshi.js';
+export { createLine };
 
-/* A short straight line between two points (float to hook, leader). */
+/* A short straight fluorocarbon leader between two points (float/swivel to hook), with wet waterbead glints. */
 export function createLeader(color = 0xdfe8e2, opacity = 0.55) {
   const geo = new THREE.BufferGeometry();
   const arr = new Float32Array(6);
+  const arc = new Float32Array([0, 0.45]);
   geo.setAttribute('position', new THREE.BufferAttribute(arr, 3).setUsage(THREE.DynamicDrawUsage));
-  const mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+  geo.setAttribute('aArc', new THREE.BufferAttribute(arc, 1));
+  const mat = enhanceWetMonoLineMaterial(new THREE.LineBasicMaterial({ color, transparent: true, opacity }), 'subleader');
+  const mesh = new THREE.Line(geo, mat);
   mesh.frustumCulled = false;
   return {
     mesh,
-    set(a, b) { arr[0] = a.x; arr[1] = a.y; arr[2] = a.z; arr[3] = b.x; arr[4] = b.y; arr[5] = b.z; geo.attributes.position.needsUpdate = true; }
+    set(a, b) {
+      arr[0] = a.x; arr[1] = a.y; arr[2] = a.z; arr[3] = b.x; arr[4] = b.y; arr[5] = b.z;
+      geo.attributes.position.needsUpdate = true;
+    }
   };
 }
 
@@ -549,9 +642,9 @@ export function createFloat(skinId = 'ry') {
   const seatSwivel = new THREE.Mesh(new THREE.TorusGeometry(0.0014, 0.00045, 6, 12), goldRingMat);
   seatSwivel.position.y = -FLOAT.body - FLOAT.foot - 0.0105;
   g.add(seatSleeve, seatSwivel);
-  const beadMat = new THREE.MeshPhysicalMaterial({ color: 0xdcf2d4, roughness: 0.18, clearcoat: 1, transparent: true, opacity: 0.88 });
+  const beadMat = spaceBeanSiliconeMat();
   for (let i = 0; i < 3; i++) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.00135, 10, 8), beadMat);
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.00135, 12, 10), beadMat);
     b.scale.set(1, 1.45, 1);
     b.position.y = -FLOAT.body - FLOAT.foot - 0.0145 - i * 0.0044;
     g.add(b);
@@ -641,7 +734,7 @@ export function hookMesh(size = 1, mat = null, opts = null) {
     return new THREE.LatheGeometry(prof, 14);
   });
   const snellTrimGeo = cachedGeo('hook_snell_trim', () => new THREE.TorusGeometry(0.00102, 0.00018, 6, 14));
-  const steel = mat || MAT.blackNickelHook();
+  const steel = mat || (withSnell ? MAT.goldHook() : MAT.blackNickelHook());
   const unit = new THREE.Group();
   const m = new THREE.Mesh(tube, steel);
   // Crisp backward micro-barb (带微倒刺针尖)
@@ -715,7 +808,7 @@ export function splitShot() {
     return lg;
   });
   const brassCollarGeo = cachedGeo('split_shot_collar', () => new THREE.CylinderGeometry(0.00145, 0.00145, 0.0022, 14));
-  const body = new THREE.Mesh(leadGeo, oxidizedLeadMat());
+  const body = new THREE.Mesh(leadGeo, rolledLeadSheetMat());
   body.castShadow = true;
   const topRing = new THREE.Mesh(brassCollarGeo, snellGoldMat());
   topRing.position.y = 0.0102;
@@ -994,7 +1087,7 @@ export function barrelSwivel(len = 0.0060) {
       ];
       return new THREE.LatheGeometry(prof, 18);
     }),
-    new THREE.MeshPhysicalMaterial({ color: 0xc8d0d8, metalness: 0.96, roughness: 0.14, clearcoat: 0.45 })
+    barrelSwivelBodyMat()
   );
   const stemGeo = cachedGeo('lure_barrel_swivel_stem', () => new THREE.CylinderGeometry(0.00030, 0.00030, 0.0058, 8));
   for (const sd of [-1, 1]) {
@@ -1256,7 +1349,7 @@ export function createLure(kind) {
     rearEye.scale.setScalar(0.85); rearEye.position.z = -0.0265; rearEye.rotation.y = Math.PI / 2;
     const tailRig = new THREE.Group(); tailRig.position.z = -0.0278;
     const tailRing = splitRing(0.0018); tailRing.rotation.x = Math.PI / 2; tailRig.add(tailRing);
-    const tr = trebleHook(0.8); tr.rotation.x = Math.PI / 2; tr.position.z = -0.0022; tailRig.add(tr);
+    const tr = trebleHook(0.8, MAT.goldHook()); tr.rotation.x = Math.PI / 2; tr.position.z = -0.0022; tailRig.add(tr);
     const dress = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.02, 10, 3, true), new THREE.MeshStandardMaterial({ color: 0xc8402a, side: THREE.DoubleSide, roughness: 1 }));
     dress.rotation.x = -Math.PI / 2; dress.position.z = -0.003; tailRig.add(dress);
     const skirtMap = customCutoutAlphaTex('lure_silicone_skirt_chartreuse_cutout', {
@@ -1337,7 +1430,7 @@ export function createLure(kind) {
     const tailPaddle = new THREE.Mesh(new THREE.CylinderGeometry(0.0064, 0.0064, 0.0022, 18), plastic);
     tailPaddle.scale.set(1, 1, 0.70); tailPaddle.rotation.z = Math.PI / 2; tailPaddle.position.set(-0.004, 0.008, -0.0325);
     tailPivot.add(tailPaddle);
-    const h = new THREE.Group(); const hk = hookMesh(1.5); hk.rotation.x = -Math.PI / 2; h.add(hk);
+    const h = new THREE.Group(); const hk = hookMesh(1.5, MAT.blackNickelHook()); hk.rotation.x = -Math.PI / 2; h.add(hk);
     h.rotation.y = Math.PI; h.position.set(0, -0.0005, 0.018);
     g.add(body, head, jigEye, snap, tailPivot, h);
     update = (dt, t, wob) => { tailPivot.rotation.y = Math.sin(t * 22) * 0.55 * Math.min(1, (Number(wob) || 0) * 1.5); };
@@ -1358,7 +1451,7 @@ export function createLure(kind) {
 
     const assistGroup = new THREE.Group();
     const cordMat = new THREE.MeshStandardMaterial({ color: 0xd83226, roughness: 0.72 });
-    const whipMat = new THREE.MeshPhysicalMaterial({ color: 0xb81818, roughness: 0.2, clearcoat: 1 });
+    const whipMat = snellRedMat();
     const goldFlashMat = new THREE.MeshPhysicalMaterial({ color: 0xffd24a, metalness: 1.0, roughness: 0.14, iridescence: 0.85, iridescenceIOR: 1.6 });
     const holoFlashMat = new THREE.MeshPhysicalMaterial({ color: 0xa8f0ff, metalness: 0.95, roughness: 0.12, iridescence: 1.0 });
     [

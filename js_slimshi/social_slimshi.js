@@ -1928,13 +1928,13 @@ export function createSocial(game, ui, engine) {
     const nameIn = h('input', {
       class: 'so-in ta-in', type: 'text', maxlength: 16, autocomplete: 'username',
       value: initialNameVal,
-      placeholder: tr('请输入账号（2–16位中英文或数字）', 'Account name (2–16 chars)'),
+      placeholder: tr('账号（2–16 位）', 'Username (2–16 chars)'),
       'aria-label': tr('账号', 'Username'),
       oninput: () => { titleDraft.name = nameIn.value; titleDraft.dirtyName = true; }
     });
     const nameWrap = h('div', { class: 'field-wrap' }, h('span', { class: 'f-ico', html: USER_ICO }), nameIn);
     const { wrap: pwWrap, input: pwIn } = makePasswordField(
-      titleAuthMode === 'register' ? tr('设置登录密码（至少 4 位）', 'Create password (4+ chars)') : tr('请输入密码', 'Enter password'),
+      titleAuthMode === 'register' ? tr('设置密码（至少 4 位）', 'Password (4+ chars)') : tr('密码', 'Password'),
       titleAuthMode === 'register',
       'ta-in'
     );
@@ -1946,9 +1946,9 @@ export function createSocial(game, ui, engine) {
       checked: readAuthSession().remember !== false,
       onchange: () => writeAuthSession({ remember: rememberChk.checked })
     });
-    const rememberRow = h('label', { class: 'tp-remember' },
+    const rememberRow = h('label', { class: 'tp-remember tiny-ok' },
       rememberChk,
-      h('span', {}, tr('记住账号自动登录（下次打开默认进入此账号）', 'Remember me & sign in automatically')));
+      h('span', {}, tr('下次自动登录', 'Keep me signed in')));
 
     const bootProgHost = h('div', { class: 'so-auth-prog-host', 'data-boot-prog-host': '1' });
     if (bootTelemetry) bootProgHost.append(bootTelemetry.el);
@@ -2108,13 +2108,13 @@ export function createSocial(game, ui, engine) {
       bootProgHost,
       h('div', { class: 'tp-auth-tabs' },
         h('div', { class: 'tp-tabseg' }, tabLogin, tabReg),
-        h('span', { class: 'tp-share-tag' }, tr('双模式互通账号', 'Shared Account'))),
+        h('span', { class: 'tp-share-tag' }, tr('双模式通用', 'Shared Save'))),
       h('div', { class: 'tp-form' }, nameWrap, pwWrap, rememberRow, storageHost, progHost, msgEl, submitBtn),
       h('div', { class: 'tp-divider' }, h('span', {}, tr('或', 'OR'))),
       h('div', { class: 'tp-guest-row' },
         h('button', { type: 'button', class: 'btn tp-guest-btn', onclick: () => ui.enterFromTitle && ui.enterFromTitle() },
-          profile.identity ? tr(`免登录继续本机存档（${lastSpotLabel}）`, `Continue local guest save (${lastSpotLabel})`) : tr('先免登录游客试玩', 'Quick Play as Guest')),
-        h('button', { type: 'button', class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('邻家串门', 'Visit')),
+          profile.identity ? tr(`继续本机存档 · ${lastSpotLabel}`, `Continue local · ${lastSpotLabel}`) : tr('免登录直接开钓', 'Play as Guest')),
+        h('button', { type: 'button', class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('ponds'); } }, tr('串门', 'Visit')),
         h('button', { type: 'button', class: 'btn tp-board-btn', onclick: () => { sfx.click(); S.open('boards'); } }, tr('鱼王榜', 'Boards')))));
   }
   S.renderTitleAuth = renderTitleAuth;

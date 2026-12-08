@@ -1886,7 +1886,6 @@ export function createGame(engine, input) {
       const stepPhase = Math.floor(u * 3);
       if (stepPhase > w.steps && stepPhase <= 3) {
         w.steps = stepPhase;
-        if (sfx.thud) sfx.thud(0.08);
       }
       if (u >= 1) game.walkIn = null;
     }

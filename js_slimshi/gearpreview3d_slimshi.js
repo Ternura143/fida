@@ -7,6 +7,7 @@ import { pencilLure, seaPopper, liveRig, circleHook } from './seagear_slimshi.js
 import { createLandingNet } from './net_slimshi.js';
 import { createSeaGaff, createHarpoonRig } from './gaff_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
+import { gearCoutureCardUrl } from './customtex_slimshi.js';
 
 const STUDIO_BY_RENDERER = new WeakMap();
 const V3 = new THREE.Vector3();
@@ -22,13 +23,31 @@ function noOpStudio() {
   return {
     attachThumbnail(host, desc) {
       if (!host) return;
+      if (paintStillFigure(host, desc, 'thumb')) return;
       host.innerHTML = '';
       host.append(document.createTextNode((desc && desc.emoji) || '🎣'));
     },
     mountStage(host, desc) {
-      if (!host) return { setDescriptor() {}, setView() {}, getView() { return '3d'; }, destroy() {} };
-      host.textContent = (desc && desc.title) || '3D Preview';
-      return { setDescriptor() {}, setView() {}, getView() { return '3d'; }, destroy() {} };
+      let view = 'still';
+      if (!host) return { setDescriptor() {}, setView(v) { view = v === '3d' ? '3d' : 'still'; }, getView() { return view; }, destroy() {} };
+      host.innerHTML = '';
+      const viewport = document.createElement('div');
+      viewport.className = 'arm-stage-viewport';
+      const still = document.createElement('div');
+      still.className = 'arm-preview-still';
+      viewport.append(still);
+      host.append(viewport);
+      host.dataset.previewView = view;
+      paintStillFigure(still, desc, 'stage');
+      return {
+        setDescriptor(next) { paintStillFigure(still, next, 'stage'); },
+        setView(v) {
+          view = v === '3d' ? '3d' : 'still';
+          host.dataset.previewView = view;
+        },
+        getView() { return view; },
+        destroy() { host.innerHTML = ''; }
+      };
     }
   };
 }
@@ -96,7 +115,7 @@ function formatMeters(length) {
   return `${n.toFixed(n < 1 ? 2 : 1)}m`;
 }
 
-function descriptorBadges(desc = {}) {
+export function descriptorBadges(desc = {}) {
   const meta = desc.meta || {};
   const out = { eyebrow: '', primary: '', secondary: '', curveTheme: null };
   if (desc.family === 'rod') {
@@ -111,8 +130,8 @@ function descriptorBadges(desc = {}) {
   if (desc.family === 'reel') {
     if (meta.stage === 'line') {
       out.eyebrow = 'LINE SPOOL';
-      out.primary = meta.lineId && /fluoro|fc|leader/i.test(meta.lineId)
-        ? 'FLUORO LEADER'
+      out.primary = (meta.lineId === 'l20' || (meta.lineId && /fluoro|fc|leader/i.test(meta.lineId)))
+        ? 'FLUOROCARBON'
         : (meta.lineStrength || 0) >= 20
           ? 'PE 8X BRAID'
           : 'NYLON MONO';
@@ -124,7 +143,7 @@ function descriptorBadges(desc = {}) {
     out.secondary = meta.lineStrength ? `${meta.lineStrength}kg SPOOL` : '';
     return out;
   }
-  if (desc.family === 'float-rig') {
+  if (desc.family === 'float-rig' || desc.family === 'float') {
     out.eyebrow = 'FLOAT RIG';
     out.primary = meta.hookName || 'HERABUNA SET';
     out.secondary = desc.subtitle || '';
@@ -166,6 +185,24 @@ function descriptorBadges(desc = {}) {
     out.secondary = desc.subtitle || '';
     return out;
   }
+  if (desc.family === 'market') {
+    out.eyebrow = 'SEAFOOD MARKET';
+    out.primary = desc.title || 'SEAFOOD';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'chum') {
+    out.eyebrow = 'GROUNDBAIT CHUM';
+    out.primary = desc.title || 'CHUM';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
+  if (desc.family === 'topups' || desc.family === 'supply') {
+    out.eyebrow = desc.family === 'topups' || meta.supplyId === 'topups' ? 'ANGLER BOUNTY' : 'TACKLE SUPPLY';
+    out.primary = desc.title || 'SUPPLY';
+    out.secondary = desc.subtitle || '';
+    return out;
+  }
   if (desc.family === 'bait') {
     out.eyebrow = meta.baitId === 'bucket' ? 'AERATED BUCKET' : 'NATURAL BAIT';
     out.primary = desc.title || 'BAIT';
@@ -175,13 +212,24 @@ function descriptorBadges(desc = {}) {
   if (desc.family === 'landing') {
     out.eyebrow = 'LANDING TOOL';
     out.primary = desc.title || 'LANDING';
-    out.secondary = meta.kind === 'net' ? 'SILICONE CRADLE' : meta.kind === 'gaff' ? '316 GAFF' : meta.kind === 'harpoon' ? 'TI-GOLD TRIDENT' : 'NET / GAFF / TRIDENT';
+    out.secondary = meta.kind === 'net' ? 'SILICONE CRADLE' : meta.kind === 'gaff' ? '316 GAFF' : meta.kind === 'harpoon' ? 'BRONZE HARPOON' : 'NET / GAFF / HARPOON';
     return out;
   }
+  out.eyebrow = 'TACKLE STUDIO';
   out.primary = desc.title || '';
   out.secondary = desc.subtitle || '';
   return out;
 }
+
+const DEX_LIVE_STEMS = new Set([
+  'topmouth', 'sharpbelly', 'loach', 'crucian', 'prawn',
+  'sardine', 'horsemackerel', 'mackerel', 'crab', 'squid', 'scallop',
+  'carp', 'grasscarp', 'bream', 'tilapia', 'bighead', 'bass', 'culter',
+  'mandarin', 'snakehead', 'koi', 'goldenkoi', 'blackcarp', 'rainbow',
+  'browntrout', 'char', 'salmon', 'pike', 'perch', 'walleye', 'burbot',
+  'catfish', 'yellowtail', 'seabass', 'seabream', 'grouper', 'skipjack',
+  'hairtail', 'bluefin', 'marlin', 'giant'
+]);
 
 function stillFileForDesc(desc = {}) {
   const meta = desc.meta || {};
@@ -193,7 +241,9 @@ function stillFileForDesc(desc = {}) {
   }
   if (desc.family === 'reel') {
     if (meta.stage === 'line') {
-      if (meta.lineId && /fluoro|fc|leader/i.test(meta.lineId)) return 'gear_card_line_fluorocarbon_leader_slimshi.jpg';
+      if (meta.lineId === 'l20' || (meta.lineId && /fluoro|fc|leader/i.test(meta.lineId))) {
+        return 'gear_card_line_fluorocarbon_leader_slimshi.jpg';
+      }
       if ((meta.lineStrength || 0) >= 20) return 'gear_card_line_pe_8braid_spool_slimshi.jpg';
       return 'gear_card_line_nylon_monofilament_slimshi.jpg';
     }
@@ -202,12 +252,16 @@ function stillFileForDesc(desc = {}) {
     if (meta.kind === 'fly') return 'gear_card_reel_fly_large_arbor_slimshi.jpg';
     return 'gear_card_reel_spinning_stella_slimshi.jpg';
   }
-  if (desc.family === 'float-rig') return 'gear_card_float_herabuna_set_slimshi.jpg';
+  if (desc.family === 'float-rig' || desc.family === 'float') {
+    if (meta.sabiki) return 'gear_card_sea_circle_rig_slimshi.jpg';
+    return 'gear_card_float_herabuna_set_slimshi.jpg';
+  }
   if (desc.family === 'sea-rig') return 'gear_card_sea_circle_rig_slimshi.jpg';
   if (desc.family === 'ice-rig') return 'gear_card_ice_jig_mormyshka_slimshi.jpg';
   if (desc.family === 'hook') {
-    if (meta.mode === 'sea') return 'gear_card_sea_circle_rig_slimshi.jpg';
+    if (meta.mode === 'sea' || meta.sabiki) return 'gear_card_sea_circle_rig_slimshi.jpg';
     if (meta.mode === 'ice') return 'gear_card_ice_jig_mormyshka_slimshi.jpg';
+    if (meta.mode === 'fly') return 'gear_card_fly_dry_nymph_slimshi.jpg';
     return 'gear_card_float_herabuna_set_slimshi.jpg';
   }
   if (desc.family === 'lure') {
@@ -218,61 +272,79 @@ function stillFileForDesc(desc = {}) {
     return 'gear_card_lure_minnow_jerkbait_slimshi.jpg';
   }
   if (desc.family === 'fly') return 'gear_card_fly_dry_nymph_slimshi.jpg';
+  if (desc.family === 'chum') return 'gear_bait_corn_dough_pair_macro_slimshi.jpg';
+  if (desc.family === 'topups' || (desc.family === 'supply' && meta.supplyId === 'topups')) {
+    return 'buff_emblem_wealth_bounty_slimshi.jpg';
+  }
+  if (desc.family === 'supply') return 'gear_card_bait_live_bucket_slimshi.jpg';
+  if (desc.family === 'market') {
+    const mid = String(meta.marketId || meta.baitId || '').toLowerCase();
+    if (DEX_LIVE_STEMS.has(mid)) return `dex_${mid}_slimshi.jpg`;
+    return 'gear_card_bait_live_bucket_slimshi.jpg';
+  }
   if (desc.family === 'bait') {
-    if (meta.baitId === 'prawn') return 'dex_prawn_slimshi.jpg';
-    if (meta.baitId === 'crab') return 'dex_crab_slimshi.jpg';
-    if (meta.baitId === 'squid') return 'dex_squid_slimshi.jpg';
-    if (meta.baitId === 'scallop') return 'dex_scallop_slimshi.jpg';
-    if (meta.baitId === 'bucket') return 'gear_card_bait_live_bucket_slimshi.jpg';
+    if (meta.baitId === 'worm') return 'gear_bait_nightcrawler_macro_slimshi.jpg';
+    if (meta.baitId === 'red') return 'gear_bait_bloodworm_cluster_macro_slimshi.jpg';
+    if (meta.baitId === 'corn' || meta.baitId === 'dough' || meta.baitId === 'chum') {
+      return 'gear_bait_corn_dough_pair_macro_slimshi.jpg';
+    }
+    if (meta.baitId && DEX_LIVE_STEMS.has(meta.baitId)) return `dex_${meta.baitId}_slimshi.jpg`;
     return 'gear_card_bait_live_bucket_slimshi.jpg';
   }
   if (desc.family === 'live-bait') {
-    if (meta.liveId) return `dex_${meta.liveId}_slimshi.jpg`;
+    if (meta.liveId && DEX_LIVE_STEMS.has(meta.liveId)) return `dex_${meta.liveId}_slimshi.jpg`;
     return 'gear_card_bait_live_bucket_slimshi.jpg';
   }
   if (desc.family === 'landing') {
     if (meta.kind === 'net' || meta.kind === 'auto') return 'gear_card_tool_silicone_net_slimshi.jpg';
     return 'gear_card_tool_gaff_316_slimshi.jpg';
   }
-  return '';
+  return 'gear_card_rod_tai_master_slimshi.jpg';
 }
 
-function buildCurveBadge(theme) {
+export function stillAssetForDescriptor(desc = {}) {
+  if (!desc) return customAssetUrl('gear_card_rod_tai_master_slimshi.jpg');
+  if (desc.coutureUrl) return desc.coutureUrl;
+  const rawCouture = gearCoutureCardUrl({ family: desc.family, key: desc.key, ...(desc.meta || {}) });
+  if (rawCouture) {
+    try {
+      return new URL(String(rawCouture).replace(/^\.\//, '../'), import.meta.url).href;
+    } catch (_) {
+      return rawCouture;
+    }
+  }
+  const fallbackFile = stillFileForDesc(desc) || 'gear_card_rod_tai_master_slimshi.jpg';
+  return customAssetUrl(fallbackFile);
+}
+
+export function buildCurveBadge(theme) {
   if (!theme) return null;
   const curve = rodCurvePreset(theme.badgeCurve);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 64 28');
+  svg.setAttribute('viewBox', '0 0 64 24');
   svg.setAttribute('aria-hidden', 'true');
-  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  bg.setAttribute('x', '0');
-  bg.setAttribute('y', '0');
-  bg.setAttribute('width', '64');
-  bg.setAttribute('height', '28');
-  bg.setAttribute('rx', '14');
-  bg.setAttribute('fill', 'rgba(10,18,28,0.42)');
-  svg.append(bg);
   const glow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  const d = `M ${curve.s[0] * 64} ${curve.s[1] * 28} C ${curve.c1[0] * 64} ${curve.c1[1] * 28}, ${curve.c2[0] * 64} ${curve.c2[1] * 28}, ${curve.e[0] * 64} ${curve.e[1] * 28}`;
+  const d = `M ${curve.s[0] * 64} ${curve.s[1] * 24} C ${curve.c1[0] * 64} ${curve.c1[1] * 24}, ${curve.c2[0] * 64} ${curve.c2[1] * 24}, ${curve.e[0] * 64} ${curve.e[1] * 24}`;
   glow.setAttribute('d', d);
   glow.setAttribute('fill', 'none');
-  glow.setAttribute('stroke', theme.badgeGlow || 'rgba(255,255,255,.92)');
-  glow.setAttribute('stroke-width', '6');
+  glow.setAttribute('stroke', theme.badgeGlow || 'rgba(47,111,174,.32)');
+  glow.setAttribute('stroke-width', '5');
   glow.setAttribute('stroke-linecap', 'round');
-  glow.setAttribute('opacity', '0.2');
+  glow.setAttribute('opacity', '0.28');
   line.setAttribute('d', d);
   line.setAttribute('fill', 'none');
-  line.setAttribute('stroke', theme.badgeColor || '#dff4ff');
-  line.setAttribute('stroke-width', '2.4');
+  line.setAttribute('stroke', '#2a6aa6');
+  line.setAttribute('stroke-width', '2.2');
   line.setAttribute('stroke-linecap', 'round');
   svg.append(glow, line);
   return svg;
 }
 
 function paintStillFigure(host, desc, variant = 'thumb') {
-  if (!host) return false;
-  const file = stillFileForDesc(desc);
-  if (!file) return false;
+  if (!host || !desc) return false;
+  const src = stillAssetForDescriptor(desc);
+  if (!src) return false;
   const badges = descriptorBadges(desc);
   host.innerHTML = '';
   const img = document.createElement('img');
@@ -280,48 +352,26 @@ function paintStillFigure(host, desc, variant = 'thumb') {
   img.decoding = 'async';
   img.loading = 'eager';
   img.className = variant === 'stage' ? 'arm-preview-still-img' : 'arm-gear-art';
-  img.src = customAssetUrl(file);
+  img.src = src;
   host.style.setProperty('--arm-preview-accent', hex(desc.accent));
   host.append(img);
 
-  const overlay = document.createElement('div');
-  overlay.className = variant === 'stage' ? 'arm-preview-still-overlay' : 'arm-gear-overlay';
-  const top = document.createElement('div');
-  top.className = variant === 'stage' ? 'arm-preview-stage-badges' : 'arm-gear-badges';
-  const foot = document.createElement('div');
-  foot.className = variant === 'stage' ? 'arm-preview-stage-copy' : 'arm-gear-foot';
-
-  if (badges.eyebrow) {
-    const pill = document.createElement('span');
-    pill.className = variant === 'stage' ? 'arm-preview-stage-badge eyebrow' : 'arm-gear-badge eyebrow';
-    pill.textContent = badges.eyebrow;
-    top.append(pill);
+  if (variant === 'stage') {
+    const overlay = document.createElement('div');
+    overlay.className = 'arm-preview-still-overlay';
+    const foot = document.createElement('div');
+    foot.className = 'arm-preview-stage-copy';
+    const title = document.createElement('b');
+    title.textContent = desc.title || '';
+    foot.append(title);
+    if (badges.secondary || desc.subtitle) {
+      const sub = document.createElement('span');
+      sub.textContent = badges.secondary || desc.subtitle || '';
+      foot.append(sub);
+    }
+    overlay.append(foot);
+    host.append(overlay);
   }
-  if (badges.primary) {
-    const pill = document.createElement('span');
-    pill.className = variant === 'stage' ? 'arm-preview-stage-badge primary' : 'arm-gear-badge primary';
-    pill.textContent = badges.primary;
-    top.append(pill);
-  }
-  if (badges.curveTheme) {
-    const curve = document.createElement('span');
-    curve.className = variant === 'stage' ? 'arm-preview-stage-curve' : 'arm-gear-curve-badge';
-    const icon = buildCurveBadge(badges.curveTheme);
-    if (icon) curve.append(icon);
-    top.append(curve);
-  }
-
-  const title = document.createElement('b');
-  title.textContent = desc.title || '';
-  foot.append(title);
-  if (badges.secondary || desc.subtitle) {
-    const sub = document.createElement('span');
-    sub.textContent = badges.secondary || desc.subtitle || '';
-    foot.append(sub);
-  }
-
-  overlay.append(top, foot);
-  host.append(overlay);
   return true;
 }
 
@@ -433,7 +483,7 @@ function buildHookObject(meta = {}, scale = 1) {
   const style = hookStyleFromMeta(meta);
   if (style === 'sabiki') {
     const g = new THREE.Group();
-    const lineMat = new THREE.LineBasicMaterial({ color: 0xe9f0f7, transparent: true, opacity: 0.9 });
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x4b7ba8, transparent: true, opacity: 0.78 });
     for (let i = 0; i < 6; i++) {
       const y = 0.46 - i * 0.18;
       const branch = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.02, y + 0.08, 0), new THREE.Vector3(0.16, y, 0.03)]);
@@ -742,192 +792,167 @@ function buildLineSpoolDisplay(meta = {}) {
   return g;
 }
 
-function makeWaterPedestal() {
-  const g = new THREE.Group();
-  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.50, 0.08, 32), new THREE.MeshPhysicalMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.72, roughness: 0.08, transmission: 0.48 }));
-  plate.position.y = -0.24;
-  const ripple = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.42, 34), new THREE.MeshBasicMaterial({ color: 0x97d8ff, transparent: true, opacity: 0.32 }));
-  ripple.rotation.x = -Math.PI / 2;
-  ripple.position.y = -0.19;
-  g.add(plate, ripple);
-  return g;
-}
-
 function buildLiveBaitObject(meta = {}) {
-  const live = meta.liveLook ? buildFish(meta.liveLook, { detail: 0.65 }) : makeBaitObject(meta.baitId);
+  const live = meta.liveLook ? buildFish(meta.liveLook, { detail: 0.72 }) : makeBaitObject(meta.baitId);
   const g = new THREE.Group();
   live.rotation.y = 0.64;
+  live.scale.setScalar(0.58);
   g.add(live);
-  if (meta.bucket) {
-    const pedestal = makeWaterPedestal();
-    g.add(pedestal);
-    live.scale.setScalar(0.36);
-    live.position.set(0, -0.02, 0.02);
-  } else {
-    live.scale.setScalar(0.58);
-  }
   return g;
 }
 
 function makeLandingAutoRack() {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.58, 0.10, 28), new THREE.MeshPhysicalMaterial({ color: 0x27323c, roughness: 0.56, clearcoat: 0.18 }));
-  base.position.y = -0.28;
   const net = createLandingNet();
   net.setLength(1.58);
   net.update(0, 0, { sway: 0.12, wet: 0 });
   net.root.scale.setScalar(0.54);
   net.root.rotation.set(0.26, 0.86, 0.06);
-  net.root.position.set(-0.42, -0.04, 0.08);
+  net.root.position.set(-0.42, -0.02, 0.08);
   const gaff = createSeaGaff().root;
   gaff.scale.setScalar(0.58);
   gaff.rotation.set(0.22, 0.82, -0.08);
-  gaff.position.set(0.02, -0.02, 0.02);
+  gaff.position.set(0.02, 0.0, 0.02);
   const harpoon = createHarpoonRig().root;
   harpoon.scale.setScalar(0.56);
   harpoon.rotation.set(0.16, 0.72, -0.12);
-  harpoon.position.set(0.42, 0.01, -0.04);
-  g.add(base, net.root, gaff, harpoon);
+  harpoon.position.set(0.42, 0.03, -0.04);
+  g.add(net.root, gaff, harpoon);
   return g;
+}
+
+function createSoftShadowTexture() {
+  if (typeof document === 'undefined') return null;
+  const size = 128;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, 'rgba(46, 84, 122, 0.22)');
+  grad.addColorStop(0.38, 'rgba(64, 104, 144, 0.11)');
+  grad.addColorStop(0.72, 'rgba(84, 126, 166, 0.03)');
+  grad.addColorStop(1.0, 'rgba(84, 126, 166, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function createEnvironmentMap(renderer) {
   const envScene = new THREE.Scene();
   const shell = new THREE.Mesh(
     new THREE.SphereGeometry(8, 32, 20),
-    new THREE.MeshBasicMaterial({ color: 0xf8fbff, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0xf9fcff, side: THREE.BackSide })
   );
   envScene.add(shell);
 
   const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(3.8, 64),
-    new THREE.MeshBasicMaterial({ color: 0xe7f0f8 })
+    new THREE.CircleGeometry(4.2, 64),
+    new THREE.MeshBasicMaterial({ color: 0xe6f0fa })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.05;
   envScene.add(floor);
 
   const keySoftbox = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.9, 3.05),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
+    new THREE.PlaneGeometry(5.1, 3.2),
+    new THREE.MeshBasicMaterial({ color: 0xfffdf8 })
   );
-  keySoftbox.position.set(0.16, 1.18, 2.8);
+  keySoftbox.position.set(0.32, 1.28, 2.8);
   envScene.add(keySoftbox);
 
   const warmKick = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.9, 2.25),
-    new THREE.MeshBasicMaterial({ color: 0xf7ddba })
+    new THREE.PlaneGeometry(3.0, 2.3),
+    new THREE.MeshBasicMaterial({ color: 0xfbe3c2 })
   );
-  warmKick.position.set(-2.35, 0.82, -0.78);
-  warmKick.rotation.y = 0.94;
+  warmKick.position.set(2.35, 0.88, -0.68);
+  warmKick.rotation.y = -0.94;
   envScene.add(warmKick);
 
   const coolFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.1, 2.2),
-    new THREE.MeshBasicMaterial({ color: 0xb6dcff })
+    new THREE.PlaneGeometry(3.4, 2.4),
+    new THREE.MeshBasicMaterial({ color: 0xc2e2ff })
   );
-  coolFill.position.set(2.45, 0.06, -0.55);
-  coolFill.rotation.y = -0.86;
+  coolFill.position.set(-2.45, 0.36, -0.55);
+  coolFill.rotation.y = 0.88;
   envScene.add(coolFill);
 
   const rimStripL = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.58, 2.9),
-    new THREE.MeshBasicMaterial({ color: 0xfbfefe })
+    new THREE.PlaneGeometry(0.62, 2.95),
+    new THREE.MeshBasicMaterial({ color: 0xeaf6ff })
   );
-  rimStripL.position.set(-3.05, 0.84, 0.46);
+  rimStripL.position.set(-3.05, 0.86, 0.46);
   rimStripL.rotation.y = 1.26;
   envScene.add(rimStripL);
 
-  const rimStripR = rimStripL.clone();
-  rimStripR.position.set(3.08, 0.66, 0.18);
+  const rimStripR = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.62, 2.95),
+    new THREE.MeshBasicMaterial({ color: 0xfff7ea })
+  );
+  rimStripR.position.set(3.08, 0.68, 0.18);
   rimStripR.rotation.y = -1.2;
   envScene.add(rimStripR);
 
   const ceilingGlow = new THREE.Mesh(
-    new THREE.CircleGeometry(1.72, 44),
-    new THREE.MeshBasicMaterial({ color: 0xf7fbff, transparent: true, opacity: 0.96 })
+    new THREE.CircleGeometry(1.9, 44),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98 })
   );
-  ceilingGlow.position.set(0, 2.58, -0.18);
+  ceilingGlow.position.set(0, 2.62, -0.14);
   ceilingGlow.rotation.x = Math.PI / 2;
   envScene.add(ceilingGlow);
 
-  const cyanSplash = new THREE.Mesh(
-    new THREE.CircleGeometry(1.06, 36),
-    new THREE.MeshBasicMaterial({ color: 0xd8eeff, transparent: true, opacity: 0.88 })
-  );
-  cyanSplash.position.set(0.68, -0.18, 1.16);
-  cyanSplash.rotation.x = -Math.PI / 2;
-  envScene.add(cyanSplash);
-
-  envScene.add(new THREE.HemisphereLight(0xfdfefe, 0xd7e7f6, 1.38));
+  envScene.add(new THREE.HemisphereLight(0xffffff, 0xd8e8f8, 1.42));
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(envScene, 0.045).texture;
+  const env = pmrem.fromScene(envScene, 0.042).texture;
   pmrem.dispose();
   return env;
 }
 
 function createBackdrop(scene) {
-  const haloMat = new THREE.MeshBasicMaterial({ color: 0xe9f4ff, transparent: true, opacity: 0.98 });
-  const halo = new THREE.Mesh(new THREE.CircleGeometry(1.14, 48), haloMat);
-  halo.position.set(0.04, 0.14, -0.52);
-  scene.add(halo);
-
-  const floorMat = new THREE.MeshBasicMaterial({ color: 0xfbfdff, transparent: true, opacity: 0.98 });
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(0.98, 48), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.58;
-  scene.add(floor);
-
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xc2d8f0, transparent: true, opacity: 0.66 });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.66, 0.88, 52), ringMat);
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = -0.555;
-  scene.add(ring);
-
-  const shadowSoft = new THREE.Mesh(
-    new THREE.CircleGeometry(0.84, 52),
-    new THREE.MeshBasicMaterial({ color: 0x7aa8cf, transparent: true, opacity: 0.11 })
-  );
-  shadowSoft.rotation.x = -Math.PI / 2;
-  shadowSoft.position.y = -0.573;
-  shadowSoft.scale.set(1.32, 0.8, 1);
-  scene.add(shadowSoft);
-
-  const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.74, 48),
-    new THREE.MeshBasicMaterial({ color: 0x517aa7, transparent: true, opacity: 0.18 })
-  );
+  const shadowTex = createSoftShadowTexture();
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false
+  });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.85), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = -0.568;
-  shadow.scale.set(1.05, 0.62, 1);
+  shadow.position.y = -0.52;
   scene.add(shadow);
-
-  return { halo, floor, ring, shadow, shadowSoft };
+  return { shadow };
 }
 
 function makeLights(scene) {
-  const hemi = new THREE.HemisphereLight(0xfafcff, 0xc4d9ea, 1.15);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd4e6f7, 1.32);
   scene.add(hemi);
-  const key = new THREE.SpotLight(0xffffff, 4.25, 0, 0.68, 0.42, 1.04);
-  key.position.set(2.05, 2.45, 2.8);
-  key.target.position.set(0.06, 0.04, 0.02);
+
+  const key = new THREE.SpotLight(0xfff8ed, 4.45, 0, 0.72, 0.46, 1.02);
+  key.position.set(2.15, 2.55, 2.85);
+  key.target.position.set(0.04, 0.02, 0.0);
   scene.add(key, key.target);
 
-  const rim = new THREE.SpotLight(0xf5d2a3, 2.95, 0, 0.72, 0.34, 1.02);
-  rim.position.set(-2.38, 1.56, -2.08);
-  rim.target.position.set(0.22, 0.08, -0.02);
-  scene.add(rim, rim.target);
+  const skyRim = new THREE.SpotLight(0xc2e4ff, 3.35, 0, 0.76, 0.38, 1.02);
+  skyRim.position.set(-2.42, 1.68, -2.12);
+  skyRim.target.position.set(0.12, 0.06, 0.0);
+  scene.add(skyRim, skyRim.target);
 
-  const fill = new THREE.PointLight(0xaed8ff, 2.2, 9.5, 1.8);
-  fill.position.set(-1.18, 0.42, 2.05);
+  const fill = new THREE.PointLight(0xd9eeff, 2.1, 9.5, 1.75);
+  fill.position.set(-1.35, 0.48, 2.1);
   scene.add(fill);
 
-  const kick = new THREE.PointLight(0xffffff, 1.02, 6.8, 1.95);
-  kick.position.set(1.08, -0.24, 1.5);
-  scene.add(kick);
+  const warmAccent = new THREE.PointLight(0xffe1b8, 1.35, 7.2, 1.9);
+  warmAccent.position.set(1.24, -0.18, 1.56);
+  scene.add(warmAccent);
 
-  const bounce = new THREE.PointLight(0xffffff, 0.82, 5.8, 2.05);
-  bounce.position.set(0, -0.88, 1.1);
+  const bounce = new THREE.PointLight(0xf3f9ff, 0.95, 6.2, 2.0);
+  bounce.position.set(0, -0.92, 1.15);
   scene.add(bounce);
 }
 
@@ -964,20 +989,16 @@ function disposePreviewObject(root) {
 }
 
 function updateBackdrop(backdrop, desc, built, normalized) {
-  if (!backdrop || !normalized) return;
+  if (!backdrop || !backdrop.shadow || !normalized) return;
   const frame = normalized.frameSize || normalized.fullSize || FRAME.set(1, 1, 1);
-  const footprint = Math.max(0.72, Math.min(1.92, Math.max(frame.x, frame.z * 1.14)));
-  const stretch = desc.family === 'rod' || desc.family === 'landing' ? 1.16 : 1;
-  const shadowW = THREE.MathUtils.clamp(footprint * stretch, 0.88, 2.16);
-  const shadowH = shadowW * (desc.family === 'rod' ? 0.42 : 0.58);
+  const footprint = Math.max(0.68, Math.min(1.88, Math.max(frame.x, frame.z * 1.12)));
+  const stretch = desc.family === 'rod' || desc.family === 'landing' ? 1.24 : 1;
+  const shadowW = THREE.MathUtils.clamp(footprint * stretch, 0.84, 2.15);
+  const shadowH = shadowW * (desc.family === 'rod' ? 0.38 : 0.56);
   backdrop.shadow.scale.set(shadowW, shadowH, 1);
-  backdrop.shadowSoft.scale.set(shadowW * 1.24, shadowH * 1.36, 1);
-  backdrop.floor.scale.set(Math.min(2.18, 1.02 + shadowW * 0.62), Math.min(1.96, 0.96 + shadowW * 0.5), 1);
-  backdrop.ring.scale.set(Math.min(2.08, 0.94 + shadowW * 0.44), Math.min(1.84, 0.9 + shadowW * 0.34), 1);
-  backdrop.halo.scale.set(Math.min(2.2, 1.02 + shadowW * 0.52), Math.min(2.04, 0.92 + shadowW * 0.38), 1);
 }
 
-function addSoftLine(group, from, to, color = 0xdbe8f3, opacity = 0.9) {
+function addSoftLine(group, from, to, color = 0x5280ac, opacity = 0.78) {
   const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
   const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
   group.add(line);
@@ -1220,8 +1241,8 @@ function addFloatRig(skinId, hookScale = 0.78, hookMeta = {}) {
   fl.rotation.y = -0.5;
   fl.position.set(0, 0.06, 0);
   g.add(fl);
-  addSoftLine(g, new THREE.Vector3(0, 0.84, 0), new THREE.Vector3(0, 0.18, 0), 0xdfeaf4, 0.95);
-  addSoftLine(g, new THREE.Vector3(0, -0.16, 0), new THREE.Vector3(0, -0.54, 0), 0xcfe2f0, 0.9);
+  addSoftLine(g, new THREE.Vector3(0, 0.84, 0), new THREE.Vector3(0, 0.18, 0), 0x4c7aa6, 0.78);
+  addSoftLine(g, new THREE.Vector3(0, -0.16, 0), new THREE.Vector3(0, -0.54, 0), 0x5886b2, 0.74);
   const hk = buildHookObject(hookMeta, hookScale);
   hk.rotation.x = Math.PI / 2;
   hk.position.set(0.04, -0.58, 0.02);
@@ -1376,16 +1397,21 @@ function buildDescriptorObject(desc = {}) {
     return { object: addIceRig(meta), baseRotation: [0.12, -0.26, 0.06], targetSpan: 1.34, stageFill: 0.81, thumbFill: 0.84, camera: { position: [0.96, 0.52, 2], lookAt: [0.02, -0.05, 0], fov: 27.8 } };
   }
 
-  if (desc.family === 'bait') {
-    const bait = makeBaitObject(meta.baitId);
+  if (desc.family === 'bait' || desc.family === 'market' || desc.family === 'chum' || desc.family === 'supply' || desc.family === 'topups') {
+    const bid = desc.family === 'chum'
+      ? 'dough'
+      : desc.family === 'topups'
+        ? 'corn'
+        : (meta.marketId || meta.baitId || 'bucket');
+    const bait = makeBaitObject(bid);
     bait.rotation.set(0.32, 0.72, 0.06);
     return {
       object: bait,
       baseRotation: [0.12, -0.32, 0.04],
-      targetSpan: meta.baitId === 'bucket' ? 1.42 : 1.14,
-      stageFill: meta.baitId === 'bucket' ? 0.8 : 0.84,
-      thumbFill: meta.baitId === 'bucket' ? 0.82 : 0.86,
-      camera: { position: [0.94, 0.5, meta.baitId === 'bucket' ? 2.02 : 1.9], lookAt: [0.01, meta.baitId === 'bucket' ? -0.02 : 0.01, 0], fov: 27.8 }
+      targetSpan: bid === 'bucket' ? 1.42 : 1.14,
+      stageFill: bid === 'bucket' ? 0.8 : 0.84,
+      thumbFill: bid === 'bucket' ? 0.82 : 0.86,
+      camera: { position: [0.94, 0.5, bid === 'bucket' ? 2.02 : 1.9], lookAt: [0.01, bid === 'bucket' ? -0.02 : 0.01, 0], fov: 27.8 }
     };
   }
 
@@ -1667,7 +1693,7 @@ function createStudio(renderer) {
       canvas,
       still,
       desc: initialDesc,
-      view: '3d',
+      view: 'still',
       yaw: 0,
       pitch: 0,
       zoom: 0,
@@ -1690,8 +1716,9 @@ function createStudio(renderer) {
     }
 
     function paint() {
-      if (!state.desc) return;
+      if (!state.desc || state.view !== '3d') return;
       queue(() => {
+        if (!canvas.isConnected || state.view !== '3d') return;
         const target = renderInto(
           state.canvas.width,
           state.canvas.height,
@@ -1707,7 +1734,7 @@ function createStudio(renderer) {
     function tick(ts) {
       if (!canvas.isConnected) return;
       if (state.view === '3d' && state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
-        state.yaw += 0.028;
+        state.yaw += 0.026;
         state.spinStamp = ts;
         paint();
       }
@@ -1773,11 +1800,10 @@ function createStudio(renderer) {
     if (typeof ResizeObserver !== 'undefined') {
       state.resizeObserver = new ResizeObserver(() => {
         fitCanvas();
-        paint();
+        if (state.view === '3d') paint();
       });
       state.resizeObserver.observe(host);
     }
-    paint();
     state.frameId = window.requestAnimationFrame(tick);
 
     return {
@@ -1787,13 +1813,16 @@ function createStudio(renderer) {
         state.pitch = 0;
         state.zoom = 0;
         paintStillFigure(still, desc, 'stage');
-        paint();
+        if (state.view === '3d') paint();
       },
       setView(view) {
         state.view = view === 'still' ? 'still' : '3d';
         if (state.view !== '3d') stopDragging();
         host.dataset.previewView = state.view;
-        if (state.view === '3d') paint();
+        if (state.view === '3d') {
+          fitCanvas();
+          paint();
+        }
       },
       getView() {
         return state.view;

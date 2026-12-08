@@ -170,7 +170,6 @@ async function loadOptionalSystems() {
   markBootPhase('optional-start');
   await idleYield();
   import('./fishloader_slimshi.js').catch(() => null);
-  import('./gyotaku_slimshi.js').catch(() => null);
   const [photoMod, metaMod, musicMod, dexMod] = await Promise.all([
     import('./photo_slimshi.js'),
     import('./meta_slimshi.js'),

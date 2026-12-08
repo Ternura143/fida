@@ -1,12 +1,11 @@
 /* The reasons to come back: three daily tasks with a weekly reward track, a quiet
-   achievement loop, and a gyotaku studio that preserves trophy fish as ink scrolls. */
+   achievement loop, and live bait / lost-rod survival hooks. */
 
 import { bus, seeded, clamp, pick } from './core_slimshi.js';
 import { profile, save, spotOpen, addXp, checkAchievements } from './profile_slimshi.js';
 import { SPECIES, SPOTS, MODES } from './content_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { installBait, updateBait } from './bait_slimshi.js';
-import { initGyotakuWorkshop } from './gyotaku_slimshi.js';
 
 const zh = () => profile.settings.lang === 'zh';
 const name = (o) => (zh() ? o.zh : o.en);
@@ -66,8 +65,7 @@ export function createMeta(game, ui) {
   const M = {};
   // live bait, the bait bucket and rods you can lose: their listeners and the lost-rod animation
   installBait(game, ui);
-  const gyotaku = initGyotakuWorkshop(game, ui);
-  M.openGyotaku = (c) => (gyotaku && gyotaku.openGyotakuModal ? gyotaku.openGyotakuModal(c) : null);
+  M.openGyotaku = () => null;
   M.tour = null;
 
   function textLooksLikeTournament(text = '') {

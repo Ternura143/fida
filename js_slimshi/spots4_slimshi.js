@@ -89,7 +89,7 @@ export function buildCoast(ctx) {
     if (Math.abs(x) < 8 && z < zc(x) + 0.5) continue;      // keep the casting lane clear
     boulders.push({ x, z, r: 0.6 + rng() * 2.2 });
   }
-  const ledge = { x: 0, z: zc(0) + 1.2, y: 2.1 };
+  const ledge = { x: 0, z: zc(0) - 0.35, y: 1.85 };
   const h = (x, z) => {
     const d = z - zc(x);
     let y;
@@ -103,6 +103,11 @@ export function buildCoast(ctx) {
         - Math.pow(Math.max(0, -d - 2.4), 1.18) * 0.66
         - Math.pow(Math.max(0, -d - 8.0), 1.10) * 0.20
         + fbm(x * 0.08, z * 0.08, 3) * 1.0;
+      // deep-water surge channel right off the angler's basalt promontory brow
+      if (d < -1.55 && Math.abs(x - ledge.x) < 5.5) {
+        const wProm = 1 - Math.abs(x - ledge.x) / 5.5;
+        y = Math.min(y, -0.75 - (-d - 1.55) * 0.85 * wProm);
+      }
       y = Math.max(y, -42);
     }
     for (const [sx, sz, r, hh] of stacks) {
@@ -113,9 +118,9 @@ export function buildCoast(ctx) {
       const dd = Math.hypot(x - b.x, z - b.z);
       if (dd < b.r * 1.2) y = Math.max(y, 0.2 + (1 - dd / (b.r * 1.2)) * b.r * 0.8);
     }
-    // the angler's ledge: a flat-topped rock above the waterline
-    const dl = Math.hypot(x - ledge.x, (z - ledge.z) * 1.3);
-    if (dl < 2.6) y = Math.max(y, lerp(y, ledge.y, smooth(2.6, 1.6, dl)));
+    // the angler's ledge: a flat-topped basalt promontory projecting over deep surf
+    const dl = Math.hypot((x - ledge.x) * 0.85, (z - ledge.z) * 1.35);
+    if (dl < 2.05) y = Math.max(y, lerp(y, ledge.y, smooth(2.05, 1.62, dl)));
     return y;
   };
   const coastTerrainMat = bindRiverbedMap(groundMaterial({
@@ -366,12 +371,17 @@ export function buildCoast(ctx) {
   const surfPts = [...stacks.map(([x, z, r]) => ({ x: x, z: z + r * 0.9, r })), ...boulders.filter((b) => h(b.x, b.z) > -0.2 && b.z < zc(b.x) - 1).slice(0, 18).map((b) => ({ x: b.x, z: b.z - b.r * 0.6, r: b.r }))];
   for (const sp of surfPts) { sp.prev = 0; sp.cool = 0; }
 
-  const angler = new THREE.Vector3(ledge.x, ledge.y + 1.68, ledge.z);
+  // Stand near the forward seaward brow (~0.32 m behind the basalt drop-off into deep surf)
+  const angler = new THREE.Vector3(ledge.x, ledge.y + 1.68, ledge.z - 0.88);
   const spot = {
-    id: 'coast', root, water, heightFn: h, angler, look: new THREE.Vector3(0.05, -0.16, -1).normalize(), shoreZ: zc(0),
+    id: 'coast', root, water, heightFn: h, angler, look: new THREE.Vector3(0.05, -0.16, -1).normalize(), shoreZ: zc(0) - 1.55,
     cast: { minDist: 6, maxDist: 70 },
-    fishZone: (x, z) => z < zc(x) - 2.5 && h(x, z) < -0.6,
+    fishZone: (x, z) => z < zc(x) - 2.2 && h(x, z) < -0.6,
     depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      const gy = h(x, z);
+      return gy >= -0.04 ? gy : -Infinity;
+    },
     defaults: { time: 'golden', weather: 'clear' }, fog: makeFog(0xc8d4dc, 0.0016, 0.02),
     underTint: 0x1f6070, underFogDensity: 0.07,
     ambience: 'coast',

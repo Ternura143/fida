@@ -11,7 +11,7 @@ import { holdBase } from './body_slimshi.js';
 import { flyReel, tubeLine, createFly, inlineReel, auger, tipUp, iceJig, springBobber } from './tackle2_slimshi.js';
 import { SHARED } from './nature_slimshi.js';
 const SHARED_TIME = SHARED.uTime;
-import { createFight, fightFeel, baseRig, hookedModel, releaseHookedFish, yawDir, yawRight, keepWet, hookedPose, pumpInput } from './modes_slimshi.js';
+import { createFight, fightFeel, baseRig, hookedModel, releaseHookedFish, yawDir, yawRight, keepWet, hookedPose, pumpInput, underwaterFishVisibility, fightAnimParams, makeUnderwaterPipController } from './modes_slimshi.js';
 import { createLine, createRodLine, hangRope } from './line_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, selfHook } from './profile_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
@@ -743,18 +743,39 @@ export function createFlyMode(game) {
       const subY = wy - 0.12 - (bottom - 0.25) * fgt.depthFrac;
       fgt.fishDepth = Math.max(0, wy - subY);
       fp.y = subY;
-      if (fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1) {
+      const jumpingNow = fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1;
+      if (jumpingNow) {
         const u = fgt.jumpT / 1.1;
-        fp.y = wy + Math.sin(Math.PI * u) * (0.5 + R.catch.weightKg * 0.12);
-        if (fgt.jumpT < 0.03) { fx.splash(fp.x, fp.z, 0.8); sfx.splash(0.7); }
-        if (u > 0.97) { fx.splash(fp.x, fp.z, 1.0); sfx.splash(0.9); }
+        const apexH = 0.5 + R.catch.weightKg * 0.12;
+        fp.y = wy + Math.sin(Math.PI * u) * apexH;
+        if (R._flyBreachId !== fgt.jumpCount) {
+          R._flyBreachId = fgt.jumpCount;
+          R._breachId = fgt.jumpCount;
+          fx.splash(fp.x, fp.z, 0.8);
+          sfx.splash(0.7);
+          const hx = R.headDir ? R.headDir.x : out.x, hz = R.headDir ? R.headDir.z : out.z;
+          const szM = R.catch && R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.38;
+          const jSpd = 1.9 + Math.min(1.6, szM * 1.4);
+          if (fx.breachArc) fx.breachArc(fp.x, wy, fp.z, hx * jSpd, hz * jSpd, szM, apexH);
+        }
+        if (u > 0.97 && R._flyReentryId !== fgt.jumpCount) {
+          R._flyReentryId = fgt.jumpCount;
+          fx.splash(fp.x, fp.z, 1.0);
+          sfx.splash(0.9);
+        }
       }
-      keepWet(spot, water, game.time, fp, R, { air: fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1 });
+      keepWet(spot, water, game.time, fp, R, { air: jumpingNow });
       if (R.state === 'landing') fp.copy(game.netPose ? game.netPose.pos : R.landPos);
       R.fishPos = (R.fishPos || fp.clone()).lerp(fp, 1 - Math.exp(-5 * dt));
-      let mouthF = hookedPose(R, R.fish, R.fishPos, W[12].subVectors(tip, R.fishPos), fgt, dt, game.time, { jump: fgt.behaviour === 'jump' && fgt.jumpT >= 0 && fgt.jumpT < 1.1 });
+      let mouthF = hookedPose(R, R.fish, R.fishPos, W[12].subVectors(tip, R.fishPos), fgt, dt, game.time, { jump: jumpingNow });
       if (R.hookAt) { const d = W[13].subVectors(R.hookAt, mouthF); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); mouthF = mouthF.clone().add(d); R.hookAt = null; }
-      R.fish.animate(game.time, { speed: fgt.behaviour === 'run' ? 2.4 : 0.9, struggle: fgt.behaviour === 'jump' ? 1 : fgt.stamina < 0.3 ? 0.3 : 0.1, bend: fgt.lateral * 0.3 });
+      R.fish.animate(game.time, fightAnimParams(fgt, R, game.time, { jump: jumpingNow }));
+      const wyFish = water.heightAt(R.fishPos.x, R.fishPos.z, game.time);
+      underwaterFishVisibility(game, spot.id, R.fishPos, wyFish, {
+        airborne: jumpingNow,
+        landing: R.state === 'landing',
+        fish: R.fish
+      });
       R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(mouthF);
       // what the strip took comes off the line that is out; the fight's own distance is the
       // floor, so a strip can never pull the fish through the rod tip
@@ -766,7 +787,14 @@ export function createFlyMode(game) {
       // Pump + Wind: fly reel spins fast during slack recovery, and reverses on drag payout
       reel.turn(R.state === 'fight' && !fgt.paying && inp.down ? 12 * (inp.gearMul || 1) * (fgt.reelTurnMul || 1) : 0, dt);
       { const dp = fgt.paid - (R.paid0 || 0); R.paid0 = fgt.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
-      if (R.state === 'fight') fightFeel(R, game, fgt, inp, dt, R.fishPos, !fgt.paying && inp.down ? 0.6 * (inp.gearMul || 1) : 0, fgt.paying ? clamp((fgt.tension - fgt.dragKg) / (fgt.dragKg * 0.3) + 0.4, 0, 1) : 0);
+      if (R.state === 'fight') {
+        let flyEntry = R.fishPos;
+        for (let i = 1; i < N; i++) {
+          const qi = p[i];
+          if (qi.y <= water.heightAt(qi.x, qi.z, game.time) + 0.015) { flyEntry = qi; break; }
+        }
+        fightFeel(R, game, fgt, inp, dt, flyEntry, !fgt.paying && inp.down ? 0.6 * (inp.gearMul || 1) : 0, fgt.paying ? clamp((fgt.tension - fgt.dragKg) / (fgt.dragKg * 0.3) + 0.4, 0, 1) : 0);
+      }
     } else if (R.state === 'ready') {
       if (!R.ropeInit && R.t > 0.05) resetRope(tip);
       stepRope(dt, tip, null, { g: 9.8 });
@@ -1007,6 +1035,7 @@ export function createFlyMode(game) {
       const model = hookedModel(game, c, { preferPool: true });
       const start = R.flyPos.clone().add(W[1].set(rand(-0.6, 0.6), -0.9, rand(-0.6, 0.6)));
       model.group.position.copy(start);
+      underwaterFishVisibility(game, spot.id, start, water.heightAt(start.x, start.z, game.time), { fish: model });
       scene.add(model.group);
       R.rise = { c, model, start, t: 0, phase: 'up' };
       return;
@@ -1020,6 +1049,7 @@ export function createFlyMode(game) {
       g.position.lerp(target, 1 - Math.exp(-dt * 2.4));
       g.lookAt(R.flyPos.x, R.flyPos.y, R.flyPos.z);
       r.model.animate(game.time, { speed: 1.2 });
+      underwaterFishVisibility(game, spot.id, g.position, water.heightAt(g.position.x, g.position.z, game.time), { fish: r.model });
       if (r.t > 0.9) {
         if (R.drag > 0.18 || (fit < 0.72 && Math.random() < (0.75 - fit) * 0.6)) {
           // a dragging fly or thick stiff leader in gin-clear stream: it turns away
@@ -1036,6 +1066,7 @@ export function createFlyMode(game) {
     } else if (r.phase === 'sip') {
       g.position.y = damp(g.position.y, R.flyPos.y - 0.05, 8, dt);
       r.model.animate(game.time, { speed: 1.6, struggle: 0.2 });
+      underwaterFishVisibility(game, spot.id, g.position, water.heightAt(g.position.x, g.position.z, game.time), { fish: r.model });
       rod.tremble = Math.max(rod.tremble || 0, 0.56 + 0.18 * Math.abs(Math.sin(r.t * 22)));
       R.line.vib = 0.01;
       if (inp.pressed) {
@@ -1047,6 +1078,7 @@ export function createFlyMode(game) {
       g.position.y -= dt * 0.9;
       g.rotateY(dt * 2.5);
       r.model.animate(game.time, { speed: 2.2 });
+      underwaterFishVisibility(game, spot.id, g.position, water.heightAt(g.position.x, g.position.z, game.time), { fish: r.model });
       if (r.t > 1.4) removeRise(false);
     }
   }
@@ -1058,12 +1090,17 @@ export function createFlyMode(game) {
 
   R.hook = (c, model = null) => {
     R.state = 'fight'; R.catch = c;
+    R._flyBreachId = 0; R._flyReentryId = 0;
     R.hookAt = R.flyPos.clone();      // the jaw takes the fly's place: the line does not jump
     game.modeLineKg = lineFor('fly').breakKg; game.modeRodK = rodPowerFor('fly'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'fly', lineKg: lineFor('fly').breakKg, dragKg: lineFor('fly').breakKg * 0.4, maxDist: 60, landDist: 2.4, rodLen: rod.length, initialDepth: 0.45 });
     R.fight.dist = Math.max(2, cam.position.distanceTo(R.flyPos) - 1.5);
     R.fish = model || hookedModel(game, c, { preferPool: true });
-    if (!model) scene.add(R.fish.group);
+    if (!model) {
+      R.fish.group.position.copy(R.flyPos);
+      scene.add(R.fish.group);
+    }
     R.fishPos = R.fish.group.position.clone();
+    underwaterFishVisibility(game, spot.id, R.fishPos, water.heightAt(R.fishPos.x, R.fishPos.z, game.time), { fish: R.fish });
     sfx.whoosh(0.6);
     bus.emit('hooked', { c, quality: 1 });
   };
@@ -1428,13 +1465,15 @@ export function createIceMode(game) {
     hideFlasherCue();
     if (spot.cutHole) spot.cutHole(0, 0, 0);
     aug.group.visible = true; aug.group.rotation.set(0, 0, 0);
-    R.jigDepth = 0; R.jigV = 0;
+    R.jigDepth = 0; R.jigV = 0; R.letting = false;
+    reel.setBail(false);
     clearFishers();
     place(R.spotIdx);
     bus.emit('hint', 'iceDrill');
   };
   R.resetAfterCatch = () => {
-    R.state = 'ready'; R.jigDepth = 0; R.jigV = 0; R.fight = null; R.fish = null;
+    R.state = 'ready'; R.jigDepth = 0; R.jigV = 0; R.letting = false; R.fight = null; R.fish = null;
+    reel.setBail(false);
     bobPulse.visible = false;
     R.flasher.inZone = false; R.flasher.mergeLock = false; R.flasher.bite = false; R.flasher.promptZh = ''; R.flasher.promptEn = '';
     hideFlasherCue();
@@ -1740,15 +1779,19 @@ export function createIceMode(game) {
       R.jigV = 1.3; R.liftT = 1; R.lifts = (R.lifts || []).filter((t) => R.t - t < 4); R.lifts.push(R.t);
       R.lastLift = R.t; sfx.whoosh(0.08);
     }
-    if (inp.down && R.t - (R.pressT || 0) > 0.3) { R.jigDepth = Math.max(0.3, R.jigDepth - dt * 0.45 * (inp.gearMul || 1)); reel.turn(12, dt); R.lastLift = R.t; }
+    const lettingNow = !!(inp.letOut && R.state === 'jig');
+    const windingNow = !!(inp.down && !lettingNow && R.t - (R.pressT || 0) > 0.3);
+    if (windingNow) { R.jigDepth = Math.max(0.3, R.jigDepth - dt * 0.45 * (inp.gearMul || 1)); reel.turn(12 * (inp.gearMul || 1), dt); R.lastLift = R.t; }
     if (inp.rightPressed) { R.shimmy = 1.2; R.lastLift = R.t - 0.4; }
     R.shimmy = Math.max(0, (R.shimmy || 0) - dt);
-    // hold F: open the reel and let the jig drop deeper (to the bottom if you keep holding)
-    if (inp.letOut && R.state === 'jig') {
+    // hold F: depress the free-spool trigger and let the jig drop deeper while crank stays still
+    if (lettingNow) {
       if (!R.letting) { R.letting = true; reel.setBail(true); sfx.click(); }
       R.jigDepth = Math.min(R.bottom - 0.05, R.jigDepth + dt * 0.9);
-      if (reel.payOut) reel.payOut(0.9 * dt); R.jigV = -0.4;
+      if (reel.payOut) reel.payOut(0.9 * dt);
+      R.jigV = -0.4;
     } else if (R.letting) { R.letting = false; reel.setBail(false); sfx.click(); R.lastLift = R.t; }
+    if (!windingNow) reel.turn(0, dt);
     // jig physics: up fast, then a fluttering fall back to where the line holds it
     R.jigV = damp(R.jigV, 0, 4.5, dt);
     R.jigDepth = clamp(R.jigDepth - R.jigV * dt * 0.55 + (R.jigV < 0.3 ? dt * 0.12 : 0) * 0, 0.2, R.bottom - 0.05);
@@ -1767,6 +1810,7 @@ export function createIceMode(game) {
         const a = Math.random() * 6.28;
         const pos = new THREE.Vector3(R.holePos.x + Math.cos(a) * 4, -ICE - clamp(R.jigDepth + rand(-1.5, 2.5), 0.5, R.bottom - 0.2), R.holePos.z + Math.sin(a) * 4);
         model.group.position.copy(pos);
+        underwaterFishVisibility(game, spot.id, pos, water.level, { fish: model, holePos: R.holePos });
         scene.add(model.group);
         R.fishers.push({ c, model, pos, interest: 0.4, t: 0, missed: 0 });
       }
@@ -1788,6 +1832,7 @@ export function createIceMode(game) {
       fo.model.group.position.copy(fo.pos);
       fo.model.group.lookAt(R.jigPos);
       fo.model.animate(game.time, { speed: 0.6 + fo.interest });
+      underwaterFishVisibility(game, spot.id, fo.pos, water.level, { fish: fo.model, holePos: R.holePos });
       const close = fo.pos.distanceTo(R.jigPos) < 0.35;
       // Blind-fishing subtle nibble tremor on spring bobber & orange UL tip when fish probes jig
       if (R.state === 'jig' && close && fo.interest > 0.52) {
@@ -1804,7 +1849,7 @@ export function createIceMode(game) {
         if (water && water.addRipple) water.addRipple(R.holePos.x, R.holePos.z, 0.10);
         sfx.tick(); bus.emit('signal', 'bite');
       }
-      if (fo.interest <= 0.02 || fo.t > 40) { scene.remove(fo.model.group); disposeTree(fo.model.group); R.fishers.splice(i, 1); }
+      if (fo.interest <= 0.02 || fo.t > 40) { releaseHookedFish(game, fo.model); R.fishers.splice(i, 1); }
     }
     if (R.state === 'bite') {
       R.biteT += dt;
@@ -1835,15 +1880,20 @@ export function createIceMode(game) {
   }
 
   R.hook = (c, model = null) => {
-    R.state = 'fight'; R.catch = c;
+    R.state = 'fight'; R.catch = c; R.letting = false;
+    if (reel.bailOpen) reel.setBail(false);
     R.hookAt = R.jigPos.clone();      // the jaw takes the jig's place: the line does not jump
     const lk = lineFor('ice').breakKg;
     // through a hole: the run is bounded by the bore, not by open water
     game.modeLineKg = lk; game.modeRodK = rodPowerFor('ice'); R.paid0 = 0; R.fight = createFight(c, { mode: 'lure', gearMode: 'ice', lineKg: lk, dragKg: lk * 0.4, maxDist: R.bottom + 16, landDist: 1.0, holdDist: R.bottom + 3, rodLen: rod.length * 1.35, initialDepth: Math.max(0.5, R.jigDepth + ICE) });
     R.fight.dist = R.jigDepth + 0.3;
     R.fish = model || hookedModel(game, c, { preferPool: true });
-    if (!model) scene.add(R.fish.group);
+    if (!model) {
+      R.fish.group.position.copy(R.jigPos);
+      scene.add(R.fish.group);
+    }
     R.fishPos = R.fish.group.position.clone();
+    underwaterFishVisibility(game, spot.id, R.fishPos, water.level, { fish: R.fish, holePos: R.holePos });
     R.liftT = 1;
     sfx.whoosh(0.4);
     bus.emit('hooked', { c, quality: 1 });
@@ -1882,7 +1932,8 @@ export function createIceMode(game) {
       R.fishPos.lerp(fp, 1 - Math.exp(-4 * dt));
       R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[12].subVectors(R.holePos, R.fishPos).setY(0), f, dt, game.time));
       if (R.hookAt) { const d = W[13].subVectors(R.hookAt, R.mouthPos); R.fishPos.add(d); R.fish.group.position.add(d); R.fish.group.updateMatrixWorld(true); R.mouthPos.add(d); R.hookAt = null; }
-      R.fish.animate(game.time, { speed: f.behaviour === 'run' ? 2.4 : 0.9, struggle: f.stamina < 0.3 ? 0.4 : 0.1, bend: f.lateral * 0.3 });
+      R.fish.animate(game.time, fightAnimParams(f, R, game.time));
+      underwaterFishVisibility(game, spot.id, R.fishPos, water.level, { fish: R.fish, holePos: R.holePos });
       R.tension = f.tension;
       reel.turn(!f.paying && inp.down ? 14 * (inp.gearMul || 1) * (f.reelTurnMul || 1) : 0, dt);
       { const dp = f.paid - (R.paid0 || 0); R.paid0 = f.paid; if (dp > 0 && reel.payOut) reel.payOut(dp); }
@@ -1896,6 +1947,7 @@ export function createIceMode(game) {
       const u = R.landT;
       const len = R.catch.lengthCm ? R.catch.lengthCm / 100 : 0.4;
       const g = R.fish.group;
+      underwaterFishVisibility(game, spot.id, g.position, water.level, { landing: true, fish: R.fish });
       if (u < 0.7) {
         const k = u / 0.7;
         g.position.set(R.holePos.x, lerp(R.fishPos.y, len * 0.6, smooth(0, 1, k)), R.holePos.z);
@@ -1965,8 +2017,11 @@ export function createIceMode(game) {
       R.handFight = createFight(R.flag.c, { mode: 'tai', rod: false, lineKg: 14, dragKg: null, maxDist: spot.depthAt(R.tipPos.x, R.tipPos.z) + 6, landDist: 1.2 });
       R.handFight.dist = spot.depthAt(R.tipPos.x, R.tipPos.z) * 0.7;
       R.catch = R.flag.c;
-      R.fish = hookedModel(game, R.flag.c, { preferPool: true }); scene.add(R.fish.group);
+      R.fish = hookedModel(game, R.flag.c, { preferPool: true });
       R.fishPos = new THREE.Vector3(R.tipPos.x, -ICE - 2, R.tipPos.z);
+      R.fish.group.position.copy(R.fishPos);
+      underwaterFishVisibility(game, spot.id, R.fishPos, water.level, { fish: R.fish, holePos: R.tipPos });
+      scene.add(R.fish.group);
       R.flag = null;
       bus.emit('hooked', { c: R.catch, quality: 1 });
     }
@@ -1993,7 +2048,8 @@ export function createIceMode(game) {
       const fp = W[1].copy(R.tipPos).addScaledVector(dir, horiz); fp.y = -ICE - vert;
       R.fishPos.lerp(fp, 1 - Math.exp(-4 * dt));
       R.mouthPos = (R.mouthPos || new THREE.Vector3()).copy(hookedPose(R, R.fish, R.fishPos, W[12].subVectors(R.tipPos, R.fishPos).setY(0), f, dt, game.time));
-      R.fish.animate(game.time, { speed: f.behaviour === 'run' ? 2.2 : 0.8, struggle: f.stamina < 0.3 ? 0.4 : 0.1 });
+      R.fish.animate(game.time, fightAnimParams(f, R, game.time));
+      underwaterFishVisibility(game, spot.id, R.fishPos, water.level, { fish: R.fish, holePos: R.tipPos });
       R.tension = f.tension;
       fightFeel(R, game, f, { ...inp }, dt, null, inp.down ? 0.0 : 0, !inp.down && f.behaviour === 'run' ? 0.5 : 0);
       // hands: alternate pulling the line up out of the hole
@@ -2019,6 +2075,16 @@ export function createIceMode(game) {
 
   // under the ice: beside the jig, a little below, looking at it (or at the fish)
   const pipCam = new THREE.PerspectiveCamera(50, 1, 0.02, 60);
+  const icePipCtrl = makeUnderwaterPipController();
+  const icePipHide = icePipCtrl.bind((visit) => {
+    if (R.fish && R.fishPos) {
+      visit(R.fish, pipCam.position.distanceTo(R.fishPos), 2.4);
+    }
+    for (let i = 0; i < R.fishers.length; i++) {
+      const fo = R.fishers[i];
+      if (fo && fo.model && fo.pos) visit(fo.model, pipCam.position.distanceTo(fo.pos), 2.4);
+    }
+  });
   R.pipInfo = () => {
     if (!['drop', 'jig', 'bite', 'fight'].includes(R.state)) return null;
     const target = R.state === 'fight' && R.fishPos ? R.fishPos : R.jigPos;
@@ -2026,7 +2092,14 @@ export function createIceMode(game) {
     pipCam.position.copy(target).addScaledVector(side, 0.7).addScaledVector(fwdDir(), 0.35);
     pipCam.position.y = Math.min(target.y + 0.12, -ICE - 0.08);
     pipCam.lookAt(target);
-    return { camera: pipCam, label: 'hole', under: true };
+    return {
+      camera: pipCam,
+      label: 'hole',
+      under: true,
+      hide: icePipHide,
+      prepare: icePipCtrl.prepare,
+      restore: icePipCtrl.restore
+    };
   };
   R.focus = () => null;
   R.baitPos = () => (['drop', 'jig', 'bite'].includes(R.state) ? R.holePos : null);

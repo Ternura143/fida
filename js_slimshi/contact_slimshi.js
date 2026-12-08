@@ -19,6 +19,7 @@
    Every shape may carry a name `n` (what it is) for the reports. */
 
 import * as THREE from 'three';
+import { HULL } from './boat_slimshi.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
@@ -187,6 +188,16 @@ function pointObstacleDeficit(spot, px, py, pz, margin = 0.06) {
       const sternTop = (Math.abs(lx) < 0.76 ? 1.38 : 1.08) + margin;
       if (ly < sternTop) deficit = Math.max(deficit, sternTop - ly);
     }
+    // Gunwale cap sheer along hull sides
+    const uHull = HULL.uAt(lz);
+    if (uHull >= 0 && uHull <= 0.99) {
+      const bm = HULL.beamAt(uHull);
+      const ax = Math.abs(lx);
+      if (ax >= bm - 0.12 - margin * 0.5 && ax <= bm + 0.03 + margin) {
+        const sheerTop = HULL.sheerAt(uHull) + margin;
+        if (ly < sheerTop) deficit = Math.max(deficit, sheerTop - ly);
+      }
+    }
     // Cockpit deck floor
     if (lz > -5.45 && lz < 3.30 && Math.abs(lx) < 1.38 && ly < TOE + margin) {
       deficit = Math.max(deficit, TOE + margin - ly);
@@ -327,3 +338,53 @@ export function resolveFishRestHeight(spot, water, surfacesBelowFn, x, z, eyeY, 
     isDry: topY > wy + 0.025 && topY < eyeY - 0.32 && topY > eyeY - 2.65
   };
 }
+
+/* 4. Zero-GC Landing Net Surface & Rim Obstacle Query:
+      Evaluates both emergent structures (platforms, canal walls, pond curbs, boat gunwales/decks)
+      and submerged bed height at (x, z) so `net.pose` and `net.update` keep the carbon handle,
+      hoop, and draping rubber mesh bag cleanly clear of banks/lips without allocation. */
+const _netObsOut = { topY: -1e9, bedY: -1e9, structY: -1e9, waterY: 0, isStructure: false };
+export function sampleNetObstacle(spot, water, x, z, time = 0, out = _netObsOut) {
+  const wy = water && typeof water.heightAt === 'function' ? water.heightAt(x, z, time || 0) : 0;
+  let bedY = -1e9;
+  let structY = -1e9;
+
+  if (spot) {
+    if (!spot.boat && typeof spot.heightFn === 'function') {
+      const gy = spot.heightFn(x, z);
+      if (Number.isFinite(gy)) bedY = gy;
+    }
+    if (typeof spot.solidTopAt === 'function') {
+      const sy = spot.solidTopAt(x, z);
+      if (Number.isFinite(sy) && sy > -50) structY = sy;
+    }
+    if (spot.boat && spot.boat.hull) {
+      const hull = spot.boat.hull;
+      const lx = x - hull.position.x;
+      const lz = z - hull.position.z;
+      const hy = hull.position.y;
+      const u = HULL.uAt(lz);
+      if (u >= 0 && u <= 0.99) {
+        const bm = HULL.beamAt(u);
+        const ax = Math.abs(lx);
+        if (ax <= bm + 0.03) {
+          const hullTop = ax >= bm - 0.12 ? (hy + HULL.sheerAt(u) + 0.012) : (hy + HULL.TOE + 0.008);
+          if (hullTop > structY) structY = hullTop;
+        }
+      }
+      if (lz < -5.12 && lz > -6.30 && Math.abs(lx) < 1.26) {
+        const sternTop = hy + (Math.abs(lx) < 0.74 ? 1.32 : 0.96);
+        if (sternTop > structY) structY = sternTop;
+      }
+    }
+  }
+
+  const topY = Math.max(bedY, structY);
+  out.topY = topY;
+  out.bedY = bedY;
+  out.structY = structY;
+  out.waterY = wy;
+  out.isStructure = (structY > wy - 0.14) || (bedY > wy - 0.06);
+  return out;
+}
+

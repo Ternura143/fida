@@ -4,33 +4,58 @@
    water canvas and HUD positions stay untouched. */
 
 const ACCENT_KEY = 'fida_slim_accent';
+const ACCENT_LOCK_KEY = 'fida_slim_accent_locked';
 
 export const SLIM_ACCENTS = [
-  { id: '', key: 'sky', zh: '晴空', en: 'Sky', fill: '#8cbde8', bg: '#f0f6fc', deep: '#2f6fae' },
-  { id: 'lagoon', key: 'lagoon', zh: '碧湖', en: 'Lagoon', fill: '#7ccfdb', bg: '#eef8f9', deep: '#1f7383' },
-  { id: 'periwinkle', key: 'periwinkle', zh: '矢车菊', en: 'Periwinkle', fill: '#98a4ea', bg: '#f1f3fd', deep: '#3c4fae' },
-  { id: 'lavender', key: 'lavender', zh: '薰衣草', en: 'Lavender', fill: '#b897ea', bg: '#f6f2fd', deep: '#6a3fae' },
-  { id: 'sakura', key: 'sakura', zh: '樱粉', en: 'Sakura', fill: '#eb9cc0', bg: '#fcf3f7', deep: '#a53a6e' },
-  { id: 'peach', key: 'peach', zh: '蜜桃', en: 'Peach', fill: '#f2ad7e', bg: '#fdf5ef', deep: '#a3561f' }
+  { id: '', key: 'sky', zh: '晴空', en: 'Sky', fill: '#8cbde8', bg: '#f0f6fc', deep: '#164d82' },
+  { id: 'lagoon', key: 'lagoon', zh: '青瓷', en: 'Celadon', fill: '#74cbd8', bg: '#edf8f9', deep: '#0f5460' },
+  { id: 'periwinkle', key: 'periwinkle', zh: '群青', en: 'Periwinkle', fill: '#96a3eb', bg: '#f1f3fd', deep: '#2c3d96' },
+  { id: 'lavender', key: 'lavender', zh: '竹鸢', en: 'Lavender', fill: '#b897ea', bg: '#f5f2fd', deep: '#522d91' },
+  { id: 'sakura', key: 'sakura', zh: '荷粉', en: 'Lotus', fill: '#eb9cc0', bg: '#fcf3f7', deep: '#872452' },
+  { id: 'peach', key: 'peach', zh: '枫杏', en: 'Apricot', fill: '#f2ad7e', bg: '#fdf5ef', deep: '#7a3a0c' }
 ];
+
+export const SPOT_ACCENT_MAP = {
+  reservoir: 'lagoon',
+  ditch: 'lagoon',
+  villa: 'sakura',
+  stream: 'peach',
+  ice: '',
+  coast: '',
+  harbor: 'periwinkle',
+  surge: 'periwinkle',
+  neighbor: 'lavender'
+};
 
 const VALID_ACCENTS = new Set(SLIM_ACCENTS.map((a) => a.id));
 let committedAccent = '';
+let accentLocked = false;
+let currentSpotId = '';
 let themeTimer = 0;
 
-function readSavedAccent() {
+function normalizeAccentId(v) {
+  if (v === 'sky') return '';
+  return VALID_ACCENTS.has(v) ? v : '';
+}
+
+function readSavedAccentState() {
   try {
-    const v = localStorage.getItem(ACCENT_KEY) ?? localStorage.getItem('accent') ?? '';
-    return VALID_ACCENTS.has(v) ? v : '';
+    const raw = localStorage.getItem(ACCENT_KEY) ?? localStorage.getItem('accent') ?? '';
+    const lockRaw = localStorage.getItem(ACCENT_LOCK_KEY);
+    return {
+      accent: normalizeAccentId(raw),
+      locked: lockRaw === '1'
+    };
   } catch (_) {
-    return '';
+    return { accent: '', locked: false };
   }
 }
 
 function applyRootAccent(id, animate = false) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const clean = VALID_ACCENTS.has(id) ? id : '';
+  const clean = normalizeAccentId(id);
+  const def = SLIM_ACCENTS.find((a) => a.id === clean) || SLIM_ACCENTS[0];
   if (animate) {
     root.classList.add('slim-theming');
     clearTimeout(themeTimer);
@@ -38,25 +63,73 @@ function applyRootAccent(id, animate = false) {
   }
   if (clean) root.dataset.accent = clean;
   else delete root.dataset.accent;
+  root.dataset.slimAccent = def.key;
+  if (currentSpotId) root.dataset.spotTheme = currentSpotId;
 }
 
 export function getSlimAccent() {
   return committedAccent;
 }
 
-export function setSlimAccent(id, { preview = false } = {}) {
-  const clean = VALID_ACCENTS.has(id) ? id : '';
+export function isSlimAccentLocked() {
+  return accentLocked;
+}
+
+export function setSlimAccent(id, { preview = false, manual = true } = {}) {
+  const clean = normalizeAccentId(id);
   if (!preview) {
     committedAccent = clean;
-    try {
-      localStorage.setItem(ACCENT_KEY, clean);
-      localStorage.setItem('accent', clean);
-    } catch (_) { /* ignore storage quota */ }
+    if (manual) {
+      accentLocked = true;
+      try {
+        localStorage.setItem(ACCENT_KEY, clean);
+        localStorage.setItem('accent', clean);
+        localStorage.setItem(ACCENT_LOCK_KEY, '1');
+      } catch (_) { /* ignore storage quota */ }
+    }
   }
   applyRootAccent(clean, !preview);
   if (typeof window !== 'undefined' && !preview) {
-    window.dispatchEvent(new CustomEvent('slim-accent-change', { detail: { accent: clean } }));
+    window.dispatchEvent(new CustomEvent('slim-accent-change', {
+      detail: { accent: clean, key: (SLIM_ACCENTS.find((a) => a.id === clean) || SLIM_ACCENTS[0]).key, locked: accentLocked, spotId: currentSpotId }
+    }));
   }
+}
+
+export function unlockSlimAccent({ animate = true } = {}) {
+  accentLocked = false;
+  try {
+    localStorage.setItem(ACCENT_LOCK_KEY, '0');
+  } catch (_) { /* ignore */ }
+  const spotAcc = Object.prototype.hasOwnProperty.call(SPOT_ACCENT_MAP, currentSpotId)
+    ? SPOT_ACCENT_MAP[currentSpotId]
+    : '';
+  committedAccent = normalizeAccentId(spotAcc);
+  applyRootAccent(committedAccent, animate);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('slim-accent-change', {
+      detail: { accent: committedAccent, key: (SLIM_ACCENTS.find((a) => a.id === committedAccent) || SLIM_ACCENTS[0]).key, locked: false, spotId: currentSpotId }
+    }));
+  }
+}
+
+export function applySpotSlimAccent(spotId, { animate = true } = {}) {
+  if (spotId) currentSpotId = String(spotId);
+  if (accentLocked) {
+    applyRootAccent(committedAccent, false);
+    return committedAccent;
+  }
+  const target = Object.prototype.hasOwnProperty.call(SPOT_ACCENT_MAP, currentSpotId)
+    ? SPOT_ACCENT_MAP[currentSpotId]
+    : '';
+  committedAccent = normalizeAccentId(target);
+  applyRootAccent(committedAccent, animate);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('slim-accent-change', {
+      detail: { accent: committedAccent, key: (SLIM_ACCENTS.find((a) => a.id === committedAccent) || SLIM_ACCENTS[0]).key, locked: false, spotId: currentSpotId }
+    }));
+  }
+  return committedAccent;
 }
 
 export function prefersReducedMotion() {
@@ -88,33 +161,52 @@ export function syncRangeFill(input) {
 
 export function renderSlimAccentPicker(h, zhFn = () => true) {
   const wrap = h('div', {
-    class: 'sl-accent-picker',
+    class: 'sl-accent-picker tiny-ok',
     role: 'group',
-    'aria-label': zhFn() ? '界面点缀色' : 'Theme colour',
+    'aria-label': zhFn() ? '界面配色' : 'UI theme',
     onmouseleave: () => applyRootAccent(committedAccent, false)
   });
 
   const labelEl = h('span', { class: 'sl-accent-lbl' });
+  const autoBtn = h('button', {
+    type: 'button',
+    class: 'sl-accent-auto',
+    title: zhFn() ? '随当前钓场水色自动调和' : 'Harmonize theme with current fishing spot',
+    onclick: (e) => {
+      e.stopPropagation();
+      unlockSlimAccent({ animate: true });
+      springPop(autoBtn, 0.92, 1.08);
+      updateDots();
+    }
+  }, zhFn() ? '随景' : 'Auto');
+
   const updateDots = () => {
     const cur = committedAccent;
     const curDef = SLIM_ACCENTS.find((a) => a.id === cur) || SLIM_ACCENTS[0];
-    labelEl.textContent = zhFn() ? curDef.zh : curDef.en;
+    labelEl.textContent = zhFn()
+      ? (accentLocked ? curDef.zh : `随景·${curDef.zh}`)
+      : (accentLocked ? curDef.en : `Auto·${curDef.en}`);
+    autoBtn.textContent = zhFn() ? '随景' : 'Auto';
+    autoBtn.classList.toggle('on', !accentLocked);
+    autoBtn.setAttribute('aria-pressed', !accentLocked ? 'true' : 'false');
     for (const btn of wrap.querySelectorAll('.sl-accent-dot')) {
-      const on = (btn.dataset.acc || '') === cur;
-      btn.classList.toggle('on', on);
+      const on = accentLocked && (btn.dataset.acc || '') === cur;
+      const activeTheme = (btn.dataset.acc || '') === cur;
+      btn.classList.toggle('on', activeTheme);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   };
 
+  wrap.append(labelEl, autoBtn);
   for (const acc of SLIM_ACCENTS) {
-    const title = zhFn() ? `点缀色：${acc.zh}` : `Theme: ${acc.en}`;
+    const title = zhFn() ? `锁定配色：${acc.zh}` : `Lock theme: ${acc.en}`;
     const dot = h('button', {
       type: 'button',
       class: `sl-accent-dot ${acc.id === committedAccent ? 'on' : ''}`,
       'data-acc': acc.id,
       title,
       'aria-label': title,
-      'aria-pressed': acc.id === committedAccent ? 'true' : 'false',
+      'aria-pressed': (accentLocked && acc.id === committedAccent) ? 'true' : 'false',
       style: {
         '--dot-fill': acc.fill,
         '--dot-bg': acc.bg
@@ -125,14 +217,20 @@ export function renderSlimAccentPicker(h, zhFn = () => true) {
       },
       onclick: (e) => {
         e.stopPropagation();
-        setSlimAccent(acc.id, { preview: false });
+        setSlimAccent(acc.id, { preview: false, manual: true });
         springPop(dot, 0.85, 1.24);
         updateDots();
       }
     });
     wrap.append(dot);
   }
-  wrap.prepend(labelEl);
+  if (typeof window !== 'undefined') {
+    const sync = () => {
+      if (!wrap.isConnected) return;
+      updateDots();
+    };
+    window.addEventListener('slim-accent-change', sync);
+  }
   updateDots();
   return wrap;
 }
@@ -145,48 +243,53 @@ function injectSlimStyles() {
     :root {
       --sl-bg: #f0f6fc;
       --sl-paper: #ffffff;
-      --sl-paper-2: #f6f9fd;
-      --sl-wash: #e6f0fa;
+      --sl-paper-2: #f5f9fd;
+      --sl-wash: #e5effa;
       --sl-line: #d4e2ef;
       --sl-line-2: #e6eef7;
-      --sl-ink: #1d3a50;
-      --sl-ink-2: #3d6487;
-      --sl-ink-3: #6b92b8;
-      --sl-focus: #3a7fc1;
-      --sl-accent: #2f6fae;
+      --sl-ink: #13283b;
+      --sl-ink-2: #244562;
+      --sl-ink-3: #385b7a;
+      --sl-focus: #2b6dad;
+      --sl-accent: #164d82;
       --sl-accent-soft: #e3f0fb;
       --sl-accent-pastel: #b7d9f4;
       --sl-accent-fill: #8cbde8;
-      --sl-glow: rgba(64, 156, 245, .42);
+      --sl-glow: rgba(64, 156, 245, .36);
       --hl-rgb: 64, 156, 245;
       --hl-sel: rgba(64, 156, 245, .11);
       --hl-focus: rgba(64, 156, 245, .17);
 
+      --hud-accent: var(--sl-accent);
+      --hud-accent-soft: var(--sl-accent-soft);
+      --hud-accent-pastel: var(--sl-accent-pastel);
+      --hud-accent-fill: var(--sl-accent-fill);
+
       --mint: #a9dccb;
       --mint-soft: #e2f4ed;
-      --mint-deep: #24806a;
+      --mint-deep: #135847;
       --iris: #c9c0ef;
       --iris-soft: #eeebfb;
-      --iris-deep: #5a49b5;
+      --iris-deep: #463294;
       --apricot: #f6cfa8;
       --apricot-soft: #fdf0e2;
-      --apricot-deep: #9a5718;
+      --apricot-deep: #783a0b;
       --sky-soft: #e3f0f9;
-      --sky-deep: #2f6f9f;
+      --sky-deep: #164d82;
       --blossom: #f4b8c8;
       --blossom-soft: #fcebec;
-      --blossom-deep: #a53a6e;
+      --blossom-deep: #872452;
 
-      --ok: #2c7f50;
+      --ok: #195e3a;
       --ok-soft: #e1f3e7;
-      --warn: #9d6512;
+      --warn: #784808;
       --warn-soft: #fbf0d6;
-      --bad: #b83c52;
+      --bad: #962338;
       --bad-soft: #fbe5e8;
 
-      --sl-shadow-1: 0 1px 0 rgba(29, 58, 80, .04), 0 8px 22px -10px rgba(29, 58, 80, .15);
-      --sl-shadow-2: 0 18px 46px -18px rgba(29, 58, 80, .28);
-      --sl-modal-shadow: 0 2px 0 rgba(255, 255, 255, .92) inset, 0 28px 68px -20px rgba(20, 42, 64, .36);
+      --sl-shadow-1: 0 1px 0 rgba(20, 42, 64, .03), 0 8px 22px -10px rgba(20, 42, 64, .14);
+      --sl-shadow-2: 0 18px 46px -18px rgba(20, 42, 64, .24);
+      --sl-modal-shadow: 0 2px 0 rgba(255, 255, 255, .94) inset, 0 28px 68px -20px rgba(16, 36, 56, .30);
 
       --r-xs: 5px;
       --r-s: 8px;
@@ -214,36 +317,36 @@ function injectSlimStyles() {
 
     :root[data-accent="lagoon"], [data-accent="lagoon"] {
       --sl-bg: #eef8f9;
-      --sl-paper-2: #f5fbfb;
-      --sl-wash: #e1f2f4;
+      --sl-paper-2: #f4fbfb;
+      --sl-wash: #dff2f4;
       --sl-line: #cfe6ea;
       --sl-line-2: color-mix(in srgb, #cfe6ea 55%, #ffffff);
-      --sl-accent: #1f7383;
-      --sl-accent-soft: #dff3f5;
+      --sl-accent: #0f5460;
+      --sl-accent-soft: #def3f5;
       --sl-accent-pastel: #ade3ea;
-      --sl-accent-fill: #7ccfdb;
-      --sl-focus: #2b8fa0;
+      --sl-accent-fill: #74cbd8;
+      --sl-focus: #1f7b8b;
       --hl-rgb: 40, 175, 195;
       --hl-sel: rgba(40, 175, 195, .11);
       --hl-focus: rgba(40, 175, 195, .17);
-      --sl-glow: rgba(40, 175, 195, .42);
+      --sl-glow: rgba(40, 175, 195, .36);
     }
 
     :root[data-accent="periwinkle"], [data-accent="periwinkle"] {
       --sl-bg: #f1f3fd;
-      --sl-paper-2: #f7f8fe;
-      --sl-wash: #e7eafb;
+      --sl-paper-2: #f6f8fe;
+      --sl-wash: #e6eafb;
       --sl-line: #d6dbf3;
       --sl-line-2: color-mix(in srgb, #d6dbf3 55%, #ffffff);
-      --sl-accent: #3c4fae;
-      --sl-accent-soft: #e6e9fb;
+      --sl-accent: #2c3d96;
+      --sl-accent-soft: #e5e8fb;
       --sl-accent-pastel: #c1c8f4;
-      --sl-accent-fill: #98a4ea;
-      --sl-focus: #5363c9;
+      --sl-accent-fill: #96a3eb;
+      --sl-focus: #4757bf;
       --hl-rgb: 95, 110, 235;
       --hl-sel: rgba(95, 110, 235, .11);
       --hl-focus: rgba(95, 110, 235, .17);
-      --sl-glow: rgba(95, 110, 235, .42);
+      --sl-glow: rgba(95, 110, 235, .36);
     }
 
     :root[data-accent="lavender"], [data-accent="lavender"] {
@@ -252,15 +355,15 @@ function injectSlimStyles() {
       --sl-wash: #efe7fb;
       --sl-line: #e1d6f3;
       --sl-line-2: color-mix(in srgb, #e1d6f3 55%, #ffffff);
-      --sl-accent: #6a3fae;
+      --sl-accent: #522d91;
       --sl-accent-soft: #f0e8fb;
       --sl-accent-pastel: #d8c4f4;
       --sl-accent-fill: #b897ea;
-      --sl-focus: #8257c9;
+      --sl-focus: #7449bd;
       --hl-rgb: 150, 105, 235;
       --hl-sel: rgba(150, 105, 235, .11);
       --hl-focus: rgba(150, 105, 235, .17);
-      --sl-glow: rgba(150, 105, 235, .42);
+      --sl-glow: rgba(150, 105, 235, .36);
     }
 
     :root[data-accent="sakura"], [data-accent="sakura"] {
@@ -269,15 +372,15 @@ function injectSlimStyles() {
       --sl-wash: #f9e8f0;
       --sl-line: #efd8e3;
       --sl-line-2: color-mix(in srgb, #efd8e3 55%, #ffffff);
-      --sl-accent: #a53a6e;
+      --sl-accent: #872452;
       --sl-accent-soft: #fbe7f0;
       --sl-accent-pastel: #f3c2d8;
       --sl-accent-fill: #eb9cc0;
-      --sl-focus: #c4548a;
+      --sl-focus: #b34278;
       --hl-rgb: 236, 110, 160;
       --hl-sel: rgba(236, 110, 160, .11);
       --hl-focus: rgba(236, 110, 160, .17);
-      --sl-glow: rgba(236, 110, 160, .42);
+      --sl-glow: rgba(236, 110, 160, .36);
     }
 
     :root[data-accent="peach"], [data-accent="peach"] {
@@ -286,25 +389,31 @@ function injectSlimStyles() {
       --sl-wash: #fbebdf;
       --sl-line: #f1dccd;
       --sl-line-2: color-mix(in srgb, #f1dccd 55%, #ffffff);
-      --sl-accent: #a3561f;
+      --sl-accent: #7a3a0c;
       --sl-accent-soft: #fdeadb;
       --sl-accent-pastel: #f8cfae;
       --sl-accent-fill: #f2ad7e;
-      --sl-focus: #c46c2c;
+      --sl-focus: #b35c1e;
       --hl-rgb: 245, 150, 90;
       --hl-sel: rgba(245, 150, 90, .11);
       --hl-focus: rgba(245, 150, 90, .17);
-      --sl-glow: rgba(245, 150, 90, .42);
+      --sl-glow: rgba(245, 150, 90, .36);
     }
 
     html.slim-theming .modal > .paper,
     html.slim-theming .aq-panel,
+    html.slim-theming #map .side,
+    html.slim-theming #map .sheet,
+    html.slim-theming #card,
+    html.slim-theming #where,
+    html.slim-theming #cond,
+    html.slim-theming #ledger,
     html.slim-theming .sl-accent-picker {
       transition: background-color .3s ease, color .3s ease, box-shadow .3s ease;
     }
 
     /* Thin, rounded, theme-tinted scrollbars inside modals & scrollable panels */
-    .modal *, .aq-panel *, .slip *, #map .side * {
+    .modal *, .aq-panel *, .slip *, #map .side *, #title *, #card * {
       scrollbar-width: thin;
       scrollbar-color: color-mix(in srgb, var(--sl-accent-fill) 58%, transparent) transparent;
     }
@@ -349,7 +458,7 @@ function injectSlimStyles() {
 
     #ui .modal {
       z-index: 180;
-      background: rgba(18, 36, 54, .36);
+      background: rgba(16, 34, 52, .34);
       backdrop-filter: blur(8px) saturate(1.06);
       -webkit-backdrop-filter: blur(8px) saturate(1.06);
       animation: slBackdropFade .24s var(--sl-enter) both;
@@ -365,6 +474,7 @@ function injectSlimStyles() {
       border-radius: var(--r-xl);
       box-shadow: var(--sl-modal-shadow);
       animation: slModalSpringIn .34s var(--sl-enter) both;
+      font-variant-numeric: tabular-nums lining-nums;
     }
 
     #ui .modal > .paper::after {
@@ -374,9 +484,9 @@ function injectSlimStyles() {
     #ui .modal > .paper h2 {
       font-family: var(--sl-title-font);
       color: var(--sl-ink);
-      font-size: var(--sl-fs-section);
+      font-size: 26px;
       font-weight: 400;
-      line-height: 1.4;
+      line-height: 1.3;
       letter-spacing: .03em;
     }
 
@@ -386,19 +496,19 @@ function injectSlimStyles() {
       font-family: var(--sl-ui-font);
       font-size: var(--sl-fs-body);
       font-weight: var(--sl-fw-body);
-      line-height: 1.5;
+      line-height: 1.55;
     }
 
     #ui .modal .x {
       background: var(--sl-wash);
       color: var(--sl-ink-2);
-      width: 38px;
-      height: 38px;
+      width: 40px;
+      height: 40px;
       border-radius: 999px;
       display: inline-grid;
       place-items: center;
       font-family: var(--sl-ui-font);
-      font-size: 21px;
+      font-size: 22px;
       transition: transform .24s var(--sl-spring), background-color .18s var(--sl-ease), color .18s var(--sl-ease), box-shadow .2s var(--sl-ease);
     }
     #ui .modal .x:hover {
@@ -430,10 +540,11 @@ function injectSlimStyles() {
       transition-duration: .08s;
     }
 
-    /* Borderless soft-pastel buttons inside modals */
-    #ui .modal .btn {
+    /* Borderless soft-pastel buttons inside modals & aquarium slip */
+    #ui .modal .btn,
+    #ui .aq-panel .btn {
       border: 0;
-      border-radius: 10px;
+      border-radius: 11px;
       font-family: var(--sl-ui-font);
       font-weight: 600;
       font-size: var(--sl-fs-body);
@@ -441,43 +552,59 @@ function injectSlimStyles() {
       padding: 8px 15px;
       background: var(--sl-wash);
       color: var(--sl-ink);
-      box-shadow: 0 1px 0 rgba(255, 255, 255, .8) inset;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, .85) inset;
+      font-variant-numeric: tabular-nums;
     }
-    #ui .modal .btn:hover:not([disabled]) {
+    #ui .modal .btn:hover:not([disabled]),
+    #ui .aq-panel .btn:hover:not([disabled]) {
       background: var(--sl-accent-soft);
       color: var(--sl-accent);
       box-shadow: 0 6px 16px -6px var(--sl-glow);
     }
-    #ui .modal .btn.jade {
+    #ui .modal .btn.jade,
+    #ui .aq-panel .btn.jade {
       background: var(--mint-soft);
       color: var(--mint-deep);
       box-shadow: none;
     }
-    #ui .modal .btn.jade:hover:not([disabled]) {
+    #ui .modal .btn.jade:hover:not([disabled]),
+    #ui .aq-panel .btn.jade:hover:not([disabled]) {
       background: var(--mint);
-      color: #165e4c;
-      box-shadow: 0 7px 18px -7px rgba(36, 128, 106, .36);
+      color: #0e4a3b;
+      box-shadow: 0 7px 18px -7px rgba(36, 128, 106, .34);
     }
-    #ui .modal .btn.seal {
+    #ui .modal .btn.seal,
+    #ui .aq-panel .btn.seal {
       background: var(--sl-accent-soft);
       color: var(--sl-accent);
       box-shadow: none;
     }
-    #ui .modal .btn.seal:hover:not([disabled]) {
+    #ui .modal .btn.seal:hover:not([disabled]),
+    #ui .aq-panel .btn.seal:hover:not([disabled]) {
       background: var(--sl-accent-pastel);
       color: var(--sl-ink);
       box-shadow: 0 7px 18px -7px var(--sl-glow);
     }
-    #ui .modal .btn.sm {
-      padding: 5px 11px;
+    #ui .modal .btn[disabled],
+    #ui .aq-panel .btn[disabled] {
+      background: var(--sl-paper-2);
+      color: var(--sl-ink-3);
+      box-shadow: none;
+      filter: none;
+    }
+    #ui .modal .btn.sm,
+    #ui .aq-panel .btn.sm {
+      padding: 6px 12px;
       font-size: var(--sl-fs-meta);
       font-weight: var(--sl-fw-meta);
-      border-radius: 8px;
-      min-height: 28px;
+      border-radius: 9px;
+      min-height: 30px;
     }
 
-    /* Segmented capsule tracks with sliding white thumb feel */
-    #ui .modal .seg {
+    /* Segmented capsule tracks with crisp white thumb feel */
+    #ui .modal .seg,
+    #ui .aq-panel .seg,
+    #map .modes {
       position: relative;
       display: inline-flex;
       flex-wrap: wrap;
@@ -487,7 +614,9 @@ function injectSlimStyles() {
       background: var(--sl-wash);
       border: 0;
     }
-    #ui .modal .seg button {
+    #ui .modal .seg button,
+    #ui .aq-panel .seg button,
+    #map .modes button {
       position: relative;
       z-index: 1;
       border: 0;
@@ -499,24 +628,30 @@ function injectSlimStyles() {
       font-weight: var(--sl-fw-meta);
       font-variant-numeric: tabular-nums;
       padding: 6px 14px;
-      min-height: 32px;
+      min-height: 34px;
     }
-    #ui .modal .seg button:hover:not(.on):not([disabled]) {
+    #ui .modal .seg button:hover:not(.on):not([disabled]),
+    #ui .aq-panel .seg button:hover:not(.on):not([disabled]),
+    #map .modes button:hover:not(.on):not([disabled]) {
       color: var(--sl-ink);
-      background: rgba(255, 255, 255, .52);
+      background: rgba(255, 255, 255, .6);
       transform: translateY(-1px);
     }
-    #ui .modal .seg button.on {
+    #ui .modal .seg button.on,
+    #ui .aq-panel .seg button.on,
+    #map .modes button.on {
       background: #ffffff;
       color: var(--sl-accent);
       font-weight: 600;
-      box-shadow: 0 2px 8px -2px rgba(29, 58, 80, .18);
+      box-shadow: 0 2px 8px -2px rgba(20, 42, 64, .18);
     }
 
     /* Soft cards & tables inside modals (no harsh dark borders) */
     #ui .modal .cell,
     #ui .modal .tk-card,
-    #ui .modal .rv-item {
+    #ui .modal .rv-item,
+    #ui .aq-panel .aq-row,
+    #ui .aq-panel .cell {
       border: 0;
       border-radius: var(--r-l);
       background: #ffffff;
@@ -525,14 +660,20 @@ function injectSlimStyles() {
       transition: transform .26s var(--sl-spring), box-shadow .26s var(--sl-ease), background-color .2s var(--sl-ease);
     }
     #ui .modal .cell:hover,
-    #ui .modal .tk-card:hover {
-      transform: translateY(-3px);
+    #ui .modal .tk-card:hover,
+    #ui .aq-panel .aq-row:hover {
+      transform: translateY(-2.5px);
       box-shadow: var(--sl-shadow-2);
     }
     #ui .modal .cell.on,
-    #ui .modal .tk-card.done {
+    #ui .modal .tk-card.done,
+    #ui .aq-panel .aq-row.focused {
       background: color-mix(in srgb, var(--mint-soft) 72%, #ffffff);
       box-shadow: 0 8px 22px -12px rgba(36, 128, 106, .28);
+    }
+    #ui .modal .cell.unknown {
+      background: var(--sl-paper-2);
+      color: var(--sl-ink-2);
     }
     #ui .modal .tr-card {
       border: 0;
@@ -570,7 +711,7 @@ function injectSlimStyles() {
     input[type="range"] {
       -webkit-appearance: none;
       appearance: none;
-      height: 22px;
+      height: 24px;
       background: transparent;
       cursor: pointer;
     }
@@ -629,12 +770,13 @@ function injectSlimStyles() {
       transform: scale(1.16);
     }
 
-    /* 6-dot pastel accent picker */
+    /* Spot-adaptive + 6-dot pastel accent picker */
     .sl-accent-picker {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      padding: 5px 10px;
+      padding: 4px 10px;
       border-radius: 999px;
       background: var(--sl-wash);
     }
@@ -647,6 +789,23 @@ function injectSlimStyles() {
       text-align: right;
       margin-right: 2px;
       user-select: none;
+    }
+    .sl-accent-auto {
+      border: 0;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-family: var(--sl-ui-font);
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, .58);
+      color: var(--sl-ink-2);
+      cursor: pointer;
+      transition: transform .22s var(--sl-spring), background-color .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    .sl-accent-auto.on {
+      background: #ffffff;
+      color: var(--sl-accent);
+      box-shadow: 0 2px 6px -2px rgba(20, 42, 64, .18);
     }
     .sl-accent-dot {
       width: 16px;
@@ -687,6 +846,26 @@ function injectSlimStyles() {
     .sl-meter > i.apricot { background: var(--apricot); }
     .sl-meter > i.iris { background: var(--iris); }
 
+    @media (pointer: coarse) {
+      #ui .modal .x {
+        width: 44px;
+        height: 44px;
+      }
+      #ui .modal .btn,
+      #ui .modal .btn.sm,
+      #ui .aq-panel .btn,
+      #ui .aq-panel .btn.sm,
+      #ui .modal .seg button,
+      #ui .aq-panel .seg button,
+      #map .modes button {
+        min-height: 40px;
+        min-width: 44px;
+      }
+      input[type="range"] {
+        min-height: 40px;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: .01ms !important;
@@ -709,7 +888,9 @@ function refreshRangesIn(node) {
 
 export function initSlimUI() {
   if (typeof document === 'undefined') return;
-  committedAccent = readSavedAccent();
+  const saved = readSavedAccentState();
+  committedAccent = saved.accent;
+  accentLocked = saved.locked;
   applyRootAccent(committedAccent, false);
   injectSlimStyles();
 

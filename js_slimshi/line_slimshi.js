@@ -27,7 +27,7 @@
    direction at the tip. */
 
 import * as THREE from 'three';
-import { customNormalTex } from './customtex_slimshi.js';
+import { customNormalTex, customTexRecord } from './customtex_slimshi.js';
 
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const UPV = new THREE.Vector3(0, 1, 0);
@@ -202,18 +202,30 @@ function bandOf(sFromEnd, arr, o) {
   peBraidColor(sFromEnd, arr, o, BAND_OPTS);
 }
 
-let braidWeaveNormTex = null;
-function getBraidWeaveNormTex() {
-  if (!braidWeaveNormTex) {
-    braidWeaveNormTex = customNormalTex('line_pe8_braided_weave_normal_map', { repeat: [1, 1] });
+let braidWeaveAlbedoTex = null, braidWeaveNormTex = null, wetBeadRoughTex = null, wetBeadNormTex = null;
+function getLineMicroTexSet() {
+  if (!braidWeaveAlbedoTex) {
+    braidWeaveAlbedoTex = customTexRecord('line_pe12_braided_helical_weave_albedo', { srgb: true, clampEdge: false }).tex;
   }
-  return braidWeaveNormTex;
+  if (!braidWeaveNormTex) {
+    braidWeaveNormTex = customNormalTex('line_pe12_braided_helical_normal_map', { repeat: [1, 1] });
+  }
+  if (!wetBeadRoughTex) {
+    wetBeadRoughTex = customTexRecord('line_fluorocarbon_wet_waterbead_roughness', { srgb: false, clampEdge: false }).tex;
+  }
+  if (!wetBeadNormTex) {
+    wetBeadNormTex = customNormalTex('line_fluorocarbon_waterbead_meniscus_normal_map', { repeat: [1, 1] });
+  }
+  return { braidWeaveAlbedoTex, braidWeaveNormTex, wetBeadRoughTex, wetBeadNormTex };
 }
 
 function enhanceWetBraidLineMaterial(mat, cacheTag = 'water') {
-  const normTex = getBraidWeaveNormTex();
+  const { braidWeaveAlbedoTex: albTex, braidWeaveNormTex: normTex, wetBeadRoughTex: roughTex, wetBeadNormTex: beadNormTex } = getLineMicroTexSet();
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBraidAlbedo = { value: albTex };
     sh.uniforms.uBraidNorm = { value: normTex };
+    sh.uniforms.uWetBeadRough = { value: roughTex };
+    sh.uniforms.uWetBeadNorm = { value: beadNormTex };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float aArc;
@@ -231,24 +243,78 @@ vLineDist = length( mvPosition.xyz );
 }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
+uniform sampler2D uBraidAlbedo;
 uniform sampler2D uBraidNorm;
+uniform sampler2D uWetBeadRough;
+uniform sampler2D uWetBeadNorm;
 varying float vLineArc;
 varying float vLineDist;
 varying float vWetGlint;`)
       .replace('#include <opaque_fragment>', `{
-  // Close-up (< 2.2 m) 8-carrier PE braided weave detail + wet water-film sheen; fades to 0 at distance for zero shimmer
-  float closeFade = 1.0 - smoothstep( 0.28, 2.20, vLineDist );
+  // Close-up (< 2.4 m) 12-carrier UHMWPE helical weave + wet micro-waterbead meniscus glint; fades cleanly at distance
+  float closeFade = 1.0 - smoothstep( 0.26, 2.40, vLineDist );
   if ( closeFade > 0.005 ) {
-    vec3 bn = texture2D( uBraidNorm, vec2( fract( vLineArc * 145.0 ), 0.5 ) ).xyz * 2.0 - 1.0;
-    float carrierShade = 1.0 + bn.x * 0.11 * closeFade;
-    float carrierSpec = max( 0.0, bn.y ) * 0.09 * closeFade;
-    outgoingLight = outgoingLight * carrierShade + vec3( 0.94, 0.98, 1.0 ) * carrierSpec;
+    vec2 uvBraid = vec2( fract( vLineArc * 135.0 ), 0.5 );
+    vec3 ba = texture2D( uBraidAlbedo, uvBraid ).rgb;
+    vec3 bn = texture2D( uBraidNorm, uvBraid ).xyz * 2.0 - 1.0;
+    float weaveLum = mix( 1.0, clamp( ( ba.r + ba.g + ba.b ) * 0.48, 0.78, 1.18 ), 0.55 * closeFade );
+    float carrierShade = weaveLum * ( 1.0 + bn.x * 0.12 * closeFade );
+    float carrierSpec = max( 0.0, bn.y ) * 0.10 * closeFade;
+    vec2 uvBead = vec2( fract( vLineArc * 42.0 ), 0.5 );
+    float beadGloss = 1.0 - texture2D( uWetBeadRough, uvBead ).r;
+    vec3 wn = texture2D( uWetBeadNorm, uvBead ).xyz * 2.0 - 1.0;
+    float beadSpec = smoothstep( 0.86, 0.985, beadGloss ) * max( 0.0, wn.y * 0.6 + 0.4 ) * 0.14 * closeFade;
+    outgoingLight = outgoingLight * carrierShade + vec3( 0.94, 0.98, 1.0 ) * ( carrierSpec + beadSpec );
   }
   outgoingLight += vec3( 0.92, 0.97, 1.0 ) * vWetGlint * ( 0.45 + 0.55 * closeFade );
 }
 #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => `fida-pe8-wet-line-${cacheTag}-v1`;
+  mat.customProgramCacheKey = () => `fida-pe12-wet-line-${cacheTag}-v2`;
+  return mat;
+}
+
+export function enhanceWetMonoLineMaterial(mat, cacheTag = 'leader') {
+  const { wetBeadRoughTex: roughTex, wetBeadNormTex: beadNormTex } = getLineMicroTexSet();
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uWetBeadRough = { value: roughTex };
+    sh.uniforms.uWetBeadNorm = { value: beadNormTex };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float aArc;
+varying float vLineArc;
+varying float vLineDist;
+varying float vWetGlint;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+vLineArc = aArc;
+vLineDist = length( mvPosition.xyz );
+{
+  vec3 vDir = normalize( -mvPosition.xyz + vec3( 0.0, 0.0, 1e-5 ) );
+  vec3 skyDir = normalize( ( viewMatrix * vec4( 0.24, 0.92, 0.30, 0.0 ) ).xyz );
+  vec3 hDir = normalize( vDir + skyDir );
+  vWetGlint = pow( max( 0.0, hDir.y * 0.68 + 0.32 ), 16.0 ) * 0.16 + ( 1.0 - abs( vDir.y ) ) * 0.06;
+}`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uWetBeadRough;
+uniform sampler2D uWetBeadNorm;
+varying float vLineArc;
+varying float vLineDist;
+varying float vWetGlint;`)
+      .replace('#include <opaque_fragment>', `{
+  float closeFade = 1.0 - smoothstep( 0.22, 2.20, vLineDist );
+  if ( closeFade > 0.005 ) {
+    vec2 uvBead = vec2( fract( vLineArc * 46.0 ), 0.5 );
+    float beadGloss = 1.0 - texture2D( uWetBeadRough, uvBead ).r;
+    vec3 wn = texture2D( uWetBeadNorm, uvBead ).xyz * 2.0 - 1.0;
+    float meniscus = smoothstep( 0.84, 0.985, beadGloss ) * ( 0.45 + 0.55 * max( 0.0, wn.y ) ) * 0.22 * closeFade;
+    outgoingLight = outgoingLight * ( 1.0 + wn.x * 0.06 * closeFade ) + vec3( 0.95, 0.99, 1.0 ) * meniscus;
+  }
+  outgoingLight += vec3( 0.93, 0.98, 1.0 ) * vWetGlint * ( 0.50 + 0.50 * closeFade );
+}
+#include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => `fida-fc-wet-mono-${cacheTag}-v1`;
   return mat;
 }
 
@@ -806,6 +872,7 @@ export function createRodLine(rod, game, { color = 0xe8efe8, opacity = 0.8 } = {
   const rodTint = isFly ? new THREE.Color(color) : new THREE.Color(color).lerp(WHITE_C, 0.86);
   const rodLineMat = new THREE.LineBasicMaterial({ color: rodTint, vertexColors: true, transparent: true, opacity });
   if (!isFly) enhanceWetBraidLineMaterial(rodLineMat, 'rod');
+  else enhanceWetMonoLineMaterial(rodLineMat, 'flyrod');
   const mesh = new THREE.Line(geo, rodLineMat);
   mesh.frustumCulled = false;
   mesh.layers.set(1);                 // like the hardware: not in the water's mirror

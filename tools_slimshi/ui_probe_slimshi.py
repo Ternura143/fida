@@ -20,8 +20,10 @@ def opt(name, default):
         i = args.index(name); v = args[i + 1]; del args[i:i + 2]; return v
     return default
 
-OUT = Path(args[0]); OUT.mkdir(parents=True, exist_ok=True)
+OUT_OPT = opt('--out', None)
 URL = opt('--url', 'http://127.0.0.1:8843/?manual&dev=1')
+if 'manual' not in URL:
+    URL = URL + ('&' if '?' in URL else '?') + 'manual&dev=1'
 ALL = [(360, 640), (390, 844), (768, 1024), (1024, 600), (1024, 768), (1280, 600), (1280, 720), (1366, 768), (1920, 1080), (2560, 1440), (1600, 500)]
 sz = opt('--sizes', 'all')
 SIZES = ALL if sz == 'all' else [tuple(int(x) for x in s.split('x')) for s in sz.split(',')]
@@ -32,6 +34,8 @@ SCREENS = SCREENS_ALL if sc == 'all' else ([] if sc == 'none' else sc.split(',')
 hd = opt('--hud', 'tai,lure,sea,fly,ice')
 HUD = [] if hd == 'none' else hd.split(',')
 STAGES = opt('--stages', 'wait,bite,fightHi,fightLo,land').split(',')
+OUT = Path(OUT_OPT if OUT_OPT else (args[0] if args else './tmp_work_slimshi/ui_probe_slimshi'))
+OUT.mkdir(parents=True, exist_ok=True)
 SWIM = {'tai': 'reservoir', 'lure': 'reservoir', 'sea': 'harbor', 'fly': 'stream', 'ice': 'ice'}
 FISH = {'tai': ('crucian', 28), 'lure': ('bass', 45), 'sea': ('seabream', 50), 'fly': ('rainbow', 45), 'ice': ('perch', 30)}
 
@@ -180,6 +184,7 @@ SCREEN_JS = {
     'title': "U.clean(); F.ui.title()",
     'identity': "U.clean(); F.ui.identity()",
     'map': "U.clean(); F.ui.map()",
+    'spots': "U.clean(); F.ui.map()",
     'swim': "U.clean(); F.ui.go('reservoir','tai'); U.ticks(30)",
     'tackle': "U.clean(); if (!F.game.spotDef || F.ui.screen) F.ui.go('reservoir','tai'); F.ui.tackle()",
     'shop': "U.clean(); F.ui.shop()",
@@ -220,13 +225,37 @@ def sheet(paths, dst, cols=4, cw=480):
     S.save(dst)
 
 
+def launch_browser(p):
+    for channel in (None, 'chrome'):
+        for launch_args in (
+            ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=metal'],
+            ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+        ):
+            try:
+                b = p.chromium.launch(args=launch_args, **({'channel': channel} if channel else {}))
+            except Exception:
+                continue
+            pg = b.new_page()
+            try:
+                ok = pg.evaluate("() => !!(document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'))")
+            except Exception:
+                ok = False
+            finally:
+                pg.close()
+            if ok:
+                return b
+            b.close()
+    raise RuntimeError('No WebGL-capable Chromium/Chrome browser found')
+
+
 report = {}
 t0 = time.time()
 with sync_playwright() as p:
-    b = p.chromium.launch(args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+    b = launch_browser(p)
     for lang in LANGS:
         (OUT / lang).mkdir(exist_ok=True)
-        groups = [('touch', [s for s in SIZES if s[0] <= 768]), ('mouse', [s for s in SIZES if s[0] > 768])]
+        is_touch_size = lambda s: s[0] <= 768 or (s[0] <= 960 and s[1] <= 500)
+        groups = [('touch', [s for s in SIZES if is_touch_size(s)]), ('mouse', [s for s in SIZES if not is_touch_size(s)])]
         for kind, sizes in groups:
             if not sizes: continue
             ctx = b.new_context(viewport={'width': sizes[0][0], 'height': sizes[0][1]}, has_touch=kind == 'touch', is_mobile=kind == 'touch', device_scale_factor=1)

@@ -110,8 +110,8 @@ function buildCraftTimeline(st, dish) {
     },
     {
       key: 'finish',
-      titleZh: '第三式 · 热油激香',
-      promptZh: (dish && dish.finishCueZh) || '出锅瞬间轻按一下，让滚油沿着葱丝开香。',
+      titleZh: '第三式 · 滚油封香',
+      promptZh: (dish && dish.finishCueZh) || '出锅瞬间轻按一下，让滚油沿着葱丝激出满堂鲜香。',
       start: Math.max(5.4, d * 0.78),
       end: Math.max(d - 0.12, d * 0.94)
     }
@@ -1639,7 +1639,7 @@ function makeFish(c, { lookOverride = null } = {}) {
     const eye = !cornea && !fin && !isBody && ((m.color && m.color.getHex() === 0x0a0c0b) || (m.map && m.map.image && m.map.image.width <= 256 && !m.transmission));
     m.onBeforeCompile = (sh, r) => {
       if (swim) swim(sh, r);
-      sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uWet = CU.wet;
+      sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uCookWet = CU.wet;
       if (isBody) {
         /* the carcass: once the upper fillet is taken, the flank is cut down to the frame —
            the spine, the ribs fanning to the belly, a film of pink flesh left on the bone */
@@ -1672,7 +1672,7 @@ function makeFish(c, { lookOverride = null } = {}) {
       }
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-        uniform float uCook, uCrust, uBraise, uSteam, uFried, uSear, uWet; uniform vec3 uCookCol;
+        uniform float uCook, uCrust, uBraise, uSteam, uFried, uSear, uCookWet; uniform vec3 uCookCol;
         float ckBrH = 0.0, ckBrRough = 0.0, ckCrH = 0.0, ckCrRough = 0.7, ckCrSpot = 0.0;
         float ckH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float ckN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -1710,7 +1710,7 @@ function makeFish(c, { lookOverride = null } = {}) {
              sheen, and the scale relief catches the light instead of the flank reading as a
              moulded shell. uWet runs 1 raw to 0 cooked; the scale rows are taken from the
              fish's own map uv, so they sit on the real scales. */
-          if (uWet > 0.001) {
+          if (uCookWet > 0.001) {
             vec2 q = CKUV * vec2(150.0, 260.0);
             float sc = ckN(q) * 0.6 + ckN(q * 2.3 + 5.1) * 0.4;
             float fine = ckN(CKUV * vec2(700.0, 1400.0));
@@ -1718,7 +1718,7 @@ function makeFish(c, { lookOverride = null } = {}) {
             vec3 wet = diffuseColor.rgb * (0.9 + 0.2 * sc);
             wet = mix(wet, wet * vec3(0.86, 0.98, 0.96), 0.35);
             wet += vec3(0.012, 0.02, 0.019) * fine;
-            diffuseColor.rgb = mix(diffuseColor.rgb, wet, uWet);
+            diffuseColor.rgb = mix(diffuseColor.rgb, wet, uCookWet);
           }
           ` : ''}
           ${!eye ? `
@@ -1887,14 +1887,14 @@ function makeFish(c, { lookOverride = null } = {}) {
           }
           /* raw: the mucus film is wetter than any cooked surface, and only a live fish's
              skin is that slick; it dries as the fish is laid on the board */
-          if (uWet > 0.001) {
-            material.roughness = mix(material.roughness, 0.16, uWet * 0.55);
+          if (uCookWet > 0.001) {
+            material.roughness = mix(material.roughness, 0.16, uCookWet * 0.55);
             #ifdef USE_CLEARCOAT
-              material.clearcoat = mix(material.clearcoat, 1.0, uWet * 0.5);
+              material.clearcoat = mix(material.clearcoat, 1.0, uCookWet * 0.5);
             #endif
           }`);
     };
-    m.customProgramCacheKey = () => (cornea ? 'cook-cornea1' : fin ? 'cook-fin5' : isBody ? 'cook-body5' : eye ? 'cook-eye5' : 'cook-fish5');
+    m.customProgramCacheKey = () => (cornea ? 'cook-cornea2' : fin ? 'cook-fin6' : isBody ? 'cook-body6' : eye ? 'cook-eye6' : 'cook-fish6');
     m.userData.base = { cc: m.clearcoat || 0, ccr: m.clearcoatRoughness || 0, r: m.roughness, ir: m.iridescence || 0, op: m.opacity ?? 1, col: m.color ? m.color.clone() : null };
     // fins are marked so the cook tint can keep their membrane matte and dull while the skin glistens
     if (fin) m.userData.fin = true;
@@ -4413,9 +4413,9 @@ function kitchenPrep(L, FI) {
   const st = {
     look: 'prep', group: root, duration: 1e9,
     keys: [
-      { t: 0.0, at: [0.0, 0.04, 0.0], az: 0, el: 42, d: 0.95, fov: 34 },
-      { t: 5.0, at: [0.0, 0.04, 0.0], az: 6, el: 36, d: 0.78, fov: 33 },
-      { t: 30.0, at: [0.0, 0.04, 0.0], az: 12, el: 34, d: 0.72, fov: 33 }
+      { t: 0.0, at: [0.0, -0.06, 0.10], az: 0, el: 40, d: 0.96, fov: 34 },
+      { t: 5.0, at: [0.0, -0.06, 0.10], az: 6, el: 35, d: 0.82, fov: 33 },
+      { t: 30.0, at: [0.0, -0.06, 0.10], az: 12, el: 33, d: 0.76, fov: 33 }
     ],
     focus() { return V3(0, bt + 0.03, 0); },
     init(F) { F.pivot.position.set(0, bt + F.h / 2, -0.02); F.pivot.rotation.set(0, 0.06, 0); },
@@ -4583,7 +4583,7 @@ export function createCook(engine) {
   const pass = new CookPass(scene, camera);
   pass.configure(cookQuality(engine.quality, cookFastPath(engine)));
   // the engine rebuilds its composer on a quality change; follow its msaa and AO
-  bus.on('quality', (q) => { try { pass.configure(cookQuality(q, cookFastPath(engine, q))); } catch (_) { /* keep the last setting */ } });
+  const offQuality = bus.on('quality', (q) => { try { pass.configure(cookQuality(q, cookFastPath(engine, q))); } catch (_) { /* keep the last setting */ } });
   const drips = new Drips(scene, 160, { color: 0xdcecff, size: 0.0045, opacity: 0.9 });
   const finishSpark = new Drips(scene, 108, { color: 0xffdf98, size: 0.0055, opacity: 0.95, grav: 11.6 });
   const steam = new Steam(scene, 320);
@@ -4596,143 +4596,639 @@ export function createCook(engine) {
     su.uCam.value.set(camera.near, camera.far);
   }
 
+  const uiMount = (typeof document !== 'undefined' && document.getElementById('ui')) || document.body;
+
+  const cookStyle = document.createElement('style');
+  cookStyle.id = 'cook-ui-style-slimshi';
+  cookStyle.textContent = `
+    #cookui.hidden { display: none !important; }
+    #cookui:not(.hidden) { z-index: 42 !important; }
+
+    /* Stage 2 (choose): light Xuan-paper × pastel picker anchored in bottom ~48-50dvh */
+    #cookui.pick {
+      inset: auto 0 0 0 !important;
+      z-index: 42 !important;
+      max-height: min(50dvh, 464px) !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      gap: 8px !important;
+      padding: 10px 20px calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+      justify-content: flex-end;
+    }
+    #cookui.pick .ttl {
+      flex: 0 0 auto;
+      font-family: var(--serif, system-ui, sans-serif) !important;
+      font-size: clamp(13.5px, 1.5vw, 17.5px) !important;
+      font-weight: 600 !important;
+      line-height: 1.35 !important;
+      color: #182838 !important;
+      text-shadow: none !important;
+      background: rgba(252, 250, 245, 0.94) !important;
+      border: 1px solid rgba(24, 40, 56, 0.13) !important;
+      box-shadow: 0 8px 24px rgba(16, 32, 48, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+      backdrop-filter: blur(14px) saturate(1.15);
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      border-radius: 999px;
+      padding: 6px 18px;
+      max-width: min(920px, 95vw);
+      text-align: center;
+    }
+    #cookui.pick .cards {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: min(1100px, 100%) !important;
+      max-height: calc(min(50dvh, 464px) - 104px) !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      overscroll-behavior: contain;
+      padding: 4px 6px 8px !important;
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+      gap: 12px !important;
+    }
+    #cookui.pick .ck {
+      min-height: auto !important;
+      border-radius: 18px !important;
+      padding: 12px 14px 12px !important;
+      background: rgba(252, 250, 245, 0.94) !important;
+      border: 1px solid rgba(24, 40, 56, 0.12) !important;
+      box-shadow: 0 12px 30px rgba(16, 32, 48, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+      color: #182838 !important;
+      backdrop-filter: blur(14px) saturate(1.12);
+      -webkit-backdrop-filter: blur(14px) saturate(1.12);
+      overflow: visible;
+    }
+    #cookui.pick .ck:hover {
+      background: rgba(254, 252, 248, 0.97) !important;
+      border-color: rgba(181, 131, 46, 0.36) !important;
+      transform: none !important;
+      box-shadow: 0 14px 32px rgba(16, 32, 48, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.94) !important;
+    }
+    #cookui.pick .ck.five {
+      border-color: rgba(189, 138, 48, 0.48) !important;
+      box-shadow: 0 0 0 1px rgba(189, 138, 48, 0.18), 0 14px 32px rgba(16, 32, 48, 0.15) !important;
+    }
+    #cookui.pick .ck .ck-room-banner {
+      margin: -2px -2px 8px !important;
+      height: 52px !important;
+      border-radius: 12px !important;
+      border: 1px solid rgba(24, 40, 56, 0.08) !important;
+    }
+    #cookui.pick .ck b {
+      color: #182838 !important;
+      font-size: 20px !important;
+      font-weight: 600 !important;
+      line-height: 1.25;
+    }
+    #cookui.pick .ck .st {
+      color: #87560d !important;
+      font-size: 12.5px !important;
+      font-weight: 600;
+    }
+    #cookui.pick .ck p {
+      color: #33485c !important;
+      font-size: 12.5px !important;
+      line-height: 1.46 !important;
+      margin: 6px 0 0 !important;
+    }
+    #cookui.pick .ck .nodish {
+      color: #495d70 !important;
+      font-size: 12px !important;
+    }
+    #cookui.pick .dishes {
+      gap: 6px !important;
+      margin-top: 8px !important;
+    }
+    #cookui.pick .dish {
+      min-height: 44px !important;
+      width: 100%;
+      padding: 8px 11px !important;
+      border-radius: 13px !important;
+      background: linear-gradient(180deg, rgba(255, 253, 249, 0.95), rgba(243, 249, 246, 0.90)) !important;
+      border: 1px solid rgba(34, 98, 81, 0.20) !important;
+      color: #182838 !important;
+      box-shadow: 0 2px 8px rgba(16, 32, 48, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+    }
+    #cookui.pick .dish:hover {
+      background: linear-gradient(180deg, #effaf4, #ddf2e7) !important;
+      border-color: rgba(25, 108, 86, 0.45) !important;
+      transform: translateY(-1px) !important;
+      box-shadow: 0 6px 16px rgba(20, 82, 65, 0.12) !important;
+    }
+    #cookui.pick .dish .dn {
+      color: #182838 !important;
+      font-size: 16px !important;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+    #cookui.pick .dish .dish-buff {
+      color: #155845 !important;
+      font-size: 11.5px !important;
+      font-weight: 600;
+      line-height: 1.32;
+    }
+    #cookui.pick .dish small {
+      color: #364b5f !important;
+      font-size: 11px !important;
+      line-height: 1.35 !important;
+    }
+    #cookui.pick .dish-pic {
+      width: 54px !important;
+      height: 38px !important;
+      border-radius: 8px !important;
+      border: 1px solid rgba(24, 40, 56, 0.12) !important;
+    }
+    #cookui.pick .back {
+      flex: 0 0 auto;
+      min-height: 40px !important;
+      min-width: 148px;
+      margin-top: 0 !important;
+      padding: 8px 22px !important;
+      border-radius: 999px !important;
+      background: rgba(252, 250, 245, 0.95) !important;
+      color: #182838 !important;
+      border: 1px solid rgba(24, 40, 56, 0.16) !important;
+      box-shadow: 0 8px 22px rgba(16, 32, 48, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+      font-size: 14.5px !important;
+      font-weight: 600 !important;
+    }
+    #cookui.pick .back:hover {
+      background: #eef6fc !important;
+      color: #144878 !important;
+      border-color: rgba(22, 77, 130, 0.28) !important;
+    }
+
+    /* Stage 3 (cook): compact non-blocking TOP step pill */
+    #cookui.cooking {
+      inset: calc(14px + env(safe-area-inset-top, 0px)) 16px auto 16px !important;
+      padding: 0 !important;
+      max-height: none !important;
+      overflow: visible !important;
+      gap: 5px !important;
+      z-index: 42 !important;
+      pointer-events: none !important;
+    }
+    #cookui.cooking > * { pointer-events: none !important; }
+    #cookui.cooking .now {
+      background: rgba(252, 250, 245, 0.92) !important;
+      color: #182838 !important;
+      text-shadow: none !important;
+      border: 1px solid rgba(24, 40, 56, 0.12);
+      box-shadow: 0 8px 24px rgba(16, 32, 48, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(14px) saturate(1.15);
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      border-radius: 999px;
+      padding: 6px 18px;
+      font-size: clamp(16px, 2vw, 21px) !important;
+      line-height: 1.25;
+      align-items: center !important;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px !important;
+      max-width: min(740px, 94vw);
+      text-align: center;
+    }
+    #cookui.cooking .now .by { color: #33485c !important; font-size: 13px !important; }
+    #cookui.cooking .now .st { color: #87560d !important; font-size: 13px !important; }
+    #cookui.cooking .step {
+      background: rgba(252, 250, 245, 0.88);
+      color: #24384c !important;
+      text-shadow: none !important;
+      border: 1px solid rgba(24, 40, 56, 0.10);
+      box-shadow: 0 4px 14px rgba(16, 32, 48, 0.10);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-radius: 999px;
+      padding: 3px 14px;
+      min-height: 24px !important;
+      font-size: 13px !important;
+      line-height: 1.4;
+      max-width: min(680px, 92vw);
+      text-align: center;
+    }
+    #cookui.cooking .step:empty { display: none !important; }
+
+    /* Stage 4 (done): unobstructed Xuan-paper reward & exit card */
+    #cookui.done,
+    #cookui.cook-done-panel {
+      inset: auto 0 0 0 !important;
+      z-index: 43 !important;
+      padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+      max-height: min(72dvh, 480px) !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      justify-content: flex-end !important;
+    }
+    #cookui.done .cook-reward-card,
+    #cookui.cook-done-panel .cook-reward-card {
+      width: min(640px, 94vw) !important;
+      max-width: min(640px, 94vw) !important;
+      padding: 18px 20px 16px !important;
+      border-radius: 22px !important;
+      background: linear-gradient(180deg, rgba(254, 252, 248, 0.97), rgba(247, 243, 235, 0.95)) !important;
+      border: 1px solid rgba(24, 40, 56, 0.13) !important;
+      box-shadow: 0 22px 54px rgba(14, 28, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.94) !important;
+      backdrop-filter: blur(16px) saturate(1.15);
+      -webkit-backdrop-filter: blur(16px) saturate(1.15);
+      color: #182838 !important;
+      pointer-events: auto !important;
+    }
+    #cookui.done .cr-head b { color: #182838 !important; font-size: 18.5px !important; }
+    #cookui.done .cr-desc { color: #155845 !important; font-size: 13px !important; font-weight: 600; }
+    #cookui.done .cook-tasting-badge {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 12px;
+      margin: 0 0 13px;
+      padding: 8px 13px;
+      border-radius: 13px;
+      background: linear-gradient(90deg, rgba(251, 243, 224, 0.92), rgba(238, 248, 243, 0.92));
+      border: 1px solid rgba(181, 131, 46, 0.25);
+      font-family: var(--serif, system-ui, sans-serif);
+      line-height: 1.35;
+    }
+    #cookui.done .cook-tasting-lead {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #784b08;
+    }
+    #cookui.done .cook-tasting-sub {
+      font-size: 12px;
+      font-weight: 600;
+      color: #2c4356;
+    }
+    #cookui.done .cr-acts {
+      display: grid !important;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) !important;
+      gap: 10px !important;
+    }
+    #cookui.done .cr-acts .btn {
+      min-height: 44px !important;
+      width: 100%;
+      padding: 10px 14px !important;
+      font-size: 14.5px !important;
+      line-height: 1.3 !important;
+      border-radius: 14px !important;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    /* Compact low-profile bottom bar for Stage 3 (cook) ONLY */
+    #cook-craft-hud {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      z-index: 41;
+      display: none;
+      pointer-events: none;
+      color: #182838;
+      font: 500 13.5px/1.35 var(--serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+    }
+    #cook-craft-hud .cook-craft-bar {
+      pointer-events: auto;
+      max-width: min(860px, 96vw);
+      margin: 0 auto;
+      background: linear-gradient(180deg, rgba(253, 251, 246, 0.94), rgba(245, 240, 231, 0.91));
+      border: 1px solid rgba(24, 40, 56, 0.13);
+      box-shadow: 0 16px 42px rgba(16, 32, 48, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(16px) saturate(1.15);
+      -webkit-backdrop-filter: blur(16px) saturate(1.15);
+      border-radius: 20px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #cook-craft-hud .cook-craft-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 40px;
+    }
+    #cook-craft-hud .cook-craft-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #cook-craft-hud .cook-craft-chip {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(23, 104, 83, 0.10);
+      border: 1px solid rgba(23, 104, 83, 0.20);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #155845;
+      white-space: nowrap;
+    }
+    #cook-craft-hud .cook-craft-stage-title {
+      flex: 0 0 auto;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: #182838;
+      white-space: nowrap;
+    }
+    #cook-craft-hud .cook-craft-stage-prompt {
+      min-width: 0;
+      flex: 1 1 auto;
+      font-size: 12.5px;
+      color: #364b5f;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #cook-craft-hud .cook-craft-modes {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #cook-craft-hud .cook-craft-pill-btn {
+      appearance: none;
+      min-height: 40px;
+      min-width: 68px;
+      padding: 0 11px;
+      border-radius: 12px;
+      border: 1px solid rgba(24, 40, 56, 0.14);
+      background: rgba(255, 255, 255, 0.84);
+      color: #2b4054;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background .15s ease, color .15s ease, border-color .15s ease, transform .12s ease;
+    }
+    #cook-craft-hud .cook-craft-pill-btn:hover {
+      background: #f0f7fc;
+      color: #154572;
+    }
+    #cook-craft-hud .cook-craft-pill-btn[data-active="1"] {
+      background: linear-gradient(180deg, #e2f5ec, #cdebe0);
+      border-color: rgba(23, 104, 83, 0.38);
+      color: #114f3e;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+    }
+    #cook-craft-hud .cook-craft-pill-btn.skip {
+      background: linear-gradient(180deg, #fbf3e2, #f4e4c3);
+      border-color: rgba(181, 131, 46, 0.34);
+      color: #6d4306;
+    }
+    #cook-craft-hud .cook-craft-pill-btn.skip:hover {
+      background: linear-gradient(180deg, #fdf6e8, #f7e9cb);
+      color: #563302;
+    }
+    #cook-craft-hud .cook-craft-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+    }
+    #cook-craft-hud .cook-craft-meter-col {
+      flex: 1 1 200px;
+      min-width: 150px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    #cook-craft-hud .cook-craft-meters { display: block; }
+    #cook-craft-hud .cook-craft-meter {
+      position: relative;
+      height: 15px;
+      border-radius: 999px;
+      background: rgba(24, 40, 56, 0.10);
+      overflow: hidden;
+      border: 1px solid rgba(24, 40, 56, 0.09);
+    }
+    #cook-craft-hud .cook-craft-zone {
+      position: absolute;
+      top: 1px;
+      bottom: 1px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(64, 178, 138, 0.38), rgba(36, 156, 118, 0.62));
+      box-shadow: 0 0 10px rgba(36, 156, 118, 0.22);
+    }
+    #cook-craft-hud .cook-craft-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(242, 184, 64, 0.62), rgba(217, 96, 44, 0.74));
+    }
+    #cook-craft-hud .cook-craft-cursor {
+      position: absolute;
+      top: -1px;
+      bottom: -1px;
+      width: 9px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #ffffff, #f0c265);
+      box-shadow: 0 0 0 1.5px rgba(24, 40, 56, 0.32), 0 0 12px rgba(235, 165, 52, 0.45);
+    }
+    #cook-craft-hud .cook-craft-subline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      line-height: 1.2;
+      min-width: 0;
+    }
+    #cook-craft-hud .cook-craft-feedback {
+      font-weight: 600;
+      color: #5b4628;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #cook-craft-hud .cook-craft-tip {
+      flex: 0 0 auto;
+      color: #495d70;
+      white-space: nowrap;
+    }
+    #cook-craft-hud .cook-craft-scores {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    #cook-craft-hud .cook-craft-score-pill {
+      display: inline-flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 4px;
+      padding: 5px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.76);
+      border: 1px solid rgba(24, 40, 56, 0.10);
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+    #cook-craft-hud .cook-craft-score-pill i {
+      font-style: normal;
+      color: #495d70;
+    }
+    #cook-craft-hud .cook-craft-score-pill b {
+      font-size: 13px;
+      font-weight: 700;
+      color: #182838;
+    }
+    #cook-craft-hud .cook-craft-cta {
+      flex: 0 0 auto;
+      appearance: none;
+      min-height: 42px;
+      min-width: 146px;
+      padding: 0 15px;
+      border-radius: 13px;
+      border: 0;
+      background: linear-gradient(180deg, #1f6c57, #165242);
+      color: #f7fffb;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: .02em;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(22, 82, 66, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      transition: transform .12s ease, filter .15s ease;
+    }
+    #cook-craft-hud .cook-craft-cta:hover { filter: brightness(1.06); }
+    #cook-craft-hud .cook-craft-cta:active { transform: scale(0.97); }
+
+    @media (max-width: 960px) {
+      #cookui.pick .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+    }
+    @media (max-height: 640px) {
+      #cookui.pick { padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important; gap: 6px !important; }
+      #cookui.pick .cards { max-height: calc(min(50dvh, 464px) - 92px) !important; }
+      #cookui.pick .ck p { display: none !important; }
+      #cookui.pick .ck .ck-room-banner { height: 42px !important; margin-bottom: 6px !important; }
+    }
+    @media (max-width: 720px) {
+      #cookui.pick { padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px)) !important; }
+      #cookui.pick .cards { grid-template-columns: minmax(0, 1fr) !important; }
+      #cookui.pick .ck p { display: none !important; }
+      #cook-craft-hud {
+        left: 8px;
+        right: 8px;
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      }
+      #cook-craft-hud .cook-craft-bar {
+        padding: 9px 11px;
+        gap: 6px;
+        border-radius: 18px;
+      }
+      #cook-craft-hud .cook-craft-top {
+        flex-wrap: wrap;
+        min-height: 0;
+        gap: 6px;
+      }
+      #cook-craft-hud .cook-craft-chip { display: none; }
+      #cook-craft-hud .cook-craft-stage-prompt { display: none; }
+      #cook-craft-hud .cook-craft-head { flex: 1 1 100%; justify-content: space-between; }
+      #cook-craft-hud .cook-craft-modes {
+        order: 3;
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr 1.15fr;
+        gap: 6px;
+      }
+      #cook-craft-hud .cook-craft-pill-btn {
+        width: 100%;
+        min-width: 0;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      #cook-craft-hud .cook-craft-main {
+        flex-wrap: wrap;
+        gap: 7px;
+        min-height: 0;
+      }
+      #cook-craft-hud .cook-craft-scores {
+        order: -1;
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 5px;
+      }
+      #cook-craft-hud .cook-craft-score-pill { padding: 3px 4px; font-size: 11px; }
+      #cook-craft-hud .cook-craft-score-pill b { font-size: 12px; }
+      #cook-craft-hud .cook-craft-meter-col { min-width: 120px; flex: 1 1 140px; }
+      #cook-craft-hud .cook-craft-tip { display: none; }
+      #cook-craft-hud .cook-craft-cta {
+        min-width: 126px;
+        padding: 0 12px;
+        font-size: 12.5px;
+      }
+    }
+  `;
+  (document.head || document.documentElement).appendChild(cookStyle);
+
   /* The preparation card: the cook module owns it, so a first load shows what it is doing
      without the UI having to know about the kitchen's own files. It lives over the pass. */
   const prepping = document.createElement('div');
   prepping.id = 'cook-prep';
   prepping.setAttribute('aria-live', 'polite');
-  prepping.style.cssText = 'position:fixed;inset:0;display:none;place-items:center;z-index:40;pointer-events:none;font:500 15px/1.5 system-ui,sans-serif;color:#2c2620;text-shadow:0 1px 0 rgba(255,255,255,.6)';
-  prepping.innerHTML = '<div style="background:rgba(250,246,240,.92);border-radius:14px;padding:16px 26px;box-shadow:0 10px 34px rgba(40,26,14,.18);letter-spacing:.02em">正在备料…</div>';
-  document.body.appendChild(prepping);
+  prepping.style.cssText = 'position:fixed;inset:0;display:none;place-items:center;z-index:40;pointer-events:none;font:500 15px/1.5 system-ui,sans-serif;color:#182838;text-shadow:0 1px 0 rgba(255,255,255,.7)';
+  prepping.innerHTML = '<div style="background:rgba(252,250,245,.94);border:1px solid rgba(24,40,56,.12);border-radius:16px;padding:16px 26px;box-shadow:0 12px 34px rgba(16,32,48,.16);letter-spacing:.02em">正在备料…</div>';
+  uiMount.appendChild(prepping);
 
   const R = {
     pass, scene, camera, state: 'idle', t: 0, active: false, fading: false,
-    station: null, rigKey: null, c: null, item: null, onReady: null, onDone: null,
+    station: null, rigKey: null, c: null, item: null, dish: null, onReady: null, onDone: null,
     readyFired: false, doneFired: false, orbit: 0, orbitV: 0, COOKS, THREE,
     lights: { key, fill, rim, hemi }, arms
   };
 
   const craftHud = document.createElement('div');
   craftHud.id = 'cook-craft-hud';
-  craftHud.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:41;display:none;pointer-events:none;color:#2f2418;font:500 14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
   craftHud.innerHTML = `
-    <style>
-      #cook-craft-hud .cook-craft-shell{max-width:1220px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(290px,.78fr);gap:14px;align-items:end}
-      #cook-craft-hud .cook-craft-panel{pointer-events:auto;background:linear-gradient(180deg,rgba(251,247,240,.9),rgba(243,235,223,.78));border:1px solid rgba(126,93,61,.16);box-shadow:0 18px 55px rgba(49,31,16,.16),inset 0 1px 0 rgba(255,255,255,.52);backdrop-filter:blur(16px) saturate(1.05);border-radius:24px;padding:16px 18px}
-      #cook-craft-hud .cook-craft-stack{display:grid;gap:14px}
-      #cook-craft-hud .cook-craft-kicker{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:#9e7d57}
-      #cook-craft-hud .cook-craft-title{font-size:24px;line-height:1.15;font-weight:700;color:#2a2017}
-      #cook-craft-hud .cook-craft-sub{margin-top:4px;color:#6b5a48}
-      #cook-craft-hud .cook-craft-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.56);border:1px solid rgba(126,93,61,.12);font-size:12px;color:#7a624b}
-      #cook-craft-hud .cook-craft-fast{justify-self:end}
-      #cook-craft-hud .cook-craft-choice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:12px}
-      #cook-craft-hud .cook-craft-card{padding:14px;border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(248,242,233,.88));border:1px solid rgba(126,93,61,.12);display:grid;gap:8px;min-height:188px}
-      #cook-craft-hud .cook-craft-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-      #cook-craft-hud .cook-craft-card-title{font-size:18px;font-weight:700;color:#2b2118}
-      #cook-craft-hud .cook-craft-card-kitchen{font-size:12px;color:#8b6d4f}
-      #cook-craft-hud .cook-craft-badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid rgba(126,93,61,.08);background:rgba(255,255,255,.58)}
-      #cook-craft-hud .cook-craft-tags{display:flex;flex-wrap:wrap;gap:6px}
-      #cook-craft-hud .cook-craft-tag{padding:4px 10px;border-radius:999px;background:rgba(141,176,168,.14);color:#51665e;font-size:12px}
-      #cook-craft-hud .cook-craft-mini{font-size:12px;color:#6c5a48}
-      #cook-craft-hud .cook-craft-button{appearance:none;border:0;border-radius:14px;padding:11px 14px;background:linear-gradient(180deg,#8f6c46,#7a5735);color:#fff7ef;font-weight:700;letter-spacing:.02em;cursor:pointer;box-shadow:0 10px 24px rgba(98,63,29,.22)}
-      #cook-craft-hud .cook-craft-button.alt{background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(240,232,221,.96));color:#6e5438;border:1px solid rgba(126,93,61,.14);box-shadow:none}
-      #cook-craft-hud .cook-craft-button[data-active="1"]{background:linear-gradient(180deg,#6e8f74,#5a7a60);color:#f7fff7}
-      #cook-craft-hud .cook-craft-run{display:grid;gap:12px}
-      #cook-craft-hud .cook-craft-run-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-      #cook-craft-hud .cook-craft-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-      #cook-craft-hud .cook-craft-stage{padding:14px 14px 12px;border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.48),rgba(246,239,229,.92));border:1px solid rgba(126,93,61,.10);display:grid;gap:10px}
-      #cook-craft-hud .cook-craft-stage-title{font-size:18px;font-weight:700;color:#2d2219}
-      #cook-craft-hud .cook-craft-stage-prompt{font-size:13px;color:#6a5847}
-      #cook-craft-hud .cook-craft-meters{display:grid;gap:8px}
-      #cook-craft-hud .cook-craft-meter{position:relative;height:18px;border-radius:999px;background:rgba(118,86,56,.10);overflow:hidden;border:1px solid rgba(118,86,56,.08)}
-      #cook-craft-hud .cook-craft-zone{position:absolute;top:2px;bottom:2px;border-radius:999px;background:linear-gradient(90deg,rgba(143,196,171,.32),rgba(116,188,157,.54));box-shadow:0 0 12px rgba(92,152,132,.18)}
-      #cook-craft-hud .cook-craft-cursor{position:absolute;top:-2px;bottom:-2px;width:10px;border-radius:999px;background:linear-gradient(180deg,#fffdfa,#e7c585);box-shadow:0 0 0 2px rgba(255,255,255,.65),0 0 16px rgba(245,182,89,.35)}
-      #cook-craft-hud .cook-craft-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,rgba(242,184,64,.55),rgba(217,96,44,.68))}
-      #cook-craft-hud .cook-craft-cta{appearance:none;border:0;border-radius:16px;padding:12px 16px;background:linear-gradient(180deg,#2f3c33,#3d5a48);color:#f8fff8;font-weight:700;letter-spacing:.04em;cursor:pointer;box-shadow:0 12px 28px rgba(44,68,53,.28)}
-      #cook-craft-hud .cook-craft-hint{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#776655}
-      #cook-craft-hud .cook-craft-feedback{min-height:20px;font-size:13px;font-weight:700;color:#7f633e}
-      #cook-craft-hud .cook-craft-score-grid{display:grid;gap:10px}
-      #cook-craft-hud .cook-craft-metric{padding:12px;border-radius:16px;background:rgba(255,255,255,.42);border:1px solid rgba(126,93,61,.10);display:grid;gap:6px}
-      #cook-craft-hud .cook-craft-metric-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
-      #cook-craft-hud .cook-craft-metric-label{font-size:13px;color:#7b654d}
-      #cook-craft-hud .cook-craft-metric-value{font-size:19px;font-weight:700;color:#2e2319}
-      #cook-craft-hud .cook-craft-metric-bar{height:8px;border-radius:999px;background:rgba(118,86,56,.10);overflow:hidden}
-      #cook-craft-hud .cook-craft-metric-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#8fc4ab,#f0b04c)}
-      #cook-craft-hud .cook-craft-metric-note{font-size:12px;color:#796754}
-      #cook-craft-hud .cook-craft-result{padding:14px;border-radius:18px;background:linear-gradient(180deg,rgba(250,246,240,.85),rgba(242,233,220,.94));border:1px solid rgba(126,93,61,.12);display:grid;gap:8px}
-      #cook-craft-hud .cook-craft-result-title{font-size:20px;font-weight:700;color:#2b2017}
-      #cook-craft-hud .cook-craft-result-sub{font-size:13px;color:#6b5a48}
-      #cook-craft-hud .cook-craft-result-row{display:flex;flex-wrap:wrap;gap:8px}
-      #cook-craft-hud .cook-craft-result-pill{padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.56);border:1px solid rgba(126,93,61,.10);font-size:12px;color:#6f5940}
-      @media (max-width: 980px){
-        #cook-craft-hud{left:10px !important;right:10px !important;bottom:calc(10px + env(safe-area-inset-bottom,0px)) !important}
-        #cook-craft-hud .cook-craft-shell{grid-template-columns:1fr}
-        #cook-craft-hud .cook-craft-run-head{flex-direction:column}
-        #cook-craft-hud .cook-craft-actions{justify-content:flex-start}
-      }
-    </style>
-    <div class="cook-craft-shell">
-      <div class="cook-craft-stack">
-        <section class="cook-craft-panel">
-          <div class="cook-craft-run-head">
-            <div>
-              <div class="cook-craft-kicker">宋韵备菜席单</div>
-              <div class="cook-craft-title" data-role="choice-title"></div>
-              <div class="cook-craft-sub" data-role="choice-sub"></div>
-            </div>
-            <div class="cook-craft-chip cook-craft-fast" data-role="fast-badge"></div>
-          </div>
-          <div class="cook-craft-choice-list" data-role="choice-list"></div>
-        </section>
-        <section class="cook-craft-panel cook-craft-run">
-          <div class="cook-craft-run-head">
-            <div>
-              <div class="cook-craft-kicker">主厨微交互</div>
-              <div class="cook-craft-title" data-role="dish-title"></div>
-              <div class="cook-craft-sub" data-role="dish-sub"></div>
-            </div>
-            <div class="cook-craft-actions">
-              <button class="cook-craft-button alt" data-cook-action="assist">顺手提鲜</button>
-              <button class="cook-craft-button alt" data-cook-action="auto">主厨代劳</button>
-            </div>
-          </div>
-          <div class="cook-craft-stage">
-            <div class="cook-craft-stage-title" data-role="stage-title"></div>
-            <div class="cook-craft-stage-prompt" data-role="stage-prompt"></div>
-            <div class="cook-craft-meters">
-              <div class="cook-craft-meter" data-role="timing-meter"><span class="cook-craft-zone" data-role="timing-zone"></span><span class="cook-craft-cursor" data-role="timing-cursor"></span></div>
-              <div class="cook-craft-meter" data-role="heat-meter"><span class="cook-craft-zone" data-role="heat-zone"></span><span class="cook-craft-fill" data-role="heat-fill"></span><span class="cook-craft-cursor" data-role="heat-cursor"></span></div>
-            </div>
-            <button class="cook-craft-cta" data-cook-action="stage-press"></button>
-            <div class="cook-craft-hint"><span data-role="stage-tip-left"></span><span data-role="stage-tip-right"></span></div>
-            <div class="cook-craft-feedback" data-role="feedback"></div>
-          </div>
-        </section>
+    <div class="cook-craft-bar">
+      <div class="cook-craft-top">
+        <div class="cook-craft-head">
+          <span class="cook-craft-chip" data-role="chef-badge">名厨掌勺</span>
+          <strong class="cook-craft-stage-title" data-role="stage-title">第一式 · 运刀改花</strong>
+          <span class="cook-craft-stage-prompt" data-role="stage-prompt"></span>
+        </div>
+        <div class="cook-craft-modes">
+          <button type="button" class="cook-craft-pill-btn" data-cook-action="assist">顺手提鲜</button>
+          <button type="button" class="cook-craft-pill-btn" data-cook-action="auto">主厨代劳</button>
+          <button type="button" class="cook-craft-pill-btn skip" data-cook-action="skip-to-done">直接出锅 ›</button>
+        </div>
       </div>
-      <section class="cook-craft-panel">
-        <div class="cook-craft-kicker">主厨品鉴小笺</div>
-        <div class="cook-craft-score-grid">
-          <div class="cook-craft-metric" data-metric="knife"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">刀工</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
-          <div class="cook-craft-metric" data-metric="fire"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">火候</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
-          <div class="cook-craft-metric" data-metric="freshness"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">鲜度</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
-          <div class="cook-craft-metric" data-metric="aroma"><div class="cook-craft-metric-head"><span class="cook-craft-metric-label">色香</span><span class="cook-craft-metric-value">80</span></div><div class="cook-craft-metric-bar"><div class="cook-craft-metric-fill"></div></div><div class="cook-craft-metric-note"></div></div>
+      <div class="cook-craft-main">
+        <div class="cook-craft-meter-col">
+          <div class="cook-craft-meters">
+            <div class="cook-craft-meter" data-role="timing-meter"><span class="cook-craft-zone" data-role="timing-zone"></span><span class="cook-craft-cursor" data-role="timing-cursor"></span></div>
+            <div class="cook-craft-meter" data-role="heat-meter" style="display:none"><span class="cook-craft-zone" data-role="heat-zone"></span><span class="cook-craft-fill" data-role="heat-fill"></span><span class="cook-craft-cursor" data-role="heat-cursor"></span></div>
+          </div>
+          <div class="cook-craft-subline">
+            <span class="cook-craft-feedback" data-role="feedback"></span>
+            <span class="cook-craft-tip" data-role="stage-tip-right"></span>
+          </div>
         </div>
-        <div class="cook-craft-result" data-role="result-box">
-          <div class="cook-craft-result-title" data-role="result-title"></div>
-          <div class="cook-craft-result-sub" data-role="result-sub"></div>
-          <div class="cook-craft-result-row" data-role="result-pills"></div>
+        <div class="cook-craft-scores">
+          <span class="cook-craft-score-pill" data-metric="knife"><i data-role="m-label">刀工</i><b>82</b></span>
+          <span class="cook-craft-score-pill" data-metric="fire"><i data-role="m-label">火候</i><b>80</b></span>
+          <span class="cook-craft-score-pill" data-metric="freshness"><i data-role="m-label">鲜度</i><b>88</b></span>
+          <span class="cook-craft-score-pill" data-metric="aroma"><i data-role="m-label">色香</i><b>80</b></span>
         </div>
-      </section>
+        <button type="button" class="cook-craft-cta" data-cook-action="stage-press">轻点落刀 (空格)</button>
+      </div>
     </div>`;
-  document.body.appendChild(craftHud);
+  uiMount.appendChild(craftHud);
   const HUD = {
     root: craftHud,
-    choiceTitle: craftHud.querySelector('[data-role="choice-title"]'),
-    choiceSub: craftHud.querySelector('[data-role="choice-sub"]'),
-    choiceList: craftHud.querySelector('[data-role="choice-list"]'),
-    fastBadge: craftHud.querySelector('[data-role="fast-badge"]'),
-    dishTitle: craftHud.querySelector('[data-role="dish-title"]'),
-    dishSub: craftHud.querySelector('[data-role="dish-sub"]'),
+    chefBadge: craftHud.querySelector('[data-role="chef-badge"]'),
     stageTitle: craftHud.querySelector('[data-role="stage-title"]'),
     stagePrompt: craftHud.querySelector('[data-role="stage-prompt"]'),
     timingMeter: craftHud.querySelector('[data-role="timing-meter"]'),
@@ -4745,15 +5241,12 @@ export function createCook(engine) {
     cta: craftHud.querySelector('[data-cook-action="stage-press"]'),
     assistBtn: craftHud.querySelector('[data-cook-action="assist"]'),
     autoBtn: craftHud.querySelector('[data-cook-action="auto"]'),
-    tipLeft: craftHud.querySelector('[data-role="stage-tip-left"]'),
+    skipBtn: craftHud.querySelector('[data-cook-action="skip-to-done"]'),
     tipRight: craftHud.querySelector('[data-role="stage-tip-right"]'),
     feedback: craftHud.querySelector('[data-role="feedback"]'),
-    metricCards: [...craftHud.querySelectorAll('[data-metric]')],
-    resultTitle: craftHud.querySelector('[data-role="result-title"]'),
-    resultSub: craftHud.querySelector('[data-role="result-sub"]'),
-    resultPills: craftHud.querySelector('[data-role="result-pills"]')
+    metricCards: [...craftHud.querySelectorAll('[data-metric]')]
   };
-  function setCraftPulse(text, color = '#7f633e') {
+  function setCraftPulse(text, color = '#6e4b1f') {
     if (!R.craft) return;
     R.craft.feedback = text;
     R.craft.feedbackColor = color;
@@ -4859,90 +5352,87 @@ export function createCook(engine) {
       feedbackT: 0
     };
   }
-  function choiceCards() {
-    if (!R.c) return [];
-    const fishZh = speciesLabel(R.c, 'zh');
-    const fishEn = speciesLabel(R.c, 'en');
-    const look = lookOf(R.c);
-    const out = [];
-    for (const cook of COOKS) {
-      for (const dish of dishesFor(R.c, cook.key, look)) {
-        const guide = dishAffinityOf(dish, R.c, { kitchen: cook.key, look });
-        const buff = dishBuffOf(dish, R.c, { kitchen: cook.key, stars: Math.ceil(guide.projectedStars), potency: guide.flavorPremiumMul });
-        out.push({ cook, dish, guide, buff, title: dishName(dish, R.c, 'zh', fishZh, fishEn, look) });
-      }
-    }
-    out.sort((a, b) => b.guide.score - a.guide.score || b.guide.projectedStars - a.guide.projectedStars);
-    return out.slice(0, 4);
+  function injectDoneTastingBadge(res = null) {
+    if (typeof document === 'undefined') return;
+    const card = document.querySelector('#cookui.done .cook-reward-card, #cookui.cook-done-panel .cook-reward-card');
+    if (!card) return;
+    const view = res || (R.craft && R.craft.result) || buildCraftResult();
+    if (!view) return;
+    const prev = card.querySelector('.cook-tasting-badge');
+    if (prev) prev.remove();
+    const zh = !(profile && profile.settings && profile.settings.lang === 'en');
+    const m = view.metrics || { knife: 84, fire: 84, freshness: 88, aroma: 84 };
+    const badge = document.createElement('div');
+    badge.className = 'cook-tasting-badge';
+    const lead = document.createElement('span');
+    lead.className = 'cook-tasting-lead';
+    lead.textContent = zh
+      ? `★ ${view.stars >= 5 ? '五星出锅' : '四星出锅'} · 综合 ${view.overall} 分`
+      : `★ ${view.stars}-Star Dish · Score ${view.overall}`;
+    const sub = document.createElement('span');
+    sub.className = 'cook-tasting-sub';
+    sub.textContent = zh
+      ? `刀工 ${Math.round(m.knife)} · 火候 ${Math.round(m.fire)} · 鲜度 ${Math.round(m.freshness)} · 色香 ${Math.round(m.aroma)}`
+      : `Knife ${Math.round(m.knife)} · Heat ${Math.round(m.fire)} · Fresh ${Math.round(m.freshness)} · Aroma ${Math.round(m.aroma)}`;
+    badge.append(lead, sub);
+    const acts = card.querySelector('.cr-acts');
+    if (acts) card.insertBefore(badge, acts);
+    else card.appendChild(badge);
   }
-  function renderChoiceHud(force = false) {
-    if (!R.c) return;
-    const cards = choiceCards();
-    const fresh = freshnessOf(R.c);
-    const sig = cards.map((x) => `${x.cook.key}:${x.dish.id}:${x.guide.score}`).join('|');
-    if (!force && sig === R.choiceHudSig) return;
-    R.choiceHudSig = sig;
-    HUD.choiceTitle.textContent = `${speciesLabel(R.c)}今日可做`;
-    HUD.choiceSub.textContent = `${fresh.labelZh} · ${fresh.descZh}`;
-    HUD.fastBadge.textContent = R.fastPath ? 'fastPath · 轻量厨房' : '主厨满配';
-    HUD.choiceList.innerHTML = cards.map(({ cook, dish, guide, buff, title }) => `
-      <article class="cook-craft-card">
-        <div class="cook-craft-card-top">
-          <div>
-            <div class="cook-craft-card-title">${title}</div>
-            <div class="cook-craft-card-kitchen">${cook.zh} · 预估 ${starRow(Math.round(guide.projectedStars))}</div>
-          </div>
-          <span class="cook-craft-badge" style="color:${guide.fitTone};background:${guide.fitTone}18">${guide.fitLabelZh}</span>
-        </div>
-        <div class="cook-craft-tags">${guide.flavorTagsZh.slice(0, 4).map((tag) => `<span class="cook-craft-tag">${tag}</span>`).join('')}</div>
-        <div class="cook-craft-mini">${guide.fitSummaryZh}</div>
-        <div class="cook-craft-mini">刀工: ${dish.knifeWorkZh}</div>
-        <div class="cook-craft-mini">火候: ${dish.heatRuleZh}</div>
-        <div class="cook-craft-result-row">
-          <span class="cook-craft-result-pill">鲜味溢价 ${(guide.flavorPremiumMul).toFixed(2)}x</span>
-          <span class="cook-craft-result-pill">金币 +${pct(guide.coinBonus)}</span>
-          <span class="cook-craft-result-pill">亲密 +${pct(guide.kinshipBonus)}</span>
-        </div>
-        <div class="cook-craft-mini">${buff.descZh}</div>
-        <button class="cook-craft-button" data-cook-action="pick-dish" data-k="${cook.key}" data-dish="${dish.id}">交给${cook.zh}</button>
-      </article>`).join('');
-  }
-  function syncMetric(card, value, note, tint = '#8fc4ab') {
+  const offCookDone = bus.on('cook-done', (_k, _c, _d, res) => {
+    HUD.root.style.display = 'none';
+    const r = res || (R.craft && R.craft.result);
+    if (typeof queueMicrotask === 'function') queueMicrotask(() => injectDoneTastingBadge(r));
+    else Promise.resolve().then(() => injectDoneTastingBadge(r));
+  });
+  function syncMetricPill(pill, label, value) {
+    if (!pill) return;
     const n = Math.max(0, Math.min(100, Math.round(value)));
-    card.querySelector('.cook-craft-metric-value').textContent = `${n}`;
-    card.querySelector('.cook-craft-metric-fill').style.width = `${n}%`;
-    card.querySelector('.cook-craft-metric-fill').style.background = `linear-gradient(90deg, ${tint}, #f0b04c)`;
-    card.querySelector('.cook-craft-metric-note').textContent = note;
+    const lbl = pill.querySelector('[data-role="m-label"]');
+    const val = pill.querySelector('b');
+    if (lbl && lbl.textContent !== label) lbl.textContent = label;
+    if (val) val.textContent = `${n}`;
   }
   function updateCookHud() {
     const C = R.craft;
     if (!C || !R.dish) return;
-    const fishZh = speciesLabel(R.c, 'zh');
-    const fishEn = speciesLabel(R.c, 'en');
-    const look = lookOf(R.c);
-    const dishTitle = dishName(R.dish, R.c, 'zh', fishZh, fishEn, look);
+    const zh = !(profile && profile.settings && profile.settings.lang === 'en');
     const stage = C.stage;
-    HUD.fastBadge.textContent = R.fastPath ? 'fastPath · 已停重型 AO' : '宋韵满配';
-    HUD.dishTitle.textContent = dishTitle;
-    HUD.dishSub.textContent = C.guide ? `${C.guide.fitLabelZh} · ${C.guide.soulZh}` : (R.dish.soulZh || '');
+    const stageKey = stage ? stage.key : 'idle';
+    if (HUD.chefBadge) {
+      HUD.chefBadge.textContent = zh
+        ? (C.mode === 'auto' ? '名厨掌勺' : stageKey === 'fire' ? '文武火候台' : stageKey === 'finish' ? '滚油封香台' : '名厨案台')
+        : (C.mode === 'auto' ? 'Master Chef' : stageKey === 'fire' ? 'Wok Heat' : stageKey === 'finish' ? 'Sizzle Seal' : 'Chef Station');
+    }
     HUD.assistBtn.dataset.active = C.mode === 'assist' ? '1' : '0';
     HUD.autoBtn.dataset.active = C.mode === 'auto' ? '1' : '0';
-    HUD.stageTitle.textContent = stage ? stage.titleZh : '主厨正在收势';
-    HUD.stagePrompt.textContent = stage ? stage.promptZh : '不操作也会优雅收尾，品鉴席卡稍后展开。';
-    HUD.feedback.textContent = C.feedbackT > 0 ? C.feedback : (C.mode === 'auto' ? '主厨代劳中，保底四星稳出。' : '顺手点按/长按即可提鲜，不操作也不会卡流程。');
-    HUD.feedback.style.color = C.feedbackColor || '#7f633e';
-    HUD.tipLeft.textContent = stage && stage.key === 'fire' ? '按住升温 / 松手稳火' : '点按鼠标或空格';
-    HUD.tipRight.textContent = stage && stage.key === 'fire' ? '甜区越久，火候越稳' : '踩中甜区可冲五星';
-    HUD.cta.textContent = stage && stage.key === 'fire'
-      ? (C.mode === 'auto' ? '主厨稳火中' : (C.input.down ? '松手稳火' : '按住控火'))
-      : stage && stage.key === 'finish'
-        ? (C.finish.done ? '滚油已激香' : '看准时机一泼封香')
-        : stage && stage.key === 'knife'
-          ? '轻点落刀'
-          : '主厨收势中';
-    HUD.timingMeter.style.display = stage && stage.key !== 'fire' ? 'block' : 'none';
-    HUD.heatMeter.style.display = stage && stage.key === 'fire' ? 'block' : 'none';
-    if (stage && stage.key === 'fire') {
+    HUD.assistBtn.textContent = zh ? '顺手提鲜' : 'Chef Assist';
+    HUD.autoBtn.textContent = zh ? '主厨代劳' : 'Auto Cook';
+    if (HUD.skipBtn) HUD.skipBtn.textContent = zh ? '直接出锅 ›' : 'Skip ›';
+    HUD.stageTitle.textContent = stage
+      ? (zh ? stage.titleZh : (stageKey === 'knife' ? 'Stage 1 · Knife Score' : stageKey === 'fire' ? 'Stage 2 · Wok Heat' : 'Stage 3 · Hot Oil Seal'))
+      : (zh ? '收汁装盘中' : 'Plating Dish');
+    HUD.stagePrompt.textContent = stage
+      ? (zh ? stage.promptZh : (stageKey === 'fire' ? 'Hold Space or button to raise heat into the jade sweet zone.' : 'Tap Space or button inside the jade sweet zone.'))
+      : (zh ? '火候已足，主厨正在利落收汁装盘。' : 'Finishing glaze and plating.');
+    const defaultFb = C.mode === 'auto'
+      ? (zh ? '主厨代劳掌勺中，保底四星稳出' : 'Chef auto-tending — 4-star floor guaranteed')
+      : (zh ? '顺手点按或空格即可提鲜，不操作也稳出' : 'Tap/hold Space to boost flavor — 4-star floor');
+    HUD.feedback.textContent = C.feedbackT > 0 ? C.feedback : defaultFb;
+    HUD.feedback.style.color = C.feedbackT > 0 ? (C.feedbackColor || '#6e4b1f') : '#4e3d28';
+    HUD.tipRight.textContent = stageKey === 'fire'
+      ? (zh ? '甜区越久火候越稳' : 'Stay in jade zone')
+      : (zh ? '踩中甜区冲五星' : 'Hit jade zone for 5★');
+    HUD.cta.textContent = stageKey === 'fire'
+      ? (C.mode === 'auto' ? (zh ? '主厨稳火中' : 'Chef Tending') : (C.input.down ? (zh ? '松手稳火 (空格)' : 'Release (Space)') : (zh ? '按住控火 (空格)' : 'Hold Heat (Space)')))
+      : stageKey === 'finish'
+        ? (C.finish.done ? (zh ? '滚油已封香 ✓' : 'Aroma Sealed ✓') : (C.mode === 'auto' ? (zh ? '主厨封香中' : 'Chef Sealing') : (zh ? '一泼封香 (空格)' : 'Splash Oil (Space)')))
+        : stageKey === 'knife'
+          ? (C.mode === 'auto' ? (zh ? '主厨运刀中' : 'Chef Slicing') : (zh ? '轻点落刀 (空格)' : 'Tap to Slice (Space)'))
+          : (zh ? '收汁装盘中…' : 'Plating…');
+    HUD.timingMeter.style.display = stageKey !== 'fire' ? 'block' : 'none';
+    HUD.heatMeter.style.display = stageKey === 'fire' ? 'block' : 'none';
+    if (stageKey === 'fire') {
       const z0 = (C.fire.zone[0] || 0.5) * 100;
       const z1 = (C.fire.zone[1] || 0.7) * 100;
       HUD.heatZone.style.left = `${z0}%`;
@@ -4950,51 +5440,29 @@ export function createCook(engine) {
       HUD.heatFill.style.width = `${Math.max(4, C.fire.heat * 100)}%`;
       HUD.heatCursor.style.left = `${Math.max(0, Math.min(96, C.fire.heat * 100 - 2))}%`;
     } else {
-      const cursor = stage && stage.key === 'finish' ? C.finish.cursor : C.knife.cursor;
+      const cursor = stageKey === 'finish' ? C.finish.cursor : C.knife.cursor;
       HUD.timingZone.style.left = '46%';
       HUD.timingZone.style.width = '14%';
       HUD.timingCursor.style.left = `${Math.max(0, Math.min(96, cursor * 100 - 2))}%`;
     }
-    const metricData = [
-      { key: 'knife', value: C.metrics.knife, note: craftMetricNote(C.metrics.knife, '薄如蝉翼', '刀路清秀'), tint: '#98c6aa' },
-      { key: 'fire', value: C.metrics.fire, note: craftMetricNote(C.metrics.fire, '文武得法', '锅气正稳'), tint: '#f0a84a' },
-      { key: 'freshness', value: C.metrics.freshness, note: C.freshness ? C.freshness.labelZh : '当令入席', tint: '#8eb8d8' },
-      { key: 'aroma', value: C.metrics.aroma, note: craftMetricNote(C.metrics.aroma, '满堂回甘', '香气已起'), tint: '#d8b274' }
-    ];
-    HUD.metricCards.forEach((card, i) => syncMetric(card, metricData[i].value, metricData[i].note, metricData[i].tint));
-    const liveScore = craftScoreOf(C);
-    const view = (R.state === 'done' ? (C.result || buildCraftResult()) : null);
-    if (view) {
-      HUD.resultTitle.textContent = `${view.titleZh} · ${view.starText}`;
-      HUD.resultSub.textContent = `综合 ${view.overall} 分 · ${view.freshnessLabel} · ${view.buff.descZh}`;
-      HUD.resultPills.innerHTML = `
-        <span class="cook-craft-result-pill">鲜味溢价 ${view.premiumMul.toFixed(2)}x</span>
-        <span class="cook-craft-result-pill">金币 +${pct(view.coinBonus)}</span>
-        <span class="cook-craft-result-pill">亲密 +${pct(view.kinshipBonus)}</span>
-        <span class="cook-craft-result-pill">刀工 ${view.metrics.knife} / 火候 ${view.metrics.fire}</span>`;
-    } else {
-      HUD.resultTitle.textContent = `${craftTierTitle(liveScore)} · ${starRow(liveScore >= 95 ? 5 : 4)}`;
-      HUD.resultSub.textContent = `当前预估 ${liveScore} 分 · 不操作也保底四星，顺手追甜区可冲极品。`;
-      HUD.resultPills.innerHTML = `
-        <span class="cook-craft-result-pill">预估鲜味 ${(C.guide ? C.guide.flavorPremiumMul : 1.08).toFixed(2)}x</span>
-        <span class="cook-craft-result-pill">金币 +${pct((C.guide && C.guide.coinBonus) || 0.12)}</span>
-        <span class="cook-craft-result-pill">亲密 +${pct((C.guide && C.guide.kinshipBonus) || 0.10)}</span>`;
-    }
+    const labels = zh ? ['刀工', '火候', '鲜度', '色香'] : ['Knife', 'Heat', 'Fresh', 'Aroma'];
+    const vals = [C.metrics.knife, C.metrics.fire, C.metrics.freshness, C.metrics.aroma];
+    HUD.metricCards.forEach((pill, i) => syncMetricPill(pill, labels[i], vals[i]));
   }
-  function syncHud(force = false) {
-    if (!pass.enabled || (R.state === 'idle' && !R.fading)) { HUD.root.style.display = 'none'; return; }
-    if (R.state === 'prep') { HUD.root.style.display = 'none'; return; }
+  function syncHud() {
+    if (!pass.enabled || !R.active || R.state !== 'cook') {
+      HUD.root.style.display = 'none';
+      return;
+    }
     HUD.root.style.display = 'block';
-    if (R.state === 'choose') renderChoiceHud(force);
-    if (R.state === 'cook' || R.state === 'done') updateCookHud();
+    updateCookHud();
   }
   function updateCraft(dt) {
-    if ((R.state !== 'cook' && R.state !== 'done') || !R.station || !R.dish) { syncHud(false); return; }
+    if ((R.state !== 'cook' && R.state !== 'done') || !R.station || !R.dish) { syncHud(); return; }
     if (!R.craft || R.craft.sessionKey !== `${R.rigKey}:${R.dish.id}:${R.c && R.c.id ? R.c.id : 'catch'}:${R.c && R.c.q != null ? R.c.q : 'q'}`) resetCraftSession();
     if (R.state === 'done') {
       buildCraftResult();
-      updateCookHud();
-      syncHud(false);
+      syncHud();
       return;
     }
     const C = R.craft;
@@ -5002,7 +5470,7 @@ export function createCook(engine) {
     if (stage && stage.key !== C.stageKey) {
       C.stage = stage;
       C.stageKey = stage.key;
-      setCraftPulse(stage.titleZh, stage.key === 'fire' ? '#b9672f' : '#7f633e');
+      setCraftPulse(stage.titleZh, stage.key === 'fire' ? '#a6541e' : '#5e4526');
       try {
         if (stage.key === 'fire') sfx.cookSizzle && sfx.cookSizzle(0.46);
         else if (stage.key === 'finish') sfx.cookSizzle && sfx.cookSizzle(0.40);
@@ -5021,9 +5489,9 @@ export function createCook(engine) {
         C.knife.hits++;
         C.knife.quality = Math.max(C.knife.quality, q);
         try { sfx.cookSlice && sfx.cookSlice(0.42 + q * 0.72); } catch (_) { /* no audio */ }
-        if (q > 0.82) setCraftPulse('刀工如神 · 薄如蝉翼', '#96712a');
-        else if (q > 0.45) setCraftPulse('刀路稳准，纹理开花', '#6c835d');
-        else setCraftPulse('主厨轻轻收刀，保住了鱼身纹理', '#8e6d4d');
+        if (q > 0.82) setCraftPulse('刀工如神 · 薄如蝉翼', '#7c5210');
+        else if (q > 0.45) setCraftPulse('刀路稳准，纹理开花', '#1b6b57');
+        else setCraftPulse('主厨轻轻收刀，保住了鱼身纹理', '#6e4b1f');
       }
       const autoFloor = C.mode === 'auto' ? 84 : 80;
       C.metrics.knife = Math.max(autoFloor, Math.min(100, Math.round(autoFloor + C.knife.hits * 3 + C.knife.quality * 16)));
@@ -5058,9 +5526,9 @@ export function createCook(engine) {
         C.finish.done = true;
         C.finish.quality = clamp(1 - Math.abs(C.finish.cursor - 0.53) / 0.10);
         try { sfx.cookSizzle && sfx.cookSizzle(0.55 + C.finish.quality * 0.65); } catch (_) { /* no audio */ }
-        if (C.finish.quality > 0.84) setCraftPulse('滚油激香 · 满堂回甘', '#a96e24');
-        else if (C.finish.quality > 0.45) setCraftPulse('香气立起，主厨稳稳收尾', '#7b6a48');
-        else setCraftPulse('主厨代劳封香，稳稳装盘', '#8e6d4d');
+        if (C.finish.quality > 0.84) setCraftPulse('滚油封香 · 满堂回甘', '#7c5210');
+        else if (C.finish.quality > 0.45) setCraftPulse('香气立起，主厨稳稳收尾', '#1b6b57');
+        else setCraftPulse('主厨代劳封香，稳稳装盘', '#6e4b1f');
         emitOilBurst(0.75 + C.finish.quality * 0.9);
       }
       const autoFloor = C.mode === 'auto' ? 84 : 80;
@@ -5069,8 +5537,7 @@ export function createCook(engine) {
     if (!stage && C.timeline.length && R.t > C.timeline[C.timeline.length - 1].end) buildCraftResult();
     if (C.feedbackT > 0) C.feedbackT = Math.max(0, C.feedbackT - dt);
     pass.compMat.uniforms.uWarm.value = (R.lookWarm || 0) + warmBoost;
-    updateCookHud();
-    syncHud(false);
+    syncHud();
   }
   craftHud.addEventListener('pointerdown', (ev) => {
     const btn = ev.target.closest('[data-cook-action]');
@@ -5079,7 +5546,6 @@ export function createCook(engine) {
     if (action === 'stage-press') {
       ev.preventDefault();
       if (R.craft && R.state === 'cook') { R.craft.input.tap = true; R.craft.input.down = true; }
-      return;
     }
   });
   craftHud.addEventListener('click', (ev) => {
@@ -5087,13 +5553,17 @@ export function createCook(engine) {
     if (!btn) return;
     const action = btn.getAttribute('data-cook-action');
     if (action === 'assist') {
-      if (R.craft) { R.craft.mode = 'assist'; setCraftPulse('主厨提点在侧，顺手即可提鲜。', '#5f7c63'); updateCookHud(); }
+      if (R.craft) { R.craft.mode = 'assist'; setCraftPulse('主厨提点在侧，顺手即可提鲜。', '#1b6b57'); updateCookHud(); }
     } else if (action === 'auto') {
-      if (R.craft) { R.craft.mode = 'auto'; R.craft.input.down = false; setCraftPulse('主厨代劳接手，保底四星稳出。', '#7f633e'); updateCookHud(); }
-    } else if (action === 'pick-dish') {
-      const k = btn.getAttribute('data-k');
-      const dishId = btn.getAttribute('data-dish');
-      if (k && dishId) R.choose(k, R.onDone, dishId);
+      if (R.craft) { R.craft.mode = 'auto'; R.craft.input.down = false; setCraftPulse('主厨代劳接手，保底四星稳出。', '#6e4b1f'); updateCookHud(); }
+    } else if (action === 'skip-to-done') {
+      ev.preventDefault();
+      if (R.state === 'cook') {
+        if (R.craft) R.craft.input.down = false;
+        R.t = Math.max(R.t, (R.station && R.station.duration ? R.station.duration - 0.05 : 16));
+        setCraftPulse('主厨利落收汁，即刻出锅装盘！', '#1b6b57');
+        updateCookHud();
+      }
     }
   });
   const onCraftPointerUp = () => { if (R.craft) R.craft.input.down = false; };
@@ -5290,11 +5760,17 @@ export function createCook(engine) {
       R.prep = { t: 0, state: 'loading' };
       const jobs = [preloadCookAssets()];
       if (cookHandsEnabled()) jobs.push(preloadChefHands(), arms.ensureLoaded());
-      assetsPromise = Promise.all(jobs).then(() => {
+      const fullLoad = Promise.all(jobs).then(() => {
         R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' };
-        // the hands were built before the skin arrived: every rig keeps its own clock
+        if (R.state === 'choose' && R.c) {
+          try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep current */ }
+        }
         return R;
       }).catch(() => { R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' }; return R; });
+      assetsPromise = Promise.race([
+        fullLoad,
+        new Promise((resolve) => setTimeout(() => { R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' }; resolve(R); }, 4200))
+      ]);
     }
     return assetsPromise;
   }
@@ -5312,7 +5788,8 @@ export function createCook(engine) {
   R.show = (c, onReady) => {
     try {
       R.c = c && typeof c === 'object' ? c : { id: 'crucian', kind: 'fish', weightKg: 1, lengthCm: 28, q: 0 };
-      R.onReady = onReady || null; R.readyFired = false; R.doneFired = false;
+      R.onReady = onReady || null; R.onDone = null; R.readyFired = false; R.doneFired = false;
+      HUD.root.style.display = 'none';
       /* not fetched yet: a short preparation screen, then the kitchen itself. The pass comes
          up at once, filled with the room behind a soft white card, and the picker fires when
          the textures and hands are in and the prep room is built with them. */
@@ -5327,7 +5804,7 @@ export function createCook(engine) {
           if (R.state !== 'prep' || !R.c) return;
           openPrep(R.onReady);
           // the textures arrived after the prep room may have been built: rebuild it with them
-          setTimeout(() => { if (R.state === 'choose') { try { build('prep', R.c); R.state = 'choose'; } catch (_) { /* keep it */ } } }, 60);
+          setTimeout(() => { if (R.state === 'choose') { try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep it */ } } }, 60);
         });
         return;
       }
@@ -5335,6 +5812,7 @@ export function createCook(engine) {
     } catch (e) {
       console.warn('cook: show failed', e);
       R.state = 'idle';
+      HUD.root.style.display = 'none';
     }
   };
   function openPrep(onReady) {
@@ -5347,7 +5825,7 @@ export function createCook(engine) {
     pass.enabled = true;
     pass.amount = Math.min(pass.amount, 0.0);
     bus.emit('cook-prepared', R.c);
-    syncHud(true);
+    syncHud();
   }
 
   /* k: the kitchen; dishId: which of its dishes (optional: its first for this catch). A kitchen
@@ -5366,7 +5844,35 @@ export function createCook(engine) {
       build(k, R.c, dishId);
       R.state = 'cook'; R.doneFired = false; R.stepI = -1;
       R.active = true; R.fading = false; pass.enabled = true;
-      syncHud(true);
+      /* Belt-and-suspenders safety: if R.choose is called directly while #cookui is still in .pick,
+         cleanly transition #cookui into the compact top .cooking banner so picker cards never linger. */
+      if (typeof document !== 'undefined') {
+        const cookUi = document.getElementById('cookui');
+        if (cookUi && cookUi.classList.contains('pick')) {
+          const zh = !(profile && profile.settings && profile.settings.lang === 'en');
+          const fishZh = speciesLabel(R.c, 'zh'), fishEn = speciesLabel(R.c, 'en');
+          const ck = COOKS.find((q) => q.key === k) || COOKS[0];
+          const dTitle = R.dish ? dishName(R.dish, R.c, zh ? 'zh' : 'en', fishZh, fishEn, look) : (zh ? ck.zh : ck.en);
+          cookUi.className = 'cooking';
+          cookUi.innerHTML = '';
+          const nowEl = document.createElement('div');
+          nowEl.className = 'now';
+          nowEl.textContent = dTitle;
+          const byEl = document.createElement('span');
+          byEl.className = 'by';
+          byEl.textContent = zh ? ck.zh : ck.en;
+          const stEl = document.createElement('span');
+          stEl.className = 'st';
+          stEl.textContent = '★'.repeat(ck.stars || 4);
+          nowEl.append(byEl, stEl);
+          const stepEl = document.createElement('div');
+          stepEl.className = 'step';
+          cookUi.append(nowEl, stepEl);
+          const hudEl = document.getElementById('hud');
+          if (hudEl) hudEl.classList.add('cooking');
+        }
+      }
+      syncHud();
     } catch (e) {
       console.warn('cook: choose failed', e);
     }
@@ -5386,9 +5892,9 @@ export function createCook(engine) {
 
   R.hide = () => {
     prepping.style.display = 'none';
-    if (!pass.enabled) { R.state = 'idle'; syncHud(true); return; }
+    if (!pass.enabled) { R.state = 'idle'; syncHud(); return; }
     R.active = false; R.fading = true; R.state = 'idle';
-    syncHud(true);
+    syncHud();
   };
 
   R.update = (dt, inp) => {
@@ -5397,7 +5903,7 @@ export function createCook(engine) {
     dt = Math.min(0.05, Math.max(0.0005, dt || 0.016));
     /* the preparation screen: the pass stays closed until the kitchen exists, so the frame
        behind the card is the live world, not black */
-    if (R.state === 'prep' && !R.station) { R.prep = R.prep || { t: 0 }; R.prep.t += dt; syncHud(false); return; }
+    if (R.state === 'prep' && !R.station) { R.prep = R.prep || { t: 0 }; R.prep.t += dt; syncHud(); return; }
     pass.amount = damp(pass.amount, R.active ? 1 : 0, R.active ? 3.2 : 6, dt);
     /* the kitchen has its own film speed: the swim's exposure follows the sun (half at noon,
        more than double at night), which would make the same dish bright at noon and grey at
@@ -5449,8 +5955,18 @@ export function createCook(engine) {
     }
     if (R.state === 'cook' && R.t >= st.duration) {
       R.state = 'done';
+      syncHud();
       const result = buildCraftResult();
-      if (!R.doneFired) { R.doneFired = true; try { if (sfx.cookPlate) sfx.cookPlate(result && result.stars ? result.stars : 4); else sfx.chime(); } catch (_) { /* no audio */ } if (R.onDone) { try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ } } }
+      if (!R.doneFired) {
+        R.doneFired = true;
+        try { if (sfx.cookPlate) sfx.cookPlate(result && result.stars ? result.stars : 4); else sfx.chime(); } catch (_) { /* no audio */ }
+        if (R.onDone) {
+          try { R.onDone(R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* caller */ }
+        } else {
+          try { bus.emit('cook-done', R.rigKey, R.c, R.dish && R.dish.id, result); } catch (_) { /* no listener */ }
+        }
+        injectDoneTastingBadge(result);
+      }
     }
     applyCam(R.t, dt);
     if (!cookHandsEnabled()) {
@@ -5541,6 +6057,9 @@ export function createCook(engine) {
   };
 
   R.dispose = () => {
+    try { if (typeof offQuality === 'function') offQuality(); } catch (_) {}
+    try { if (typeof offCookDone === 'function') offCookDone(); } catch (_) {}
+    cookStyle.remove();
     prepping.remove();
     craftHud.remove();
     window.removeEventListener('pointerup', onCraftPointerUp, true);

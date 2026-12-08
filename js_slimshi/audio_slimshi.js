@@ -951,11 +951,24 @@ export const sfx = {
     if (!ctx) return;
     const p = finClamp(power, 0.05, 1.5, 0.85);
     const t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(148 + p * 18, t);
-    o.frequency.exponentialRampToValueAtTime(48, t + 0.18);
-    const g = ctx.createGain(); env(g, t, 0.002, 0.46 * p, 0.20);
-    o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.25);
+    // Quiet, crisp boxwood & washi-paper seal-stamp tap (highpassed >= 230 Hz, zero < 90 Hz boom)
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 230;
+    hp.connect(sfxBus);
+    const s = noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.5;
+    bp.frequency.setValueAtTime(1080 + p * 220, t);
+    bp.frequency.exponentialRampToValueAtTime(620, t + 0.036);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
+    const nG = ctx.createGain(); env(nG, t, 0.0012, 0.038 * p, 0.038);
+    s.connect(bp); bp.connect(lp); lp.connect(nG); nG.connect(hp);
+    s.start(t); s.stop(t + 0.065);
+    const o = ctx.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(360 + p * 40, t);
+    o.frequency.exponentialRampToValueAtTime(225, t + 0.042);
+    const wLp = ctx.createBiquadFilter(); wLp.type = 'lowpass'; wLp.frequency.value = 1350;
+    const wG = ctx.createGain(); env(wG, t, 0.0015, 0.045 * p, 0.044);
+    o.connect(wLp); wLp.connect(wG); wG.connect(hp);
+    o.start(t); o.stop(t + 0.07);
   },
   coin() {
     if (!ctx) return;
@@ -1167,7 +1180,7 @@ const fight = { on: false, paid: 0, tension: 0, lineKg: 1, near: 0, t: 0, behavi
 const rig = { reel: 'spin', size: 1, line: 'braid' };
 let liveModeId = 'tai', lastWhipAt = -10, lastStrikeBusAt = -10, lastSliceAccentAt = -10;
 let vBad = 0, paidPrev = 0, payRate = 0, vSmooth = 0, panSmooth = 0, panPrev = 0;
-let excite = 0, creakT = 0, duckCur = 1, heartPhase = 0, sliceMix = 0, aeolianMix = 0;
+let excite = 0, creakT = 0, duckCur = 1, sliceMix = 0, aeolianMix = 0;
 let headshakePulse = 0, headshakeBurst = 0, reversalDip = 0, panRatePrev = 0, panDirPrev = 0;
 const nodes = {};
 
@@ -1920,22 +1933,7 @@ export function updateAudio(dtRaw) {
     duckCur = target;
   }
 
-  /* Heartbeat when the line is close to parting */
-  if (cont.heart > 0.05) {
-    heartPhase += dt * (1.1 + cont.heart * 0.9);
-    if (heartPhase > 1) {
-      heartPhase -= 1;
-      for (const [d, k] of [[0, 1], [0.16, 0.7]]) {
-        const t = now + d;
-        const o = ctx.createOscillator(); o.type = 'sine';
-        o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
-        const g = ctx.createGain(); env(g, t, 0.004, 0.2 * cont.heart * k, 0.14);
-        o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.2);
-      }
-    }
-  } else {
-    heartPhase = 0.8;
-  }
+  /* cont.heart intentionally silent: fights rely on physical drag ratchets, rod creaks, and line shear */
 }
 
 let dragAcc = 0, runT = 0, vPrev = 0, cutT = 0, boilT = 0, behPrev = null, loadPrev = 0;

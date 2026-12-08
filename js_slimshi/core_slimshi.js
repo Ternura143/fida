@@ -678,18 +678,29 @@ export function createEngine(canvas, qualityName = 'medium') {
   /* pip: { camera, center:[x,y], radius, prepare(), restore() } or null */
   /* Transmission (a lure's clear lip, soft plastic, the ice wall) makes three draw every opaque
      object a second time into a refraction buffer: one small clear part doubled the frame.
-     Below 'high' such a material is drawn as plain see-through instead. */
+     Below 'high', low-transmission translucent plastics/organics stay solid & depth-sorted, while
+     only true clear glass/lips (> 0.42) become high-opacity depth-writing transparent. */
   const swapped = new WeakSet();
   function swapOneTransmission(o) {
     const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of mats) {
       if (!m || !(m.transmission > 0) || swapped.has(m)) continue;
       swapped.add(m);
+      if (m._origTransparent === undefined) m._origTransparent = !!m.transparent;
       const t = m.transmission;
       m.transmission = 0;
-      m.transparent = true;
-      m.opacity = Math.min(m.opacity, 1 - t * 0.55);
-      m.depthWrite = m.opacity > 0.8;
+      if (t <= 0.42) {
+        if (!m._origTransparent) {
+          m.transparent = false;
+          m.opacity = 1;
+          m.depthWrite = true;
+        }
+        m.roughness = Math.max(0.08, (m.roughness || 0.25) * 0.9);
+      } else {
+        m.transparent = true;
+        m.opacity = Math.max(0.72, Math.min(m.opacity, 1 - t * 0.28));
+        m.depthWrite = true;
+      }
       m.needsUpdate = true;
     }
   }
@@ -804,6 +815,30 @@ export function createInput(target) {
     input.nx = (input.x / r.width) * 2 - 1;
     input.ny = -((input.y / r.height) * 2 - 1);
   };
+  const syncMouseButtons = (buttons) => {
+    if (input.lock) {
+      if ((buttons & 1) === 0) input.down = false;
+      if ((buttons & 2) === 0) input.right = false;
+      return;
+    }
+    const wantLeft = (buttons & 1) !== 0;
+    const wantRight = (buttons & 2) !== 0;
+    if (wantLeft && !input.down) {
+      input.down = true;
+      input.pressed = true;
+      input.downTime = performance.now();
+    } else if (!wantLeft && input.down) {
+      input.down = false;
+      input.released = true;
+    }
+    if (wantRight && !input.right) {
+      input.right = true;
+      input.rightPressed = true;
+    } else if (!wantRight && input.right) {
+      input.right = false;
+      input.rightReleased = true;
+    }
+  };
   target.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') setTouchMode(false);
     else if (e.pointerType === 'touch') setTouchMode(true);
@@ -818,10 +853,13 @@ export function createInput(target) {
       }
       primaryTouchId = e.pointerId;
       input.canvasTouchAt = performance.now() * 0.001;
+      setPos(e);
+      input.down = true; input.pressed = true; input.downTime = performance.now();
+    } else {
+      setPos(e);
+      const fallback = (input.down ? 1 : 0) | (input.right ? 2 : 0) | (e.button === 2 ? 2 : 1);
+      syncMouseButtons((typeof e.buttons === 'number' && e.buttons !== 0) ? e.buttons : fallback);
     }
-    setPos(e);
-    if (e.button === 2) { input.right = true; input.rightPressed = true; }
-    else { input.down = true; input.pressed = true; input.downTime = performance.now(); }
     try { target.setPointerCapture(e.pointerId); } catch (_) { /* old browsers */ }
   });
   target.addEventListener('pointermove', (e) => {
@@ -836,9 +874,10 @@ export function createInput(target) {
     }
     const px = input.x, py = input.y;
     setPos(e);
+    if (e.pointerType === 'mouse' && typeof e.buttons === 'number') syncMouseButtons(e.buttons);
     if (input.down || input.right) { input.dx += input.x - px; input.dy += input.y - py; }
   });
-  const up = (e) => {
+  target.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') {
       touchPts.delete(e.pointerId);
       if (input.gestureLock || (primaryTouchId !== null && e.pointerId !== primaryTouchId)) {
@@ -846,12 +885,46 @@ export function createInput(target) {
         return;
       }
       primaryTouchId = null;
+      if (input.down && !input.lock) input.released = true;
+      input.down = false;
+      return;
     }
-    if (e.button === 2) { if (input.right) input.rightReleased = true; input.right = false; }
-    else { if (input.down) input.released = true; input.down = false; }
-  };
-  target.addEventListener('pointerup', up);
-  target.addEventListener('pointercancel', up);
+    if (e.pointerType === 'mouse' && typeof e.buttons === 'number') {
+      const mask = (!e.isTrusted && e.buttons === 0)
+        ? (((input.down ? 1 : 0) | (input.right ? 2 : 0)) & ~(e.button === 2 ? 2 : 1))
+        : e.buttons;
+      syncMouseButtons(mask);
+    } else if (typeof e.buttons === 'number' && e.buttons !== 0) {
+      syncMouseButtons(e.buttons);
+    } else if (e.button === 2) {
+      if (input.right && !input.lock) input.rightReleased = true;
+      input.right = false;
+    } else {
+      if (input.down && !input.lock) input.released = true;
+      input.down = false;
+    }
+  });
+  target.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') {
+      touchPts.delete(e.pointerId);
+      if (touchPts.size === 0) primaryTouchId = null;
+    }
+    if (input.down) { if (!input.lock) input.released = true; input.down = false; }
+    if (input.right) { if (!input.lock) input.rightReleased = true; input.right = false; }
+  });
+  target.addEventListener('mousedown', (e) => {
+    if (input.touch) return;
+    setPos(e);
+    const fallback = (input.down ? 1 : 0) | (input.right ? 2 : 0) | (e.button === 2 ? 2 : e.button === 0 ? 1 : 0);
+    syncMouseButtons((typeof e.buttons === 'number' && e.buttons !== 0) ? e.buttons : fallback);
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (input.touch || typeof e.buttons !== 'number') return;
+    const mask = (!e.isTrusted && e.buttons === 0)
+      ? (((input.down ? 1 : 0) | (input.right ? 2 : 0)) & ~(e.button === 2 ? 2 : e.button === 0 ? 1 : 0))
+      : e.buttons;
+    syncMouseButtons(mask);
+  });
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse' && input.touch) setTouchMode(false);
   }, { passive: true });

@@ -176,6 +176,9 @@ export function buildStream(ctx) {
     const dz = (rng() * 2 - 1) * wd(x) * 0.9;
     boulders.push({ x, z: zc(x) + dz, r: 0.5 + rng() * 1.1 });
   }
+  for (const b of boulders) {
+    if (Math.hypot(b.x - 5.6, b.z - (zc(6) + wd(6))) < 2.6) b.x -= 3.6;
+  }
   const step = (x) => FALLS_H * smooth(FALLS_X + 2, FALLS_X - 2, x);
   const h = (x, z) => {
     const dz = z - zc(x), w = wd(x);
@@ -441,8 +444,8 @@ export function buildStream(ctx) {
   const flies = fluttering(140, { x: -20, y: 0.05, z: zc(0) - 6, w: 40, hgt: 2.5, d: 12 }, { size: 0.018, rise: 0.35, sway: 0.5 });
   root.add(flies.pts);
 
-  // where the angler stands: a gravel bar on the near bank, looking across and upstream
-  const ax = 6, az = zc(6) + wd(6) + 1.2;
+  // where the angler stands: right at the wet waterline of the gravel bar, looking across and upstream
+  const ax = 6, az = zc(6) + wd(6) + 0.16;
   const angler = new THREE.Vector3(ax, h(ax, az) + 1.68, az);
   const look = new THREE.Vector3(-0.45, -0.2, -1).normalize();
   const DIRS8_STREAM = [
@@ -455,6 +458,10 @@ export function buildStream(ctx) {
     cast: { minDist: 4, maxDist: 22 },
     fishZone: (x, z) => Math.abs(z - zc(x)) < wd(x) * 0.85 && x > FALLS_X + 1.0 && h(x, z) < -0.16,
     depthAt: (x, z) => Math.max(0, -h(x, z)),
+    solidTopAt(x, z) {
+      const gy = h(x, z);
+      return gy >= -0.04 ? gy : -Infinity;
+    },
     clampInWater(p, margin = 0.25) {
       const m = clamp(margin, 0.08, 1.6);
       // 1) Keep downstream of the waterfall cliff face & inside the meandering gravel banks

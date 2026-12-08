@@ -17,7 +17,7 @@ import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNo
 import { tex, clamp, smooth, seeded, lerp, damp, makeFog, bus, FOG_GLSL } from './core_slimshi.js';
 import * as P from './props_slimshi.js';
 import * as PL from './places_slimshi.js';
-import { sportBoat, boatRide, getSeaMotionMode } from './boat_slimshi.js';
+import { sportBoat, boatRide, getSeaMotionMode, HULL } from './boat_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { finishSpot, setWorldQuality } from './optimize_slimshi.js';
 import { SPECIES as SPECIES_REF } from './content_slimshi.js';
@@ -763,21 +763,21 @@ export function buildReservoir(ctx) {
     return { x, y: y - 0.02, z, ry: r() * 6, s: 0.65 + r() * 0.45, sy: 0.9 + r() * 0.3 };
   }, rng), { width: 1.5, height: 1.6, sway: 0.2, translucency: 0.45, color: 0xe6dcc4, tint: 0.22 }));
 
-  weedBeds(root, h, { x: -70, z: shoreZ - 60, w: 140, h: 58 }, { count: Math.round(700 * Math.max(0.5, q.grass)) });
+  weedBeds(root, h, { x: -70, z: shoreZ - 60, w: 140, h: 58 }, { count: Math.round(700 * Math.max(0.5, q.grass)), exclude: (x, z) => Math.abs(x) < 3.2 && z > shoreZ - 7.5 });
   // the angler's swim: platform, seat box, rod rest, keepnet, umbrella, bait boxes
   const swim = PL.fishingPlatform({ shoreZ, height: Math.max(0.3, h(0, shoreZ + 1.0) + 0.06) });
   root.add(swim.group);
   // the umbrella stands on the bank behind and to the left, clear of the angler at any yaw
   // (its pole used to stand a metre and a half off the shoulder and read as going through it)
   { const ux = -2.3, uz = shoreZ + 2.6; const umb = PL.umbrella(); umb.position.set(ux, h(ux, uz) - 0.15, uz); umb.rotation.z = -0.08; umb.rotation.x = -0.1; root.add(umb); }
-  // the bait boxes and the bucket stand on the boards, inside the rim (the deck is 1.9 m wide)
+  // the bait boxes and the bucket stand on the flank boards behind the angler (the deck is 1.9 m wide)
   const deckTop = swim.seatY - 0.44 + 0.024;
-  const boxes = PL.baitBoxes(); boxes.position.set(-0.8, deckTop, swim.front + 1.5); root.add(boxes);
+  const boxes = PL.baitBoxes(); boxes.position.set(-0.82, deckTop, swim.front + 0.92); root.add(boxes);
   const thermosSteamLocal = (boxes.userData && boxes.userData.steamLocal) ? boxes.userData.steamLocal.clone() : new THREE.Vector3(0.62, 0.35, 0.02);
   const thermosSteamWorld = new THREE.Vector3();
   let thermosSteamAcc = 0;
-  const bucket = P.aeratedBucket(); bucket.position.set(0.62, deckTop, swim.front + 1.72); bucket.rotation.y = 1.1; root.add(bucket);
-  const creel = P.bambooCreel(); creel.position.set(-0.26, deckTop, swim.front + 1.76); creel.rotation.y = -0.45; creel.scale.setScalar(0.9); root.add(creel);
+  const bucket = P.aeratedBucket(); bucket.position.set(0.60, deckTop, swim.front + 0.90); bucket.rotation.y = 1.1; root.add(bucket);
+  const creel = P.bambooCreel(); creel.position.set(-0.48, deckTop, swim.front + 1.48); creel.rotation.y = -0.45; creel.scale.setScalar(0.9); root.add(creel);
   // an old wooden jetty down the bank: its deck a little above the water, the piles in the mud
   const pierShoreZ = findShore(h, -24, -45, 45);
   {
@@ -809,7 +809,7 @@ export function buildReservoir(ctx) {
     const a = PL.distantAngler(); a.position.set(x, y, z); a.lookAt(0, y, -96); root.add(a);
   }
 
-  const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, swim.front + 0.25);
   const spot = {
     id: 'reservoir', root, water, heightFn: h, life2: { heron: true, ducks: 3, leaves: 30 },
     angler, look: new THREE.Vector3(0, -0.12, -1).normalize(),
@@ -818,7 +818,7 @@ export function buildReservoir(ctx) {
     fishZone: (x, z) => h(x, z) < -0.6,
     depthAt: (x, z) => Math.max(0, -h(x, z)),
     solidTopAt(x, z) {
-      if (Math.abs(x) < 1.02 && z >= swim.front - 0.06 && z <= swim.front + 2.25) return deckTop + 0.015;
+      if (Math.abs(x) < 1.02 && z >= swim.front - 0.05 && z <= swim.front + 2.42) return deckTop + 0.015;
       return -Infinity;
     },
     clampInWater(p, margin = 0.25) {
@@ -864,12 +864,13 @@ export function buildReservoir(ctx) {
 }
 
 /* Submerged weed beds: tall soft blades in patches on the bed, swaying slowly. */
-function weedBeds(root, h, area, { count = 420, minDepth = 0.5, maxDepth = 2.8, seed = 91 } = {}) {
+function weedBeds(root, h, area, { count = 420, minDepth = 0.5, maxDepth = 2.8, seed = 91, exclude = null } = {}) {
   const rng = seeded(seed);
   const mat = foliageMaterial(null, { sway: 0.5, translucency: 0.2, vertexColors: true, roughness: 0.6 });
   const geo = bladeClump({ seed, blades: 14, radius: 0.25, hMin: 0.5, hMax: 1.6, wBase: 0.02, lean: 0.4, segs: 5,
     green: [0.16, 0.26, 0.12], tip: [0.32, 0.42, 0.18], dry: [0.3, 0.3, 0.14], dryShare: 0.15 });
   const pts = samplePoints(count, area, (x, z, r) => {
+    if (exclude && exclude(x, z)) return null;
     const d = -h(x, z);
     if (d < minDepth || d > maxDepth) return null;
     if (fbm(x * 0.06 + 40, z * 0.06, 2) < 0.08) return null;
@@ -1017,7 +1018,7 @@ export function buildDitch(ctx) {
     root.add(est);
   }
   root.add(PL.cityBackdrop({ n: 38, radius: 150, seed: 4, near: W + 2.8, ground: (x, z) => (x < -W ? vergeH(x, z) : estateY) }));
-  root.add(createVistaHorizon('ditch', { center: [0, -60], innerRadius: 940, outerRadius: 1260, innerHeight: 330, outerHeight: 450, yOffset: -18, opacity: 0.85 }));
+  root.add(createVistaHorizon('ditch', { center: [0, -60], innerRadius: 940, outerRadius: 1260, innerHeight: 330, outerHeight: 450, yOffset: -18, opacity: 1.0 }));
   // street trees along the left bank
   const stLeaf = tex('leaves_card_slimshi.png'); stLeaf.wrapS = stLeaf.wrapT = THREE.ClampToEdgeWrapping;
   const stPts = [];
@@ -1078,9 +1079,9 @@ export function buildDitch(ctx) {
     if (cartBox.min.x < -W + 0.45) cart.position.x += ((-W + 0.45) - cartBox.min.x);
   }
   root.add(cart);
-  // the sign everyone ignores
+  // the sign everyone ignores (set further right on the walkway so canal sightlines stay clean)
   const warn = P.sign('禁止钓鱼\nNO FISHING', { w: 0.7, h: 0.46, post: 0.9 });
-  warn.position.set(W + 0.55, TOP, -7.5); warn.rotation.y = -0.35;
+  warn.position.set(W + 1.15, TOP, -5.8); warn.rotation.y = -0.48;
   root.add(warn);
   // water: exact channel width (W * 2 + 0.12) and length (LEN), aligned to Z_CENTER so zero overflow past walls
   const bedMap = bakeBed(h, { x: -10, z: -LEN + 10, w: 20, h: LEN + 20 }, 128, 0, 4.2);
@@ -1133,10 +1134,10 @@ export function buildDitch(ctx) {
     applyOptionalCustomStem(ditchBoardMat, 'arch_weathered_boardwalk_planks', { repeat: [1.4, 3.4], srgb: true });
     applyCustomMap(ditchBoardMat, 'map', 'weathered_dock_wood_slimshi.jpg', { repeat: [1, 2] });
     applyLinearNormal(ditchBoardMat, 'arch_weathered_planks_normal_map', [1.4, 3.4], 0.88);
-    // 4 planks covering [W + 0.345, W + 1.775] so both the stool and bucket sit 100% on the boards
+    // 4 planks right up to the canal lip [W + 0.06, W + 1.49] so stool & bucket sit 100% on the boards
     for (let i = 0; i < 4; i++) {
       const bd = P.shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.036, 1.85), ditchBoardMat));
-      bd.position.set(W + 0.52 + i * 0.36, TOP + 0.018, 0.25);
+      bd.position.set(W + 0.235 + i * 0.36, TOP + 0.018, 0.55);
       bd.rotation.y = (rng() - 0.5) * 0.018;
       root.add(bd);
     }
@@ -1216,10 +1217,10 @@ export function buildDitch(ctx) {
       stool.add(pin);
     }
   }
-  stool.position.set(W + 0.85, BOARD_TOP, 0.4);
+  stool.position.set(W + 0.32, BOARD_TOP, 0.64);
   root.add(stool);
 
-  // Plastic bucket with solid bottom resting flush on BOARD_TOP
+  // Plastic bucket with solid bottom resting flush on BOARD_TOP beside/behind the angler
   const bucket = new THREE.Group();
   {
     const bMat = P.plastic(0xd8643a, 0.6);
@@ -1234,7 +1235,7 @@ export function buildDitch(ctx) {
     bRim.position.y = 0.30;
     bucket.add(bWall, bBase, bRim);
   }
-  bucket.position.set(W + 1.38, BOARD_TOP, 0.08);
+  bucket.position.set(W + 0.88, BOARD_TOP, 0.84);
   root.add(bucket);
 
   // Invisible analytical + 3D collider group for both concrete canal lips so fishing line drapes smoothly over wall tops
@@ -1246,9 +1247,9 @@ export function buildDitch(ctx) {
   }
   wallLipCollider.updateMatrixWorld(true);
 
-  const angler = new THREE.Vector3(W + 0.85, TOP + 0.95, 0.5);
+  const angler = new THREE.Vector3(W + 0.16, BOARD_TOP + 0.96, 0.5);
   const spot = {
-    id: 'ditch', root, water, heightFn: h, angler, look: new THREE.Vector3(-0.5, -0.26, -1).normalize(), shoreZ: 0,
+    id: 'ditch', root, water, heightFn: h, angler, look: new THREE.Vector3(-0.68, -0.22, -1).normalize(), shoreZ: 0,
     channelHalfW: W,
     wallLipCollider,
     wallLip: { halfW: W, topY: TOP, zMin: -LEN + 10, zMax: 10 },
@@ -1257,7 +1258,7 @@ export function buildDitch(ctx) {
     depthAt: (x, z) => (Math.abs(x) < W && z <= 10 && z >= -LEN + 10 ? -BED : 0),
     solidTopAt(x, z) {
       // Wooden boards under angler's stool & bucket
-      if (x >= W + 0.34 && x <= W + 1.78 && z >= -0.68 && z <= 1.18) return BOARD_TOP + 0.012;
+      if (x >= W + 0.05 && x <= W + 1.50 && z >= -0.38 && z <= 1.48) return BOARD_TOP + 0.012;
       // Right concrete wall lip, walkway & road
       if (x >= W - 0.08) {
         if (x < W) {
@@ -1405,9 +1406,9 @@ export function buildVilla(ctx) {
   // the deck where you sit
   const swim = PL.fishingPlatform({ shoreZ: -2.3, height: 0.42, width: 2.2, depth: 2.8 });
   root.add(swim.group);
-  // the angler stands at the back of this deck (z -1.6): the seat box goes beside him, on his
-  // right, so it is not under his legs
-  swim.box.position.set(0.74, swim.box.position.y, -1.5); swim.box.rotation.y = -0.3;
+  // the deck where you sit: angler stands right at the front water edge (swim.front + 0.25),
+  // with the seat box tucked neatly on his right-rear flank
+  swim.box.position.set(0.76, swim.box.position.y, swim.front + 0.62); swim.box.rotation.y = -0.3;
   const pav = PL.pavilion(); pav.position.set(9, 0.3, -38); pav.rotation.y = 0.2; root.add(pav);
   const br = PL.archBridge({ span: 7, width: 2.2, rise: 1.8 }); br.position.set(-23.5, -0.2, -18); br.rotation.y = Math.PI / 2; root.add(br);
   for (const [x, z, r, L] of [[0, -58, 0, 120], [-56, -20, Math.PI / 2, 90], [56, -20, Math.PI / 2, 90]]) {
@@ -1446,7 +1447,7 @@ export function buildVilla(ctx) {
   root.add(forest(willowTemplate(5), villaWillowLeaf, [
     { x: -9, y: h(-9, -2.4), z: -2.4, ry: 0.5, s: 1.1 }, { x: 27, y: h(27, -14), z: -14, ry: 2, s: 1.0 }
   ]));
-  weedBeds(root, h, { x: -24, z: -34, w: 48, h: 32 }, { count: 260, minDepth: 0.4, maxDepth: 2, seed: 95 });
+  weedBeds(root, h, { x: -24, z: -34, w: 48, h: 32 }, { count: 260, minDepth: 0.55, maxDepth: 2, seed: 95, exclude: (x, z) => Math.abs(x) < 3.4 && z > -9.2 });
   // lily pads and lotus on the east side
   const pads = samplePoints(90, { x: 8, z: -30, w: 14, h: 18 }, (x, z, r) => (h(x, z) < -0.5 ? { y: 0.012, ry: r() * 6, s: 0.6 + r() * 0.7 } : null), rng);
   root.add(mountLotusPadCutout(lilyPads(pads)));
@@ -1486,7 +1487,7 @@ export function buildVilla(ctx) {
   root.add(scatterInstances(gc, grassBlade.mat, grassBlade.depth, gp, { castShadow: false, tint: 0.28 }));
   // koi you can see from the deck
   const koi = swimmers(root, ['koi', 'koi', 'goldenkoi', 'koi', 'carp'], 7, (ph, r, w) => [cx + Math.cos(ph + w) * rx * (0.35 + r * 0.45), cz + Math.sin(ph * 1.3 + w) * rz * (0.35 + r * 0.4)], { depth: 0.35, scale: [0.45, 0.75], speed: 0.8 });
-  const angler = new THREE.Vector3(0, swim.seatY + 0.95, -2.3 + 0.7);
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, swim.front + 0.25);
   const villaDeckTop = swim.seatY - 0.44 + 0.024;
   const villaRimRadius = (ang) => {
     const wob = 1 + Math.sin(ang * 3 + 1) * 0.08 + Math.sin(ang * 5) * 0.04;
@@ -1589,7 +1590,7 @@ export function buildSurge(ctx) {
   const water = createPond({ size: 700, deep: 0x08181d, shallow: 0x35524a, clarity: 0.72, murk: 0.30, wave: 1.0, bed });
   root.add(water.mesh);
   const shoreZ = findShore(h, 0, -30, 20);
-  weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93 });
+  weedBeds(root, h, { x: -60, z: shoreZ - 50, w: 120, h: 48 }, { count: 500, seed: 93, exclude: (x, z) => Math.abs(x) < 3.2 && z > shoreZ - 7.5 });
   const swim = PL.fishingPlatform({ shoreZ, height: Math.max(0.3, h(0, shoreZ + 1) + 0.06) });
   root.add(swim.group);
   const fence = PL.chainFence(60, 2.2); fence.position.set(0, h(0, shoreZ + 5) - 0.12, shoreZ + 5); root.add(fence);
@@ -1670,12 +1671,12 @@ export function buildSurge(ctx) {
   root.add(giant.group);
   let gPhase = 0;
   const surgeDeckTop = swim.seatY - 0.44 + 0.024;
-  const angler = new THREE.Vector3(0, swim.seatY + 0.95, shoreZ - 0.2);
+  const angler = new THREE.Vector3(0, swim.seatY + 0.95, swim.front + 0.25);
   const spot = {
     id: 'surge', root, water, heightFn: h, life2: { heron: true }, angler, look: new THREE.Vector3(0, -0.1, -1).normalize(), swim, shoreZ,
     cast: { minDist: 4, maxDist: 34 }, fishZone: (x, z) => h(x, z) < -0.8, depthAt: (x, z) => Math.max(0, -h(x, z)),
     solidTopAt(x, z) {
-      if (Math.abs(x) < 1.02 && z >= swim.front - 0.06 && z <= swim.front + 2.25) return surgeDeckTop + 0.015;
+      if (Math.abs(x) < 1.02 && z >= swim.front - 0.05 && z <= swim.front + 2.42) return surgeDeckTop + 0.015;
       return -Infinity;
     },
     clampInWater(p, margin = 0.25) {
@@ -1792,7 +1793,7 @@ export function buildHarbor(ctx) {
   root.add(abyssDisc);
 
   // Panoramic coastal cliff & sea-mist horizon backdrop cylinder (1180..1400 m)
-  root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 0.82, botFeather: 0.32, topFeather: 0.64 }));
+  root.add(createVistaHorizon('harbor', { center: [0, -180], innerRadius: 1180, outerRadius: 1395, innerHeight: 280, outerHeight: 380, yOffset: -36, opacity: 1.0, botFeather: 0.32, topFeather: 0.64 }));
 
   const b = patchBoatTeak(sportBoat());
   root.add(b);
@@ -1865,22 +1866,22 @@ export function buildHarbor(ctx) {
       id: 'port',
       zh: '左舷铁板位',
       en: 'Port Jigging Rail',
-      pos: new THREE.Vector3(-0.55, 2.0, 0.3),
-      look: new THREE.Vector3(-0.62, -0.20, -1.0).normalize()
+      pos: new THREE.Vector3(-1.24, 2.04, -0.45),
+      look: new THREE.Vector3(-0.88, -0.18, -0.44).normalize()
     },
     {
       id: 'stern',
       zh: '船尾主搏鱼甲板',
       en: 'Stern Fighting Cockpit',
-      pos: new THREE.Vector3(-0.48, 2.0, -3.85),
-      look: new THREE.Vector3(-0.38, -0.18, -1.0).normalize()
+      pos: new THREE.Vector3(-1.22, 2.04, -4.72),
+      look: new THREE.Vector3(-0.66, -0.18, -0.73).normalize()
     },
     {
       id: 'bow',
       zh: '船头抛投高台',
       en: 'Bow Casting Platform',
-      pos: new THREE.Vector3(-0.22, 2.12, 2.35),
-      look: new THREE.Vector3(-0.32, -0.15, 0.94).normalize()
+      pos: new THREE.Vector3(-0.62, 2.42, 2.74),
+      look: new THREE.Vector3(-0.76, -0.18, 0.62).normalize()
     }
   ];
   for (const st of stationDefs) Object.defineProperty(stationDefs, st.id, { value: st, enumerable: false });
@@ -1972,6 +1973,17 @@ export function buildHarbor(ctx) {
     fishZone: () => true,
     heightFn: (x, z) => -activeZone.depthFn(x || 0, z || 0),
     depthAt: (x, z) => activeZone.depthFn(x || 0, z || 0),
+    solidTopAt(x, z) {
+      const lx = x - b.position.x, lz = z - b.position.z;
+      const u = HULL.uAt(lz);
+      if (u < 0 || u > 0.99) return -Infinity;
+      const bm = HULL.beamAt(u);
+      const ax = Math.abs(lx);
+      if (ax > bm + 0.03) return -Infinity;
+      const hy = b.position.y;
+      if (ax >= bm - 0.12) return hy + HULL.sheerAt(u) + 0.012;
+      return hy + HULL.TOE + 0.008;
+    },
     clampInWater(p, margin = 0.25) {
       // Keep surface lures / near-surface fish outside the yacht's hull waterline & channel timber dolphins
       if (p.y == null || p.y > -1.15) {
@@ -2215,7 +2227,17 @@ export function buildNeighbor(ctx) {
   const stones = [];
   for (let i = 0; i < 70; i++) {
     const a = (i / 70) * Math.PI * 2;
-    stones.push({ x: cx + Math.cos(a) * R * 1.02, y: 0.12, z: cz + Math.sin(a) * RZ * 1.02, ry: rng() * 6, s: 0.25 + rng() * 0.15 });
+    const ry0 = rng() * 6, sRand = rng();
+    const frontGap = Math.sin(a) > 0.82 && Math.abs(Math.cos(a) * R) < 1.85;
+    const radMul = frontGap ? 1.04 : 1.02;
+    stones.push({
+      x: cx + Math.cos(a) * R * radMul,
+      y: frontGap ? 0.06 : 0.12,
+      z: cz + Math.sin(a) * RZ * radMul,
+      ry: ry0,
+      s: frontGap ? (0.18 + sRand * 0.05) : (0.25 + sRand * 0.15),
+      sy: frontGap ? 0.42 : 1.0
+    });
   }
   root.add(scanRocks(stones.map((p) => ({ ...p, s: p.s * 2.4 })), { kit: 'slabs', waterY: 0, wet: 0.15, moss: 0.2 }));
   // the owner's house, its back door onto the pond; set on the lowest ground under it
@@ -2302,7 +2324,7 @@ export function buildNeighbor(ctx) {
     if (fwPts.length) freshDecor.add(scatterInstances(fwGeo, fwMat.mat, fwMat.depth, fwPts, { castShadow: false }));
     addVallisneriaBed(freshDecor, h, { x: cx - R * 0.9, z: cz - RZ * 0.9, w: R * 1.8, h: RZ * 1.8 }, 34, rng);
     const fSign = P.sign('淡水锦鲤塘\nFRESHWATER KOI', { w: 1.05, h: 0.42, post: 0.72, bg: '#e8f2e6', fg: '#1d3b2c', border: '#4e7a5e' });
-    fSign.position.set(-3.8, 0.3, -0.65); fSign.rotation.y = 0.38;
+    fSign.position.set(-4.4, 0.3, -2.4); fSign.rotation.y = 0.52;
     freshDecor.add(fSign);
   }
   freshDecor.traverse((o) => { o.userData.keep = true; });
@@ -2381,7 +2403,7 @@ export function buildNeighbor(ctx) {
     if (kelpPts.length) saltDecor.add(scatterInstances(kelpGeo, kelpMat.mat, kelpMat.depth, kelpPts, { castShadow: false }));
 
     const sSign = P.sign('海水海鲜池\nSALTWATER POOL', { w: 1.05, h: 0.42, post: 0.72, bg: '#e2f1f6', fg: '#12364a', border: '#3c7c96' });
-    sSign.position.set(-3.8, 0.3, -0.65); sSign.rotation.y = 0.38;
+    sSign.position.set(-4.4, 0.3, -2.4); sSign.rotation.y = 0.52;
     saltDecor.add(sSign);
   }
   saltDecor.traverse((o) => { o.userData.keep = true; });
@@ -2477,8 +2499,8 @@ export function buildNeighbor(ctx) {
       shallow: 0x3f745e,
       clarity: 0.68,
       murk: 0.30,
-      anglerPos: new THREE.Vector3(-0.25, 1.65, 1.2),
-      look: new THREE.Vector3(0.03, -0.42, -1).normalize()
+      anglerPos: new THREE.Vector3(-0.26, h(-0.26, -1.06) + 1.68, -1.06),
+      look: new THREE.Vector3(0.03, -0.30, -1).normalize()
     },
     {
       id: 'salt',
@@ -2488,8 +2510,8 @@ export function buildNeighbor(ctx) {
       shallow: 0x1d7d90,
       clarity: 0.56,
       murk: 0.38,
-      anglerPos: new THREE.Vector3(0.35, 1.65, 1.2),
-      look: new THREE.Vector3(-0.04, -0.42, -1).normalize()
+      anglerPos: new THREE.Vector3(0.30, h(0.30, -1.06) + 1.68, -1.06),
+      look: new THREE.Vector3(-0.04, -0.30, -1).normalize()
     }
   ];
   for (const pz of pondZones) Object.defineProperty(pondZones, pz.id, { value: pz, enumerable: false });
@@ -2724,6 +2746,7 @@ import { buildCoast } from './spots4_slimshi.js';
 
 /* Ensure every spot (including ice & coast) provides a tailored clampInWater(p, margin). */
 function ensureSpotWaterBounds(spot) {
+  if (spot && spot.root) spot.root.userData.spot = spot;
   if (!spot || typeof spot.clampInWater === 'function') return spot;
   if (spot.id === 'ice') {
     const resolveHole = () => {

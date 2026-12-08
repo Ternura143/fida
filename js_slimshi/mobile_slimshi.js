@@ -195,18 +195,20 @@ html, body {
   display: none;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid rgba(238, 244, 247, 0.34);
+  min-height: 40px;
+  min-width: 44px;
+  padding: 0 13px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(9, 18, 30, 0.48);
-  color: rgba(248, 250, 252, 0.97);
-  box-shadow: 0 12px 30px rgba(4, 10, 18, 0.2);
-  backdrop-filter: blur(14px) saturate(138%);
-  -webkit-backdrop-filter: blur(14px) saturate(138%);
+  background: var(--hud-paper);
+  color: var(--ink);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
   font-family: var(--serif);
   font-size: 12.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
   touch-action: manipulation;
@@ -231,7 +233,7 @@ html, body {
 #hud.mobile-compact #rail {
   right: calc(var(--mob-side-gap) + var(--sar));
   top: auto !important;
-  bottom: calc(var(--sab) + 98px);
+  bottom: calc(var(--sab) + 116px);
   z-index: 4;
   transform-origin: right bottom;
   transition: transform .22s cubic-bezier(.22, 1.2, .36, 1), opacity .18s ease, filter .18s ease;
@@ -246,26 +248,27 @@ html, body {
   padding: 0;
   border-radius: 999px;
   overflow: visible;
-  background: rgba(9, 18, 30, 0.46);
-  border: 1px solid rgba(238, 244, 247, 0.26);
-  box-shadow: 0 12px 28px rgba(6, 14, 24, 0.22);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  background: var(--hud-paper);
+  border: 0;
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
 }
 #hud.mobile-compact #rail.mob-collapsed .grp {
   display: none !important;
 }
 #hud.mobile-compact #rail.mob-collapsed::before {
   content: attr(data-fab-label);
-  display: block;
-  padding: 12px 16px 13px;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 15px;
   font-family: var(--serif);
   font-size: 13px;
   font-weight: 700;
-  color: rgba(248, 250, 252, 0.97);
+  color: var(--ink);
   line-height: 1;
   letter-spacing: .01em;
-  text-shadow: 0 1px 3px rgba(4, 10, 18, 0.44);
 }
 #hud.mobile-compact #rail.mob-collapsed.has-gold::after,
 #hud.mobile-compact #rail.mob-collapsed.has-alert::after {
@@ -403,13 +406,14 @@ html, body {
   gap: 5px;
 }
 #hud.mobile-compact .mpill {
-  min-height: 32px;
-  padding: 4px 10px;
-  font-size: 11px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 5px 10px;
+  font-size: 11.5px;
 }
 #hud.mobile-compact .mdrag-btn {
-  min-width: 30px;
-  min-height: 32px;
+  min-width: 40px;
+  min-height: 40px;
 }
 #hud.mobile-compact .mdrag-val {
   font-size: 10.5px;
@@ -518,6 +522,9 @@ html, body {
   width: 124px;
   height: 124px;
 }
+#hud.mobile-compact.short-landscape #rail {
+  bottom: calc(var(--sab) + 100px);
+}
 #hud.mobile-compact.short-landscape #mob-left {
   width: 84px;
   height: 84px;
@@ -583,11 +590,13 @@ html, body {
     grid-template-columns: minmax(0, 1fr) !important;
     grid-template-rows: minmax(0, 1fr) auto;
   }
-  #map > .paper, #map .map-side {
+  #map .map-side {
     min-height: 0;
-    padding-bottom: calc(14px + var(--sab));
+    padding-bottom: calc(12px + var(--sab));
     max-height: 48dvh;
-    overflow-y: auto;
+    overflow: hidden;
+  }
+  #map .map-side .scroll {
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
   }
@@ -704,23 +713,23 @@ html, body {
 }
 .hud-drag-handle {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  min-width: 32px;
-  height: 32px;
+  top: 6px;
+  right: 6px;
+  min-width: 40px;
+  height: 40px;
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
-  background: rgba(8, 18, 24, 0.72);
-  color: rgba(244, 246, 248, 0.96);
+  background: rgba(14, 28, 38, 0.72);
+  color: rgba(248, 250, 252, 0.96);
   font-family: var(--serif);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
   backdrop-filter: blur(7px);
   -webkit-backdrop-filter: blur(7px);
-  opacity: 0.72;
+  opacity: 0.78;
   cursor: grab;
   touch-action: none;
   z-index: 2;
@@ -740,25 +749,30 @@ html, body {
   pointer-events: auto;
 }
 #fight.hud-drag-target .hud-drag-handle {
-  top: auto;
-  bottom: 8px;
-  right: 10px;
+  top: 6px;
+  right: 8px;
 }
 #flasher.hud-drag-target .hud-drag-handle {
   top: 6px;
   right: 50%;
   transform: translateX(50%);
 }
-#mob-left .hud-drag-handle,
-#mob-right .hud-drag-handle {
-  top: auto;
-  bottom: -12px;
+#mob-left .hud-drag-handle {
+  top: -44px;
+  bottom: auto;
   right: 50%;
   transform: translateX(50%);
-  min-width: 34px;
-  height: 24px;
+  min-width: 40px;
+  height: 40px;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 12px;
+}
+#mob-right .hud-drag-handle {
+  position: static;
+  transform: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
 }
 #mob-left.dragging,
 #mob-right.dragging {
@@ -940,8 +954,10 @@ html, body {
 .mpill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-height: 36px;
+  min-height: 40px;
+  min-width: 40px;
   padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid rgba(245, 242, 234, 0.26);
@@ -1007,8 +1023,8 @@ html, body {
   font-family: var(--sans);
   font-size: 15px;
   font-weight: 700;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 40px;
+  min-height: 40px;
   padding: 0 9px;
   cursor: pointer;
   touch-action: none;
@@ -1179,8 +1195,8 @@ html, body {
   .mbtn.sec { width: 64px; height: 64px; }
   .mbtn .mw { font-size: 18px; }
   .mbtn.sec .mw { font-size: 15px; }
-  .mpill { min-height: 33px; padding: 4px 9px; font-size: 12px; }
-  .mdrag-btn { min-width: 32px; min-height: 33px; }
+  .mpill { min-height: 40px; min-width: 40px; padding: 5px 9px; font-size: 12px; }
+  .mdrag-btn { min-width: 40px; min-height: 40px; }
 }
 `;
   document.head.appendChild(st);
@@ -1396,8 +1412,6 @@ export function createMobileRig(game, ui, engine) {
   const dragPlus = el('button', 'mdrag-btn', '+');
   dragGrp.append(dragMinus, dragVal, dragPlus);
 
-  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum, pillResetUi);
-
   const leftHandle = el('button', 'hud-drag-handle', '⌖');
   leftHandle.type = 'button';
   leftHandle.setAttribute('aria-label', 'Move left control');
@@ -1407,7 +1421,7 @@ export function createMobileRig(game, ui, engine) {
   mobLeft.classList.add('hud-drag-target');
   mobRight.classList.add('hud-drag-target');
   mobLeft.append(leftHandle);
-  mobRight.append(rightHandle);
+  mobPills.append(dragGrp, pillAuto, pillLetOut, pillGear, pillPol, pillChum, pillResetUi, rightHandle);
 
   // Main & Secondary Q-Bounce Round Buttons
   const mobBtns = el('div', '');
@@ -1563,7 +1577,7 @@ export function createMobileRig(game, ui, engine) {
     rail.classList.toggle('has-alert', railHasAlert);
     rail.classList.toggle('has-gold', railHasGold);
     rail.dataset.fabLabel = zh
-      ? `${disclosure.rail ? '✕' : '☷'} 功能坞 ${disclosure.rail ? '▴' : '▾'}`
+      ? `${disclosure.rail ? '✕' : '☷'} 工具箱 ${disclosure.rail ? '▴' : '▾'}`
       : `${disclosure.rail ? '✕' : '☷'} Tools ${disclosure.rail ? '▴' : '▾'}`;
     rail.setAttribute('aria-label', rail.dataset.fabLabel);
 
@@ -1583,8 +1597,8 @@ export function createMobileRig(game, ui, engine) {
     const ledgerLabel = `🪙 ${coinTxt} · ${rankTxt} ${disclosure.ledger ? '▴' : '▾'}`;
     if (mobLedgerToggle._t !== ledgerLabel) { mobLedgerToggle.textContent = ledgerLabel; mobLedgerToggle._t = ledgerLabel; }
 
-    mobCondToggle.classList.toggle('hidden', cond.classList.contains('hidden'));
-    mobLedgerToggle.classList.remove('hidden');
+    mobCondToggle.classList.toggle('hidden', fighting || cond.classList.contains('hidden'));
+    mobLedgerToggle.classList.toggle('hidden', fighting);
     mobLedgerToggle.style.top = `${safeTop}px`;
     mobLedgerToggle.style.right = `${safeRight}px`;
     mobLedgerToggle.style.left = 'auto';
@@ -2404,7 +2418,7 @@ export function createMobileRig(game, ui, engine) {
         : (zh ? (autoDual ? '⚡ 自动溜鱼:锁' : '⚡ 自动立竿溜鱼') : (autoDual ? '⚡ Auto Lift:On' : '⚡ Auto Lift'));
       if (pillAuto._t !== at) { pillAuto.textContent = at; pillAuto._t = at; }
     }
-    const resetTxt = zh ? '🔄 重置 HUD' : '🔄 Reset HUD';
+    const resetTxt = zh ? '🔄 复位' : '🔄 Reset';
     if (pillResetUi._t !== resetTxt) { pillResetUi.textContent = resetTxt; pillResetUi._t = resetTxt; }
 
     const anyPill = true;
@@ -2585,6 +2599,20 @@ export function createMobileRig(game, ui, engine) {
         const r = rectFn(b.left, b.top, b.width, b.height);
         r.id = id;
         out.push(r);
+      }
+    }
+    if (compactMode && hasDisclosureOpen()) {
+      const { cond, ledger, rail, metabar } = getHudRefs();
+      for (const [id, node] of [['cond-open', cond], ['ledger-open', ledger], ['rail-open', rail], ['meta-open', metabar]]) {
+        if (!node) continue;
+        const cs = getComputedStyle(node);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.08) continue;
+        const b = node.getBoundingClientRect();
+        if (b.width > 2 && b.height > 2) {
+          const r = rectFn(b.left, b.top, b.width, b.height);
+          r.id = id;
+          out.push(r);
+        }
       }
     }
     return out;

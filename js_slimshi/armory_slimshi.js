@@ -27,7 +27,9 @@ import { sfx } from './audio_slimshi.js';
 import {
   initSlimUI, renderSlimAccentPicker, springPop, syncRangeFill
 } from './slimui_slimshi.js';
-import { createGearPreviewStudio } from './gearpreview3d_slimshi.js';
+import {
+  createGearPreviewStudio, descriptorBadges, buildCurveBadge, stillAssetForDescriptor
+} from './gearpreview3d_slimshi.js';
 import { gearCoutureCardUrl } from './customtex_slimshi.js';
 
 initSlimUI();
@@ -1574,8 +1576,8 @@ function ensureArmoryStyles() {
     }
     @media (max-width: 760px) {
       .arm-paper {
-        width: 100vw;
-        max-width: 100vw;
+        width: 100%;
+        max-width: 100%;
         height: auto;
         max-height: 94dvh;
         align-self: end;
@@ -1830,6 +1832,19 @@ function ensureArmoryStyles() {
       }
       .arm-gear-card .row .btn {
         min-height: 30px;
+      }
+    }
+    @media (pointer: coarse) {
+      #ui .arm-paper .arm-maintab,
+      #ui .arm-paper .arm-mpill,
+      #ui .arm-paper .arm-preview-mode,
+      #ui .arm-paper .arm-jump,
+      #ui .arm-paper .arm-preset-btn,
+      #ui .arm-paper .arm-side-step,
+      #ui .arm-paper .arm-gear-card .row .btn,
+      #ui .arm-paper button:not(.sl-accent-dot):not(.sl-accent-auto) {
+        min-height: 40px;
+        min-width: 44px;
       }
     }
     .arm-paper,

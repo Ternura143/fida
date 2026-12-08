@@ -247,8 +247,8 @@ export const SPECIALS = {
 };
 
 export const RARITY = [
-  { zh: '杂鱼', en: 'Common', color: '#b7bfb9' },
-  { zh: '普通', en: 'Plain', color: '#dfe6e1' },
+  { zh: '杂鱼', en: 'Common', color: '#a8cbe6' },
+  { zh: '普通', en: 'Plain', color: '#cfe4f5' },
   { zh: '优质', en: 'Good', color: '#7fd0a0' },
   { zh: '稀有', en: 'Rare', color: '#79b4f2' },
   { zh: '史诗', en: 'Epic', color: '#c792f0' },
@@ -340,7 +340,7 @@ export const IDENTITIES = [
     noteZh: '质检方。公共钓位全开，开局多带 5 袋窝料。', noteEn: 'The QC side. Public swims open, 5 extra chum bags to start.' },
   { id: 'E2', zh: 'E2', en: 'E2', color: '#9fd0a0', pass: false,
     noteZh: '公共钓位全开，开局多一卷 skill v5 鱼线，海钓用。', noteEn: 'Public swims open, starts with a skill v5 line for the sea.' },
-  { id: 'guest', zh: '访客', en: 'Guest', color: '#c8c8c8', pass: false,
+  { id: 'guest', zh: '访客', en: 'Guest', color: '#6ea4d4', pass: false,
     noteZh: '从臭水沟和野水库开始。升到大师位拿 D0 通行证。', noteEn: 'Starts at the ditch and the reservoir. Reach Master to get the D0 pass.' }
 ];
 

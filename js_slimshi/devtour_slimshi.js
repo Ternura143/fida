@@ -1474,34 +1474,31 @@ export function createDevTour(game, ui, engine) {
     },
     {
       id: 14,
-      zh: '📜 宣纸水墨鱼拓长卷工坊 × 庭院深夜渔庄鉴赏',
-      en: '📜 Gyotaku Scroll Studio × Night Courtyard Bistro',
-      descZh: '将一尾得意之鱼化作高分辨率宣纸鱼拓长卷，可切换浓墨、朱砂、青绿三种拓法；拓毕再步入庭院深夜渔庄与静夜鱼缸，完成一场雅致夜赏。',
-      descEn: 'Turn trophy fish into high-resolution gyotaku scrolls in black ink, vermilion or celadon wash, then drift into the quiet courtyard bistro and night tank.',
-      tipZh: '下面按钮会直接唤起 <b>鱼拓长卷工坊</b>、室内夜赏巨缸或 <b>庭院深夜渔庄</b>，全部无需跨文件改 UI。',
-      tipEn: 'Buttons below open the <b>gyotaku studio</b>, the indoor night tank, or the <b>courtyard bistro</b> without touching other UI modules.',
+      zh: '🏮 江南深夜渔庄三桌雅集 × 宣纸「魚王」过秤单',
+      en: '🏮 Courtyard Night Bistro × Xuan-Paper Fish King Slip',
+      descZh: '步入江南庭院深夜渔庄，看三桌夜客偏爱河鲜/海鲜与点名菜品一对一配席、掌灯开席收银升星；钓获极品鱼时过秤单还会呈现手工宣纸纤维底纹与赤金「魚王」徽记。',
+      descEn: 'Step into the Jiangnan Night Bistro to pair 3 courses for evening guests, and inspect the handmade Xuan-paper weigh-in slip crowned with the Rare Fish King crest.',
+      tipZh: '下面按钮可直接唤起 <b>深夜渔庄三桌看客配菜</b>、<b>极品鳜鱼宣纸鱼王过秤单</b> 或 <b>室内夜赏生态巨缸</b>。',
+      tipEn: 'Open the <b>Night Bistro 3-table pairing</b>, preview a <b>Fish King Xuan-paper weigh slip</b>, or visit the <b>Indoor Eco-Tank</b>.',
       actions: [
         {
-          zh: '📜 为极品鳜鱼拓印长卷', en: '📜 Scroll a Trophy Mandarin', tone: 'sky',
+          zh: '🏮 打开深夜渔庄（三桌看客配菜）', en: '🏮 Open Night Bistro (3-Table Pairing)', tone: 'amber',
           run: () => {
+            seedAquariumShowcase();
+            cleanOverlays();
+            if (ui.izakaya && ui.izakaya.openTrial) ui.izakaya.openTrial();
+          }
+        },
+        {
+          zh: '👑 预览极品鳜鱼「魚王」宣纸过秤单', en: '👑 Preview Fish King Xuan-Paper Slip', tone: 'sky',
+          run: () => goSwimAndRun('reservoir', 'lure', () => {
             const sample = makeFish('mandarin', SPECIES.mandarin, 95);
-            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
-            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
-          }
+            bus.emit('landed', sample);
+            ui.toast && ui.toast(tr('👑 已展开 Fida 95 极品鳜鱼宣纸过秤单与「魚王」徽记！', '👑 Opened Fida 95 Trophy Mandarin Xuan-paper slip with Fish King crest!'));
+          })
         },
         {
-          zh: '🟥 为喜庆红鲤做朱砂吉拓', en: '🟥 Vermilion Koi Celebration', tone: 'mint',
-          run: () => {
-            const koiId = SPECIES.koi ? 'koi' : 'goldenkoi';
-            const koiSpec = SPECIES[koiId];
-            if (!koiSpec) return;
-            const sample = makeFish(koiId, koiSpec, 93);
-            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
-            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
-          }
-        },
-        {
-          zh: '🛡️ 夜赏室内生态巨缸与珍鱼', en: '🛡️ Night Eco-Tank Viewing', tone: 'soft',
+          zh: '🛡️ 夜赏室内生态巨缸与珍鱼', en: '🛡️ Night Eco-Tank Viewing', tone: 'mint',
           run: () => {
             seedAquariumShowcase();
             cleanOverlays();
@@ -1509,14 +1506,6 @@ export function createDevTour(game, ui, engine) {
             profile.settings.aqWater = 'fresh';
             save();
             ui.aquarium();
-          }
-        },
-        {
-          zh: '🏮 打开庭院深夜渔庄试营业', en: '🏮 Open Night Bistro Trial', tone: 'amber',
-          run: () => {
-            seedAquariumShowcase();
-            cleanOverlays();
-            if (ui.izakaya && ui.izakaya.openTrial) ui.izakaya.openTrial();
           }
         }
       ]
@@ -1553,25 +1542,16 @@ export function createDevTour(game, ui, engine) {
     },
     {
       id: 16,
-      zh: '博物志图鉴、无人机拍照 (P) 与书斋鱼拓集',
-      en: 'Dex, Drone Photo (P) & Gyotaku Archive',
-      descZh: '收束整个导览的雅致尾声：可一键点亮《博物志》图鉴、开启 3A 无人机自由摄影，或翻开本地书斋鱼拓集重赏你收藏过的每一幅长卷。',
-      descEn: 'A calm finishing stop: unlock the full Dex, open the 3A drone camera, or revisit your local gyotaku archive of saved scrolls.',
-      tipZh: '这里收束为三件雅事：<b>查图鉴</b>、<b>拍照</b>、<b>翻鱼拓集</b>，让主界面始终清雅纯净。',
-      tipEn: 'A serene final trio only: <b>Dex</b>, <b>drone camera</b>, and the <b>gyotaku archive</b>.',
+      zh: '博物志图鉴、无人机拍照 (P) 与深夜渔庄夜游',
+      en: 'Encyclopedia Dex, Drone Photo (P) & Night Bistro',
+      descZh: '收束整个导览的雅致尾声：可一键点亮《博物志》全图鉴、开启 3A 无人机自由摄影，或步入庭院深夜渔庄掌灯迎客。',
+      descEn: 'A calm finishing stop: unlock the full Naturalist Dex, fly the 3A drone camera, or stroll into the courtyard Night Bistro.',
+      tipZh: '这里收束为三件雅事：<b>查图鉴</b>、<b>无人机拍照</b>、<b>逛深夜渔庄</b>，让主界面始终清雅纯粹。',
+      tipEn: 'A serene final trio: <b>Dex</b>, <b>drone camera</b>, and the <b>Night Bistro</b>.',
       actions: [
         {
           zh: '📖 解锁并打开博物志图鉴', en: '📖 Full Encyclopedia Dex', tone: 'sky',
           run: () => { cleanOverlays(); unlockDex(); save(); ui.renderAll && ui.renderAll(); ui.dex(); }
-        },
-        {
-          zh: '📜 打开书斋鱼拓集', en: '📜 Open Gyotaku Archive', tone: 'soft',
-          run: () => {
-            cleanOverlays();
-            const sample = makeFish('mandarin', SPECIES.mandarin, 94);
-            if (window.__fidaOpenGyotaku) window.__fidaOpenGyotaku(sample);
-            else ui.toast && ui.toast(tr('📜 鱼拓工坊尚未就绪，请稍后再试。', '📜 Gyotaku studio is not ready yet.'));
-          }
         },
         {
           zh: '📷 开启 3A 无人机拍照 (P)', en: '📷 3A Drone Photo (P)', tone: 'mint',

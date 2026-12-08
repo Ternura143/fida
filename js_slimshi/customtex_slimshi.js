@@ -107,30 +107,56 @@ function configureSharedTexture(tex, {
 
 function fallbackNormalCacheKey({
   repeat = [1, 1],
+  offset = null,
   clampEdge = false,
+  clampS = null,
+  clampT = null,
   wrapS = null,
-  wrapT = null
+  wrapT = null,
+  rotation = 0
 } = {}) {
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
-  return `${clampEdge ? 1 : 0}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}`;
+  const ox = Array.isArray(offset) && Number.isFinite(offset[0]) ? offset[0] : 0;
+  const oy = Array.isArray(offset) && Number.isFinite(offset[1]) ? offset[1] : 0;
+  const rot = Number.isFinite(rotation) ? rotation : 0;
+  return `${clampEdge ? 1 : 0}|${clampS === null ? 'n' : (clampS ? 1 : 0)}|${clampT === null ? 'n' : (clampT ? 1 : 0)}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}|${ox}|${oy}|${rot}`;
 }
 
 function fallbackNormalTex({
   repeat = [1, 1],
+  offset = null,
   clampEdge = false,
+  clampS = null,
+  clampT = null,
   wrapS = null,
-  wrapT = null
+  wrapT = null,
+  rotation = 0,
+  center = null
 } = {}) {
-  const key = fallbackNormalCacheKey({ repeat, clampEdge, wrapS, wrapT });
+  const key = fallbackNormalCacheKey({ repeat, offset, clampEdge, clampS, clampT, wrapS, wrapT, rotation });
   if (FALLBACK_NORMAL_CACHE.has(key)) return FALLBACK_NORMAL_CACHE.get(key);
   const data = new Uint8Array([128, 128, 255, 255]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  configureSharedTexture(tex, { srgb: false, clampEdge, wrapS, wrapT });
+  const useClampS = clampS !== null ? !!clampS : !!clampEdge;
+  const useClampT = clampT !== null ? !!clampT : !!clampEdge;
+  const wantWrapS = wrapS !== null ? wrapS : (useClampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  const wantWrapT = wrapT !== null ? wrapT : (useClampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
+  configureSharedTexture(tex, { srgb: false, clampEdge, wrapS: wantWrapS, wrapT: wantWrapT });
   tex.repeat.set(
     Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1,
     Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1
   );
+  const ox = Array.isArray(offset) && Number.isFinite(offset[0]) ? offset[0] : 0;
+  const oy = Array.isArray(offset) && Number.isFinite(offset[1]) ? offset[1] : 0;
+  if (ox !== 0 || oy !== 0) tex.offset.set(ox, oy);
+  const rot = Number.isFinite(rotation) ? rotation : 0;
+  if (Array.isArray(center) && Number.isFinite(center[0]) && Number.isFinite(center[1])) {
+    tex.center.set(center[0], center[1]);
+  } else if (rot !== 0) {
+    tex.center.set(0.5, 0.5);
+  }
+  tex.rotation = rot;
   tex.generateMipmaps = false;
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -161,6 +187,7 @@ function initial1x1Canvas(kind = 'white') {
 
 function placeholderCustomTex(prop, {
   repeat = [1, 1],
+  offset = null,
   srgb = true,
   clampEdge = false,
   clampS = null,
@@ -171,10 +198,12 @@ function placeholderCustomTex(prop, {
   center = null
 } = {}) {
   if (prop === 'normalMap' || prop === 'clearcoatNormalMap') {
-    return fallbackNormalTex({ repeat, clampEdge, wrapS, wrapT });
+    return fallbackNormalTex({ repeat, offset, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
   }
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
+  const ox = Array.isArray(offset) && Number.isFinite(offset[0]) ? offset[0] : 0;
+  const oy = Array.isArray(offset) && Number.isFinite(offset[1]) ? offset[1] : 0;
   const rot = Number.isFinite(rotation) ? rotation : 0;
   const useClampS = clampS !== null ? !!clampS : !!clampEdge;
   const useClampT = clampT !== null ? !!clampT : !!clampEdge;
@@ -182,12 +211,13 @@ function placeholderCustomTex(prop, {
   const wantWrapT = wrapT !== null ? wrapT : (useClampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping);
   const cx = Array.isArray(center) && Number.isFinite(center[0]) ? center[0] : null;
   const cy = Array.isArray(center) && Number.isFinite(center[1]) ? center[1] : null;
-  const key = `${srgb ? 1 : 0}|${wantWrapS}|${wantWrapT}|${rx}|${ry}|${rot}|${cx === null ? 'n' : cx}|${cy === null ? 'n' : cy}`;
+  const key = `${srgb ? 1 : 0}|${wantWrapS}|${wantWrapT}|${rx}|${ry}|${ox}|${oy}|${rot}|${cx === null ? 'n' : cx}|${cy === null ? 'n' : cy}`;
   if (PLACEHOLDER_TEX_CACHE.has(key)) return PLACEHOLDER_TEX_CACHE.get(key);
   const bytes = srgb ? PLACEHOLDER_SRGB_WHITE : PLACEHOLDER_LINEAR_GRAY;
   const tex = new THREE.DataTexture(bytes, 1, 1, THREE.RGBAFormat);
   configureSharedTexture(tex, { srgb, clampEdge, wrapS: wantWrapS, wrapT: wantWrapT });
   tex.repeat.set(rx, ry);
+  if (ox !== 0 || oy !== 0) tex.offset.set(ox, oy);
   if (cx !== null && cy !== null) tex.center.set(cx, cy);
   else if (rot !== 0) tex.center.set(0.5, 0.5);
   tex.rotation = rot;
@@ -466,16 +496,19 @@ function variantCacheKey(rawFilename, {
   wrapS = null,
   wrapT = null,
   repeat = [1, 1],
+  offset = null,
   rotation = 0,
   center = null
 } = {}) {
   const filename = normalizeCustomFilename(rawFilename);
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
+  const ox = Array.isArray(offset) && Number.isFinite(offset[0]) ? offset[0] : 0;
+  const oy = Array.isArray(offset) && Number.isFinite(offset[1]) ? offset[1] : 0;
   const rot = Number.isFinite(rotation) ? rotation : 0;
   const cx = Array.isArray(center) && Number.isFinite(center[0]) ? center[0] : 'n';
   const cy = Array.isArray(center) && Number.isFinite(center[1]) ? center[1] : 'n';
-  return `${filename}|${srgb ? 1 : 0}|${clampEdge ? 1 : 0}|${clampS === null ? 'n' : (clampS ? 1 : 0)}|${clampT === null ? 'n' : (clampT ? 1 : 0)}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}|${rot}|${cx}|${cy}`;
+  return `${filename}|${srgb ? 1 : 0}|${clampEdge ? 1 : 0}|${clampS === null ? 'n' : (clampS ? 1 : 0)}|${clampT === null ? 'n' : (clampT ? 1 : 0)}|${wrapS === null ? 'd' : wrapS}|${wrapT === null ? 'd' : wrapT}|${rx}|${ry}|${ox}|${oy}|${rot}|${cx}|${cy}`;
 }
 
 function getSharedVariantTexture(rec, rawFilename, {
@@ -486,12 +519,15 @@ function getSharedVariantTexture(rec, rawFilename, {
   wrapS = null,
   wrapT = null,
   repeat = [1, 1],
+  offset = null,
   rotation = 0,
   center = null
 } = {}) {
   const filename = normalizeCustomFilename(rawFilename);
   const rx = Number.isFinite(repeat && repeat[0]) ? repeat[0] : 1;
   const ry = Number.isFinite(repeat && repeat[1]) ? repeat[1] : 1;
+  const ox = Array.isArray(offset) && Number.isFinite(offset[0]) ? offset[0] : 0;
+  const oy = Array.isArray(offset) && Number.isFinite(offset[1]) ? offset[1] : 0;
   const rot = Number.isFinite(rotation) ? rotation : 0;
   const useClampS = clampS !== null ? !!clampS : !!clampEdge;
   const useClampT = clampT !== null ? !!clampT : !!clampEdge;
@@ -500,19 +536,20 @@ function getSharedVariantTexture(rec, rawFilename, {
   const wantColorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   const centerX = Array.isArray(center) && Number.isFinite(center[0]) ? center[0] : null;
   const centerY = Array.isArray(center) && Number.isFinite(center[1]) ? center[1] : null;
-  const needsVariant = rx !== 1 || ry !== 1 || rot !== 0 || centerX !== null || centerY !== null
+  const needsVariant = rx !== 1 || ry !== 1 || ox !== 0 || oy !== 0 || rot !== 0 || centerX !== null || centerY !== null
     || rec.tex.wrapS !== wantWrapS
     || rec.tex.wrapT !== wantWrapT
     || rec.tex.colorSpace !== wantColorSpace;
   if (!needsVariant) return rec.tex;
 
-  const key = variantCacheKey(filename, { srgb, clampEdge, clampS, clampT, wrapS, wrapT, repeat: [rx, ry], rotation: rot, center });
+  const key = variantCacheKey(filename, { srgb, clampEdge, clampS, clampT, wrapS, wrapT, repeat: [rx, ry], offset: [ox, oy], rotation: rot, center });
   if (VARIANT_CACHE.has(key)) return VARIANT_CACHE.get(key);
 
   const t = rec.tex.clone();
   t.wrapS = wantWrapS;
   t.wrapT = wantWrapT;
   t.repeat.set(rx, ry);
+  if (ox !== 0 || oy !== 0) t.offset.set(ox, oy);
   if (centerX !== null && centerY !== null) t.center.set(centerX, centerY);
   else if (rot !== 0) t.center.set(0.5, 0.5);
   t.rotation = rot;
@@ -537,18 +574,18 @@ function getSharedVariantTexture(rec, rawFilename, {
    GPU-uploaded via renderer.initTexture(t). Assigns a matching 1x1 placeholder DataTexture
    synchronously when mat[prop] is null/undefined so shader #defines never change mid-fight! */
 export function applyCustomMap(mat, prop, rawFilename, {
-  repeat = [1, 1], srgb = true, clampEdge = false, clampS = null, clampT = null, wrapS = null, wrapT = null, rotation = 0, center = null, onApply = null
+  repeat = [1, 1], offset = null, srgb = true, clampEdge = false, clampS = null, clampT = null, wrapS = null, wrapT = null, rotation = 0, center = null, onApply = null
 } = {}) {
   if (!mat || !prop) return mat;
   const filename = normalizeCustomFilename(rawFilename);
   if (!filename) return mat;
   if (mat[prop] === null || mat[prop] === undefined) {
-    mat[prop] = placeholderCustomTex(prop, { repeat, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
+    mat[prop] = placeholderCustomTex(prop, { repeat, offset, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
   }
   const wrapEdgeAll = clampEdge && clampS === null && clampT === null;
   const rec = customTexRecord(filename, { srgb, clampEdge: wrapEdgeAll });
   const bind = () => {
-    const t = getSharedVariantTexture(rec, filename, { repeat, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
+    const t = getSharedVariantTexture(rec, filename, { repeat, offset, srgb, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
     whenGPUUploaded(t, (readyTex) => {
       const key = mat && mat.uuid ? `${mat.uuid}|${prop}|${filename}|${srgb ? 1 : 0}` : null;
       runOrDeferMatMutation(key, () => {
@@ -584,10 +621,11 @@ function normalizeCustomFilename(stemOrFile) {
   const slashIdx = s.lastIndexOf('/');
   if (slashIdx >= 0) s = s.slice(slashIdx + 1);
   const explicitPng = /\.png$/i.test(s);
-  if (/\.jpg$/i.test(s) || explicitPng) s = s.slice(0, -4);
+  const explicitJpg = /\.jpg$/i.test(s);
+  if (explicitJpg || explicitPng) s = s.slice(0, -4);
   const clean = s.replace(/_slimshi$/i, '');
   if (!clean) return '';
-  const ext = (explicitPng || OPTIONAL_CUSTOM_PNG_STEMS.has(clean)) ? 'png' : 'jpg';
+  const ext = explicitPng ? 'png' : explicitJpg ? 'jpg' : (OPTIONAL_CUSTOM_PNG_STEMS.has(clean) ? 'png' : 'jpg');
   return `${clean}_slimshi.${ext}`;
 }
 
@@ -672,6 +710,7 @@ function createCutoutDecodeTask(entry, srcTex, {
     bgG: 0,
     bgB: 0,
     bgChroma: 0,
+    hasSourceAlpha: false,
     invSpan: 1 / Math.max(1, high - low),
     rowStride: size * 4
   };
@@ -699,14 +738,27 @@ function createCutoutDecodeTask(entry, srcTex, {
         state.data = state.imData.data;
         state.alphaBuf = new Float32Array(size * size);
         const d = state.data;
+        let minAlpha = 255;
+        for (const [cx, cy] of [[0, 0], [size - 1, 0], [0, size - 1], [size - 1, size - 1]]) {
+          const ca = d[(cy * size + cx) * 4 + 3];
+          if (ca < minAlpha) minAlpha = ca;
+        }
+        const step = Math.max(1, Math.floor(size / 48));
         if (Array.isArray(bgRGB) && bgRGB.length >= 3) {
           state.bgR = bgRGB[0]; state.bgG = bgRGB[1]; state.bgB = bgRGB[2];
+          for (let y = 0; y < size && minAlpha >= 240; y += step) {
+            for (let x = 0; x < size; x += step) {
+              const ca = d[(y * size + x) * 4 + 3];
+              if (ca < minAlpha) minAlpha = ca;
+            }
+          }
         } else {
           const samples = [];
-          const step = Math.max(1, Math.floor(size / 48));
           for (let y = 0; y < size; y += step) {
             for (let x = 0; x < size; x += step) {
               const idx = (y * size + x) * 4;
+              const ca = d[idx + 3];
+              if (ca < minAlpha) minAlpha = ca;
               const r = d[idx], g = d[idx + 1], b = d[idx + 2];
               const lum = 0.299 * r + 0.587 * g + 0.114 * b;
               samples.push([lum, r, g, b]);
@@ -720,6 +772,7 @@ function createCutoutDecodeTask(entry, srcTex, {
             state.bgB = pick[3];
           }
         }
+        state.hasSourceAlpha = minAlpha < 240;
         state.bgChroma = Math.max(state.bgR, state.bgG, state.bgB) - Math.min(state.bgR, state.bgG, state.bgB);
         state.stage = 'alpha';
         state.y = 0;
@@ -732,25 +785,36 @@ function createCutoutDecodeTask(entry, srcTex, {
             const p = state.y * size + x;
             const i = yOff + x * 4;
             const r = d[i], g = d[i + 1], b = d[i + 2];
-            const dr = Math.max(0, r - state.bgR);
-            const dg = Math.max(0, g - state.bgG);
-            const db = Math.max(0, b - state.bgB);
-            const lumDiff = 0.299 * dr + 0.587 * dg + 0.114 * db;
-            const maxDiff = Math.max(dr, dg, db);
-            const chrDiff = Math.max(0, (Math.max(r, g, b) - Math.min(r, g, b)) - state.bgChroma);
-            const sig = Math.max(lumDiff, maxDiff * 0.85) + chrDiff * chromaWeight;
-            const t = Math.max(0, Math.min(1, (sig - low) * state.invSpan));
-            let a = t * t * (3 - 2 * t);
-            if (translucency > 0 && a > 0.05) {
-              const rayDensity = Math.max(0, Math.min(1, (lumDiff - 75) / 85));
-              a *= (1 - translucency * (1 - rayDensity));
-            }
-            state.alphaBuf[p] = a;
-            if (a > 0.02 && a < 0.98) {
-              const denom = Math.max(a, 0.38);
-              d[i] = Math.min(255, Math.max(0, Math.round((r - (1 - a) * state.bgR) / denom)));
-              d[i + 1] = Math.min(255, Math.max(0, Math.round((g - (1 - a) * state.bgG) / denom)));
-              d[i + 2] = Math.min(255, Math.max(0, Math.round((b - (1 - a) * state.bgB) / denom)));
+            let a;
+            if (state.hasSourceAlpha) {
+              a = d[i + 3] / 255;
+              if (translucency > 0 && a > 0.05) {
+                const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                const rayDensity = Math.max(0, Math.min(1, (lum - 75) / 85));
+                a *= (1 - translucency * (1 - rayDensity) * 0.65);
+              }
+              state.alphaBuf[p] = a;
+            } else {
+              const dr = Math.max(0, r - state.bgR);
+              const dg = Math.max(0, g - state.bgG);
+              const db = Math.max(0, b - state.bgB);
+              const lumDiff = 0.299 * dr + 0.587 * dg + 0.114 * db;
+              const maxDiff = Math.max(dr, dg, db);
+              const chrDiff = Math.max(0, (Math.max(r, g, b) - Math.min(r, g, b)) - state.bgChroma);
+              const sig = Math.max(lumDiff, maxDiff * 0.85) + chrDiff * chromaWeight;
+              const t = Math.max(0, Math.min(1, (sig - low) * state.invSpan));
+              a = t * t * (3 - 2 * t);
+              if (translucency > 0 && a > 0.05) {
+                const rayDensity = Math.max(0, Math.min(1, (lumDiff - 75) / 85));
+                a *= (1 - translucency * (1 - rayDensity));
+              }
+              state.alphaBuf[p] = a;
+              if (a > 0.02 && a < 0.98) {
+                const denom = Math.max(a, 0.38);
+                d[i] = Math.min(255, Math.max(0, Math.round((r - (1 - a) * state.bgR) / denom)));
+                d[i + 1] = Math.min(255, Math.max(0, Math.round((g - (1 - a) * state.bgG) / denom)));
+                d[i + 2] = Math.min(255, Math.max(0, Math.round((b - (1 - a) * state.bgB) / denom)));
+              }
             }
             if (a > 0.55) {
               state.sumR += d[i];
@@ -1065,7 +1129,7 @@ export const DISH_CARD_MAP = {
   daizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
 };
 
-/* Stems of all 309 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
+/* Stems of all 415 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
 export const OPTIONAL_CUSTOM_STEMS = new Set([
   'academy_fly_loop_cast', 'academy_ice_hole_underwater', 'academy_lure_water_columns', 'academy_pump_and_wind',
   'academy_sea_sonar_layers', 'academy_tai_float_tuning', 'ach_allwater', 'ach_aquarium',
@@ -1188,7 +1252,17 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'gear_rod_tai_master_bamboo_gold_36m', 'gear_rod_tai_master_inkjade_45m', 'gear_rod_tai_master_crane_silver_54m',
   'gear_rod_tai_master_autumn_red_63m', 'gear_rod_tai_master_midnight_blue_72m', 'gear_rod_lure_bassgraphite_mh',
   'gear_lure_raigyo_frog_blackgold', 'gear_lure_texas_softbait_greenpumpkin',
-  'gear_bait_nightcrawler_macro', 'gear_bait_bloodworm_cluster_macro', 'gear_bait_corn_dough_pair_macro'
+  'gear_bait_nightcrawler_macro', 'gear_bait_bloodworm_cluster_macro', 'gear_bait_corn_dough_pair_macro',
+  'hook_forged_gold_platinum_wire_uv', 'tackle_snell_knot_crimson_gold_whip_uv',
+  'tackle_snell_knot_whip_normal_map',
+  'tackle_barrel_swivel_brass_stainless_uv', 'tackle_sinker_rolled_copper_leadsheet_uv',
+  'tackle_spacebean_translucent_silicone_uv', 'tackle_terminal_rig_swivel_leadsheet_normal_map',
+  'line_pe12_braided_helical_weave_albedo', 'line_pe12_braided_helical_normal_map',
+  'line_fluorocarbon_wet_waterbead_roughness', 'line_fluorocarbon_waterbead_meniscus_normal_map',
+  'rod_guide_whipping_epoxy_sic_atlas', 'rod_guide_whipping_epoxy_normal_map',
+  'rod_pole_joint_antilock_tamakuchi_uv', 'reel_titanium_bail_roller_rotor_uv',
+  'reel_spool_lip_stepped_grooves_normal_map', 'reel_drag_dial_knurl_ticks_uv',
+  'reel_drag_dial_knurl_ticks_normal_map', 'reel_carbon_drag_washer_rivet_atlas'
 ]);
 
 export const GYOTAKU_PAPER_URL = `${DIR}gyotaku_xuan_paper_fiber_base_slimshi.jpg`;
@@ -1599,14 +1673,17 @@ export function applyFishMouthPalateMaterial(mat, { repeat = [1, 1], bumpScale =
   return mat;
 }
 
-export function customNormalTex(stem, { repeat = [1, 1], clampEdge = false, wrapS = null, wrapT = null } = {}) {
+export function customNormalTex(stem, {
+  repeat = [1, 1], offset = null, clampEdge = false, clampS = null, clampT = null, wrapS = null, wrapT = null, rotation = 0, center = null
+} = {}) {
   const clean = normalizeOptionalStem(stem);
   if (clean && hasOptionalCustomStem(clean) && shouldSkipOptionalHDMaps()) {
-    return fallbackNormalTex({ repeat, clampEdge, wrapS, wrapT });
+    return fallbackNormalTex({ repeat, offset, clampEdge, clampS, clampT, wrapS, wrapT, rotation, center });
   }
   const filename = normalizeCustomFilename(stem);
-  const rec = customTexRecord(filename, { srgb: false, clampEdge });
-  return getSharedVariantTexture(rec, filename, { srgb: false, clampEdge, wrapS, wrapT, repeat });
+  const wrapEdgeAll = clampEdge && clampS === null && clampT === null;
+  const rec = customTexRecord(filename, { srgb: false, clampEdge: wrapEdgeAll });
+  return getSharedVariantTexture(rec, filename, { srgb: false, clampEdge, clampS, clampT, wrapS, wrapT, repeat, offset, rotation, center });
 }
 
 /* Seamless tangent-space capillary micro-wave normal map (linear NoColorSpace + RepeatWrapping) */

@@ -449,19 +449,45 @@ export function injectDexGuideStyles() {
   st.id = STYLE_ID;
   st.textContent = `
     #ui .modal > .paper.fida-dex-paper {
-      width: min(1080px, 95vw) !important;
-      max-height: min(880px, 92vh);
+      position: relative;
+      min-width: 0;
+      width: min(1080px, 100%) !important;
+      max-height: min(880px, calc(100dvh - 24px));
       padding: 20px 22px 18px;
       display: flex;
       flex-direction: column;
       gap: 12px;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
-    @media (max-width: 840px) {
+    #ui .modal > .paper.fida-dex-paper > .x {
+      position: absolute;
+      float: none;
+      flex: none;
+      top: 14px;
+      right: 14px;
+      margin: 0;
+      width: 40px;
+      height: 40px;
+      z-index: 5;
+    }
+    @media (pointer: coarse) {
+      #ui .modal > .paper.fida-dex-paper > .x {
+        width: 44px;
+        height: 44px;
+      }
+    }
+    @media (max-width: 840px), (max-height: 700px) {
       #ui .modal > .paper.fida-dex-paper {
-        max-height: 94vh;
-        padding: 16px 14px 14px;
+        display: block;
+        max-height: calc(100dvh - 20px);
+        padding: 14px 14px 16px;
         overflow-y: auto;
+      }
+      #ui .modal > .paper.fida-dex-paper > .dg-banner,
+      #ui .modal > .paper.fida-dex-paper > .dg-facets {
+        margin-bottom: 10px;
       }
     }
 
@@ -737,7 +763,7 @@ export function injectDexGuideStyles() {
     }
     @media (max-width: 840px) {
       .dg-workspace {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -746,6 +772,9 @@ export function injectDexGuideStyles() {
       display: flex;
       flex-direction: column;
       min-height: 0;
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: hidden;
       background: rgba(255, 255, 255, 0.56);
       border-radius: 20px;
       padding: 10px;
@@ -763,20 +792,24 @@ export function injectDexGuideStyles() {
     .dg-gallery {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: max-content;
       gap: 8px;
       overflow-y: auto;
+      overflow-x: hidden;
       padding: 2px 3px 6px;
       align-content: start;
       max-height: 520px;
     }
-    @media (max-width: 840px) {
+    @media (max-width: 840px), (max-height: 700px) {
       .dg-gallery {
         grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
-        max-height: 230px;
+        max-height: none;
+        overflow: visible;
       }
     }
     .dg-card {
       position: relative;
+      flex: none;
       border: 0;
       border-radius: 16px;
       padding: 8px;
@@ -799,6 +832,7 @@ export function injectDexGuideStyles() {
     }
     .dg-card-art {
       position: relative;
+      flex: none;
       width: 100%;
       height: 76px;
       border-radius: 12px;
@@ -950,6 +984,9 @@ export function injectDexGuideStyles() {
       border-radius: 22px;
       padding: 16px 18px;
       box-shadow: var(--sl-shadow-1, 0 8px 24px -12px rgba(29,58,80,.16));
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: hidden;
       overflow-y: auto;
       max-height: 560px;
       display: flex;
@@ -957,9 +994,10 @@ export function injectDexGuideStyles() {
       gap: 14px;
       animation: dgDetailIn .24s var(--sl-enter, cubic-bezier(.22,1,.36,1)) both;
     }
-    @media (max-width: 840px) {
+    @media (max-width: 840px), (max-height: 700px) {
       .dg-detail {
         max-height: none;
+        overflow-y: visible;
       }
     }
 
@@ -1255,8 +1293,8 @@ export function injectDexGuideStyles() {
     }
     @media (max-width: 760px) {
       #ui .modal > .paper.fida-dex-paper {
-        width: 100vw !important;
-        max-width: 100vw;
+        width: 100% !important;
+        max-width: 100%;
         max-height: 90dvh;
         align-self: end;
         padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
@@ -1264,7 +1302,7 @@ export function injectDexGuideStyles() {
       }
       .dg-banner {
         border-radius: 18px;
-        padding: 12px 14px 12px 14px;
+        padding: 12px 50px 12px 14px;
       }
       .dg-title-group h2 {
         font-size: 21px !important;
@@ -1284,14 +1322,9 @@ export function injectDexGuideStyles() {
         width: 100%;
       }
       .dg-facet-row {
-        flex-wrap: nowrap;
-        overflow-x: auto;
+        flex-wrap: wrap;
+        overflow: visible;
         padding-bottom: 2px;
-        -webkit-overflow-scrolling: touch;
-      }
-      .dg-facet-row::-webkit-scrollbar,
-      .dg-gallery::-webkit-scrollbar {
-        display: none;
       }
       .dg-workspace {
         gap: 10px;
@@ -1304,16 +1337,15 @@ export function injectDexGuideStyles() {
         padding: 2px 4px 6px;
       }
       .dg-gallery {
-        display: flex;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
-        overflow-x: auto;
-        overflow-y: hidden;
+        overflow: visible;
         padding: 0 1px 2px;
         max-height: none;
       }
       .dg-card {
-        flex: 0 0 112px;
-        min-width: 112px;
+        min-width: 0;
         padding: 7px;
         border-radius: 14px;
       }
@@ -1358,6 +1390,16 @@ export function injectDexGuideStyles() {
       .dg-tip-box,
       .dg-bait-chip {
         font-size: 13px;
+      }
+    }
+    @media (pointer: coarse) {
+      #ui .fida-dex-paper .dg-mode-btn,
+      #ui .fida-dex-paper .dg-pill,
+      #ui .fida-dex-paper .dg-smart-chip,
+      #ui .fida-dex-paper .dg-search,
+      #ui .fida-dex-paper .dg-detail button {
+        min-height: 40px;
+        min-width: 44px;
       }
     }
   `;
@@ -1418,7 +1460,7 @@ export function createDexGuide(game, ui) {
     const condLabel = zh ? `${spotLabel} · ${tPair[0]} · ${wPair[0]}` : `${spotLabel} · ${tPair[1]} · ${wPair[1]}`;
 
     return elH('div', { class: 'dg-smart-pill' },
-      elH('span', {}, zh ? `💡 你当前在【${condLabel}】：推荐主攻` : `💡 Current swim [${condLabel}]: Top targets`),
+      elH('span', {}, zh ? `💡 ${condLabel} · 当下好口：` : `💡 ${condLabel} · Biting now:`),
       ...topPicks.map((item) => {
         const sp = SPECIES[item.id];
         return elH('button', {

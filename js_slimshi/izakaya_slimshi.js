@@ -1,5 +1,6 @@
-/* Courtyard Izakaya / Fish Bistro management side-mode.
-   Pure DOM + SVG overlay only: no extra WebGL work, no scene mutation, and no fish are consumed. */
+/* Courtyard Izakaya / Fish Bistro 3-Table Pairing Game (izakaya_slimshi.js).
+   Light-pastel × Jiangnan night banquet aesthetic. Pure DOM + SVG/PNG overlay only:
+   zero extra WebGL work, zero scene mutation, and outdoor pond fish are borrowed without consumption. */
 
 import { SPECIES } from './content_slimshi.js';
 import { profile, save, sellValue, makeFish } from './profile_slimshi.js';
@@ -17,9 +18,30 @@ const STYLE_ID = 'fida-izakaya-slimshi-style';
 const COURSE_ORDER = ['appetizer', 'main', 'soup'];
 
 const COURSE_META = {
-  appetizer: { icon: '🥢', zh: '前菜', en: 'Appetizer', dishIds: ['cishen', 'qingzheng', 'shanbei'] },
-  main: { icon: '🔥', zh: '主菜', en: 'Main', dishIds: ['hongshao', 'songshu', 'suancai', 'xiangjian', 'kaoyu', 'youmen'] },
-  soup: { icon: '🍲', zh: '汤品', en: 'Soup', dishIds: ['yutang'] }
+  appetizer: {
+    icon: '🥢',
+    seatZh: '一号雅座 · 前菜',
+    seatEn: 'Table 1 · Appetizer',
+    zh: '前菜',
+    en: 'Appetizer',
+    dishIds: ['cishen', 'qingzheng', 'shanbei']
+  },
+  main: {
+    icon: '🔥',
+    seatZh: '二号雅座 · 主菜',
+    seatEn: 'Table 2 · Main Course',
+    zh: '主菜',
+    en: 'Main',
+    dishIds: ['hongshao', 'songshu', 'suancai', 'xiangjian', 'kaoyu', 'youmen']
+  },
+  soup: {
+    icon: '🍲',
+    seatZh: '三号雅座 · 汤品',
+    seatEn: 'Table 3 · Soup',
+    zh: '汤品',
+    en: 'Soup',
+    dishIds: ['yutang']
+  }
 };
 
 const LEVELS = [
@@ -35,10 +57,10 @@ const REWARD_DEFS = [
     id: 'masterChum',
     level: 2,
     icon: '🧺',
-    zh: '秘制大师窝料',
-    en: 'Master Chum Basket',
-    noteZh: '少量赠礼，不破坏平衡。',
-    noteEn: 'A tiny practical gift, kept balance-safe.'
+    zh: '秘制大师窝料 ×4',
+    en: 'Master Chum Basket ×4',
+    noteZh: '升至二星掌柜赠礼，打窝聚鱼更稳。',
+    noteEn: 'Unlocked at 2-Star Bistro; practical groundbait gift.'
   },
   {
     id: 'liveBaitBox',
@@ -46,17 +68,17 @@ const REWARD_DEFS = [
     icon: '🪣',
     zh: '稀有鲜活饵鱼礼盒',
     en: 'Rare Live-Bait Gift Box',
-    noteZh: '小份海饵礼盒，直接送入增氧饵桶。',
-    noteEn: 'A small saltwater bait pack delivered to the aerated bucket.'
+    noteZh: '升至四星赠礼，竹荚鱼与鲭鱼直送增氧饵桶。',
+    noteEn: 'Unlocked at 4-Star Bistro; saltwater live bait sent to your bucket.'
   },
   {
     id: 'shopkeeperBadge',
     level: 5,
     icon: '🎖️',
-    zh: '渔庄掌柜徽记',
-    en: 'Bistro Steward Crest',
-    noteZh: '雅致收藏向头衔，不增加实战数值。',
-    noteEn: 'A purely cosmetic title and crest.'
+    zh: '渔庄掌灯掌柜徽记',
+    en: 'Lantern Steward Crest',
+    noteZh: '五星名庄雅致收藏头衔，铭刻江南第一鲜庄荣光。',
+    noteEn: 'Unlocked at 5-Star Bistro; prestigious cosmetic steward title.'
   }
 ];
 
@@ -64,10 +86,11 @@ const GUEST_POOLS = {
   appetizer: [
     {
       id: 'su-elder',
+      avatar: '👴',
       nameZh: '苏老先生',
       nameEn: 'Elder Su',
       prefZh: '喜清淡本味河鲜',
-      prefEn: 'Prefers light freshwater sweetness',
+      prefEn: 'Prefers delicate freshwater sweetness',
       school: 'calm',
       water: 'fresh',
       likes: ['qingzheng', 'cishen'],
@@ -76,22 +99,24 @@ const GUEST_POOLS = {
     },
     {
       id: 'gu-seamstress',
+      avatar: '🧵',
       nameZh: '顾娘子',
       nameEn: 'Madam Gu',
-      prefZh: '爱刀工清雅与盘面留白',
-      prefEn: 'Loves elegant knife work and clean plating',
+      prefZh: '爱海味清雅与刀工留白',
+      prefEn: 'Loves ocean delicacy and clean knife work',
       school: 'luck',
       water: 'salt',
       likes: ['cishen', 'shanbei'],
-      finishZh: '刀口齐，心气也静下来',
+      finishZh: '刀口齐，海风鲜甜也静下来',
       finishEn: 'Precise cuts settle the mind as well'
     },
     {
       id: 'ajiu-storyteller',
+      avatar: '🪕',
       nameZh: '评弹阿九',
       nameEn: 'Ajiu the Balladeer',
-      prefZh: '偏爱开胃小碟与鲜口起调',
-      prefEn: 'Enjoys bright starters that open the night',
+      prefZh: '偏爱河岸小碟与鲜口起调',
+      prefEn: 'Enjoys bright river starters that open the night',
       school: 'calm',
       water: 'fresh',
       likes: ['qingzheng', 'shanbei'],
@@ -102,9 +127,10 @@ const GUEST_POOLS = {
   main: [
     {
       id: 'lin-merchant',
+      avatar: '🧭',
       nameZh: '海商林掌柜',
       nameEn: 'Merchant Lin',
-      prefZh: '慕远海刺身重肴与香煎排面',
+      prefZh: '慕远海浓香重肴与香煎排面',
       prefEn: 'Seeks bold sea flavors and pan-seared elegance',
       school: 'bounty',
       water: 'salt',
@@ -114,10 +140,11 @@ const GUEST_POOLS = {
     },
     {
       id: 'yan-boatman',
+      avatar: '🛶',
       nameZh: '严伯',
       nameEn: 'Old Yan',
-      prefZh: '好炭火酱香、酸汤与夜酒下肴',
-      prefEn: 'Loves charcoal, red braise, and tangy hot broth',
+      prefZh: '好炭火酱香、酸汤与夜酒河鲜',
+      prefEn: 'Loves charcoal, red braise, and tangy river broth',
       school: 'power',
       water: 'fresh',
       likes: ['hongshao', 'suancai', 'kaoyu'],
@@ -126,6 +153,7 @@ const GUEST_POOLS = {
     },
     {
       id: 'shen-younglord',
+      avatar: '🪭',
       nameZh: '沈二爷',
       nameEn: 'Young Lord Shen',
       prefZh: '讲究花刀排场与黄油回甘',
@@ -140,10 +168,11 @@ const GUEST_POOLS = {
   soup: [
     {
       id: 'night-scholar',
+      avatar: '📜',
       nameZh: '夜归书生',
       nameEn: 'Late Scholar',
-      prefZh: '求一碗暖胃浓白鲜汤',
-      prefEn: 'Just wants a warming milky broth',
+      prefZh: '求一碗暖胃浓白河鱼汤',
+      prefEn: 'Just wants a warming milky river broth',
       school: 'calm',
       water: 'fresh',
       likes: ['yutang'],
@@ -152,10 +181,11 @@ const GUEST_POOLS = {
     },
     {
       id: 'xu-apothecary',
+      avatar: '🌿',
       nameZh: '许药师',
       nameEn: 'Apothecary Xu',
-      prefZh: '重润口回鲜与汤气',
-      prefEn: 'Values aroma, softness, and a long fresh finish',
+      prefZh: '重河鲜润口回甘与热汤气',
+      prefEn: 'Values gentle aroma and a long fresh finish',
       school: 'calm',
       water: 'fresh',
       likes: ['yutang'],
@@ -164,10 +194,11 @@ const GUEST_POOLS = {
     },
     {
       id: 'old-watchman',
+      avatar: '🏮',
       nameZh: '更夫老周',
       nameEn: 'Watchman Zhou',
-      prefZh: '夜巡后只认一口热汤',
-      prefEn: 'After a night round, only hot soup matters',
+      prefZh: '夜巡后只认一口滚热鲜鱼汤',
+      prefEn: 'After a night round, only hot fish soup matters',
       school: 'calm',
       water: 'fresh',
       likes: ['yutang'],
@@ -178,12 +209,26 @@ const GUEST_POOLS = {
 };
 
 const TRIAL_STOCK = [
-  { id: 'seabream', q: 92 },
   { id: 'mandarin', q: 94 },
-  { id: 'crucian', q: 84 },
-  { id: 'prawn', q: 88 },
-  { id: 'scallop', q: 86 }
+  { id: 'seabream', q: 92 },
+  { id: 'bass', q: 90 },
+  { id: 'prawn', q: 89 },
+  { id: 'scallop', q: 88 },
+  { id: 'crucian', q: 88 }
 ];
+
+const SHORT_DISH_ZH = {
+  qingzheng: '清蒸鱼',
+  cishen: '刺身',
+  shanbei: '蒜蓉蒸扇贝',
+  hongshao: '红烧鱼',
+  songshu: '松鼠鱼',
+  suancai: '酸菜鱼',
+  xiangjian: '香煎鱼排',
+  kaoyu: '万州烤鱼',
+  youmen: '油焖大虾',
+  yutang: '豆腐鱼汤'
+};
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -194,7 +239,11 @@ const h = (tag, attrs = {}, ...kids) => {
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  for (const kid of kids.flat()) {
+    if (kid != null && kid !== false) {
+      el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+  }
   return el;
 };
 
@@ -215,17 +264,36 @@ function fishName(c) {
 
 function isSaltwater(c) {
   const sp = c && SPECIES[c.id];
-  return !!(sp && sp.where && (sp.where.coast || sp.where.harbor));
+  if (!sp) return false;
+  if (sp.seafood) return true;
+  return !!(sp.where && (sp.where.coast || sp.where.harbor));
+}
+
+function waterBadgeText(c) {
+  return isSaltwater(c) ? tr('🌊 海鲜', '🌊 Sea') : tr('🌿 河鲜', '🌿 River');
+}
+
+function guestCravingDishesText(guest) {
+  const likes = Array.isArray(guest && guest.likes) ? guest.likes : [];
+  if (!likes.length) return '';
+  return likes
+    .map((id) => {
+      if (zhNow() && SHORT_DISH_ZH[id]) return SHORT_DISH_ZH[id];
+      const d = DISH[id];
+      return d ? (zhNow() ? d.zh : d.en) : id;
+    })
+    .join(' / ');
 }
 
 function defaultState() {
   return {
-    v: 1,
+    v: 2,
     reputation: 0,
     openCount: 0,
     night: 1,
     starsBest: 0,
     badgeTitle: '',
+    tutorialSeen: false,
     menu: { appetizer: null, main: null, soup: null },
     guests: null,
     complimentaryStock: [],
@@ -241,6 +309,7 @@ function ensureState() {
   profile.izakaya = {
     ...base,
     ...cur,
+    tutorialSeen: !!cur.tutorialSeen,
     menu: { ...base.menu, ...(cur.menu || {}) },
     guests: cur.guests && typeof cur.guests === 'object' ? cur.guests : null,
     complimentaryStock: Array.isArray(cur.complimentaryStock) ? cur.complimentaryStock : [],
@@ -280,7 +349,10 @@ function generateGuests(night = 1) {
 }
 
 function ensureGuests(st) {
-  const valid = st.guests && COURSE_ORDER.every((course) => st.guests[course]);
+  const valid = st.guests && COURSE_ORDER.every((course) => {
+    const g = st.guests[course];
+    return g && g.id && Array.isArray(g.likes);
+  });
   if (!valid) st.guests = generateGuests(st.night || 1);
   return st.guests;
 }
@@ -293,7 +365,7 @@ function pondEntries() {
       source: 'pond',
       sourceIndex: idx,
       key: `pond:${idx}:${c.id}:${c.at || 0}`,
-      label: tr('私家鱼塘', 'Courtyard Pond'),
+      label: tr('露天私塘', 'Outdoor Pond'),
       catch: c
     }))
     .sort((a, b) => (b.catch.q || 0) - (a.catch.q || 0) || (b.catch.weightKg || 0) - (a.catch.weightKg || 0));
@@ -307,7 +379,7 @@ function giftEntries(st) {
       source: 'gift',
       sourceIndex: idx,
       key: `gift:${idx}:${c.id}:${c.at || 0}`,
-      label: tr('开业赠鲜', 'Opening Gift'),
+      label: tr('鲜鱼篮', 'Starter Basket'),
       catch: c
     }))
     .sort((a, b) => (b.catch.q || 0) - (a.catch.q || 0));
@@ -337,29 +409,130 @@ function sanitizeMenu(st, entries) {
   if (dirty) save();
 }
 
-function optionScore(courseId, c, dish) {
+function dishLabel(dish, c) {
+  const sp = SPECIES[c && c.id];
+  return dishName(dish, c, zhNow() ? 'zh' : 'en', sp ? sp.zh : '', sp ? sp.en : '', c && c.look);
+}
+
+function guestQuote(guest, ctx) {
+  const dish = dishLabel(ctx.dish, ctx.entry.catch);
+  const fish = fishName(ctx.entry.catch);
+  if (zhNow()) {
+    if (ctx.matchTier === 'perfect' || ctx.score >= 4.7) {
+      return `“${dish}正中老夫心坎！${fish}鲜气十足，${guest.finishZh}。”`;
+    }
+    if (ctx.matchTier === 'good' || ctx.score >= 4.1) {
+      return `“${dish}颇合今夜胃口，看得出掌柜挑鱼有用心。”`;
+    }
+    return `“${dish}火候尚稳，若下次换上我偏爱的鱼鲜做法就更妙了。”`;
+  }
+  if (ctx.matchTier === 'perfect' || ctx.score >= 4.7) {
+    return `"${dish} hits the exact craving! ${fish} shines — ${guest.finishEn}."`;
+  }
+  if (ctx.matchTier === 'good' || ctx.score >= 4.1) {
+    return `"${dish} suits the night nicely. Thoughtful fish selection."`;
+  }
+  return `"${dish} is comforting, though matching my river/sea craving next time would make it sing."`;
+}
+
+/* Unified evaluation used BOTH for live match preview pills AND actual night service settlement! */
+function evaluateCourse(courseId, entry, dish, guest) {
+  const c = entry.catch;
   const buff = dishBuffOf(dish.id, c, { potency: 1 });
-  let score = (c.q || 0) + (c.rarity || 0) * 8 + (sellValue(c) || 0) / 20;
-  if (courseId === 'appetizer') score += buff.kind === 'luck' ? 22 : (buff.kind === 'calm' ? 14 : 6);
-  if (courseId === 'main') score += buff.kind === 'power' || buff.kind === 'bounty' ? 24 : 10;
-  if (courseId === 'main') score += Math.min(30, (c.weightKg || 0) * 4);
-  if (courseId === 'soup') score += dish.id === 'yutang' ? 36 : 0;
-  if (courseId === 'soup') score += Math.max(0, 14 - Math.abs((c.weightKg || 0) - 1.6) * 6);
-  return score;
+  const q = clamp(Number(c.q) || 0, 0, 100);
+  const rarity = Number(c.rarity) || 0;
+  const freshMul = q / 100;
+  const salt = isSaltwater(c);
+  const dishMatch = !!(guest && Array.isArray(guest.likes) && guest.likes.includes(dish.id));
+  const waterMatch = !!(guest && ((guest.water === 'salt' && salt) || (guest.water === 'fresh' && !salt)));
+  const schoolMatch = !!(guest && guest.school === buff.kind);
+
+  let matchTier = 'plain';
+  if (dishMatch && waterMatch) matchTier = 'perfect';
+  else if (dishMatch || waterMatch) matchTier = 'good';
+
+  let rawScore = 3.25 + freshMul * 0.45 + rarity * 0.04 + (schoolMatch ? 0.10 : 0);
+  if (matchTier === 'perfect') rawScore = 4.62 + freshMul * 0.36 + rarity * 0.03 + (schoolMatch ? 0.06 : 0);
+  else if (matchTier === 'good') rawScore = 3.92 + freshMul * 0.42 + rarity * 0.04 + (dishMatch ? 0.12 : 0.04);
+
+  if (courseId === 'main') rawScore += Math.min(0.08, (Number(c.weightKg) || 0) * 0.015);
+  const score = +clamp(rawScore, 3.2, 5.0).toFixed(1);
+
+  const matchBonusMul = matchTier === 'perfect' ? 1.95 : matchTier === 'good' ? 1.32 : 0.95;
+  const baseVal = Math.max(160, sellValue(c) || 220);
+  const revenue = Math.max(120, Math.round(baseVal * (0.48 + freshMul * 0.34) * matchBonusMul));
+  const repGain = Math.max(
+    12,
+    Math.round(8 + score * 4.5 + q / 9 + rarity * 2 + (matchTier === 'perfect' ? 10 : matchTier === 'good' ? 4 : 0))
+  );
+
+  const pillZh = matchTier === 'perfect'
+    ? '🎯 绝配正中下怀 · 预估 ★★★★★'
+    : matchTier === 'good'
+      ? '👍 合口味 · 预估 ★★★★'
+      : '🙂 家常出品 · 预估 ★★★☆';
+  const pillEn = matchTier === 'perfect'
+    ? '🎯 Perfect Match · Est. ★★★★★'
+    : matchTier === 'good'
+      ? '👍 Good Fit · Est. ★★★★'
+      : '🙂 Home Style · Est. ★★★☆';
+
+  const ctx = { entry, dish, guest, buff, score, matchTier };
+  return {
+    courseId,
+    entry,
+    dish,
+    guest,
+    buff,
+    score,
+    dishMatch,
+    waterMatch,
+    matchTier,
+    pillZh,
+    pillEn,
+    freshBonus: +(freshMul * 0.34).toFixed(2),
+    revenue,
+    repGain,
+    quoteZh: guest ? guestQuote(guest, ctx) : '',
+    quoteEn: guest ? guestQuote(guest, ctx) : ''
+  };
 }
 
 function courseOptions(st, courseId) {
   const allow = new Set(COURSE_META[courseId].dishIds);
-  return allEntries(st)
+  const guests = ensureGuests(st);
+  const guest = guests[courseId];
+  const tierRank = { perfect: 3, good: 2, plain: 1 };
+  const raw = allEntries(st)
     .flatMap((entry) => dishesFor(entry.catch, null, entry.catch.look)
       .filter((dish) => allow.has(dish.id))
-      .map((dish) => ({
-        entry,
-        dish,
-        score: optionScore(courseId, entry.catch, dish)
-      })))
-    .sort((a, b) => b.score - a.score || (b.entry.catch.q || 0) - (a.entry.catch.q || 0))
-    .slice(0, 8);
+      .map((dish) => {
+        const ev = evaluateCourse(courseId, entry, dish, guest);
+        return {
+          entry,
+          dish,
+          ev,
+          rank: (tierRank[ev.matchTier] || 1) * 1000 + ev.score * 100 + ev.revenue * 0.02 + (entry.catch.q || 0) * 0.25
+        };
+      }))
+    .sort((a, b) => b.rank - a.rank);
+
+  // Deduplicate identical (speciesId + dishId + source) keepsakes while keeping up to 5 clear choices
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const sig = `${item.entry.catch.id}:${item.dish.id}:${Math.round((item.entry.catch.q || 0) / 5)}`;
+    if (seen.has(sig) && raw.length > 5) continue;
+    seen.add(sig);
+    out.push(item);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function hasStarterBasketComplete(st) {
+  const existing = new Set((st.complimentaryStock || []).map((x) => x && x.id).filter(Boolean));
+  return TRIAL_STOCK.every((spec) => existing.has(spec.id));
 }
 
 function seedTrialStock(st) {
@@ -380,21 +553,32 @@ function seedTrialStock(st) {
   return added;
 }
 
-function autoCurate(st, { seedIfNeeded = false, overwrite = false } = {}) {
+function autoCurate(st, { seedIfNeeded = true, overwrite = true } = {}) {
   if (seedIfNeeded) {
-    const before = COURSE_ORDER.every((courseId) => courseOptions(st, courseId).length > 0);
-    if (!before) seedTrialStock(st);
+    const hasAll = COURSE_ORDER.every((courseId) => courseOptions(st, courseId).length > 0);
+    if (!hasAll) seedTrialStock(st);
   }
   const entries = allEntries(st);
   sanitizeMenu(st, entries);
+
+  // Order courses with fewest perfect options first (soup -> appetizer -> main) so no fish conflicts
+  const solveOrder = ['soup', 'appetizer', 'main'];
   const used = new Set();
-  let changed = false;
-  for (const courseId of COURSE_ORDER) {
-    if (!overwrite && getSelection(st, courseId, entries)) {
-      used.add(st.menu[courseId].entryKey);
-      continue;
+  if (!overwrite) {
+    for (const cid of COURSE_ORDER) {
+      const cur = getSelection(st, cid, entries);
+      if (cur) used.add(cur.entry.key);
     }
-    const opts = courseOptions(st, courseId);
+  }
+
+  let changed = false;
+  for (const courseId of solveOrder) {
+    if (!overwrite && getSelection(st, courseId, entries)) continue;
+    let opts = courseOptions(st, courseId);
+    if (!opts.length && seedIfNeeded) {
+      seedTrialStock(st);
+      opts = courseOptions(st, courseId);
+    }
     const pick = opts.find((x) => !used.has(x.entry.key)) || opts[0];
     if (!pick) continue;
     st.menu[courseId] = { entryKey: pick.entry.key, dishId: pick.dish.id };
@@ -410,74 +594,23 @@ function pendingRewards(st) {
   return REWARD_DEFS.filter((r) => lv >= r.level && !st.claimedRewards[r.id]);
 }
 
-function dishLabel(dish, c) {
-  const sp = SPECIES[c && c.id];
-  return dishName(dish, c, zhNow() ? 'zh' : 'en', sp ? sp.zh : '', sp ? sp.en : '', c && c.look);
-}
-
 function rewardClaim(st, rewardId) {
   if (st.claimedRewards[rewardId]) return null;
   let msg = '';
   if (rewardId === 'masterChum') {
     profile.chum = (profile.chum || 0) + 4;
-    msg = tr('已领秘制大师窝料 ×4。', 'Claimed Master Chum x4.');
+    msg = tr('🧺 已领秘制大师窝料 ×4！', '🧺 Claimed Master Chum ×4!');
   } else if (rewardId === 'liveBaitBox') {
     baitBucket.add('horsemackerel', 2);
     baitBucket.add('mackerel', 1);
-    msg = tr('稀有鲜活饵鱼礼盒已送入增氧饵桶。', 'Rare live bait box sent to the aerated bucket.');
+    msg = tr('🪣 稀有鲜活饵鱼礼盒已送入增氧饵桶！', '🪣 Rare live bait box sent to your aerated bucket!');
   } else if (rewardId === 'shopkeeperBadge') {
     st.badgeTitle = tr('渔庄掌灯掌柜', 'Lantern Steward');
-    msg = tr('已佩得「渔庄掌灯掌柜」徽记。', 'The Lantern Steward crest is now yours.');
+    msg = tr('🎖️ 已佩得「渔庄掌灯掌柜」专属徽记！', '🎖️ Earned the Lantern Steward crest!');
   }
   st.claimedRewards[rewardId] = Date.now();
   save();
   return msg;
-}
-
-function guestQuote(guest, ctx) {
-  const dish = dishLabel(ctx.dish, ctx.entry.catch);
-  const fish = fishName(ctx.entry.catch);
-  if (zhNow()) {
-    if (ctx.score >= 4.7) return `“${dish}把${fish}的鲜气稳稳托住了，${guest.finishZh}。”`;
-    if (ctx.score >= 4.2) return `“${dish}很对今夜的口，吃得出你挑鱼的眼力。”`;
-    return `“${dish}底子不错，若鲜度再抬一截，会更合我意。”`;
-  }
-  if (ctx.score >= 4.7) return `"${dish} holds ${fish} beautifully. ${guest.finishEn}."`;
-  if (ctx.score >= 4.2) return `"${dish} suits the night well. You clearly know how to pick your fish."`;
-  return `"${dish} has promise. A touch more freshness and it would land even better."`;
-}
-
-function evaluateCourse(courseId, entry, dish, guest) {
-  const c = entry.catch;
-  const buff = dishBuffOf(dish.id, c, { potency: 1 });
-  const q = clamp(Number(c.q) || 0, 0, 100);
-  const rarity = Number(c.rarity) || 0;
-  const freshMul = q / 100;
-  let fit = 0.92 + freshMul * 0.48 + rarity * 0.06;
-  if (guest.school === buff.kind) fit += 0.22;
-  if (guest.likes && guest.likes.includes(dish.id)) fit += 0.18;
-  if (guest.water === 'salt' && isSaltwater(c)) fit += 0.14;
-  if (guest.water === 'fresh' && !isSaltwater(c)) fit += 0.14;
-  if (courseId === 'main') fit += Math.min(0.18, (Number(c.weightKg) || 0) * 0.035);
-  if (courseId === 'soup') fit += Math.max(0, 0.16 - Math.abs((Number(c.weightKg) || 0) - 1.6) * 0.05);
-  const score = +clamp(2.8 + fit * 1.18, 2.8, 5).toFixed(1);
-  const freshBonus = +(freshMul * 0.32).toFixed(2);
-  const revenue = Math.max(72, Math.round(sellValue(c) * (0.58 + score * 0.22 + freshBonus)));
-  const repGain = Math.max(12, Math.round(6 + score * 5 + q / 7 + rarity * 3 + (guest.school === buff.kind ? 3 : 0)));
-  const ctx = { entry, dish, guest, buff, score };
-  return {
-    courseId,
-    entry,
-    dish,
-    guest,
-    buff,
-    score,
-    freshBonus,
-    revenue,
-    repGain,
-    quoteZh: guestQuote(guest, ctx),
-    quoteEn: guestQuote(guest, ctx)
-  };
 }
 
 function serviceNight(st) {
@@ -489,9 +622,10 @@ function serviceNight(st) {
     return picked ? { courseId, ...picked } : null;
   });
   if (resolved.some((x) => !x)) {
-    return { ok: false, error: tr('三道主厨席单尚未排满。', 'The three-course chef menu is not complete yet.') };
+    return { ok: false, error: tr('请先为三桌客人都配好菜再掌灯开席。', 'Please plate all 3 guest tables before serving.') };
   }
 
+  const nightServed = st.night || 1;
   const before = getLevelInfo(st.reputation || 0);
   const results = resolved.map(({ courseId, entry, dish }) => evaluateCourse(courseId, entry, dish, guests[courseId]));
   const totalCoins = results.reduce((sum, x) => sum + x.revenue, 0);
@@ -499,16 +633,19 @@ function serviceNight(st) {
   const overall = +(results.reduce((sum, x) => sum + x.score, 0) / results.length).toFixed(1);
 
   profile.coins += totalCoins;
-  st.reputation += repGain;
+  st.reputation = (st.reputation || 0) + repGain;
   st.openCount = (st.openCount || 0) + 1;
   st.starsBest = Math.max(st.starsBest || 0, overall);
+  st.tutorialSeen = true;
 
   const after = getLevelInfo(st.reputation || 0);
   st.lastResult = {
     at: Date.now(),
+    nightServed,
     overall,
     totalCoins,
     repGain,
+    afterRep: st.reputation,
     beforeLevel: before.level,
     afterLevel: after.level,
     afterTitleZh: after.zh,
@@ -518,6 +655,7 @@ function serviceNight(st) {
   st.serviceLog = [
     {
       at: st.lastResult.at,
+      nightServed,
       overall,
       coins: totalCoins,
       repGain,
@@ -526,8 +664,11 @@ function serviceNight(st) {
     },
     ...(st.serviceLog || [])
   ].slice(0, 8);
-  st.night = Math.max(1, (st.night || 1) + 1);
+
+  // Advance to next night with 3 fresh guests & clean plates ready for next pairing
+  st.night = Math.max(1, nightServed + 1);
   st.guests = generateGuests(st.night);
+  st.menu = { appetizer: null, main: null, soup: null };
   save();
 
   return { ok: true, result: st.lastResult };
@@ -539,350 +680,561 @@ function injectStyles() {
   st.id = STYLE_ID;
   st.textContent = `
 #ui .modal > .paper.izk-paper {
-  width: min(1100px, 96vw) !important;
-  max-height: calc(100dvh - 28px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 18px 18px 18px;
-  border-radius: 30px;
+  position: relative;
+  width: min(1140px, 100%) !important;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 12px;
+  border-radius: 28px;
   background:
-    radial-gradient(circle at 18% 0%, rgba(245, 251, 255, .95), rgba(245, 251, 255, .75) 34%, rgba(235, 244, 251, .82) 62%, rgba(231, 240, 248, .9)),
-    linear-gradient(180deg, rgba(255,255,255,.92), rgba(242,247,252,.96));
-  box-shadow: 0 30px 90px -24px rgba(20, 42, 64, .34), inset 0 1px 0 rgba(255,255,255,.78);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+    radial-gradient(circle at 15% 0%, rgba(255, 253, 248, .98), rgba(244, 250, 255, .94) 42%, color-mix(in srgb, var(--sl-bg, #eef5fc) 90%, #fffdf8) 100%);
+  box-shadow: 0 28px 80px -20px rgba(18, 38, 58, .36), inset 0 1px 0 rgba(255,255,255,.92);
 }
 #ui .modal > .paper.izk-paper > .x {
+  position: absolute;
+  float: none;
+  margin: 0;
   top: 14px;
-  right: 14px;
-  width: 34px;
-  height: 34px;
+  right: 16px;
+  width: 42px;
+  height: 42px;
   border-radius: 999px;
-  background: rgba(235, 242, 248, .9);
-  color: #35556f;
-  box-shadow: 0 10px 24px -16px rgba(37, 67, 93, .6);
+  z-index: 8;
+  background: rgba(235, 243, 250, .95);
+  color: #244562;
+  box-shadow: 0 8px 20px -12px rgba(24, 48, 72, .45), inset 0 1px 0 rgba(255,255,255,.9);
 }
+#ui .modal > .paper.izk-paper > .x:hover {
+  background: #dcebfb;
+  color: #13283b;
+}
+#ui .modal > .paper.izk-paper button {
+  min-height: 40px;
+  min-width: 44px;
+}
+
 .izk-shell {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: calc(100dvh - 64px);
-  color: #27445c;
-  font: 13px/1.58 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  max-height: calc(100dvh - 52px);
+  color: #1e3b52;
+  font: 13px/1.52 system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 .izk-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding-right: 4px;
+  padding-bottom: 8px;
 }
-.izk-scroll::-webkit-scrollbar {
-  width: 10px;
-}
+.izk-scroll::-webkit-scrollbar { width: 8px; }
 .izk-scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: rgba(116, 152, 184, .28);
-  border: 2px solid rgba(255,255,255,.4);
+  background: rgba(116, 152, 184, .30);
 }
+
+/* ---------- Hero Header ---------- */
 .izk-hero {
   position: relative;
   overflow: hidden;
-  padding: 18px 18px 16px;
-  border-radius: 24px;
+  padding: 14px 56px 14px 16px;
+  border-radius: 22px;
   background:
-    linear-gradient(135deg, rgba(245, 251, 255, .94), rgba(226, 238, 248, .88)),
-    linear-gradient(180deg, rgba(255,255,255,.7), rgba(255,255,255,.5));
-  border: 1px solid rgba(171, 196, 220, .34);
-  box-shadow: 0 18px 42px -26px rgba(28, 54, 74, .44), inset 0 1px 0 rgba(255,255,255,.82);
+    linear-gradient(132deg, rgba(255, 252, 245, .95) 0%, rgba(239, 247, 253, .92) 55%, rgba(229, 240, 250, .90) 100%);
+  border: 1px solid rgba(182, 204, 224, .44);
+  box-shadow: 0 14px 34px -24px rgba(24, 48, 70, .38), inset 0 1px 0 rgba(255,255,255,.9);
 }
-.izk-hero::before,
-.izk-hero::after {
-  content: '';
+.izk-lantern-cluster {
   position: absolute;
+  top: -10px;
+  right: 54px;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
   pointer-events: none;
+  opacity: .92;
+  filter: drop-shadow(0 8px 18px rgba(226, 132, 46, .28));
 }
-.izk-hero::before {
-  inset: auto -10% -38% auto;
-  width: 360px;
-  height: 220px;
-  background: radial-gradient(circle, rgba(222, 191, 131, .18), rgba(222, 191, 131, 0) 68%);
-}
-.izk-hero::after {
-  inset: 12px auto auto 18px;
-  width: 140px;
-  height: 46px;
-  background: linear-gradient(90deg, rgba(118, 157, 191, .18), rgba(118, 157, 191, 0));
-  clip-path: polygon(0 60%, 15% 34%, 34% 72%, 56% 24%, 71% 76%, 100% 40%, 100% 100%, 0 100%);
-}
-.izk-topline,
-.izk-subline,
-.izk-stats,
-.izk-guest-list,
-.izk-course-grid,
-.izk-section {
-  margin-top: 14px;
-}
-.izk-title {
+.izk-hero-grid {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
-}
-.izk-title-main {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding-right: 112px;
+  gap: 14px;
 }
 .izk-signboard-plaque {
   position: relative;
-  width: 248px;
+  width: 168px;
   aspect-ratio: 3 / 2;
-  border-radius: 18px;
+  border-radius: 15px;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 42%, rgba(56, 36, 22, .32), rgba(20, 34, 48, .08));
-  box-shadow: 0 16px 34px -20px rgba(24, 38, 52, .52), inset 0 1px 0 rgba(255,255,255,.72);
+  background: radial-gradient(circle at 50% 42%, rgba(56, 36, 22, .28), rgba(20, 34, 48, .08));
+  box-shadow: 0 12px 26px -16px rgba(24, 38, 52, .48);
 }
 .izk-signboard-plaque img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
-  filter: drop-shadow(0 8px 16px rgba(26, 16, 8, .28));
 }
 .izk-signboard-calligraphy {
   position: absolute;
   left: 52%;
   top: 40%;
   transform: translate(-50%, -50%);
-  padding: 2px 10px;
-  font: 800 17px/1.15 "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
-  letter-spacing: .16em;
+  padding: 2px 8px;
+  font: 800 14px/1.15 "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  letter-spacing: .14em;
   color: #fff3d1;
-  text-shadow: 0 1px 2px rgba(18, 9, 4, .95), 0 0 12px rgba(235, 176, 84, .48);
+  text-shadow: 0 1px 2px rgba(18, 9, 4, .95), 0 0 10px rgba(235, 176, 84, .52);
   white-space: nowrap;
   pointer-events: none;
 }
-.izk-lantern-cluster {
-  position: absolute;
-  top: -8px;
-  right: 12px;
-  width: 124px;
-  height: 124px;
-  object-fit: contain;
-  pointer-events: none;
-  z-index: 1;
-  filter: drop-shadow(0 10px 22px rgba(232, 134, 46, .34));
-  opacity: .96;
+.izk-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
 }
-.izk-buff-emblem {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
-  display: inline-block;
-  vertical-align: middle;
-  flex: none;
-  filter: drop-shadow(0 2px 4px rgba(28, 44, 62, .18));
-}
-.izk-title h2 {
-  margin: 0;
-  font-size: 24px;
-  line-height: 1.2;
-  letter-spacing: .01em;
-}
-.izk-title p {
-  margin: 6px 0 0;
-  color: #5a768d;
-}
-.izk-badges,
-.izk-actions,
-.izk-reward-row,
-.izk-option-meta,
-.izk-selection-meta,
-.izk-result-head,
-.izk-result-meta,
-.izk-history-row,
-.izk-stat-row {
+.izk-hero-toprow {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 10px;
+  padding-right: 76px;
 }
-.izk-pill,
-.izk-chip,
-.izk-guest-pref,
-.izk-src,
-.izk-small {
+.izk-hero-toprow h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.22;
+  color: #1b364d;
+}
+.izk-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(196, 152, 82, .38);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fffaf0, #faecd3);
+  color: #7c4d15;
+  font: 700 12.5px/1 inherit;
+  cursor: pointer;
+  box-shadow: 0 6px 16px -10px rgba(140, 88, 22, .35);
+  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background .18s;
+}
+.izk-guide-pill:hover {
+  transform: translateY(-1px) scale(1.02);
+  background: linear-gradient(180deg, #fffdf7, #f7e2bc);
+}
+.izk-guide-pill.on {
+  background: linear-gradient(180deg, #f6dfb2, #eec987);
+  color: #5f3809;
+}
+.izk-hero-desc {
+  margin: 0;
+  color: #4d6b84;
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.izk-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.izk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 27px;
+  padding: 2px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .78);
+  color: #36556e;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
+}
+.izk-pill.gold { background: #fbf0d8; color: #7e5219; }
+.izk-pill.mint { background: #dff5eb; color: #19644b; }
+.izk-pill.sky  { background: #e2effb; color: #235784; }
+.izk-pill.warm { background: #fcebe2; color: #964526; }
+
+.izk-rep-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 27px;
+  padding: 2px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .82);
+  color: #35546d;
+  font-size: 12px;
+  font-weight: 650;
+}
+.izk-rep-bar {
+  width: 68px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(182, 204, 222, .45);
+  overflow: hidden;
+}
+.izk-rep-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6ab2df, #e2b15c);
+}
+
+/* ---------- 3-Step Interactive Beginner Tutorial Banner ---------- */
+.izk-tutorial {
+  margin-top: 11px;
+  padding: 13px 15px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(255, 251, 242, .97), rgba(242, 249, 255, .96));
+  border: 1px solid rgba(218, 184, 126, .46);
+  box-shadow: 0 14px 32px -24px rgba(120, 82, 28, .28);
+}
+.izk-tut-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.izk-tut-head b {
+  font-size: 15px;
+  color: #6e4511;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 0 12px;
+}
+.izk-tut-close {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(255,255,255,.62);
-  color: #45627a;
-  font-weight: 650;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.72);
+  background: rgba(235, 243, 250, .92);
+  color: #2b4d69;
+  font: 700 12px/1 inherit;
+  cursor: pointer;
 }
-.izk-pill.gold {
-  background: rgba(248, 236, 212, .84);
-  color: #89602b;
-}
-.izk-pill.mint {
-  background: rgba(223, 244, 235, .86);
-  color: #24674f;
-}
-.izk-pill.sky {
-  background: rgba(224, 238, 250, .88);
-  color: #2e5e86;
-}
-.izk-pill.warm {
-  background: rgba(248, 230, 219, .84);
-  color: #9c5234;
-}
-.izk-title-note {
-  max-width: 430px;
-}
-.izk-ink {
-  color: #5a758c;
-  opacity: .88;
-}
-.izk-stats {
+.izk-tut-close:hover { background: #d8e9f8; }
+.izk-tut-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
-.izk-stat {
-  padding: 14px 14px 12px;
-  border-radius: 20px;
-  background: rgba(255,255,255,.72);
-  border: 1px solid rgba(182, 203, 222, .32);
-  box-shadow: 0 16px 34px -28px rgba(24, 51, 72, .5);
+.izk-tut-card {
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .88);
+  border: 1px solid rgba(196, 214, 230, .48);
 }
-.izk-stat b {
-  display: block;
-  font-size: 20px;
-  color: #27445c;
+.izk-tut-card h4 {
+  margin: 0 0 5px;
+  font-size: 13.5px;
+  color: #1c3d57;
 }
-.izk-stat span {
-  color: #648099;
+.izk-tut-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.52;
+  color: #4b6982;
+}
+
+/* ---------- Celebratory Tasting Bill Spotlight ---------- */
+@keyframes izkSpotlightPop {
+  from { opacity: 0; transform: translateY(-8px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.izk-spotlight {
+  margin-top: 12px;
+  padding: 15px 16px;
+  border-radius: 22px;
+  background:
+    linear-gradient(135deg, rgba(255, 249, 235, .98) 0%, rgba(255, 253, 248, .97) 52%, rgba(236, 248, 243, .96) 100%);
+  border: 1.5px solid rgba(224, 176, 94, .62);
+  box-shadow: 0 20px 46px -22px rgba(142, 92, 20, .34), inset 0 1px 0 #ffffff;
+  animation: izkSpotlightPop .32s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+.izk-spot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.izk-spot-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.izk-spot-title h3 {
+  margin: 0;
+  font-size: 18px;
+  color: #6b3f0d;
+}
+.izk-spot-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .82);
+}
+.izk-spot-coins {
+  font-size: 16px;
+  font-weight: 800;
+  color: #8a520f;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fdefce, #f8dca2);
+}
+.izk-spot-rep {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #3d5c75;
 }
 .izk-progress {
-  margin-top: 8px;
-  height: 10px;
+  height: 9px;
   border-radius: 999px;
-  background: rgba(189, 209, 224, .42);
+  background: rgba(189, 209, 224, .44);
   overflow: hidden;
 }
 .izk-progress > i {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, rgba(111, 178, 221, .9), rgba(220, 183, 109, .9));
+  background: linear-gradient(90deg, #5eb59c, #e5ad4f);
 }
-.izk-section-title {
+.izk-result-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.izk-result {
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .90);
+  border: 1px solid rgba(206, 219, 232, .58);
+}
+.izk-result-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #35556f;
+}
+.izk-result h5 {
+  margin: 6px 0 5px;
+  font-size: 14px;
+  color: #1c3a52;
+}
+.izk-result blockquote {
+  margin: 7px 0 0;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(245, 250, 254, .92);
+  color: #46657e;
+  font-size: 12px;
+  line-height: 1.48;
+}
+.izk-spot-gifts {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 15px;
+  background: linear-gradient(90deg, rgba(221, 245, 234, .92), rgba(252, 242, 217, .92));
+  border: 1px solid rgba(116, 192, 158, .48);
+}
+
+/* ---------- 3 Seated Tables Pairing Grid ---------- */
+.izk-tables-sec {
+  margin-top: 12px;
+}
+.izk-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
 }
 .izk-section-title h3 {
   margin: 0;
   font-size: 16px;
+  color: #1c3a52;
 }
 .izk-note {
-  color: #648099;
+  color: #5b7890;
+  font-size: 12px;
 }
-.izk-guest-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.izk-guest {
-  padding: 14px;
-  border-radius: 20px;
-  background: rgba(255,255,255,.7);
-  border: 1px solid rgba(182, 203, 222, .34);
-  box-shadow: 0 16px 34px -28px rgba(25, 50, 70, .5);
-}
-.izk-guest b {
-  font-size: 14px;
-}
-.izk-guest p {
-  margin: 7px 0 0;
-  color: #5f7c95;
-}
-.izk-reward-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.izk-reward {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border-radius: 20px;
-  background: rgba(255,255,255,.72);
-  border: 1px solid rgba(182, 203, 222, .34);
-}
+
 .izk-course-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 11px;
+  align-items: start;
 }
 .izk-course {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
-  padding: 14px;
+  padding: 12px;
   border-radius: 22px;
-  background: rgba(255,255,255,.68);
-  border: 1px solid rgba(182, 203, 222, .34);
-  box-shadow: 0 16px 34px -28px rgba(24, 51, 72, .5);
+  background: rgba(255, 255, 255, .78);
+  border: 1px solid rgba(184, 206, 226, .46);
+  box-shadow: 0 14px 30px -24px rgba(20, 46, 68, .42);
 }
-.izk-course h4 {
-  margin: 0;
-  font-size: 15px;
+.izk-course.plated {
+  border-color: rgba(114, 178, 152, .62);
+  background: linear-gradient(180deg, rgba(252, 255, 253, .90), rgba(244, 251, 248, .86));
 }
-.izk-selection,
-.izk-option {
-  position: relative;
-  overflow: hidden;
-  padding: 11px;
-  border-radius: 18px;
-  background: rgba(244, 249, 253, .95);
-  border: 1px solid rgba(190, 210, 225, .42);
-  transition: transform .22s cubic-bezier(.34, 1.56, .64, 1), box-shadow .22s, border-color .2s, background .2s;
+
+/* Guest Header inside Table Column */
+.izk-seat-guest {
+  padding: 11px 12px;
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(255, 252, 245, .96), rgba(242, 248, 254, .94));
+  border: 1px solid rgba(208, 194, 168, .42);
 }
-.izk-option {
-  cursor: pointer;
+.izk-seat-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: #7c5826;
+  margin-bottom: 6px;
 }
-.izk-option:hover {
-  transform: translateY(-2px) scale(1.012);
-  box-shadow: 0 16px 32px -24px rgba(27, 55, 79, .58);
+.izk-guest-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
 }
-.izk-option.on,
-.izk-selection.on {
-  border-color: rgba(90, 150, 203, .65);
-  box-shadow: 0 20px 34px -24px rgba(45, 93, 132, .52);
-  background: linear-gradient(180deg, rgba(250,254,255,.96), rgba(234,244,251,.98));
+.izk-guest-avatar {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  background: linear-gradient(145deg, #fff6e3, #e6f1fb);
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -6px rgba(28, 52, 74, .28);
 }
-.izk-card-art {
-  position: relative;
+.izk-guest-who {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.izk-guest-who b {
   display: block;
-  width: 100%;
-  aspect-ratio: 1.56 / 1;
-  border-radius: 14px;
-  overflow: hidden;
-  background: linear-gradient(135deg, rgba(231, 240, 248, .96), rgba(248, 251, 254, .96));
+  font-size: 15px;
+  color: #1b3850;
+  line-height: 1.25;
 }
-.izk-card-art img {
+.izk-guest-who span {
+  display: block;
+  font-size: 11.5px;
+  color: #5b7890;
+  margin-top: 1px;
+}
+.izk-cravings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.izk-crave {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.izk-crave.sea { background: #dff0fc; color: #195685; }
+.izk-crave.river { background: #def4e9; color: #186349; }
+.izk-crave.dish { background: #fdf0e4; color: #8f441e; }
+
+/* Plated Dish Slot */
+.izk-slot-empty {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(242, 248, 253, .88);
+  border: 1.5px dashed rgba(158, 188, 214, .72);
+  text-align: center;
+}
+.izk-slot-empty b {
+  display: block;
+  font-size: 13px;
+  color: #2b4e6b;
+}
+.izk-slot-empty p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: #607d96;
+}
+.izk-slot-empty .izk-btn {
+  margin-top: 9px;
+  width: 100%;
+  justify-content: center;
+}
+
+.izk-selection {
+  padding: 10px;
+  border-radius: 17px;
+  background: linear-gradient(180deg, #ffffff, #f2f9f6);
+  border: 1.5px solid rgba(98, 174, 144, .62);
+  box-shadow: 0 12px 24px -18px rgba(24, 92, 68, .38);
+}
+.izk-sel-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.izk-sel-art {
+  position: relative;
+  flex: 0 0 84px;
+  width: 84px;
+  height: 60px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #e5eff8, #f7fafc);
+}
+.izk-sel-art img,
+.izk-opt-art img {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -893,151 +1245,328 @@ function injectStyles() {
   inset: 0;
   display: grid;
   place-items: center;
-  color: #587691;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 20px;
 }
-.izk-selection h5,
-.izk-option h5 {
-  margin: 10px 0 5px;
+.izk-sel-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.izk-sel-tag {
+  font-size: 11px;
+  font-weight: 750;
+  color: #19684d;
+}
+.izk-sel-info h5 {
+  margin: 2px 0 3px;
   font-size: 14px;
+  color: #18364e;
+  line-height: 1.25;
 }
-.izk-selection p,
-.izk-option p,
-.izk-empty p {
-  margin: 0;
-  color: #607d95;
+.izk-sel-sub {
+  font-size: 11.5px;
+  color: #56738c;
 }
-.izk-empty {
-  padding: 15px 14px;
-  border-radius: 18px;
-  background: rgba(240, 246, 251, .88);
-  border: 1px dashed rgba(160, 188, 210, .65);
+.izk-sel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+}
+.izk-clear-btn {
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(233, 242, 250, .92);
+  color: #365875;
+  font: 650 12px/1 inherit;
+  cursor: pointer;
+}
+.izk-clear-btn:hover { background: #d6e7f7; }
+
+/* Candidate Dish Options */
+.izk-opt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #5b7890;
+  padding: 0 2px;
 }
 .izk-options {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
+.izk-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 15px;
+  background: rgba(247, 251, 255, .95);
+  border: 1px solid rgba(192, 212, 228, .55);
+  cursor: pointer;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), box-shadow .18s, border-color .18s, background .18s;
+}
+.izk-option:hover {
+  transform: translateY(-1.5px);
+  box-shadow: 0 12px 24px -18px rgba(24, 52, 78, .48);
+  border-color: rgba(124, 172, 214, .75);
+}
+.izk-option.tier-perfect {
+  background: linear-gradient(135deg, rgba(255, 252, 242, .98), rgba(241, 252, 247, .96));
+  border-color: rgba(222, 179, 98, .66);
+}
+.izk-option.on {
+  border-width: 1.5px;
+  border-color: #3d8c72;
+  box-shadow: 0 10px 24px -16px rgba(32, 106, 82, .48);
+}
+.izk-opt-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.izk-opt-art {
+  position: relative;
+  flex: 0 0 64px;
+  width: 64px;
+  height: 48px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #e5eff8, #f7fafc);
+}
+.izk-opt-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.izk-opt-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.izk-opt-title h5 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 750;
+  color: #1a3850;
+  line-height: 1.25;
+}
+.izk-coin-est {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: #875314;
+  background: rgba(251, 238, 209, .85);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.izk-opt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #58758e;
+}
+.izk-match-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.izk-match-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.izk-match-pill.perfect {
+  background: linear-gradient(90deg, #fdefcb, #ddf5e9);
+  color: #6e450c;
+  box-shadow: inset 0 0 0 1px rgba(216, 168, 76, .42);
+}
+.izk-match-pill.good {
+  background: #e3f1fc;
+  color: #1f5887;
+}
+.izk-match-pill.plain {
+  background: #eef3f8;
+  color: #557086;
+}
+
 .izk-score {
   position: relative;
-  height: 14px;
+  height: 8px;
   border-radius: 999px;
   overflow: hidden;
   background: rgba(203, 216, 229, .44);
 }
-.izk-score > i,
 .izk-score > b {
   position: absolute;
   inset: 0;
+  background: linear-gradient(90deg, #f5cf7b, #e8a246);
 }
-.izk-score > b {
-  background: linear-gradient(90deg, rgba(247, 211, 128, .95), rgba(243, 181, 84, .95));
+
+.izk-buff-emblem {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex: none;
 }
-.izk-score > i {
-  background:
-    repeating-linear-gradient(90deg, rgba(255,255,255,.34) 0 18%, rgba(255,255,255,0) 18% 20%);
-}
-.izk-results {
-  padding: 14px;
-  border-radius: 22px;
-  background: rgba(255,255,255,.72);
-  border: 1px solid rgba(182, 203, 222, .34);
-}
-.izk-result-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+
+/* ---------- Compact Collapsible Sections ---------- */
+.izk-fold {
   margin-top: 10px;
-}
-.izk-result {
-  padding: 13px;
   border-radius: 18px;
-  background: rgba(243, 248, 252, .96);
-  border: 1px solid rgba(194, 212, 226, .42);
+  background: rgba(255, 255, 255, .74);
+  border: 1px solid rgba(186, 206, 224, .44);
+  overflow: hidden;
 }
-.izk-result p {
-  margin: 9px 0 0;
-  color: #58748b;
-}
-.izk-history {
-  display: grid;
-  gap: 8px;
-}
-.izk-history-row {
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(247, 251, 254, .86);
-  border: 1px solid rgba(196, 214, 228, .36);
-}
-.izk-footer {
-  position: sticky;
-  bottom: 0;
+.izk-fold-toggle {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 12px 0 calc(2px + env(safe-area-inset-bottom, 0px));
-  background: linear-gradient(180deg, rgba(242,247,252,0), rgba(242,247,252,.82) 22%, rgba(242,247,252,.96));
+  gap: 8px;
+  color: #23435d;
+  font: 700 13px/1.3 inherit;
+  cursor: pointer;
+}
+.izk-fold-toggle:hover {
+  background: rgba(235, 244, 252, .65);
+}
+.izk-fold-body {
+  padding: 4px 14px 13px;
+}
+.izk-reward-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.izk-reward {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 15px;
+  background: rgba(247, 251, 255, .92);
+  border: 1px solid rgba(192, 212, 228, .48);
+}
+.izk-reward.ready {
+  background: linear-gradient(180deg, #fffdf6, #eefaf4);
+  border-color: rgba(112, 188, 152, .58);
+}
+.izk-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.izk-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 13px;
+  background: rgba(246, 250, 254, .9);
+  font-size: 12px;
+}
+
+/* ---------- Non-Overlapping Bottom Action Bar ---------- */
+.izk-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(186, 206, 224, .46);
 }
 .izk-btnrow {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 .izk-btn {
-  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
   padding: 0 16px;
   border: 0;
   border-radius: 999px;
   cursor: pointer;
-  font: 700 13px/1 inherit;
-  color: #2f516a;
-  background: rgba(231, 240, 248, .98);
-  box-shadow: 0 18px 36px -24px rgba(27, 55, 79, .48), inset 0 1px 0 rgba(255,255,255,.75);
-  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background .2s, box-shadow .2s;
+  font: 750 13px/1.15 inherit;
+  color: #274863;
+  background: rgba(231, 241, 250, .96);
+  box-shadow: 0 10px 24px -16px rgba(24, 52, 76, .42), inset 0 1px 0 rgba(255,255,255,.85);
+  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background .18s, box-shadow .18s;
 }
-.izk-btn:hover {
-  transform: translateY(-1px) scale(1.02);
+.izk-btn:hover:not([disabled]) {
+  transform: translateY(-1px) scale(1.018);
 }
-.izk-btn:active {
+.izk-btn:active:not([disabled]) {
   transform: scale(.96);
 }
 .izk-btn.primary {
-  color: #7a4d16;
-  background: linear-gradient(180deg, rgba(252, 239, 213, .98), rgba(246, 221, 175, .98));
+  color: #6b3d08;
+  font-size: 14px;
+  padding: 0 20px;
+  background: linear-gradient(180deg, #ffefc9, #f4c97d);
+  box-shadow: 0 12px 28px -12px rgba(184, 118, 24, .52), inset 0 1px 0 #fffdf7;
+}
+.izk-btn.primary:hover:not([disabled]) {
+  background: linear-gradient(180deg, #fff4d8, #f7d28d);
 }
 .izk-btn.mint {
-  color: #1f6850;
-  background: linear-gradient(180deg, rgba(231, 248, 240, .98), rgba(208, 239, 224, .98));
+  color: #165e45;
+  background: linear-gradient(180deg, #e3f8ee, #bfead6);
+}
+.izk-btn.warm {
+  color: #7c4812;
+  background: linear-gradient(180deg, #fff5df, #f9dfb0);
 }
 .izk-btn.ghost {
-  color: #59758e;
-  background: rgba(244, 249, 253, .92);
+  color: #4d6b84;
+  background: rgba(241, 247, 252, .94);
 }
 .izk-btn[disabled] {
-  opacity: .55;
+  opacity: .56;
   cursor: not-allowed;
   transform: none !important;
+  box-shadow: none;
 }
-.izk-kicker {
-  color: #7390a9;
-  font-weight: 700;
-  letter-spacing: .05em;
-  text-transform: uppercase;
-}
-@media (max-width: 980px) {
-  .izk-stats,
-  .izk-guest-list,
-  .izk-reward-row,
+
+@media (max-width: 960px) {
+  .izk-tut-steps,
   .izk-course-grid,
-  .izk-result-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .izk-course-grid .izk-course:last-child {
-    grid-column: 1 / -1;
+  .izk-result-list,
+  .izk-reward-row {
+    grid-template-columns: 1fr;
   }
 }
 @media (max-width: 740px) {
@@ -1048,68 +1577,59 @@ function injectStyles() {
     bottom: 0;
     top: auto;
     width: 100vw !important;
-    max-height: min(92dvh, 820px);
-    border-radius: 28px 28px 0 0;
-    padding: 14px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    max-height: 93dvh;
+    border-radius: 24px 24px 0 0;
+    padding: 12px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     margin: 0;
   }
+  #ui .modal > .paper.izk-paper > .x {
+    top: 12px;
+    right: 12px;
+    width: 42px;
+    height: 42px;
+  }
   .izk-shell {
-    min-height: 0;
-    max-height: calc(92dvh - 32px);
+    max-height: calc(93dvh - 24px);
   }
-  .izk-scroll {
-    padding-bottom: 122px;
+  .izk-hero {
+    padding: 12px 52px 12px 12px;
   }
-  .izk-stats,
-  .izk-guest-list,
-  .izk-reward-row,
-  .izk-course-grid,
-  .izk-result-list {
+  .izk-hero-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
   }
-  .izk-title {
-    grid-template-columns: 1fr;
-  }
-  .izk-title-main {
+  .izk-hero-toprow {
     padding-right: 0;
   }
   .izk-signboard-plaque {
-    width: min(240px, 74vw);
+    width: min(176px, 58vw);
   }
   .izk-lantern-cluster {
-    width: 88px;
-    height: 88px;
-    top: -4px;
-    right: 6px;
-    opacity: .88;
+    width: 68px;
+    height: 68px;
+    right: 48px;
+    top: -6px;
+    opacity: .8;
   }
   .izk-footer {
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    padding: 10px;
-    border-radius: 22px;
-    background: rgba(245, 250, 254, .96);
-    box-shadow: 0 22px 40px -26px rgba(28, 55, 77, .48);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     flex-direction: column;
     align-items: stretch;
+    gap: 6px;
+    padding-top: 8px;
   }
   .izk-btnrow {
     width: 100%;
   }
-  .izk-btn {
-    flex: 1 1 0;
-    justify-content: center;
+  .izk-btnrow > .izk-btn {
+    flex: 1 1 auto;
+    padding: 0 10px;
+    font-size: 12.5px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .izk-btn,
-  .izk-option,
-  .izk-selection {
+  .izk-btn, .izk-option, .izk-spotlight {
     transition: none !important;
+    animation: none !important;
   }
 }
 `;
@@ -1119,14 +1639,14 @@ function injectStyles() {
 function scoreBar(score) {
   const pct = clamp((Number(score) || 0) / 5, 0, 1) * 100;
   return h('div', { class: 'izk-score', 'aria-hidden': 'true' },
-    h('b', { style: { clipPath: `inset(0 ${100 - pct}% 0 0 round 999px)` } }),
-    h('i'));
+    h('b', { style: { clipPath: `inset(0 ${100 - pct}% 0 0 round 999px)` } })
+  );
 }
 
-function buffEmblemNode(buffKind, fallbackIcon = '✨', size = 20) {
+function buffEmblemNode(buffKind, fallbackIcon = '✨', size = 17) {
   const src = buffEmblemUrl(buffKind);
   if (!src) return fallbackIcon;
-  const wrap = h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
+  return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
     h('img', {
       class: 'izk-buff-emblem',
       src,
@@ -1139,42 +1659,55 @@ function buffEmblemNode(buffKind, fallbackIcon = '✨', size = 20) {
       }
     })
   );
-  return wrap;
 }
 
-function dishArt(dishId) {
+function dishThumb(dishId, cls) {
   const src = dishCardUrl(dishId);
-  return h('span', { class: 'izk-card-art' },
+  return h('span', { class: cls },
+    h('span', { class: 'izk-card-fallback' }, '🏮'),
     src
       ? h('img', { src, alt: '', loading: 'lazy', onerror: (e) => { e.currentTarget.remove(); } })
-      : null,
-    h('span', { class: 'izk-card-fallback' }, '🏮'));
+      : null
+  );
 }
 
-function selectionCard(sel) {
+function matchPillNode(ev) {
+  return h('span', { class: `izk-match-pill ${ev.matchTier}` }, zhNow() ? ev.pillZh : ev.pillEn);
+}
+
+function selectionCard(sel, guest, onClear) {
   const c = sel.entry.catch;
   const dish = sel.dish;
-  const buff = dishBuffOf(dish.id, c, { potency: 1 });
-  return h('div', { class: 'izk-selection on' },
-    dishArt(dish.id),
-    h('h5', {}, dishLabel(dish, c)),
-    h('div', { class: 'izk-selection-meta' },
-      h('span', { class: 'izk-src' }, sel.entry.label),
-      h('span', { class: 'izk-chip' }, `${fishName(c)} · Fida ${c.q}`),
-      h('span', { class: 'izk-chip' }, `${c.weightKg} kg`),
-      h('span', { class: 'izk-chip' },
-        buffEmblemNode(buff.kind, buff.icon, 20),
-        zhNow() ? buff.titleZh : buff.titleEn)),
-    h('p', {}, zhNow() ? buff.flavorZh : buff.flavorEn));
+  const ev = evaluateCourse(guest.course, sel.entry, dish, guest);
+  return h('div', { class: 'izk-selection' },
+    h('div', { class: 'izk-sel-top' },
+      dishThumb(dish.id, 'izk-sel-art'),
+      h('div', { class: 'izk-sel-info' },
+        h('div', { class: 'izk-sel-tag' }, tr('✓ 已定席上桌', '✓ Plated for Guest')),
+        h('h5', {}, dishLabel(dish, c)),
+        h('div', { class: 'izk-sel-sub' },
+          `${waterBadgeText(c)} · ${fishName(c)} (Fida ${c.q}) · ${tr('预估', 'Est.')} +${fmt(ev.revenue)} ${tr('金币', 'coins')}`)
+      )
+    ),
+    h('div', { class: 'izk-sel-foot' },
+      matchPillNode(ev),
+      h('button', {
+        class: 'izk-clear-btn',
+        type: 'button',
+        onclick: onClear
+      }, tr('撤下重选', 'Change'))
+    )
+  );
 }
 
 function choiceCard(st, courseId, opt, repaint) {
   const current = st.menu[courseId];
   const active = !!(current && current.entryKey === opt.entry.key && current.dishId === opt.dish.id);
   const c = opt.entry.catch;
-  const buff = dishBuffOf(opt.dish.id, c, { potency: 1 });
-  return h('div', {
-    class: `izk-option${active ? ' on' : ''}`,
+  const ev = opt.ev;
+  return h('button', {
+    type: 'button',
+    class: `izk-option tier-${ev.matchTier}${active ? ' on' : ''}`,
     onclick: () => {
       initAudio();
       sfx.click && sfx.click();
@@ -1183,120 +1716,322 @@ function choiceCard(st, courseId, opt, repaint) {
       repaint();
     }
   },
-  dishArt(opt.dish.id),
-  h('h5', {}, dishLabel(opt.dish, c)),
-  h('div', { class: 'izk-option-meta' },
-    h('span', { class: 'izk-src' }, opt.entry.label),
-    h('span', { class: 'izk-chip' }, `${fishName(c)} · Fida ${c.q}`),
-    h('span', { class: 'izk-chip' }, `${c.weightKg} kg`),
-    h('span', { class: 'izk-chip' },
-      buffEmblemNode(buff.kind, buff.icon, 18),
-      zhNow() ? buff.titleZh : buff.titleEn)),
-  h('p', {}, zhNow() ? buff.descZh : buff.descEn));
+  h('div', { class: 'izk-opt-main' },
+    dishThumb(opt.dish.id, 'izk-opt-art'),
+    h('div', { class: 'izk-opt-txt' },
+      h('div', { class: 'izk-opt-title' },
+        h('h5', {}, dishLabel(opt.dish, c)),
+        h('span', { class: 'izk-coin-est' }, `🪙 +${fmt(ev.revenue)}`)
+      ),
+      h('div', { class: 'izk-opt-meta' },
+        h('span', {}, waterBadgeText(c)),
+        h('span', {}, `· ${fishName(c)} Fida ${c.q}`),
+        h('span', {}, `· ${opt.entry.label}`))
+    )
+  ),
+  h('div', { class: 'izk-match-row' },
+    matchPillNode(ev),
+    active ? h('span', { style: { fontSize: '11.5px', fontWeight: '750', color: '#19684d' } }, tr('✓ 当前上桌', '✓ Plated')) : null
+  ));
 }
 
-function renderCourse(st, courseId, repaint) {
+function renderSeatedTable(st, courseId, ui, repaint) {
   const meta = COURSE_META[courseId];
+  const guests = ensureGuests(st);
+  const guest = guests[courseId];
   const entries = allEntries(st);
   const picked = getSelection(st, courseId, entries);
   const opts = courseOptions(st, courseId);
-  return h('div', { class: 'izk-course' },
-    h('div', { class: 'izk-section-title' },
-      h('h4', {}, `${meta.icon} ${zhNow() ? meta.zh : meta.en}`),
-      picked && h('button', {
-        class: 'izk-btn ghost',
+  const dishCravings = guestCravingDishesText(guest);
+
+  const guestCard = h('div', { class: 'izk-seat-guest' },
+    h('div', { class: 'izk-seat-kicker' },
+      h('span', {}, `${meta.icon} ${zhNow() ? meta.seatZh : meta.seatEn}`),
+      h('span', { style: { color: picked ? '#19684d' : '#8b6328' } },
+        picked ? tr('✓ 已备妥', '✓ Ready') : tr('待点菜', 'Waiting'))
+    ),
+    h('div', { class: 'izk-guest-row' },
+      h('div', { class: 'izk-guest-avatar', 'aria-hidden': 'true' }, guest.avatar || '🏮'),
+      h('div', { class: 'izk-guest-who' },
+        h('b', {}, zhNow() ? guest.nameZh : guest.nameEn),
+        h('span', {}, `“${zhNow() ? guest.prefZh : guest.prefEn}”`)
+      )
+    ),
+    h('div', { class: 'izk-cravings' },
+      h('span', { class: `izk-crave ${guest.water === 'salt' ? 'sea' : 'river'}` },
+        guest.water === 'salt' ? tr('🌊 偏爱海鲜', '🌊 Craves Seafood') : tr('🌿 偏爱河鲜', '🌿 Craves River Fish')),
+      dishCravings && h('span', { class: 'izk-crave dish' },
+        tr(`❤️ 点名想吃：${dishCravings}`, `❤️ Craves: ${dishCravings}`))
+    )
+  );
+
+  let platedSlot = null;
+  if (picked) {
+    platedSlot = selectionCard(picked, guest, (e) => {
+      e.stopPropagation();
+      initAudio();
+      sfx.click && sfx.click();
+      st.menu[courseId] = null;
+      save();
+      repaint();
+    });
+  } else if (opts.length > 0) {
+    platedSlot = h('div', { class: 'izk-slot-empty' },
+      h('b', {}, tr(`🍽️ 点击下方菜牌为「${guest.nameZh}」上菜`, `🍽️ Tap a dish below to serve ${guest.nameEn}`)),
+      h('p', {}, tr('挑带「🎯 绝配」标签的菜得分冲五星、赏金翻倍！', 'Pick dishes tagged 🎯 Perfect Match for 5★ and double coins!'))
+    );
+  } else {
+    platedSlot = h('div', { class: 'izk-slot-empty' },
+      h('b', {}, tr('塘里暂无可做此席的鲜鱼', 'No pond fish ready for this table yet')),
+      h('p', {}, tr('无需先去钓鱼，免费领一篮开业鲜鱼即可直接试玩配菜！', 'Claim a free starter fish basket right here to start pairing immediately!')),
+      h('button', {
         type: 'button',
-        onclick: (e) => {
-          e.stopPropagation();
+        class: 'izk-btn primary izk-inline-gift-btn',
+        onclick: () => {
+          initAudio();
+          sfx.coin && sfx.coin();
+          seedTrialStock(st);
+          if (ui.toast) {
+            ui.toast(tr('🧺 已免费备齐开业鲜鱼篮！快看下方带「🎯 绝配」的菜牌点单吧！', '🧺 Starter fish basket ready! Pick a 🎯 Perfect Match dish below!'));
+          }
+          repaint();
+        }
+      }, tr('🧺 免费领取开业鲜鱼篮（立即试玩）', '🧺 Free Starter Fish Basket (Play Now)'))
+    );
+  }
+
+  return h('div', { class: `izk-course${picked ? ' plated' : ''}`, 'data-course': courseId },
+    guestCard,
+    platedSlot,
+    opts.length > 0 && h('div', { class: 'izk-opt-header' },
+      h('span', {}, tr('可选入席菜牌（点选上桌）', 'Candidate Dishes (Tap to Plate)')),
+      h('span', {}, `${opts.length} ${tr('道可选', 'options')}`)
+    ),
+    opts.length > 0 && h('div', { class: 'izk-options' },
+      opts.map((opt) => choiceCard(st, courseId, opt, repaint))
+    )
+  );
+}
+
+function renderTutorialBanner(st, viewState, repaint) {
+  if (!viewState.tutorialOpen) return null;
+  return h('div', { class: 'izk-tutorial', id: 'izk-tutorial-banner' },
+    h('div', { class: 'izk-tut-head' },
+      h('b', {}, tr('📖 三步玩转深夜渔庄', '📖 3 Easy Steps to Play Night Bistro')),
+      h('button', {
+        type: 'button',
+        class: 'izk-tut-close',
+        onclick: () => {
           initAudio();
           sfx.click && sfx.click();
-          st.menu[courseId] = null;
+          st.tutorialSeen = true;
+          viewState.tutorialOpen = false;
           save();
           repaint();
         }
-      }, tr('留空重选', 'Clear'))),
-    picked
-      ? selectionCard(picked)
-      : h('div', { class: 'izk-empty' },
-        h('p', {}, tr(`今夜的${meta.zh}还未定席。`, `${meta.en} is not set yet.`)),
-        h('p', { class: 'izk-note', style: { marginTop: '6px' } },
-          tr('受保护巨缸珍鱼会自动跳过，不会误卖宝贝鱼。', 'Protected indoor tank fish are always skipped.'))),
-    h('div', { class: 'izk-options' },
-      opts.length
-        ? opts.map((opt) => choiceCard(st, courseId, opt, repaint))
-        : h('div', { class: 'izk-empty' },
-          h('p', {}, tr('当前没有适合这道席位的留养鲜货。', 'No suitable ingredient is ready for this course right now.')),
-          h('p', { class: 'izk-note', style: { marginTop: '6px' } },
-            tr('点下方「领开业赠鲜」即可补齐试营业食材。', 'Use "Opening Gift" below to top up a trial menu.')))));
+      }, tr('知道了，收起指引 ▴', 'Got it, collapse ▴'))
+    ),
+    h('div', { class: 'izk-tut-steps' },
+      h('div', { class: 'izk-tut-card' },
+        h('h4', {}, tr('① 备鲜（不伤珍鱼）', '① Stock Fresh Fish (Safe)')),
+        h('p', {}, tr(
+          '用「露天私塘」里养的鱼入菜（室内巨缸加锁鱼王永不消耗；塘里没鱼也能点【🧺 免费领开业鲜鱼篮】直接开玩！）',
+          'Borrow fish from your Outdoor Pond (locked Indoor Tank trophies are never touched — pond empty? Tap [🧺 Free Starter Fish Basket] to play right away!).'
+        ))
+      ),
+      h('div', { class: 'izk-tut-card' },
+        h('h4', {}, tr('② 看客下菜（对味冲五星）', '② Match Each Guest (5★)')),
+        h('p', {}, tr(
+          '今夜共 3 桌客人（前菜 · 主菜 · 汤品），看每桌客人爱吃河鲜/海鲜与偏爱做法，挑带「🎯 绝配」标签的菜得分与赏金翻倍！',
+          '3 seated guests tonight (Appetizer · Main · Soup). Match river/sea & dish cravings — [🎯 Perfect Match] dishes score 5★ and double your coin payout!'
+        ))
+      ),
+      h('div', { class: 'izk-tut-card' },
+        h('h4', {}, tr('③ 掌灯开席（赚金币升名庄）', '③ Light Lanterns & Serve')),
+        h('p', {}, tr(
+          '配齐三道菜点击底部【🏮 掌灯开席】，当场收银、涨口碑星级，解锁秘制大师窝料与稀有活饵礼盒！',
+          'Once all 3 tables are plated, tap [🏮 Light Lanterns & Serve] below to collect coins, raise star rank, and claim Master Chum & Live-Bait gifts!'
+        ))
+      )
+    )
+  );
 }
 
-function renderResults(st) {
+function renderSpotlightBill(st, viewState, ui, repaint) {
   const last = st.lastResult;
-  if (!last || !Array.isArray(last.results) || !last.results.length) {
-    return h('div', { class: 'izk-results' },
-      h('div', { class: 'izk-section-title' },
-        h('h3', {}, tr('开席回响', 'Service Notes')),
-        h('span', { class: 'izk-note' }, tr('尚未试营业', 'No service yet'))),
-      h('p', { class: 'izk-note' },
-        tr('排好三味主厨席单后，点亮庭院灯笼，三位食客会逐道品鉴并结算今夜营收。', 'Set the three-course menu, light the lantern, and three guests will score the night one course at a time.')));
-  }
-
+  if (!viewState.spotlightOpen || !last || !Array.isArray(last.results) || !last.results.length) return null;
+  const level = getLevelInfo(st.reputation || 0);
   const levelUp = last.afterLevel > last.beforeLevel;
-  return h('div', { class: 'izk-results' },
-    h('div', { class: 'izk-section-title' },
-      h('h3', {}, tr('昨夜席评', 'Latest Service')),
-      h('span', { class: `izk-pill ${levelUp ? 'gold' : 'sky'}` },
-        levelUp ? tr('口碑升阶', 'Reputation Up') : tr('平稳收席', 'Solid Service'))),
-    h('div', { class: 'izk-result-head' },
-      h('span', { class: 'izk-pill gold' }, `★ ${last.overall.toFixed(1)}`),
-      h('span', { class: 'izk-pill mint' }, `+${fmt(last.totalCoins)} ${tr('金币', 'coins')}`),
-      h('span', { class: 'izk-pill sky' }, `+${last.repGain} ${tr('口碑', 'rep')}`),
-      h('span', { class: 'izk-pill warm' }, zhNow() ? last.afterTitleZh : last.afterTitleEn)),
+  const readyGifts = pendingRewards(st);
+
+  return h('div', { class: 'izk-spotlight', id: 'izk-spotlight-bill' },
+    h('div', { class: 'izk-spot-head' },
+      h('div', { class: 'izk-spot-title' },
+        h('h3', {}, tr('🎉 今夜席终品评账单', '🎉 Tonight\'s Tasting Bill')),
+        h('span', { class: 'izk-pill gold' }, `★ ${last.overall.toFixed(1)}`),
+        levelUp && h('span', { class: 'izk-pill mint' },
+          tr(`🎊 口碑升星 · ${last.afterTitleZh}`, `🎊 Rank Up · ${last.afterTitleEn}`))
+      ),
+      h('button', {
+        type: 'button',
+        class: 'izk-btn ghost',
+        onclick: () => {
+          initAudio();
+          sfx.click && sfx.click();
+          viewState.spotlightOpen = false;
+          repaint();
+        }
+      }, tr('🏮 收下银钱 · 迎下一席 ✕', '🏮 Next Night ✕'))
+    ),
+    h('div', { class: 'izk-spot-summary' },
+      h('span', { class: 'izk-spot-coins' }, `🪙 +${fmt(last.totalCoins)} ${tr('金币', 'coins')}`),
+      h('div', { class: 'izk-spot-rep' },
+        h('span', {}, level.next
+          ? tr(
+              `口碑 +${last.repGain}（当前 ${st.reputation} / ${level.next.need} · 距升【${level.next.zh}】还差 ${Math.max(0, level.next.need - st.reputation)}）`,
+              `Rep +${last.repGain} (${st.reputation}/${level.next.need} toward ${level.next.en})`
+            )
+          : tr(`口碑 +${last.repGain} · 已登顶【${level.zh}】满星名庄！`, `Rep +${last.repGain} · Max 5-Star Bistro reached!`)),
+        h('div', { class: 'izk-progress' },
+          h('i', { style: { width: `${Math.round(level.progress * 100)}%` } }))
+      )
+    ),
     h('div', { class: 'izk-result-list' }, last.results.map((row) => {
-      const scorePct = Math.round(row.freshBonus * 100);
+      const gName = zhNow() ? (row.guest.nameZh || row.guest.nameEn) : (row.guest.nameEn || row.guest.nameZh);
       return h('div', { class: 'izk-result' },
-        h('div', { class: 'izk-result-meta' },
-          h('span', { class: 'izk-small' }, `${COURSE_META[row.courseId].icon} ${zhNow() ? COURSE_META[row.courseId].zh : COURSE_META[row.courseId].en}`),
-          h('span', { class: 'izk-small' }, `${row.guest.nameZh || row.guest.nameEn} · ${zhNow() ? row.guest.prefZh : row.guest.prefEn}`)),
-        h('h5', { style: { margin: '8px 0 6px', fontSize: '14px' } }, dishLabel(row.dish, row.entry.catch)),
+        h('div', { class: 'izk-result-top' },
+          h('span', {}, `${row.guest.avatar || COURSE_META[row.courseId].icon} ${gName}`),
+          h('span', { style: { color: '#9c6214' } }, `★ ${row.score.toFixed(1)} · +${fmt(row.revenue)}`)
+        ),
+        h('h5', {}, dishLabel(row.dish, row.entry.catch)),
         scoreBar(row.score),
-        h('div', { class: 'izk-result-meta', style: { marginTop: '8px' } },
-          h('span', { class: 'izk-chip' }, `Fida +${scorePct}%`),
-          h('span', { class: 'izk-chip' }, `+${fmt(row.revenue)} ${tr('金币', 'coins')}`),
-          h('span', { class: 'izk-chip' },
-            buffEmblemNode(row.buff.kind, row.buff.icon, 18),
-            zhNow() ? row.buff.titleZh : row.buff.titleEn)),
-        h('p', {}, zhNow() ? row.quoteZh : row.quoteEn));
-    })));
+        h('blockquote', {}, zhNow() ? row.quoteZh : row.quoteEn)
+      );
+    })),
+    readyGifts.length > 0 && h('div', { class: 'izk-spot-gifts' },
+      h('span', { style: { fontWeight: '750', color: '#175b43' } },
+        tr(`🎁 升星贺礼已解锁：${readyGifts.map((r) => r.zh).join('、')}`, `🎁 Milestone gift unlocked: ${readyGifts.map((r) => r.en).join(', ')}`)),
+      h('div', { class: 'izk-btnrow' }, readyGifts.map((rw) => h('button', {
+        type: 'button',
+        class: 'izk-btn mint',
+        onclick: () => {
+          initAudio();
+          sfx.coin && sfx.coin();
+          const msg = rewardClaim(st, rw.id);
+          if (msg && ui.toast) ui.toast(msg);
+          ui.renderLedger && ui.renderLedger();
+          ui.renderRail && ui.renderRail();
+          repaint();
+        }
+      }, tr(`立即领取 ${rw.icon}`, `Claim ${rw.icon}`))))
+    )
+  );
 }
 
-function renderHistory(st) {
-  if (!st.serviceLog || !st.serviceLog.length) return null;
-  return h('div', { class: 'izk-section' },
-    h('div', { class: 'izk-section-title' },
-      h('h3', {}, tr('近席簿记', 'Recent Nights')),
-      h('span', { class: 'izk-note' }, tr('仅保留 8 夜', 'Latest 8 only'))),
-    h('div', { class: 'izk-history' }, st.serviceLog.map((row) => h('div', { class: 'izk-history-row' },
-      h('span', {}, new Date(row.at).toLocaleString(zhNow() ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
-      h('span', { class: 'izk-chip' }, `★ ${row.overall.toFixed(1)}`),
-      h('span', { class: 'izk-chip' }, `+${fmt(row.coins)} ${tr('金币', 'coins')}`),
-      h('span', { class: 'izk-chip' }, zhNow() ? row.titleZh : row.titleEn)))));
+function renderMilestoneDrawer(st, viewState, ui, repaint) {
+  const lv = getLevelInfo(st.reputation || 0).level;
+  const ready = pendingRewards(st);
+  const claimedCount = REWARD_DEFS.filter((r) => !!st.claimedRewards[r.id]).length;
+  const isOpen = viewState.rewardsOpen || (ready.length > 0 && !viewState.spotlightOpen);
+
+  return h('div', { class: 'izk-fold' },
+    h('button', {
+      type: 'button',
+      class: 'izk-fold-toggle',
+      onclick: () => {
+        initAudio();
+        sfx.click && sfx.click();
+        viewState.rewardsOpen = !isOpen;
+        repaint();
+      }
+    },
+    h('span', {},
+      ready.length > 0
+        ? tr(`🎁 星级掌柜礼单（有 ${ready.length} 份升星贺礼可领！）`, `🎁 Bistro Milestone Gifts (${ready.length} ready to claim!)`)
+        : tr(`🎁 星级掌柜礼单（已领 ${claimedCount}/${REWARD_DEFS.length} · 升星解锁秘制大师窝料与活饵礼盒）`, `🎁 Bistro Milestone Gifts (${claimedCount}/${REWARD_DEFS.length} claimed)`)),
+    h('span', { class: 'izk-note' }, isOpen ? tr('收起 ▴', 'Hide ▴') : tr('展开 ▾', 'Show ▾'))),
+    isOpen && h('div', { class: 'izk-fold-body' },
+      h('div', { class: 'izk-reward-row' }, REWARD_DEFS.map((rw) => {
+        const claimed = !!st.claimedRewards[rw.id];
+        const canClaim = lv >= rw.level && !claimed;
+        return h('div', { class: `izk-reward${canClaim ? ' ready' : ''}` },
+          h('div', {},
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' } },
+              h('span', { class: `izk-pill ${canClaim ? 'mint' : 'gold'}` }, `${rw.icon} ★${rw.level}`),
+              h('b', { style: { fontSize: '13.5px' } }, zhNow() ? rw.zh : rw.en)
+            ),
+            h('div', { class: 'izk-note' }, zhNow() ? rw.noteZh : rw.noteEn)
+          ),
+          canClaim
+            ? h('button', {
+                type: 'button',
+                class: 'izk-btn mint',
+                onclick: () => {
+                  initAudio();
+                  sfx.coin && sfx.coin();
+                  const msg = rewardClaim(st, rw.id);
+                  if (msg && ui.toast) ui.toast(msg);
+                  ui.renderLedger && ui.renderLedger();
+                  ui.renderRail && ui.renderRail();
+                  repaint();
+                }
+              }, tr('🎁 立即领取', '🎁 Claim Gift'))
+            : h('span', { class: 'izk-note', style: { fontWeight: '700' } },
+                claimed ? tr('✓ 已收入囊中', '✓ Claimed') : tr(`🔒 升至 ${rw.level} 星渔庄解锁`, `🔒 Unlocks at ${rw.level}★`))
+        );
+      }))
+    )
+  );
+}
+
+function renderHistoryDrawer(st, viewState, repaint) {
+  const logs = st.serviceLog || [];
+  return h('div', { class: 'izk-fold' },
+    h('button', {
+      type: 'button',
+      class: 'izk-fold-toggle',
+      onclick: () => {
+        initAudio();
+        sfx.click && sfx.click();
+        viewState.historyOpen = !viewState.historyOpen;
+        repaint();
+      }
+    },
+    h('span', {}, tr(
+      `📜 往夜席簿（累计掌灯 ${st.openCount || 0} 夜 · 历史最高 ★${(st.starsBest || 0).toFixed(1)}）`,
+      `📜 Past Nights Ledger (${st.openCount || 0} nights served · Best ★${(st.starsBest || 0).toFixed(1)})`
+    )),
+    h('span', { class: 'izk-note' }, viewState.historyOpen ? tr('收起 ▴', 'Hide ▴') : tr('展开 ▾', 'Show ▾'))),
+    viewState.historyOpen && h('div', { class: 'izk-fold-body' },
+      logs.length
+        ? h('div', { class: 'izk-history' }, logs.map((row) => h('div', { class: 'izk-history-row' },
+            h('span', {}, new Date(row.at).toLocaleString(zhNow() ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
+            h('span', { class: 'izk-pill gold' }, `★ ${Number(row.overall || 0).toFixed(1)}`),
+            h('span', { class: 'izk-pill mint' }, `+${fmt(row.coins || 0)} ${tr('金币', 'coins')}`),
+            h('span', { class: 'izk-note' }, zhNow() ? row.titleZh : row.titleEn)
+          )))
+        : h('div', { class: 'izk-note' }, tr('尚未开席记录。配好今夜三桌菜品，点亮灯笼迎客吧！', 'No past nights recorded yet. Plate all 3 tables and light the lanterns!'))
+    )
+  );
 }
 
 export function createIzakaya(ui) {
   injectStyles();
 
-  function repaintFactory(host, close) {
-    return function repaint() {
+  function repaintFactory(host, close, viewState) {
+    return function repaint({ scrollTop = false } = {}) {
+      const prevScroll = host.querySelector('.izk-scroll')?.scrollTop || 0;
       const st = ensureState();
       const entries = allEntries(st);
       sanitizeMenu(st, entries);
       const level = getLevelInfo(st.reputation || 0);
-      const guests = ensureGuests(st);
+      ensureGuests(st);
       const pondN = pondEntries().length;
       const giftN = giftEntries(st).length;
       const rewards = pendingRewards(st);
-      const menuReady = COURSE_ORDER.every((courseId) => getSelection(st, courseId, entries));
+      const readyCount = COURSE_ORDER.filter((courseId) => !!getSelection(st, courseId, entries)).length;
+      const menuReady = readyCount === COURSE_ORDER.length;
+      const starterFull = hasStarterBasketComplete(st);
 
       const heroSection = h('div', { class: 'izk-hero' },
         NIGHT_BISTRO_LANTERNS_URL && h('img', {
@@ -1306,8 +2041,7 @@ export function createIzakaya(ui) {
           loading: 'eager',
           onerror: (e) => { e.currentTarget.remove(); }
         }),
-        h('div', { class: 'izk-kicker' }, tr('courtyard izakaya / fish bistro', 'courtyard izakaya / fish bistro')),
-        h('div', { class: 'izk-title' },
+        h('div', { class: 'izk-hero-grid' },
           h('div', { class: 'izk-signboard-plaque' },
             NIGHT_BISTRO_SIGNBOARD_URL && h('img', {
               src: NIGHT_BISTRO_SIGNBOARD_URL,
@@ -1317,102 +2051,107 @@ export function createIzakaya(ui) {
             }),
             h('span', { class: 'izk-signboard-calligraphy' }, tr('深夜渔庄', 'NIGHT BISTRO'))
           ),
-          h('div', { class: 'izk-title-main' },
-            h('div', { class: 'izk-title-note' },
-              h('h2', {}, tr('🏮 江南庭院深夜渔庄', '🏮 Jiangnan Courtyard Night Fish Bistro')),
-              h('p', {}, tr('白日蓄鱼，入夜开席。仅从露天私家鱼塘借鲜点席，受保护巨缸珍鱼自动跳过，绝不误卖。', 'Stock fish by day, open lanterns by night. Only outdoor pond fish are borrowed for service, and protected indoor trophies are skipped automatically.'))),
+          h('div', { class: 'izk-hero-main' },
+            h('div', { class: 'izk-hero-toprow' },
+              h('h2', {}, tr(`🏮 江南深夜渔庄 · 第 ${st.night || 1} 夜`, `🏮 Jiangnan Night Bistro · Night ${st.night || 1}`)),
+              h('button', {
+                type: 'button',
+                class: `izk-guide-pill${viewState.tutorialOpen ? ' on' : ''}`,
+                id: 'izk-guide-toggle',
+                onclick: () => {
+                  initAudio();
+                  sfx.click && sfx.click();
+                  if (viewState.tutorialOpen) {
+                    st.tutorialSeen = true;
+                    viewState.tutorialOpen = false;
+                    save();
+                    repaint();
+                  } else {
+                    viewState.tutorialOpen = true;
+                    repaint({ scrollTop: true });
+                  }
+                }
+              }, tr('📖 玩法指引', '📖 How to Play'))
+            ),
+            h('p', { class: 'izk-hero-desc' },
+              tr(
+                '看三桌夜客口味一对一点菜上桌！借露天私塘鲜鱼入席（不消耗真鱼，室内巨缸加锁珍鱼自动跳过）。',
+                'Pair dishes 1-on-1 for 3 evening guests! Outdoor pond fish are borrowed safely without being consumed.'
+              )
+            ),
             h('div', { class: 'izk-badges' },
               h('span', { class: 'izk-pill gold' },
-                buffEmblemNode('night_feast', '🏮', 18),
-                `★ ${level.level} · ${zhNow() ? level.zh : level.en}`),
-              h('span', { class: 'izk-pill sky' }, `+${st.reputation} ${tr('口碑', 'rep')}`),
-              rewards.length ? h('span', { class: 'izk-pill mint' }, `${rewards.length} ${tr('项可领奖', 'reward(s) ready')}`) : null,
-              st.badgeTitle ? h('span', { class: 'izk-pill warm' }, st.badgeTitle) : null))),
-        h('div', { class: 'izk-subline izk-note' },
-          tr('清透果冻卡片与水墨留白只做 DOM 呈现，零额外 WebGL 开销。', 'Jelly-clear cards and ink-wash whitespace are rendered in pure DOM with zero extra WebGL cost.')),
-        h('div', { class: 'izk-stats' },
-          h('div', { class: 'izk-stat' }, h('b', {}, pondN), h('span', {}, tr('尾可借鲜私塘鱼', 'pond fish ready'))),
-          h('div', { class: 'izk-stat' }, h('b', {}, giftN), h('span', {}, tr('份开业赠鲜食材', 'trial gift ingredients'))),
-          h('div', { class: 'izk-stat' }, h('b', {}, `★ ${(st.starsBest || 0).toFixed(1)}`), h('span', {}, tr('历史最高席评', 'best service'))),
-          h('div', { class: 'izk-stat' },
-            h('b', {}, level.next ? `${Math.max(0, level.next.need - (st.reputation || 0))}` : tr('已满星', 'Maxed')),
-            h('span', {}, level.next ? tr(`距 ${level.next.zh}`, `to ${level.next.en}`) : tr('五星已定', 'Top tier reached')),
-            h('div', { class: 'izk-progress' }, h('i', { style: { width: `${Math.round(level.progress * 100)}%` } })))));
+                buffEmblemNode('night_feast', '🏮', 16),
+                `★${level.level} · ${zhNow() ? level.zh : level.en}`),
+              h('span', { class: 'izk-rep-inline' },
+                h('span', {}, level.next
+                  ? tr(`口碑 ${st.reputation}/${level.next.need}`, `Rep ${st.reputation}/${level.next.need}`)
+                  : tr(`口碑 ${st.reputation} · 满星`, `Rep ${st.reputation} · Max`)),
+                h('span', { class: 'izk-rep-bar' }, h('i', { style: { width: `${Math.round(level.progress * 100)}%` } }))
+              ),
+              h('span', { class: 'izk-pill sky' }, tr(`🐟 私塘可用 ${pondN} 尾`, `🐟 Pond ${pondN}`)),
+              giftN > 0 && h('span', { class: 'izk-pill mint' }, tr(`🧺 鲜鱼篮 ${giftN} 份`, `🧺 Basket ${giftN}`)),
+              st.badgeTitle && h('span', { class: 'izk-pill warm' }, `🎖️ ${st.badgeTitle}`),
+              rewards.length > 0 && h('span', { class: 'izk-pill mint' }, tr(`🎁 ${rewards.length} 项贺礼可领`, `🎁 ${rewards.length} gift(s)`))
+            )
+          )
+        )
+      );
 
-      const guestSection = h('div', { class: 'izk-section' },
+      const tablesSection = h('div', { class: 'izk-tables-sec' },
         h('div', { class: 'izk-section-title' },
-          h('h3', {}, tr('今夜食客', 'Tonight\'s Guests')),
-          h('span', { class: 'izk-note' }, tr('三位客人各自盯一味', 'Each guest focuses on one course'))),
-        h('div', { class: 'izk-guest-list' }, COURSE_ORDER.map((courseId) => {
-          const g = guests[courseId];
-          return h('div', { class: 'izk-guest' },
-            h('b', {}, `${COURSE_META[courseId].icon} ${g.nameZh || g.nameEn}`),
-            h('div', { style: { marginTop: '8px' } },
-              h('span', { class: 'izk-guest-pref' },
-                buffEmblemNode(g.school, '✨', 17),
-                zhNow() ? g.prefZh : g.prefEn)),
-            h('p', {}, zhNow() ? g.finishZh : g.finishEn));
-        })));
-
-      const rewardSection = rewards.length ? h('div', { class: 'izk-section' },
-        h('div', { class: 'izk-section-title' },
-          h('h3', {}, tr('掌柜回礼', 'Steward Rewards')),
-          h('span', { class: 'izk-note' }, tr('轻量收藏向，不伤平衡', 'Lightweight and balance-safe'))),
-        h('div', { class: 'izk-reward-row' }, rewards.map((rw) => h('div', { class: 'izk-reward' },
-          h('div', { class: 'izk-stat-row' },
-            h('span', { class: 'izk-pill gold' }, `${rw.icon} Lv.${rw.level}`),
-            h('b', { style: { fontSize: '15px' } }, zhNow() ? rw.zh : rw.en)),
-          h('p', { class: 'izk-note' }, zhNow() ? rw.noteZh : rw.noteEn),
-          h('button', {
-            class: 'izk-btn mint',
-            type: 'button',
-            onclick: () => {
-              initAudio();
-              sfx.coin && sfx.coin();
-              const msg = rewardClaim(st, rw.id);
-              if (msg && ui.toast) ui.toast(msg);
-              ui.renderRail && ui.renderRail();
-              repaint();
-            }
-          }, tr('立即领取', 'Claim now'))
-        )))) : null;
-
-      const menuSection = h('div', { class: 'izk-section' },
-        h('div', { class: 'izk-section-title' },
-          h('h3', {}, tr('三味主厨席单', 'Three-Course Chef Menu')),
-          h('span', { class: 'izk-note' }, tr('可一键试营业配席，也可逐道自选。', 'Auto-curate a trial menu, or choose each course manually.'))),
-        h('div', { class: 'izk-course-grid' }, COURSE_ORDER.map((courseId) => renderCourse(st, courseId, repaint))));
+          h('h3', {}, tr('🪑 三桌雅座 · 一对一看客点菜', '🪑 Tonight\'s 3 Seated Tables · 1-on-1 Pairing')),
+          h('span', { class: `izk-pill ${menuReady ? 'mint' : 'gold'}` },
+            menuReady
+              ? tr('✓ 三桌佳肴已备齐，可掌灯开席！', '✓ All 3 tables ready to serve!')
+              : tr(`已备菜 ${readyCount} / 3 桌`, `Plated ${readyCount} / 3 tables`))
+        ),
+        h('div', { class: 'izk-course-grid' },
+          COURSE_ORDER.map((courseId) => renderSeatedTable(st, courseId, ui, repaint))
+        )
+      );
 
       const footer = h('div', { class: 'izk-footer' },
         h('div', { class: 'izk-btnrow' },
-          h('button', {
-            class: 'izk-btn ghost',
+          !starterFull && h('button', {
+            class: 'izk-btn warm',
             type: 'button',
+            id: 'izk-gift-btn',
             onclick: () => {
               initAudio();
-              sfx.click && sfx.click();
+              sfx.coin && sfx.coin();
               seedTrialStock(st);
-              autoCurate(st, { seedIfNeeded: true, overwrite: false });
-              if (ui.toast) ui.toast(tr('已备好开业赠鲜与试营业席单。', 'Opening gift ingredients and a trial menu are ready.'));
+              if (ui.toast) {
+                ui.toast(tr('🧺 已免费领齐开业鲜鱼篮！可任选菜牌或点「✨ 掌柜智能配菜」。', '🧺 Free starter fish basket claimed!'));
+              }
               repaint();
             }
-          }, tr('🎁 领开业赠鲜', '🎁 Opening Gift')),
+          }, tr('🧺 免费领开业鲜鱼篮', '🧺 Free Starter Fish Basket')),
           h('button', {
             class: 'izk-btn mint',
             type: 'button',
+            id: 'izk-autopair-btn',
             onclick: () => {
               initAudio();
               sfx.click && sfx.click();
               autoCurate(st, { seedIfNeeded: true, overwrite: true });
-              if (ui.toast) ui.toast(tr('已按鲜度与席位自动排好三道主厨席单。', 'The chef menu has been auto-curated by freshness and course fit.'));
+              if (ui.toast) {
+                ui.toast(tr('✨ 已按三桌客人河鲜/海鲜与点名喜好智能配齐绝配席单！', '✨ Smart-paired optimal dishes for all 3 guests!'));
+              }
               repaint();
             }
-          }, tr('🪄 一键试营业配席', '🪄 Auto Curate')),
-          h('button', { class: 'izk-btn ghost', type: 'button', onclick: close }, tr('先收灯笼', 'Close'))),
+          }, tr('✨ 掌柜智能配菜', '✨ Smart Auto-Pair')),
+          h('button', {
+            class: 'izk-btn ghost',
+            type: 'button',
+            onclick: close
+          }, tr('先收灯笼', 'Close'))
+        ),
         h('div', { class: 'izk-btnrow' },
           h('button', {
             class: 'izk-btn primary',
             type: 'button',
+            id: 'izk-serve-btn',
             disabled: !menuReady,
             onclick: () => {
               initAudio();
@@ -1423,41 +2162,69 @@ export function createIzakaya(ui) {
                 repaint();
                 return;
               }
+              viewState.tutorialOpen = false;
+              viewState.spotlightOpen = true;
               const msg = res.result.afterLevel > res.result.beforeLevel
                 ? tr(
-                  `🏮 今夜营收 +${fmt(res.result.totalCoins)}，口碑晋升【${res.result.afterTitleZh}】！`,
-                  `🏮 +${fmt(res.result.totalCoins)} coins tonight, promoted to ${res.result.afterTitleEn}!`
-                )
+                    `🏮 掌灯开席大吉！入账 +${fmt(res.result.totalCoins)} 金币，晋升【${res.result.afterTitleZh}】！`,
+                    `🏮 +${fmt(res.result.totalCoins)} coins earned — promoted to ${res.result.afterTitleEn}!`
+                  )
                 : tr(
-                  `🏮 今夜营收 +${fmt(res.result.totalCoins)}，席评 ★${res.result.overall.toFixed(1)}。`,
-                  `🏮 +${fmt(res.result.totalCoins)} coins tonight, service rated ★${res.result.overall.toFixed(1)}.`
-                );
+                    `🏮 掌灯开席圆满！入账 +${fmt(res.result.totalCoins)} 金币 · 席评 ★${res.result.overall.toFixed(1)}`,
+                    `🏮 +${fmt(res.result.totalCoins)} coins earned · Rated ★${res.result.overall.toFixed(1)}`
+                  );
               ui.toast && ui.toast(msg);
+              ui.renderLedger && ui.renderLedger();
               ui.renderRail && ui.renderRail();
-              repaint();
+              repaint({ scrollTop: true });
             }
-          }, tr('🏮 点亮庭院灯笼 · 开席迎客', '🏮 Light Lanterns · Open Service'))));
+          }, menuReady
+            ? tr('🏮 掌灯开席', '🏮 Light Lanterns & Serve')
+            : tr(`🏮 掌灯开席（已配 ${readyCount}/3）`, `🏮 Serve (${readyCount}/3)`))
+        )
+      );
+
+      const scrollEl = h('div', { class: 'izk-scroll' },
+        heroSection,
+        renderSpotlightBill(st, viewState, ui, repaint),
+        renderTutorialBanner(st, viewState, repaint),
+        tablesSection,
+        renderMilestoneDrawer(st, viewState, ui, repaint),
+        renderHistoryDrawer(st, viewState, repaint)
+      );
 
       host.innerHTML = '';
-      host.append(
-        h('div', { class: 'izk-scroll' }, heroSection, guestSection, rewardSection, menuSection, renderResults(st), renderHistory(st)),
-        footer
-      );
+      host.append(scrollEl, footer);
+
+      if (scrollTop) {
+        requestAnimationFrame(() => {
+          try {
+            scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+          } catch (_) {
+            scrollEl.scrollTop = 0;
+          }
+        });
+      } else if (prevScroll > 0) {
+        scrollEl.scrollTop = prevScroll;
+      }
     };
   }
 
   function open({ trial = false } = {}) {
+    void trial;
     const st = ensureState();
     ensureGuests(st);
-    if (trial) {
-      seedTrialStock(st);
-      autoCurate(st, { seedIfNeeded: true, overwrite: false });
-    }
+    const viewState = {
+      tutorialOpen: !st.tutorialSeen,
+      spotlightOpen: false,
+      rewardsOpen: false,
+      historyOpen: false
+    };
     ui.modal((paper, close) => {
       paper.classList.add('izk-paper');
       const host = h('div', { class: 'izk-shell' });
       paper.append(host);
-      repaintFactory(host, close)();
+      repaintFactory(host, close, viewState)();
     }, { wide: true });
   }
 

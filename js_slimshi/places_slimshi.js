@@ -1427,10 +1427,10 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
     wet.rotation.x = -Math.PI / 2; wet.position.set(0, height + 0.028, front + 0.35); g.add(wet);
   }
 
-  // the seat box (钓箱): moulded shell with a grip band and scuffs, padded lid, carry
-  // handle, side handles, a rod-holder tube and four adjustable feet
+  // the seat box (钓箱) sits near the front of the platform, as in real tai-fishing, so open
+  // water begins right below the angler's knees and the landing net clears the front plank lip
   const box = seatBox();
-  box.position.set(0, height + 0.024, front + depth - 0.45);   // feet on the boards
+  box.position.set(0, height + 0.024, front + 0.44);   // feet on the boards, directly beneath seated hips
   g.add(box);
   const seatY = height + 0.44;
 
@@ -1451,9 +1451,9 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   f.rotation.z = Math.PI; f.rotation.y = Math.PI / 2;
   fork.add(f); fork.position.set(0, 0.48, -0.1);
   rest.add(post, fork);
-  rest.position.set(0.32, height, front + 0.25);
+  rest.position.set(0.58, height, front + 0.22);
   g.add(rest);
-  const restTip = new THREE.Vector3(0.32, height + 0.49, front + 0.15);
+  const restTip = new THREE.Vector3(0.58, height + 0.49, front + 0.12);
 
   const keep = new THREE.Group();
   const ring = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.008, 6, 28), metal(0x6c7276)));
@@ -1472,7 +1472,7 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   const pole = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.4, 6), metal(0x3a3f43)));
   pole.position.set(-0.28, 0.25, 0.2); pole.rotation.x = -0.9;
   keep.add(ring, tube, pole);
-  keep.position.set(width / 2 + 0.25, 0.04, front + 0.6);
+  keep.position.set(width / 2 + 0.25, 0.04, front + 0.58);
   g.add(keep);
 
   const bowlMat = plastic(0x3f7d68, 0.5);
@@ -1486,7 +1486,7 @@ export function fishingPlatform({ shoreZ = 0, width = 1.9, depth = 2.4, height =
   });
   const bowl = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.06, 20, 1, true), bowlMat));
   bowl.material.side = THREE.DoubleSide;
-  bowl.position.set(-0.55, height + 0.05, front + depth - 0.5);
+  bowl.position.set(-0.62, height + 0.05, front + 0.48);
   const dough = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 1 })));
   dough.scale.y = 0.25; dough.position.copy(bowl.position);
   g.add(bowl, dough);

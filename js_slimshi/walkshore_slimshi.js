@@ -4,6 +4,7 @@ import { profile, makeFish } from './profile_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
 import { sfx } from './audio_slimshi.js';
 import { hookedModel } from './modes_slimshi.js';
+import { HULL } from './boat_slimshi.js';
 
 const TAU = Math.PI * 2;
 const BIRD_MAX = 8;
@@ -13,22 +14,22 @@ const PELAGIC_BONUS_MUL = 2.2;
 const BAITBALL_RADIUS = 5.5;
 
 const WALK_CFG = {
-  default:   { side: 3.8, front: 0.48, back: 0.96, speed: 1.18, stepLen: 0.72, stepRise: 0.18, foot: 0.26, waterMargin: 0.12, surface: 'gravel' },
-  ditch:     { side: 4.1, front: 0.34, back: 0.76, speed: 1.10, stepLen: 0.66, stepRise: 0.14, foot: 0.24, waterMargin: 0.12, surface: 'gravel' },
-  reservoir: { side: 6.4, front: 0.56, back: 1.08, speed: 1.22, stepLen: 0.74, stepRise: 0.18, foot: 0.27, waterMargin: 0.12, surface: 'gravel' },
-  surge:     { side: 4.5, front: 0.58, back: 1.05, speed: 1.20, stepLen: 0.72, stepRise: 0.18, foot: 0.26, waterMargin: 0.12, surface: 'gravel' },
-  stream:    { side: 3.4, front: 0.40, back: 0.82, speed: 1.16, stepLen: 0.68, stepRise: 0.14, foot: 0.24, waterMargin: 0.12, surface: 'rock' },
-  coast:     { side: 4.9, front: 0.42, back: 0.98, speed: 1.16, stepLen: 0.70, stepRise: 0.16, foot: 0.25, waterMargin: 0.12, surface: 'rock' },
-  villa:     { side: 4.3, front: 0.76, back: 0.92, speed: 1.16, stepLen: 0.72, stepRise: 0.16, foot: 0.25, waterMargin: 0.12, surface: 'wood' },
-  neighbor:  { side: 3.6, front: 0.70, back: 0.86, speed: 1.14, stepLen: 0.70, stepRise: 0.16, foot: 0.25, waterMargin: 0.12, surface: 'wood' },
-  ice:       { side: 1.8, front: 0.46, back: 0.78, speed: 0.96, stepLen: 0.60, stepRise: 0.10, foot: 0.23, waterMargin: -0.02, surface: 'snow' },
-  harbor:    { side: 1.2, front: 0.34, back: 0.82, speed: 1.12, stepLen: 0.68, stepRise: 0.12, foot: 0.22, waterMargin: 0.12, surface: 'deck' }
+  default:   { side: 3.8, front: 0.18, back: 0.62, speed: 1.18, stepLen: 0.72, stepRise: 0.20, foot: 0.18, waterMargin: 0.08, surface: 'gravel' },
+  ditch:     { side: 3.8, front: 0.10, back: 0.52, speed: 1.10, stepLen: 0.66, stepRise: 0.18, foot: 0.14, waterMargin: 0.08, surface: 'gravel' },
+  reservoir: { side: 6.4, front: 0.14, back: 0.68, speed: 1.22, stepLen: 0.74, stepRise: 0.22, foot: 0.18, waterMargin: 0.08, surface: 'wood' },
+  surge:     { side: 4.5, front: 0.14, back: 0.68, speed: 1.20, stepLen: 0.72, stepRise: 0.22, foot: 0.18, waterMargin: 0.08, surface: 'wood' },
+  stream:    { side: 3.4, front: 0.18, back: 0.52, speed: 1.16, stepLen: 0.68, stepRise: 0.32, foot: 0.18, waterMargin: -0.18, surface: 'rock' },
+  coast:     { side: 4.9, front: 0.18, back: 0.58, speed: 1.16, stepLen: 0.70, stepRise: 0.22, foot: 0.20, waterMargin: 0.10, surface: 'rock' },
+  villa:     { side: 4.3, front: 0.14, back: 0.72, speed: 1.16, stepLen: 0.72, stepRise: 0.22, foot: 0.18, waterMargin: 0.08, surface: 'wood' },
+  neighbor:  { side: 3.4, front: 0.48, back: 0.52, speed: 1.14, stepLen: 0.70, stepRise: 0.20, foot: 0.18, waterMargin: 0.08, surface: 'wood' },
+  ice:       { side: 1.8, front: 0.46, back: 0.78, speed: 0.96, stepLen: 0.60, stepRise: 0.10, foot: 0.20, waterMargin: -0.02, surface: 'snow' },
+  harbor:    { side: 1.2, front: 0.12, back: 0.48, speed: 1.12, stepLen: 0.68, stepRise: 0.12, foot: 0.18, waterMargin: 0.12, surface: 'deck' }
 };
 
 const HARBOR_CFG = {
-  port:  { side: 1.38, front: 0.30, back: 0.78, speed: 1.08, stepLen: 0.66, stepRise: 0.12, foot: 0.22, waterMargin: 0.12, surface: 'deck' },
-  stern: { side: 1.72, front: 0.54, back: 1.18, speed: 1.14, stepLen: 0.68, stepRise: 0.12, foot: 0.22, waterMargin: 0.12, surface: 'deck' },
-  bow:   { side: 1.12, front: 0.62, back: 1.12, speed: 1.18, stepLen: 0.68, stepRise: 0.12, foot: 0.22, waterMargin: 0.12, surface: 'deck' }
+  port:  { side: 1.45, front: 0.10, back: 0.42, speed: 1.08, stepLen: 0.66, stepRise: 0.12, foot: 0.18, waterMargin: 0.12, surface: 'deck' },
+  stern: { side: 1.25, front: 0.14, back: 0.55, speed: 1.14, stepLen: 0.68, stepRise: 0.12, foot: 0.18, waterMargin: 0.12, surface: 'deck' },
+  bow:   { side: 0.95, front: 0.12, back: 0.42, speed: 1.18, stepLen: 0.68, stepRise: 0.12, foot: 0.18, waterMargin: 0.12, surface: 'deck' }
 };
 
 const SHORE_SCHOOL = {
@@ -237,6 +238,23 @@ export function createWalkShoreSystem(game) {
     return WALK_CFG[sp.id] || WALK_CFG.default;
   }
 
+  function walkSurfaceAt(sp, x, z) {
+    let gy = sp.heightFn ? sp.heightFn(x, z) : 0;
+    if (typeof sp.solidTopAt === 'function') {
+      const sy = sp.solidTopAt(x, z);
+      if (Number.isFinite(sy) && sy > -50 && sy > gy) gy = sy;
+    }
+    return gy;
+  }
+
+  function syncNetSpot() {
+    if (game && game.net) {
+      game.net.spot = game.spot || null;
+      game.net.water = game.water || null;
+      game.net.gameTime = game.time || 0;
+    }
+  }
+
   function refreshBasis() {
     const sp = game.spot;
     if (!sp) return;
@@ -245,7 +263,7 @@ export function createWalkShoreSystem(game) {
     _fwd.normalize();
     _right.set(-_fwd.z, 0, _fwd.x);
     _walkBase.copy(sp.angler).addScaledVector(_right, -offX).addScaledVector(_fwd, -offZ);
-    if (!sp.boat && sp.heightFn) eyeH = clamp(sp.angler.y - sp.heightFn(sp.angler.x, sp.angler.z), 1.42, 1.92);
+    if (!sp.boat && sp.heightFn) eyeH = clamp(sp.angler.y - walkSurfaceAt(sp, sp.angler.x, sp.angler.z), 0.94, 1.92);
   }
 
   function qualityBirdBudget() {
@@ -261,6 +279,7 @@ export function createWalkShoreSystem(game) {
   }
 
   function resetSpot(force = false) {
+    syncNetSpot();
     const sp = game.spot;
     if (!sp) {
       spotId = '';
@@ -300,7 +319,7 @@ export function createWalkShoreSystem(game) {
       return;
     }
     if (sp.heightFn) {
-      const gy = sp.heightFn(sp.angler.x, sp.angler.z);
+      const gy = walkSurfaceAt(sp, sp.angler.x, sp.angler.z);
       sp.angler.y = gy + eyeH;
     }
   }
@@ -322,7 +341,19 @@ export function createWalkShoreSystem(game) {
   function sampleGroundOk(pos, cfg) {
     const sp = game.spot;
     if (!sp || !game.water) return false;
-    if (sp.boat) return _walkBase.y > waterAt(pos.x, pos.z) + 0.12;
+    if (sp.boat) {
+      const hull = sp.boat.hull;
+      const lx = hull ? pos.x - hull.position.x : pos.x;
+      const lz = hull ? pos.z - hull.position.z : pos.z;
+      if (lz < -5.05 || lz > 2.95) return false;
+      const u = HULL.uAt(lz);
+      if (u < 0.04 || u > 0.95) return false;
+      if (Math.abs(lx) > HULL.beamAt(u) - 0.22) return false;
+      // Keep clear of center console, cooler & leaning post
+      if (Math.abs(lx) < 0.64 && lz > 0.76 && lz < 2.02) return false;
+      if (Math.abs(lx) < 0.44 && lz >= 2.02 && lz < 2.94) return false;
+      return _walkBase.y > waterAt(pos.x, pos.z) + 0.12;
+    }
     if (!sp.heightFn) return false;
     let minG = 1e9;
     let maxG = -1e9;
@@ -336,13 +367,13 @@ export function createWalkShoreSystem(game) {
       else if (i === 4) oz = -foot * 0.74;
       _sample.copy(pos).addScaledVector(_right, ox).addScaledVector(_fwd, oz);
       const wy = waterAt(_sample.x, _sample.z);
-      const gy = sp.heightFn(_sample.x, _sample.z);
+      const gy = walkSurfaceAt(sp, _sample.x, _sample.z);
       if (!(gy > wy + cfg.waterMargin)) return false;
       minG = Math.min(minG, gy);
       maxG = Math.max(maxG, gy);
     }
     if ((maxG - minG) > cfg.stepRise) return false;
-    pos.y = sp.heightFn(pos.x, pos.z) + eyeH;
+    pos.y = walkSurfaceAt(sp, pos.x, pos.z) + eyeH;
     return true;
   }
 
@@ -776,6 +807,7 @@ export function createWalkShoreSystem(game) {
     },
     update(dt, input, typing) {
       resetSpot(false);
+      syncNetSpot();
       if (!game.spot) return;
       refreshBasis();
       updateWalking(dt, input, typing);

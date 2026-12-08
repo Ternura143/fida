@@ -697,7 +697,7 @@ export function buildIce(ctx) {
     }
   }
   // weather and sky things
-  const angler = new THREE.Vector3(0, 1.68, 0);
+  const angler = new THREE.Vector3(0.42, 1.68, -1.62);
   const flakes = snowfall(1600, angler, { size: 0.055 });
   root.add(flakes.pts);
   const aur = aurora();

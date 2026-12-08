@@ -263,8 +263,8 @@ function ensureMap3DStyles() {
     50% { transform: scale(1.42); opacity: .16; }
   }
   @keyframes m3dSelFloat {
-    0%, 100% { transform: translate(-50%, -100%) translateY(0px); }
-    50% { transform: translate(-50%, -100%) translateY(-3px); }
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-3px); }
   }
   .m3d-pin {
     position: absolute;
@@ -279,30 +279,23 @@ function ensureMap3DStyles() {
   }
   .m3d-pin-card {
     position: relative;
-    transform: translate(-50%, -100%);
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 5px 10px 5px 7px;
-    border-radius: 3px;
-    background: linear-gradient(175deg, rgba(248, 241, 226, .95), rgba(233, 220, 194, .93));
-    border: 1px solid rgba(165, 126, 58, .68);
+    border-radius: 10px;
+    background: linear-gradient(175deg, rgba(255, 253, 248, .96), rgba(244, 238, 225, .94));
+    border: 1px solid rgba(165, 126, 58, .52);
     box-shadow:
-      0 1px 0 rgba(255, 255, 255, .65) inset,
-      0 0 0 1px rgba(72, 52, 22, .14),
-      0 6px 18px rgba(0, 0, 0, .42);
-    color: #201f1a;
+      0 1px 0 rgba(255, 255, 255, .85) inset,
+      0 6px 18px rgba(14, 28, 42, .34);
+    color: #162636;
     white-space: nowrap;
-    transition: transform .2s cubic-bezier(.22, 1, .36, 1), box-shadow .2s ease, border-color .2s ease, background .2s ease;
+    transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), box-shadow .2s ease, border-color .2s ease, background .2s ease;
   }
   /* Gilt corner hairline inside Xuan plaque */
   .m3d-pin-card::before {
-    content: '';
-    position: absolute;
-    inset: 2px;
-    border: 1px solid rgba(180, 138, 64, .26);
-    border-radius: 2px;
-    pointer-events: none;
+    display: none;
   }
   /* Pointer stem down to 3D beacon */
   .m3d-pin-stem {
@@ -330,7 +323,7 @@ function ensureMap3DStyles() {
 
   .m3d-pin:hover .m3d-pin-card,
   .m3d-pin.is-hover .m3d-pin-card {
-    transform: translate(-50%, -100%) translateY(-2px) scale(1.04);
+    transform: translateY(-2px) scale(1.04);
     border-color: #d4a24c;
     box-shadow:
       0 1px 0 rgba(255, 255, 255, .8) inset,
@@ -473,6 +466,11 @@ function ensureMap3DStyles() {
     .m3d-pin-card { padding: 4px 8px 4px 6px; gap: 5px; }
     .m3d-pin-name { font-size: 11.5px; }
     .m3d-pin.is-sel .m3d-pin-name { font-size: 12.5px; }
+  }
+  @media (pointer: coarse) {
+    .m3d-pin { min-height: 40px; min-width: 44px; display: inline-flex; align-items: center; }
+    .m3d-pin-card { min-height: 36px; }
+    .m3d-reset { min-height: 40px; min-width: 44px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .m3d-pin.is-open .m3d-badge::after,
@@ -1904,36 +1902,59 @@ export function createMap3D({
       rec.sx = (projVec.x * 0.5 + 0.5) * viewW;
       rec.sy = (-projVec.y * 0.5 + 0.5) * viewH;
       rec.ndcZ = projVec.z;
+      rec.bw = Math.max(58, rec.btn.offsetWidth || (viewW < 640 ? 84 : 98));
+      rec.bh = Math.max(30, rec.btn.offsetHeight || 36);
     }
 
-    // 3-pass gentle screen-space separation so plaques stay legible at low panoramic pitch
-    const minDx = viewW < 640 ? 76 : 98;
-    const minDy = viewW < 640 ? 29 : 35;
-    for (let pass = 0; pass < 3; pass++) {
+    const clampRec = (rec) => {
+      const halfW = rec.bw * 0.5;
+      const minX = Math.min(viewW * 0.5, halfW + 8);
+      const maxX = Math.max(minX, viewW - halfW - 8);
+      const minY = Math.min(viewH * 0.5, rec.bh + 8);
+      const maxY = Math.max(minY, viewH - 12);
+      rec.sx = mClamp(rec.sx, minX, maxX);
+      rec.sy = mClamp(rec.sy, minY, maxY);
+      // Keep top-left clear of the 3D/2D map style toggle pill
+      if (rec.sx - halfW < 188 && rec.sy - rec.bh < 56) {
+        if (rec.sy - rec.bh < 56 && viewH > rec.bh + 76) rec.sy = Math.min(maxY, 58 + rec.bh);
+        else rec.sx = Math.min(maxX, 190 + halfW);
+      }
+    };
+
+    for (const rec of orderedRecs) clampRec(rec);
+
+    // Multi-pass exact bounding-box separation so plaques never overlap or clip
+    for (let pass = 0; pass < 8; pass++) {
       for (let i = 0; i < orderedRecs.length; i++) {
         for (let j = i + 1; j < orderedRecs.length; j++) {
           const a = orderedRecs[i], b = orderedRecs[j];
+          const minDx = (a.bw + b.bw) * 0.5 + 6;
+          const minDy = (a.bh + b.bh) * 0.5 + 4;
           const dx = b.sx - a.sx;
           const dy = b.sy - a.sy;
           if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
-            const pushY = (minDy - Math.abs(dy)) * 0.48 * (dy >= 0 ? 1 : -1);
-            const pushX = (minDx - Math.abs(dx)) * 0.15 * (dx >= 0 ? 1 : -1);
-            if (a.id === selectedId) { b.sy += pushY * 1.6; b.sx += pushX * 1.4; }
-            else if (b.id === selectedId) { a.sy -= pushY * 1.6; a.sx -= pushX * 1.4; }
+            const ovX = minDx - Math.abs(dx);
+            const ovY = minDy - Math.abs(dy);
+            const sgnX = dx >= 0 ? 1 : -1;
+            const sgnY = dy >= 0 ? 1 : -1;
+            const pushX = ovX < ovY * 1.6 ? ovX * 0.55 * sgnX : ovX * 0.22 * sgnX;
+            const pushY = ovY <= ovX ? ovY * 0.58 * sgnY : ovY * 0.35 * sgnY;
+            if (a.id === selectedId) { b.sy += pushY * 1.7; b.sx += pushX * 1.7; }
+            else if (b.id === selectedId) { a.sy -= pushY * 1.7; a.sx -= pushX * 1.7; }
             else {
               a.sy -= pushY; b.sy += pushY;
               a.sx -= pushX; b.sx += pushX;
             }
+            clampRec(a);
+            clampRec(b);
           }
         }
       }
     }
 
-    const padX = 56, padTop = 56, padBot = 28;
     for (const rec of orderedRecs) {
-      const cx = mClamp(rec.sx, padX, Math.max(padX, viewW - padX));
-      const cy = mClamp(rec.sy, padTop, Math.max(padTop, viewH - padBot));
-      rec.btn.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
+      clampRec(rec);
+      rec.btn.style.transform = `translate3d(${rec.sx.toFixed(1)}px, ${rec.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
       const zOrder = rec.id === selectedId
         ? 400
         : (rec.id === hoveredId ? 380 : Math.round((1 - mClamp(rec.ndcZ, 0, 1)) * 200) + 10);

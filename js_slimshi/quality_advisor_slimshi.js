@@ -710,15 +710,38 @@ function ensureStyles() {
     .qa-detail-link,.qa-auto-link{
       appearance:none;
       border:0;
-      background:transparent;
-      color:#2f6fae;
+      border-radius:999px;
+      background:var(--sl-wash,#e5effa);
+      color:var(--sl-accent,#164d82);
       font:inherit;
       font-size:12px;
       font-weight:700;
-      padding:0;
+      padding:4px 10px;
       cursor:pointer;
+      transition:transform .2s cubic-bezier(.34,1.56,.64,1),background-color .18s ease,color .18s ease;
     }
-    .qa-auto-link.is-on{color:#2f7d57;}
+    .qa-detail-link:hover,.qa-auto-link:hover{background:var(--sl-accent-soft,#e3f0fb);}
+    .qa-auto-link.is-on{background:var(--mint-soft,#e2f4ed);color:var(--mint-deep,#135847);}
+    @media (max-height: 680px) {
+      .qa-slot-title{margin-top:8px;}
+      .qa-slot-title .qa-card{padding:9px 10px 8px;border-radius:16px;}
+      .qa-slot-title .qa-head{margin-bottom:6px;}
+      .qa-slot-title .qa-seg{gap:6px;margin-bottom:6px;}
+      .qa-slot-title .qa-choice{padding:7px 8px 6px;border-radius:13px;}
+      .qa-slot-title .qa-meta{margin-bottom:0;}
+      .qa-slot-title .qa-note{display:none;}
+    }
+    @media (pointer: coarse) {
+      .qa-detail-link,.qa-auto-link{
+        min-height:40px;
+        min-width:44px;
+        padding:6px 12px;
+        display:inline-flex;
+        align-items:center;
+        justify-content:center;
+      }
+      .qa-choice{min-height:44px;}
+    }
     .qa-seg{
       display:grid;
       grid-template-columns:repeat(3,minmax(0,1fr));
@@ -842,14 +865,53 @@ function ensureStyles() {
       width:min(360px,calc(100vw - 24px));
       padding:14px 14px 12px;
       border-radius:22px;
-      background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(244,249,255,.84));
+      background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(244,249,255,.88));
       box-shadow:0 18px 34px rgba(31,72,117,.16),0 4px 14px rgba(68,111,156,.10);
       backdrop-filter:blur(18px) saturate(1.08);
       -webkit-backdrop-filter:blur(18px) saturate(1.08);
       color:#1d3a50;
+      pointer-events:auto !important;
+      touch-action:manipulation;
+      user-select:none;
+      -webkit-user-select:none;
+    }
+    .qa-courtesy-close{
+      position:absolute;
+      top:8px;
+      right:8px;
+      width:36px;
+      height:36px;
+      min-width:36px;
+      min-height:36px;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      appearance:none;
+      border:0;
+      border-radius:999px;
+      padding:0;
+      font:inherit;
+      font-size:19px;
+      font-weight:700;
+      line-height:1;
+      cursor:pointer;
+      pointer-events:auto;
+      touch-action:manipulation;
+      color:rgba(29,58,80,.78);
+      background:rgba(255,255,255,.84);
+      box-shadow:0 2px 8px rgba(68,111,156,.10),inset 0 0 0 1px rgba(255,255,255,.56);
+      transition:transform .16s ease, background .16s ease, color .16s ease;
+    }
+    .qa-courtesy-close:hover{
+      background:rgba(255,255,255,.98);
+      color:#1d3a50;
+      transform:scale(1.04);
+    }
+    .qa-courtesy-close:active{
+      transform:scale(.95);
     }
     .qa-courtesy h4{
-      margin:0 0 8px;
+      margin:0 36px 8px 0;
       font-size:13.5px;
       line-height:1.5;
       color:#1d3a50;
@@ -869,15 +931,24 @@ function ensureStyles() {
       appearance:none;
       border:0;
       border-radius:16px;
-      padding:9px 12px;
+      min-height:38px;
+      padding:9px 14px;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
       font:inherit;
       font-size:12px;
       font-weight:800;
       cursor:pointer;
+      pointer-events:auto;
+      touch-action:manipulation;
       color:#1d3a50;
-      background:rgba(255,255,255,.82);
+      background:rgba(255,255,255,.86);
       box-shadow:0 4px 12px rgba(68,111,156,.10),inset 0 0 0 1px rgba(255,255,255,.52);
+      transition:transform .16s ease, box-shadow .16s ease, background .16s ease;
     }
+    .qa-courtesy-actions button:hover{transform:translateY(-1px);}
+    .qa-courtesy-actions button:active{transform:translateY(0) scale(.98);}
     .qa-courtesy-actions button[data-act="apply"]{
       background:rgba(236,251,242,.98);
       color:#2f7d57;
@@ -1050,19 +1121,42 @@ function applyChoice(state, choice, { openModal = false } = {}) {
 }
 
 function removePrompt(state) {
+  if (!state) return;
+  if (state.promptTimer) {
+    clearTimeout(state.promptTimer);
+    state.promptTimer = 0;
+  }
+  if (state.promptKeyHandler && typeof window !== 'undefined') {
+    window.removeEventListener('keydown', state.promptKeyHandler);
+    state.promptKeyHandler = null;
+  }
   if (state.promptEl) {
     state.promptEl.remove();
     state.promptEl = null;
   }
 }
 
+function dismissPromptForSession(state, { toastKeep = false } = {}) {
+  if (!state) return;
+  state.sessionDismissed = true;
+  state.playSessionKey = playSessionKeyOf(state);
+  state.promptedKeys.add(state.playSessionKey);
+  if (toastKeep && state.ui && state.ui.toast) state.ui.toast(text('appliedManualKeep'));
+  removePrompt(state);
+}
+
 function showPrompt(state) {
-  if (typeof document === 'undefined' || state.promptEl) return;
+  if (typeof document === 'undefined' || !state || state.promptEl || state.sessionDismissed) return;
   const root = document.getElementById('ui') || document.body;
   if (!root) return;
+  state.playSessionKey = playSessionKeyOf(state);
+  state.promptedKeys.add(state.playSessionKey);
   const el = document.createElement('aside');
   el.className = 'qa-courtesy';
+  el.setAttribute('role', 'region');
+  el.setAttribute('aria-label', text('detailsTitle'));
   el.innerHTML = `
+    <button type="button" class="qa-courtesy-close" data-act="dismiss" aria-label="Close">×</button>
     <h4>${escapeHtml(text('promptTitle'))}</h4>
     <p>${escapeHtml(text('promptFoot'))}</p>
     <div class="qa-courtesy-actions">
@@ -1070,17 +1164,42 @@ function showPrompt(state) {
       <button type="button" data-act="keep">${escapeHtml(text('promptKeep'))}</button>
     </div>
   `;
+  for (const evtName of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click']) {
+    el.addEventListener(evtName, (ev) => {
+      ev.stopPropagation();
+    });
+  }
   root.append(el);
-  el.querySelector('[data-act="apply"]').addEventListener('click', () => {
+  el.querySelector('[data-act="apply"]').addEventListener('click', (ev) => {
+    ev.stopPropagation();
     state.promptedKeys.add(state.playSessionKey);
     applyChoice(state, 'low');
     removePrompt(state);
   });
-  el.querySelector('[data-act="keep"]').addEventListener('click', () => {
-    state.promptedKeys.add(state.playSessionKey);
-    if (state.ui && state.ui.toast) state.ui.toast(text('appliedManualKeep'));
-    removePrompt(state);
+  el.querySelector('[data-act="keep"]').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    dismissPromptForSession(state, { toastKeep: true });
   });
+  el.querySelector('[data-act="dismiss"]').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    dismissPromptForSession(state, { toastKeep: false });
+  });
+  if (typeof window !== 'undefined') {
+    const onKeyDown = (ev) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (state.ui && state.ui.modalOpen) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismissPromptForSession(state, { toastKeep: false });
+    };
+    state.promptKeyHandler = onKeyDown;
+    window.addEventListener('keydown', onKeyDown);
+  }
+  state.promptTimer = setTimeout(() => {
+    state.promptTimer = 0;
+    state.promptedKeys.add(state.playSessionKey);
+    removePrompt(state);
+  }, 12000);
   state.promptEl = el;
 }
 
@@ -1091,18 +1210,42 @@ function playSessionKeyOf(state) {
   return `${spot}|${mode}|${state.playEpoch}`;
 }
 
+function isCurtainWarmupActive(state) {
+  return !!(
+    (state.game && state.game.warmingCurtain)
+    || (state.ui && state.ui.isCurtainOpen && state.ui.isCurtainOpen())
+  );
+}
+
+function syncCalmPlayClock(state, now = Date.now()) {
+  const isPlaying = !!(state.game && state.game.state === 'play');
+  const curtainOpen = isCurtainWarmupActive(state);
+  if (!isPlaying || curtainOpen) {
+    state.calmPlaySince = 0;
+    return false;
+  }
+  if (!state.calmPlaySince) state.calmPlaySince = now;
+  return true;
+}
+
 function shouldPromptLow(state) {
+  if (!state || state.sessionDismissed) return false;
   const game = state.game;
   const engine = state.engine;
   if (!game || !engine) return false;
   if (currentDisplayedLevel(engine, state.recommendation) === 'low') return false;
-  if (game.state !== 'play') return false;
-  const avgRecent = average((engine.stats && engine.stats.last ? engine.stats.last.slice(-90) : []).filter((n) => n > 0));
-  const recent = (engine.stats && engine.stats.last ? engine.stats.last.slice(-120) : []);
+  if (game.state !== 'play' || game.warmingCurtain || isCurtainWarmupActive(state)) {
+    state.calmPlaySince = 0;
+    return false;
+  }
+  const now = Date.now();
+  if (!state.calmPlaySince || (now - state.calmPlaySince) < 8000) return false;
+  const recent = (engine.stats && Array.isArray(engine.stats.last) ? engine.stats.last.slice(-120) : []).filter((n) => n > 0);
+  const avgRecent = average(recent.slice(-90));
   const slowRatio = recent.length
     ? recent.filter((n) => n > 34).length / recent.length
     : 0;
-  const stressed = (game.perfGuardLevel || 0) >= 2 || avgRecent > 33 || slowRatio > 0.22;
+  const stressed = (game.perfGuardLevel || 0) >= 2 || (recent.length >= 24 && avgRecent > 36 && slowRatio > 0.35);
   if (!stressed) return false;
   state.playSessionKey = playSessionKeyOf(state);
   return !state.promptedKeys.has(state.playSessionKey);
@@ -1208,18 +1351,24 @@ function createObserver(state) {
 function startPolling(state) {
   if (state.timer) clearInterval(state.timer);
   state.timer = setInterval(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    if (!state.lastProbeAt || (Date.now() - state.lastProbeAt) > 30000) refreshProbe(state);
+    if (typeof document !== 'undefined' && document.hidden) {
+      state.calmPlaySince = 0;
+      return;
+    }
+    const now = Date.now();
+    if (!state.lastProbeAt || (now - state.lastProbeAt) > 30000) refreshProbe(state);
     const wasPlaying = !!state.wasPlaying;
     const isPlaying = !!(state.game && state.game.state === 'play');
     if (isPlaying && !wasPlaying) {
       state.playEpoch += 1;
+      state.calmPlaySince = 0;
       state.playSessionKey = playSessionKeyOf(state);
     }
     state.wasPlaying = isPlaying;
-    if (shouldPromptLow(state)) showPrompt(state);
-    else if ((!isPlaying || currentDisplayedLevel(state.engine, state.recommendation) === 'low') && state.promptEl) removePrompt(state);
-  }, 4000);
+    const calmPlay = syncCalmPlayClock(state, now);
+    if (calmPlay && shouldPromptLow(state)) showPrompt(state);
+    else if ((!calmPlay || state.sessionDismissed || currentDisplayedLevel(state.engine, state.recommendation) === 'low') && state.promptEl) removePrompt(state);
+  }, 1000);
 }
 
 export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
@@ -1235,6 +1384,9 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
     settingsSlot: null,
     promptEl: null,
     promptTimer: 0,
+    promptKeyHandler: null,
+    sessionDismissed: false,
+    calmPlaySince: 0,
     lastProbeAt: 0,
     promptedKeys: new Set(),
     playEpoch: 0,
@@ -1251,12 +1403,16 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
     refresh(opts = {}) { return refreshProbe(state, opts); },
     open() { return openQualityAdvisorModal({ state }); },
     apply(choice, opts = {}) { return applyChoice(state, choice, opts); },
+    dismissPrompt() { dismissPromptForSession(state, { toastKeep: false }); return true; },
     getState() {
       return {
         probe: state.probe,
         recommendation: state.recommendation,
         currentQuality: currentDisplayedLevel(state.engine, state.recommendation),
-        skipOptionalHDMaps: shouldSkipOptionalHDMaps(state.engine, state.recommendation)
+        skipOptionalHDMaps: shouldSkipOptionalHDMaps(state.engine, state.recommendation),
+        sessionDismissed: !!state.sessionDismissed,
+        calmPlaySince: state.calmPlaySince || 0,
+        promptOpen: !!state.promptEl
       };
     },
     destroy() {
@@ -1280,7 +1436,10 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
 
   if (typeof window !== 'undefined') {
     const onResize = () => { refreshProbe(state); scheduleSync(state); };
-    const onVisible = () => { if (!document.hidden) { refreshProbe(state); scheduleSync(state); } };
+    const onVisible = () => {
+      state.calmPlaySince = 0;
+      if (!document.hidden) { refreshProbe(state); scheduleSync(state); }
+    };
     const onOnline = () => refreshProbe(state);
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('online', onOnline);
@@ -1296,6 +1455,7 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
   state.cleanups.push(bus.on('profile-restored', () => { refreshProbe(state, { forceAutoApply: true }); scheduleSync(state); }));
   state.cleanups.push(bus.on('spot-loaded', () => {
     state.playEpoch += 1;
+    state.calmPlaySince = 0;
     state.playSessionKey = playSessionKeyOf(state);
     removePrompt(state);
   }));

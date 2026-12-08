@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import shutil
 import tempfile
 import time
@@ -24,6 +25,43 @@ try:
 except ImportError:  # pragma: no cover - import path differs when loaded as a package
     from .store_slimshi import Store  # type: ignore
 
+
+RESET_LEGACY_SPECIES = ('blackcarp', 'giant', 'bass')
+RESET_SPECIES_BEFORE_TS = 1796720376.0
+ACTIVE_TEST_GRACE_S = 600.0
+
+_BOT_NAME_EXACT = {
+    'test',
+    'test1',
+    'test2',
+    'demo',
+    'admin_test',
+}
+
+_BOT_NAME_PREFIXES = (
+    'raidowner',
+    'raidthief',
+    'raider_',
+    'riveralpha',
+    'riverbravo',
+    'stealtester',
+    'e2e_',
+    'smoke_',
+    'autotest_',
+)
+
+_BOT_NKEY_PREFIXES = (
+    'raldowner',
+    'raldthlef',
+    'raidowner',
+    'raidthief',
+    'rlveralpha',
+    'rlverbravo',
+    'riveralpha',
+    'riverbravo',
+    'stealtester',
+    'autotest',
+)
 
 _TEST_NKEY_EXACT = {
     'test',
@@ -45,6 +83,7 @@ _TEST_NKEY_PREFIXES = (
     'riverbravo',
     'stealtester',
     'raider_',
+    'autotest_',
 )
 
 _PROTECTED_CATCH_STATES = ('landed', 'lost')
@@ -167,6 +206,23 @@ def _looks_like_test_nkey(nkey):
     return any(key.startswith(prefix) for prefix in _TEST_NKEY_PREFIXES)
 
 
+def _is_automated_bot_account(name, nkey=None):
+    raw_name = str(name or '').strip().lower()
+    if raw_name:
+        if raw_name in _BOT_NAME_EXACT:
+            return True
+        if any(raw_name.startswith(prefix) for prefix in _BOT_NAME_PREFIXES):
+            return True
+    key = str(nkey or '').strip().lower()
+    if key and any(key.startswith(prefix) for prefix in _BOT_NKEY_PREFIXES):
+        return True
+    return False
+
+
+def _looks_like_test_account(name, nkey):
+    return _is_automated_bot_account(name, nkey) or _looks_like_test_nkey(nkey)
+
+
 def _placeholders(values):
     return ','.join('?' for _ in values)
 
@@ -232,8 +288,17 @@ def _purge_user_graph(db, user_ids, has_presence):
     pond_clauses, pond_args = [], []
     _append_in_clause(pond_clauses, pond_args, 'owner_id', user_ids)
     _append_in_clause(pond_clauses, pond_args, 'catcher_id', user_ids)
-    _append_in_clause(pond_clauses, pond_args, 'stolen_from', user_ids)
+    _append_in_clause(pond_clauses, pond_args, 'catch_id', catch_ids)
     pond_ids = _select_ids_by_conditions(db, 'pond', pond_clauses, tuple(pond_args))
+
+    stolen_clauses, stolen_args = [], []
+    _append_in_clause(stolen_clauses, stolen_args, 'stolen_from', user_ids)
+    if stolen_clauses:
+        _exec(
+            db,
+            'UPDATE pond SET stolen_from = NULL WHERE ' + ' OR '.join(stolen_clauses),
+            tuple(stolen_args),
+        )
 
     dish_clauses, dish_args = [], []
     _append_in_clause(dish_clauses, dish_args, 'host_id', user_ids)
@@ -317,49 +382,41 @@ def _purge_stale_rows(db, now_ts, has_presence, has_presence_reports):
 
     counts['tickets'] += _rowcount(_exec(
         db,
-        'DELETE FROM tickets WHERE created < ? OR state <> ?',
+        'DELETE FROM tickets '
+        'WHERE created < ? '
+        'OR state <> ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tickets.user_id)',
         (now_ts - 7200, 'open'),
     ))
 
-    counts['pond'] += _rowcount(_exec(
+    counts['saves'] += _rowcount(_exec(
         db,
-        'DELETE FROM pond '
-        "WHERE (state IN (?, ?) AND COALESCE(gone_at, kept) < ?) "
-        'OR NOT EXISTS (SELECT 1 FROM users u1 WHERE u1.id = pond.owner_id) '
-        'OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = pond.catcher_id) '
-        'OR (catch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catches c WHERE c.id = pond.catch_id))',
-        ('released', 'dead', now_ts - 3600),
+        'DELETE FROM saves '
+        'WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = saves.user_id)',
     ))
 
-    counts['dishes'] += _rowcount(_exec(
+    counts['kin'] += _rowcount(_exec(
         db,
-        'DELETE FROM dishes '
-        'WHERE (eaten_by IS NOT NULL AND COALESCE(eaten_at, at) < ?) '
-        'OR at < ?',
-        (now_ts - 43200, now_ts - 86400),
-    ))
-
-    counts['carcasses'] += _rowcount(_exec(
-        db,
-        'DELETE FROM carcasses WHERE sold IS NOT NULL OR at < ?',
-        (now_ts - (3 * 86400),),
+        'DELETE FROM kin '
+        'WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = kin.a) '
+        'OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = kin.b)',
     ))
 
     counts['notices'] += _rowcount(_exec(
         db,
-        'DELETE FROM notices WHERE (seen = 1 AND at < ?) OR at < ?',
+        'DELETE FROM notices '
+        'WHERE (seen = 1 AND at < ?) '
+        'OR at < ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = notices.user_id)',
         (now_ts - (3 * 86400), now_ts - (14 * 86400)),
     ))
 
     counts['raids'] += _rowcount(_exec(
         db,
-        'DELETE FROM raids WHERE at < ?',
-        (now_ts - (7 * 86400),),
-    ))
-
-    counts['meals'] += _rowcount(_exec(
-        db,
-        'DELETE FROM meals WHERE at < ?',
+        'DELETE FROM raids '
+        'WHERE at < ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = raids.raider_id) '
+        'OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = raids.owner_id)',
         (now_ts - (7 * 86400),),
     ))
 
@@ -381,12 +438,89 @@ def _purge_stale_rows(db, now_ts, has_presence, has_presence_reports):
                 (now_ts - (14 * 86400),),
             ))
 
+    _exec(
+        db,
+        'UPDATE pond SET catch_id = NULL '
+        'WHERE catch_id IS NOT NULL '
+        'AND EXISTS ('
+        'SELECT 1 FROM catches c '
+        'WHERE c.id = pond.catch_id '
+        'AND c.species IN (?, ?, ?) '
+        'AND c.at < ?'
+        ')',
+        (
+            RESET_LEGACY_SPECIES[0],
+            RESET_LEGACY_SPECIES[1],
+            RESET_LEGACY_SPECIES[2],
+            RESET_SPECIES_BEFORE_TS,
+        ),
+    )
+
+    counts['catches'] += _rowcount(_exec(
+        db,
+        'DELETE FROM catches WHERE species IN (?, ?, ?) AND at < ?',
+        (
+            RESET_LEGACY_SPECIES[0],
+            RESET_LEGACY_SPECIES[1],
+            RESET_LEGACY_SPECIES[2],
+            RESET_SPECIES_BEFORE_TS,
+        ),
+    ))
+
     counts['catches'] += _rowcount(_exec(
         db,
         'DELETE FROM catches '
         'WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = catches.user_id) '
         'OR (at < ? AND state NOT IN (?, ?))',
         (now_ts - 7200, _PROTECTED_CATCH_STATES[0], _PROTECTED_CATCH_STATES[1]),
+    ))
+
+    _exec(
+        db,
+        'UPDATE pond SET stolen_from = NULL '
+        'WHERE stolen_from IS NOT NULL '
+        'AND NOT EXISTS (SELECT 1 FROM users u3 WHERE u3.id = pond.stolen_from)',
+    )
+
+    counts['pond'] += _rowcount(_exec(
+        db,
+        'DELETE FROM pond '
+        "WHERE (state IN (?, ?) AND COALESCE(gone_at, kept) < ?) "
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = pond.owner_id) '
+        'OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = pond.catcher_id) '
+        'OR (catch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catches c WHERE c.id = pond.catch_id))',
+        ('released', 'dead', now_ts - 3600),
+    ))
+
+    counts['carcasses'] += _rowcount(_exec(
+        db,
+        'DELETE FROM carcasses '
+        'WHERE sold IS NOT NULL '
+        'OR at < ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = carcasses.holder_id) '
+        'OR (victim_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = carcasses.victim_id))',
+        (now_ts - (3 * 86400),),
+    ))
+
+    counts['dishes'] += _rowcount(_exec(
+        db,
+        'DELETE FROM dishes '
+        'WHERE (eaten_by IS NOT NULL AND COALESCE(eaten_at, at) < ?) '
+        'OR at < ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = dishes.host_id) '
+        'OR (eaten_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = dishes.eaten_by)) '
+        'OR NOT EXISTS (SELECT 1 FROM catches c WHERE c.id = dishes.catch_id)',
+        (now_ts - 43200, now_ts - 86400),
+    ))
+
+    counts['meals'] += _rowcount(_exec(
+        db,
+        'DELETE FROM meals '
+        'WHERE at < ? '
+        'OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = meals.host_id) '
+        'OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.id = meals.eater_id) '
+        'OR NOT EXISTS (SELECT 1 FROM dishes d WHERE d.id = meals.dish_id)',
+        (now_ts - (7 * 86400),),
     ))
 
     return counts
@@ -422,6 +556,9 @@ def purge_stale_server_data(store, now_ts=None, aggressive_legacy=True):
         delete_ids = []
         delete_nkeys = []
         for row in summaries:
+            created_at = float(row.get('created') or 0)
+            if created_at >= (now_ts - ACTIVE_TEST_GRACE_S):
+                continue
             save_count = int(row.get('save_count') or 0)
             catch_count = int(row.get('catch_count') or 0)
             alive_pond_count = int(row.get('alive_pond_count') or 0)
@@ -432,26 +569,34 @@ def purge_stale_server_data(store, now_ts=None, aggressive_legacy=True):
                 or alive_pond_count > 0
                 or seen_at >= online_cutoff
             )
-            explicit_pattern = bool(aggressive_legacy) and _looks_like_test_nkey(row.get('nkey'))
+            u_name = row.get('name')
+            u_nkey = row.get('nkey')
+            automated_bot = bool(aggressive_legacy) and _is_automated_bot_account(u_name, u_nkey)
+            explicit_pattern = bool(aggressive_legacy) and _looks_like_test_account(u_name, u_nkey)
             stale_empty = (
-                float(row.get('created') or 0) < user_cutoff
+                created_at < user_cutoff
                 and save_count == 0
                 and catch_count == 0
                 and alive_pond_count == 0
                 and seen_at < online_cutoff
             )
 
+            if automated_bot:
+                delete_ids.append(int(row['id']))
+                delete_nkeys.append(str(u_nkey or ''))
+                stats['ghost_users']['explicit_pattern'] += 1
+                continue
             if explicit_pattern and protected:
                 stats['ghost_users']['protected_pattern_matches'] += 1
                 continue
             if explicit_pattern and not protected:
                 delete_ids.append(int(row['id']))
-                delete_nkeys.append(str(row.get('nkey') or ''))
+                delete_nkeys.append(str(u_nkey or ''))
                 stats['ghost_users']['explicit_pattern'] += 1
                 continue
             if stale_empty:
                 delete_ids.append(int(row['id']))
-                delete_nkeys.append(str(row.get('nkey') or ''))
+                delete_nkeys.append(str(u_nkey or ''))
                 stats['ghost_users']['stale_empty'] += 1
 
         if delete_ids:
@@ -795,9 +940,153 @@ def _verify_sql_translation():
         _assert_true(isinstance(translated, str) and translated.strip(), f'Could not translate SQL: {sql}')
 
 
+def _run_extended_self_test(tmp_root, now_ts):
+    tmpdir = tempfile.mkdtemp(prefix='db-clean-ext-slimshi-', dir=str(tmp_root))
+    try:
+        store = _self_test_store(tmpdir)
+        with store.tx() as db:
+            u_real = _insert_user(db, 'Real Angler', 'realangler', now_ts - 86400)
+            u_raid_bot = _insert_user(db, 'RaidOwner660198', 'raldowner66olgb', now_ts - 86400)
+            u_test_bot = _insert_user(db, 'test', 'test', now_ts - 86400)
+            u_live_bot = _insert_user(db, 'RiverAlpha', 'rlveralpha', now_ts - 120)
+
+            _exec(db, 'INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)', (u_real, '{"xp":10}', now_ts - 20))
+            _exec(db, 'INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)', (u_raid_bot, '{"xp":5}', now_ts - 20))
+            _exec(db, 'INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)', (u_test_bot, '{"xp":5}', now_ts - 20))
+            _exec(db, 'INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?)', (888881, '{"xp":1}', now_ts - 20))
+
+            old_ts = RESET_SPECIES_BEFORE_TS - 500.0
+            c_old_bc = int(_exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_real, 'tk_old_bc', 'blackcarp', 28.5, 130.0, 75, 'surge', 'tai', old_ts, 'landed', 'pond'),
+            ).lastrowid or 0)
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_real, 'tk_old_giant', 'giant', 52.0, 165.0, 88, 'surge', 'tai', old_ts, 'landed', None),
+            )
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_real, 'tk_old_bass', 'bass', 4.2, 60.0, 95, 'reservoir', 'lure', old_ts, 'landed', None),
+            )
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_real, 'tk_new_bass', 'bass', 2.4, 48.0, 62, 'reservoir', 'lure', now_ts - 40, 'landed', None),
+            )
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_raid_bot, 'tk_bot_1', 'carp', 3.3, 57.8, 41, 'reservoir', 'tai', now_ts - 300, 'landed', 'pond'),
+            )
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_test_bot, 'tk_bot_2', 'tilapia', 0.3, 22.0, 30, 'ditch', 'tai', now_ts - 300, 'landed', None),
+            )
+            _exec(
+                db,
+                'INSERT INTO catches (user_id, ticket, species, kg, cm, q, spot, mode, at, state, used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (888882, 'tk_orphan_landed', 'carp', 4.1, 61.0, 50, 'reservoir', 'tai', now_ts - 50, 'landed', None),
+            )
+
+            p_keep_alive = int(_exec(
+                db,
+                'INSERT INTO pond (owner_id, catcher_id, catch_id, species, kg, cm, q, kept, state, guarded, guard_at, stolen_from, gone_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_real, u_real, c_old_bc, 'blackcarp', 28.5, 130.0, 75, old_ts + 5, 'alive', 1, old_ts + 5, 888883, None),
+            ).lastrowid or 0)
+            _exec(
+                db,
+                'INSERT INTO pond (owner_id, catcher_id, catch_id, species, kg, cm, q, kept, state, guarded, guard_at, stolen_from, gone_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (u_raid_bot, u_raid_bot, None, 'carp', 3.3, 57.8, 41, now_ts - 200, 'alive', 0, 0, None, None),
+            )
+
+            _exec(db, 'INSERT INTO tickets (id, user_id, species, kg, cm, q, spot, mode, created, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                  ('tk-orphan-open', 888884, 'carp', 2.0, 45.0, 40, 'reservoir', 'tai', now_ts - 10, 'open'))
+            d_orphan = int(_exec(
+                db,
+                'INSERT INTO dishes (host_id, catch_id, kitchen, stars, species, kg, at, eaten_by, eaten_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (888885, 999991, 'pan', 4, 'carp', 2.0, now_ts - 10, None, None),
+            ).lastrowid or 0)
+            _exec(db, 'INSERT INTO meals (eater_id, host_id, dish_id, hearts, at) VALUES (?, ?, ?, ?, ?)',
+                  (u_real, 888885, d_orphan, 4.0, now_ts - 5))
+            _exec(db, 'INSERT INTO raids (raider_id, owner_id, kind, n, at) VALUES (?, ?, ?, ?, ?)',
+                  (888886, u_real, 'steal', 1, now_ts - 5))
+            _exec(db, 'INSERT INTO carcasses (holder_id, victim_id, pond_id, species, kg, q, price, at, sold) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                  (888887, u_real, 999992, 'carp', 2.0, 40, 100, now_ts - 5, None))
+            _exec(db, 'INSERT INTO notices (user_id, at, kind, data, seen) VALUES (?, ?, ?, ?, ?)',
+                  (888888, now_ts - 5, 'stolen', '{}', 0))
+            _exec(db, 'INSERT INTO kin (a, b, points) VALUES (?, ?, ?)', (u_real, 888889, 10.0))
+            _exec(db, 'INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at) VALUES (?, ?, ?, ?, ?, ?)',
+                  (u_raid_bot, now_ts - 2, 'reservoir', 'tai', '', 0))
+
+        _RUNTIME_SQL[:] = []
+        ext_stats = purge_stale_server_data(store, now_ts=now_ts, aggressive_legacy=True)
+        _verify_sql_translation()
+
+        _assert_equal(store.val('SELECT COUNT(*) FROM users WHERE id=?', (u_raid_bot,), 0), 0, 'RaidOwner bot should be purged')
+        _assert_equal(store.val('SELECT COUNT(*) FROM users WHERE id=?', (u_test_bot,), 0), 0, 'test bot should be purged')
+        _assert_equal(store.val('SELECT COUNT(*) FROM users WHERE id=?', (u_live_bot,), 0), 1, 'active <600s test account should survive')
+        _assert_equal(store.val('SELECT COUNT(*) FROM users WHERE id=?', (u_real,), 0), 1, 'real user should survive')
+        _assert_equal(store.val('SELECT COUNT(*) FROM catches', (), 0), 1, 'only post-cutoff real catch should remain')
+        _assert_equal(store.val("SELECT COUNT(*) FROM catches WHERE species='bass'", (), 0), 1, 'post-cutoff bass should remain')
+        _assert_equal(store.val('SELECT COUNT(*) FROM pond', (), 0), 1, 'real alive pond fish should remain')
+        pond_row = store.one('SELECT catch_id, stolen_from, state FROM pond WHERE id=?', (p_keep_alive,))
+        _assert_equal(pond_row, {'catch_id': None, 'stolen_from': None, 'state': 'alive'}, 'pond catch_id and stolen_from should be nulled cleanly')
+        for tbl in ('tickets', 'dishes', 'meals', 'raids', 'carcasses', 'notices', 'kin', 'presence'):
+            _assert_equal(store.val(f'SELECT COUNT(*) FROM {tbl}', (), 0), 0, f'orphan rows in {tbl} should be 0')
+        _assert_equal(store.val('SELECT COUNT(*) FROM saves', (), 0), 1, 'orphan and bot saves should be cleaned')
+
+        _RUNTIME_SQL[:] = []
+        ext_second = purge_stale_server_data(store, now_ts=now_ts, aggressive_legacy=True)
+        _verify_sql_translation()
+        _assert_true(
+            all(int(v or 0) == 0 for v in ext_second['total_deleted'].values()),
+            'extended second pass should be idempotent',
+        )
+
+        try:
+            from api_slimshi import Api
+        except ImportError:
+            from .api_slimshi import Api  # type: ignore
+        api = Api(store)
+        sync_out = api._sync_public_career_from_save(
+            u_real,
+            {
+                'dex': {
+                    'blackcarp': {'count': 4, 'bestKg': 35.0, 'bestCm': 140.0},
+                    'giant': {'count': 2, 'bestKg': 55.0, 'bestCm': 168.0},
+                    'bass': {'count': 5, 'bestKg': 4.1, 'bestCm': 59.0},
+                    'carp': {'count': 2, 'bestKg': 3.2, 'bestCm': 57.0},
+                }
+            },
+        )
+        _assert_equal(sync_out['species'], 1, 'only carp should be synced from legacy save dex')
+        _assert_equal(store.val("SELECT COUNT(*) FROM catches WHERE species IN ('blackcarp', 'giant')", (), 0), 0, 'legacy blackcarp/giant must not re-backfill')
+        _assert_equal(store.val("SELECT COUNT(*) FROM catches WHERE species='bass'", (), 0), 1, 'legacy bass must not re-backfill extra rows')
+        _assert_equal(store.val("SELECT COUNT(*) FROM catches WHERE species='carp'", (), 0), 2, 'carp dex backfill should still work')
+        return ext_stats
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def run_self_test():
     now_ts = 2_000_000_000.0
-    tmpdir = tempfile.mkdtemp(prefix='db-clean-slimshi-', dir='/tmp')
+    tmp_root = Path(__file__).resolve().parent.parent / 'tmp_work_slimshi'
+    created_root = not tmp_root.exists()
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix='db-clean-slimshi-', dir=str(tmp_root))
     try:
         store = _self_test_store(tmpdir)
         ids = _build_self_test_fixture(store, now_ts)
@@ -864,18 +1153,26 @@ def run_self_test():
             'second pass should be fully idempotent',
         )
 
+        ext_stats = _run_extended_self_test(tmp_root, now_ts)
+
         return {
             'ok': True,
             'first_run': stats,
             'second_run': stats_second,
+            'extended_run': ext_stats,
         }
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+        if created_root:
+            try:
+                tmp_root.rmdir()
+            except OSError:
+                pass
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Safe stale-data cleanup self-test')
-    parser.add_argument('--self-test', action='store_true', help='run the isolated /tmp SQLite self-test')
+    parser.add_argument('--self-test', action='store_true', help='run the isolated SQLite self-test')
     args = parser.parse_args(argv)
     if not args.self_test:
         parser.print_help()

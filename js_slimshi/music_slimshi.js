@@ -883,12 +883,8 @@ export function createMusic() {
           padBus.gain.setTargetAtTime(M.night > 0.5 ? 0.022 : 0.032, next, 2.4);
         }
       } else if (M.mood === 'bite') {
-        // Suspenseful "black-float" breath-hold: sparse low D2 heartbeat harmonic only
+        // Pure, quiet "black-float" breath-hold hush (no repetitive low D2 heartbeat pulse)
         const spb = 0.52;
-        if (beat % 4 === 0) {
-          pluck(38, t, 0.16, 0.18, { style: 'guitar' });
-          if (beat % 8 === 0) pluck(69, t + 0.14, 0.09, 0.55, { style: 'harm', ornament: 'harm' });
-        }
         next += spb;
         beat++;
       } else if (M.mood === 'fight') {

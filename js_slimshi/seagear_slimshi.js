@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { clamp, rand } from './core_slimshi.js';
 import { trebleHook, splitRing, barrelSwivel, lureEye, MAT } from './tackle_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customNormalTex } from './customtex_slimshi.js';
 
 /* ---------- skins ---------- */
 function canvasTex(w, h, paint, shared = false) {
@@ -303,34 +303,47 @@ export function circleHook(size = 1) {
   const unit = new THREE.Group();
 
   const nickelMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd4dce4,
-    metalness: 0.96,
-    roughness: 0.13,
-    clearcoat: 0.60,
-    clearcoatRoughness: 0.06,
+    color: 0xf0deb0,
+    metalness: 0.97,
+    roughness: 0.12,
+    clearcoat: 0.68,
+    clearcoatRoughness: 0.05,
     envMapIntensity: 1.5
   });
-  applyOptionalCustomStem(nickelMat, 'hook_black_nickel_forged_wire', { repeat: [2, 5], srgb: true });
+  applyOptionalCustomStem(nickelMat, 'map', 'hook_forged_gold_platinum_wire_uv', {
+    repeat: [1, 1], srgb: true, clampS: true,
+    onApply: (m) => { m.color.setHex(0xffffff); }
+  });
+  applyOptionalCustomStem(nickelMat, 'bumpMap', 'hook_forged_gold_platinum_wire_uv', {
+    repeat: [1, 1], srgb: false, clampS: true,
+    onApply: (m) => { m.bumpScale = 0.00038; }
+  });
   const crimsonSnellMat = new THREE.MeshPhysicalMaterial({
     color: 0xd81e18,
-    metalness: 0.06,
-    roughness: 0.15,
+    metalness: 0.10,
+    roughness: 0.13,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04
+    clearcoatRoughness: 0.03,
+    normalMap: customNormalTex('tackle_snell_knot_whip_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.55, 0.55)
   });
-  applyCustomMap(crimsonSnellMat, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
-    repeat: [1, 1], srgb: true, clampS: true, rotation: Math.PI / 2,
-    onApply: (m) => { m.color.setHex(0xffe8e8); }
+  applyOptionalCustomStem(crimsonSnellMat, 'map', 'tackle_snell_knot_crimson_gold_whip_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (m) => { m.color.setHex(0xffffff); }
   });
   const lumeBeadMat = new THREE.MeshPhysicalMaterial({
-    color: 0x6aff7c,
+    color: 0x9cff8c,
     emissive: 0x2ce850,
-    emissiveIntensity: 0.62,
-    roughness: 0.16,
-    clearcoat: 0.96,
-    clearcoatRoughness: 0.05,
-    transmission: 0.24,
+    emissiveIntensity: 0.48,
+    roughness: 0.15,
+    clearcoat: 0.98,
+    clearcoatRoughness: 0.04,
+    transmission: 0.26,
     thickness: 0.004
+  });
+  applyOptionalCustomStem(lumeBeadMat, 'map', 'tackle_spacebean_translucent_silicone_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (m) => { m.color.setHex(0xb8ffaa); }
   });
   const bridleWaxMat = new THREE.MeshPhysicalMaterial({
     color: 0xe8d9be,
@@ -428,7 +441,21 @@ export function circleHook(size = 1) {
     ]);
     return new THREE.TubeGeometry(c, 10, 0.00042, 6, false);
   });
-  const fcStub = new THREE.Mesh(fcStubGeo, new THREE.MeshPhysicalMaterial({ color: 0xeef6fa, transparent: true, opacity: 0.72, roughness: 0.08, clearcoat: 1 }));
+  const fcStubMat = new THREE.MeshPhysicalMaterial({
+    color: 0xeef6fa,
+    transparent: true,
+    opacity: 0.78,
+    roughness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    ior: 1.42,
+    normalMap: customNormalTex('line_fluorocarbon_waterbead_meniscus_normal_map', { repeat: [3, 1] }),
+    normalScale: new THREE.Vector2(0.42, 0.42)
+  });
+  applyOptionalCustomStem(fcStubMat, 'roughnessMap', 'line_fluorocarbon_wet_waterbead_roughness', {
+    repeat: [3, 1], srgb: false
+  });
+  const fcStub = new THREE.Mesh(fcStubGeo, fcStubMat);
   unit.add(snell, fcStub);
 
   // 5. Luminous chartreuse-green soft knot-protector bead (荧光绿夜光护结软珠)
@@ -477,12 +504,18 @@ export function liveRig() {
   const sinker = new THREE.Group();
   const leadMat = new THREE.MeshPhysicalMaterial({
     color: 0x929aa4,
-    metalness: 0.80,
+    metalness: 0.84,
     roughness: 0.28,
     clearcoat: 0.24,
-    clearcoatRoughness: 0.32
+    clearcoatRoughness: 0.30,
+    normalMap: customNormalTex('tackle_terminal_rig_swivel_leadsheet_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.38, 0.38)
   });
-  applyOptionalCustomStem(leadMat, 'sinker_lead_oxidized_dimpled', { repeat: [1.2, 1.2], srgb: true });
+  applyOptionalCustomStem(leadMat, 'map', 'tackle_sinker_rolled_copper_leadsheet_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (m) => { m.color.setHex(0xd6dde4); }
+  });
+  applyOptionalCustomStem(leadMat, 'roughnessMap', 'sinker_lead_oxidized_dimpled', { repeat: [1.2, 1.2], srgb: false });
   const brassInsertMat = new THREE.MeshStandardMaterial({
     color: 0xd8b24c,
     metalness: 0.94,
@@ -529,14 +562,18 @@ export function liveRig() {
     return sg;
   });
   const cushionMat = new THREE.MeshPhysicalMaterial({
-    color: 0x62ff82,
+    color: 0x92ffa2,
     emissive: 0x2ae052,
-    emissiveIntensity: 0.52,
-    roughness: 0.16,
+    emissiveIntensity: 0.42,
+    roughness: 0.15,
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
-    transmission: 0.24,
+    transmission: 0.26,
     thickness: 0.005
+  });
+  applyOptionalCustomStem(cushionMat, 'map', 'tackle_spacebean_translucent_silicone_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (m) => { m.color.setHex(0xb8ffbe); }
   });
   const beadCore = new THREE.Mesh(cushionGeo, cushionMat);
   const beadBore = new THREE.Mesh(
@@ -548,14 +585,20 @@ export function liveRig() {
   const beadCollarB = beadCollarA.clone(); beadCollarB.position.y = -0.0033;
   bead.add(beadCore, beadBore, beadCollarA, beadCollarB);
 
-  // 3. Heavy-duty offshore stainless rolling barrel swivel (高强不锈钢美式滚珠转环)
+  // 3. Heavy-duty offshore stainless & naval-brass rolling barrel swivel (高强不锈钢美式滚珠转环)
   const swivel = new THREE.Group();
   const swivelBarrelMat = new THREE.MeshPhysicalMaterial({
-    color: 0xb8c2cc,
+    color: 0xc8c0b2,
     metalness: 0.96,
-    roughness: 0.16,
-    clearcoat: 0.5,
-    clearcoatRoughness: 0.1
+    roughness: 0.15,
+    clearcoat: 0.54,
+    clearcoatRoughness: 0.08,
+    normalMap: customNormalTex('tackle_terminal_rig_swivel_leadsheet_normal_map', { repeat: [1, 1], clampT: true }),
+    normalScale: new THREE.Vector2(0.48, 0.48)
+  });
+  applyOptionalCustomStem(swivelBarrelMat, 'map', 'tackle_barrel_swivel_brass_stainless_uv', {
+    repeat: [1, 1], srgb: true, clampT: true,
+    onApply: (m) => { m.color.setHex(0xffffff); }
   });
   const swivelRingMat = MAT.chrome();
   const barrelGeo = seaCachedGeo('barrel_swivel_body', () => {

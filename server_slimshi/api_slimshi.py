@@ -17,6 +17,7 @@ import secrets
 import rules_slimshi as R
 from rules_slimshi import BALANCE as B, dumps, now
 
+RESET_LEGACY_SPECIES = ('blackcarp', 'giant', 'bass')
 SESSION_TTL = 30 * 86400
 PBKDF2_ITERS = 200000
 ONLINE_WINDOW_S = 180
@@ -289,8 +290,8 @@ class Api:
                 pass
         mode = str(getattr(self.store, 'storage_mode', '') or '')
         if mode in ('neon-http', 'postgres', 'turso', 'blob-sqlite'):
-            # Defer heavy full-table cleanup so serverless cold-start ping/login/restore answers immediately
-            self._last_stale_purge_at = now() - STALE_PURGE_INTERVAL_S + 45.0
+            # Defer cleanup past /api/ping cold-start; first board/ponds/login/session_restore/me triggers it once
+            self._last_stale_purge_at = 0.0
         else:
             self._maybe_purge_stale_server_data(force=True)
         # name -> (handler, needs a signed-in user)
@@ -375,7 +376,7 @@ class Api:
             return {'inserted': 0, 'updated': 0, 'species': 0}
         planned = []
         for species, entry in dex.items():
-            if species not in R.CONTENT.species:
+            if species not in R.CONTENT.species or species in RESET_LEGACY_SPECIES:
                 continue
             count_target, catch = self._public_catch_from_dex(species, entry)
             if count_target <= 0 and not catch:
@@ -600,7 +601,8 @@ class Api:
         return self.store.one('SELECT id,name,created FROM users WHERE id=?', (uid,))
 
     def session_user(self, tok):
-        self._maybe_purge_stale_server_data()
+        if self._last_stale_purge_at > 0.0:
+            self._maybe_purge_stale_server_data()
         if not isinstance(tok, str) or len(tok) != 64:
             return None
         row = self.store.one('SELECT user_id,expires FROM sessions WHERE tok=?', (_sid(tok),))
@@ -663,6 +665,7 @@ class Api:
         # guessing a password is the only way into an account: slow per address and per name
         if not self.take('login-ip', ctx['ip'], 20 / 900, 20) or not self.take('login-name', key, 8 / 900, 8):
             raise Bad(429, 'slow', 'Too many tries. Wait a few minutes.')
+        self._maybe_purge_stale_server_data()
         try:
             row = self.store.one('SELECT id,name,salt,hash,iters FROM users WHERE nkey=?', (key,))
         except Exception as e:
@@ -794,30 +797,32 @@ class Api:
                 idx_val = p_item.get('idx')
                 idx = int(idx_val) if isinstance(idx_val, int) and not isinstance(idx_val, bool) else None
                 want_guard = bool(p_item.get('guarded'))
-                tid = 'rst_' + secrets.token_hex(14)
-                cid = db.execute(
-                    '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
-                       VALUES (?,?,?,?,?,?,?,?,?,'landed','pond')''',
-                    (uid, tid, species, kg, cm, q, spot, mode, t),
-                ).lastrowid
+                cid = None
+                if species not in RESET_LEGACY_SPECIES:
+                    tid = 'rst_' + secrets.token_hex(14)
+                    cid = db.execute(
+                        '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
+                           VALUES (?,?,?,?,?,?,?,?,?,'landed','pond')''',
+                        (uid, tid, species, kg, cm, q, spot, mode, t),
+                    ).lastrowid
+                    distinct_species.add(species)
+                    species_counts[species] = species_counts.get(species, 0) + 1
+                    species_best_kg[species] = max(species_best_kg.get(species, 0.0), kg)
                 fid = db.execute(
                     '''INSERT INTO pond (owner_id,catcher_id,catch_id,species,kg,cm,q,kept,state,guarded,guard_at)
                        VALUES (?,?,?,?,?,?,?,?,'alive',0,0)''',
                     (uid, uid, cid, species, kg, cm, q, t),
                 ).lastrowid
-                distinct_species.add(species)
-                species_counts[species] = species_counts.get(species, 0) + 1
-                species_best_kg[species] = max(species_best_kg.get(species, 0.0), kg)
                 pond_inserted.append({'idx': idx, 'pondId': fid, 'catchId': cid, 'wantGuard': want_guard})
 
-        total_catches_inserted = len(pond_inserted)
+        total_catches_inserted = sum(1 for pi in pond_inserted if pi['catchId'] is not None)
         max_restore_catches = 120
         raw_catches = body.get('catches')
         valid_catches = []
         if isinstance(raw_catches, list):
             for c_item in raw_catches[:80]:
                 vf = self._valid_restore_fish(c_item)
-                if not vf:
+                if not vf or vf[0] in RESET_LEGACY_SPECIES:
                     continue
                 cnt_raw = c_item.get('count', 1)
                 cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) and not isinstance(cnt_raw, bool) else 1
@@ -883,6 +888,7 @@ class Api:
         key = R.name_key(name)
         if not self.take('restore-ip', ctx['ip'], 30 / 900, 30) or not self.take('restore-name', key, 12 / 900, 12):
             raise Bad(429, 'slow', 'Too many tries. Wait a few minutes.')
+        self._maybe_purge_stale_server_data()
 
         row = self.store.one('SELECT id,name,salt,hash,iters FROM users WHERE nkey=?', (key,))
         if row is not None:
@@ -975,6 +981,7 @@ class Api:
                 'friend': u['name'] if u else None, 'kinship': round(row['points'], 1)}
 
     def me(self, ctx, body):
+        self._maybe_purge_stale_server_data()
         uid = ctx['uid']
         self.touch_online(uid, presence=self._presence_payload(body))
         u = self.user(uid)
@@ -1308,6 +1315,7 @@ class Api:
 
     def ponds(self, ctx, body):
         """Real registered players directory, online anglers & closest friends first."""
+        self._maybe_purge_stale_server_data()
         uid = ctx.get('uid') or 0
         if uid:
             self.touch_online(uid)
@@ -1377,6 +1385,7 @@ class Api:
         size = _num(body.get('size', 20), 5, 50)
         if page is None or size is None:
             raise Bad(400, 'bad', 'Bad page.')
+        self._maybe_purge_stale_server_data()
         page, size = int(page), int(size)
         since = R.week_start() if scope == 'week' else 0
         if kind == 'total':

@@ -371,28 +371,15 @@ export const LOOKS = {
 };
 
 /* Teeth, per look: [count per jaw half, length] for the upper and lower jaw, an optional pair
-   of canines at the front, and how many rows (villiform pads are several rows of tiny cones).
-   Carps have no jaw teeth at all (they chew with pharyngeal teeth in the throat). */
+   of canines at the front, and how many rows. Restricted strictly to genuinely toothy hunters;
+   sparse, fine, natural bone-ivory fangs rather than dense white combs. */
 const TEETH = {
-  pike:      { up: [16, 0.0036], lo: [15, 0.0062], canine: 0.0085, rows: 1 },
-  walleye:   { up: [11, 0.0036], lo: [11, 0.0036], canine: 0.0085, rows: 1 },
-  char:      { up: [11, 0.0050], lo: [10, 0.0048], rows: 1 },
-  rainbow:   { up: [11, 0.0040], lo: [10, 0.0040], rows: 1 },
-  browntrout:{ up: [11, 0.0045], lo: [10, 0.0045], rows: 1 },
-  salmon:    { up: [12, 0.0045], lo: [11, 0.0045], rows: 1 },
-  seabass:   { up: [22, 0.0022], lo: [20, 0.0022], rows: 2 },
-  bluefin:   { up: [18, 0.0028], lo: [16, 0.0028], rows: 1 },
-  skipjack:  { up: [16, 0.0024], lo: [15, 0.0024], rows: 1 },
-  mackerel:  { up: [16, 0.0022], lo: [15, 0.0022], rows: 1 },
-  yellowtail:{ up: [18, 0.0020], lo: [16, 0.0020], rows: 2 },
-  hairtail:  { up: [8, 0.0075], lo: [9, 0.0060], canine: 0.02, rows: 1 },
-  snakehead: { up: [14, 0.0040], lo: [14, 0.0048], canine: 0.008, rows: 1 },
-  mandarin:  { up: [13, 0.0040], lo: [13, 0.0040], canine: 0.010, rows: 1 },
-  grouper:   { up: [22, 0.0022], lo: [20, 0.0022], canine: 0.008, rows: 2 },
-  bass:      { up: [26, 0.0017], lo: [24, 0.0017], rows: 2 },
-  perch:     { up: [24, 0.0017], lo: [22, 0.0017], rows: 2 },
-  catfish:   { up: [30, 0.0013], lo: [28, 0.0013], rows: 3 },
-  burbot:    { up: [26, 0.0014], lo: [24, 0.0014], rows: 2 }
+  pike:       { up: [5, 0.0016], lo: [7, 0.0028], canine: 0.0038, rows: 1 },
+  hairtail:   { up: [5, 0.0034], lo: [6, 0.0028], canine: 0.0076, rows: 1 },
+  walleye:    { up: [6, 0.0017], lo: [6, 0.0018], canine: 0.0038, rows: 1 },
+  salmon:     { up: [6, 0.0019], lo: [6, 0.0019], rows: 1 },
+  browntrout: { up: [6, 0.0019], lo: [6, 0.0019], rows: 1 },
+  char:       { up: [6, 0.0020], lo: [6, 0.0020], rows: 1 }
 };
 
 /* How each body swims: tail-tip half amplitude at cruise (of body length), the body wave's
@@ -414,8 +401,8 @@ function styleOf(L, id) {
   if (L.backTo && L.caudal === 'forked') return STYLES.carangiform;
   return STYLES.subcarangiform;
 }
-// carps push the upper jaw forward into a tube as they open (protrusible premaxilla)
-const PROTRUDE = { carp: 0.022, crucian: 0.016, koi: 0.022, goldenkoi: 0.022, grasscarp: 0.01, blackcarp: 0.012, bream: 0.018, tilapia: 0.014, giant: 0.018, bighead: 0.008 };
+// subtle premaxilla mobility on cyprinids when parting the jaws (compact, never a protruding tube)
+const PROTRUDE = { carp: 0.0065, crucian: 0.0045, koi: 0.0065, goldenkoi: 0.0065, grasscarp: 0.003, blackcarp: 0.0035, bream: 0.0055, tilapia: 0.004, giant: 0.005, bighead: 0.0025 };
 
 /* ---------- outline helpers ---------- */
 
@@ -686,7 +673,12 @@ function paintSkin(id, L, variant = 0) {
       });
     } else if (P.type === 'speckle') {
       g.fillStyle = P.color;
-      for (let i = 0; i < 1600; i++) { g.globalAlpha = 0.3 + rng() * 0.4; g.fillRect(rng() * W, rng() * H, 2 + rng() * 3, 2 + rng() * 3); }
+      for (let i = 0; i < 1600; i++) {
+        const u = rng() * 0.94;
+        g.globalAlpha = (0.3 + rng() * 0.4) * (1 - smooth01(0.84, 0.94, u));
+        g.fillRect(u * W, rng() * H, 2 + rng() * 3, 2 + rng() * 3);
+      }
+      g.globalAlpha = 1;
     } else if (P.type === 'bellystripes') {
       mirror((f) => {
         // four to six bold dark stripes along the silver lower flank, converging toward the tail
@@ -740,12 +732,12 @@ function paintSkin(id, L, variant = 0) {
         gr.addColorStop(1, 'rgba(214,98,112,0)');
         g.fillStyle = gr;
         g.beginPath();
-        g.moveTo(0, Y(0.255, f)); g.lineTo(W * 0.95, Y(0.27, f));
-        g.lineTo(W * 0.99, Y(0.36, f)); g.lineTo(0, Y(0.36, f)); g.closePath(); g.fill();
+        g.moveTo(0, Y(0.255, f)); g.lineTo(W * 0.85, Y(0.27, f));
+        g.lineTo(W * 0.87, Y(0.36, f)); g.lineTo(0, Y(0.36, f)); g.closePath(); g.fill();
         // a thin, brighter line right on the lateral line
         g.strokeStyle = 'rgba(226,96,110,0.55)'; g.lineWidth = 3;
         g.beginPath();
-        for (let x = W * 0.04; x < W * 0.92; x += 8) g.lineTo(x, Y(0.262 + Math.sin(x / W * 3.2) * 0.01, f));
+        for (let x = W * 0.04; x < W * 0.84; x += 8) g.lineTo(x, Y(0.262 + Math.sin(x / W * 3.2) * 0.01, f));
         g.stroke();
         g.fillStyle = P.spot;
         for (let i = 0; i < 150; i++) {
@@ -812,7 +804,7 @@ function paintSkin(id, L, variant = 0) {
       mirror((f) => {
         const gr = g.createLinearGradient(0, Y(0.3, f), 0, Y(0.36, f));
         gr.addColorStop(0, 'rgba(240,200,56,0)'); gr.addColorStop(0.5, 'rgba(240,200,56,0.9)'); gr.addColorStop(1, 'rgba(240,200,56,0)');
-        g.fillStyle = gr; g.fillRect(0, Math.min(Y(0.3, f), Y(0.36, f)), W, Math.abs(Y(0.36, f) - Y(0.3, f)));
+        g.fillStyle = gr; g.fillRect(0, Math.min(Y(0.3, f), Y(0.36, f)), W * 0.88, Math.abs(Y(0.36, f) - Y(0.3, f)));
       });
     } else if (P.type === 'scars') {
       g.strokeStyle = P.color; g.lineWidth = 2;
@@ -895,7 +887,7 @@ function paintSkin(id, L, variant = 0) {
     for (let i = 0; i < 6000; i++) {
       const hiG = rng() > 0.5 ? 188 : 72;
       bg.fillStyle = `rgba(${hiG},${hiG},${hiG},0.13)`;
-      bg.fillRect(rng() * W, rng() * H, 2.2, 1.4);
+      bg.fillRect(rng() * W * 0.78, rng() * H, 2.2, 1.4);
     }
   }
 
@@ -1054,42 +1046,63 @@ function paintSkin(id, L, variant = 0) {
       g.fillStyle = eg; g.beginPath(); g.arc(0, 0, rx * 1.35, 0, Math.PI * 2); g.fill();
       g.restore();
     }
-    const hg = g.createLinearGradient(W * 0.8, 0, W, 0);
-    // a silver fish's muzzle is not black: the snout sinks into shadow only a little, and
-    // only on the darker species
-    const snoutA = 0.28 * (1 - Math.min(1, L.silver) * 0.8);
-    hg.addColorStop(0, 'rgba(0,0,0,0)'); hg.addColorStop(0.6, 'rgba(10,8,4,0)');
-    hg.addColorStop(1, `rgba(10,8,4,${snoutA.toFixed(3)})`);
-    g.fillStyle = hg; g.fillRect(W * 0.8, f ? H * 0.5 : 0, W * 0.2, H * 0.5);
+    // dorsal snout & cranial crown shade gently while ventral chin stays clean and pearlescent
+    const snoutA = 0.20 * (1 - Math.min(1, L.silver) * 0.78);
+    const hg = g.createLinearGradient(W * 0.80, 0, W * 0.99, 0);
+    hg.addColorStop(0, 'rgba(0,0,0,0)');
+    hg.addColorStop(0.55, 'rgba(10,10,8,0)');
+    hg.addColorStop(1, `rgba(12,12,10,${snoutA.toFixed(3)})`);
+    g.fillStyle = hg;
+    const ySnoutA = Math.min(Y(0.22, f), Y(0.5, f)), ySnoutH = Math.abs(Y(0.5, f) - Y(0.22, f));
+    g.fillRect(W * 0.80, ySnoutA, W * 0.20, ySnoutH);
+    // smooth glossy wet-skin relief across snout and lips (zero scale roughness)
+    const bgSmooth = bg.createLinearGradient(W * 0.86, 0, W * 0.96, 0);
+    bgSmooth.addColorStop(0, 'rgba(136,136,136,0)');
+    bgSmooth.addColorStop(1, 'rgba(130,130,130,1)');
+    bg.fillStyle = bgSmooth;
+    bg.fillRect(W * 0.86, f ? H * 0.5 : 0, W * 0.14, H * 0.5);
   });
   // (the mouth itself is mesh: lips, gape and throat are built in bodyGeometry)
-  /* The lips are mesh, but they still need their own colour: the rim of the mouth is a
-     duller, slightly pinker skin than the snout, and the seam where the upper lip meets the
-     lower one runs along v = 0.25 and v = 0.75 (the corners of the slot). Without this the
-     lip rings take the belly's white and blow out into a specular blob. */
+  /* Seamless wet snout-to-lip skin: no artificial pale ring on the outer lips; the snout's own
+     natural dorsal/ventral pigment flows smoothly to the lip crest, with a delicate rictus
+     corner shadow and pre-occluded oral vestibule strictly behind u > 0.994. */
   {
-    const lipC = new THREE.Color(L.flank).lerp(new THREE.Color('#8a6a5a'), 0.32 * (1 - L.silver * 0.6)).multiplyScalar(0.9);
-    const x0 = W * 0.98;
-    const lg = g.createLinearGradient(x0, 0, W, 0);
-    lg.addColorStop(0, `rgba(${(lipC.r * 255) | 0},${(lipC.g * 255) | 0},${(lipC.b * 255) | 0},0)`);
-    lg.addColorStop(1, `rgba(${(lipC.r * 255) | 0},${(lipC.g * 255) | 0},${(lipC.b * 255) | 0},0.45)`);
-    g.fillStyle = lg; g.fillRect(x0, 0, W - x0, H);
-    // the lips are smooth and matte next to the scaled snout
-    bg.fillStyle = '#8e8e8e'; bg.fillRect(x0, 0, W - x0, H);
-    // inside the lips: the lining of the mouth, dark and reddish, seen only between the jaws
-    const ml = g.createLinearGradient(W * 0.992, 0, W, 0);
-    ml.addColorStop(0, 'rgba(46,22,18,0)'); ml.addColorStop(0.5, 'rgba(46,22,18,0.85)'); ml.addColorStop(1, 'rgba(26,12,10,0.95)');
-    g.fillStyle = ml; g.fillRect(W * 0.992, 0, W * 0.008, H);
-    g.save();
-    g.lineCap = 'round';
-    for (const f of [false, true]) {
-      const y = Y(0.25, f);
-      const sg = g.createLinearGradient(x0, 0, W, 0);
-      sg.addColorStop(0, 'rgba(18,10,8,0)'); sg.addColorStop(1, 'rgba(18,10,8,0.62)');
-      g.strokeStyle = sg; g.lineWidth = Math.max(1.6, H * 0.009);
-      g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
-    }
-    g.restore();
+    const x0 = W * 0.956, xRim = W * 0.994;
+    const upTint = new THREE.Color(L.back).lerp(new THREE.Color(L.flank), 0.55);
+    const loTint = new THREE.Color(L.belly2).lerp(new THREE.Color(L.flank), 0.28);
+    mirror((f) => {
+      const yTop = Y(0.5, f), yMid = Y(0.25, f), yBot = Y(0.0, f);
+      const ug = g.createLinearGradient(x0, 0, xRim, 0);
+      ug.addColorStop(0, `rgba(${(upTint.r * 255) | 0},${(upTint.g * 255) | 0},${(upTint.b * 255) | 0},0)`);
+      ug.addColorStop(1, `rgba(${(upTint.r * 255) | 0},${(upTint.g * 255) | 0},${(upTint.b * 255) | 0},0.20)`);
+      g.fillStyle = ug;
+      g.fillRect(x0, Math.min(yMid, yTop), xRim - x0, Math.abs(yTop - yMid));
+      const lg2 = g.createLinearGradient(x0, 0, xRim, 0);
+      lg2.addColorStop(0, `rgba(${(loTint.r * 255) | 0},${(loTint.g * 255) | 0},${(loTint.b * 255) | 0},0)`);
+      lg2.addColorStop(1, `rgba(${(loTint.r * 255) | 0},${(loTint.g * 255) | 0},${(loTint.b * 255) | 0},0.18)`);
+      g.fillStyle = lg2;
+      g.fillRect(x0, Math.min(yBot, yMid), xRim - x0, Math.abs(yMid - yBot));
+      // delicate anatomical rictus corner shadow crease
+      g.save();
+      g.lineCap = 'round';
+      const sg = g.createLinearGradient(x0, 0, xRim, 0);
+      sg.addColorStop(0, 'rgba(20,16,15,0)');
+      sg.addColorStop(0.7, 'rgba(20,16,15,0.16)');
+      sg.addColorStop(1, 'rgba(18,14,14,0.28)');
+      g.strokeStyle = sg;
+      g.lineWidth = Math.max(1.1, H * 0.0045);
+      g.beginPath(); g.moveTo(x0, yMid); g.lineTo(W, yMid); g.stroke();
+      g.restore();
+    });
+    bg.fillStyle = '#828282';
+    bg.fillRect(x0, 0, W - x0, H);
+    // inner oral margin strictly behind the lip crest (u > 0.994), blending into shadowed oral mucosa
+    const ml = g.createLinearGradient(W * 0.994, 0, W, 0);
+    ml.addColorStop(0, 'rgba(84,78,78,0)');
+    ml.addColorStop(0.55, 'rgba(58,52,54,0.55)');
+    ml.addColorStop(1, 'rgba(24,20,22,0.88)');
+    g.fillStyle = ml;
+    g.fillRect(W * 0.994, 0, W * 0.006, H);
   }
   if (L.gold) {
     g.globalCompositeOperation = 'overlay';
@@ -1309,12 +1322,14 @@ function paintSkin(id, L, variant = 0) {
             const o = (y * W + x) * 4;
             const gr0 = state.gd[so], gg0 = state.gd[so + 1], gb0 = state.gd[so + 2];
             const lum = 0.299 * gr0 + 0.587 * gg0 + 0.114 * gb0;
-            const dl = clamp((lum - state.gMean) * 0.42 * w, -20, 26);
-            const cK = 0.18 * w;
+            const headMute = 1 - smooth01(0.80, 0.85, u);
+            const wEff = w * headMute;
+            const dl = clamp((lum - state.gMean) * 0.12 * wEff, -8, 10);
+            const cK = 0.06 * wEff;
             cd[o] = clamp(cd[o] + dl + (gr0 - lum) * cK, 0, 255);
             cd[o + 1] = clamp(cd[o + 1] + dl + (gg0 - lum) * cK, 0, 255);
             cd[o + 2] = clamp(cd[o + 2] + dl + (gb0 - lum) * cK, 0, 255);
-            const bv = clamp(bd[o] + (lum - state.gMean) * 0.72 * w, 0, 255);
+            const bv = clamp(bd[o] + (lum - state.gMean) * 0.14 * wEff, 0, 255);
             bd[o] = bv;
             bd[o + 1] = bv;
             bd[o + 2] = bv;
@@ -1855,16 +1870,16 @@ const FISH_GLSL = `
         q = fRot(q, vec3(0.0, 1.0, 0.0), g); n = fRot(n, vec3(0.0, 1.0, 0.0), g);
         q.x += sd * gillOpen * w * 0.0045 * (0.4 + 0.6 * hh);
       } else if (id < 7.5) {
-        // lower jaw: strictly >= 0 and anatomically capped so chin never folds into throat/isthmus
-        float jawOpen = fLim(max(0.0, uHead.x), 0.0, 0.46);
+        // lower jaw: strictly >= 0 and anatomically capped so chin never dislocates or folds into throat
+        float jawOpen = fLim(max(0.0, uHead.x), 0.0, 0.28);
         float g = jawOpen * w;
         q = fRot(q, vec3(1.0, 0.0, 0.0), g); n = fRot(n, vec3(1.0, 0.0, 0.0), g);
-        q.z += max(0.0, uHead2.x) * hh * 0.85;
+        q.z += max(0.0, uHead2.x) * hh * 0.75;
       } else if (id < 8.5) {
-        float jawOpen = fLim(max(0.0, uHead.x), 0.0, 0.46);
-        float g = -0.22 * jawOpen * w;
+        float jawOpen = fLim(max(0.0, uHead.x), 0.0, 0.28);
+        float g = -0.16 * jawOpen * w;
         q = fRot(q, vec3(1.0, 0.0, 0.0), g); n = fRot(n, vec3(1.0, 0.0, 0.0), g);
-        q.z += max(0.0, uHead2.x) * hh; q.y -= max(0.0, uHead2.x) * 0.3 * hh;
+        q.z += max(0.0, uHead2.x) * hh; q.y -= max(0.0, uHead2.x) * 0.22 * hh;
       } else if (id < 9.5) {
         float yaw = -sd * (sd > 0.0 ? uHead.z : uHead2.y);
         float pit = sd * (sd > 0.0 ? uHead.w : uHead2.z);
@@ -2020,6 +2035,15 @@ function swimify(mat, U, shadeMode = 'part') {
     if (shadeMode === 'body') {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec4 uWet;\nvarying vec2 vFishUv;')
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = mix( roughnessFactor, roughness * 0.62, smoothstep( 0.70, 0.785, vFishUv.x ) );`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          float headScaleFade = 1.0 - smoothstep( 0.70, 0.785, vFishUv.x );
+          normal = normalize( mix( nonPerturbedNormal, normal, headScaleFade ) );`)
+        .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+          #ifdef USE_CLEARCOAT
+            clearcoatNormal = normalize( mix( nonPerturbedNormal, clearcoatNormal, headScaleFade ) );
+          #endif`)
         .replace('#include <opaque_fragment>', FISH_BODY_FRAG_GLSL + '\n#include <opaque_fragment>');
     } else if (shadeMode === 'fin') {
       sh.fragmentShader = sh.fragmentShader
@@ -2031,7 +2055,7 @@ function swimify(mat, U, shadeMode = 'part') {
         .replace('#include <opaque_fragment>', FISH_CORNEA_FRAG_GLSL + '\n#include <opaque_fragment>');
     }
   };
-  mat.customProgramCacheKey = () => `fish-swim-${shadeMode}-r8`;
+  mat.customProgramCacheKey = () => `fish-swim-${shadeMode}-r11`;
   return mat;
 }
 
@@ -2122,9 +2146,12 @@ function profileAt(L, O, u) {
   }
   const mouthY = L.mouth === 'upturned' ? 0.35 : L.mouth === 'inferior' ? -0.35 : 0;
   const centerY = u > 0.85 ? mouthY * (top + bot) * 0.5 * ((u - 0.85) / 0.15) : 0;
-  // ahead of the eye the snout tapers down toward the height of the jaws, so it runs into the
-  // lips without a step
-  if (u > 0.9) { const k = lerp(1, snoutK(L), smooth01(0.9, LIP_U, u)); top *= k; bot *= k; }
+  // ahead of the eye the snout tapers convexly (t^2, zero concave S-inflection) into the lips
+  if (u > 0.885) {
+    const tSn = clamp((u - 0.885) / (LIP_U - 0.885), 0, 1);
+    const k = lerp(1, snoutK(L), tSn * tSn);
+    top *= k; bot *= k;
+  }
   return { top, bot, wid, centerY };
 }
 
@@ -2173,7 +2200,8 @@ function plateOf(L, O) {
 
 function snoutCurve(L, wid, x, u) {
   const xn = clamp(Math.abs(x) / Math.max(1e-4, wid), 0, 1.2);
-  return smooth01(0.9, LIP_U, u) * xn * xn * wid * (L.mouth === 'big' ? 0.42 : 0.34);
+  const tSn = clamp((u - 0.885) / (LIP_U - 0.885), 0, 1);
+  return tSn * tSn * xn * xn * wid * (L.mouth === 'big' ? 0.38 : 0.32);
 }
 function snoutK(L) { const M = MOUTH[L.mouth] || MOUTH.terminal; return lerp(1, M.apY || 0.8, 0.6); }
 
@@ -2202,7 +2230,8 @@ function sectionPoint(L, O, u, v, raw = false) {
     }
   }
   const ca = Math.cos(a), sa = Math.sin(a);
-  const e = 2 / L.n;
+  // Smoothly round cross-section into a true ellipse on the snout so the head has zero 4-corner creases
+  const e = lerp(2 / L.n, 0.98, smooth01(0.83, LIP_U, u));
   const flank = Math.abs(ca);
   let x = Math.sign(ca) * Math.pow(Math.abs(ca), e) * wid;
   let y = Math.sign(sa) * Math.pow(Math.abs(sa), e) * (sa > 0 ? top : bot) + centerY;
@@ -2234,38 +2263,39 @@ function sectionPoint(L, O, u, v, raw = false) {
   }
   // the head narrows ahead of the cheek; the cheeks themselves are flat
   if (u > 0.8) x *= 1 - (u - 0.8) * (L.mouth === 'big' ? 0.18 : 0.32) * flank;
-  // a soft ridge along the back and a keel under the belly
-  if (sa > 0.92) y += (sa - 0.92) * top * 0.25 * (u > 0.1 && u < 0.85 ? 1 : 0.3);
-  if (sa < -0.95) y -= (-sa - 0.95) * bot * 0.2;
+  // dorsal back ridge and ventral belly keel fade out completely on the head so snout & chin are smooth
+  const trunkKeel = smooth01(0.06, 0.14, u) * (1 - smooth01(0.72, 0.83, u));
+  if (sa > 0.92) y += (sa - 0.92) * top * 0.25 * trunkKeel;
+  if (sa < -0.95) y -= (-sa - 0.95) * bot * 0.2 * trunkKeel;
 
-  // the gape groove, sculpted maxillary bone wing (上颌骨翼板) & lips either side of the seam
+  // the gape groove, sculpted maxillary bone wing (上颌骨翼板) & subtle labial fold along the seam
   if (u > M.end - 0.014) {
     const inMouth = Math.max(0, (u - M.end) / (1 - M.end));
     const lineY = gapeLineY(L, M, u, top, bot, centerY);
     const half = (top + bot) * 0.5;
     const dy = (y - lineY) / Math.max(1e-4, half * M.w);
-    const groove = Math.exp(-dy * dy) * Math.min(1, inMouth * 3 + 0.15) * M.depth * flank;
-    x *= 1 - groove * 0.45; y -= (y - lineY) * groove * 0.3;
-    const lip = Math.exp(-Math.pow((Math.abs(dy) - 1.5) / 0.75, 2)) * Math.min(1, inMouth * 3.5);
-    x *= 1 + lip * 0.11 * M.depth;
-    y += Math.sign(dy) * lip * half * 0.052 * M.depth;
+    const lipRelax = 1 - 0.55 * smooth01(LIP_U - 0.032, LIP_U, u);
+    const groove = Math.exp(-dy * dy) * Math.min(1, inMouth * 2.8 + 0.12) * M.depth * flank * lipRelax;
+    x *= 1 - groove * 0.11; y -= (y - lineY) * groove * 0.12;
+    const lip = Math.exp(-Math.pow((Math.abs(dy) - 1.45) / 0.72, 2)) * Math.min(1, inMouth * 3.0) * lipRelax;
+    x *= 1 + lip * 0.024 * M.depth;
+    y += Math.sign(dy) * lip * half * 0.015 * M.depth;
     // Maxilla wing plate sweeping above the gape corner + faint supramaxillary crease above it
     const maxSpan = smooth01(M.end - 0.012, M.end + 0.025, u) * (1 - smooth01(LIP_U - 0.022, LIP_U, u));
     if (maxSpan > 0 && dy > 0.55 && dy < 3.4) {
-      const maxK = L.mouth === 'big' ? 0.085 : L.mouth === 'upturned' ? 0.072 : 0.052;
+      const maxK = L.mouth === 'big' ? 0.044 : L.mouth === 'upturned' ? 0.036 : 0.028;
       const maxPlate = Math.exp(-Math.pow((dy - 1.65) / 0.62, 2));
       const maxCrease = Math.exp(-Math.pow((dy - 2.48) / 0.38, 2));
-      x *= 1 + (maxPlate * maxK - maxCrease * maxK * 0.42) * maxSpan * flank;
+      x *= 1 + (maxPlate * maxK - maxCrease * maxK * 0.40) * maxSpan * flank;
     }
     if (M.jut && y < lineY) zz += M.jut * Math.pow(inMouth, 2) * Math.min(1, -dy * 0.8);
   }
 
-  // seen from above the snout is rounded; dorsal snout nasal bridge (吻梁) & cranial brow relief
-  if (u > 0.9) zz -= snoutCurve(L, wid, x, u);
-  if (u > 0.86 && u < LIP_U) {
+  // seen from above the snout is rounded; smooth broad cranial bridge
+  if (u > 0.885) zz -= snoutCurve(L, wid, x, u);
+  if (u > 0.86 && u < LIP_U && sa > 0) {
     const bridgeU = Math.sin(Math.PI * clamp((u - 0.86) / (LIP_U - 0.86), 0, 1));
-    const dorsalCrown = Math.pow(Math.max(0, sa), 3.2) * (1 - flank * 0.65);
-    y += top * 0.042 * bridgeU * dorsalCrown;
+    y += top * 0.022 * bridgeU * sa * sa * (1 - flank * 0.5);
   }
 
   // the eye socket + sculpted supraorbital cranial brow ridge (眉骨弓) & suborbital cheek bone
@@ -2338,7 +2368,7 @@ function projectToSkin(L, O, p, lift = 0) {
    Ventral gular/isthmus skin below yH ramps smoothly further back along the throat so opening
    the mouth never folds chin triangles backward into the throat. */
 const PROTRUDE_OF = (L) => (L.barbels && L.mouth === 'inferior') || L.protrude;
-const GAPE_MAX = { big: 0.46, terminal: 0.34, upturned: 0.38, inferior: 0.30 };
+const GAPE_MAX = { big: 0.21, terminal: 0.15, upturned: 0.18, inferior: 0.13 };
 function jawOf(L, O) {
   const M = MOUTH[L.mouth] || MOUTH.terminal;
   const hu = M.end;
@@ -2348,67 +2378,168 @@ function jawOf(L, O) {
   const ramp = Math.max(0.008, Math.min(0.03, (zLip - zH) * 0.5));
   return {
     M, hu, zH, yH, zLip, ramp,
-    ang: (GAPE_MAX[L.mouth] || 0.34) * (PROTRUDE_OF(L) ? 0.75 : 1),
+    ang: (GAPE_MAX[L.mouth] || 0.15) * (PROTRUDE_OF(L) ? 0.86 : 1),
     wz: (z) => smooth01(zH - 0.002, zH + ramp, z),
     wzLower: (z, y) => smooth01(zH - 0.002 - Math.max(0, yH - y) * 1.15, zH + ramp, z)
   };
 }
 
-/* Lip rings: the snout rolls over into the lips. Ring k is placed by (width scale, height as a
-   share of the jaw's own height, forward offset, texture u): the first two drop from the snout's
-   depth to the jaw's, then the lips roll forward and in around a radius about their own depth,
-   meet in a thin slot, and their inner faces turn back into the mouth, where the cavity begins. */
+/* Lip rings: C1 Hermite snout nose-cone flowing without any seam or collar from LIP_U into a
+   tangent-matched (th >= th0) compact anatomical upper premaxilla arch and fitted lower mandible,
+   tucking cleanly into a V-shaped rictus corner before turning into the oral vestibule. */
 const LIP_RINGS = (() => {
-  const out = [[1.0, -1, 0.0, 0.974], [0.99, -0.5, 0.0035, 0.978]];
-  const NR = 6;
+  const out = [
+    [1.0, 0.22, 0, 0.958, 'snout'],
+    [1.0, 0.46, 0, 0.965, 'snout'],
+    [1.0, 0.70, 0, 0.972, 'snout'],
+    [1.0, 0.90, 0, 0.978, 'snout']
+  ];
+  const NR = 4;
   for (let k = 0; k <= NR; k++) {
-    const th = (k / NR) * Math.PI * 0.5 * 0.96;
-    out.push([lerp(0.98, 0.74, Math.pow(k / NR, 1.5)), Math.cos(th), Math.sin(th), lerp(0.981, 0.996, k / NR), 'roll']);
+    const t = k / NR;
+    out.push([1.0, t, t, lerp(0.981, 0.993, t), 'roll']);
   }
-  out.push([0.66, 0.16, -0.25, 0.998, 'in'], [0.6, 0.34, -0.9, 1.0, 'in']);
+  out.push([1.0, 0.42, 0.42, 0.997, 'in'], [1.0, 1.0, 1.0, 1.0, 'in']);
   return out;
 })();
-const FLESHY_LIP_LOOKS = new Set(['carp', 'crucian', 'koi', 'goldenkoi', 'grasscarp', 'blackcarp', 'bream', 'tilapia', 'loach', 'catfish', 'giant']);
-const PREDATOR_JAW_LOOKS = new Set(['bass', 'mandarin', 'pike', 'walleye', 'perch', 'snakehead', 'grouper', 'seabass', 'culter', 'bluefin', 'skipjack', 'marlin', 'hairtail', 'salmon', 'browntrout', 'char']);
+const CYPRINID_LIP_LOOKS = new Set([
+  'carp', 'crucian', 'koi', 'goldenkoi', 'grasscarp', 'blackcarp', 'bream',
+  'giant', 'tilapia', 'seabream', 'loach', 'catfish', 'burbot', 'bighead', 'topmouth'
+]);
+const PELAGIC_NOSE_LOOKS = new Set([
+  'bluefin', 'skipjack', 'mackerel', 'yellowtail', 'culter', 'sharpbelly',
+  'sardine', 'horsemackerel', 'marlin'
+]);
+const PREDATOR_JAW_LOOKS = new Set([
+  'bass', 'mandarin', 'grouper', 'pike', 'walleye', 'perch', 'snakehead',
+  'rainbow', 'browntrout', 'char', 'salmon', 'seabass', 'hairtail'
+]);
+const SALMONID_JAW_LOOKS = new Set(['rainbow', 'browntrout', 'char', 'salmon']);
 
-function lipRingPoint(L, O, M, P, cy, ri, v, lookId = '') {
-  const [sc, hk, fk, , kind] = LIP_RINGS[ri];
+function lipRingPoint(L, O, M, P, cy, ri, v, lookId = '', basePt = null, prevPt = null, rictusBase = null, rictusPrev = null) {
+  const [, tRing, , , kind] = LIP_RINGS[ri];
   const a = v * Math.PI * 2 - Math.PI / 2;
   const ca = Math.cos(a), sa = Math.sin(a);
-  const e = 2 / L.n;
-  const fleshy = FLESHY_LIP_LOOKS.has(lookId) || !!PROTRUDE[lookId];
-  const predator = PREDATOR_JAW_LOOKS.has(lookId) || L.mouth === 'big';
-  const wide = 1 + (predator ? 0.24 : fleshy ? 0.11 : 0.06) * (1 - sc);
-  const upH = P.centerY + P.top - cy, loH = cy - P.centerY + P.bot;
-  const ap = (M.apY || 0.8) / snoutK(L);
-  const H = sa > 0 ? upH : loH;
-  // Species-accurate lip roll: plump protrusible cyprinid cushion vs crisp predatory jaw rim
-  const lipMul = fleshy ? 0.68 : predator ? 0.44 : 0.54;
-  const R = clamp(ap * Math.min(upH, loH) * lipMul, 0.0036, 0.024);
-  let hf, dz;
-  if (hk < 0) { hf = lerp(1, ap, hk === -1 ? 0 : 0.6); dz = fk; }
-  else if (kind === 'roll') {
-    const cushion = fleshy ? (1 + 0.12 * Math.sin(Math.PI * hk)) : (predator ? 0.94 : 1);
-    hf = ap * Math.max(0.042, hk) * cushion;
-    dz = 0.0055 + R * fk;
-  } else {
-    hf = ap * hk;
-    dz = 0.0055 + R * 0.98 + R * fk;
+  const ca2 = ca * ca;
+  const pelagic = PELAGIC_NOSE_LOOKS.has(lookId);
+  const predator = !pelagic && (PREDATOR_JAW_LOOKS.has(lookId) || (L.mouth === 'big' && !CYPRINID_LIP_LOOKS.has(lookId)));
+  const cyprinid = !pelagic && !predator;
+  const bPt = basePt || (() => { const q = sectionPoint(L, O, LIP_U, v); return [q.x, q.y, q.z]; })();
+  const rBasePt = rictusBase || (() => { const q = sectionPoint(L, O, LIP_U, 0.25); return [q.x, q.y, q.z]; })();
+
+  // Continuation of the exact cheek width & slope to the rictus corner (with subtle 3-5% corner tuck, zero beak pinch)
+  const rictusW = Math.max(1e-4, Math.abs(rBasePt[0]));
+  const rictusZ = rBasePt[2];
+  const dzRictus = pelagic ? 0.0078 : predator ? 0.0070 : 0.0068;
+  let dxDzRictus = -rictusW * 8.5;
+  if (rictusPrev) {
+    const dzP = Math.max(0.0025, rictusZ - rictusPrev[2]);
+    dxDzRictus = clamp((rictusW - Math.abs(rictusPrev[0])) / dzP, -rictusW * 18, -rictusW * 2);
   }
-  // Cyprinid upper lip overhangs fuller; predatory lower jaw carries a crisp symphyseal chin knob
-  if (kind && sa > 0) dz += R * (fleshy ? 0.14 : 0.06) * (kind === 'roll' ? fk : 1);
-  const chinKnob = predator && sa < -0.68 ? Math.pow((-sa - 0.68) / 0.32, 1.5) * R * 0.36 * (kind === 'roll' ? 1 : 0.5) : 0;
-  const e2 = lerp(e, predator ? 0.92 : 1.04, clamp(ri / 4, 0, 1));
-  const x = Math.sign(ca) * Math.pow(Math.abs(ca), e2) * P.wid * sc * wide;
-  const y = cy + Math.sign(sa) * Math.pow(Math.abs(sa), e2) * H * hf - chinKnob * 0.28;
-  const jaw = (M.jut || 0) * 1.6 * (sa < 0 ? 1 : -0.35) * Math.pow(Math.abs(sa), 0.6) * (1 - sc * 0.6) + chinKnob;
-  return [x, y, O.z(LIP_U) + dz - (y - cy) * (M.face || 0) + jaw - snoutCurve(L, P.wid, x, LIP_U) * (1 + 0.25 * clamp(ri / 6, 0, 1))];
+  const cornerTuck = pelagic ? 0.95 : predator ? 0.97 : 0.96;
+  const wCorner = clamp((rictusW + dxDzRictus * dzRictus) * cornerTuck, rictusW * 0.76, rictusW * 0.95);
+
+  const upH = P.centerY + P.top - cy, loH = cy - P.centerY + P.bot;
+  const H = sa >= 0 ? upH : loH;
+  let apUp, apLo, snoutSpan;
+  if (pelagic) {
+    apUp = L.mouth === 'upturned' ? 0.17 : 0.12;
+    apLo = L.mouth === 'upturned' ? 0.20 : 0.11;
+    snoutSpan = 0.028;
+  } else if (predator) {
+    apUp = 0.15; apLo = 0.16;
+    snoutSpan = 0.026;
+  } else {
+    apUp = L.mouth === 'inferior' ? 0.21 : L.mouth === 'upturned' ? 0.17 : 0.18;
+    apLo = L.mouth === 'inferior' ? 0.15 : L.mouth === 'upturned' ? 0.20 : 0.17;
+    snoutSpan = 0.022;
+  }
+  const apSide = sa >= 0 ? apUp : apLo;
+
+  // C2 jaw character: flush bullet cone (pelagic), proud lower symphysis (predator), gentle cushion overhang (cyprinid)
+  const upArch = sa > 0 ? sa * sa : 0;
+  const loArch = sa < 0 ? sa * sa : 0;
+  let jawZ = 0, chinContour = 0;
+  if (pelagic) {
+    jawZ = L.mouth === 'upturned'
+      ? (0.0042 * loArch - 0.0014 * upArch)
+      : (0.0003 * loArch - 0.0002 * upArch);
+  } else if (predator) {
+    const symK = SALMONID_JAW_LOOKS.has(lookId) ? 0.0024 : 0.0048;
+    jawZ = symK * loArch - 0.0010 * upArch;
+    chinContour = loArch * loArch * (SALMONID_JAW_LOOKS.has(lookId) ? 0.0005 : 0.0010);
+  } else if (L.mouth === 'inferior') {
+    jawZ = 0.0034 * upArch - 0.0036 * loArch;
+  } else if (L.mouth === 'upturned') {
+    jawZ = 0.0036 * loArch - 0.0012 * upArch;
+  } else {
+    jawZ = 0.0012 * upArch - 0.0005 * loArch;
+  }
+
+  // Exact elliptical mouth arch (ca, sa => exponent 1.00, zero 4-corner diamond pinch!) on a parabolic (x, z) nose cone
+  const faceTilt = clamp((M.face || 0) * 0.42, -0.20, 0.22);
+  const tx = ca * wCorner;
+  const ty = cy + sa * H * apSide - chinContour;
+  const zMidline = Math.max(bPt[2] + 0.010, O.z(LIP_U) + snoutSpan + jawZ - (ty - cy) * faceTilt);
+  const zCorner = rictusZ + dzRictus;
+  const tz = lerp(zMidline, zCorner, ca2);
+
+  // Compact anatomical lip border thickness (1.0..3.2 mm), tangent-matched at th0 > 0
+  const th0 = pelagic ? 0.62 : predator ? 0.54 : 0.46;
+  const th1 = Math.PI * 0.49;
+  const c0 = Math.cos(th0), s0 = Math.sin(th0);
+  const rMax = cyprinid ? 0.0032 : predator ? 0.0024 : 0.0018;
+  const lipMul = cyprinid ? 0.13 : predator ? 0.10 : 0.075;
+  const lipThick = clamp(Math.min(upH, loH) * lipMul, 0.0010, rMax);
+  const rEff = lipThick * (1 - 0.62 * ca2);
+  const slotFloor = (pelagic ? 0.022 : 0.032) * (1 - 0.86 * ca2);
+
+  if (kind === 'snout') {
+    const s = tRing;
+    const s2 = s * s, s3 = s2 * s;
+    const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s;
+    const h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+    const dxC = tx - bPt[0], dyC = ty - bPt[1], dzC = Math.max(0.004, tz - bPt[2]);
+    let m0x = dxC * 0.88, m0y = dyC * 0.88, m0z = dzC * 1.05;
+    if (prevPt) {
+      const dzPrev = Math.max(0.0025, bPt[2] - prevPt[2]);
+      const kIn = clamp(dzC / dzPrev, 0.4, 3.8);
+      m0x = lerp(dxC * 0.88, (bPt[0] - prevPt[0]) * kIn, 0.76);
+      m0y = lerp(dyC * 0.88, (bPt[1] - prevPt[1]) * kIn, 0.76);
+      m0z = dzC * 1.04;
+    }
+    const m1x = dxC * 1.04;
+    const m1y = dyC * 1.12;
+    const m1z = dzC * 0.88;
+    return [
+      h00 * bPt[0] + h10 * m0x + h01 * tx + h11 * m1x,
+      h00 * bPt[1] + h10 * m0y + h01 * ty + h11 * m1y,
+      h00 * bPt[2] + h10 * m0z + h01 * tz + h11 * m1z
+    ];
+  }
+
+  if (kind === 'roll') {
+    const th = lerp(th0, th1, tRing);
+    const hk = clamp(Math.cos(th) / c0, 0, 1);
+    const fk = (Math.sin(th) - s0) / (1 - s0);
+    const wRoll = Math.max(wCorner * 0.72, wCorner - lipThick * 1.15 * (1 - hk));
+    const hf = apSide * lerp(slotFloor, 1.0, hk);
+    return [ca * wRoll, cy + sa * H * hf - chinContour * hk, tz + rEff * fk];
+  }
+
+  // 'in': turn smoothly back into the oral vestibule where teeth (ring6) and cavity (ring7) attach
+  const wRollEnd = Math.max(wCorner * 0.72, wCorner - lipThick * 1.15);
+  const wIn = Math.max(wCorner * 0.62, wRollEnd - lipThick * 1.6 * tRing);
+  const hf = apSide * lerp(slotFloor, 0.38, tRing);
+  const dzIn = rEff * (1.0 - 2.1 * tRing) - 0.0042 * tRing;
+  return [ca * wIn, cy + sa * H * hf, tz + dzIn];
 }
 
-/* Near the corners of the mouth the jaws open less, so the gape is an oval and not a box. */
+/* Near the corners of the mouth the jaws taper to a natural V-shaped rictus corner so the gape
+   opens as an organic almond crescent rather than a rectangular box. */
 function cornerTaper(v) {
   const dv = Math.min(Math.abs(v - 0.25), Math.abs(v - 0.75));
-  return lerp(0.3, 1, smooth01(0, 0.1, dv));
+  return lerp(0.05, 1, smooth01(0, 0.16, dv));
 }
 
 /* The skin. Rows run tail → lips; ahead of the jaw hinge every row is cut along the gape seam
@@ -2432,9 +2563,12 @@ function bodyGeometry(L, lookId, rings = 72, segs = 48) {
   }
   const P = profileAt(L, O, LIP_U);
   const cy = sectionPoint(L, O, LIP_U, 0.25).y;
+  const snoutBasePts = rows[rows.length - 1].pts;
+  const snoutPrevPts = rows[Math.max(0, rows.length - 2)].pts;
+  const rictusBase = snoutBasePts[q1], rictusPrev = snoutPrevPts[q1];
   LIP_RINGS.forEach((spec, ri) => {
     const pts = [];
-    for (let j = 0; j <= segs; j++) pts.push(lipRingPoint(L, O, M, P, cy, ri, j / segs, lookId));
+    for (let j = 0; j <= segs; j++) pts.push(lipRingPoint(L, O, M, P, cy, ri, j / segs, lookId, snoutBasePts[j], snoutPrevPts[j], rictusBase, rictusPrev));
     rows.push({ u: LIP_U, uu: spec[3], pts, jaw: true, lip: ri });
   });
   const pos = [], uv = [], rig = [], piv = [], idx = [];
@@ -2474,9 +2608,8 @@ function bodyGeometry(L, lookId, rings = 72, segs = 48) {
       const a = at(i, j, lowerQ), a1 = at(i, j + 1, lowerQ), b = at(i + 1, j, lowerQ), b1 = at(i + 1, j + 1, lowerQ);
       idx.push(a, a1, b, b, a1, b1);
     }
-    // the corner membranes along the seam: only at the corner of the mouth (the rictus); ahead of
-    // it the gape opens to the side and the mouth's own lining shows through
-    if (grid[i + 1].jaw && rows[i + 1].pts[q1][2] < J.zH + (J.zLip - J.zH) * 0.4) {
+    // the corner membranes along the seam: smooth maxillary corner fold tapering into the rictus
+    if (grid[i + 1].jaw && rows[i + 1].pts[q1][2] < J.zH + (J.zLip - J.zH) * 0.68) {
       const g0 = grid[i], g1 = grid[i + 1];
       const L0 = g0.jaw ? g0.dup[q1] : g0.ids[q1], U0 = g0.ids[q1], L1 = g1.dup[q1], U1 = g1.ids[q1];
       if (L0 !== U0 || L1 !== U1) idx.push(L0, U0, L1, L1, U0, U1);
@@ -2670,43 +2803,33 @@ function cavityTexture(L) {
   const g = c.getContext('2d', { willReadFrequently: true });
   const bc = document.createElement('canvas'); bc.width = W; bc.height = H;
   const bg = bc.getContext('2d', { willReadFrequently: true });
-  const paintBase = (palImg) => {
+  const paintBase = () => {
     // u: depth (front → throat), v: around the mouth (floor at 0 and 1, palate at 0.5)
-    const lin = L.mouthIn || '#c2a49c';
-    g.fillStyle = lin; g.fillRect(0, 0, W, H);
+    // Pre-occluded cool pearl-ivory / muted beige oral mucosa fading rapidly into deep pharyngeal shadow (#141113)
+    const baseGrad = g.createLinearGradient(0, 0, W, 0);
+    baseGrad.addColorStop(0, '#787270');
+    baseGrad.addColorStop(0.16, '#5c5656');
+    baseGrad.addColorStop(0.34, '#2c2729');
+    baseGrad.addColorStop(0.58, '#161214');
+    baseGrad.addColorStop(1, '#0e0b0d');
+    g.fillStyle = baseGrad; g.fillRect(0, 0, W, H);
     bg.fillStyle = '#808080'; bg.fillRect(0, 0, W, H);
-    if (palImg && (palImg.width || palImg.naturalWidth)) {
-      g.save();
-      g.globalAlpha = 0.88;
-      g.drawImage(palImg, 0, 0, W * 0.5, H);
-      g.drawImage(palImg, W * 0.5, 0, W * 0.5, H);
-      g.restore();
-      bg.drawImage(palImg, 0, 0, W * 0.5, H);
-      bg.drawImage(palImg, W * 0.5, 0, W * 0.5, H);
-    } else {
-      for (let i = 0; i < 26; i++) {
-        const y = H * (0.3 + 0.4 * i / 26);
-        g.strokeStyle = `rgba(255,245,235,${0.14 + 0.08 * Math.sin(i)})`; g.lineWidth = 1.3;
-        g.beginPath(); g.moveTo(W * 0.06, y); g.lineTo(W * 0.68, y + Math.sin(i * 1.7) * 2); g.stroke();
-        bg.strokeStyle = 'rgba(182,182,182,0.5)'; bg.lineWidth = 1.5;
-        bg.beginPath(); bg.moveTo(W * 0.06, y); g.lineTo(W * 0.68, y + Math.sin(i * 1.7) * 2); bg.stroke();
-      }
-      const rng = seeded(41);
-      for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${rng() < 0.5 ? '255,240,230' : '60,20,20'},${0.04 + rng() * 0.05})`; g.fillRect(rng() * W, rng() * H, 2, 2); }
+    for (let i = 0; i < 12; i++) {
+      const y = H * (0.34 + 0.32 * i / 12);
+      g.strokeStyle = `rgba(216,210,204,${0.035 + 0.015 * Math.sin(i)})`; g.lineWidth = 0.9;
+      g.beginPath(); g.moveTo(W * 0.04, y); g.lineTo(W * 0.34, y + Math.sin(i * 1.7) * 1.1); g.stroke();
+      bg.strokeStyle = 'rgba(136,136,136,0.18)'; bg.lineWidth = 1.0;
+      bg.beginPath(); g.moveTo(W * 0.04, y); g.lineTo(W * 0.34, y + Math.sin(i * 1.7) * 1.1); bg.stroke();
     }
-    const fl = g.createLinearGradient(0, 0, 0, H);
-    fl.addColorStop(0, 'rgba(190,86,86,0.32)'); fl.addColorStop(0.24, 'rgba(190,86,86,0)');
-    fl.addColorStop(0.76, 'rgba(190,86,86,0)'); fl.addColorStop(1, 'rgba(190,86,86,0.32)');
-    g.fillStyle = fl; g.fillRect(0, 0, W, H);
-    // Natural oral-to-pharyngeal depth shadow so throat recedes realistically behind palate cartilage
     const gr = g.createLinearGradient(0, 0, W, 0);
-    gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(0.38, 'rgba(26,10,10,0.12)');
-    gr.addColorStop(0.72, 'rgba(28,10,10,0.58)');
-    gr.addColorStop(1, 'rgba(14,5,5,0.92)');
+    const stops = [0, 0.12, 0.22, 0.34, 0.48, 0.66, 1.0];
+    for (const s of stops) {
+      const a = clamp(0.10 * smooth01(0, 0.20, s) + 0.90 * smooth01(0.14, 0.54, s), 0, 1);
+      gr.addColorStop(s, `rgba(18,14,16,${a.toFixed(3)})`);
+    }
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
   };
-  paintBase(null);
+  paintBase();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping;
   t.userData.shared = true;
@@ -2714,24 +2837,6 @@ function cavityTexture(L) {
   cavBump.wrapS = THREE.ClampToEdgeWrapping; cavBump.wrapT = THREE.RepeatWrapping;
   cavBump.userData.shared = true;
   t.userData.cavBump = cavBump;
-  const palateStem = resolveOptionalStem(MOUTH_PALATE_STEM);
-  if (palateStem) {
-    const pRec = customTexRecord(`${palateStem}_slimshi.jpg`, { srgb: true });
-    const fusePal = (pTex) => {
-      if (t.userData.palateFused || !pTex || !pTex.image) return;
-      const run = () => {
-        if (t.userData.palateFused || !pTex || !pTex.image) return;
-        t.userData.palateFused = true;
-        paintBase(pTex.image);
-        t.needsUpdate = true;
-        cavBump.needsUpdate = true;
-      };
-      if (deferFishAssetMutations) runOrDeferFishAssetTask(`cav:${key}:palate`, run);
-      else run();
-    };
-    if (pRec.loaded) fusePal(pRec.tex);
-    else if (!pRec.failed) pRec.clones.push(fusePal);
-  }
   skinCache.set(key, t);
   return t;
 }
@@ -2900,35 +3005,35 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
       return swimify(new THREE.MeshPhysicalMaterial({
         map: cavTex,
         bumpMap: cavTex.userData && cavTex.userData.cavBump ? cavTex.userData.cavBump : null,
-        bumpScale: 0.0014,
-        roughness: 0.30,
-        clearcoat: 0.86,
-        clearcoatRoughness: 0.12,
+        bumpScale: 0.0008,
+        roughness: 0.36,
+        clearcoat: 0.56,
+        clearcoatRoughness: 0.16,
         side: THREE.DoubleSide,
-        envMapIntensity: 0.34
+        envMapIntensity: 0.18
       }), U);
     }
     case 'tongue': {
-      const tongueMat = swimify(new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(L.mouthIn || '#dfc4b8').lerp(new THREE.Color('#cf8e88'), 0.38),
-        roughness: 0.28,
-        clearcoat: 0.88,
-        clearcoatRoughness: 0.10
+      return swimify(new THREE.MeshPhysicalMaterial({
+        color: 0x464142,
+        roughness: 0.42,
+        clearcoat: 0.40,
+        clearcoatRoughness: 0.20,
+        envMapIntensity: 0.12
       }), U);
-      const palateStem = resolveOptionalStem(MOUTH_PALATE_STEM);
-      if (palateStem) {
-        applyOptionalCustomStem(tongueMat, 'map', palateStem, {
-          repeat: [1.2, 1.2], srgb: true,
-          onApply: (m) => { m.color.setHex(0xead2ca); }
-        });
-        applyOptionalCustomStem(tongueMat, 'bumpMap', palateStem, { repeat: [1.2, 1.2], srgb: false, onApply: (m) => { m.bumpScale = 0.0009; } });
-      }
-      return tongueMat;
     }
     case 'teeth':
-      return swimify(new THREE.MeshPhysicalMaterial({ color: 0xf0eadb, roughness: 0.22, clearcoat: 0.9, clearcoatRoughness: 0.1 }), U);
+      return swimify(new THREE.MeshPhysicalMaterial({
+        color: 0xdcd5c4,
+        roughness: 0.22,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.10,
+        transparent: true,
+        opacity: 0.80,
+        envMapIntensity: 0.28
+      }), U);
     case 'raker':
-      return swimify(new THREE.MeshPhysicalMaterial({ color: 0xe6d8cc, roughness: 0.35, clearcoat: 0.5 }), U);
+      return swimify(new THREE.MeshPhysicalMaterial({ color: 0x201a1c, roughness: 0.55, clearcoat: 0.20, envMapIntensity: 0.08 }), U);
     default:
       return swimify(new THREE.MeshStandardMaterial({ color: 0x888888 }), U);
   }
@@ -3437,36 +3542,36 @@ function getFishTemplate(lookId, L, hi) {
     if (lookId === 'burbot') {
       // Burbot signature: single median chin barbel + tiny anterior nasal barbels
       addTaperedBarbel([
-        new THREE.Vector3(0, -0.026, 0.482),
-        new THREE.Vector3(0, -0.048, 0.474),
-        new THREE.Vector3(0, -0.068, 0.452)
-      ], 0.0030, 1);
+        new THREE.Vector3(0, -0.021, 0.474),
+        new THREE.Vector3(0, -0.042, 0.466),
+        new THREE.Vector3(0, -0.062, 0.446)
+      ], 0.0028, 1);
       if (hi) {
         for (const side of [-1, 1]) {
           addTaperedBarbel([
-            new THREE.Vector3(side * 0.011, 0.008, 0.486),
-            new THREE.Vector3(side * 0.015, 0.016, 0.490)
-          ], 0.0014, side);
+            new THREE.Vector3(side * 0.010, 0.007, 0.472),
+            new THREE.Vector3(side * 0.014, 0.015, 0.476)
+          ], 0.0013, side);
         }
       }
     } else if (lookId === 'loach') {
-      // Pond loach: 3 pairs of delicate tapered rostral & maxillary sensory barbels
+      // Pond loach: 3 pairs of delicate tapered rostral & maxillary sensory barbels seated on the upper lip
       for (const side of [-1, 1]) {
         addTaperedBarbel([
-          new THREE.Vector3(side * 0.007, -0.006, 0.496),
-          new THREE.Vector3(side * 0.018, -0.016, 0.502),
-          new THREE.Vector3(side * 0.026, -0.028, 0.492)
-        ], 0.0022, side);
+          new THREE.Vector3(side * 0.006, -0.005, 0.481),
+          new THREE.Vector3(side * 0.016, -0.014, 0.486),
+          new THREE.Vector3(side * 0.024, -0.025, 0.476)
+        ], 0.0020, side);
         addTaperedBarbel([
-          new THREE.Vector3(side * 0.012, -0.010, 0.488),
-          new THREE.Vector3(side * 0.026, -0.024, 0.480),
-          new THREE.Vector3(side * 0.034, -0.038, 0.464)
-        ], 0.0025, side);
+          new THREE.Vector3(side * 0.011, -0.009, 0.473),
+          new THREE.Vector3(side * 0.024, -0.022, 0.466),
+          new THREE.Vector3(side * 0.032, -0.035, 0.452)
+        ], 0.0022, side);
         if (hi) {
           addTaperedBarbel([
-            new THREE.Vector3(side * 0.009, -0.015, 0.484),
-            new THREE.Vector3(side * 0.016, -0.028, 0.474)
-          ], 0.0018, side);
+            new THREE.Vector3(side * 0.008, -0.013, 0.468),
+            new THREE.Vector3(side * 0.015, -0.025, 0.458)
+          ], 0.0016, side);
         }
       }
     } else {
@@ -3581,41 +3686,41 @@ function getFishTemplate(lookId, L, hi) {
     const cavMat = SLOT_MAT.cavity;
     group.add(new THREE.Mesh(cgm, cavMat));
 
-    // the tongue: a thick cartilaginous pad on the floor of the mouth, planar-UV mapped to fish_mouth_palate_cartilage
+    // the basihyal floor ridge (tongue): flat, narrow, recessed low on the floor of the mandible
     {
-      const fl = ringPts[2][0], c2 = ringPts[2];
+      const fl = ringPts[3][0], c2 = ringPts[3];
       const cyk = sectionPoint(L, O, clamp(uOfZ(fl[2]), 0.5, LIP_U), 0.25).y;
       let hw = 0; c2.forEach((p3) => { hw = Math.max(hw, Math.abs(p3[0])); });
-      const tg = new THREE.SphereGeometry(1, 16, 10);
-      const sxT = Math.max(1e-4, hw * 0.42), szT = Math.max(1e-4, dmax * 0.3), zCtrT = z7 - dmax * 0.36;
-      tg.scale(sxT, Math.max(0.002, (cyk - fl[1]) * 0.32), szT);
-      tg.translate(0, lerp(fl[1], cyk, 0.42), zCtrT);
-      // flatten its underside into the floor & set clean palatal UVs
+      const tg = new THREE.SphereGeometry(1, 12, 6);
+      const sxT = Math.max(1e-4, hw * 0.22), szT = Math.max(1e-4, dmax * 0.18), zCtrT = z7 - dmax * 0.56;
+      const syT = Math.max(0.0004, (cyk - fl[1]) * 0.065);
+      tg.scale(sxT, syT, szT);
+      tg.translate(0, lerp(fl[1], cyk, 0.07), zCtrT);
+      // flatten its underside cleanly onto the mandibular floor
       const tp = tg.attributes.position, tuv = tg.attributes.uv;
       for (let i = 0; i < tp.count; i++) {
-        tp.setY(i, Math.max(tp.getY(i), fl[1] + (cyk - fl[1]) * 0.18));
+        tp.setY(i, Math.max(tp.getY(i), fl[1] + (cyk - fl[1]) * 0.02));
         tuv.setXY(i, clamp(0.5 - (tp.getZ(i) - zCtrT) / (2 * szT), 0, 1), clamp(0.5 + tp.getX(i) / (2 * sxT), 0, 1));
       }
       tuv.needsUpdate = true;
       tg.computeVertexNormals();
       const tm = new THREE.Mesh(tg, SLOT_MAT.tongue);
-      tm.userData.rig = (x, y, z, o) => { o.id = 7; o.w = wz(z) * 0.85; o.side = 1; o.px = 0; o.py = J.yH; o.pz = J.zH; };
+      tm.userData.rig = (x, y, z, o) => { o.id = 7; o.w = wz(z) * 0.80; o.side = 1; o.px = 0; o.py = J.yH; o.pz = J.zH; };
       group.add(tm);
     }
 
-    // teeth
+    // teeth: fine, slender, recurved translucent ivory odontodes on genuinely toothy hunters only
     const TT = TEETH[lookId];
     if (TT && hi) {
       const teeth = [];
       const r6 = BG.ring6.pts;
       const axisC = (p3) => new THREE.Vector3(0, cy, p3[2]);
-      // walk an arc of ring 6 from corner to corner and return N evenly spaced points (skipping the corners)
       const arc = (js, N) => {
         const pts = js.map((j) => new THREE.Vector3(...r6[j]));
         const lens = [0]; for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + pts[i].distanceTo(pts[i - 1]));
         const tot = lens[lens.length - 1], out = [];
         for (let k = 0; k < N; k++) {
-          const sTarget = tot * (0.07 + 0.86 * (k + 0.5) / N);
+          const sTarget = tot * (0.12 + 0.76 * (k + 0.5) / N);
           let i = 1; while (i < lens.length - 1 && lens[i] < sTarget) i++;
           const f = (sTarget - lens[i - 1]) / Math.max(1e-6, lens[i] - lens[i - 1]);
           out.push({ p: pts[i - 1].clone().lerp(pts[i], f), mid: Math.abs(k + 0.5 - N / 2) / (N / 2), v: lerp(js[i - 1], js[i], f) / segs });
@@ -3627,37 +3732,40 @@ function getFishTemplate(lookId, L, hi) {
       const rnd = seeded(hashStr(lookId) + 3);
       const addRow = (list, upper, len, inset, canine) => {
         list.forEach(({ p, mid, v }) => {
+          // Northern pike lacks tall front symphyseal teeth; its big fangs sit along the lateral mandible
+          if (lookId === 'pike' && mid < 0.28) return;
           const c = axisC([p.x, p.y, p.z]);
-          const base = p.clone().lerp(c, 0.26 + inset); base.z -= 0.005 + inset * 0.02;
-          const dir = new THREE.Vector3(-base.x * 2.2, upper ? -1 : 1, -0.42).normalize();
-          let l = len * (0.8 + rnd() * 0.4);
-          if (canine && mid < 0.25) l = canine;
+          const base = p.clone().lerp(c, 0.28 + inset); base.z -= 0.0052 + inset * 0.016;
+          const dir = new THREE.Vector3(-base.x * 2.4, upper ? -0.9 : 0.9, -0.62).normalize();
+          let l = len * (0.65 + rnd() * 0.55);
+          if (canine && (lookId === 'pike' ? (mid > 0.35 && mid < 0.72) : mid < 0.26)) l = canine * (0.85 + rnd() * 0.25);
           const wt = wz(base.z) * cornerTaper(v);
           const rg = upper ? { r: [8, wt, 0, wp(base.z)], p: [0, J.yH, J.zH] } : { r: [7, wt, 1, 0], p: [0, J.yH, J.zH] };
-          teeth.push(coneAt(base, dir, l, l * 0.24, rg));
+          teeth.push(coneAt(base, dir, l, l * 0.125, rg));
         });
       };
       for (let row = 0; row < TT.rows; row++) {
-        const k = row === 0 ? 1 : 0.55, ins = row * 0.1;
-        addRow(arc(upJ, TT.up[0] * 2), true, TT.up[1] * k, ins, row === 0 && lookId !== 'pike' ? TT.canine : 0);
+        const k = row === 0 ? 1 : 0.55, ins = row * 0.09;
+        if (lookId !== 'pike') addRow(arc(upJ, TT.up[0] * 2), true, TT.up[1] * k, ins, row === 0 ? TT.canine : 0);
         addRow(arc(loJ, TT.lo[0] * 2), false, TT.lo[1] * k, ins, row === 0 ? TT.canine : 0);
       }
-      // along the jaw margins back to the hinge, on the long-jawed hunters
+      // along the lateral jaw margins back toward the hinge on long-jawed toothy hunters
       if (M.end < 0.9) {
         BG.grid.forEach((r, ri) => {
           const row = BG.rings[ri];
-          if (!r.jaw || row.lip !== undefined || ri % 2) return;
+          if (!r.jaw || row.lip !== undefined || ri % 3) return;
           for (const jc of [q1, q3]) {
             const p3 = row.pts[jc];
-            if (p3[2] < J.zH + 0.012) continue;
+            if (p3[2] < J.zH + 0.018) continue;
             const c = new THREE.Vector3(0, p3[1], p3[2]);
             for (const upper of [true, false]) {
-              const base = new THREE.Vector3(...p3).lerp(c, 0.3); base.y += upper ? 0.0012 : -0.0012;
-              const dir = new THREE.Vector3(-Math.sign(p3[0]) * 0.25, upper ? -1 : 1, -0.3).normalize();
-              const l = (upper ? TT.up[1] : TT.lo[1]) * (0.75 + rnd() * 0.35);
-              const wt = wz(base.z) * 0.3;
+              if (lookId === 'pike' && upper) continue;
+              const base = new THREE.Vector3(...p3).lerp(c, 0.34); base.y += upper ? 0.0007 : -0.0007;
+              const dir = new THREE.Vector3(-Math.sign(p3[0]) * 0.32, upper ? -0.9 : 0.9, -0.52).normalize();
+              const l = (upper ? TT.up[1] : TT.lo[1]) * (0.65 + rnd() * 0.45);
+              const wt = wz(base.z) * 0.25;
               const rg = upper ? { r: [8, wt, 0, 0], p: [0, J.yH, J.zH] } : { r: [7, wt, 1, 0], p: [0, J.yH, J.zH] };
-              teeth.push(coneAt(base, dir, l, l * 0.24, rg));
+              teeth.push(coneAt(base, dir, l, l * 0.125, rg));
             }
           }
         });
@@ -3668,28 +3776,27 @@ function getFishTemplate(lookId, L, hi) {
         group.add(tm);
       }
     }
-    // gill rakers: pale combs on the arches at the back of the throat, glimpsed through the open mouth
+    // gill rakers: recessed deep in the shadowed pharyngeal arches so they never poke forward as white spikes
     if (hi) {
       const rk = [];
       const rkMat = SLOT_MAT.raker;
-      for (const kk of [3, 4]) {
+      for (const kk of [4, 5]) {
         const pts = ringPts[kk];
         for (const side of [1, -1]) {
-          // from the floor up the side wall to the palate
           const span = [];
           const cIdx = cols.findIndex(([j, lw]) => j === (side > 0 ? q1 : q3) && lw);
-          for (let o = -5; o <= 5; o++) {
-            const ci = clamp(cIdx + (side > 0 ? o : -o) + (o > 0 ? 1 : 0) * (side > 0 ? 1 : -1) * 0, 0, cols.length - 1);
+          for (let o = -4; o <= 4; o++) {
+            const ci = clamp(cIdx + (side > 0 ? o : -o), 0, cols.length - 1);
             span.push([ci, pts[ci]]);
           }
           span.forEach(([ci, p3]) => {
             const lower = cols[ci][1];
             const cyk = sectionPoint(L, O, clamp(uOfZ(p3[2]), 0.5, LIP_U), 0.25).y;
-            const base = new THREE.Vector3(p3[0] * 0.92, lerp(p3[1], cyk, 0.08), p3[2] + 0.002);
-            const dir = new THREE.Vector3(-Math.sign(p3[0]), (cyk - p3[1]) * 6, 0.5).normalize();
-            const l = er * 0.18;
-            const rg = lower ? { r: [7, wz(base.z) * 0.3, 1, 0], p: [0, J.yH, J.zH] } : { r: [8, wz(base.z) * 0.3, 0, 0], p: [0, J.yH, J.zH] };
-            rk.push(coneAt(base, dir, l, l * 0.3, rg));
+            const base = new THREE.Vector3(p3[0] * 0.90, lerp(p3[1], cyk, 0.08), p3[2] - 0.004);
+            const dir = new THREE.Vector3(-Math.sign(p3[0]), (cyk - p3[1]) * 5, 0.28).normalize();
+            const l = er * 0.095;
+            const rg = lower ? { r: [7, wz(base.z) * 0.22, 1, 0], p: [0, J.yH, J.zH] } : { r: [8, wz(base.z) * 0.22, 0, 0], p: [0, J.yH, J.zH] };
+            rk.push(coneAt(base, dir, l, l * 0.18, rg));
           });
         }
       }
@@ -3890,11 +3997,14 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
       if (fresh) ST.resp = Math.PI * 2 * respF * t + seed * 7; else ST.resp += Math.PI * 2 * respF * dt;
       const r = ST.resp;
       // occasional deeper sigh/gasp modulation when breathing slowly or held in air
-      const deepBreath = 1 + 0.26 * Math.pow(Math.max(0, Math.sin(r * 0.25 + seed)), 3);
-      const mouthWave = Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r)), 1.35);
-      let gape = isDead ? 0.14 : (0.145 + 0.28 * stress) * deepBreath * mouthWave;
-      if (gulp > 0) gape = Math.max(gape, gulp * (0.24 + 0.72 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r * 0.85 + 0.45)), 1.85)));
-      if (o.gape != null) gape = Math.max(gape, o.gape);
+      const deepBreath = 1 + 0.18 * Math.pow(Math.max(0, Math.sin(r * 0.25 + seed)), 3);
+      const mouthWave = Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r)), 1.45);
+      let gape = isDead ? 0.08 : (0.12 + 0.22 * stress) * deepBreath * mouthWave;
+      if (gulp > 0) {
+        const gulpSoft = clamp(gulp, 0, 1) * 0.80;
+        gape = Math.max(gape, gulpSoft * (0.18 + 0.58 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r * 0.85 + 0.45)), 1.75)));
+      }
+      if (o.gape != null) gape = Math.max(gape, o.gape * 0.88);
       gape = clamp(gape, 0, 1);
       // strictly non-negative outward gill flare with asymmetric expansion-plateau-settle profile (~110 deg phase lag)
       const gillPhase = 0.5 + 0.5 * Math.sin(r - 1.92 + 0.24 * Math.cos(r - 1.92));
@@ -3949,7 +4059,7 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
         ST.tailLag + tailFlutter
       );
       U.uHead.value.set(gape * tpl.jAng, gill, eR[0] + fwd, eR[1]);
-      U.uHead2.value.set((PROTRUDE[k] || 0) * Math.pow(gape, 0.8), eL[0] + fwd, eL[1], r);
+      U.uHead2.value.set((PROTRUDE[k] || 0) * Math.pow(gape, 1.45), eL[0] + fwd, eL[1], r);
       ST.gape = gape; ST.gill = gill;
     },
     state: ST,

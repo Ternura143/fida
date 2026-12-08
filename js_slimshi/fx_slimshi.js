@@ -80,6 +80,7 @@ function pointPool(n, additive, { mask = null } = {}) {
       p.life = p.max = o.life; p.vx = o.vx || 0; p.vy = o.vy || 0; p.vz = o.vz || 0;
       p.grav = o.grav || 0; p.drag = o.drag || 0; p.s0 = o.size; p.a0 = o.alpha ?? 1; p.kind = o.kind || 0; p.t = 0;
       p.grow = o.grow || 0; p.water = o.water; p.wobble = o.wobble || 0;
+      p.onHit = o.onHit || null; p.onSurface = o.onSurface || null;
       pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
       const c = o.color || [1, 1, 1];
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
@@ -101,7 +102,27 @@ function pointPool(n, additive, { mask = null } = {}) {
         }
         if (p.water === 'below' && waterAt) {
           const wy = waterAt(x, z);
-          if (y > wy - 0.02) { p.life = 0; alpha[i] = 0; continue; }
+          if (y > wy - 0.016) {
+            if (p.kind === 2) {
+              // Rising bottom-silt bubble (`鱼星`) reaches surface film: bead briefly as a tiny pearl micro-bubble
+              p.kind = 3;
+              p.water = 'film';
+              p.life = p.max = 0.85 + Math.random() * 0.75;
+              p.t = 0.09;
+              p.vx *= 0.22; p.vz *= 0.22; p.vy = 0;
+              p.grav = 0; p.drag = 2.4; p.wobble = 0.018;
+              p.s0 = 0.006 + Math.random() * 0.005;
+              p.a0 = 0.50;
+              p.grow = 0.22;
+              y = wy + 0.0035;
+              if (p.onSurface) p.onSurface(x, z);
+            } else {
+              p.life = 0; alpha[i] = 0; continue;
+            }
+          }
+        }
+        if (p.water === 'film' && waterAt) {
+          y = waterAt(x, z) + 0.0038;
         }
         pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
         const f = clamp(p.life / p.max);
@@ -307,6 +328,75 @@ export function createFx(scene) {
         });
       }
     },
+    /* Taut line water-entry slice: crisp V-ripple + subtle fine meniscus mist proportional to lateral sweep & tension */
+    lineSlice(x, z, vx, vz, tensionNorm = 0.5) {
+      const speed = Math.hypot(vx, vz);
+      const tNorm = clamp(tensionNorm, 0, 1.15);
+      if (speed < 0.14 || tNorm < 0.10) return;
+      const wy = fx.waterAt(x, z);
+      if (fx.lineWake && speed * 1.55 >= 0.72) {
+        fx.lineWake(x, wy, z, vx * 1.55, vz * 1.55, clamp(tNorm, 0.22, 1.0));
+      }
+      if (fx.water && fx.time - (fx._lastSliceRip || -9) > 0.095) {
+        fx._lastSliceRip = fx.time;
+        fx.water.addRipple(x, z, clamp(0.09 + speed * 0.13 + tNorm * 0.18, 0.09, 0.44), 0.14);
+      }
+      const inv = 1 / Math.max(0.01, speed);
+      const dx = -vx * inv, dz = -vz * inv;
+      const sx = -dz, sz = dx;
+      const mistN = Math.min(4, 1 + ((speed * tNorm * 1.8) | 0));
+      for (let i = 0; i < mistN; i++) {
+        const sd = (i & 1) ? 1 : -1;
+        const kick = sd * (0.16 + Math.random() * 0.22) * (0.45 + 0.55 * tNorm);
+        normal.spawn(x + sx * 0.01 * sd, wy + 0.008, z + sz * 0.01 * sd, {
+          life: 0.18 + Math.random() * 0.16,
+          vx: dx * (0.12 + Math.random() * 0.22) + sx * kick,
+          vy: (0.20 + Math.random() * 0.42) * (0.5 + 0.5 * tNorm),
+          vz: dz * (0.12 + Math.random() * 0.22) + sz * kick,
+          grav: 9.2, drag: 1.1,
+          size: 0.0038 + Math.random() * 0.0032,
+          alpha: 0.52 + 0.24 * Math.min(1, tNorm),
+          color: [0.89, 0.95, 0.98],
+          water: 'above'
+        });
+      }
+    },
+    /* Subsurface boil / upwelling swirl (`暗涌翻花`) when an unseen fish surges or turns at 0.12..0.95m depth */
+    subsurfaceBoil(x, z, dirX = 0, dirZ = -1, sizeM = 0.4, intensity = 0.6) {
+      const k = clamp(intensity, 0.15, 1.2);
+      const dl = Math.hypot(dirX, dirZ) || 1;
+      const ux = dirX / dl, uz = dirZ / dl;
+      const trail = 0.10 + sizeM * 0.22;
+      const bx = x - ux * trail, bz = z - uz * trail;
+      const wy = fx.waterAt(bx, bz);
+      if (fx.water) {
+        fx.water.addRipple(x, z, clamp(0.22 + sizeM * 0.25, 0.20, 0.88));
+        fx.water.addRipple(bx, bz, clamp(0.14 + sizeM * 0.16, 0.12, 0.54), 0.22);
+      }
+      const n = 5 + Math.round(k * 5);
+      const rad = 0.06 + sizeM * 0.14;
+      const spin = Math.random() < 0.5 ? -1 : 1;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random() * 0.5;
+        const r = rad * (0.35 + 0.65 * Math.random());
+        const px = bx + Math.cos(a) * r, pz = bz + Math.sin(a) * r;
+        const tx = -Math.sin(a) * spin, tz = Math.cos(a) * spin;
+        const sp = (0.14 + 0.18 * k) * (0.7 + 0.6 * Math.random());
+        normal.spawn(px, wy + 0.004, pz, {
+          life: 0.55 + Math.random() * 0.42,
+          vx: tx * sp - ux * 0.08,
+          vy: 0,
+          vz: tz * sp - uz * 0.08,
+          grav: 0, drag: 2.3,
+          size: (0.018 + sizeM * 0.025) * (0.75 + 0.45 * Math.random()),
+          grow: 1.45,
+          alpha: (0.13 + 0.11 * Math.min(1, k)),
+          color: [0.86, 0.93, 0.96],
+          water: 'film',
+          wobble: 0.03
+        });
+      }
+    },
     drip(x, y, z, n = 1) {
       for (let i = 0; i < n; i++) {
         normal.spawn(x + rand(-0.02, 0.02), y, z + rand(-0.02, 0.02), {
@@ -315,10 +405,19 @@ export function createFx(scene) {
       }
     },
     bubbles(x, y, z, n = 3) {
+      const popSurface = (sx, sz) => {
+        if (fx.water && fx.time - (fx._lastBubRip || -9) > 0.16 && Math.random() < 0.45) {
+          fx._lastBubRip = fx.time;
+          fx.water.addRipple(sx, sz, 0.055 + Math.random() * 0.035);
+        }
+      };
       for (let i = 0; i < n; i++) {
-        normal.spawn(x + rand(-0.05, 0.05), y, z + rand(-0.05, 0.05), {
-          life: 2.5, vx: 0, vy: 0.25 + Math.random() * 0.3, vz: 0, grav: -0.2, drag: 0.8, size: 0.01 + Math.random() * 0.012,
-          alpha: 0.6, color: [0.8, 0.95, 0.95], water: 'below', wobble: 0.15
+        const bx = x + rand(-0.06, 0.06), bz = z + rand(-0.06, 0.06);
+        normal.spawn(bx, y, bz, {
+          life: 2.8, vx: rand(-0.02, 0.02), vy: 0.26 + Math.random() * 0.30, vz: rand(-0.02, 0.02),
+          grav: -0.2, drag: 0.8, size: 0.009 + Math.random() * 0.011,
+          alpha: 0.62, color: [0.82, 0.95, 0.96], water: 'below', wobble: 0.14, kind: 2,
+          onSurface: popSurface
         });
       }
     },

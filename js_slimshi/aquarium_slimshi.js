@@ -364,7 +364,7 @@ export function createAquarium(engine) {
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWn = normalize(mat3(modelMatrix) * objectNormal);');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;\nuniform float uTime;\nuniform float uCausticTopY;\nuniform sampler2D uCaustic;')
-        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        .replace('#include <opaque_fragment>', `
           {
             float subMask = smoothstep(uCausticTopY + 0.008, uCausticTopY - 0.045, vWp.y);
             float upFace = smoothstep(-0.18, 0.82, normalize(vWn).y);
@@ -374,7 +374,8 @@ export function createAquarium(engine) {
             float c2 = texture2D(uCaustic, cUvB).r;
             float web = smoothstep(0.10, 0.86, min(c1, c2)) + 0.36 * pow(max(0.0, c1 * c2), 1.6);
             outgoingLight += vec3(${rgbVec}) * web * (${strength.toFixed(2)}) * subMask * (0.28 + 0.72 * upFace);
-          }`);
+          }
+          #include <opaque_fragment>`);
     };
     mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey.call(mat) : ''}|${key}`;
   };

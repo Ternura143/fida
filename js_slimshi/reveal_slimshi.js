@@ -830,7 +830,6 @@ export function createReveal(engine, mainScene) {
       if (flop > 0.3 && Math.random() < dt * 4) {
         R.swingV += rand(-0.8, 0.8);
         spawnDropXYZ(0, it.holder.position.y - k * 0.58, 0, 7, 0.055 * k, 1, clamp(k * 0.020, 0.009, 0.016));
-        sfx.splash(0.08);
       }
       // a hanging fish sags: the body curves under its own weight, more the heavier it is
       const sag = clamp(0.1 + R.c.weightKg * 0.035, 0, 0.42);

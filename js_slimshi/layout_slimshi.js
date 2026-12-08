@@ -116,8 +116,8 @@ export function createLayout() {
         if (!r) return Infinity;
         const out = Math.max(0, ctx.pad - r.x) + Math.max(0, ctx.pad - r.y) + Math.max(0, r.r - (ctx.W - ctx.pad)) + Math.max(0, r.b - (ctx.H - ctx.pad));
         const area = (b, k) => { const o = Math.max(0, Math.min(r.r, b.r) - Math.max(r.x, b.x)) * Math.max(0, Math.min(r.b, b.b) - Math.max(r.y, b.y)); return o * k; };
-        const kCrit = mobileCrowded && bottomCritical.has(r.id) ? 10 : 8;
-        const kTaken = mobileCrowded && bottomCritical.has(r.id) ? 6 : 4;
+        const kCrit = mobileCrowded && bottomCritical.has(r.id) ? 14 : 10;
+        const kTaken = 28;
         const kSoft = mobileCrowded && bottomCritical.has(r.id) ? 2 : 1;
         return out * 5000 + ctx.crit.reduce((a, b) => a + area(b, kCrit), 0) + taken.reduce((a, b) => a + area(b, kTaken), 0) + ctx.soft.reduce((a, b) => a + area(b, kSoft), 0);
       };

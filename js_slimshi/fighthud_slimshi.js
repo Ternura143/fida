@@ -70,19 +70,17 @@ export function createFightHud(h, game) {
     const st = document.createElement('style');
     st.id = 'fida-fighthud-ext';
     st.textContent = `
-      /* ---------- Instrument Card: Song-Dynasty Gold & Swiss Chronograph ---------- */
+      /* ---------- Instrument Card: Luminous Xuan-Paper & Precision Chronograph ---------- */
       #hud:not(.portrait) #fight {
         width: min(404px, calc(100vw - 32px));
         padding: 11px 14px 11px 12px;
         gap: 8px 12px;
-        border-radius: 16px;
-        background: linear-gradient(155deg, rgba(11, 20, 22, 0.78), rgba(8, 14, 16, 0.86));
-        border: 1px solid rgba(232, 212, 168, 0.24);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 248, 232, 0.10),
-          inset 0 0 0 1px rgba(185, 138, 60, 0.08),
-          0 16px 38px rgba(0, 0, 0, 0.42);
-        backdrop-filter: blur(8px);
+        border-radius: 18px;
+        background: var(--hud-paper-strong);
+        border: 0;
+        box-shadow: var(--hud-shadow);
+        backdrop-filter: blur(18px) saturate(155%);
+        -webkit-backdrop-filter: blur(18px) saturate(155%);
       }
       #hud.narrow:not(.portrait) #fight {
         width: min(352px, calc(100vw - 24px));
@@ -90,12 +88,10 @@ export function createFightHud(h, game) {
         gap: 6px 10px;
       }
       #fight.hot {
-        border-color: rgba(242, 192, 96, 0.52);
-        box-shadow: inset 0 1px 0 rgba(255, 236, 188, 0.16), 0 0 22px rgba(240, 182, 74, 0.18), 0 16px 38px rgba(0, 0, 0, 0.44);
+        box-shadow: inset 0 0 0 1.5px rgba(218, 148, 42, 0.55), 0 12px 30px rgba(185, 128, 34, 0.22);
       }
       #fight.crit {
-        border-color: rgba(238, 94, 72, 0.78);
-        box-shadow: inset 0 0 18px rgba(228, 76, 54, 0.22), 0 0 26px rgba(228, 76, 54, 0.34), 0 16px 38px rgba(0, 0, 0, 0.46);
+        box-shadow: inset 0 0 0 2px rgba(208, 56, 42, 0.78), 0 12px 32px rgba(196, 52, 38, 0.28);
       }
       #fight .fh-top {
         display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0;
@@ -105,27 +101,27 @@ export function createFightHud(h, game) {
       }
       #fight .dial {
         display: block; width: 158px; height: 86px; overflow: visible;
-        filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.38));
+        filter: none;
       }
       #fight .dial .drag-mark {
         transition: opacity .18s ease, filter .18s ease;
       }
       #fight .dial .drag-mark.slipping {
-        filter: drop-shadow(0 0 6px rgba(255, 214, 112, 0.95));
+        filter: drop-shadow(0 0 5px rgba(216, 152, 36, 0.75));
       }
       #fight .num {
         margin-top: -2px;
-        font-family: var(--sans); font-size: 20px; font-weight: 600;
-        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: #faf6ee;
+        font-family: var(--sans); font-size: 20px; font-weight: 700;
+        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--ink);
       }
       #fight .num small {
-        font-size: 11.5px; font-weight: 400; color: rgba(245, 242, 234, 0.68); margin-left: 3px;
+        font-size: 11.5px; font-weight: 500; color: var(--ink-3); margin-left: 3px;
       }
       #fight .cap {
-        font-family: var(--serif); font-size: 11.5px; letter-spacing: .03em;
-        color: rgba(236, 230, 214, 0.82); margin-top: 1px; white-space: nowrap;
+        font-family: var(--serif); font-size: 11.5px; font-weight: 600; letter-spacing: .02em;
+        color: var(--ink-2); margin-top: 1px; white-space: nowrap;
       }
-      #fight .cap.slip { color: #ffe09a; }
+      #fight .cap.slip { color: var(--gold-ink); }
 
       /* ---------- Right-hand Mode Tactical Sub-Module ---------- */
       #fight .fh-side {
@@ -134,16 +130,16 @@ export function createFightHud(h, game) {
       }
       #fight .fh-mode-head {
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        padding-bottom: 4px; border-bottom: 1px solid rgba(238, 224, 192, 0.14);
+        padding-bottom: 4px; border-bottom: 1px solid var(--sl-line-2, rgba(92, 122, 152, 0.16));
       }
       #fight .fh-mode-tag {
         display: inline-flex; align-items: center; gap: 4px;
-        font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
-        color: #f3d796; white-space: nowrap;
+        font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
+        color: var(--hud-accent, var(--ink)); white-space: nowrap;
       }
       #fight .fh-feel-chip {
-        font-family: var(--sans); font-size: 11px; font-variant-numeric: tabular-nums;
-        color: rgba(245, 242, 234, 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        font-family: var(--sans); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+        color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       #fight .fh-feel-chip:empty { display: none; }
 
@@ -153,50 +149,49 @@ export function createFightHud(h, game) {
         display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
         line-height: 1.2;
       }
-      #fight .m-kv .k { color: rgba(245, 242, 234, 0.68); font-size: 11.5px; white-space: nowrap; }
+      #fight .m-kv .k { color: var(--ink-3); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
       #fight .m-kv .v {
-        font-family: var(--sans); font-size: 13.5px; font-weight: 600;
-        font-variant-numeric: tabular-nums; color: #faf6ee; white-space: nowrap;
+        font-family: var(--sans); font-size: 13.5px; font-weight: 700;
+        font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap;
       }
       #fight .m-kv .v small {
-        font-family: var(--serif); font-size: 10.5px; font-weight: 400;
-        color: rgba(240, 214, 156, 0.78); margin-left: 4px;
+        font-family: var(--serif); font-size: 10.5px; font-weight: 600;
+        color: var(--gold-ink); margin-left: 4px;
       }
-      #fight .m-kv .v.warn { color: #ffd084; }
-      #fight .m-kv .v.danger { color: #ff8e76; }
-      #fight .m-kv .v.jade { color: #9cf0c4; }
+      #fight .m-kv .v.warn { color: var(--gold-ink); }
+      #fight .m-kv .v.danger { color: var(--seal-ink); }
+      #fight .m-kv .v.jade { color: var(--jade-ink); }
 
       /* Precision horizontal tracks inside mode sub-modules */
       #fight .m-bar {
-        position: relative; height: 7px; border-radius: 4px;
-        background: rgba(245, 242, 234, 0.12);
-        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+        position: relative; height: 7px; border-radius: 999px;
+        background: var(--sl-wash, #e5effa);
         overflow: hidden;
       }
       #fight .m-bar > i {
-        display: block; height: 100%; width: 0; border-radius: 4px;
+        display: block; height: 100%; width: 0; border-radius: 999px;
         transition: width .12s linear, background .2s ease;
       }
       #fight .m-bar .red-zone {
         position: absolute; right: 0; top: 0; bottom: 0; width: 22%;
-        background: repeating-linear-gradient(-45deg, rgba(228, 84, 62, 0.28) 0 3px, rgba(228, 84, 62, 0.10) 3px 6px);
-        border-left: 1px solid rgba(255, 128, 102, 0.65);
+        background: rgba(214, 72, 54, 0.16);
+        border-left: 1.5px solid rgba(204, 62, 46, 0.55);
         pointer-events: none;
       }
       #fight .m-bar.tai-bow > i {
-        background: linear-gradient(90deg, #5ec492 0%, #c8dc7a 68%, #f0a854 85%, #e8563f 100%);
+        background: linear-gradient(90deg, #4eb888 0%, #98cf72 68%, #e69c46 85%, #d94c38 100%);
       }
       #fight .m-bar.tai-margin > i {
-        background: linear-gradient(90deg, #68be96, #a8e2c2);
+        background: linear-gradient(90deg, #52b48a, #8ed8b4);
       }
       #fight .m-bar.tai-margin.low > i {
-        background: linear-gradient(90deg, #e86248, #f0b25a);
+        background: linear-gradient(90deg, #df5840, #eba850);
       }
       #fight .m-bar.spool-bar > i {
-        background: linear-gradient(90deg, #6cc09a, #b6e4c8);
+        background: linear-gradient(90deg, #54b68e, #9adcb8);
       }
       #fight .m-bar.spool-bar.low > i {
-        background: linear-gradient(90deg, #f0a85a, #e45840);
+        background: linear-gradient(90deg, #eba050, #dc5038);
       }
 
       /* Lure 5-speed staircase & jump alert */
@@ -208,9 +203,9 @@ export function createFightHud(h, game) {
       }
       #fight .stair-wrap i {
         width: 7px; border-radius: 2px 2px 1px 1px;
-        background: rgba(245, 242, 234, 0.18);
-        border: 1px solid rgba(245, 242, 234, 0.14);
-        transition: background .14s ease, box-shadow .14s ease, border-color .14s ease;
+        background: var(--sl-wash, #e5effa);
+        border: 0;
+        transition: background .14s ease, box-shadow .14s ease;
       }
       #fight .stair-wrap i.s1 { height: 5px; }
       #fight .stair-wrap i.s2 { height: 8px; }
@@ -218,44 +213,39 @@ export function createFightHud(h, game) {
       #fight .stair-wrap i.s4 { height: 14px; }
       #fight .stair-wrap i.s5 { height: 17px; }
       #fight .stair-wrap i.on {
-        background: linear-gradient(180deg, #ffe7a8, #d89e3c);
-        border-color: rgba(255, 238, 186, 0.85);
-        box-shadow: 0 0 6px rgba(240, 194, 92, 0.42);
+        background: var(--sl-accent-fill, #8cbde8);
       }
       #fight .lure-jump-pill {
         display: none; align-items: center; justify-content: center; gap: 5px;
-        padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
-        background: linear-gradient(90deg, rgba(214, 86, 44, 0.42), rgba(240, 158, 52, 0.38));
-        border: 1px solid rgba(255, 212, 132, 0.88); color: #fff6e4;
-        box-shadow: 0 0 12px rgba(240, 132, 54, 0.35);
+        padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700;
+        background: var(--bad-soft, #fbe5e8);
+        color: var(--seal-ink);
         animation: coverFlash .42s ease-in-out infinite alternate;
       }
       #fight .lure-jump-pill.on { display: flex; }
       #fight .lure-jump-pill.shake {
-        background: rgba(218, 154, 52, 0.24); border-color: rgba(248, 206, 118, 0.65);
-        box-shadow: none; animation: none; color: #ffe8b6;
+        background: var(--apricot-soft, #fdf0e2);
+        box-shadow: none; animation: none; color: var(--apricot-deep, #783a0b);
       }
 
       /* Sea Deep-Water Vertical Ascent Altimeter + 2-Beat Pump Metronome */
       #fight .sea-alt-track {
         position: relative; height: 18px; border-radius: 9px;
-        background: linear-gradient(90deg, #091d2c 0%, #123e58 52%, #24788c 84%, #64d8cb 100%);
-        border: 1px solid rgba(164, 230, 240, 0.34);
-        box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55);
+        background: linear-gradient(90deg, #cfe3f5 0%, #dff0fb 62%, #d8f4ec 100%);
+        border: 0;
         display: flex; align-items: center; justify-content: space-between;
-        padding: 0 7px; font-family: var(--sans); font-size: 10px; color: rgba(235, 250, 255, 0.78);
+        padding: 0 7px; font-family: var(--sans); font-size: 10px; font-weight: 600; color: var(--ink-2);
         overflow: hidden;
       }
       #fight .sea-alt-fill {
         position: absolute; left: 0; top: 0; bottom: 0; width: 0;
-        background: linear-gradient(90deg, rgba(64, 180, 210, 0.16), rgba(118, 242, 214, 0.32));
-        border-right: 1.5px solid rgba(186, 255, 238, 0.85);
+        background: linear-gradient(90deg, rgba(64, 156, 224, 0.22), rgba(72, 196, 164, 0.36));
+        border-right: 2px solid var(--jade, #1b6b57);
         transition: width .15s linear; pointer-events: none;
       }
       #fight .sea-alt-fish {
         position: absolute; top: 50%; left: 10%; transform: translate(-50%, -50%);
         font-size: 11.5px; line-height: 1; z-index: 2;
-        filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
         transition: left .15s linear; pointer-events: none;
       }
       #fight .sea-alt-lbl { position: relative; z-index: 1; font-size: 10px; letter-spacing: .01em; }
@@ -263,69 +253,67 @@ export function createFightHud(h, game) {
         display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
       }
       #fight .sea-beat {
-        text-align: center; padding: 2px 5px; border-radius: 5px;
-        font-size: 10.5px; color: rgba(245, 242, 234, 0.62);
-        background: rgba(245, 242, 234, 0.06); border: 1px solid rgba(245, 242, 234, 0.12);
+        text-align: center; padding: 3px 5px; border-radius: 7px;
+        font-size: 10.5px; font-weight: 600; color: var(--ink-3);
+        background: var(--sl-paper-2, #f5f9fd); border: 0;
         white-space: nowrap; transition: all .14s ease;
       }
       #fight .sea-beat.on-lift {
-        color: #fff2cc; background: rgba(240, 188, 78, 0.28); border-color: rgba(255, 214, 118, 0.82);
-        font-weight: 600;
+        color: var(--apricot-deep, #783a0b); background: var(--apricot-soft, #fdf0e2);
+        font-weight: 700;
       }
       #fight .sea-beat.on-wind {
-        color: #e2fff0; background: rgba(76, 206, 144, 0.30); border-color: rgba(134, 242, 184, 0.88);
-        font-weight: 600; box-shadow: 0 0 8px rgba(96, 224, 158, 0.25);
+        color: var(--mint-deep, #135847); background: var(--mint-soft, #e2f4ed);
+        font-weight: 700;
       }
 
       /* Fly Tippet Sweet-Zone Gauge */
       #fight .fly-sweet-bar {
-        position: relative; height: 10px; border-radius: 5px;
-        background: rgba(245, 242, 234, 0.10);
-        border: 1px solid rgba(245, 242, 234, 0.16);
+        position: relative; height: 10px; border-radius: 999px;
+        background: var(--sl-wash, #e5effa);
+        border: 0;
         overflow: hidden;
       }
       #fight .fly-sweet-zone {
         position: absolute; left: 15%; width: 53%; top: 0; bottom: 0;
-        background: linear-gradient(90deg, rgba(82, 206, 146, 0.32), rgba(164, 232, 168, 0.42), rgba(232, 202, 102, 0.32));
-        border-left: 1px dashed rgba(144, 238, 184, 0.8);
-        border-right: 1px dashed rgba(244, 208, 116, 0.85);
+        background: rgba(82, 196, 146, 0.28);
+        border-left: 1.5px dashed rgba(25, 128, 88, 0.65);
+        border-right: 1.5px dashed rgba(196, 138, 36, 0.72);
       }
       #fight .fly-sweet-pip {
         position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px;
-        border-radius: 2px; background: #fff9ec;
-        box-shadow: 0 0 6px rgba(255, 248, 220, 0.9);
+        border-radius: 2px; background: var(--ink);
         transition: left .1s linear, background .15s ease;
       }
-      #fight .fly-sweet-pip.hot { background: #ff7e66; box-shadow: 0 0 8px #ff6e54; }
+      #fight .fly-sweet-pip.hot { background: var(--seal); }
 
       /* Ice Bore Proximity & Ice-Rim Chafe Guard */
       #fight .ice-bore-track {
         position: relative; height: 16px; border-radius: 8px;
-        background: linear-gradient(90deg, #102436 0%, #1f4f72 58%, #7cd8f0 92%, #e8fbff 100%);
-        border: 1px solid rgba(182, 236, 255, 0.42);
+        background: linear-gradient(90deg, #d0e4f5 0%, #e3f2fc 62%, #f4fbff 100%);
+        border: 0;
         display: flex; align-items: center; justify-content: space-between;
-        padding: 0 7px; font-family: var(--sans); font-size: 10px; color: rgba(240, 252, 255, 0.86);
+        padding: 0 7px; font-family: var(--sans); font-size: 10px; font-weight: 600; color: var(--ink-2);
         overflow: hidden;
       }
       #fight .ice-bore-fish {
         position: absolute; top: 50%; left: 20%; transform: translate(-50%, -50%);
         font-size: 11px; line-height: 1; z-index: 2;
-        filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
         transition: left .14s linear; pointer-events: none;
       }
-      #fight .ice-bore-lbl { position: relative; z-index: 1; font-size: 10px; text-shadow: 0 1px 2px rgba(0,0,0,.65); }
+      #fight .ice-bore-lbl { position: relative; z-index: 1; font-size: 10px; }
       #fight .ice-rim-guard {
-        font-size: 11px; padding: 2px 7px; border-radius: 5px; text-align: center;
-        background: rgba(132, 214, 245, 0.12); border: 1px solid rgba(162, 228, 252, 0.28);
-        color: #d8f4ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        font-size: 11px; padding: 2px 7px; border-radius: 6px; text-align: center;
+        background: var(--sky-soft, #e3f0f9); border: 0;
+        color: var(--sky-deep, #164d82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       #fight .ice-rim-guard.near {
-        background: rgba(82, 206, 168, 0.24); border-color: rgba(142, 246, 206, 0.78);
-        color: #e6fff6; font-weight: 600;
+        background: var(--mint-soft, #e2f4ed);
+        color: var(--mint-deep, #135847); font-weight: 700;
       }
       #fight .ice-rim-guard.warn {
-        background: rgba(224, 92, 62, 0.28); border-color: rgba(255, 152, 118, 0.82);
-        color: #ffe2d6; font-weight: 600;
+        background: var(--bad-soft, #fbe5e8);
+        color: var(--seal-ink); font-weight: 700;
       }
 
       /* Leader abrasion row */
@@ -333,99 +321,95 @@ export function createFightHud(h, game) {
         display: flex; align-items: center; gap: 6px; margin-top: 1px;
       }
       #fight .row.abrasion.hidden { display: none !important; }
-      #fight .row.abrasion .k { font-size: 11px; color: #ffcf8a; min-width: auto; }
-      #fight .row.abrasion b { font-size: 12.5px; color: #ffcf8a; }
-      #fight .row.abrasion.scraping .k, #fight .row.abrasion.scraping b { color: #ff8a70; }
+      #fight .row.abrasion .k { font-size: 11px; color: var(--gold-ink); min-width: auto; }
+      #fight .row.abrasion b { font-size: 12.5px; color: var(--gold-ink); }
+      #fight .row.abrasion.scraping .k, #fight .row.abrasion.scraping b { color: var(--seal-ink); }
       #fight .row.abrasion .spool { flex: 1; flex-basis: auto; height: 5px; }
-      #fight .row.abrasion .spool i { background: linear-gradient(90deg, #f0be5a, #e4543e); transition: width .1s linear; }
-      #fight .row.abrasion.scraping .spool { box-shadow: 0 0 0 1px rgba(255,110,80,.75); }
+      #fight .row.abrasion .spool i { background: linear-gradient(90deg, #eba648, #dc4e38); transition: width .1s linear; }
+      #fight .row.abrasion.scraping .spool { box-shadow: 0 0 0 1px rgba(214,72,54,.65); }
 
       /* ---------- Counter-Pull Steering Compass (0.5s Instant Clarity) ---------- */
       #fight .steer-compass {
         flex-basis: 100%; width: 100%;
-        padding: 6px 9px 7px; border-radius: 11px;
-        background: rgba(6, 12, 14, 0.52);
-        border: 1px solid rgba(240, 228, 198, 0.16);
-        transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+        padding: 6px 9px 7px; border-radius: 12px;
+        background: var(--sl-paper-2, #f5f9fd);
+        border: 0;
+        transition: box-shadow .18s ease, background .18s ease;
       }
       #fight .steer-compass.good {
-        background: linear-gradient(180deg, rgba(16, 42, 32, 0.56), rgba(10, 24, 20, 0.62));
-        border-color: rgba(132, 232, 176, 0.62);
-        box-shadow: inset 0 0 14px rgba(96, 218, 154, 0.14), 0 0 12px rgba(96, 218, 154, 0.14);
+        background: var(--mint-soft, #e2f4ed);
+        box-shadow: inset 0 0 0 1.5px rgba(25, 128, 88, 0.35);
       }
       #fight .steer-head {
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         margin-bottom: 5px; font-family: var(--serif); font-size: 11.5px; line-height: 1.15;
       }
       #fight .steer-title {
-        color: rgba(245, 242, 234, 0.72); font-size: 11.5px; letter-spacing: .03em; white-space: nowrap;
+        color: var(--ink-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
       }
       #fight .steer-cue {
-        font-style: normal; font-size: 12px; font-weight: 600; color: #ffdca0;
+        font-style: normal; font-size: 12px; font-weight: 700; color: var(--gold-ink);
         white-space: nowrap; transition: color .15s ease;
       }
       #fight .steer-compass.good .steer-cue {
-        color: #b4f8d2; text-shadow: 0 0 10px rgba(112, 236, 168, 0.38);
+        color: var(--mint-deep, #135847);
       }
       #fight .steer-track {
         position: relative; height: 26px; border-radius: 13px;
-        background: linear-gradient(90deg, rgba(255,255,255,0.05), rgba(255,255,255,0.09) 50%, rgba(255,255,255,0.05));
-        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(245, 242, 234, 0.12);
+        background: var(--sl-wash, #e5effa);
         overflow: hidden;
       }
       #fight .steer-track::before {
         content: ''; position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px;
-        background: rgba(245, 242, 234, 0.28); z-index: 1;
+        background: rgba(36, 69, 98, 0.24); z-index: 1;
       }
       #fight .target-zone {
         position: absolute; top: 2px; bottom: 2px; width: 44%;
         border-radius: 11px;
-        background: linear-gradient(90deg, rgba(58, 192, 126, 0.22), rgba(88, 214, 148, 0.28));
-        border: 1px dashed rgba(126, 236, 176, 0.72);
+        background: rgba(72, 192, 138, 0.22);
+        border: 1.5px dashed rgba(19, 88, 71, 0.55);
         display: flex; align-items: center; justify-content: center;
         padding: 0 6px; z-index: 1;
-        transition: left .18s cubic-bezier(.22,1,.36,1), background .16s ease, border-color .16s ease, box-shadow .16s ease;
+        transition: left .18s cubic-bezier(.22,1,.36,1), background .16s ease, border-color .16s ease;
       }
       #fight .target-zone.left-side { left: 2.5%; }
       #fight .target-zone.right-side { left: 53.5%; }
       #fight .target-zone .tz-lbl {
-        font-family: var(--serif); font-size: 10.5px; font-weight: 600;
-        color: #c8fbe0; letter-spacing: .01em; white-space: nowrap;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75); pointer-events: none;
+        font-family: var(--serif); font-size: 10.5px; font-weight: 700;
+        color: var(--mint-deep, #135847); letter-spacing: .01em; white-space: nowrap;
+        pointer-events: none;
       }
       #fight .steer-compass.good .target-zone {
         border-style: solid;
-        border-color: rgba(246, 224, 138, 0.92);
-        background: linear-gradient(90deg, rgba(66, 206, 138, 0.40), rgba(226, 192, 92, 0.34));
-        box-shadow: 0 0 14px rgba(114, 234, 168, 0.35), inset 0 0 8px rgba(255, 238, 176, 0.22);
+        border-color: rgba(19, 88, 71, 0.78);
+        background: rgba(72, 192, 138, 0.34);
       }
       #fight .steer-compass.good .target-zone .tz-lbl {
-        color: #fff8dc;
+        color: #0b3f32;
       }
       #fight .fish-cur {
         position: absolute; top: 50%; transform: translate(-50%, -50%);
         padding: 1px 6px; height: 20px; border-radius: 10px;
         display: inline-flex; align-items: center; justify-content: center; gap: 1px;
-        background: rgba(232, 132, 62, 0.34);
-        border: 1px solid rgba(255, 186, 118, 0.85);
-        color: #ffe8cc; font-family: var(--sans); font-size: 11.5px; font-weight: 700; line-height: 1;
-        box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+        background: #fde8d6;
+        border: 1px solid rgba(186, 88, 24, 0.55);
+        color: #783a0b; font-family: var(--sans); font-size: 11.5px; font-weight: 700; line-height: 1;
         z-index: 2; white-space: nowrap; transition: left .13s linear; pointer-events: none;
       }
       #fight .rod-cur {
         position: absolute; top: 50%; transform: translate(-50%, -50%);
         width: 24px; height: 22px; border-radius: 11px;
         display: grid; place-items: center;
-        background: radial-gradient(circle at 35% 30%, #fffdf6, #dfd2b4);
-        border: 1.5px solid #f5dfa2;
-        color: #1c2220; font-size: 12.5px; line-height: 1;
-        box-shadow: 0 2px 7px rgba(0, 0, 0, 0.65);
+        background: #ffffff;
+        border: 1.5px solid var(--sl-accent, #164d82);
+        color: var(--ink); font-size: 12.5px; line-height: 1;
+        box-shadow: 0 2px 6px rgba(16, 36, 56, 0.22);
         z-index: 3; transition: left .07s linear, box-shadow .15s ease, border-color .15s ease;
         pointer-events: none;
       }
       #fight .steer-compass.good .rod-cur {
-        border-color: #9ef8c8;
-        box-shadow: 0 0 0 2px rgba(124, 240, 176, 0.45), 0 2px 8px rgba(0, 0, 0, 0.65);
+        border-color: var(--mint-deep, #135847);
+        box-shadow: 0 0 0 2px rgba(56, 178, 128, 0.32), 0 2px 6px rgba(16, 36, 56, 0.2);
       }
 
       /* ---------- Rhythm / Coaching Badge ---------- */
@@ -433,29 +417,26 @@ export function createFightHud(h, game) {
         flex-basis: 100%; width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
         padding: 4.5px 10px; border-radius: 999px;
         font-family: var(--serif); font-size: 12px; font-weight: 600; letter-spacing: .02em;
-        border: 1px solid rgba(245,242,234,.20); background: rgba(245,242,234,.07); color: #f5f2ea;
+        border: 0; background: var(--sl-wash, #e5effa); color: var(--ink);
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        transition: background .16s ease, border-color .16s ease, color .16s ease, transform .14s ease;
+        transition: background .16s ease, color .16s ease, transform .14s ease;
       }
       #fight .pump-badge:empty { display: none; }
-      #fight .pump-badge.up { background: rgba(240,190,90,.16); border-color: rgba(240,190,90,.52); color: #ffe4aa; }
-      #fight .pump-badge.lifting { background: rgba(240,190,90,.28); border-color: rgba(255,214,120,.82); color: #fff2cf; }
-      #fight .pump-badge.drop { background: rgba(128,214,168,.20); border-color: rgba(128,214,168,.72); color: #ccf8de; animation: pumpCue .65s ease-in-out infinite alternate; }
-      #fight .pump-badge.wind { background: rgba(96,210,152,.28); border-color: rgba(144,240,186,.90); color: #eafff2; box-shadow: 0 0 12px rgba(110,225,165,.26); }
-      #fight .pump-badge.calm-jade { background: rgba(68,176,134,.20); border-color: rgba(132,226,184,.58); color: #dcfaec; }
-      #fight .pump-badge.ice-near { background: rgba(88,198,232,.24); border-color: rgba(164,238,255,.82); color: #ebfbff; box-shadow: 0 0 12px rgba(108,214,248,.24); }
-      #fight .pump-badge.lip-amber { background: rgba(214,154,58,.24); border-color: rgba(255,214,132,.78); color: #ffe8b6; box-shadow: 0 0 10px rgba(240,176,82,.18); }
-      #fight .pump-badge.grind { background: rgba(228,84,62,.30); border-color: rgba(255,126,96,.90); color: #ffd8cc; animation: dialShake .16s linear infinite; }
+      #fight .pump-badge.up, #fight .pump-badge.lifting, #fight .pump-badge.lip-amber { background: var(--apricot-soft, #fdf0e2); color: var(--apricot-deep, #783a0b); }
+      #fight .pump-badge.drop, #fight .pump-badge.wind, #fight .pump-badge.calm-jade { background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847); }
+      #fight .pump-badge.ice-near { background: var(--sky-soft, #e3f0f9); color: var(--sky-deep, #164d82); }
+      #fight .pump-badge.grind { background: var(--bad-soft, #fbe5e8); color: var(--seal-ink); animation: dialShake .16s linear infinite; }
 
       /* ---------- Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
       #fishbar {
         width: min(510px, 64vw);
         padding: 8px 14px 9px;
-        border-radius: 14px;
-        background: linear-gradient(180deg, rgba(10, 18, 20, 0.68), rgba(8, 14, 16, 0.52));
-        border: 1px solid rgba(236, 216, 172, 0.22);
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 248, 230, 0.08);
-        backdrop-filter: blur(6px);
+        border-radius: 18px;
+        background: var(--hud-paper-strong);
+        border: 0;
+        box-shadow: var(--hud-shadow);
+        backdrop-filter: blur(18px) saturate(155%);
+        -webkit-backdrop-filter: blur(18px) saturate(155%);
       }
       #fishbar.big { width: min(610px, 68vw); }
       #fishbar .fb-head {
@@ -463,113 +444,121 @@ export function createFightHud(h, game) {
         flex-wrap: wrap;
       }
       #fishbar .mode-seal {
-        font-family: var(--serif); font-size: 11.5px; font-weight: 600; letter-spacing: .03em;
-        padding: 2px 7px; border-radius: 5px;
-        color: #f6dca0;
-        background: linear-gradient(180deg, rgba(185, 138, 60, 0.26), rgba(140, 98, 34, 0.22));
-        border: 1px solid rgba(232, 192, 112, 0.52);
+        font-family: var(--serif); font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
+        padding: 2px 8px; border-radius: 999px;
+        color: var(--hud-accent, var(--ink));
+        background: var(--sl-wash, #e5effa);
+        border: 0;
         white-space: nowrap;
       }
       #fishbar .nm {
-        font-family: var(--brush); font-size: 22px; line-height: 1.08; letter-spacing: .05em;
-        color: var(--snow); text-shadow: 0 2px 8px rgba(0,0,0,.65);
+        font-family: var(--brush); font-size: 22px; line-height: 1.08; letter-spacing: .04em;
+        color: var(--ink); text-shadow: none;
         display: inline-flex; gap: 7px; justify-content: center; align-items: center;
         margin: 0 auto;
       }
       #fishbar .nm b {
-        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .10em;
-        color: #1f201b; background: linear-gradient(180deg, #ffe094, #e5b254);
-        padding: 1px 6px 2px; border-radius: 4px; transform: none;
+        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .08em;
+        color: #6e4206; background: #fcf0d2; border: 0;
+        padding: 2px 7px; border-radius: 999px; transform: none; box-shadow: none;
       }
       #fishbar .nm em.wt {
-        font-style: normal; font-family: var(--sans); font-size: 11.5px; font-weight: 500;
-        color: rgba(245, 236, 214, 0.78); letter-spacing: 0;
+        font-style: normal; font-family: var(--sans); font-size: 11.5px; font-weight: 600;
+        color: var(--ink-3); letter-spacing: 0;
       }
       #fishbar .dist-pill {
-        font-family: var(--sans); font-size: 11.5px; font-weight: 600;
+        font-family: var(--sans); font-size: 11.5px; font-weight: 700;
         font-variant-numeric: tabular-nums;
         padding: 2px 9px; border-radius: 999px;
-        background: rgba(245, 242, 234, 0.10);
-        border: 1px solid rgba(245, 242, 234, 0.24);
-        color: #f5f2ea; white-space: nowrap;
-        transition: background .18s ease, border-color .18s ease, color .18s ease;
+        background: var(--sl-wash, #e5effa);
+        border: 0;
+        color: var(--ink-2); white-space: nowrap;
+        transition: background .18s ease, color .18s ease;
       }
       #fishbar .dist-pill.close {
-        background: rgba(240, 190, 90, 0.22); border-color: rgba(248, 210, 122, 0.62); color: #ffe7ad;
+        background: var(--apricot-soft, #fdf0e2); color: var(--apricot-deep, #783a0b);
       }
       #fishbar .dist-pill.ready {
-        background: rgba(74, 198, 136, 0.30); border-color: rgba(144, 244, 190, 0.88); color: #e6fff2;
-        box-shadow: 0 0 10px rgba(102, 226, 162, 0.32);
+        background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847);
       }
       #fishbar .hook-badge {
         display: inline-flex; align-items: center; justify-content: center;
         padding: 2px 9px; border-radius: 999px;
-        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .03em;
-        white-space: nowrap; border: 1px solid rgba(245, 242, 234, 0.24);
-        background: rgba(245, 242, 234, 0.08); color: rgba(245, 242, 234, 0.76);
-        text-shadow: 0 1px 3px rgba(0,0,0,.62);
+        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .02em;
+        white-space: nowrap; border: 0;
+        background: var(--sl-wash, #e5effa); color: var(--ink-2);
+        text-shadow: none;
       }
       #fishbar .hook-badge.solid {
-        color: #eafff2;
-        background: linear-gradient(90deg, rgba(38, 134, 96, 0.46), rgba(92, 206, 154, 0.34));
-        border-color: rgba(148, 246, 194, 0.92);
-        box-shadow: 0 0 12px rgba(92, 222, 164, 0.24);
+        color: var(--mint-deep, #135847);
+        background: var(--mint-soft, #e2f4ed);
+        box-shadow: none;
       }
       #fishbar .hook-badge.standard {
-        color: #fff3d4;
-        background: linear-gradient(90deg, rgba(112, 108, 104, 0.34), rgba(164, 146, 104, 0.28));
-        border-color: rgba(232, 210, 156, 0.56);
+        color: var(--sky-deep, #164d82);
+        background: var(--sky-soft, #e3f0f9);
+        border: 0;
       }
       #fishbar .hook-badge.shallow {
-        color: #ffe8b8;
-        background: linear-gradient(90deg, rgba(176, 112, 42, 0.42), rgba(220, 158, 58, 0.32));
-        border-color: rgba(255, 214, 138, 0.88);
-        box-shadow: 0 0 10px rgba(236, 176, 74, 0.18);
+        color: var(--apricot-deep, #783a0b);
+        background: var(--apricot-soft, #fdf0e2);
+        box-shadow: none;
       }
 
       /* 3-stage fight progression strip + stamina bar with 28% landing line */
       #fishbar .fb-stages {
         display: flex; align-items: center; justify-content: space-between;
         margin-top: 5px; padding: 0 2px;
-        font-family: var(--serif); font-size: 10.5px; color: rgba(245, 242, 234, 0.45);
-        letter-spacing: .03em;
+        font-family: var(--serif); font-size: 10.5px; color: var(--ink-3);
+        letter-spacing: .02em;
       }
       #fishbar .fb-stages span {
         display: inline-flex; align-items: center; gap: 3px; transition: color .2s ease;
       }
       #fishbar .fb-stages span.on {
-        color: #f7dfb0; font-weight: 600;
+        color: var(--hud-accent, var(--ink)); font-weight: 700;
       }
       #fishbar.land .fb-stages span.s3 {
-        color: #fff2be; text-shadow: 0 0 8px rgba(255, 224, 132, 0.5);
+        color: var(--mint-deep, #135847); text-shadow: none;
       }
       #fishbar .bar-wrap {
-        position: relative; margin-top: 4px; padding-top: 1px;
+        position: relative; margin-top: 5px; padding-top: 1px;
       }
       #fishbar .bar {
-        margin-top: 0; height: 10px; border-radius: 5px;
-        background: linear-gradient(90deg, rgba(240, 198, 106, 0.16) 0 28%, rgba(10, 16, 16, 0.72) 28% 100%);
+        margin-top: 0; height: 9px; border-radius: 999px;
+        background: linear-gradient(90deg, rgba(242, 198, 102, 0.28) 0 28%, var(--sl-wash, #e5effa) 28% 100%);
+        box-shadow: none;
       }
-      #fishbar.big .bar { height: 13px; }
+      #fishbar .bar::after { display: none; }
+      #fishbar.big .bar { height: 12px; }
       #fishbar .kill-mark {
         position: absolute; left: 28%; top: -2px; bottom: -2px; width: 2px;
-        background: #f4ca6c; box-shadow: 0 0 6px rgba(244, 202, 108, 0.85);
+        background: #c98618; box-shadow: none;
         z-index: 4; pointer-events: none;
       }
       #fishbar .kill-mark i {
-        position: absolute; left: 50%; top: -13px; transform: translateX(-50%);
-        font-style: normal; font-family: var(--serif); font-size: 9.5px; font-weight: 600;
-        line-height: 1; padding: 1px 4px; border-radius: 3px;
-        background: rgba(24, 20, 12, 0.88); border: 1px solid rgba(244, 202, 108, 0.65);
-        color: #f7da8e; white-space: nowrap;
+        position: absolute; left: 50%; top: -14px; transform: translateX(-50%);
+        font-style: normal; font-family: var(--serif); font-size: 9.5px; font-weight: 700;
+        line-height: 1; padding: 1.5px 5px; border-radius: 999px;
+        background: #fcf0d2; border: 0;
+        color: #6e4206; white-space: nowrap;
       }
       #fishbar .kill-mark.passed {
-        background: #9ef8c6; box-shadow: 0 0 8px rgba(142, 248, 192, 0.95);
+        background: var(--mint-deep, #135847);
       }
       #fishbar .kill-mark.passed i {
-        border-color: rgba(148, 246, 194, 0.88); color: #d8ffea; background: rgba(14, 34, 26, 0.92);
+        color: var(--mint-deep, #135847); background: var(--mint-soft, #e2f4ed);
       }
-      #fishbar .tag { margin-top: 6px; font-size: 14.5px; min-height: 1.35em; }
+      #fishbar .tag {
+        margin-top: 6px; font-size: 13.5px; font-weight: 600; min-height: 1.35em;
+        border: 0; background: var(--sl-paper-2, #f5f9fd); color: var(--ink);
+        text-shadow: none; box-shadow: none; padding: 4px 12px;
+      }
+      #fishbar .tag .arrow { color: var(--seal); }
+      #fishbar.run .tag .txt { color: var(--apricot-deep, #783a0b); }
+      #fishbar.tiring .tag .txt { color: var(--mint-deep, #135847); }
+      #fishbar.land .tag { background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847); font-size: 15px; font-weight: 700; }
+      #fishbar.land .tag kbd.cap { border-color: rgba(19,88,71,.28); background: #ffffff; color: var(--mint-deep, #135847); }
 
       /* Cover escape alert & special landing tools */
       #fishbar .cover-alert {
@@ -620,7 +609,12 @@ export function createFightHud(h, game) {
 
       #hud.portrait #fight {
         flex-wrap: wrap; padding: 7px 10px; gap: 5px 8px;
-        background: linear-gradient(160deg, rgba(10, 18, 20, 0.84), rgba(8, 14, 16, 0.90));
+        background: var(--hud-paper-strong);
+        border: 0;
+        box-shadow: var(--hud-shadow);
+      }
+      #hud.mobile-compact #fight .steer-compass {
+        display: none;
       }
       #hud.portrait #fight .fh-top { gap: 8px; }
       #hud.portrait #fight .dialbox, #hud.portrait #fight .dial { width: 102px; }
@@ -653,40 +647,37 @@ export function createFightHud(h, game) {
         min-height: 1.2em;
       }
       #hud.short-landscape #fight {
-        width: min(322px, calc(100vw - 24px));
-        padding: 7px 9px 8px;
-        gap: 4px 8px;
+        width: min(302px, calc(100vw - 24px));
+        padding: 6px 8px 7px;
+        gap: 4px 7px;
       }
       #hud.short-landscape #fight .dialbox,
       #hud.short-landscape #fight .dial {
-        width: 112px;
+        width: 102px;
       }
       #hud.short-landscape #fight .dial {
-        height: 60px;
+        height: 54px;
       }
       #hud.short-landscape #fight .num {
-        font-size: 15px;
+        font-size: 14.5px;
       }
       #hud.short-landscape #fight .cap,
       #hud.short-landscape #fight .fh-side {
         font-size: 10.5px;
       }
-      #hud.short-landscape #fight .fh-mode-head {
+      #hud.short-landscape #fight .fh-mode-head,
+      #hud.short-landscape #fight .pump-badge {
         display: none;
       }
       #hud.short-landscape #fight .steer-compass {
-        padding: 4px 7px 5px;
+        padding: 3px 6px 4px;
       }
       #hud.short-landscape #fight .steer-track {
-        height: 20px;
-      }
-      #hud.short-landscape #fight .pump-badge {
-        padding: 3px 8px;
-        font-size: 10.5px;
+        height: 18px;
       }
       #hud.short-landscape #fishbar {
-        width: min(420px, 60vw);
-        padding: 5px 9px 6px;
+        width: min(370px, 50vw);
+        padding: 4px 9px 5px;
         border-radius: 12px;
       }
       #hud.short-landscape #fishbar .nm {
@@ -728,47 +719,47 @@ export function createFightHud(h, game) {
     const major = i % 5 === 0 || i === 14 || i === 17;
     const r0 = major ? 69.5 : 73.5, r1 = 78.5;
     const [x0, y0] = pt(u, r0), [x1, y1] = pt(u, r1);
-    const col = i >= 17 ? 'rgba(242,108,86,.82)' : i >= 14 ? 'rgba(244,198,104,.78)' : `rgba(245,242,234,${major ? 0.62 : 0.25})`;
+    const col = i >= 17 ? 'rgba(208,62,44,.82)' : i >= 14 ? 'rgba(196,134,32,.78)' : `rgba(36,69,98,${major ? 0.56 : 0.24})`;
     ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${col}" stroke-width="${major ? 1.8 : 1.0}" stroke-linecap="round"/>`;
   }
   const initNeedleDeg = (-ang(0) * 180 / Math.PI).toFixed(1);
   dial.innerHTML = `
     <defs>
       <linearGradient id="fh-grad-safe" x1="0%" y1="100%" x2="72%" y2="0%">
-        <stop offset="0%" stop-color="#4ea27a"/>
-        <stop offset="100%" stop-color="#9fe4be"/>
+        <stop offset="0%" stop-color="#3a9e74"/>
+        <stop offset="100%" stop-color="#7fd6ae"/>
       </linearGradient>
       <linearGradient id="fh-grad-warn" x1="0%" y1="0%" x2="100%" y2="40%">
-        <stop offset="0%" stop-color="#d8a248"/>
-        <stop offset="100%" stop-color="#ffdc82"/>
+        <stop offset="0%" stop-color="#cc9230"/>
+        <stop offset="100%" stop-color="#f2c464"/>
       </linearGradient>
       <linearGradient id="fh-grad-crit" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#e05840"/>
-        <stop offset="100%" stop-color="#ff7b63"/>
+        <stop offset="0%" stop-color="#d44834"/>
+        <stop offset="100%" stop-color="#f06b54"/>
       </linearGradient>
       <linearGradient id="fh-grad-gold" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#fff0bc"/>
-        <stop offset="55%" stop-color="#e4b456"/>
-        <stop offset="100%" stop-color="#9e7124"/>
+        <stop offset="0%" stop-color="#f6d884"/>
+        <stop offset="55%" stop-color="#d49e38"/>
+        <stop offset="100%" stop-color="#8e6018"/>
       </linearGradient>
     </defs>
-    <path d="${arc(0, 1, 92)}" stroke="rgba(232,208,158,.22)" stroke-width="0.9" stroke-dasharray="1.5 3.5" fill="none"/>
-    <path d="${arc(0, 1, 66)}" stroke="rgba(245,242,234,.10)" stroke-width="0.8" fill="none"/>
-    <path d="${arc(0, 1, R)}" stroke="rgba(245,242,234,.12)" stroke-width="9.5" fill="none" stroke-linecap="round"/>
-    <path d="${arc(0, 0.70, R)}" stroke="url(#fh-grad-safe)" stroke-width="9.5" fill="none" stroke-linecap="round" opacity=".78"/>
-    <path d="${arc(0.70, 0.85, R)}" stroke="url(#fh-grad-warn)" stroke-width="9.5" fill="none" opacity=".86"/>
+    <path d="${arc(0, 1, 92)}" stroke="rgba(36,69,98,.18)" stroke-width="0.9" stroke-dasharray="1.5 3.5" fill="none"/>
+    <path d="${arc(0, 1, 66)}" stroke="rgba(36,69,98,.10)" stroke-width="0.8" fill="none"/>
+    <path d="${arc(0, 1, R)}" stroke="rgba(36,69,98,.12)" stroke-width="9.5" fill="none" stroke-linecap="round"/>
+    <path d="${arc(0, 0.70, R)}" stroke="url(#fh-grad-safe)" stroke-width="9.5" fill="none" stroke-linecap="round" opacity=".82"/>
+    <path d="${arc(0.70, 0.85, R)}" stroke="url(#fh-grad-warn)" stroke-width="9.5" fill="none" opacity=".88"/>
     <path d="${arc(0.85, 1, R)}" stroke="url(#fh-grad-crit)" stroke-width="9.5" fill="none" stroke-linecap="round" opacity=".92"/>
-    <path class="live" d="${arc(0, 0.002, R)}" stroke="#fffaf0" stroke-width="3.4" fill="none" stroke-linecap="round" opacity=".95"/>
+    <path class="live" d="${arc(0, 0.002, R)}" stroke="#164d82" stroke-width="3.4" fill="none" stroke-linecap="round" opacity=".92"/>
     ${ticks}
     <g class="drag-mark">
-      <line x1="0" y1="2" x2="0" y2="15" stroke="#ffe29a" stroke-width="1.3" stroke-dasharray="2 1.5"/>
-      <path d="M0 2 L-5.2 -7.5 L0 -5.6 L5.2 -7.5 Z" fill="url(#fh-grad-gold)" stroke="#fff4d0" stroke-width="0.6"/>
+      <line x1="0" y1="2" x2="0" y2="15" stroke="#b87d1e" stroke-width="1.3" stroke-dasharray="2 1.5"/>
+      <path d="M0 2 L-5.2 -7.5 L0 -5.6 L5.2 -7.5 Z" fill="url(#fh-grad-gold)" stroke="#ffffff" stroke-width="0.6"/>
     </g>
     <g class="needle-grp" transform="translate(${CX},${CY}) rotate(${initNeedleDeg})">
-      <path d="M-13 0 L-4 -2.3 L54 -1.4 L72 0 L54 1.4 L-4 2.3 Z" fill="#fbf7ee"/>
-      <path d="M-13 0 L-4 2.3 L54 1.4 L72 0 Z" fill="#d9c08c"/>
+      <path d="M-13 0 L-4 -2.3 L54 -1.4 L72 0 L54 1.4 L-4 2.3 Z" fill="#13283b"/>
+      <path d="M-13 0 L-4 2.3 L54 1.4 L72 0 Z" fill="#2d4f6e"/>
       <circle cx="0" cy="0" r="6.4" fill="url(#fh-grad-gold)"/>
-      <circle cx="0" cy="0" r="2.6" fill="#141e1e"/>
+      <circle cx="0" cy="0" r="2.6" fill="#ffffff"/>
     </g>`;
 
   const liveArcEl = dial.querySelector('.live');
@@ -983,7 +974,7 @@ export function createFightHud(h, game) {
       liveArcEl._av = arcV;
       liveArcEl.setAttribute('d', arc(0, arcV, R));
     }
-    setAttr(liveArcEl, 'stroke', v > 0.85 ? '#ff9d88' : v > 0.70 ? '#ffe49c' : '#fffaf0');
+    setAttr(liveArcEl, 'stroke', v > 0.85 ? '#c93828' : v > 0.70 ? '#ba7e18' : '#164d82');
 
     setDisp(dragMarkEl, !noDrag);
     if (!noDrag) {

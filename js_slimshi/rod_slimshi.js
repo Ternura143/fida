@@ -331,35 +331,45 @@ export const ROD_MAT = {
       color: 0x161d26, roughness: 0.032, metalness: 0.78,
       clearcoat: 1.0, clearcoatRoughness: 0.012,
       iridescence: 0.48, iridescenceIOR: 1.82, iridescenceThicknessRange: [180, 520],
-      reflectivity: 1.0, specularIntensity: 1.0
+      reflectivity: 1.0, specularIntensity: 1.0,
+      normalMap: customNormalTex('rod_guide_whipping_epoxy_normal_map', { repeat: [2, 0.16], offset: [0, 0.69], clampT: true })
     });
-    applyCustomMap(m, 'map', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
-      repeat: [3, 1], srgb: true,
-      onApply: (mat) => { mat.color.setHex(0x6c7a8c); }
-    });
-    applyCustomMap(m, 'bumpMap', 'rod_fuji_sic_guide_ceramic_slimshi.jpg', {
-      repeat: [3, 1], srgb: false,
-      onApply: (mat) => { mat.bumpScale = 0.00018; }
+    m.normalScale.set(0.26, 0.26);
+    applyOptionalCustomStem(m, 'map', 'rod_guide_whipping_epoxy_sic_atlas', {
+      repeat: [2, 0.16], offset: [0, 0.69], clampT: true, srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xb8c4d2); }
     });
     return m;
   },
-  // High-build UV-cured glossy epoxy burgundy silk thread wrap with 24K gold border pinstriping
+  // High-build UV-cured glossy epoxy silk thread wrap with double 24K gold/platinum border inlays
   wrap: (color) => {
-    const tint = new THREE.Color(color || 0x6e141c).lerp(new THREE.Color(0xffffff), 0.76);
+    const tint = new THREE.Color(color || 0x7a1c28).lerp(new THREE.Color(0xffffff), 0.84);
     const m = new THREE.MeshPhysicalMaterial({
-      color: color || 0x4e1018, roughness: 0.12, metalness: 0.08,
-      clearcoat: 1.0, clearcoatRoughness: 0.025, specularIntensity: 1.0,
-      normalMap: wrapSilkNormal()
+      color: color || 0x4e1018, roughness: 0.11, metalness: 0.10,
+      clearcoat: 1.0, clearcoatRoughness: 0.022, specularIntensity: 1.0,
+      normalMap: customNormalTex('rod_guide_whipping_epoxy_normal_map', { repeat: [1, 0.66], offset: [0, 0.01], clampT: true })
     });
-    m.normalScale.set(0.20, 0.20);
-    // Rotate 90° so left/right gold trim bands align with axial wrap ends (v = 0..1) while silk wraps round circumference
-    applyCustomMap(m, 'map', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
-      repeat: [1, 1], srgb: true, clampS: true, clampT: false, rotation: Math.PI / 2,
+    m.normalScale.set(0.42, 0.42);
+    applyOptionalCustomStem(m, 'map', 'rod_guide_whipping_epoxy_sic_atlas', {
+      repeat: [1, 0.66], offset: [0, 0.01], srgb: true, clampT: true,
       onApply: (mat) => { mat.color.copy(tint); }
     });
-    applyCustomMap(m, 'bumpMap', 'rod_guide_epoxy_silk_wrap_slimshi.jpg', {
-      repeat: [1, 1], srgb: false, clampS: true, clampT: false, rotation: Math.PI / 2,
-      onApply: (mat) => { mat.bumpScale = 0.00025; }
+    return m;
+  },
+  // Telescopic Herabuna / Tai-pole mouth reinforcement (1K carbon + crimson-gold Tamakuchi urushi + CNC anti-lock ring)
+  poleJoint: (accent = 0xd9b063) => {
+    const tint = new THREE.Color(accent).lerp(new THREE.Color(0xffffff), 0.86);
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0xd8c8b8, roughness: 0.16, metalness: 0.44,
+      clearcoat: 1.0, clearcoatRoughness: 0.03, specularIntensity: 1.0
+    });
+    applyOptionalCustomStem(m, 'map', 'rod_pole_joint_antilock_tamakuchi_uv', {
+      repeat: [1, 1], clampT: true, srgb: true,
+      onApply: (mat) => { mat.color.copy(tint); }
+    });
+    applyOptionalCustomStem(m, 'bumpMap', 'rod_pole_joint_antilock_tamakuchi_uv', {
+      repeat: [1, 1], clampT: true, srgb: false,
+      onApply: (mat) => { mat.bumpScale = 0.00048; }
     });
     return m;
   },
@@ -650,7 +660,7 @@ export function createRod(spec) {
     const cap = T_([[0, -handle - 0.022], [R * 1.1, -handle - 0.022], [R * 1.35, -handle - 0.014], [R * 1.34, -handle + 0.004], [R * 1.2, -handle + 0.006]], ROD_MAT.rubber(0x17181a), 22);
     const buttTrim = T_([[R * 1.24, -handle + 0.002], [R * 1.33, -handle + 0.0035], [R * 1.33, -handle + 0.0085], [R * 1.24, -handle + 0.010]], poleRingMat, 22);
     const frontCheck = T_([[R * 1.16, -0.006], [R * 1.20, -0.003], [R * 1.12, 0.001], [R * 1.06, 0.004]], poleRingMat, 22);
-    const band = T_([[R * 1.07, 0.004], [R * 1.10, 0.006], [R * 1.10, 0.060], [R * 1.07, 0.062]], ROD_MAT.blank(visual.blankAccent || visual.blankBase || 0x2a1a10), 22);
+    const band = T_([[R * 1.07, 0.004], [R * 1.10, 0.006], [R * 1.10, 0.060], [R * 1.07, 0.062]], ROD_MAT.poleJoint(trimColor), 22);
     const bandGold = T_([[R * 1.08, 0.058], [R * 1.11, 0.059], [R * 1.11, 0.0625], [R * 1.06, 0.064]], goldTrimMat, 22);
     hw.add(grip, cap, buttTrim, frontCheck, band, bandGold);
     foreEnd = 0.06;
@@ -874,14 +884,23 @@ export function createRod(spec) {
       gd.s = s; group.add(gd.group); parts.push(gd);
     }
   } else if (kind === 'pole') {
-    // Telescopic section mouths: glossy epoxy reinforcement bands + fine gold trim collars
+    // Telescopic section mouths: 1K carbon reinforcement + Tamakuchi urushi + CNC titanium anti-lock collar (玉口防抱死环)
+    const poleJointMat = ROD_MAT.poleJoint(trimColor);
     for (const js of jointAt) {
-      const jr = radiusAt(js) * 1.02;
+      const jr = radiusAt(js) * 1.015;
       const jg = new THREE.Group();
-      const ew = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.06, jr * 1.08, 0.012, 18, 1, true), wrapMat);
-      ew.rotation.x = Math.PI / 2; ew.position.z = -0.006;
-      const gt = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.09, jr * 1.09, 0.0024, 18, 1, true), goldTrimMat);
-      gt.rotation.x = Math.PI / 2; gt.position.z = -0.0012;
+      const collarProf = [
+        new THREE.Vector2(jr * 1.01, -0.0175),
+        new THREE.Vector2(jr * 1.055, -0.0155),
+        new THREE.Vector2(jr * 1.065, -0.0052),
+        new THREE.Vector2(jr * 1.085, -0.0042),
+        new THREE.Vector2(jr * 1.085, -0.0006),
+        new THREE.Vector2(jr * 1.035, 0.0002)
+      ];
+      const ew = new THREE.Mesh(new THREE.LatheGeometry(collarProf, 22), poleJointMat);
+      ew.rotation.x = Math.PI / 2;
+      const gt = new THREE.Mesh(new THREE.CylinderGeometry(jr * 1.092, jr * 1.092, 0.0018, 22, 1, true), goldTrimMat);
+      gt.rotation.x = Math.PI / 2; gt.position.z = -0.0046;
       jg.add(ew, gt);
       const gd = { group: mergeByMaterial(jg), s: js };
       group.add(gd.group);
