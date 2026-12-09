@@ -2121,6 +2121,33 @@ export function createTai(game) {
   const rigBelow = (foot, hookA, lying, overDepth = 0, stepDt = 0) => {
     const inWater = ['settling', 'waiting', 'fight', 'landing'].includes(R.state);
     const fPt = rigT[2].copy(foot);
+    if (R.state === 'fight' || R.state === 'landing') {
+      const hookP = rigT[1].copy(hookA);
+      const dir = rigT[0].subVectors(hookP, fPt);
+      const span = dir.length();
+      if (span > 1e-4) dir.multiplyScalar(1 / span);
+      else dir.set(0, -1, 0);
+      const tension = Math.max(0.08, (R.fight && R.fight.tension) || 0.3);
+      const sagMag = clamp(0.016 / (0.35 + tension), 0.002, 0.014);
+      const sway = lying ? 0 : Math.sin((R.t || 0) * 1.8) * 0.0025 * Math.min(1, 0.24 / tension);
+      swivel.position.lerpVectors(fPt, hookP, 0.72);
+      swivel.position.y -= sagMag;
+      shot.position.lerpVectors(fPt, swivel.position, 0.56);
+      shot.position.y -= sagMag * 0.45;
+      shot.position.x += sway;
+      swivel.position.x += sway * 0.55;
+      leader.set(fPt, swivel.position);
+      bait.position.copy(hookP);
+      link1.set(swivel.position, bait.position);
+      bait2.position.copy(swivel.position).addScaledVector(dir, 0.018).add(rigT[1].set(0.01, -0.10, 0.008));
+      const floor2 = Math.max(
+        spot.heightFn ? spot.heightFn(bait2.position.x, bait2.position.z) : -1e9,
+        line.solidTop ? (line.solidTop(bait2.position.x, bait2.position.z, bait2.position.y + 0.3) ?? -1e9) : -1e9
+      );
+      if (floor2 > -1e8) bait2.position.y = Math.max(bait2.position.y, floor2 + 0.018);
+      link2.set(swivel.position, bait2.position);
+      return;
+    }
     if (inWater && spot.clampInWater) {
       spot.clampInWater(fPt, 0.14);
       spot.clampInWater(hookA, 0.14);
@@ -2878,17 +2905,26 @@ export function createTai(game) {
       // the float sits up the line from the hook by the depth it was set at: it rides the
       // surface while the fish is shallow and is dragged under when the fish goes deep
       const setDepth = R.setDepth || depth();
-      const toTip = V[14].subVectors(tip, mouthT); const span = toTip.length(); toTip.multiplyScalar(1 / Math.max(1e-3, span));
-      const fl = V[13].copy(mouthT).addScaledVector(toTip, Math.min(setDepth + 0.12, span * 0.85));
-      if (R.state !== 'landing' && spot.clampInWater) spot.clampInWater(fl, 0.16);
+      const toTip = V[14].subVectors(tip, mouthT);
+      const span = toTip.length();
+      toTip.multiplyScalar(1 / Math.max(1e-3, span));
+      let subRigLen = clamp(setDepth, 0.32, Math.max(0.36, poleLen * 0.72));
+      if (R.state === 'landing') subRigLen = Math.min(setDepth, Math.max(0.35, span * 0.42));
+      subRigLen = clamp(subRigLen, 0.22, Math.max(0.22, span - 0.28));
+      const jointOffset = clamp(subRigLen + FLOAT.body + FLOAT.foot, 0.02, Math.max(0.02, span - 0.02));
+      const uFloat = clamp(jointOffset / Math.max(1e-3, span), 0.04, 0.96);
+      const sagY = -clamp(0.04 / (0.25 + (f ? f.tension : 1)), 0.005, 0.08);
+      const fl = V[13].copy(mouthT).addScaledVector(toTip, jointOffset);
+      fl.y += sagY * 4 * uFloat * (1 - uFloat);
       const wyF = water.heightAt(fl.x, fl.z, game.time);
-      if (fl.y > wyF) fl.y = wyF - 0.02;
+      if (R.state === 'fight' && fl.y <= wyF + 0.02 && spot.clampInWater) spot.clampInWater(fl, 0.12);
       fl.y = Math.max(fl.y, bedSurfaceAt(fl.x, fl.z) + 0.04);
       float.group.position.copy(fl);
-      float.group.quaternion.setFromUnitVectors(UP, V[14].subVectors(tip, fl).normalize());
+      float.group.quaternion.setFromUnitVectors(UP, toTip);
+      float.group.updateMatrixWorld(true);
       // under load the line's length comes from the fight's tension (sag = w·s²/8T)
       R.lineMode = 'load';
-      const footF = V[15].copy(fl).addScaledVector(toTip, -0.12);
+      const footF = V[15].copy(float.footLocal).applyMatrix4(float.group.matrixWorld);
       rigBelow(footF, mouthT, false);
       // rod load points at the fish (blended chord + tip direction to prevent tip feedback oscillation)
       {
@@ -4257,7 +4293,7 @@ export function createLureMode(game) {
           if (!fo._pecked && fo.interest > 0.68) { fo._pecked = true; sfx.tick(); }
         }
       }
-      if (fo.interest > 0.82 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35) * ambushMul) {
+      if (fo.interest > 0.82 && fo.t > 0.65 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35) * ambushMul) {
         // strike: keep the follower's own model ready so setting the hook does not rebuild it
         if (R.pendingModel) releaseHookedFish(game, R.pendingModel);
         R.state = 'bite'; R.biteT = 0; R.pendingBite = fo.c; R.pendingModel = fo.model;

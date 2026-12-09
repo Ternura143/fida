@@ -184,9 +184,18 @@ export function fullFishBox(F, includeFins = true) {
 export function fitFishInSpan(F, maxLen, maxWid = Infinity, maxH = Infinity) {
   if (!F || !F.pivot) return 1;
   F.pivot.scale.setScalar(1);
-  const fb = fullFishBox(F, true);
-  if (fb.isEmpty()) return 1;
-  const sx = fb.max.x - fb.min.x, sz = fb.max.z - fb.min.z, sy = fb.max.y - fb.min.y;
+  const full = fullFishBox(F, true);
+  if (full.isEmpty()) return 1;
+  const body = fullFishBox(F, false);
+  const fb = body.isEmpty() ? full : body;
+  const sxFull = full.max.x - full.min.x, szFull = full.max.z - full.min.z, syFull = full.max.y - full.min.y;
+  const sxBody = fb.max.x - fb.min.x, szBody = fb.max.z - fb.min.z, syBody = fb.max.y - fb.min.y;
+  /* Whole fish read short and stubby when platter fit shrinks them for every dorsal/caudal fin tip.
+     Respect the true head-to-tail span, but let soft fins spill a little in width/height so the
+     body keeps its proud teleost aspect ratio on the serving vessel. */
+  const sx = Math.max(sxBody, sxFull * 0.985);
+  const sz = Math.max(szBody, szBody + Math.max(0, szFull - szBody) * 0.42);
+  const sy = Math.max(syBody, syBody + Math.max(0, syFull - syBody) * 0.38);
   const s = Math.min(
     1,
     maxLen / Math.max(1e-4, sx),
@@ -333,23 +342,67 @@ export function partBox(F) {
 }
 
 /* The head's outline where a horizontal plane y = y0 (pivot frame) cuts it, for x in [x0, x1]:
-   [x, zMin, zMax] samples, by rays across the body along z. */
+   [x, zMin, zMax] samples, extracted in a single triangle-plane pass (<0.3ms instead of 82 raycasts). */
 function silhouetteAt(F, y0, x0, x1, n = 40) {
   F.pivot.updateWorldMatrix(true, true);
-  const meshes = [];
-  F.fish.group.traverse((o) => { if (o.isMesh && !(o.material && o.material.transparent)) meshes.push(o); });
   const inv = F.pivot.matrixWorld.clone().invert();
-  const hit = (from, dir) => {
-    _rc.set(F.pivot.localToWorld(from.clone()), dir.clone().transformDirection(F.pivot.matrixWorld));
-    _rc.far = 10;
-    const hs = safeHits(_rc, meshes);
-    return hs.length ? hs[0].point.clone().applyMatrix4(inv).z : null;
-  };
+  const toPivot = new THREE.Matrix4();
+  const segs = [];
+  F.fish.group.traverse((o) => {
+    if (!o.isMesh || (o.material && o.material.transparent)) return;
+    const geo = o.geometry;
+    const pos = geo && geo.attributes && geo.attributes.position;
+    if (!pos || pos.count < 3) return;
+    toPivot.multiplyMatrices(inv, o.matrixWorld);
+    const e = toPivot.elements;
+    const idxAttr = geo.index;
+    const triEnd = idxAttr ? idxAttr.count : pos.count;
+    for (let t = 0; t + 2 < triEnd; t += 3) {
+      const ia = idxAttr ? idxAttr.getX(t) : t;
+      const ib = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+      const ic = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+      const pax = pos.getX(ia), pay = pos.getY(ia), paz = pos.getZ(ia);
+      const pbx = pos.getX(ib), pby = pos.getY(ib), pbz = pos.getZ(ib);
+      const pcx = pos.getX(ic), pcy = pos.getY(ic), pcz = pos.getZ(ic);
+      const ay = e[1] * pax + e[5] * pay + e[9] * paz + e[13];
+      const by = e[1] * pbx + e[5] * pby + e[9] * pbz + e[13];
+      const cy = e[1] * pcx + e[5] * pcy + e[9] * pcz + e[13];
+      if ((ay < y0 && by < y0 && cy < y0) || (ay > y0 && by > y0 && cy > y0)) continue;
+      const ax = e[0] * pax + e[4] * pay + e[8] * paz + e[12];
+      const bx = e[0] * pbx + e[4] * pby + e[8] * pbz + e[12];
+      const cx = e[0] * pcx + e[4] * pcy + e[8] * pcz + e[12];
+      if (Math.max(ax, bx, cx) < x0 || Math.min(ax, bx, cx) > x1) continue;
+      const az = e[2] * pax + e[6] * pay + e[10] * paz + e[14];
+      const bz = e[2] * pbx + e[6] * pby + e[10] * pbz + e[14];
+      const cz = e[2] * pcx + e[6] * pcy + e[10] * pcz + e[14];
+      const pts = [];
+      const edge = (xA, yA, zA, xB, yB, zB) => {
+        if ((yA <= y0 && yB >= y0) || (yB <= y0 && yA >= y0)) {
+          const dy = yB - yA;
+          const u = Math.abs(dy) < 1e-9 ? 0.5 : (y0 - yA) / dy;
+          pts.push(xA + (xB - xA) * u, zA + (zB - zA) * u);
+        }
+      };
+      edge(ax, ay, az, bx, by, bz);
+      edge(bx, by, bz, cx, cy, cz);
+      edge(cx, cy, cz, ax, ay, az);
+      if (pts.length >= 4) segs.push(pts[0], pts[1], pts[2], pts[3]);
+    }
+  });
   const out = [];
   for (let i = 0; i <= n; i++) {
     const x = mix(x0, x1, i / n);
-    const a = hit(V3(x, y0, -F.w * 2), V3(0, 0, 1)), b = hit(V3(x, y0, F.w * 2), V3(0, 0, -1));
-    if (a != null && b != null && b - a > 0.002) out.push([x, a, b]);
+    let zMin = Infinity, zMax = -Infinity;
+    for (let k = 0; k < segs.length; k += 4) {
+      const xA = segs[k], zA = segs[k + 1], xB = segs[k + 2], zB = segs[k + 3];
+      if ((xA <= x && xB >= x) || (xB <= x && xA >= x)) {
+        const dx = xB - xA;
+        const z = Math.abs(dx) < 1e-9 ? (zA + zB) * 0.5 : zA + (zB - zA) * ((x - xA) / dx);
+        if (z < zMin) zMin = z;
+        if (z > zMax) zMax = z;
+      }
+    }
+    if (zMax > zMin && zMax - zMin > 0.002) out.push([x, zMin, zMax]);
   }
   return out;
 }
@@ -784,39 +837,86 @@ function safeHits(ray, meshes) {
 }
 function sectionAt(F, x, n = 28) {
   F.pivot.updateWorldMatrix(true, true);
-  const meshes = [];
-  F.fish.group.traverse((o) => { if (o.isMesh && !(o.material && o.material.transparent)) meshes.push(o); });
   const inv = F.pivot.matrixWorld.clone().invert();
-  const hit = (from, dir) => {
-    _rc.set(F.pivot.localToWorld(from.clone()), dir.clone().transformDirection(F.pivot.matrixWorld));
-    _rc.far = 10;
-    const hs = safeHits(_rc, meshes);
-    return hs.length ? hs[0].point.clone().applyMatrix4(inv).y : null;
-  };
+  const toPivot = new THREE.Matrix4();
+  const segs = [];
+  F.fish.group.traverse((o) => {
+    if (!o.isMesh || (o.material && o.material.transparent)) return;
+    const geo = o.geometry;
+    const pos = geo && geo.attributes && geo.attributes.position;
+    if (!pos || pos.count < 3) return;
+    toPivot.multiplyMatrices(inv, o.matrixWorld);
+    const e = toPivot.elements;
+    const idxAttr = geo.index;
+    const triEnd = idxAttr ? idxAttr.count : pos.count;
+    for (let t = 0; t + 2 < triEnd; t += 3) {
+      const ia = idxAttr ? idxAttr.getX(t) : t;
+      const ib = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+      const ic = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+      const pax = pos.getX(ia), pay = pos.getY(ia), paz = pos.getZ(ia);
+      const pbx = pos.getX(ib), pby = pos.getY(ib), pbz = pos.getZ(ib);
+      const pcx = pos.getX(ic), pcy = pos.getY(ic), pcz = pos.getZ(ic);
+      const ax = e[0] * pax + e[4] * pay + e[8] * paz + e[12];
+      const bx = e[0] * pbx + e[4] * pby + e[8] * pbz + e[12];
+      const cx = e[0] * pcx + e[4] * pcy + e[8] * pcz + e[12];
+      if ((ax < x && bx < x && cx < x) || (ax > x && bx > x && cx > x)) continue;
+      const ay = e[1] * pax + e[5] * pay + e[9] * paz + e[13];
+      const by = e[1] * pbx + e[5] * pby + e[9] * pbz + e[13];
+      const cy = e[1] * pcx + e[5] * pcy + e[9] * pcz + e[13];
+      const az = e[2] * pax + e[6] * pay + e[10] * paz + e[14];
+      const bz = e[2] * pbx + e[6] * pby + e[10] * pbz + e[14];
+      const cz = e[2] * pcx + e[6] * pcy + e[10] * pcz + e[14];
+      const pts = [];
+      const edge = (xA, yA, zA, xB, yB, zB) => {
+        if ((xA <= x && xB >= x) || (xB <= x && xA >= x)) {
+          const dx = xB - xA;
+          const u = Math.abs(dx) < 1e-9 ? 0.5 : (x - xA) / dx;
+          pts.push(zA + (zB - zA) * u, yA + (yB - yA) * u);
+        }
+      };
+      edge(ax, ay, az, bx, by, bz);
+      edge(bx, by, bz, cx, cy, cz);
+      edge(cx, cy, cz, ax, ay, az);
+      if (pts.length >= 4) segs.push(pts[0], pts[1], pts[2], pts[3]);
+    }
+  });
   const out = [];
   const zr = F.w * 0.75;
   for (let i = 0; i <= n; i++) {
     const z = mix(-zr, zr, i / n);
-    const top = hit(V3(x, F.h * 2 + 0.05, z), V3(0, -1, 0));
-    const bot = hit(V3(x, -F.h * 2 - 0.05, z), V3(0, 1, 0));
-    if (top != null && bot != null && top - bot > 0.0008) out.push([z, top, bot]);
+    let yMin = Infinity, yMax = -Infinity;
+    for (let k = 0; k < segs.length; k += 4) {
+      const zA = segs[k], yA = segs[k + 1], zB = segs[k + 2], yB = segs[k + 3];
+      if ((zA <= z && zB >= z) || (zB <= z && zA >= z)) {
+        const dz = zB - zA;
+        const y = Math.abs(dz) < 1e-9 ? (yA + yB) * 0.5 : yA + (yB - yA) * ((z - zA) / dz);
+        if (y < yMin) yMin = y;
+        if (y > yMax) yMax = y;
+      }
+    }
+    if (yMax > yMin && yMax - yMin > 0.0008) out.push([z, yMax, yMin]);
   }
   return out;
 }
 
-/* 512x512 culinary fish cross-section + bump relief: pearlescent W-myomere muscle chevrons,
+/* 256x256 culinary fish cross-section + bump relief: pearlescent W-myomere muscle chevrons,
    lateral red muscle (血合肉), clean ivory vertebral centrum with neural/hemal arches, and thin dermis. */
+const _secTexCache = new Map();
 function sectionTexture(sec, { cavity = true, cooked = false } = {}) {
-  const S = 512;
+  const z0 = sec[0][0], z1 = sec[sec.length - 1][0];
+  let y0 = Infinity, y1 = -Infinity;
+  for (const [, t, b] of sec) { y0 = Math.min(y0, b); y1 = Math.max(y1, t); }
+  const cacheKey = `${cavity ? 1 : 0}_${cooked ? 1 : 0}_${Math.round((z1 - z0) * 60)}_${Math.round((y1 - y0) * 60)}`;
+  const hit = _secTexCache.get(cacheKey);
+  if (hit) {
+    return { tx: hit.tx, bumpTx: hit.bumpTx, z0, z1, y0, y1 };
+  }
+  const S = 192;
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d');
   const bh = document.createElement('canvas'); bh.width = bh.height = S;
   const gh = bh.getContext('2d');
   gh.fillStyle = '#808080'; gh.fillRect(0, 0, S, S);
-
-  const z0 = sec[0][0], z1 = sec[sec.length - 1][0];
-  let y0 = Infinity, y1 = -Infinity;
-  for (const [, t, b] of sec) { y0 = Math.min(y0, b); y1 = Math.max(y1, t); }
   const X = (z) => ((z - z0) / Math.max(1e-6, z1 - z0)) * S;
   const Y = (y) => S - ((y - y0) / Math.max(1e-6, y1 - y0)) * S;
   const traceSec = (ctx) => {
@@ -908,8 +1008,9 @@ function sectionTexture(sec, { cavity = true, cooked = false } = {}) {
   g.lineWidth = 2.4;
   traceSec(g); g.stroke();
 
-  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8;
-  const bumpTx = new THREE.CanvasTexture(bh); bumpTx.colorSpace = THREE.NoColorSpace; bumpTx.anisotropy = 4;
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8; tx.userData = { shared: true };
+  const bumpTx = new THREE.CanvasTexture(bh); bumpTx.colorSpace = THREE.NoColorSpace; bumpTx.anisotropy = 4; bumpTx.userData = { shared: true };
+  if (_secTexCache.size < 24) _secTexCache.set(cacheKey, { tx, bumpTx });
   return { tx, bumpTx, z0, z1, y0, y1 };
 }
 

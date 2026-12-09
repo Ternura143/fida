@@ -3,27 +3,30 @@
 import argparse, asyncio, json, sys, time
 from playwright.async_api import async_playwright
 
+HARDWARE_ARGS = ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=metal']
 SWIFTSHADER_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 
 
 async def launch_browser(p):
-    for channel in (None, 'chrome'):
-        for args in (['--ignore-gpu-blocklist'], SWIFTSHADER_ARGS):
-            try:
-                b = await p.chromium.launch(args=args, **({'channel': channel} if channel else {}))
-            except Exception:
-                continue
-            pg = await b.new_page()
-            try:
-                ok = await pg.evaluate("() => !!document.createElement('canvas').getContext('webgl2')")
-            except Exception:
-                ok = False
-            finally:
-                await pg.close()
-            if ok:
-                return b
-            await b.close()
-    raise RuntimeError('No WebGL2-capable Chromium/Chrome browser found')
+    try:
+        b = await p.chromium.launch(channel='chrome', args=HARDWARE_ARGS)
+    except Exception as exc:
+        raise RuntimeError(f'Failed to launch Chrome Metal WebGL browser: {exc}') from exc
+    pg = await b.new_page()
+    try:
+        ok = await pg.evaluate("""() => {
+            const gl = document.createElement('canvas').getContext('webgl2');
+            if (!gl) return false;
+            const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            const renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+            return !/SwiftShader|llvmpipe|Software|Basic Render/i.test(renderer);
+        }""")
+    finally:
+        await pg.close()
+    if ok:
+        return b
+    await b.close()
+    raise RuntimeError('Chrome launched but did not expose hardware WebGL2')
 
 
 async def new_case_page(browser, init_script=None):

@@ -678,26 +678,39 @@ class Api:
         has_explicit = 1 if explicit_dev is not None else 0
         try:
             with self.store.tx() as db:
-                db.execute(
-                    '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)
-                       ON CONFLICT(user_id) DO UPDATE SET
-                         seen_at=excluded.seen_at,
-                         spot=COALESCE(excluded.spot, presence.spot),
-                         mode=COALESCE(excluded.mode, presence.mode),
-                         report_json=COALESCE(excluded.report_json, presence.report_json),
-                         report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END,
-                         is_dev=CASE WHEN ? = 1 THEN excluded.is_dev ELSE presence.is_dev END''',
-                    (
-                        uid, t,
-                        presence.get('spot'),
-                        presence.get('mode'),
-                        dumps(report) if report else None,
-                        report_at if report else 0,
-                        dev_int,
-                        has_explicit,
-                    ),
+                params = (
+                    uid, t,
+                    presence.get('spot'),
+                    presence.get('mode'),
+                    dumps(report) if report else None,
+                    report_at if report else 0,
+                    dev_int,
                 )
+                if has_explicit:
+                    db.execute(
+                        '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(user_id) DO UPDATE SET
+                             seen_at=excluded.seen_at,
+                             spot=COALESCE(excluded.spot, presence.spot),
+                             mode=COALESCE(excluded.mode, presence.mode),
+                             report_json=COALESCE(excluded.report_json, presence.report_json),
+                             report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END,
+                             is_dev=excluded.is_dev''',
+                        params,
+                    )
+                else:
+                    db.execute(
+                        '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(user_id) DO UPDATE SET
+                             seen_at=excluded.seen_at,
+                             spot=COALESCE(excluded.spot, presence.spot),
+                             mode=COALESCE(excluded.mode, presence.mode),
+                             report_json=COALESCE(excluded.report_json, presence.report_json),
+                             report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END''',
+                        params,
+                    )
         except Exception:
             pass
 
@@ -1849,17 +1862,17 @@ class Api:
             host_row = db.execute('SELECT name FROM users WHERE id=?', (host,)).fetchone()
             host_name = _row_get(host_row, 'name') or '?'
             a, b = min(uid, host), max(uid, host)
-            db.execute(
-                '''INSERT INTO kin (a,b,points)
-                   VALUES (?,?,CASE WHEN ? < ? THEN ? ELSE ? END)
-                   ON CONFLICT(a,b) DO UPDATE SET
-                     points=CASE WHEN ? < points+excluded.points THEN ? ELSE points+excluded.points END''',
-                (a, b, hearts, B['kin_cap'], hearts, B['kin_cap'], B['kin_cap'], B['kin_cap']),
-            )
+            kin_row = db.execute('SELECT points FROM kin WHERE a=? AND b=?', (a, b)).fetchone()
+            if kin_row:
+                kin_points = min(B['kin_cap'], float(kin_row[0] or 0) + hearts)
+                db.execute('UPDATE kin SET points=? WHERE a=? AND b=?', (kin_points, a, b))
+            else:
+                kin_points = min(B['kin_cap'], hearts)
+                db.execute('INSERT INTO kin (a,b,points) VALUES (?,?,?)', (a, b, kin_points))
             db.execute('INSERT INTO meals (eater_id,host_id,dish_id,hearts,at) VALUES (?,?,?,?,?)', (uid, host, did, hearts, t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (host, t, 'meal', dumps({'by': uid, 'species': d['species'], 'kitchen': d['kitchen'], 'hearts': hearts})))
-            pts = db.execute('SELECT points FROM kin WHERE a=? AND b=?', (a, b)).fetchone()[0]
+            pts = kin_points
             db.execute('INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)',
                        (uid, t, 'my_meal', dumps({
                            'target': host_name, 'targetId': host,

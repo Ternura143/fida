@@ -22,6 +22,55 @@ const STARTER_CHUM = 3;
 const STARTER_LINES = { l06: true, l10: true };
 const STARTER_LINE_BY_MODE = { tai: 'l10', lure: 'l10', sea: 'l10', fly: 'l10', ice: 'l10' };
 const STARTER_RODS = { 'tai:p28': true, 'lure:L': true, 'sea:M': true, 'fly:w5': true, 'ice:L': true };
+
+/* Six collectible pondside companions. Shiba is the free starter; the rest unlock by
+   catching a named fish OR spending coins. Kept on profile.pets for cloud-save migration. */
+export const PET_COMPANIONS = {
+  shiba: {
+    id: 'shiba', speciesType: 'dog', emoji: '🐕', zh: '赤柴·旺柴', en: 'Sesame Shiba',
+    coins: 0, fishId: null, starter: true,
+    personalityZh: '忠诚守塘，歪头竖耳，看见锦鲤就小碎步凑上来摇铃。',
+    personalityEn: 'Loyal pond sentry — head-tilts, ear-perks, and tippy-taps at koi.',
+    cardStem: 'pet_card_shiba_lifebuoy', furStem: 'critter_shiba_sesame_red_fur', furKey: 'shiba'
+  },
+  calico: {
+    id: 'calico', speciesType: 'cat', emoji: '🐱', zh: '江南三花·团子', en: 'Jiangnan Calico',
+    coins: 880, fishId: 'goldenkoi',
+    personalityZh: '软乎三花团子，翠琥珀异瞳，爱伸爪扒水逗鱼。',
+    personalityEn: 'A plush calico dumpling with mismatched jewel eyes, batting at fish.',
+    cardStem: 'pet_card_calico_cat_omamori', furStem: 'pet_fur_calico_tricolor_seamless_uv', furKey: 'calico'
+  },
+  corgi: {
+    id: 'corgi', speciesType: 'dog', emoji: '🐶', zh: '蜜糖柯基·吐司', en: 'Honey Corgi',
+    coins: 1280, fishId: 'koi',
+    personalityZh: '短腿长身小吐司，蜜糖鞍与爱心屁屁，碎步摇桃尾。',
+    personalityEn: 'Short-legged honey loaf with a heart-butt and a wiggling peach stub tail.',
+    cardStem: 'pet_card_corgi_honey_scarf', furStem: 'pet_fur_corgi_sable_fawn_uv', furKey: 'corgi'
+  },
+  orangecat: {
+    id: 'orangecat', speciesType: 'cat', emoji: '🐈', zh: '暖阳大橘·橘座', en: 'Ginger Loaf',
+    coins: 1880, fishId: 'mandarin',
+    personalityZh: '圆脸大橘，竹笠斜戴，肚皮一拍就呼噜着伸爪拨浪。',
+    personalityEn: 'A chubby ginger loaf in a tiny bamboo hat, pawing ripples when excited.',
+    cardStem: 'pet_card_orange_tabby_strawhat', furStem: 'pet_fur_ginger_mackerel_tabby_uv', furKey: 'ginger'
+  },
+  samoyed: {
+    id: 'samoyed', speciesType: 'dog', emoji: '🐻‍❄️', zh: '微笑萨摩·雪球', en: 'Snowball Samoyed',
+    coins: 2680, fishId: 'pike',
+    personalityZh: '云朵笑脸雪球，冰蓝围巾与蓬松围脖，尾巴像一柄羽扇。',
+    personalityEn: 'A smiling powder-puff with an ice-blue scarf and a plumed tail.',
+    cardStem: 'pet_card_samoyed_snow_scarf', furStem: 'pet_fur_samoyed_cloud_white_uv', furKey: 'samoyed'
+  },
+  siamese: {
+    id: 'siamese', speciesType: 'cat', emoji: '🐾', zh: '蓝瞳暹罗·墨玉', en: 'Sapphire Siamese',
+    coins: 3680, fishId: 'bluefin',
+    personalityZh: '奶油封色蓝瞳公主，香槟金铃轻响，优雅长尾拨水。',
+    personalityEn: 'Seal-point elegance with sapphire eyes, a champagne bell, and an S-curve tail.',
+    cardStem: 'pet_card_siamese_ragdoll_sapphire', furStem: 'pet_fur_siamese_cream_seal_uv', furKey: 'siamese'
+  }
+};
+export const PET_COMPANION_IDS = Object.keys(PET_COMPANIONS);
+
 const ECON_PIVOT_KG = 2.2;
 const ECON_HEAVY_EXP = 0.86;
 const ECON_QUAL_BASE = 0.46;
@@ -57,6 +106,8 @@ function devPowers(p) {
   p.lures = Object.fromEntries(LURES.map((l) => [l.id, true]));
   p.flies = Object.fromEntries(FLIES.map((f) => [f.id, true]));
   p.rods = { ...(p.rods || {}), ...Object.fromEntries(Object.entries(ROD_POWERS).flatMap(([m, l]) => l.map((r) => [`${m}:${r.id}`, true]))) };
+  ensurePets(p);
+  p.pets.unlocked = Object.fromEntries(PET_COMPANION_IDS.map((id) => [id, true]));
   return p;
 }
 
@@ -93,7 +144,8 @@ function fresh() {
     // rods owned per method ('tai:p28'), the bait bucket, what the player has learned eats what
     rods: starterRods(), baitBucket: {}, seaBait: null, learned: {},
     // active culinary angling buff: { kind, dishId, titleZh, titleEn, descZh, descEn, mul, until, stars, ... }
-    mealBuff: null
+    mealBuff: null,
+    pets: { unlocked: { shiba: true }, active: 'shiba' }
   };
 }
 
@@ -109,6 +161,7 @@ function devFresh() {
     flies: { dry: true, nymph: true, streamer: true }
   });
   p.tutorial = { tai: true, lure: true, sea: true, raid: true };
+  p.pets = { unlocked: Object.fromEntries(PET_COMPANION_IDS.map((id) => [id, true])), active: p.pets?.active || 'shiba' };
   return p;
 }
 
@@ -166,6 +219,7 @@ function load() {
       if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
       sanitizeHandsSettings(p);
       grantRankGear(p);
+      syncPetUnlocks(p);
       return isDev ? devPowers(p) : p;
     }
   } catch (_) { /* private mode or broken save: start fresh */ }
@@ -283,6 +337,7 @@ export function applyCloudSave(rawObj, uid) {
   if (p.mealBuff && (!p.mealBuff.until || p.mealBuff.until <= Date.now())) p.mealBuff = null;
   sanitizeHandsSettings(p);
   grantRankGear(p);
+  syncPetUnlocks(p);
   p.cloudUid = uid;
   for (const k of Object.keys(profile)) delete profile[k];
   Object.assign(profile, p);
@@ -1453,6 +1508,7 @@ export function unlockDex() {
     d.n = Math.max(1, d.n); d.best = Math.max(d.best || 0, kg); d.bestQ = Math.max(d.bestQ || 0, 90);
     profile.dex[id] = d;
   }
+  syncPetUnlocks(profile);
   checkAchievements(); save();
 }
 
@@ -1467,8 +1523,10 @@ export function recordCatch(c) {
     profile.dex[c.id] = d;
   } else {
     const d = profile.dex[c.id] || { n: 0, best: 0 };
-    d.n += 1; profile.dex[c.id] = d;
+    d.n += 1;     profile.dex[c.id] = d;
   }
+  const newly = syncPetUnlocks(profile);
+  if (newly && newly.length) bus.emit('pet-unlocked', newly[0]);
   addXp(catchXp(c), { saveDelayMs: 420 });
 }
 
@@ -1476,7 +1534,15 @@ export function applyChoice(c, choice) {
   let msg = null;
   if (choice === 'sell') { const v = sellValue(c); profile.coins += v; msg = ['soldFor', v]; }
   else if (choice === 'chum') { const n = chumValue(c); profile.chum += n; msg = ['chumGot', n]; }
-  else if (choice === 'keep' || choice === 'adopt') { profile.aquarium.push(c); profile.stats.kept += 1; msg = ['kept']; }
+  else if (choice === 'keep' || choice === 'adopt') {
+    profile.aquarium.push(c);
+    profile.stats.kept += 1;
+    msg = ['kept'];
+    if (choice === 'adopt' && c && c.kind === 'shiba') {
+      ensurePets(profile);
+      profile.pets.unlocked.shiba = true;
+    }
+  }
   else if (choice === 'release') { addXp(5); msg = ['released']; }
   if (c && (choice === 'sell' || choice === 'chum' || choice === 'discard') && Array.isArray(profile.dead)) {
     const di = profile.dead.indexOf(c);
@@ -1525,3 +1591,87 @@ export function checkAchievements() {
 }
 
 export function rarityOf(c) { return RARITY[c.rarity] || RARITY[0]; }
+
+function dexHasFish(p, fishId) {
+  if (!fishId || !p || !p.dex) return false;
+  const d = p.dex[fishId];
+  if (!d) return false;
+  return (Number(d.n) || 0) > 0 || (Number(d.best) || 0) > 0;
+}
+
+export function ensurePets(p = profile) {
+  if (!p) return p;
+  const prev = p.pets && typeof p.pets === 'object' ? p.pets : null;
+  const unlocked = { shiba: true, ...(prev && prev.unlocked && typeof prev.unlocked === 'object' ? prev.unlocked : {}) };
+  unlocked.shiba = true;
+  let active = prev && typeof prev.active === 'string' ? prev.active : 'shiba';
+  if (!PET_COMPANIONS[active]) active = 'shiba';
+  p.pets = { unlocked, active };
+  return p;
+}
+
+export function syncPetUnlocks(p = profile) {
+  ensurePets(p);
+  const newly = [];
+  const mark = (id) => {
+    if (!PET_COMPANIONS[id]) return;
+    if (!p.pets.unlocked[id]) newly.push(id);
+    p.pets.unlocked[id] = true;
+  };
+  mark('shiba');
+  if (typeof isDev !== 'undefined' && isDev) {
+    for (const id of PET_COMPANION_IDS) mark(id);
+  } else {
+    if (p.stats && p.stats.shiba) mark('shiba');
+    if (dexHasFish(p, 'shiba')) mark('shiba');
+    for (const [id, def] of Object.entries(PET_COMPANIONS)) {
+      if (def.fishId && dexHasFish(p, def.fishId)) mark(id);
+    }
+  }
+  if (!p.pets.unlocked[p.pets.active]) p.pets.active = 'shiba';
+  return newly;
+}
+
+export function isPetUnlocked(id, p = profile) {
+  if (!id || !PET_COMPANIONS[id]) return false;
+  if (typeof isDev !== 'undefined' && isDev) return true;
+  ensurePets(p);
+  if (id === 'shiba') return true;
+  if (p.pets.unlocked && p.pets.unlocked[id]) return true;
+  const def = PET_COMPANIONS[id];
+  if (def.fishId && dexHasFish(p, def.fishId)) {
+    p.pets.unlocked[id] = true;
+    return true;
+  }
+  return false;
+}
+
+export function getActivePetId(p = profile) {
+  ensurePets(p);
+  const id = p.pets && p.pets.active;
+  return (id && PET_COMPANIONS[id] && isPetUnlocked(id, p)) ? id : 'shiba';
+}
+
+export function setActivePetId(id, p = profile) {
+  ensurePets(p);
+  if (!PET_COMPANIONS[id] || !isPetUnlocked(id, p)) return false;
+  if (p.pets.active === id) return true;
+  p.pets.active = id;
+  save();
+  bus.emit('pet-changed', id);
+  return true;
+}
+
+export function unlockPetWithCoins(id, p = profile) {
+  ensurePets(p);
+  const def = PET_COMPANIONS[id];
+  if (!def) return { ok: false, reason: 'unknown' };
+  if (isPetUnlocked(id, p)) return { ok: true, already: true };
+  const cost = Math.max(0, Number(def.coins) || 0);
+  if ((Number(p.coins) || 0) < cost) return { ok: false, reason: 'poor', cost };
+  p.coins = (Number(p.coins) || 0) - cost;
+  p.pets.unlocked[id] = true;
+  save();
+  bus.emit('pet-unlocked', id);
+  return { ok: true, cost };
+}

@@ -1188,10 +1188,24 @@ export function createSky(scene, renderer) {
       lastEnvElev = state.current.elev;
       lastEnvAzim = state.current.azim;
       clockEnvT = 0;
-      const old = envRT;
-      envRT = pmrem.fromScene(envScene, 0, 0.1, 2000);
-      scene.environment = envRT.texture;
-      if (old) old.dispose();
+      const envKey = `${Math.round(state.current.elev / 6)}_${Math.round(state.current.azim / 24)}_${state.weatherName}`;
+      if (!state._envCache) state._envCache = new Map();
+      const cachedRT = state._envCache.get(envKey);
+      if (cachedRT) {
+        envRT = cachedRT;
+        scene.environment = envRT.texture;
+      } else {
+        const nextRT = pmrem.fromScene(envScene, 0.035, 0.1, 2000);
+        if (state._envCache.size >= 10) {
+          const oldestKey = state._envCache.keys().next().value;
+          const oldestRT = state._envCache.get(oldestKey);
+          state._envCache.delete(oldestKey);
+          if (oldestRT && oldestRT !== nextRT) oldestRT.dispose();
+        }
+        state._envCache.set(envKey, nextRT);
+        envRT = nextRT;
+        scene.environment = envRT.texture;
+      }
     }
     for (const m of state.envMaterials) m.envMapIntensity = state.envIntensity;
   };
@@ -1200,7 +1214,12 @@ export function createSky(scene, renderer) {
     if (typeof offQuality === 'function') offQuality();
     if (typeof offSpotLoaded === 'function') offSpotLoaded();
     if (typeof offSeason === 'function') offSeason();
-    if (envRT) envRT.dispose();
+    if (state._envCache) {
+      for (const rt of state._envCache.values()) rt.dispose();
+      state._envCache.clear();
+    } else if (envRT) {
+      envRT.dispose();
+    }
     pmrem.dispose();
   };
   state.setTime('morning', 'clear', true);

@@ -3,7 +3,7 @@
    the live fight; nothing here is decoration. */
 
 import * as THREE from 'three';
-import { bus, clamp, lerp } from './core_slimshi.js';
+import { bus, clamp, lerp, getSharedAuxRenderer } from './core_slimshi.js';
 import { tackleFor, REEL_KINDS, TEXT, SPOTS, MODES, SPECIES, JUNK, SPECIALS, RARITY, LINES, BAITS, BAITFISH, LURES, FLIES, RANKS, IDENTITIES, TOPUPS, ACHIEVEMENTS, REVIEWS } from './content_slimshi.js';
 import { env } from './profile_slimshi.js';
 import { conditions, spotHydrology, WEATHER_PRESETS, setWeatherPreset, getWeatherPreset } from './conditions_slimshi.js';
@@ -15,13 +15,15 @@ import { COOKS } from './cook_slimshi.js';
 import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
+import { buildPet } from './critters_slimshi.js';
 import { openArmory } from './armory_slimshi.js';
 import { openPhotoMode } from './photomode_slimshi.js';
 import {
   addXp, isDev, setPlayMode, profile, save, setIdentity, spotOpen, buySpot, heatNow,
   lineFor, sellValue, chumValue, applyChoice, answerReview, nextReview, resetProfile,
   rarityOf, checkAchievements, dishBuffOf, activeMealBuff, grantMealBuff,
-  hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch, isHandsOptedIn
+  hostBanquetReward, sellDeadAll, chumDeadAll, removeDeadCatch, isHandsOptedIn,
+  PET_COMPANIONS, PET_COMPANION_IDS, isPetUnlocked, unlockPetWithCoins, getActivePetId, setActivePetId
 } from './profile_slimshi.js';
 import { sfx, setSound, initAudio } from './audio_slimshi.js';
 import { baitBucket, openBucket, openBaitShop, openRodShop, dexBaits } from './bait_slimshi.js';
@@ -37,7 +39,7 @@ import {
   spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl,
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
   GYOTAKU_PAPER_URL, RARE_FISH_KING_CREST_URL,
-  customTexStatus, flushCustomTexGPU
+  customTexStatus, flushCustomTexGPU, petCardCanvasUrl
 } from './customtex_slimshi.js';
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
 import { showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
@@ -1339,6 +1341,34 @@ export function createUI(game, engine) {
       }
       #reelbox .rb-step:hover { background: rgba(255, 255, 255, 0.88); }
       #reelbox .rb-step:active { transform: scale(0.92); }
+      kbd.hud-kbd {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1px 5px;
+        min-width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        font: 700 10.5px/1 'Inter', monospace;
+        background: rgba(255,253,248,0.92);
+        color: #1e354d;
+        border: 1px solid rgba(40,68,96,0.28);
+        box-shadow: 0 1.5px 0 rgba(30,52,76,0.22);
+        transition: transform .08s ease, background .1s ease;
+        flex: none;
+      }
+      kbd.hud-kbd.is-pressed {
+        background: #f3c969;
+        color: #1c1406;
+        transform: translateY(1.5px);
+        box-shadow: none;
+      }
+      #hud.mobile-compact kbd.hud-kbd,
+      #hud.coarse kbd.hud-kbd,
+      #bc.tight kbd.hud-kbd { display: none !important; }
+      @media (max-width: 919px) {
+        kbd.hud-kbd { display: none !important; }
+      }
       #reelbox .rb-slider {
         -webkit-appearance: none;
         appearance: none;
@@ -1381,7 +1411,8 @@ export function createUI(game, engine) {
       #hud.coarse #reelbox .rb-step { min-width: 40px; min-height: 40px; }
       #hud.coarse #reelbox .rb-slider { min-width: 56px; min-height: 40px; }
       #bc.tight #reelbox .rb-lbl,
-      #bc.tight #reelbox .rb-step { display: none; }
+      #bc.tight #reelbox .rb-step,
+      #bc.tight kbd.hud-kbd { display: none; }
       @media (max-width: 900px) {
         #reelbox .rb-lbl { display: none; }
         #reelbox .rb-slider { width: 46px; }
@@ -1389,8 +1420,7 @@ export function createUI(game, engine) {
       @media (max-width: 430px) {
         #toasts .toast { font-size: 11.5px; padding: 4px 10px; line-height: 1.3; }
       }
-      #hud.narrow.fighting ~ #toasts,
-      #hud.short-landscape.fighting ~ #toasts { display: none !important; }
+      #hud.fighting ~ #toasts { display: none !important; }
       #hud.mobile-compact.fighting #tl { max-width: min(35vw, 124px) !important; }
       #hud.mobile-compact.fighting #where .name { font-size: clamp(15px, 4.3vw, 18px) !important; line-height: 1.05 !important; }
       #hud.mobile-compact.portrait #fishbar { padding: 3px 8px 4px !important; }
@@ -1399,8 +1429,12 @@ export function createUI(game, engine) {
       #hud.mobile-compact.portrait #fishbar .fb-stages { display: none !important; }
       #hud.mobile-compact.portrait #fishbar .tag { margin-top: 2px !important; font-size: 10px !important; padding: 2px 6px !important; line-height: 1.15 !important; }
       #hud.mobile-compact.portrait #fight { padding: 5px 10px !important; gap: 5px !important; }
-      #hud.mobile-compact.portrait.land-focus #fight .abrasion-row,
-      #hud.mobile-compact.portrait.land-focus #fight .fh-abrasion { display: none !important; }
+      #hud.mobile-compact.portrait.land-focus #fight .row.abrasion,
+      #hud.mobile-compact.portrait.land-focus #fight .fh-abrasion,
+      #hud.mobile-compact.portrait.land-focus #fight .ice-bore-track,
+      #hud.mobile-compact.portrait.land-focus #fight .ice-rim-guard,
+      #hud.mobile-compact.portrait.land-focus #fight .sea-alt-track,
+      #hud.mobile-compact.portrait.land-focus #fight .sea-beats { display: none !important; }
       #hud.mobile-compact.short-landscape #fight { width: min(258px, 42vw) !important; padding: 5px 8px !important; gap: 4px !important; }
       #hud.mobile-compact.short-landscape #fight .fh-steer-wrap,
       #hud.mobile-compact.short-landscape #fight .fh-steer,
@@ -1438,6 +1472,7 @@ export function createUI(game, engine) {
     bus.emit('drag-change');
   };
   const rbGearLbl = h('span', { class: 'rb-lbl' });
+  const rbGearKbd = h('kbd', { class: 'hud-kbd', 'data-kbd-group': 'gear' }, '1-5');
   const rbGearSlider = h('input', { type: 'range', class: 'rb-slider rb-gear-slider', min: 1, max: 5, step: 1, value: 3, 'aria-label': 'Gear ratio' });
   const rbGearVal = h('b', { class: 'rb-val' });
   const rbGearMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Gear down', onclick: (e) => { e.stopPropagation(); const n = clamp((game.reelGear || 3) - 1, 1, 5); if (n !== game.reelGear) { game.reelGear = n; bus.emit('gear', n); } } }, '−');
@@ -1447,28 +1482,52 @@ export function createUI(game, engine) {
     if (gNext !== game.reelGear) { game.reelGear = gNext; bus.emit('gear', gNext); }
   });
   stopHudOrbit(rbGearMinus); stopHudOrbit(rbGearPlus);
-  const rbGearGrp = h('span', { class: 'rb-grp rb-gear' }, rbGearLbl, rbGearMinus, rbGearSlider, rbGearPlus, rbGearVal);
+  const rbGearGrp = h('span', { class: 'rb-grp rb-gear' }, rbGearLbl, rbGearKbd, rbGearMinus, rbGearSlider, rbGearPlus, rbGearVal);
 
   const rbDragLbl = h('span', { class: 'rb-lbl' });
+  const rbDragKbdQ = h('kbd', { class: 'hud-kbd', 'data-kbd-key': 'KeyQ' }, 'Q');
+  const rbDragKbdE = h('kbd', { class: 'hud-kbd', 'data-kbd-key': 'KeyE' }, 'E');
   const rbDragSlider = h('input', { type: 'range', class: 'rb-slider rb-drag-slider', min: 15, max: 90, step: 1, value: 45, 'aria-label': 'Reel drag' });
   const rbDragVal = h('b', { class: 'rb-val' });
   const rbDragMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Drag down', onclick: (e) => { e.stopPropagation(); setDragFracDirect((game.dragFrac ? game.dragFrac() : 0.45) - 0.05); } }, '−');
   const rbDragPlus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Drag up', onclick: (e) => { e.stopPropagation(); setDragFracDirect((game.dragFrac ? game.dragFrac() : 0.45) + 0.05); } }, '+');
   bindRangeDragFlag(rbDragSlider, (v) => setDragFracDirect(v / 100));
   stopHudOrbit(rbDragMinus); stopHudOrbit(rbDragPlus);
-  const rbDragGrp = h('span', { class: 'rb-grp rb-drag' }, rbDragLbl, rbDragMinus, rbDragSlider, rbDragPlus, rbDragVal);
+  const rbDragGrp = h('span', { class: 'rb-grp rb-drag' }, rbDragLbl, rbDragKbdQ, rbDragMinus, rbDragSlider, rbDragPlus, rbDragKbdE, rbDragVal);
 
   const rbDepthLbl = h('span', { class: 'rb-lbl' });
+  const rbDepthKbdZ = h('kbd', { class: 'hud-kbd', 'data-kbd-key': 'KeyZ' }, 'Z');
+  const rbDepthKbdX = h('kbd', { class: 'hud-kbd', 'data-kbd-key': 'KeyX' }, 'X');
   const rbDepthSlider = h('input', { type: 'range', class: 'rb-slider rb-depth-slider', min: 0.4, max: 4.5, step: 0.1, value: 1.6, 'aria-label': 'Target depth' });
   const rbDepthVal = h('b', { class: 'rb-val' });
   const rbDepthMinus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Depth shallower', onclick: (e) => { e.stopPropagation(); setModeTargetDepth(game, null, -0.2); sfx.tick(); } }, '−');
   const rbDepthPlus = h('button', { type: 'button', class: 'rb-step', 'aria-label': 'Depth deeper', onclick: (e) => { e.stopPropagation(); setModeTargetDepth(game, null, 0.2); sfx.tick(); } }, '+');
   bindRangeDragFlag(rbDepthSlider, (v) => setModeTargetDepth(game, v, 0));
   stopHudOrbit(rbDepthMinus); stopHudOrbit(rbDepthPlus);
-  const rbDepthGrp = h('span', { class: 'rb-grp rb-depth' }, rbDepthLbl, rbDepthMinus, rbDepthSlider, rbDepthPlus, rbDepthVal);
+  const rbDepthGrp = h('span', { class: 'rb-grp rb-depth' }, rbDepthLbl, rbDepthKbdZ, rbDepthMinus, rbDepthSlider, rbDepthPlus, rbDepthKbdX, rbDepthVal);
 
   const reelbox = h('div', { id: 'reelbox', class: 'hidden' }, rbGearGrp, rbDragGrp, rbDepthGrp);
   stopHudOrbit(reelbox);
+  const kbdHeld = new Set();
+  const paintHudKbd = () => {
+    for (const n of hud.querySelectorAll('kbd.hud-kbd[data-kbd-key]')) {
+      n.classList.toggle('is-pressed', kbdHeld.has(n.getAttribute('data-kbd-key')));
+    }
+    const gearOn = [1, 2, 3, 4, 5].some((d) => kbdHeld.has(`Digit${d}`) || kbdHeld.has(`Numpad${d}`));
+    for (const n of hud.querySelectorAll('kbd.hud-kbd[data-kbd-group="gear"]')) {
+      n.classList.toggle('is-pressed', gearOn);
+    }
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    kbdHeld.add(e.code);
+    paintHudKbd();
+  });
+  window.addEventListener('keyup', (e) => {
+    kbdHeld.delete(e.code);
+    paintHudKbd();
+  });
+  window.addEventListener('blur', () => { kbdHeld.clear(); paintHudKbd(); });
   const showGear = () => { reelbox.classList.remove('flash'); void reelbox.offsetWidth; reelbox.classList.add('flash'); sfx.tick(); };
   bus.on('gear', showGear);
   bus.on('drag-change', showGear);
@@ -2193,6 +2252,190 @@ export function createUI(game, engine) {
   }
 
   ui.modal = modal; ui.h = h;
+
+  ui.openPetWardrobe = () => {
+    const zh = zhNow();
+    if (!document.getElementById('fida-pet-ward-style')) {
+      const st = document.createElement('style');
+      st.id = 'fida-pet-ward-style';
+      st.textContent = `.fida-pet-ward{display:grid;grid-template-columns:minmax(220px,0.9fr) minmax(260px,1.1fr);gap:14px;align-items:stretch;max-height:min(78vh,720px)}
+.fida-pet-ward-stage{position:relative;border-radius:18px;overflow:hidden;background:linear-gradient(180deg,#f4f8fb,#e7f0f6);min-height:240px}
+.fida-pet-ward-stage canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.fida-pet-ward-list{overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+.fida-pet-card{display:grid;grid-template-columns:72px 1fr;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.72);border:1px solid rgba(22,77,130,.12);cursor:pointer;text-align:left}
+.fida-pet-card.on{border-color:#1a6bb0;box-shadow:0 0 0 2px rgba(26,107,176,.18)}
+.fida-pet-card.locked{opacity:.78}
+.fida-pet-card img{width:72px;height:48px;object-fit:cover;border-radius:10px}
+.fida-pet-card h4{margin:0 0 2px;font-size:14px}
+.fida-pet-card p{margin:0;font-size:11.5px;line-height:1.35;color:#4a6580}
+@media (max-width:720px){.fida-pet-ward{grid-template-columns:1fr;max-height:min(82vh,820px)}.fida-pet-ward-stage{min-height:200px}}`;
+      document.head.append(st);
+    }
+    let wardCleanup = () => {};
+    modal((paper, close) => {
+      paper.style.width = 'min(860px, 100%)';
+      paper.append(h('h2', { style: { margin: '0 0 4px' } }, zh ? '🐾 萌宠坊' : '🐾 Pet Wardrobe'));
+      paper.append(h('p', { style: { margin: '0 0 12px', fontSize: '13px', color: '#4a6580' } },
+        zh ? '切换猫猫狗狗陪钓守塘。钓获指定鱼可免费解锁，或花费金币立即领养。' : 'Switch cat & dog companions. Unlock by catching the listed fish, or adopt with coins.'));
+
+      let previewId = getActivePetId();
+      const stage = h('div', { class: 'fida-pet-ward-stage' });
+      const list = h('div', { class: 'fida-pet-ward-list' });
+      const layout = h('div', { class: 'fida-pet-ward' }, stage, list);
+      paper.append(layout);
+
+      const cvs = document.createElement('canvas');
+      cvs.width = 420; cvs.height = 320;
+      stage.append(cvs);
+      const ctx2d = cvs.getContext('2d');
+      const aux = getSharedAuxRenderer();
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xedf5fa);
+      const cam = new THREE.PerspectiveCamera(28, 420 / 320, 0.05, 12);
+      cam.position.set(0.55, 0.42, 1.35);
+      cam.lookAt(0, 0.18, 0);
+      scene.add(new THREE.HemisphereLight(0xf7fbff, 0x8fb2c9, 1.05));
+      const key = new THREE.DirectionalLight(0xfff3e0, 1.2); key.position.set(1.4, 2.2, 1.8); scene.add(key);
+      const fill = new THREE.DirectionalLight(0xcce8f8, 0.7); fill.position.set(-1.6, 0.4, 1.2); scene.add(fill);
+      const pivot = new THREE.Group(); scene.add(pivot);
+      let built = null, yaw = 0.55, pitch = 0.12, dragId = null, lastX = 0, lastY = 0, raf = 0, live = true;
+
+      const disposeBuilt = () => {
+        if (!built) return;
+        pivot.remove(built.group);
+        built.group.traverse((o) => {
+          if (!o.isMesh) return;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mt of mats) if (mt && !mt.userData?.shared && mt.dispose) mt.dispose();
+        });
+        built = null;
+      };
+      const mountPreview = (id) => {
+        disposeBuilt();
+        built = buildPet(id);
+        pivot.add(built.group);
+        built.group.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(built.group);
+        const sz = box.getSize(new THREE.Vector3());
+        const ctr = box.getCenter(new THREE.Vector3());
+        built.group.position.sub(ctr);
+        const span = Math.max(0.2, sz.x, sz.y * 1.2, sz.z);
+        cam.position.set(span * 0.85, span * 0.55, span * 2.15);
+        cam.lookAt(0, 0.02, 0);
+      };
+      const render = (ts) => {
+        if (!live || !ctx2d) return;
+        if (built && built.animate) built.animate(ts * 0.001, { excite: 0.22, perk: 0.45, pant: 0.2, tilt: Math.sin(ts * 0.0012) * 0.4 });
+        pivot.rotation.set(pitch, yaw, 0);
+        yaw += 0.008;
+        if (aux) {
+          if (aux.domElement.width !== 420 || aux.domElement.height !== 320) aux.setSize(420, 320, false);
+          aux.setClearColor(0xedf5fa, 1);
+          aux.clear(true, true, false);
+          aux.render(scene, cam);
+          ctx2d.clearRect(0, 0, 420, 320);
+          ctx2d.drawImage(aux.domElement, 0, 0, 420, 320);
+        }
+        raf = requestAnimationFrame(render);
+      };
+      mountPreview(previewId);
+      raf = requestAnimationFrame(render);
+      const onDown = (e) => { dragId = e.pointerId; lastX = e.clientX; lastY = e.clientY; try { cvs.setPointerCapture(dragId); } catch (_) {} };
+      const onMove = (e) => {
+        if (dragId == null || e.pointerId !== dragId) return;
+        yaw += (e.clientX - lastX) * 0.012;
+        pitch = Math.max(-0.4, Math.min(0.45, pitch + (e.clientY - lastY) * 0.008));
+        lastX = e.clientX; lastY = e.clientY;
+      };
+      const onUp = (e) => { if (e.pointerId === dragId) dragId = null; };
+      cvs.addEventListener('pointerdown', onDown);
+      cvs.addEventListener('pointermove', onMove);
+      cvs.addEventListener('pointerup', onUp);
+      cvs.addEventListener('pointercancel', onUp);
+
+      const paintCards = () => {
+        list.innerHTML = '';
+        const active = getActivePetId();
+        for (const id of PET_COMPANION_IDS) {
+          const def = PET_COMPANIONS[id];
+          const unlocked = isPetUnlocked(id);
+          const fish = def.fishId ? SPECIES[def.fishId] : null;
+          const fishName = fish ? (zh ? fish.zh : fish.en) : (zh ? '远海旺柴' : 'Lifebuoy Shiba');
+          const typeTag = def.speciesType === 'cat' ? (zh ? '🐱 猫系' : '🐱 Cat') : (zh ? '🐕 犬系' : '🐕 Dog');
+          const unlockLine = def.starter
+            ? (zh ? '🎁 默认陪伴 · 钓获远海旺柴亦可' : '🎁 Starter companion')
+            : (zh
+              ? `🐟 钓获【${fishName}】免费解锁  或  🪙 ${def.coins} 金币立即领养`
+              : `🐟 Catch ${fishName} free  or  🪙 ${def.coins} coins`);
+          const card = h('button', {
+            type: 'button',
+            class: `fida-pet-card ${previewId === id ? 'on' : ''} ${unlocked ? '' : 'locked'}`,
+            onclick: () => { previewId = id; mountPreview(id); paintCards(); }
+          },
+            h('img', { src: petCardCanvasUrl(def.furKey || id), alt: def.zh }),
+            h('div', {},
+              h('h4', {}, `${def.emoji} ${zh ? def.zh : def.en}`),
+              h('p', {}, `${typeTag} · ${unlocked ? (id === active ? (zh ? '正在出战' : 'On duty') : (zh ? '已领养' : 'Owned')) : (zh ? '未解锁' : 'Locked')}`),
+              h('p', {}, zh ? def.personalityZh : def.personalityEn),
+              h('p', {}, unlockLine)
+            )
+          );
+          list.append(card);
+          if (unlocked) {
+            const go = h('button', {
+              type: 'button',
+              class: 'btn sm jade',
+              style: { margin: '0 12px 8px 94px' },
+              onclick: (e) => {
+                e.stopPropagation();
+                if (setActivePetId(id)) {
+                  sfx.click && sfx.click();
+                  if (game.aq && game.aq.refreshPet) game.aq.refreshPet();
+                  ui.toast(zh ? `🐾 ${def.zh} 已出战陪钓守塘！` : `🐾 ${def.en} is now on duty!`);
+                  paintCards();
+                }
+              }
+            }, id === active ? (zh ? '✓ 当前出战' : '✓ On duty') : (zh ? '立即出战陪钓/守塘' : 'Send to pond'));
+            list.append(go);
+          } else if (def.coins > 0) {
+            const buy = h('button', {
+              type: 'button',
+              class: 'btn sm seal',
+              style: { margin: '0 12px 8px 94px' },
+              onclick: (e) => {
+                e.stopPropagation();
+                const res = unlockPetWithCoins(id);
+                if (res.ok) {
+                  sfx.coin && sfx.coin();
+                  setActivePetId(id);
+                  if (game.aq && game.aq.refreshPet) game.aq.refreshPet();
+                  ui.toast(zh ? `🪙 已领养 ${def.zh}！` : `🪙 Adopted ${def.en}!`);
+                  paintCards();
+                  renderLedger();
+                } else {
+                  sfx.wrong && sfx.wrong();
+                  ui.toast(zh ? `金币不足，需要 ${def.coins}` : `Need ${def.coins} coins`, { tone: 'bad' });
+                }
+              }
+            }, zh ? `🪙 ${def.coins} 金币立即领养` : `🪙 Adopt for ${def.coins}`);
+            list.append(buy);
+          }
+        }
+      };
+      paintCards();
+
+      const wrapClose = () => {
+        live = false;
+        if (raf) cancelAnimationFrame(raf);
+        disposeBuilt();
+        cvs.removeEventListener('pointerdown', onDown);
+        cvs.removeEventListener('pointermove', onMove);
+        cvs.removeEventListener('pointerup', onUp);
+        cvs.removeEventListener('pointercancel', onUp);
+      };
+      wardCleanup = wrapClose;
+    }, { wide: true, onClose: () => { if (typeof wardCleanup === 'function') wardCleanup(); } });
+  };
   /* Unified 2-Tab Gear & Tackle Hub ("渔具中心": [🎒 我的渔具 | 🏪 渔具商店] × 7 categories).
      Every gear entry point across HUD, rod break-offs, top-ups & tutorials routes here! */
   ui.armory = (tabOrOpts = 'mine', cat = 'all') => {
@@ -2654,6 +2897,14 @@ export function createUI(game, engine) {
             openPhotoMode({ game, ui, context: { source: 'aquarium' } });
           }
         }, zh ? '📸 纪念摄影' : '📸 Photo'),
+        !isFastProbeMode() && h('button', {
+          type: 'button',
+          class: 'btn sm jade aq-pet-btn',
+          onclick: () => {
+            sfx.click && sfx.click();
+            ui.openPetWardrobe();
+          }
+        }, zh ? '🐾 萌宠换装' : '🐾 Pets'),
         h('button', {
           type: 'button',
           class: 'btn sm seal',
@@ -2775,7 +3026,82 @@ export function createUI(game, engine) {
         return out;
       }
 
+      let aqRowsPaintSeq = 0;
+      function buildAqRowEl([i, c]) {
+        const isFish = c.kind === 'fish';
+        const sp = SPECIES[c.id] || SPECIES.crucian;
+        const nm = isFish ? L(sp) : L(SPECIALS.shiba);
+        const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
+        const isSalt = isFish && isSaltwaterFish(c.id);
+        return h('div', {
+          class: `aq-row ${focusedNow ? 'focused' : ''}`,
+          onclick: () => {
+            if (!isFish || !game.aq || !game.aq.focusFish) return;
+            sfx.click();
+            const targetMode = c.guarded ? 'tank' : 'pond';
+            const targetWater = isSalt ? 'salt' : 'fresh';
+            if (game.aq.getSceneMode && game.aq.getSceneMode() !== targetMode && game.aq.setSceneMode) {
+              profile.settings.aqMode = targetMode;
+              game.aq.setSceneMode(targetMode);
+            }
+            if (game.aq.getWaterType && game.aq.getWaterType() !== targetWater && game.aq.setWaterType) {
+              profile.settings.aqWater = targetWater;
+              game.aq.setWaterType(targetWater, { walkIn: false });
+            }
+            save();
+            game.aq.focusFish(focusedNow ? null : c);
+            paint();
+          }
+        },
+          isFish ? h('img', { src: thumb(sp.look), alt: '', loading: 'lazy', decoding: 'async' }) : h('div', { class: 'shiba' }, '柴'),
+          h('div', {},
+            h('div', { class: 't' }, nm,
+              c.guarded && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '巨缸保护中' : 'Protected'),
+              focusedNow && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '特写中' : 'Tracking'),
+              isPrimeCatch(c) && !c.guarded && h('span', { class: 'aq-tag plain' }, zh ? '👑 大物' : '👑 Prime')),
+            h('div', { class: 's' }, (() => {
+              const wNum = Number(c.weightKg) || 0;
+              const wTxt = wNum >= 100 ? wNum.toFixed(1) : wNum.toFixed(2);
+              return isFish ? `${wTxt} kg · Fida ${c.q ?? '-'}` : `${wTxt} kg`;
+            })())),
+          h('div', { class: 'b' },
+            isFish && h('button', {
+              class: `btn ${c.guarded ? '' : 'jade'}`,
+              title: c.guarded
+                ? (zh ? '解除保护，放回院子露天私家鱼塘' : 'Move back to outdoor pond')
+                : (zh ? '移入客厅室内生态巨缸重点保护（防偷防炸）' : 'Move into Indoor Giant Tank (protected from raids)'),
+              onclick: async (e) => {
+                e.stopPropagation();
+                const wantOn = !c.guarded;
+                if (wantOn && tankAll.length >= maxSlots) {
+                  sfx.wrong && sfx.wrong();
+                  ui.toast(zh ? `室内生态巨缸保护位已满（${tankAll.length}/${maxSlots}），多解锁图鉴可扩容，或先将缸内其他鱼移回私家鱼塘。` : `Indoor Giant Tank slots full (${tankAll.length}/${maxSlots}).`);
+                  return;
+                }
+                if (game.social && game.social.toggleGuard) {
+                  const ok = await game.social.toggleGuard(c, wantOn);
+                  if (!ok) return;
+                }
+                c.guarded = wantOn;
+                save();
+                sfx.splash(0.28);
+                game.aq.fill(profile.aquarium);
+                ui.toast(wantOn
+                  ? (zh ? `已将【${nm}】移入室内生态巨缸保护（防偷防炸）！` : `Moved ${nm} into Indoor Giant Tank!`)
+                  : (zh ? `已将【${nm}】移回院子露天私家鱼塘！` : `Moved ${nm} to Private Courtyard Pond!`));
+                paint();
+              }
+            }, c.guarded ? (zh ? '移回鱼塘' : 'To Pond') : (zh ? '移入巨缸保护' : 'Protect in Tank')),
+            isFish && h('button', { class: 'btn', onclick: (e) => {
+              e.stopPropagation();
+              if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
+              profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
+            } }, at.feed),
+            h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release)));
+      }
+
       function renderRowsOnly() {
+        const mySeq = ++aqRowsPaintSeq;
         rowsHost.innerHTML = '';
         const visibleEntries = computeFilteredEntries();
         if (!visibleEntries.length) {
@@ -2788,77 +3114,24 @@ export function createUI(game, engine) {
               : (zh ? '钓到中意的大鱼，在过秤单点「养进鱼塘」就会养在这里！' : 'Keep prized catches on the weigh slip to stock your pond!')
           )));
         } else {
-          for (const [i, c] of visibleEntries) {
-            const isFish = c.kind === 'fish';
-            const sp = SPECIES[c.id] || SPECIES.crucian;
-            const nm = isFish ? L(sp) : L(SPECIALS.shiba);
-            const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
-            const isSalt = isFish && isSaltwaterFish(c.id);
-            rowsHost.append(h('div', {
-              class: `aq-row ${focusedNow ? 'focused' : ''}`,
-              onclick: () => {
-                if (!isFish || !game.aq || !game.aq.focusFish) return;
-                sfx.click();
-                const targetMode = c.guarded ? 'tank' : 'pond';
-                const targetWater = isSalt ? 'salt' : 'fresh';
-                if (game.aq.getSceneMode && game.aq.getSceneMode() !== targetMode && game.aq.setSceneMode) {
-                  profile.settings.aqMode = targetMode;
-                  game.aq.setSceneMode(targetMode);
-                }
-                if (game.aq.getWaterType && game.aq.getWaterType() !== targetWater && game.aq.setWaterType) {
-                  profile.settings.aqWater = targetWater;
-                  game.aq.setWaterType(targetWater, { walkIn: false });
-                }
-                save();
-                game.aq.focusFish(focusedNow ? null : c);
-                paint();
-              }
-            },
-              isFish ? h('img', { src: thumb(sp.look), alt: '' }) : h('div', { class: 'shiba' }, '柴'),
-              h('div', {},
-                h('div', { class: 't' }, nm,
-                  c.guarded && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '巨缸保护中' : 'Protected'),
-                  focusedNow && h('span', { class: 'aq-tag' }, h('i', { class: 'sl-jade-dot sm', 'aria-hidden': 'true' }), zh ? '特写中' : 'Tracking'),
-                  isPrimeCatch(c) && !c.guarded && h('span', { class: 'aq-tag plain' }, zh ? '👑 大物' : '👑 Prime')),
-                h('div', { class: 's' }, (() => {
-                  const wNum = Number(c.weightKg) || 0;
-                  const wTxt = wNum >= 100 ? wNum.toFixed(1) : wNum.toFixed(2);
-                  return isFish ? `${wTxt} kg · Fida ${c.q ?? '-'}` : `${wTxt} kg`;
-                })())),
-              h('div', { class: 'b' },
-                isFish && h('button', {
-                  class: `btn ${c.guarded ? '' : 'jade'}`,
-                  title: c.guarded
-                    ? (zh ? '解除保护，放回院子露天私家鱼塘' : 'Move back to outdoor pond')
-                    : (zh ? '移入客厅室内生态巨缸重点保护（防偷防炸）' : 'Move into Indoor Giant Tank (protected from raids)'),
-                  onclick: async (e) => {
-                    e.stopPropagation();
-                    const wantOn = !c.guarded;
-                    if (wantOn && tankAll.length >= maxSlots) {
-                      sfx.wrong && sfx.wrong();
-                      ui.toast(zh ? `室内生态巨缸保护位已满（${tankAll.length}/${maxSlots}），多解锁图鉴可扩容，或先将缸内其他鱼移回私家鱼塘。` : `Indoor Giant Tank slots full (${tankAll.length}/${maxSlots}).`);
-                      return;
-                    }
-                    if (game.social && game.social.toggleGuard) {
-                      const ok = await game.social.toggleGuard(c, wantOn);
-                      if (!ok) return;
-                    }
-                    c.guarded = wantOn;
-                    save();
-                    sfx.splash(0.28);
-                    game.aq.fill(profile.aquarium);
-                    ui.toast(wantOn
-                      ? (zh ? `已将【${nm}】移入室内生态巨缸保护（防偷防炸）！` : `Moved ${nm} into Indoor Giant Tank!`)
-                      : (zh ? `已将【${nm}】移回院子露天私家鱼塘！` : `Moved ${nm} to Private Courtyard Pond!`));
-                    paint();
-                  }
-                }, c.guarded ? (zh ? '移回鱼塘' : 'To Pond') : (zh ? '移入巨缸保护' : 'Protect in Tank')),
-                isFish && h('button', { class: 'btn', onclick: (e) => {
-                  e.stopPropagation();
-                  if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
-                  profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
-                } }, at.feed),
-                h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release))));
+          const fastProbe = typeof window !== 'undefined' && (
+            window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
+          );
+          const firstBatch = fastProbe ? visibleEntries.length : Math.min(14, visibleEntries.length);
+          const frag0 = document.createDocumentFragment();
+          for (let k = 0; k < firstBatch; k++) frag0.append(buildAqRowEl(visibleEntries[k]));
+          rowsHost.append(frag0);
+          if (firstBatch < visibleEntries.length && typeof window !== 'undefined') {
+            let cursor = firstBatch;
+            const pumpMore = () => {
+              if (mySeq !== aqRowsPaintSeq || !rowsHost.isConnected) return;
+              const end = Math.min(cursor + 20, visibleEntries.length);
+              const frag = document.createDocumentFragment();
+              for (; cursor < end; cursor++) frag.append(buildAqRowEl(visibleEntries[cursor]));
+              rowsHost.append(frag);
+              if (cursor < visibleEntries.length) window.requestAnimationFrame(pumpMore);
+            };
+            window.requestAnimationFrame(pumpMore);
           }
         }
         if (!inTank && profile.dead && profile.dead.length) {
@@ -3141,6 +3414,11 @@ export function createUI(game, engine) {
   bus.on('pass', () => { ui.toast(T().toasts.pass); });
   bus.on('dynamite', () => renderRail());
   bus.on('achievement', (a) => { ui.toast(T().toasts.achievement(L(a))); });
+  bus.on('pet-unlocked', (id) => {
+    const def = PET_COMPANIONS[id];
+    if (!def) return;
+    ui.toast(zhNow() ? `🐾 新伙伴解锁：${def.zh}` : `🐾 Companion unlocked: ${def.en}`);
+  });
   bus.on('blast', (dead) => { ui.toast(T().toasts.blast(dead.length)); renderRail(); renderLedger(); });
   bus.on('spot-loaded', (payload) => {
     const spotId = payload && payload.spot ? payload.spot.id : (game.spotDef && game.spotDef.id);
@@ -3268,7 +3546,7 @@ export function createUI(game, engine) {
   const besideNamed = (id, gap = 12) => (c, w, hh, tk) => { const f = tk.find((r) => r.id === id); return f ? { x: f.r + gap, y: c.H - c.pad - hh } : null; };
   // the fish bar: dead centre at the top if the corners leave room, else under them. On a
   // phone the fight lives at the bottom, so it sits on top of the instrument strip instead.
-  layout.add({ el: fishbar, rank: () => (portraitNow() ? -2 : 0), when: () => fishbar.classList.contains('on'),
+  layout.add({ el: fishbar, rank: () => (portraitNow() ? -2 : 1), when: () => fishbar.classList.contains('on'),
     // on a phone or compact height it takes the width of the clearest open stretch
     fit: (c, el, tk) => {
       let w = 0;
@@ -3292,12 +3570,19 @@ export function createUI(game, engine) {
       if (el._w !== w) { el.style.width = w ? `${w}px` : ''; el._w = w; }
     },
     places: [
+    (c, w, hh, tk) => {
+      const f = tk.find((r) => r.id === 'fight');
+      if (f && f.y - hh - 8 >= c.topB + 8) return centred(c, f.y - hh - 8, w, hh, tk.concat(c.crit));
+      return null;
+    },
     (c, w, hh, tk) => (hud.classList.contains('mobile-compact') && portraitNow()
       ? (scanClearBand(c, w, hh, tk.concat(c.crit), c.pad, c.H - c.pad - hh, 4)
         || scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.pad + hh + 64, step: 4 }))
       : null),
     (c, w, hh, tk) => { const f = portraitNow() && tk.find((r) => r.id === 'fight'); return f ? centred(c, f.y - hh - 8, w, hh, tk.concat(c.crit)) : null; },
     (c, w, hh, tk) => { const f = portraitNow() && tk.find((r) => r.id === 'fight'); return f ? centred(c, f.b + 8, w, hh, tk.concat(c.crit)) : null; },
+    (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
+    (c, w, hh, tk) => scanClearBand(c, w, hh, tk.concat(c.crit), below(c), c.H - c.pad - hh, 6),
     (c, w, hh, tk) => { const q = centred(c, c.pad, w, hh, tk.concat(c.crit)); return q && Math.abs(q.x + w / 2 - c.W / 2) < 40 ? q : null; },
     (c, w, hh, tk) => centred(c, below(c), w, hh, tk.concat(c.crit)),
     (c, w, hh, tk) => centred(c, c.tlB + 8, w, hh, tk.concat(c.crit)),
@@ -3335,8 +3620,8 @@ export function createUI(game, engine) {
     (c, w, hh) => ({ x: c.pad, y: c.H - c.pad - hh })] });
   // the instrument card: bottom left; else down the left side; else anywhere clear
   layout.add({ el: fight, when: () => fight.classList.contains('on'),
-    // claims its bottom-left corner before fishbar so the two never collide on short landscape
-    rank: () => -1,
+    // landscape: fight claims the lower-center cockpit before fishbar docks 8px above it
+    rank: () => (portraitNow() ? -1 : -2),
     manual: (c, el) => mobRig.manualRect ? mobRig.manualRect('fight', c, el) : null,
     // in the bottom strip it is as wide as the window allows, and the dock is hidden by then
     fit: (c, el, tk) => {
@@ -3354,15 +3639,30 @@ export function createUI(game, engine) {
     },
     places: [
     (c, w, hh, tk) => {
+      if (!(portraitNow() && mobRig.isActive())) return null;
+      const fb = tk.find((r) => r.id === 'fishbar');
+      if (!fb) return null;
+      const y = Math.max(c.tlB + 12, fb.b + 10);
+      if (y + hh > c.H - c.pad) return null;
+      return { x: c.pad, y };
+    },
+    (c, w, hh, tk) => {
       if (portraitNow() && mobRig.isActive()) {
         const ml = tk.find((r) => r.id === 'mobleft');
         const mr = tk.find((r) => r.id === 'br');
         const topY = Math.min(ml ? ml.y : c.H, mr ? mr.y : c.H);
         const y = Math.max(below(c), topY - hh - 8);
-        const r = rect(c.pad, y, w, hh);
-        if (!tk.concat(c.crit).some((o) => overlaps(r, o))) return { x: c.pad, y };
+        return { x: c.pad, y };
       }
       return null;
+    },
+    (c, w, hh, tk) => {
+      if (portraitNow() || hud.classList.contains('mobile-compact') || c.H < 560) return null;
+      const obs = tk.concat(c.crit);
+      const b = tk.find((r) => r.id === 'bc');
+      const y = b ? b.y - hh - 8 : Math.max(below(c) + 8, c.H - c.pad - hh - 72);
+      if (y < c.topB + 8) return null;
+      return centred(c, y, w, hh, obs);
     },
     (c, w, hh, tk) => {
       const y = c.H - c.pad - hh;
@@ -3433,7 +3733,7 @@ export function createUI(game, engine) {
     scanCentred] });
   /* the hint stack: the free stretch along the bottom nearest the middle, as wide as that
      stretch allows; if the fish is down there, the top of the screen under the corners */
-  layout.add({ el: bc, rank: () => 2, when: () => !!(hint.firstChild || !reelbox.classList.contains('hidden') || flyMeter.classList.contains('on')),
+  layout.add({ el: bc, rank: () => (!portraitNow() && !hud.classList.contains('mobile-compact') && (root.clientHeight || engine.height) >= 560 ? -3 : 2), when: () => !!(hint.firstChild || !reelbox.classList.contains('hidden') || flyMeter.classList.contains('on')),
     fit: (c, el, tk) => {
       // as wide as the widest free stretch among the bands it is about to try, so that it
       // always fits one of them rather than ending up over the corners
@@ -3465,7 +3765,7 @@ export function createUI(game, engine) {
       (c, w, hh, tk) => { const x = Math.max(c.pad, c.W - c.pad - c.railW - w), y = c.H - c.pad - hh; return !tk.concat(c.crit).some((o) => overlaps(rect(x, y, w, hh), o)) ? { x, y } : null; },
       (c, w, hh, tk) => { const b2 = tk.find((r) => r.id === 'br' || r.id === 'fight'); return { x: Math.max(c.pad, (c.W - w) / 2), y: b2 ? Math.max(c.pad, b2.y - hh - 8) : c.H - c.pad - hh }; }] });
   // toasts: under the top furniture (and under the fish bar when that is up), strictly avoiding PiP & target
-  layout.add({ el: toasts, rank: () => 5, when: () => toasts.children.length > 0 && !(hud.classList.contains('fighting') && (hud.classList.contains('narrow') || hud.classList.contains('short-landscape'))),
+  layout.add({ el: toasts, rank: () => 5, when: () => toasts.children.length > 0 && !hud.classList.contains('fighting'),
     fit: (c, el) => {
       while (el.children.length > 2) el.firstElementChild.remove();
       const mw = Math.round(Math.min(c.W <= 420 ? 196 : (c.H <= 500 ? 228 : 390), c.W - 2 * c.pad));
@@ -3496,7 +3796,8 @@ export function createUI(game, engine) {
       }
       return best;
     },
-    (c, w, hh) => ({ x: Math.max(c.pad, (c.W - w) / 2), y: c.pad })] });
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: false, yMin: c.pad, yMax: c.H - c.pad, step: 4 }),
+    (c, w, hh, tk) => scanEdgeSlot(c, w, hh, tk.concat(c.crit), { preferRight: true, yMin: c.pad, yMax: c.H - c.pad, step: 4 })] });
   // a new window size is a fresh start: every piece picks again from the top of its list
   window.addEventListener('resize', () => {
     signal._sw = 0;
@@ -3557,6 +3858,7 @@ export function createUI(game, engine) {
     const revealingNow = game.state === 'reveal' || !!(playing && m && m.state === 'landing');
     const touchNow = !!game.input.touch;
     setCls(hud, 'calm-wait', calmWait);
+    setCls(hud, 'hud-focus-cast', !!(playing && m && m.state !== 'ready'));
     setCls(hud, 'fighting', fightingNow);
     setCls(hud, 'land-focus', !!(fightingNow && m && m.fight && m.fight.canLand));
     setCls(hud, 'revealing', revealingNow);

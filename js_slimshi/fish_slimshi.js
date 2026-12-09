@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, seeded } from './core_slimshi.js';
 import { SEAFOOD_LOOKS, buildSeafood } from './seafood_slimshi.js';
-import { applyOptionalCustomStem, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem, shouldSkipOptionalHDMaps } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex, customTexRecord, FISH_SKIN_MAP, hasOptionalCustomStem, shouldSkipOptionalHDMaps } from './customtex_slimshi.js';
 
 const FIN_RAYS_STEM = 'fish_fin_membrane_rays';
 const FIN_NORMAL_STEM = 'fish_fin_rays_normal_map';
@@ -17,6 +17,18 @@ const FINE_SCALE_NORMAL_STEM = 'fish_scales_fine_trout_normal_map';
 const EYE_IRIS_STEM = 'fish_eye_gold_iris_crystalline';
 const MOUTH_PALATE_STEM = 'fish_mouth_palate_cartilage';
 const BELLY_PEARL_STEM = 'fish_belly_pearlescent_ventral';
+const FIN_CUTOUT_CARP_STEM = 'fish_fin_caudal_forked_carp_cutout';
+const FIN_CUTOUT_TROUT_STEM = 'fish_fin_caudal_speckled_trout_grouper_cutout';
+const FIN_CUTOUT_PELAGIC_STEM = 'fish_fin_caudal_pelagic_lunate_sickle_cutout';
+const FIN_CUTOUT_PECTORAL_STEM = 'fish_fin_pectoral_gossamer_fan_cutout';
+const MOUTH_CYPRINID_STEM = 'fish_mouth_cyprinid_protrusible_lips_uv';
+const MOUTH_PREDATOR_STEM = 'fish_mouth_predator_toothed_jaw_gill_uv';
+const MOUTH_PALATE_NORMAL_STEM = 'fish_mouth_lips_palate_normal_map';
+const OPERCULUM_NACRE_STEM = 'fish_head_operculum_nacreous_cheek_uv';
+const OPERCULUM_PORES_NORMAL_STEM = 'fish_head_operculum_sensory_pores_normal_map';
+const IRIS_KOI_STEM = 'fish_eye_iris_koi_carp_rubygold';
+const IRIS_PELAGIC_STEM = 'fish_eye_iris_pelagic_silver_sapphire';
+const IRIS_PREDATOR_STEM = 'fish_eye_iris_predator_emerald_amber';
 
 const SPECIES_SKIN_STEMS = {
   crucian: 'skin_crucian_wild_gold',
@@ -66,10 +78,44 @@ const FINE_SCALE_LOOKS = new Set([
   'bluefin', 'skipjack', 'marlin', 'mackerel', 'yellowtail', 'sardine', 'horsemackerel',
   'seabass', 'seabream', 'grouper'
 ]);
+const CYPRINID_LIP_LOOKS = new Set([
+  'carp', 'crucian', 'koi', 'goldenkoi', 'grasscarp', 'blackcarp', 'bream',
+  'giant', 'tilapia', 'seabream', 'loach', 'catfish', 'burbot', 'bighead', 'topmouth'
+]);
+const PELAGIC_NOSE_LOOKS = new Set([
+  'bluefin', 'skipjack', 'mackerel', 'yellowtail', 'culter', 'sharpbelly',
+  'sardine', 'horsemackerel', 'marlin'
+]);
+const PREDATOR_JAW_LOOKS = new Set([
+  'bass', 'mandarin', 'grouper', 'pike', 'walleye', 'perch', 'snakehead',
+  'rainbow', 'browntrout', 'char', 'salmon', 'seabass', 'hairtail'
+]);
+const SALMONID_JAW_LOOKS = new Set(['rainbow', 'browntrout', 'char', 'salmon']);
+
+function anatomyGuildOf(lookId) {
+  if (PELAGIC_NOSE_LOOKS.has(lookId)) return 'pelagic';
+  if (PREDATOR_JAW_LOOKS.has(lookId)) return 'predator';
+  return 'cyprinid';
+}
+function irisStemFor(lookId) {
+  const g = anatomyGuildOf(lookId);
+  if (g === 'pelagic') return IRIS_PELAGIC_STEM;
+  if (g === 'predator') return IRIS_PREDATOR_STEM;
+  return IRIS_KOI_STEM;
+}
+function mouthUvStemFor(lookId) {
+  return anatomyGuildOf(lookId) === 'predator' ? MOUTH_PREDATOR_STEM : MOUTH_CYPRINID_STEM;
+}
+function finCutoutStemFor(lookId, spiny) {
+  if (PELAGIC_NOSE_LOOKS.has(lookId)) return FIN_CUTOUT_PELAGIC_STEM;
+  if (PREDATOR_JAW_LOOKS.has(lookId) || SALMONID_JAW_LOOKS.has(lookId)) return FIN_CUTOUT_TROUT_STEM;
+  if (!spiny) return FIN_CUTOUT_PECTORAL_STEM;
+  return FIN_CUTOUT_CARP_STEM;
+}
 
 function resolveOptionalStem(raw) {
   if (!raw) return null;
-  const clean = String(raw).replace(/\.jpg$/i, '').replace(/_slimshi$/i, '');
+  const clean = String(raw).replace(/\.(jpg|png)$/i, '').replace(/_slimshi$/i, '');
   if (hasOptionalCustomStem(clean)) return clean;
   return null;
 }
@@ -240,8 +286,18 @@ function queueLookTextureRequests(lookId) {
   if (bellyStem && !skipOptional) {
     customTexRecord(`${bellyStem}_slimshi.jpg`, { srgb: true });
   }
-  const irisStem = resolveOptionalStem(EYE_IRIS_STEM);
-  if (irisStem) customTexRecord(`${irisStem}_slimshi.jpg`, { srgb: true, clampEdge: true });
+  const irisStem = resolveOptionalStem(irisStemFor(k)) || resolveOptionalStem(EYE_IRIS_STEM);
+  if (irisStem) customTexRecord(irisStem, { srgb: true, clampEdge: true });
+  const finCut = resolveOptionalStem(finCutoutStemFor(k, false)) || resolveOptionalStem(finCutoutStemFor(k, true));
+  if (finCut) customTexRecord(finCut, { srgb: true, clampEdge: true });
+  const mouthStem = resolveOptionalStem(mouthUvStemFor(k));
+  if (mouthStem) customTexRecord(mouthStem, { srgb: true });
+  const nacreStem = resolveOptionalStem(OPERCULUM_NACRE_STEM);
+  if (nacreStem) customTexRecord(nacreStem, { srgb: true });
+  const palateNrm = resolveOptionalStem(MOUTH_PALATE_NORMAL_STEM);
+  if (palateNrm) customNormalTex(palateNrm, { clampEdge: true });
+  const poreNrm = resolveOptionalStem(OPERCULUM_PORES_NORMAL_STEM);
+  if (poreNrm) customNormalTex(poreNrm, { clampEdge: true });
 }
 
 export function preloadSpotFishAssets(lookIds = []) {
@@ -1365,6 +1421,134 @@ function paintSkin(id, L, variant = 0) {
     if (gRec.loaded) fuseGill(gRec.tex);
     else if (!gRec.failed) gRec.clones.push(fuseGill);
   }
+  // Pack 18/19: nacreous operculum cheek UV + sensory-pore normal fused into the gill-plate region
+  const nacreStem = resolveOptionalStem(OPERCULUM_NACRE_STEM);
+  if (nacreStem) {
+    out.pendingEnhancements++;
+    const nRec = customTexRecord(nacreStem, { srgb: true });
+    const fuseNacre = (nTex) => {
+      if (out.nacreFused || !nTex || !nTex.image) return;
+      const taskKey = `skin:${key}:nacre`;
+      const runFuseNacreTask = createQueuedRowTask({
+        key: taskKey,
+        rowsPerSlice: Math.max(2, Math.floor(H / 30)),
+        init() {
+          if (out.nacreFused || !nTex || !nTex.image) return { totalRows: 0 };
+          out.nacreFused = true;
+          const nc = document.createElement('canvas'); nc.width = 256; nc.height = 256;
+          const ng = nc.getContext('2d', { willReadFrequently: true });
+          ng.drawImage(nTex.image, 0, 0, 256, 256);
+          const nd = ng.getImageData(0, 0, 256, 256).data;
+          let nMean = 0;
+          for (let i = 0; i < nd.length; i += 4) nMean += 0.299 * nd[i] + 0.587 * nd[i + 1] + 0.114 * nd[i + 2];
+          nMean /= (256 * 256);
+          return {
+            totalRows: H,
+            nd,
+            nMean,
+            cImg: g.getImageData(0, 0, W, H),
+            bImg: bg.getImageData(0, 0, W, H),
+            x0: Math.floor(W * 0.70),
+            x1: Math.floor(W * 0.94)
+          };
+        },
+        stepRow(state, y) {
+          const cd = state.cImg.data;
+          const bd = state.bImg.data;
+          const v = y / H;
+          const vr = v > 0.5 ? 1 - v : v;
+          if (vr < PLs.vLo - 0.02 || vr > PLs.vHi + 0.04) return;
+          const { m, p: pp } = PLs.at(clamp(vr, PLs.vLo, PLs.vHi));
+          const mv = smooth01(PLs.vLo - 0.02, PLs.vLo + 0.03, vr) * (1 - smooth01(PLs.vHi - 0.02, PLs.vHi + 0.04, vr));
+          const ty = clamp(Math.floor(((vr - PLs.vLo) / Math.max(1e-4, PLs.vHi - PLs.vLo)) * 255), 0, 255);
+          for (let x = state.x0; x <= state.x1; x++) {
+            const u = x / W;
+            if (u < m - 0.02 || u > pp + 0.04) continue;
+            const mu = smooth01(m - 0.012, m + 0.018, u) * (1 - smooth01(pp - 0.01, pp + 0.04, u));
+            const w = mv * mu;
+            if (w <= 0.01) continue;
+            const tx = clamp(Math.floor(((u - m) / Math.max(1e-4, pp - m)) * 255), 0, 255);
+            const so = (ty * 256 + tx) * 4;
+            const o = (y * W + x) * 4;
+            const nr = state.nd[so], ng0 = state.nd[so + 1], nb = state.nd[so + 2];
+            const lum = 0.299 * nr + 0.587 * ng0 + 0.114 * nb;
+            const wEff = w * (1 - smooth01(0.82, 0.90, u)) * 0.55;
+            const dl = clamp((lum - state.nMean) * 0.16 * wEff, -10, 14);
+            const cK = 0.12 * wEff;
+            cd[o] = clamp(cd[o] + dl + (nr - lum) * cK, 0, 255);
+            cd[o + 1] = clamp(cd[o + 1] + dl + (ng0 - lum) * cK, 0, 255);
+            cd[o + 2] = clamp(cd[o + 2] + dl + (nb - lum) * cK, 0, 255);
+            const bv = clamp(bd[o] + (lum - state.nMean) * 0.18 * wEff, 0, 255);
+            bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
+          }
+        },
+        finish(state) {
+          g.putImageData(state.cImg, 0, 0);
+          bg.putImageData(state.bImg, 0, 0);
+          out.pendingEnhancements = Math.max(0, out.pendingEnhancements - 1);
+          queueNormalRebuild();
+          out.map.needsUpdate = true;
+          out.bump.needsUpdate = true;
+          if (out.normalReady) out.normal.needsUpdate = true;
+        }
+      });
+      if (deferFishAssetMutations) {
+        if (out._nacreFuseQueued) return;
+        out._nacreFuseQueued = true;
+        if (deferredFishAssetTaskKeys.has(taskKey)) return;
+        deferredFishAssetTaskKeys.add(taskKey);
+        deferredFishAssetTasks.push({
+          key: taskKey,
+          step(deadline) {
+            const done = runFuseNacreTask.step(deadline);
+            if (done !== false) out._nacreFuseQueued = false;
+            return done;
+          }
+        });
+        return;
+      }
+      runFuseNacreTask.step(Number.POSITIVE_INFINITY);
+    };
+    if (nRec.loaded) fuseNacre(nRec.tex);
+    else if (!nRec.failed) nRec.clones.push(fuseNacre);
+  }
+  const poreStem = resolveOptionalStem(OPERCULUM_PORES_NORMAL_STEM);
+  if (poreStem) {
+    out.pendingEnhancements++;
+    const pRec = customTexRecord(poreStem, { srgb: false });
+    const fusePores = (pTex) => {
+      if (out.poresFused || !pTex || !pTex.image) return;
+      out.poresFused = true;
+      const pc = document.createElement('canvas'); pc.width = 256; pc.height = 256;
+      const pg = pc.getContext('2d', { willReadFrequently: true });
+      pg.drawImage(pTex.image, 0, 0, 256, 256);
+      const pd = pg.getImageData(0, 0, 256, 256).data;
+      const bImg = bg.getImageData(0, 0, W, H);
+      const bd = bImg.data;
+      for (let y = 0; y < H; y++) {
+        const v = y / H;
+        const vr = v > 0.5 ? 1 - v : v;
+        if (vr < PLs.vLo - 0.02 || vr > PLs.vHi + 0.05) continue;
+        const ty = clamp(Math.floor(((vr - PLs.vLo) / Math.max(1e-4, PLs.vHi - PLs.vLo)) * 255), 0, 255);
+        for (let x = Math.floor(W * 0.70); x <= Math.floor(W * 0.94); x++) {
+          const tx = clamp(Math.floor(((x / W - 0.70) / 0.24) * 255), 0, 255);
+          const so = (ty * 256 + tx) * 4;
+          const o = (y * W + x) * 4;
+          const nx = pd[so] - 128, ny = pd[so + 1] - 128;
+          const rel = clamp((nx + ny) * 0.12, -18, 18);
+          const bv = clamp(bd[o] + rel, 0, 255);
+          bd[o] = bv; bd[o + 1] = bv; bd[o + 2] = bv;
+        }
+      }
+      bg.putImageData(bImg, 0, 0);
+      out.pendingEnhancements = Math.max(0, out.pendingEnhancements - 1);
+      queueNormalRebuild();
+      out.bump.needsUpdate = true;
+      if (out.normalReady) out.normal.needsUpdate = true;
+    };
+    if (pRec.loaded) fusePores(pRec.tex);
+    else if (!pRec.failed) pRec.clones.push(fusePores);
+  }
   // Auto-detect optional pearlescent ventral belly scale detail (fish_belly_pearlescent_ventral_slimshi)
   const bellyStem = L.scale > 0 && !shouldSkipOptionalHDMaps() ? resolveOptionalStem(BELLY_PEARL_STEM) : null;
   if (bellyStem) {
@@ -1464,8 +1648,8 @@ function paintSkin(id, L, variant = 0) {
 /* Fin membrane in the fin's polar space: u runs from the root (0) out to the edge (1), v
    across the rays. Rays are bony lines that branch and are segmented; the membrane between
    them is thin, lighter and more transparent toward the edge, with a ragged margin. */
-function finTexture(color, alpha, spiny = false, edge = false) {
-  const key = `fin-${color}-${alpha}-${spiny}-${edge}`;
+function finTexture(color, alpha, spiny = false, edge = false, cutStem = null) {
+  const key = `fin-${color}-${alpha}-${spiny}-${edge}-${cutStem || 'base'}`;
   if (skinCache.has(key)) return skinCache.get(key);
   const S = fishFinResolution();
   const c = document.createElement('canvas'); c.width = c.height = S;
@@ -1597,10 +1781,10 @@ function finTexture(color, alpha, spiny = false, edge = false) {
   const finBump = new THREE.CanvasTexture(bc);
   finBump.anisotropy = fishFastPath() ? 2 : 4; finBump.userData.shared = true;
   t.userData.finBump = finBump;
-  // Auto-detect optional high-res fin membrane & ray detail texture (fish_fin_membrane_rays_slimshi)
-  const finStem = resolveOptionalStem(FIN_RAYS_STEM);
+  // Fuse Pack 17 species fin cutout (gossamer rays) or fallback fish_fin_membrane_rays
+  const finStem = resolveOptionalStem(cutStem) || resolveOptionalStem(FIN_RAYS_STEM);
   if (finStem) {
-    const fRec = customTexRecord(`${finStem}_slimshi.jpg`, { srgb: true });
+    const fRec = customTexRecord(finStem, { srgb: true, clampEdge: true });
     const fuseFin = (fTex) => {
       if (t.userData.finCustomFused || !fTex || !fTex.image) return;
       const taskKey = `fin:${key}:body`;
@@ -1625,9 +1809,14 @@ function finTexture(color, alpha, spiny = false, edge = false) {
           fg.drawImage(fTex.image, 0, 0, S, S);
           fg.restore();
           const fd = fg.getImageData(0, 0, S, S).data;
-          let fMean = 0;
-          for (let i = 0; i < fd.length; i += 4) fMean += 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
-          fMean /= (S * S);
+          let fMean = 0, fCount = 0;
+          for (let i = 0; i < fd.length; i += 4) {
+            const lum = 0.299 * fd[i] + 0.587 * fd[i + 1] + 0.114 * fd[i + 2];
+            if (lum < 14) continue;
+            fMean += lum;
+            fCount++;
+          }
+          fMean = fCount > 0 ? fMean / fCount : 128;
           return {
             totalRows: S,
             fd,
@@ -1645,11 +1834,12 @@ function finTexture(color, alpha, spiny = false, edge = false) {
             if (cd[i + 3] < 4) continue;
             const fr = state.fd[i], fg2 = state.fd[i + 1], fb = state.fd[i + 2];
             const lum = 0.299 * fr + 0.587 * fg2 + 0.114 * fb;
-            const dl = clamp((lum - state.fMean) * 0.36, -22, 28);
-            const cK = 0.14;
-            cd[i] = clamp(cd[i] + dl + (fr - lum) * cK, 0, 255);
-            cd[i + 1] = clamp(cd[i + 1] + dl + (fg2 - lum) * cK, 0, 255);
-            cd[i + 2] = clamp(cd[i + 2] + dl + (fb - lum) * cK, 0, 255);
+            if (lum < 14) continue; // skip #000000 cutout backdrop
+            const dl = clamp((lum - state.fMean) * 0.42, -20, 32);
+            const cK = 0.22;
+            cd[i] = clamp(cd[i] * 0.72 + fr * 0.28 + dl * 0.45 + (fr - lum) * cK, 0, 255);
+            cd[i + 1] = clamp(cd[i + 1] * 0.72 + fg2 * 0.28 + dl * 0.45 + (fg2 - lum) * cK, 0, 255);
+            cd[i + 2] = clamp(cd[i + 2] * 0.72 + fb * 0.28 + dl * 0.45 + (fb - lum) * cK, 0, 255);
             const bv = clamp(bd[i] + (lum - state.fMean) * 0.78, 0, 255);
             bd[i] = bv;
             bd[i + 1] = bv;
@@ -1687,8 +1877,8 @@ function finTexture(color, alpha, spiny = false, edge = false) {
   return t;
 }
 
-function eyeTexture(gold = '#c9a040') {
-  const key = `eye-${gold}`;
+function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
+  const key = `eye-${gold}-${irisStemOverride || 'base'}`;
   if (skinCache.has(key)) return skinCache.get(key);
   const S = 256;
   const c = document.createElement('canvas'); c.width = c.height = S;
@@ -1758,9 +1948,9 @@ function eyeTexture(gold = '#c9a040') {
   g.fillStyle = hl2; g.beginPath(); g.arc(S * 0.64, S * 0.68, S * 0.065, 0, Math.PI * 2); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.userData.shared = true;
-  const irisStem = resolveOptionalStem(EYE_IRIS_STEM);
+  const irisStem = resolveOptionalStem(irisStemOverride) || resolveOptionalStem(EYE_IRIS_STEM);
   if (irisStem) {
-    const irisRec = customTexRecord(`${irisStem}_slimshi.jpg`, { srgb: true, clampEdge: true });
+    const irisRec = customTexRecord(irisStem, { srgb: true, clampEdge: true });
     const applyIris = (irisTex) => {
       const img = irisTex && irisTex.image;
       if (t.userData.customIrisFused || !img) return;
@@ -2402,19 +2592,6 @@ const LIP_RINGS = (() => {
   out.push([1.0, 0.42, 0.42, 0.997, 'in'], [1.0, 1.0, 1.0, 1.0, 'in']);
   return out;
 })();
-const CYPRINID_LIP_LOOKS = new Set([
-  'carp', 'crucian', 'koi', 'goldenkoi', 'grasscarp', 'blackcarp', 'bream',
-  'giant', 'tilapia', 'seabream', 'loach', 'catfish', 'burbot', 'bighead', 'topmouth'
-]);
-const PELAGIC_NOSE_LOOKS = new Set([
-  'bluefin', 'skipjack', 'mackerel', 'yellowtail', 'culter', 'sharpbelly',
-  'sardine', 'horsemackerel', 'marlin'
-]);
-const PREDATOR_JAW_LOOKS = new Set([
-  'bass', 'mandarin', 'grouper', 'pike', 'walleye', 'perch', 'snakehead',
-  'rainbow', 'browntrout', 'char', 'salmon', 'seabass', 'hairtail'
-]);
-const SALMONID_JAW_LOOKS = new Set(['rainbow', 'browntrout', 'char', 'salmon']);
 
 function lipRingPoint(L, O, M, P, cy, ri, v, lookId = '', basePt = null, prevPt = null, rictusBase = null, rictusPrev = null) {
   const [, tRing, , , kind] = LIP_RINGS[ri];
@@ -2776,7 +2953,9 @@ function swimFreq(sp) {
 }
 const DORSAL_FOLD = { long: 0.45, short: 0.8, spiny: 0.85, tuna: 1.0, sail: 1.05, rear: 0.55, small: 0.6, ribbon: 0 };
 
-function finTextureFor(L, spiny) { return finTexture(L.fin, L.finA, spiny, !!L.finEdge); }
+function finTextureFor(L, spiny, lookId = '') {
+  return finTexture(L.fin, L.finA, spiny, !!L.finEdge, finCutoutStemFor(lookId, spiny));
+}
 
 /* A cone (tooth, raker) from a base point along a direction, with its rig baked in. */
 function coneAt(base, dir, len, r, rig) {
@@ -2795,8 +2974,9 @@ function coneAt(base, dir, len, r, rig) {
   return ng;
 }
 
-function cavityTexture(L) {
-  const key = `cav-${L.mouthIn || ''}-${L.back}`;
+function cavityTexture(L, lookId = '') {
+  const mouthStem = resolveOptionalStem(mouthUvStemFor(lookId)) || resolveOptionalStem(MOUTH_PALATE_STEM);
+  const key = `cav-${L.mouthIn || ''}-${L.back}-${mouthStem || 'proc'}`;
   if (skinCache.has(key)) return skinCache.get(key);
   const W = 256, H = 128;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -2837,6 +3017,32 @@ function cavityTexture(L) {
   cavBump.wrapS = THREE.ClampToEdgeWrapping; cavBump.wrapT = THREE.RepeatWrapping;
   cavBump.userData.shared = true;
   t.userData.cavBump = cavBump;
+  if (mouthStem) {
+    const mRec = customTexRecord(mouthStem, { srgb: true });
+    const fuseMouth = (mTex) => {
+      if (t.userData.mouthFused || !mTex || !mTex.image) return;
+      t.userData.mouthFused = true;
+      g.save();
+      g.globalAlpha = 0.62;
+      g.globalCompositeOperation = 'overlay';
+      g.drawImage(mTex.image, 0, 0, W, H);
+      g.restore();
+      g.save();
+      g.globalAlpha = 0.28;
+      g.globalCompositeOperation = 'source-atop';
+      g.drawImage(mTex.image, 0, 0, W, H);
+      g.restore();
+      const shade = g.createLinearGradient(0, 0, W, 0);
+      shade.addColorStop(0, 'rgba(18,14,16,0)');
+      shade.addColorStop(0.42, 'rgba(18,14,16,0.12)');
+      shade.addColorStop(1, 'rgba(10,8,10,0.55)');
+      g.fillStyle = shade;
+      g.fillRect(0, 0, W, H);
+      t.needsUpdate = true;
+    };
+    if (mRec.loaded) fuseMouth(mRec.tex);
+    else if (!mRec.failed) mRec.clones.push(fuseMouth);
+  }
   skinCache.set(key, t);
   return t;
 }
@@ -2888,13 +3094,23 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         bodyMat.clearcoatNormalMap = scaleNormal;
         bodyMat.clearcoatNormalScale = new THREE.Vector2(detailScale * 0.45, detailScale * 0.45);
       }
+      const poreStem = resolveOptionalStem(OPERCULUM_PORES_NORMAL_STEM);
+      if (poreStem && !scaleNormalStem) {
+        bodyMat.normalMap = customNormalTex(poreStem, { repeat: [1, 1], clampEdge: true });
+        bodyMat.normalScale = new THREE.Vector2(0.18, 0.18);
+      }
       return bodyMat;
     }
     case 'finSoft':
     case 'finSpiny': {
-      const fTex = finTextureFor(L, slot === 'finSpiny');
+      const fTex = finTextureFor(L, slot === 'finSpiny', lookId);
+      const cutStem = resolveOptionalStem(finCutoutStemFor(lookId, slot === 'finSpiny'));
+      const cutMap = cutStem
+        ? customCutoutAlphaTex(cutStem, { translucency: 0.28, fallbackKind: 'fin', clampEdge: true })
+        : null;
       const finMat = swimify(new THREE.MeshPhysicalMaterial({
-        map: fTex,
+        map: cutMap || fTex,
+        color: new THREE.Color(L.fin).lerp(new THREE.Color('#fff6ea'), 0.38),
         bumpMap: fTex.userData && fTex.userData.finBump ? fTex.userData.finBump : null,
         bumpScale: 0.0045,
         transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false,
@@ -2940,6 +3156,8 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         });
         applyOptionalCustomStem(gillMat, 'bumpMap', gillStem, { srgb: false, onApply: (m) => { m.bumpScale = 0.0055; } });
       }
+      const nacreStem = resolveOptionalStem(OPERCULUM_NACRE_STEM);
+      if (nacreStem) applyOptionalCustomStem(gillMat, 'bumpMap', nacreStem, { srgb: false, onApply: (m) => { m.bumpScale = 0.0042; } });
       return gillMat;
     }
     case 'lam': {
@@ -2949,16 +3167,16 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
       return lamMat;
     }
     case 'iris': {
-      const iTex = eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040');
+      const iTex = eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(lookId));
       return swimify(new THREE.MeshPhysicalMaterial({
         map: iTex,
         bumpMap: iTex,
         bumpScale: 0.0008,
         roughness: 0.20,
-        metalness: L.gold ? 0.34 : 0.22,
+        metalness: L.gold ? 0.34 : anatomyGuildOf(lookId) === 'pelagic' ? 0.30 : 0.22,
         clearcoat: 0.45,
         clearcoatRoughness: 0.12,
-        iridescence: L.glassEye ? 0.85 : 0.18,
+        iridescence: L.glassEye ? 0.85 : anatomyGuildOf(lookId) === 'pelagic' ? 0.42 : 0.18,
         iridescenceIOR: 1.42,
         side: THREE.DoubleSide
       }), U);
@@ -3001,8 +3219,8 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
     case 'bill':
       return swimify(new THREE.MeshStandardMaterial({ color: 0x1a2236, roughness: 0.4 }), U);
     case 'cavity': {
-      const cavTex = cavityTexture(L);
-      return swimify(new THREE.MeshPhysicalMaterial({
+      const cavTex = cavityTexture(L, lookId);
+      const cavMat = swimify(new THREE.MeshPhysicalMaterial({
         map: cavTex,
         bumpMap: cavTex.userData && cavTex.userData.cavBump ? cavTex.userData.cavBump : null,
         bumpScale: 0.0008,
@@ -3012,6 +3230,14 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
         side: THREE.DoubleSide,
         envMapIntensity: 0.18
       }), U);
+      const palateNrm = resolveOptionalStem(MOUTH_PALATE_NORMAL_STEM);
+      if (palateNrm) {
+        applyOptionalCustomStem(cavMat, 'bumpMap', palateNrm, {
+          srgb: false, clampEdge: true,
+          onApply: (m) => { m.bumpScale = 0.0014; }
+        });
+      }
+      return cavMat;
     }
     case 'tongue': {
       return swimify(new THREE.MeshPhysicalMaterial({
@@ -3849,10 +4075,10 @@ export function warmFishLook(lookId, detail = 1) {
   const skin = paintSkin(k, L, 0);
   pushTex(skin.map); pushTex(skin.bump); pushTex(skin.normal);
   for (const p of tpl.parts) {
-    if (p.slot === 'finSoft') { const ft = finTextureFor(L, false); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
-    else if (p.slot === 'finSpiny') { const ft = finTextureFor(L, true); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
-    else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040'));
-    else if (p.slot === 'cavity') pushTex(cavityTexture(L));
+    if (p.slot === 'finSoft') { const ft = finTextureFor(L, false, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
+    else if (p.slot === 'finSpiny') { const ft = finTextureFor(L, true, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
+    else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(k)));
+    else if (p.slot === 'cavity') pushTex(cavityTexture(L, k));
   }
   return { lookId: k, seafood: false, textures };
 }

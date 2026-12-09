@@ -203,6 +203,13 @@ export function probeFor(style, renderer, scale = 1) {
 
 /* a placed copy of a loaded prop (shared geometry and materials); a prop that has not arrived
    is put in when it does */
+function getCachedRecBox(rec) {
+  if (!rec._unitBox && rec.scene) {
+    rec._unitBox = new THREE.Box3().setFromObject(rec.scene);
+  }
+  return rec._unitBox;
+}
+
 function prop(parent, name, x, y, z, { ry = 0, s = 1, rx = 0, rz = 0, shadow = true, fit = null } = {}) {
   const holder = new THREE.Group();
   holder.position.set(x, y, z); holder.rotation.set(rx, ry, rz); holder.scale.setScalar(s);
@@ -213,7 +220,7 @@ function prop(parent, name, x, y, z, { ry = 0, s = 1, rx = 0, rz = 0, shadow = t
     c.traverse((o) => { if (o.isMesh) { o.castShadow = shadow; o.receiveShadow = true; } });
     if (fit) {
       // scale to a wanted height (m), standing on y = 0
-      const b = new THREE.Box3().setFromObject(c);
+      const b = getCachedRecBox(rec) || new THREE.Box3().setFromObject(c);
       const k = fit / Math.max(1e-4, b.max.y - b.min.y);
       c.scale.setScalar(k); c.position.y = -b.min.y * k;
     }
@@ -232,7 +239,8 @@ export function scanInBox(name, w, h, d) {
   const rec = GLB.get(name);
   if (!rec || !rec.scene) { if (!rec) loadGLB(name); return null; }
   const c = rec.scene.clone(true);
-  const b = new THREE.Box3().setFromObject(c), sz = b.getSize(new THREE.Vector3()), ct = b.getCenter(new THREE.Vector3());
+  const b = getCachedRecBox(rec) || new THREE.Box3().setFromObject(c);
+  const sz = b.getSize(new THREE.Vector3()), ct = b.getCenter(new THREE.Vector3());
   // lay the longest horizontal side along x
   const g = new THREE.Group();
   if (sz.z > sz.x) { c.rotation.y = Math.PI / 2; const t = sz.x; sz.x = sz.z; sz.z = t; const tc = ct.x; ct.x = -ct.z; ct.z = tc; }

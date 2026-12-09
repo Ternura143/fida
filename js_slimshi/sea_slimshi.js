@@ -74,9 +74,10 @@ function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
   const mesh = new THREE.Line(geo, mat);
   mesh.frustumCulled = false;
   const pts = Array.from({ length: N }, () => new THREE.Vector3());
+  const offs = Array.from({ length: N }, () => new THREE.Vector3());
   const chord = new THREE.Vector3();
   const perp = new THREE.Vector3();
-  const goal = new THREE.Vector3();
+  const goalOff = new THREE.Vector3();
   let inited = false;
 
   function writeAttr() {
@@ -91,8 +92,10 @@ function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
 
   return {
     mesh,
+    pts,
     segs,
-    reset() { inited = false; },
+    taut: 0,
+    reset() { inited = false; this.taut = 0; for (let i = 0; i < N; i++) offs[i].set(0, 0, 0); },
     set(a, b) { this.step(a, b, 1 / 60, {}); },
     step(a, b, dt = 1 / 60, opts = {}) {
       const t = opts.time || 0;
@@ -111,40 +114,42 @@ function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
       else perp.normalize();
 
       const panicK = nervous > 0.3 ? smooth(0.3, 0.70, nervous) : 0;
+      const dropTaut = dropping ? (span >= totalLen * 0.88 ? 0.95 : smooth(totalLen * 0.68, totalLen * 0.88, span) * 0.95) : 0;
       const geomK = smooth(totalLen * 0.76, totalLen * 0.99, span);
-      const taut = clamp(Math.max(geomK, panicK, taking ? 1 : 0), 0, 1);
+      const taut = clamp(Math.max(geomK, panicK, dropTaut, taking ? 1 : 0), 0, 1);
+      this.taut = taut;
       const relax = 1 - taut * 0.94;
       const slackRatio = clamp((totalLen - Math.min(totalLen, span)) / totalLen, 0.04, 1);
 
       const sagY = dropping
-        ? (0.13 * Math.min(1, span / totalLen)) * (1 - panicK * 0.8)
+        ? (0.055 * Math.min(1, span / totalLen)) * Math.max(0, 1 - dropTaut / 0.95) * (1 - panicK * 0.8)
         : -(0.055 + 0.16 * slackRatio) * relax;
-      const driftBow = (0.065 + 0.14 * slackRatio) * relax;
-      const waveAmp = (0.024 + 0.042 * slackRatio) * relax;
-      const vibAmp = taking ? 0.0055 : (nervous > 0.3 ? 0.0038 * panicK : 0);
+      const driftBow = (0.065 + 0.14 * slackRatio) * relax * (dropping ? Math.max(0.06, 1 - dropTaut) : 1);
+      const waveAmp = (0.024 + 0.042 * slackRatio) * relax * (dropping ? Math.max(0.10, 1 - dropTaut * 0.92) : 1);
+      const vibAmp = taking ? 0.0055 : (nervous > 0.3 ? 0.0038 * panicK : (dropping && dropTaut > 0.5 ? 0.0016 * dropTaut : 0));
 
-      const kDamp = !inited ? 1 : (1 - Math.exp(-lerp(8.0, 36.0, Math.max(panicK, taking ? 1 : 0)) * Math.max(1e-3, dt)));
+      const kDamp = !inited ? 1 : (1 - Math.exp(-lerp(8.0, 36.0, Math.max(panicK, dropTaut, taking ? 1 : 0)) * Math.max(1e-3, dt)));
 
       pts[0].copy(a);
       pts[N - 1].copy(b);
       for (let i = 1; i < N - 1; i++) {
         const u = i / segs;
         const arch = Math.sin(Math.PI * u);
-        goal.lerpVectors(a, b, u);
-        goal.y += sagY * arch;
-        if (drift) goal.addScaledVector(drift, driftBow * arch);
+        goalOff.set(0, sagY * arch, 0);
+        if (drift) goalOff.addScaledVector(drift, driftBow * arch);
         const sWave = Math.sin(u * Math.PI * 2.1 - t * (2.2 + vigor * 1.5)) * waveAmp * arch;
-        goal.addScaledVector(perp, sWave);
+        goalOff.addScaledVector(perp, sWave);
         if (vibAmp > 0) {
           const tremor = Math.sin(u * Math.PI * 3.0 + t * 46.0) * Math.cos(t * 31.0 + i * 1.7) * vibAmp * arch;
-          goal.addScaledVector(perp, tremor);
-          goal.y += tremor * 0.55;
+          goalOff.addScaledVector(perp, tremor);
+          goalOff.y += tremor * 0.55;
         }
-        if (!inited) pts[i].copy(goal);
-        else pts[i].lerp(goal, kDamp);
+        if (!inited) offs[i].copy(goalOff);
+        else offs[i].lerp(goalOff, kDamp);
+        pts[i].lerpVectors(a, b, u).add(offs[i]);
       }
       inited = true;
-      mat.opacity = opacity + 0.22 * Math.max(panicK, taking ? 1 : 0);
+      mat.opacity = opacity + 0.22 * Math.max(panicK, dropTaut * 0.6, taking ? 1 : 0);
       writeAttr();
     },
     dispose() {
@@ -287,7 +292,8 @@ export function createSea(game) {
   // the circle hook rides in the bait's back, so it is parented to the bait when one is on
   const hookHolder = new THREE.Group(); hookHolder.add(rig.hook);
 
-  R.tackle = TK; R.rod = jigRod; R.line = line;
+  R.tackle = TK; R.rod = jigRod; R.line = line; R.leaderLine = leaderLine;
+  R.swivelTop = new THREE.Vector3();
   R.rigs = SEA_RIGS.slice();
   R.rig = SEA_RIGS.includes(profile.seaRig) ? profile.seaRig : 'jig';
   R.topLure = profile.seaTopLure === 'pencil' ? 'pencil' : 'popper';
@@ -788,9 +794,20 @@ export function createSea(game) {
   function entryPoint(out) {
     const tip = R.rod.tipPos;
     out.copy(tip).addScaledVector(yawDir(R.yaw, 0, W[0]), 0.25);
-    // Keep water entry safely outboard of the hull rail even if the angler looked inboard
-    const minOutX = SIDE * (HULL_HALF + 0.22);
-    if (out.x * SIDE < HULL_HALF + 0.22) out.x = minOutX;
+    // Keep water entry safely outboard of the hull rail when alongside the hull, without forcing
+    // port-rail X when already clear aft of the transom ('stern') or forward of the stem ('bow')!
+    const st = stationNow();
+    const hx = hull ? hull.position.x : 0;
+    const hz = hull ? hull.position.z : 0;
+    const lz = out.z - hz;
+    const u = (lz - HULL.Z0) / HULL.L;
+    const clearStern = st === 'stern' && (lz < HULL.Z0 - 0.78 || (lz < HULL.Z0 - 0.12 && Math.abs(out.x - hx) > 0.84));
+    const clearBow = st === 'bow' && u > 1.0;
+    if (!clearStern && !clearBow) {
+      const localHalf = (st === 'bow' && u >= 0.55 && u <= 1.0) ? HULL.beamAt(u) : HULL_HALF;
+      const reqOut = localHalf + 0.22;
+      if ((out.x - hx) * SIDE < reqOut) out.x = hx + SIDE * reqOut;
+    }
     // Real current scope: Kuroshio (0.62 m/s) leans the water entry markedly down-current!
     const curShift = 0.14 + Math.min(7.5, R.depthM * 0.032 + (R.curDriftM || 0) * 0.34);
     out.addScaledVector(R.drift, curShift);
@@ -1194,14 +1211,70 @@ export function createSea(game) {
     const top = wy - 0.08 - size * 0.12;
     b.vigor = clamp(1 - (game.time - b.born) / 420, 0.15, 1);
     b.nervous = damp(b.nervous, 0, 0.6, dt);
-    if (!b.placed) { b.pos.copy(S).add(W[10].set(0.6, 0.2, 0.3)); b.pos.y = Math.min(b.pos.y, top); b.placed = true; }
+    if (!b.placed) {
+      b.pos.copy(S).add(W[10].set(SIDE * 0.20, 0.22, -0.14));
+      b.pos.y = Math.min(b.pos.y, top - 0.16);
+      b.lookDir = b.head.clone();
+      b.placed = true;
+    }
     if (mode === 'drop') {
-      // dragged down by the back: the bait trails above the sinker, kicking to swim up
-      const want = W[10].copy(S).add(W[11].set(Math.sin(R.t * 1.7) * 0.25, LEADER * 0.82, Math.cos(R.t * 1.3) * 0.25));
-      b.vel.subVectors(want, b.pos).multiplyScalar(6);
-      b.pos.lerp(want, 1 - Math.exp(-6 * dt));
+      const sinkDepth = top - S.y;
+      const latPerp = W[12].set(-R.drift.z, 0, R.drift.x);
+      if (latPerp.lengthSq() < 1e-6) latPerp.set(0, 0, 1); else latPerp.normalize();
+      // Taut tow direction directly above & slightly up-current of the plummeting sinker S
+      const towDir = W[11].set(-R.drift.x * 0.24, 1.0, -R.drift.z * 0.24).normalize();
+      if (S.y > top - LEADER) {
+        // Phase 1 (Initial Entry 0 .. LEADER depth, S.y > top - LEADER):
+        // Dense 120g lead sinker plummets first at VMAX_LIVE while the live baitfish stays swimming
+        // naturally just below the surface (top - 0.18m, NEVER jumping above top!) as |b.pos - S| extends smoothly from ~0.25m up to LEADER!
+        const uPhase1 = clamp(sinkDepth / LEADER, 0, 1);
+        const surfY = top - 0.18 + Math.sin(R.t * 2.5) * 0.022;
+        const towY = S.y + towDir.y * (LEADER * 0.97);
+        const wantY = Math.min(top - 0.06, lerp(surfY, Math.min(surfY, towY), smooth(0.76, 1.0, uPhase1)));
+        const swimR = lerp(0.25, 0.034, smooth(0.12, 0.94, uPhase1));
+        const upCur = lerp(0.08, LEADER * 0.97 * 0.233, smooth(0.08, 1.0, uPhase1));
+        const want = W[10].set(
+          S.x - R.drift.x * upCur + latPerp.x * Math.sin(R.t * 2.4) * swimR,
+          wantY,
+          S.z - R.drift.z * upCur + latPerp.z * Math.cos(R.t * 1.9) * swimR
+        );
+        const prevX = b.pos.x, prevY = b.pos.y, prevZ = b.pos.z;
+        b.pos.lerp(want, 1 - Math.exp(-12 * dt));
+        const r1 = W[14].subVectors(b.pos, S);
+        const d1 = r1.length();
+        if (d1 > LEADER) b.pos.copy(S).addScaledVector(r1, LEADER / d1);
+        if (dt > 1e-4) b.vel.set((b.pos.x - prevX) / dt, (b.pos.y - prevY) / dt, (b.pos.z - prevZ) / dt);
+        b.head.set(
+          -R.drift.x * 0.65 + latPerp.x * Math.cos(R.t * 2.4) * 0.45,
+          0.08 + 0.28 * uPhase1,
+          -R.drift.z * 0.65 - latPerp.z * Math.sin(R.t * 1.9) * 0.45
+        ).normalize();
+      } else {
+        // Phase 2 (Deep Towed Descent S.y <= top - LEADER, Sinker Faster Than Fish!):
+        // Hydrodynamic drag pulls the 1.4m leader TAUT and the plummeting sinker tows the kicking baitfish
+        // downward directly above & slightly up-current of S with subtle tail-kick oscillation!
+        const kickOsc = Math.sin(R.t * 7.2) * 0.032;
+        const want = W[10].copy(S).addScaledVector(towDir, LEADER * 0.97).addScaledVector(latPerp, kickOsc);
+        want.y = Math.min(want.y, top - 0.14);
+        const prevX = b.pos.x, prevY = b.pos.y, prevZ = b.pos.z;
+        b.pos.lerp(want, 1 - Math.exp(-24 * dt));
+        const rTow = W[14].subVectors(b.pos, S);
+        const dTow = rTow.length();
+        if (dTow > LEADER) {
+          b.pos.copy(S).addScaledVector(rTow, LEADER / dTow);
+        } else if (dTow < LEADER * 0.92 && sinkDepth > LEADER * 1.12) {
+          b.pos.copy(S).addScaledVector(dTow > 1e-4 ? rTow.multiplyScalar(1 / dTow) : towDir, LEADER * 0.96);
+        }
+        if (dt > 1e-4) b.vel.set((b.pos.x - prevX) / dt, (b.pos.y - prevY) / dt, (b.pos.z - prevZ) / dt);
+        b.head.set(
+          -R.drift.x * 0.65 + latPerp.x * Math.cos(R.t * 7.2) * 0.22,
+          0.48,
+          -R.drift.z * 0.65 + latPerp.z * Math.cos(R.t * 7.2) * 0.22
+        ).normalize();
+      }
     } else {
-      // swimming on the leader: loops round the swivel, faster and jinking when it is scared
+      // Phase 3 (Target Depth soak / rail ready): sinker stopped -> downward tow vanishes ->
+      // baitfish swims freely around S within radius LEADER while leader relaxes into current arc!
       b.turnT -= dt;
       const sp = (0.32 + 0.25 * b.vigor) * (1 + b.nervous * 2.6);
       if (b.turnT <= 0) {
@@ -1217,25 +1290,32 @@ export function createSea(game) {
       b.vel.lerp(W[13].copy(b.head).multiplyScalar(sp), 1 - Math.exp(-3 * dt));
       b.pos.addScaledVector(b.vel, dt);
       // at the rail, before it is sent down, it swims just under the surface
-      if (R.state === 'ready') b.pos.y = damp(b.pos.y, top - 0.25, 2, dt);
+      if (R.state === 'ready' || R.state === 'throw') b.pos.y = damp(b.pos.y, top - 0.18, 3, dt);
       // the leader holds it: never further than its length from the swivel
       const r = W[14].subVectors(b.pos, S);
       const L = r.length();
       if (L > LEADER) { r.multiplyScalar(LEADER / L); b.pos.copy(S).add(r); const out = r.normalize(); b.vel.addScaledVector(out, -b.vel.dot(out)); b.head.addScaledVector(out, -1.2).normalize(); }
       // a bait does not dive under its own sinker for long, and stays clear of the hull side
       if (b.pos.y < S.y - LEADER * 0.6) b.vel.y += dt * 1.5;
-      const clear = HULL_HALF + 0.3 + size * 0.5;
-      if (b.pos.x * SIDE < clear) { b.pos.x += SIDE * (clear - b.pos.x * SIDE) * Math.min(1, dt * 6); if (b.vel.x * SIDE < 0) b.vel.x *= -0.5; }
+      const hx = hull ? hull.position.x : 0;
+      const hz = hull ? hull.position.z : 0;
+      const bLz = b.pos.z - hz;
+      if (bLz > HULL.Z0 - 0.78 && bLz < HULL.Z0 + HULL.L + 0.25) {
+        const clear = HULL_HALF + 0.3 + size * 0.5;
+        if ((b.pos.x - hx) * SIDE < clear) { b.pos.x += SIDE * (clear - (b.pos.x - hx) * SIDE) * Math.min(1, dt * 6); if (b.vel.x * SIDE < 0) b.vel.x *= -0.5; }
+      }
     }
-    b.pos.y = Math.min(b.pos.y, top);
+    const wyNow = water.heightAt(b.pos.x, b.pos.z, game.time);
+    const topNow = wyNow - 0.08 - size * 0.12;
+    b.pos.y = Math.min(b.pos.y, topNow);
     const g = b.model.group;
     g.position.copy(b.pos);
-    const v = W[18].copy(b.vel); if (v.lengthSq() < 1e-4) v.copy(b.head);
-    g.lookAt(W[19].copy(b.pos).add(v));
-    if (mode === 'drop') g.rotateX(-0.35);
-    b.model.animate(game.time, { speed: 1.2 + b.nervous * 3 + (mode === 'drop' ? 1.5 : 0), struggle: 0.12 + b.nervous * 0.7 + (mode === 'drop' ? 0.4 : 0), bend: Math.sin(R.t * 2.3) * 0.2 * (1 + b.nervous) });
+    const wantFace = mode === 'drop' ? b.head : (b.vel.lengthSq() > 1e-4 ? W[18].copy(b.vel).normalize() : b.head);
+    b.lookDir = (b.lookDir || wantFace.clone()).lerp(wantFace, 1 - Math.exp(-9 * dt)).normalize();
+    g.lookAt(W[19].copy(b.pos).add(b.lookDir));
+    b.model.animate(game.time, { speed: 1.2 + b.nervous * 3 + (mode === 'drop' ? 1.65 : 0), struggle: 0.12 + b.nervous * 0.7 + (mode === 'drop' ? 0.38 : 0), bend: Math.sin(R.t * (mode === 'drop' ? 5.2 : 2.3)) * 0.2 * (1 + b.nervous) });
     if (R.rig === 'live' && game.state !== 'idle') {
-      underwaterFishVisibility(game, spot.id, b.pos, wy, { fish: b.model });
+      underwaterFishVisibility(game, spot.id, b.pos, wyNow, { fish: b.model });
       g.userData.keepHidden = !g.visible;
     }
   }
@@ -2105,11 +2185,19 @@ export function createSea(game) {
         R.sinkerPos.copy(entry).addScaledVector(R.drift, (R.curDriftM || 0) * 0.82);
         R.sinkerPos.y -= R.depthM;
       }
-      rig.sinker.position.copy(R.sinkerPos).add(W[0].set(0, 0.03, 0));
-      rig.sinker.rotation.set(0, 0, 0);
-      rig.bead.position.copy(R.sinkerPos).add(W[0].set(0, -0.003, 0));
-      rig.swivel.position.copy(R.sinkerPos).add(W[0].set(0, -0.014, 0));
-      const S = W[41].copy(R.sinkerPos).add(W[0].set(0, -0.022, 0));
+      // Align the through-bored 120g olive sinker, cushion bead, and barrel swivel coaxially along the taut main line!
+      const rigUp = W[43].subVectors(tip, R.sinkerPos);
+      if (rigUp.lengthSq() > 1e-5) rigUp.normalize(); else rigUp.set(0, 1, 0);
+      if (R.state === 'bottom') rigUp.lerp(UP, 0.55).normalize();
+      Q.setFromUnitVectors(UP, rigUp);
+      rig.sinker.position.copy(R.sinkerPos).addScaledVector(rigUp, 0.030);
+      rig.sinker.quaternion.copy(Q);
+      rig.bead.position.copy(R.sinkerPos).addScaledVector(rigUp, -0.003);
+      rig.bead.quaternion.copy(Q);
+      R.swivelTop.copy(R.sinkerPos).addScaledVector(rigUp, -0.014);
+      rig.swivel.position.copy(R.swivelTop);
+      rig.swivel.quaternion.copy(Q);
+      const S = W[41].copy(R.sinkerPos).addScaledVector(rigUp, -0.022);
       if (!fighting && R.state !== 'reveal') updateBait(dt, S, R.state === 'drop' ? 'drop' : 'swim');
       if (bt && !bt.eaten && !fighting) {
         bt.model.group.updateMatrixWorld(true);
@@ -2136,7 +2224,7 @@ export function createSea(game) {
         leaderLine.mesh.visible = game.state !== 'idle';
       } else leaderLine.mesh.visible = false;
       for (const o of [rig.sinker, rig.bead, rig.swivel]) o.visible = !fighting && R.state !== 'reveal' && game.state !== 'idle';
-      end.copy(entry);
+      end.copy(R.swivelTop);
       if (R.state === 'bottom') force.set(0, -0.4, 0);
       else if (R.state === 'take') force.copy(R.takeDir).multiplyScalar(60).add(W[0].set(0, -90, 0));
       else {
@@ -2240,9 +2328,9 @@ export function createSea(game) {
     // after the landing the tackle comes back up to the tip (the fish is in the net or on deck)
     if (R.state === 'reveal') end.copy(tip).y -= R.rig === 'topwater' ? 0.3 : 0.36;
     const lineEnd = R.lineEnd.copy(end);
-    if (!fighting && !hanging && R.state !== 'reveal') {
-      if (R.rig === 'jig') lineEnd.copy(tieW);
-      else if (R.rig === 'live') lineEnd.copy(R.sinkerPos).add(W[0].set(0, -0.014, 0));
+    if (!fighting && R.state !== 'reveal') {
+      if (R.rig === 'jig' && !hanging) lineEnd.copy(tieW);
+      else if (R.rig === 'live') lineEnd.copy(R.swivelTop);
     }
     subLine.mesh.visible = false; subLine.mesh.userData.keepHidden = true;   // the line itself goes down now
     updateSchool(dt);
@@ -2269,15 +2357,29 @@ export function createSea(game) {
       line.loadKg = 2.8;
     } else if (R.rig === 'live' && R.state === 'take') {
       line.loadKg = 3.2;
+    } else if (R.rig === 'live' && R.state !== 'reveal') {
+      if (R.state === 'bottom') {
+        line.loadKg = null;
+        line.length = span * 1.004 + Math.min(0.22, R.slack * 0.25);
+      } else {
+        line.loadKg = R.state === 'drop' ? 1.85 : 1.35;
+      }
+    } else if (R.rig === 'jig' && !hanging && R.state !== 'reveal') {
+      if (R.state === 'bottom' && !R.reefHung) {
+        line.loadKg = null;
+        line.length = span * 1.004 + Math.min(0.22, R.slack * 0.25);
+      } else {
+        line.loadKg = R.state === 'drop' ? 1.85 : 1.35;
+      }
     } else {
       line.loadKg = null;
       if (R.rig === 'topwater') line.length = hanging ? Math.max(span, hookPhysTop.hangLen) : Math.max(span, R.lineOut || span);
       else if (hanging) line.length = R.rig === 'jig' ? Math.max(span, hookPhysJig.hangLen) : span * 1.002;
-      // the spool count: down to the surface, then down to the rig, plus what the thumb let slip
-      else line.length = Math.max(span, a.distanceTo(entry) + entry.distanceTo(lineEnd)) * 1.003 + R.slack;
+      else line.length = span * 1.004 + Math.min(0.22, R.slack * 0.25);
     }
-    line.groundAt = hanging ? deckAtBoat : null;
-    line.sink = !hanging && !(R.rig === 'topwater' && R.state === 'cast');
+    const deckHanging = hanging && R.rig !== 'live';
+    line.groundAt = deckHanging ? deckAtBoat : null;
+    line.sink = !deckHanging && !(R.rig === 'topwater' && R.state === 'cast');
     // (a fresh rig: its first frames snap, until the new rod's tip is where it is drawn)
     if (R.snapHang) { R.snapHang--; line.snap(); }
     const changed = R.state !== R.prevLineState; R.prevLineState = R.state;

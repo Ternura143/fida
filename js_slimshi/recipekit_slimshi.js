@@ -15,6 +15,88 @@ export const mix = (a, b, t) => a + (b - a) * t;
 export const ss = (a, b, x) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 export const bumpf = (u) => Math.sin(Math.PI * cl(u));
 
+const ELONGATED_COOK_LOOKS = new Set(['hairtail', 'culter', 'pike', 'loach', 'burbot', 'snakehead', 'catfish']);
+const DEEP_COOK_LOOKS = new Set(['bream', 'crucian', 'seabream', 'tilapia', 'bighead', 'grouper']);
+
+function cookLookId(cOrLook = null) {
+  if (!cOrLook) return 'crucian';
+  if (typeof cOrLook === 'string') return cOrLook;
+  return cOrLook.look || cOrLook.id || 'crucian';
+}
+
+export function fishSilhouetteClass(cOrLook = null) {
+  const look = cookLookId(cOrLook);
+  if (ELONGATED_COOK_LOOKS.has(look)) return 'elongated';
+  if (DEEP_COOK_LOOKS.has(look)) return 'deep';
+  return 'fusiform';
+}
+
+export function cookFishTuning(cOrLook = null) {
+  const look = cookLookId(cOrLook);
+  const cls = fishSilhouetteClass(look);
+  if (cls === 'elongated') {
+    return {
+      look, cls,
+      bodyY: 0.82, bodyYMid: 0.88, bodyYHead: 0.92,
+      bodyX: 0.74, bodyXMid: 0.80, bodyXHead: 0.86,
+      pedY: 0.54, pedX: 0.40, pedSpan: [0.00, 0.28],
+      tailFanY: 0.34, tailFanX: 0.20, tailFork: 0.055,
+      platterRatio: 1.68, platterWidthMul: 1.32,
+      poseBend: 0.18, poseLift: 0.16, posePlateShift: 0.030,
+      scoreSpread: 1.12
+    };
+  }
+  if (cls === 'deep') {
+    return {
+      look, cls,
+      bodyY: 0.88, bodyYMid: 1.02, bodyYHead: 0.92,
+      bodyX: 0.76, bodyXMid: 0.84, bodyXHead: 0.86,
+      pedY: 0.50, pedX: 0.36, pedSpan: [0.00, 0.30],
+      tailFanY: 0.30, tailFanX: 0.18, tailFork: 0.048,
+      platterRatio: 1.56, platterWidthMul: 1.22,
+      poseBend: 0.14, poseLift: 0.13, posePlateShift: 0.020,
+      scoreSpread: 1.05
+    };
+  }
+  return {
+    look, cls,
+    bodyY: 0.84, bodyYMid: 0.94, bodyYHead: 0.91,
+    bodyX: 0.76, bodyXMid: 0.84, bodyXHead: 0.87,
+    pedY: 0.56, pedX: 0.42, pedSpan: [0.00, 0.30],
+    tailFanY: 0.32, tailFanX: 0.19, tailFork: 0.050,
+    platterRatio: 1.60, platterWidthMul: 1.26,
+    poseBend: 0.15, poseLift: 0.14, posePlateShift: 0.024,
+    scoreSpread: 1.08
+  };
+}
+
+export function wholeFishPlatterDims(cOrLook, bodyLen, bodyWid, {
+  style = 'whole',
+  minRx = 0.16, maxRx = 0.40, minRz = 0.135, maxRz = 0.24
+} = {}) {
+  const t = cookFishTuning(cOrLook);
+  const longMul = style === 'squirrel' ? 0.84 : style === 'steamer' ? 0.70 : style === 'braise' ? 0.78 : 0.76;
+  const widthMul = style === 'squirrel' ? Math.max(1.34, t.platterWidthMul * 1.04) : style === 'steamer' ? Math.max(0.92, t.platterWidthMul * 0.96) : t.platterWidthMul;
+  let rx = cl(bodyLen * longMul, minRx, maxRx);
+  let rz = cl(bodyWid * widthMul, minRz, maxRz);
+  const wantRatio = Math.max(1.52, t.platterRatio);
+  if (rx / Math.max(1e-4, rz) < wantRatio) rx = cl(rz * wantRatio, minRx, maxRx);
+  if (rx / Math.max(1e-4, rz) > wantRatio + 0.42) rz = cl(rx / (wantRatio + 0.30), minRz, maxRz);
+  return { rx, rz, ratio: rx / Math.max(1e-4, rz), tune: t };
+}
+
+export function wholeFishPose(cOrLook, style = 'whole') {
+  const t = cookFishTuning(cOrLook);
+  const bendK = style === 'squirrel' ? 1.22 : style === 'braise' ? 1.08 : 1.0;
+  const liftK = style === 'squirrel' ? 1.35 : style === 'steamer' ? 1.10 : 1.0;
+  return {
+    bend: t.poseBend * bendK,
+    lift: t.poseLift * liftK,
+    plateShift: t.posePlateShift,
+    scoreSpread: t.scoreSpread
+  };
+}
+
 /* ------------------------------------------------------------------ materials of the food */
 
 /* the cut face of a ginger coin: a fibrous core, a ring a little in from the skin */

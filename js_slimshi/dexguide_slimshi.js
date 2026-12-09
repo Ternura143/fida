@@ -3,11 +3,12 @@
    Soft pastel capsules, rounded borderless cards, clip-path progress bars, and jelly spring motion. */
 
 import * as THREE from 'three';
+import { getSharedAuxRenderer } from './core_slimshi.js';
 import {
   SPECIES, SPOTS, MODES, RARITY, BAITS, LURES, FLIES,
   LINES, ROD_POWERS, BAITFISH, MARKET, JUNK, SPECIALS, ACHIEVEMENTS
 } from './content_slimshi.js';
-import { profile, save, isDev, spotOpen } from './profile_slimshi.js';
+import { profile, save, isDev, spotOpen, PET_COMPANIONS, PET_COMPANION_IDS, isPetUnlocked, getActivePetId, setActivePetId, unlockPetWithCoins } from './profile_slimshi.js';
 import { conditions } from './conditions_slimshi.js';
 import { DISH_BUFFS, dishesFor, dishName } from './dishes_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
@@ -2212,6 +2213,7 @@ export function createDexGuide(game, ui) {
     q: '',
     selectedId: 'crucian',
     selectedCurioId: 'shiba',
+    petPreviewId: 'shiba',
     medalFilter: 'all', // 'all' | 'unlocked' | 'locked'
     mobileFocus: false,
     specimen3d: false
@@ -2269,12 +2271,14 @@ export function createDexGuide(game, ui) {
 
   function mountSpecimen3D(artBox, sp, zh, customBuilder = null) {
     stopSpecimenViewer();
-    const renderer = game && game.engine && game.engine.renderer;
+    const auxRenderer = getSharedAuxRenderer();
+    const fallbackRenderer = game && game.engine && game.engine.renderer;
+    const renderer = auxRenderer || fallbackRenderer;
     if (!renderer) return false;
     ensureSpecimenRig();
 
     const W = 360, H = 280;
-    if (!specRT) {
+    if (!auxRenderer && !specRT) {
       specRT = new THREE.WebGLRenderTarget(W, H, {
         depthBuffer: true,
         stencilBuffer: false
@@ -2289,9 +2293,6 @@ export function createDexGuide(game, ui) {
     artBox.prepend(cvs);
     const ctx2d = cvs.getContext('2d');
     if (!ctx2d) return false;
-    if (!specImgData || specImgData.width !== W) {
-      specImgData = ctx2d.createImageData(W, H);
-    }
 
     let yaw = 0.42;
     let pitch = 0.12;
@@ -2299,6 +2300,7 @@ export function createDexGuide(game, ui) {
     let dragId = null;
     let lastX = 0, lastY = 0;
     let lastRenderAt = 0;
+    let dragRafPending = false;
     const token = ++specBuildToken;
 
     const loaderWrap = elH('div', { class: 'dg-art-loader' });
@@ -2325,6 +2327,21 @@ export function createDexGuide(game, ui) {
       specCam.position.set(0, 0.02, camDist);
       specCam.lookAt(0, 0, 0);
 
+      if (auxRenderer) {
+        if (auxRenderer.domElement.width !== W || auxRenderer.domElement.height !== H) {
+          auxRenderer.setSize(W, H, false);
+        }
+        auxRenderer.setClearColor(0xedf5fa, 1);
+        auxRenderer.clear(true, true, false);
+        auxRenderer.render(specScene, specCam);
+        ctx2d.clearRect(0, 0, W, H);
+        ctx2d.drawImage(auxRenderer.domElement, 0, 0, W, H);
+        return;
+      }
+
+      if (!specImgData || specImgData.width !== W) {
+        specImgData = ctx2d.createImageData(W, H);
+      }
       const prevTarget = renderer.getRenderTarget();
       const prevAutoClear = renderer.autoClear;
       try {
@@ -2348,6 +2365,15 @@ export function createDexGuide(game, ui) {
       ctx2d.putImageData(specImgData, 0, 0);
     };
 
+    const scheduleDragRender = () => {
+      if (dragRafPending) return;
+      dragRafPending = true;
+      requestAnimationFrame((ts) => {
+        dragRafPending = false;
+        if (token === specBuildToken && cvs.isConnected) renderOnce(ts);
+      });
+    };
+
     const onDown = (e) => {
       dragId = e.pointerId;
       lastX = e.clientX;
@@ -2362,7 +2388,7 @@ export function createDexGuide(game, ui) {
       pitch = Math.max(-0.55, Math.min(0.55, pitch + (e.clientY - lastY) * 0.009));
       lastX = e.clientX;
       lastY = e.clientY;
-      renderOnce(performance.now());
+      scheduleDragRender();
     };
     const onUp = (e) => {
       if (dragId != null && e.pointerId === dragId) {
@@ -2440,7 +2466,7 @@ export function createDexGuide(game, ui) {
     return true;
   }
 
-  function buildCurio3DSpecimen(curioId) {
+  function buildCurio3DSpecimen(curioId, petId) {
     const disposeNonSharedMats = (root) => {
       const disposed = new Set();
       root.traverse((o) => {
@@ -2462,7 +2488,7 @@ export function createDexGuide(game, ui) {
 
     if (curioId === 'shiba') {
       const wrap = new THREE.Group();
-      const shiba = buildShiba();
+      const shiba = buildShiba(petId || getActivePetId());
       wrap.add(shiba.group);
       // Orange-and-white lifebuoy ring around offshore Shiba
       const ringGeo = new THREE.TorusGeometry(0.22, 0.055, 14, 28);
@@ -3405,7 +3431,10 @@ export function createDexGuide(game, ui) {
           )
         );
         if (game && game.engine && game.engine.renderer) {
-          mountSpecimen3D(stageArtBox, null, zh, () => buildCurio3DSpecimen(activeCurio.id));
+          mountSpecimen3D(stageArtBox, null, zh, () => buildCurio3DSpecimen(
+            activeCurio.id,
+            activeCurio.id === 'shiba' ? (state.petPreviewId || getActivePetId()) : null
+          ));
         } else {
           stageArtBox.prepend(elH('img', {
             src: activeCustomArt || curioEmblemSvgUrl(activeCurio.id, activeUnlocked),
@@ -3447,6 +3476,45 @@ export function createDexGuide(game, ui) {
               )
             ),
             elH('div', { class: 'dg-curio-note' }, zh ? activeCurio.noteZh : activeCurio.noteEn),
+            activeCurio.id === 'shiba' && elH('div', {
+              style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }
+            },
+              PET_COMPANION_IDS.map((pid) => {
+                const def = PET_COMPANIONS[pid];
+                const unlocked = isPetUnlocked(pid);
+                const on = (state.petPreviewId || getActivePetId()) === pid;
+                const fish = def.fishId ? SPECIES[def.fishId] : null;
+                const label = `${def.emoji} ${zh ? def.zh : def.en}`;
+                return elH('button', {
+                  type: 'button',
+                  class: `dg-tag ${on ? 'mint' : (unlocked ? 'sky' : 'slate')}`,
+                  style: { cursor: 'pointer', opacity: unlocked ? 1 : 0.7 },
+                  title: unlocked
+                    ? (zh ? def.personalityZh : def.personalityEn)
+                    : (def.starter
+                      ? (zh ? '默认陪伴' : 'Starter')
+                      : (zh
+                        ? `钓获【${fish ? fish.zh : ''}】或 ${def.coins} 金币解锁`
+                        : `Catch ${fish ? fish.en : ''} or ${def.coins} coins`)),
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    springPop(e.currentTarget, 0.94, 1.04);
+                    state.petPreviewId = pid;
+                    if (unlocked) {
+                      setActivePetId(pid);
+                      if (game && game.aq && game.aq.refreshPet) game.aq.refreshPet();
+                    } else if (def.coins > 0) {
+                      const res = unlockPetWithCoins(pid);
+                      if (res.ok) {
+                        setActivePetId(pid);
+                        if (game && game.aq && game.aq.refreshPet) game.aq.refreshPet();
+                      }
+                    }
+                    renderCurios();
+                  }
+                }, on ? `✦ ${label}` : (unlocked ? label : `🔒 ${label}`));
+              })
+            ),
             elH('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
               elH('span', { style: { fontSize: '12px', color: 'var(--sl-ink-3, #385b7a)' } },
                 zh

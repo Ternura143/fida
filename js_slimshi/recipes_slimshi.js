@@ -11,7 +11,7 @@
 
 import * as THREE from 'three';
 import { PACK_K_MAPS, applyCustomMap } from './customtex_slimshi.js';
-import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, kettle, shovel, ladle, Stream, tofuCubes, gingerCoins, scallionRings, curledScallionRibbons, gingerThreads, oilDropletGeo, laminarGasFlame, room, soupVessel } from './recipekit_slimshi.js';
+import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, kettle, shovel, ladle, Stream, tofuCubes, gingerCoins, scallionRings, curledScallionRibbons, gingerThreads, oilDropletGeo, laminarGasFlame, room, soupVessel, wholeFishPlatterDims } from './recipekit_slimshi.js';
 import { scatter, vesselInnerY, vesselInnerRXZ, restVesselPos, boardRestPos, fitFishInSpan, fullFishBox, gojiBerries, shiitakeSlices, bambooSlices, braisedGarlicCloves } from './cookfood_slimshi.js';
 import { lemonSlice } from './recipes2_slimshi.js';
 
@@ -927,7 +927,8 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
   const stRest = V3(-0.1, 0.006, -0.36);
 
   const BOWL = V3(0.48, 0, 0.32);
-  const platRx = cl(L * 0.76, 0.21, 0.36), platRz = cl(FW * 1.52, 0.135, 0.24);
+  const braisePlatter = wholeFishPlatterDims(FI.c, L, FW, { style: 'braise', minRx: 0.22, maxRx: 0.38, minRz: 0.14, maxRz: 0.24 });
+  const platRx = braisePlatter.rx, platRz = braisePlatter.rz;
   const platter = K.fishPlatter(platRx, platRz); platter.position.copy(BOWL); root.add(platter);
   const plFloor = platter.userData.floor;
   // Thick, glossy浓油赤酱 reduction fitted to the platter's exact inner contour at sauceY (0 wall poke-through, 0 float)
@@ -1042,6 +1043,7 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
       F.pivot.position.copy(st.bowlP); F.pivot.updateWorldMatrix(true, true);
       layoutPlatterGarnish(F, fs);
       F.pivot.position.copy(st.boardP);
+      K.poseCookFish(F, 0, 'braise');
       lid.position.copy(lidRest); strainer.position.copy(stRest);
       shiitake.forEach((m) => m.position.copy(m.userData.target));
       bamboo.forEach((m) => m.position.copy(m.userData.target));
@@ -1090,6 +1092,7 @@ RECIPES.niuti = (L, FI, K, kitchen) => {
       }
       F.pivot.position.copy(p);
       F.pivot.rotation.set(0, 0, 0);
+      K.poseCookFish(F, Math.max(K.smooth(4.0, 15.0, t) * (1 - lift * 0.18), m2), 'braise');
 
       // ---- the strainer: carries fish over the sandPot rim, scoops from underneath once lifted, and withdraws along handle before fish settles
       const sw = K.kf(t, [[0, 0], [3.05, 0], [3.45, 1], [4.35, 1], [4.75, 0], [15.85, 0], [16.15, 1], [17.7, 1], [18.2, 0]]);
@@ -1256,9 +1259,9 @@ RECIPES.siji = (L, FI, K) => {
   const rimH = (0.084 + 0.07) * s;
   const stInnerR = 0.198 * s;
   const plR = 0.16;
-  const wantRx = Math.max(0.168, L * 0.65), wantRz = Math.max(0.136, FW * 0.85);
-  const plRx = Math.min(wantRx, stInnerR * 0.92);
-  const plRz = Math.min(wantRz, Math.sqrt(Math.max(0.012, (stInnerR * 0.92) ** 2 - (plRx * 0.45) ** 2)), stInnerR * 0.85);
+  const steamPlate = wholeFishPlatterDims(FI.c, L, FW, { style: 'steamer', minRx: 0.17, maxRx: 0.31, minRz: 0.136, maxRz: 0.21 });
+  const plRx = Math.min(steamPlate.rx, stInnerR * 0.92);
+  const plRz = Math.min(steamPlate.rz, Math.sqrt(Math.max(0.012, (stInnerR * 0.92) ** 2 - (plRx * 0.45) ** 2)), stInnerR * 0.85);
   const ox = plRx / plR, pFit = plRz / plR;
   const pl = K.plate(plR); pl.scale.set(ox, 1, pFit); root.add(pl);
   pl.traverse((o) => { if (o.isMesh) o.material = K.mat('porcelain'); });
@@ -1381,6 +1384,7 @@ RECIPES.siji = (L, FI, K) => {
       knife.userData.cut = 0.014;
       sp.position.copy(spRest); sp.rotation.set(0, -Math.PI / 2 - 0.2, 0);
       lid.position.copy(lidOn); pl.position.copy(plateRest);
+      K.poseCookFish(F, 0, 'steamer');
     },
     anim(t, dt, X) {
       const F = X.F, fs = F._fitScale || F.pivot.scale.x || 1;
@@ -1405,6 +1409,7 @@ RECIPES.siji = (L, FI, K) => {
       F.pivot.position.y += 0.018 * K.smooth(6.9, 7.6, t) * (1 - K.smooth(7.86, 8.0, t));
       F.pivot.position.y += K.bump(toPlate) * 0.07 + K.smooth(6.05, 6.45, t) * (1 - toPlate) * 0.004;
       F.pivot.rotation.set(0, 0, pl.rotation.z);
+      K.poseCookFish(F, K.smooth(6.5, 17.6, t), 'steamer');
 
       const w = K.kf(t, [[0, 0], [1.2, 0], [1.75, 1], [4.3, 1], [4.85, 0]]);
       const tc = t - 1.75;

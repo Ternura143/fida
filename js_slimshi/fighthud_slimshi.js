@@ -457,6 +457,66 @@ export function createFightHud(h, game) {
         transition: background .16s ease, color .16s ease, transform .14s ease;
       }
       #fight .pump-badge:empty { display: none; }
+
+      /* Desktop keycap strip: one line under the instrument card (hidden on narrow/touch) */
+      #fight .fh-kbd-strip {
+        display: none;
+        flex: 1 0 100%;
+        width: 100%;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: nowrap;
+        gap: 0 2px;
+        margin-top: 1px;
+        padding-top: 5px;
+        border-top: 1px solid rgba(92, 122, 152, 0.14);
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--ink-2);
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      #fight .fh-kbd-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        min-width: 0;
+      }
+      #fight .fh-kbd-item + .fh-kbd-item::before {
+        content: '·';
+        margin: 0 7px 0 5px;
+        opacity: .42;
+        font-weight: 700;
+      }
+      #fight .fh-kbd-act { white-space: nowrap; }
+      #fight .fh-kbd-item.land { display: none; }
+      #fight .fh-kbd-item.land.on { display: inline-flex; }
+      #fight .fh-kbd-item.land .hud-kbd {
+        background: #d7efe3;
+        color: #135847;
+        border-color: rgba(19, 88, 71, 0.34);
+        box-shadow: 0 1.5px 0 rgba(19, 88, 71, 0.22);
+      }
+      #fight .fh-kbd-item.land .hud-kbd.is-pressed {
+        background: #f3c969;
+        color: #1c1406;
+        box-shadow: none;
+      }
+      @media (min-width: 960px) and (min-height: 620px) {
+        #hud:not(.coarse):not(.mobile-compact):not(.portrait) #fight .fh-kbd-strip {
+          display: flex;
+        }
+      }
+      @media (max-width: 959px), (max-height: 619px) {
+        #fight .fh-kbd-strip { display: none !important; }
+      }
+      #hud.coarse #fight .fh-kbd-strip,
+      #hud.mobile-compact #fight .fh-kbd-strip,
+      #hud.portrait #fight .fh-kbd-strip,
+      #hud.short-landscape #fight .fh-kbd-strip,
+      #hud.narrow #fight .fh-kbd-strip { display: none !important; }
       #fight .pump-badge.up, #fight .pump-badge.lifting, #fight .pump-badge.lip-amber { background: var(--apricot-soft, #fdf0e2); color: var(--apricot-deep, #783a0b); }
       #fight .pump-badge.drop, #fight .pump-badge.wind, #fight .pump-badge.calm-jade { background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847); }
       #fight .pump-badge.ice-near { background: var(--sky-soft, #e3f0f9); color: var(--sky-deep, #164d82); }
@@ -926,7 +986,28 @@ export function createFightHud(h, game) {
   );
 
   const pumpBadge = h('div', { class: 'pump-badge' });
-  const card = h('div', { id: 'fight', class: 'shadowed' }, topCluster, steerCompass, pumpBadge);
+  const kbdMk = (code, txt) => h('kbd', { class: 'hud-kbd', 'data-kbd-key': code }, txt);
+  const stripJ = kbdMk('KeyJ', 'J');
+  const stripK = kbdMk('KeyK', 'K');
+  const stripA = kbdMk('KeyA', 'A');
+  const stripD = kbdMk('KeyD', 'D');
+  const stripQ = kbdMk('KeyQ', 'Q');
+  const stripE = kbdMk('KeyE', 'E');
+  const stripSp = kbdMk('Space', 'Space');
+  const stripActJ = h('span', { class: 'fh-kbd-act' });
+  const stripActK = h('span', { class: 'fh-kbd-act' });
+  const stripActAD = h('span', { class: 'fh-kbd-act' });
+  const stripActQE = h('span', { class: 'fh-kbd-act' });
+  const stripActLand = h('span', { class: 'fh-kbd-act' });
+  const stripLand = h('span', { class: 'fh-kbd-item land' }, stripSp, stripActLand);
+  const kbdStrip = h('div', { class: 'fh-kbd-strip' },
+    h('span', { class: 'fh-kbd-item' }, stripJ, stripActJ),
+    h('span', { class: 'fh-kbd-item' }, stripK, stripActK),
+    h('span', { class: 'fh-kbd-item' }, stripA, stripD, stripActAD),
+    h('span', { class: 'fh-kbd-item' }, stripQ, stripE, stripActQE),
+    stripLand
+  );
+  const card = h('div', { id: 'fight', class: 'shadowed' }, topCluster, steerCompass, pumpBadge, kbdStrip);
 
   /* ---------- 4. Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
   const modeSealEl = h('span', { class: 'mode-seal' });
@@ -1541,6 +1622,20 @@ export function createFightHud(h, game) {
       const turnProg = f.coverTarget ? clamp((f.coverTarget.turnT || 0) / Math.max(0.2, f.coverTarget.turnNeed || 1.0), 0, 1) : 0;
       const escProg = clamp(f.escapeProg || 0, 0, 1);
       setWidthPct(coverTurnFill, Math.max(turnProg, escProg) * 100);
+    }
+
+    const showKbdStrip = W >= 960 && H >= 620 && !isTouch;
+    setDisp(kbdStrip, showKbdStrip);
+    if (showKbdStrip) {
+      setTxt(stripJ, Z ? '左键/J' : 'LMB/J');
+      setTxt(stripK, Z ? '右键/K' : 'RMB/K');
+      setTxt(stripActJ, Z ? '摇轮收线' : 'Reel');
+      setTxt(stripActK, Z ? '扬竿牵鱼' : 'Pump');
+      setTxt(stripActAD, Z ? '左右控竿' : 'Steer');
+      setTxt(stripActQE, Z ? '泄力' : 'Drag');
+      setTxt(stripSp, Z ? '空格' : 'Space');
+      setTxt(stripActLand, Z ? '起鱼' : 'Land');
+      setCls(stripLand, f.canLand ? 'fh-kbd-item land on' : 'fh-kbd-item land');
     }
 
     fishbar.classList.toggle('big', big);

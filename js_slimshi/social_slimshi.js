@@ -100,10 +100,10 @@ const ERR_ZH = {
   wrong: '账号或密码不正确。',
   wrong_password: '密码不正确，请核对大小写或点右侧眼睛图标查看输入。',
   no_account: '未找到该账号——新钓友可直接点下方一键注册并同步当前进度。',
-  timeout: '云端响应超时（数据库可能正在唤醒，本机进度安全无损）。',
+  timeout: '云端响应超时（实例或数据库可能正在唤醒；本机进度安全无损，可稍候重试）。',
   net: '暂时连不上钓友云服，可点击重试，或直接先单机畅玩。',
   offline: '当前为离线单机模式，本机存档照常自动保存。',
-  server: '云端服务正在冷启动唤醒或短暂繁忙，点重试即可连接。',
+  server: '云端服务暂时返回 5xx（常见于冷启动或短暂繁忙），可立即重试。',
   db_error: '云端数据库正在唤醒连接中，请点重试再试一次。',
   busy: '云端存档正在并发同步，请稍候片刻再试。',
   slow: '操作太频繁了，请稍等片刻再试。',
@@ -120,10 +120,10 @@ const ERR_ZH = {
   dev_sandbox: '🛡️ 普通玩家保护中：开发者模式仅限与开发者模式玩家（🛠️）互访偷鱼/炸鱼'
 };
 const ERR_EN = {
-  timeout: 'Cloud request timed out while waking up (your local save is safe).',
+  timeout: 'Cloud request timed out while the instance or database was waking up (your local save is safe).',
   net: 'Cannot reach the angler cloud right now. Retry or play offline.',
   offline: 'Currently in offline mode; local progress saves automatically.',
-  server: 'Cloud service is waking up—click Retry to connect.',
+  server: 'Cloud service returned a temporary 5xx while waking up or under brief load. Retry now.',
   db_error: 'Cloud database is waking from sleep—click Retry in a moment.',
   busy: 'Cloud save is busy syncing—please retry.',
   dev_sandbox: '🛡️ Sandbox protection: Developer Mode can only raid other Developer Mode ponds (🛠️).'
@@ -2678,6 +2678,17 @@ export function createSocial(game, ui, engine) {
     S.pond = r.data;
     let dirty = pruneAquariumSnapshot(profile, r.data);
     const byId = new Map(r.data.fish.map((f) => [f.id, f]));
+    const claimed = new Set(profile.aquarium.filter((c) => c && c.kind === 'fish' && c.pondId > 0).map((c) => c.pondId));
+    const unclaimed = r.data.fish.filter((sf) => !claimed.has(sf.id));
+    for (const c of profile.aquarium) {
+      if (!c || c.kind !== 'fish' || c.pondId > 0) continue;
+      const idx = unclaimed.findIndex((sf) => sf.species === c.id && Math.abs(Number(sf.kg) - Number(c.weightKg)) < 0.03);
+      if (idx < 0) continue;
+      const sf = unclaimed.splice(idx, 1)[0];
+      c.pondId = sf.id;
+      c.guarded = Boolean(sf.guarded);
+      dirty = true;
+    }
     for (let i = profile.aquarium.length - 1; i >= 0; i--) {
       const c = profile.aquarium[i];
       if (c.pondId > 0) {
@@ -2695,7 +2706,35 @@ export function createSocial(game, ui, engine) {
   }
 
   S.toggleGuard = async (c, wantOn) => {
-    if (!S.online || !S.user || !c) return true;
+    if (!c) return true;
+    const desired = !!wantOn;
+    const lc = S.lastCatch;
+    const landingPromise = lc && lc.c === c && lc.p && lc.p.land ? lc.p.land : null;
+    if (!(c.pondId > 0) && !c.serverCatch && !landingPromise) {
+      c.guarded = desired;
+      save();
+      emitPondChanged();
+      return true;
+    }
+    if ((landingPromise || c._keeping) && !(c.pondId > 0)) {
+      c.guarded = desired;
+      save();
+      emitPondChanged();
+      (async () => {
+        if (landingPromise) await landingPromise.catch(() => null);
+        if (!(c.pondId > 0) && c.serverCatch) await syncKept();
+        if (c.pondId > 0) {
+          const r = await api('guard', { fish: c.pondId, on: !!c.guarded });
+          if (r.ok) {
+            c.guarded = !!r.data.guarded;
+            save();
+            emitPondChanged();
+          }
+        }
+      })().catch(() => {});
+      return true;
+    }
+    if (!S.online || !S.user) return true;
     if (!(c.pondId > 0) && c.serverCatch) {
       const kept = await api('keep', { catch: c.serverCatch });
       if (kept.ok) {
@@ -2709,10 +2748,12 @@ export function createSocial(game, ui, engine) {
       }
     }
     if (!(c.pondId > 0)) {
-      ui.toast(tr('这条鱼还没完成入塘同步，请稍候再试一次。', 'This fish has not finished syncing into the pond yet. Try again in a moment.'));
-      return false;
+      c.guarded = desired;
+      save();
+      emitPondChanged();
+      return true;
     }
-    const r = await api('guard', { fish: c.pondId, on: !!wantOn });
+    const r = await api('guard', { fish: c.pondId, on: desired });
     if (!r.ok) {
       ui.toast(errText(r));
       return false;
@@ -4558,7 +4599,11 @@ export function createSocial(game, ui, engine) {
     else panel.append(h('div', { class: 'so-dishes' }, d.dishes.map((x) => dishCard(x, async (e) => {
       if (!S.user) { S.closeTank(); S.open('me'); return; }
       e.currentTarget.disabled = true;
-      const r = await api('eat', { dish: x.id });
+      let r = await api('eat', { dish: x.id });
+      if (!r.ok && (r.timedOut || r.status === 502 || r.status === 503 || r.status === 504)) {
+        await sleep(450);
+        r = await api('eat', { dish: x.id });
+      }
       if (!r.ok) { ui.toast(errText(r)); reload(); return; }
       sfx.coin && sfx.coin();
       setLuck(r.data.luck);

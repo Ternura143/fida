@@ -434,7 +434,9 @@ function cachedGeo(key, build) {
 
 /* a turned part along +y: profile [[r, y], ...] */
 function turned(profile, mat, seg = 28) {
-  const m = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat);
+  const pts = profile.map(([r, y]) => [r, y]);
+  if (pts.length > 1 && pts[0][1] > pts[pts.length - 1][1]) pts.reverse();
+  const m = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat);
   m.castShadow = true;
   return m;
 }
@@ -778,6 +780,7 @@ export function createRod(spec) {
     const ringMat = ROD_MAT.champagne(trimColor);
     const rearSplitEnd = -Math.max(0.15, handle * 0.36);
     const rearSeatGripStart = -0.072;
+    const splitAccentY = rearSplitEnd + (rearSeatGripStart - rearSplitEnd) * 0.5;
     const rear = T_([
       [R * 0.98, -handle],
       [R * 1.24, -handle + 0.010],
@@ -797,8 +800,9 @@ export function createRod(spec) {
     const buttCapCheck = T_([[R * 1.18, -handle + 0.001], [R * 1.31, -handle + 0.003], [R * 1.31, -handle + 0.0075], [R * 1.20, -handle + 0.0095]], ringMat, 22);
     const buttRing = T_([[R * 1.04, rearSplitEnd - 0.005], [R * 1.22, rearSplitEnd - 0.0025], [R * 1.22, rearSplitEnd + 0.0035], [R * 1.06, rearSplitEnd + 0.008]], ringMat, 22);
     const seatRingRear = T_([[R * 1.02, rearSeatGripStart - 0.005], [R * 1.19, rearSeatGripStart - 0.002], [R * 1.19, rearSeatGripStart + 0.004], [R * 1.04, rearSeatGripStart + 0.008]], ringMat, 22);
+    const splitAccent = T_([[R * 1.02, splitAccentY - 0.004], [R * 1.14, splitAccentY - 0.0018], [R * 1.14, splitAccentY + 0.0018], [R * 1.03, splitAccentY + 0.0042]], goldTrimMat, 22);
     const preSeatCheck = T_([[R * 1.05, -0.0045], [R * 1.18, -0.0025], [R * 1.18, 0.0005], [R * 1.08, 0.002]], ringMat, 22);
-    hw.add(rear, rearGrip, cap, buttCapCheck, buttRing, seatRingRear, preSeatCheck);
+    hw.add(rear, rearGrip, cap, buttCapCheck, buttRing, seatRingRear, splitAccent, preSeatCheck);
     if (kind === 'conv') {
       // a gimbal butt: a knurled metal boss with a cross slot that drops into a fighting belt
       const gm = T_([[0, -handle - 0.034], [R * 0.9, -handle - 0.034], [R * 1.15, -handle - 0.03], [R * 1.2, -handle - 0.02], [R * 1.05, -handle - 0.016]], ROD_MAT.hood(hoodColor), 20);
@@ -813,6 +817,9 @@ export function createRod(spec) {
     // French-polished walnut burl spacer insert (胡桃树瘤轮座衬木), while power rods carry woven carbon
     const footHalf = (reel && reel.footHalf) || 0.027, footTop = (reel && reel.footTop) || 0.0047;
     const seatLen = Math.max(kind === 'conv' ? 0.12 : kind === 'inline' ? 0.07 : 0.105, footHalf * 2 + 0.03);
+    const buttBlankMat = ROD_MAT.blank(spec.blankColor != null ? spec.blankColor : (visual.blankBase || 0x15191c));
+    buttBlankMat.vertexColors = false;
+    const buttBlank = T_([[R * 1.005, -handle - 0.004], [R * 1.005, seatLen + 0.015]], buttBlankMat, 28);
     reelS = seatLen * 0.5;
     const seatR = R * 1.02, Rh = seatR + footTop + 0.0013;
     seatSurf = seatR;
@@ -836,7 +843,7 @@ export function createRod(spec) {
     const nutKnurl = T_([[Rh + 0.0020, r1 + 0.0145], [Rh + 0.0030, r1 + 0.0158], [Rh + 0.0030, r1 + 0.0215], [Rh + 0.0020, r1 + 0.0228]], ROD_MAT.knurl(), 28);
     const nutRingA = T_([[R * 1.08, r1 + 0.009], [Rh + 0.0028, r1 + 0.0105], [Rh + 0.0028, r1 + 0.0140], [R * 1.08, r1 + 0.0152]], ringMat, 24);
     const nutRingB = T_([[R * 1.08, r1 + 0.028], [Rh + 0.0022, r1 + 0.0292], [Rh + 0.0022, r1 + 0.0326], [R * 1.08, r1 + 0.0338]], ringMat, 24);
-    hw.add(seat, hoodR, hoodCollarR, hoodF, nut, nutKnurl, nutRingA, nutRingB);
+    hw.add(buttBlank, seat, hoodR, hoodCollarR, hoodF, nut, nutKnurl, nutRingA, nutRingB);
     if (kind !== 'conv' && kind !== 'inline') {
       const seatShell = new THREE.Group();
       const palm = new THREE.Mesh(new RoundedBoxGeometry(0.017, seatLen * 0.54, 0.0066, 3, 0.0030), ROD_MAT.graphite(seatBodyColor));

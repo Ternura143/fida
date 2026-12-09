@@ -24,6 +24,7 @@ if '--url' in sys.argv:
     URL = sys.argv[sys.argv.index('--url') + 1]
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAME = os.path.dirname(HERE)                  # this file lives in GAME/tools_slimshi
+API_SERVER = os.path.join(GAME, 'server_slimshi', 'api_slimshi.py')
 sys.path.insert(0, os.path.join(GAME, 'server_slimshi'))
 import rules_slimshi as R          # the same table the server uses, to build honest catches
 
@@ -121,6 +122,13 @@ def fish(c, species='crucian', spot='reservoir', mode='tai', wait=True, dev=True
 
 def main():
     u = (int(time.time()) % 1000)
+    with open(API_SERVER, 'r', encoding='utf-8') as fh:
+        api_source = fh.read()
+    check('api_slimshi no longer uses CASE WHEN ? = 1 in touch_online',
+          'CASE WHEN ? = 1' not in api_source, 'legacy presence upsert branch still present')
+    check('api_slimshi no longer uses ambiguous kinship upsert SQL',
+          '? < ?' not in api_source and 'points+excluded.points' not in api_source,
+          'legacy Neon-incompatible kinship SQL still present')
     A, Bn = name('alice'), name('bob')
     a = register(A)
     b = register(Bn)
@@ -315,6 +323,9 @@ def main():
     check('the dish is on the owner\'s table', st == 200 and any(d['id'] == dish for d in out.get('dishes', [])), str(out)[:300])
     st, out = b.post('eat', {'dish': dish})
     check('a guest can eat at the home', st == 200 and out.get('hearts', 0) > 0, f'{st} {out}')
+    check('/api/eat returns kinship cleanly on success',
+          st == 200 and out.get('kinship', 0) >= out.get('hearts', 0) and 'bonus' in out and 'luck' in out,
+          f'{st} {out}')
     first_hearts = out.get('hearts', 0) if st == 200 else 0
     st, out = b.post('eat', {'dish': dish})
     check('the same dish cannot be eaten twice', st == 409, f'{st} {out}')

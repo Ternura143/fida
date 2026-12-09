@@ -256,7 +256,7 @@ export function createFlyMode(game) {
   R.flyPos = new THREE.Vector3();
   R.drag = 0; R.mendT = 0; R.dragMode = 0;
   R.tension = 0;
-  R.stripPool = 0; R.slackExtra = 0.22;
+  R.stripPool = 0; R.slackExtra = 0.002;
   const slackDown = new THREE.Vector3(0, -1, 0);
   const slackSway = new THREE.Vector3(), prevButt = new THREE.Vector3();
   let buttPrimed = false, lastRippleT = 0;
@@ -264,15 +264,27 @@ export function createFlyMode(game) {
   const getFlyHold = () => FLY_HOLD_MODES[(profile && profile.settings && profile.settings.flyHold) || 'natural'] || FLY_HOLD_MODES.natural;
   const getFlySlack = () => FLY_SLACK_MODES[(profile && profile.settings && profile.settings.flySlack) || 'catenary'] || FLY_SLACK_MODES.catenary;
 
-  /* Upgrade the reel-to-stripping-guide slack loop from a 2-point折线 to a true 16-sample
-     physical catenary curve that deepens with stripped line (`strip`), sways gently with rod
-     motion, and tangentially skims & drifts with the stream surface when touching water. */
+  function tintRodLineIvory() {
+    const geo = rodLine.mesh && rodLine.mesh.geometry;
+    if (!geo || !geo.attributes.color) return;
+    const colArr = geo.attributes.color.array;
+    const cnt = geo.drawRange && Number.isFinite(geo.drawRange.count) ? Math.min(colArr.length / 3, geo.drawRange.count) : (rodLine.path ? rodLine.path.length : 0);
+    for (let i = 0; i < cnt; i++) {
+      colArr[i * 3] = 0.96; colArr[i * 3 + 1] = 0.97; colArr[i * 3 + 2] = 0.92;
+    }
+    geo.attributes.color.needsUpdate = true;
+  }
+
+  /* Upgrade the reel-to-stripping-guide line path: collapses 100% taut onto the straight chord
+     from the fly-reel spool exit through every snake guide when reeling (`R.slackExtra < 0.012`),
+     and forms a modest 16-sample physical hand-haul catenary during active aerial false-casting. */
   const origRodLineUpdate = rodLine.update;
   rodLine.update = () => {
     const handsOn = !!(game.arms && game.arms.right && game.arms.right.group && game.arms.right.group.visible);
     if (handsOn) {
       slackTube.mesh.visible = false;
       origRodLineUpdate();
+      tintRodLineIvory();
       return;
     }
     rod.lineVia = null;
@@ -281,12 +293,22 @@ export function createFlyMode(game) {
     const g0 = rod.guidePoints && rod.guidePoints[0];
     if (!g0 || !rodLine.path || rodLine.path.length < 2) {
       slackTube.mesh.visible = false;
+      tintRodLineIvory();
       return;
     }
     const ex = rodLine.exit;
+    const extra = R.slackExtra != null ? R.slackExtra : 0.002;
+    if (extra < 0.012) {
+      // Collapse flush onto the straight chord ex -> g0 and hide dangling slackTube:
+      // fly line runs 100% taut from the fly-reel spool exit straight through every snake guide!
+      for (let i = 0; i < SLACK_N; i++) slackPts[i].lerpVectors(ex, g0, i / (SLACK_N - 1));
+      slackTube.mesh.visible = false;
+      tintRodLineIvory();
+      return;
+    }
     const chord = ex.distanceTo(g0);
     const smCfg = getFlySlack();
-    const loopLen = Math.max(chord * 1.004, chord + (R.slackExtra || 0.16));
+    const loopLen = Math.max(chord * 1.004, chord + extra);
     const fw = W[18].set(-Math.sin(game.camYaw), 0, -Math.cos(game.camYaw));
     const rt = W[22].set(Math.cos(game.camYaw), 0, -Math.sin(game.camYaw));
     const pullBack = (R.pullS || 0) * 0.42;
@@ -500,9 +522,9 @@ export function createFlyMode(game) {
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
     if (R.rise && R.rise.model) releaseHookedFish(game, R.rise.model);
-    R.state = 'ready'; R.L = 6; R.casts = 0; R.loopH = 0.6; R.shoot = 0; R.ropeInit = false;
-    R.rise = null; R.dragMode = 0; R.stripPool = 0.08; R.sweetSpot = 0; R.inSweetSpot = false; R.risePulse = 0;
-    R._sweetCued = false; trailPrimed = false; buttPrimed = false;
+    R.state = 'ready'; R.L = 1.65; R.casts = 0; R.loopH = 0.6; R.shoot = 0; R.ropeInit = false;
+    R.rise = null; R.dragMode = 0; R.stripPool = 0; R.slackExtra = 0.002; R.sweetSpot = 0; R.inSweetSpot = false; R.risePulse = 0;
+    R._retrievePull = 0; R._sweetCued = false; trailPrimed = false; buttPrimed = false;
     silkRibbon.visible = false; tipHalo.visible = false; flyMeniscus.visible = false;
     bus.emit('fly-meter', null);
     bus.emit('hint', 'flyReady');
@@ -517,6 +539,7 @@ export function createFlyMode(game) {
      so the line peels off the water, rolls over and straightens. dir = -1 back, +1 forward. */
   function startStroke(kind) {
     if (!['back', 'fwd'].includes(R.state)) trailPrimed = false;
+    if (kind === 'back' && R.L < 5.5) R.L = 5.5;
     R.state = kind; R.strokeT = 0; R.overT = 0; R.dropped = false;
     if (kind === 'back') { R.loopH = R.loopH || 0.6; R._sweetCued = false; }
     R.strokeLen = 0.32 + R.L * 0.03;
@@ -595,19 +618,21 @@ export function createFlyMode(game) {
     }
     const tip = rod.tipPos;
 
-    if (R.state === 'ready' || R.state === 'drift') {
-      if (inp.pressed && !(R.rise && R.rise.phase === 'sip')) {
-        // the backcast lifts the line off the water: ripple scales with line length & pickup speed
-        if (R.state === 'drift') {
-          const pickRip = clamp(0.28 + R.L * 0.034, 0.30, 1.08);
-          fx.splash(R.flyPos.x, R.flyPos.z, clamp(0.16 + R.L * 0.015, 0.18, 0.55));
-          water.addRipple(R.flyPos.x, R.flyPos.z, pickRip);
-          fightSfx.zip(0.25);
-          if (sfx.lineSlice) sfx.lineSlice(clamp(0.22 + R.L * 0.02, 0.2, 0.75), 0.8 + R.L * 0.05, 0.45);
-          if (R.rise) { bus.emit('result', 'early'); removeRise(true); }
-        }
-        startStroke('back');
-      }
+    if (R.state === 'ready' && inp.pressed) {
+      startStroke('back');
+    } else if (R.state === 'drift' && inp.keyR) {
+      setContinuous({ reel: 0 });
+      R.reset();
+      resetRope(tip);
+      stepRope(dt, tip, null, { g: 9.8 });
+    } else if (R.state === 'drift' && inp.space && !(R.rise && R.rise.phase === 'sip')) {
+      const pickRip = clamp(0.28 + R.L * 0.034, 0.30, 1.08);
+      fx.splash(R.flyPos.x, R.flyPos.z, clamp(0.16 + R.L * 0.015, 0.18, 0.55));
+      water.addRipple(R.flyPos.x, R.flyPos.z, pickRip);
+      fightSfx.zip(0.25);
+      if (sfx.lineSlice) sfx.lineSlice(clamp(0.22 + R.L * 0.02, 0.2, 0.75), 0.8 + R.L * 0.05, 0.45);
+      if (R.rise) { bus.emit('result', 'early'); removeRise(true); }
+      startStroke('back');
     }
     if (R.state === 'back') {
       pitchT = 1.72;
@@ -673,8 +698,15 @@ export function createFlyMode(game) {
       }
     } else if (R.state === 'drift') {
       R.driftT += dt;
-      pitchT = hm.driftPitch;
-      R.yaw = damp(R.yaw, Math.atan2(-(R.flyPos.x - cam.position.x), -(R.flyPos.z - cam.position.z)) * 0.52 + game.camYaw * 0.48 - 0.05, 1.8, dt);
+      const gearMul = inp.gearMul || 1;
+      const reelingDrift = !!inp.down && !(R.rise && R.rise.phase === 'sip');
+      pitchT = reelingDrift ? Math.max(0.06, hm.driftPitch - 0.03) : hm.driftPitch;
+      R.yaw = damp(
+        R.yaw,
+        Math.atan2(-(R.flyPos.x - cam.position.x), -(R.flyPos.z - cam.position.z)) * 0.52 + game.camYaw * 0.48 - 0.05,
+        reelingDrift ? 3.4 : 1.8,
+        dt
+      );
       const f = spot.flowAt(R.flyPos.x, R.flyPos.z);
       const flowDir = W[5].set(f.x, 0, f.y);
       if (flowDir.lengthSq() < 1e-6) flowDir.set(1, 0, 0);
@@ -682,10 +714,10 @@ export function createFlyMode(game) {
       const mid = p[N >> 1];
       const fm = spot.heightFn(mid.x, mid.z) < 0 ? spot.flowAt(mid.x, mid.z) : W[9].set(0, 0, 0);
       const eat = 0.06 + Math.abs(Math.hypot(f.x, f.y) - Math.hypot(fm.x, fm.y)) * 0.35 + Math.max(0, W[10].subVectors(R.flyPos, cam.position).dot(flowDir)) * 0.012;
-      R.slack = Math.max(0, R.slack - eat * dt);
+      R.slack = Math.max(0, R.slack - (eat + (reelingDrift ? 3.6 * gearMul : 0)) * dt);
       const keyMend = !!(game.input && game.input.keyRightPressed && !game.uiBlock && !game.photo);
       if (keyMend) R._mendKeyConsumed = true;
-      if ((inp.rightPressed && !R._mendKeyConsumed) || keyMend) {
+      if (!reelingDrift && ((inp.rightPressed && !R._mendKeyConsumed) || keyMend)) {
         const add = Math.min(R.L * 0.3 - R.slack, R.L * 0.12 + 0.6);
         R.slack += Math.max(0, add);
         for (let i = 2; i < N - 1; i++) {
@@ -702,26 +734,71 @@ export function createFlyMode(game) {
       R.mendT = Math.max(0, R.mendT - dt);
       if (R.mendT > 0) pitchT = 0.6;
       const dragT = clamp(1 - R.slack / (0.035 * R.L + 0.15), 0, 1);
-      R.drag = damp(R.drag, dragT, 4, dt);
+      R.drag = damp(R.drag, reelingDrift ? 1 : dragT, reelingDrift ? 10 : 4, dt);
       const swing = W[11].subVectors(tip, R.flyPos).setY(0);
       swing.addScaledVector(flowDir, -swing.dot(flowDir)).normalize();
       const skateVx = swing.x * R.drag * 0.45 + flowDir.x * R.drag * 0.2;
       const skateVz = swing.z * R.drag * 0.45 + flowDir.z * R.drag * 0.2;
-      R.flyPos.x += (f.x * (1 - R.drag * 0.4) + skateVx) * dt;
-      R.flyPos.z += (f.y * (1 - R.drag * 0.4) + skateVz) * dt;
-      R.flyPos.y = water.heightAt(R.flyPos.x, R.flyPos.z, game.time) + 0.004;
-      const skateSpd = Math.hypot(skateVx, skateVz) + (inp.down ? 0.55 : 0);
-      if ((R.drag > 0.25 || inp.down) && skateSpd > 0.08) {
-        if (fx.lineSlice) fx.lineSlice(R.flyPos.x, R.flyPos.z, skateVx, skateVz, clamp(0.18 + R.drag * 0.45, 0.18, 0.72));
-        else if (Math.random() < dt * 12 * R.drag) water.addRipple(R.flyPos.x, R.flyPos.z, clamp(0.18 + skateSpd * 0.45, 0.18, 0.85));
+      const pullBlend = reelingDrift ? (R.slack < 0.12 ? 1.0 : clamp(1 - R.slack / 0.30, 0.22, 1.0)) : 0;
+      R._retrievePull = pullBlend;
+      let retVx = 0, retVz = 0;
+      if (reelingDrift && pullBlend > 0) {
+        const toTipX = tip.x - R.flyPos.x, toTipZ = tip.z - R.flyPos.z;
+        const hDist0 = Math.hypot(toTipX, toTipZ);
+        if (hDist0 > 1e-4) {
+          const retrieveSpd = (1.45 + 0.55 * gearMul) * pullBlend;
+          const stepM = Math.min(Math.max(0, hDist0 - 0.15), retrieveSpd * dt);
+          retVx = (toTipX / hDist0) * (stepM / Math.max(1e-4, dt));
+          retVz = (toTipZ / hDist0) * (stepM / Math.max(1e-4, dt));
+        }
       }
-      const Lnow = R.L;
-      R.L = Math.max(R.L, tip.distanceTo(R.flyPos) * 1.01 + R.slack * 0.5);
-      stepRope(dt, tip, R.flyPos, { g: 9.8, flow: true });
-      R.L = Lnow;
-      updateRise(dt, inp);
-      const along = W[8].subVectors(R.flyPos, cam.position).dot(flowDir);
-      if ((along > 9 || R.driftT > 30 || !spot.fishZone(R.flyPos.x, R.flyPos.z) && R.driftT > 3) && !R.rise) bus.emit('hint', 'flyPick');
+      const streamKeep = 1 - pullBlend * 0.90;
+      const moveVx = (f.x * (1 - R.drag * 0.4) + skateVx) * streamKeep + retVx;
+      const moveVz = (f.y * (1 - R.drag * 0.4) + skateVz) * streamKeep + retVz;
+      R.flyPos.x += moveVx * dt;
+      R.flyPos.z += moveVz * dt;
+      const wyFly = water.heightAt(R.flyPos.x, R.flyPos.z, game.time);
+      const gyFly = spot.heightFn(R.flyPos.x, R.flyPos.z);
+      R.flyPos.y = Math.max(wyFly + 0.004, gyFly + 0.012);
+      const wakeSpd = Math.hypot(moveVx, moveVz);
+      if ((R.drag > 0.25 || reelingDrift) && wakeSpd > 0.08 && gyFly < wyFly + 0.01) {
+        if (fx.lineSlice) fx.lineSlice(R.flyPos.x, R.flyPos.z, moveVx, moveVz, clamp(0.18 + (reelingDrift ? 0.38 : R.drag * 0.45), 0.18, 0.72));
+        else if (Math.random() < dt * 14 * Math.max(R.drag, pullBlend)) water.addRipple(R.flyPos.x, R.flyPos.z, clamp(0.18 + wakeSpd * 0.35, 0.18, 0.85));
+      }
+      if (reelingDrift) {
+        R.L = Math.max(1.25, tip.distanceTo(R.flyPos) * 1.003 + R.slack * 0.35);
+        stepRope(dt, tip, R.flyPos, { g: 9.8, flow: pullBlend < 0.6 });
+        // Pull intermediate rope vertices smoothly onto the straight taut line between tipRing and R.flyPos!
+        const a0 = rod.tipRing || tip;
+        const tautLerp = 1 - Math.exp(-(10 + 20 * pullBlend) * dt);
+        for (let i = 1; i < N - 1; i++) {
+          const u = i / (N - 1);
+          W[12].lerpVectors(a0, R.flyPos, u);
+          const wyI = water.heightAt(W[12].x, W[12].z, game.time);
+          const gyI = spot.heightFn(W[12].x, W[12].z);
+          const sagTaut = 0.012 * (1 - pullBlend * 0.65) * Math.sin(Math.PI * u);
+          W[12].y = Math.max(Math.max(wyI + 0.002, gyI + 0.016), W[12].y - sagTaut);
+          p[i].lerp(W[12], tautLerp);
+          q[i].copy(p[i]);
+        }
+        tube.set(p, cam.position);
+      } else {
+        const Lnow = R.L;
+        R.L = Math.max(R.L, tip.distanceTo(R.flyPos) * 1.01 + R.slack * 0.5);
+        stepRope(dt, tip, R.flyPos, { g: 9.8, flow: true });
+        R.L = Lnow;
+      }
+      const horizToTip = Math.hypot(R.flyPos.x - tip.x, R.flyPos.z - tip.z);
+      if (reelingDrift && horizToTip < 1.35 && !(R.rise && R.rise.phase === 'sip')) {
+        setContinuous({ reel: 0 });
+        R.reset();
+        resetRope(tip);
+        stepRope(dt, tip, null, { g: 9.8 });
+      } else {
+        updateRise(dt, inp);
+        const along = W[8].subVectors(R.flyPos, cam.position).dot(flowDir);
+        if ((along > 9 || R.driftT > 30 || !spot.fishZone(R.flyPos.x, R.flyPos.z) && R.driftT > 3) && !R.rise) bus.emit('hint', 'flyPick');
+      }
     } else if (R.state === 'fight' || R.state === 'landing') {
       const fgt = R.fight;
       const pumpLift = pumpInput(game, inp);
@@ -826,14 +903,13 @@ export function createFlyMode(game) {
     }
     if (R.state !== 'fight' && R.state !== 'landing') {
       R.pumpVisK = damp(R.pumpVisK || 0, 0, 8, dt);
-      // Stripping / retrieving line in fly drift smoothly turns the fly reel forward (+1) with ~0.11s flywheel coast-down!
+      if (R.state !== 'drift') R._retrievePull = 0;
+      // Reeling line in fly drift turns the fly reel forward (+1) smoothly onto the spool!
       const stripRate = (R.state === 'drift' && inp.down)
-        ? 9.5 * (inp.gearMul || 1)
+        ? 11.5 * (inp.gearMul || 1)
         : 0;
-      if (R.state === 'drift' && inp.down && R.slack <= 0.06) {
-        R.L = Math.max(4, R.L - 0.55 * (inp.gearMul || 1) * dt);
-      }
       reel.turn(stripRate, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0, stripRetrieve: true });
+      setContinuous({ reel: stripRate > 0 ? 0.42 * (inp.gearMul || 1) : 0, gear: game.reelGear });
     }
     if (!['back', 'fwd'].includes(R.state) && R._meter !== false) { bus.emit('fly-meter', null); R._meter = false; }
     if (['back', 'fwd'].includes(R.state)) R._meter = true;
@@ -871,8 +947,8 @@ export function createFlyMode(game) {
       force.multiplyScalar(R.tension * 9.8);
     } else if (flyFree) {
       force.subVectors(p[N - 1], tip).normalize().multiplyScalar(0.8 + R.L * 0.08);
-    } else if ((R.flyNod || 0) > 0.01 && R.state === 'drift') {
-      force.subVectors(R.flyPos, tip).normalize().multiplyScalar(0.4 + (R.flyNod || 0) * 8);
+    } else if (((R.flyNod || 0) > 0.01 || (R._retrievePull || 0) > 0.05) && R.state === 'drift') {
+      force.subVectors(R.flyPos, tip).normalize().multiplyScalar(0.4 + (R.flyNod || 0) * 8 + (R._retrievePull || 0) * 0.65);
     } else {
       force.set(0, -0.35, 0);
     }
@@ -947,26 +1023,34 @@ export function createFlyMode(game) {
         W[16].x = clamp(W[16].x, -limH, limH);
         lh.copy(W[16]).applyQuaternion(c.quaternion).add(c.position);
       }
+      const reelingOnReel = (R.state === 'drift' || R.state === 'fight' || R.state === 'landing') && !!inp.down;
       const handsOn = !!(game.arms && game.arms.right && game.arms.right.group && game.arms.right.group.visible);
       if (!handsOn) {
-        /* True physical catenary slack loop (rendered via slackTube + rodLine.update):
-           excess length grows dynamically with stripped line (`R.stripM` / `pull` / `R.strip`)
-           and short-cast coils, and eases smoothly as line shoots out or settles. */
+        /* When cranking (`inp.down` in drift/fight), rapidly wind `R.stripPool` and `R.slackExtra`
+           down to 0 so the fly line runs 100% taut from the fly-reel spool exit straight through
+           every snake guide! Only show a modest hand-haul loop (<= 0.28 m) during active aerial
+           false-casting (`back`/`fwd`), settling back to taut once on the reel! */
         const sm = getFlySlack();
-        if (R.stripM > 0) R.stripPool = Math.min(sm.maxExtra, (R.stripPool || 0) + R.stripM * sm.stripGain);
-        else if (R.state === 'ready') R.stripPool = damp(R.stripPool || 0, 0.08, 0.5, dt);
-        const manualStrip = typeof R.strip === 'number' ? Math.max(0, R.strip) * sm.stripGain : 0;
-        const shortCoil = clamp((10 - R.L) * 0.022, 0, 0.14);
-        const haulAdd = (stripping || R.state === 'back' || R.state === 'fwd') ? 0.06 + pull * 0.58 : pull * 0.3;
-        const wantExtra = clamp(sm.baseExtra + (R.stripPool || 0) + manualStrip + shortCoil + haulAdd, 0.05, sm.maxExtra);
-        R.slackExtra = R.slackExtra == null ? wantExtra : damp(R.slackExtra, wantExtra, stripping ? 7 : 3.5, dt);
+        const manualStrip = typeof R.strip === 'number' ? clamp(R.strip * 0.28, 0, 0.28) : 0;
+        if (reelingOnReel) {
+          R.stripPool = damp(R.stripPool || 0, 0, 18, dt);
+          if (R.stripPool < 0.001) R.stripPool = 0;
+          R.slackExtra = damp(R.slackExtra == null ? 0.002 : R.slackExtra, 0.002, 14, dt);
+        } else if (R.state === 'back' || R.state === 'fwd') {
+          const castScale = sm === FLY_SLACK_MODES.tight ? 0.65 : sm === FLY_SLACK_MODES.deep ? 1.0 : 0.85;
+          const haulLoop = clamp((0.055 + pull * 0.72) * castScale + (R.stripPool || 0) * 0.4, 0.04, 0.28);
+          R.slackExtra = damp(R.slackExtra == null ? haulLoop : R.slackExtra, haulLoop, 9.5, dt);
+        } else {
+          R.stripPool = damp(R.stripPool || 0, 0, 4.5, dt);
+          const settleLoop = R.state === 'settle' ? clamp(0.10 * Math.exp(-(R.settleT || 0) * 2.4), 0.002, 0.12) : 0.002;
+          const wantExtra = Math.max(settleLoop, manualStrip);
+          R.slackExtra = damp(R.slackExtra == null ? wantExtra : R.slackExtra, wantExtra, 7.5, dt);
+        }
         rod.lineVia = null;
         rod.lineVia2 = null;
         R.lineHandOpen = false;
-      } else rod.lineVia = lh;
-      /* the fly line is also trapped against the cork under the rod hand's index finger: between
-         the reel and the line hand it goes through that grip, not round it */
-      if (handsOn) {
+      } else {
+        rod.lineVia = lh;
         const ra = game.arms && game.arms.right;
         const bones = ra && ra._lineBones;
         const tip = bones && bones['index-finger-tip'];
@@ -1069,6 +1153,8 @@ export function createFlyMode(game) {
   function updateRise(dt, inp) {
     const fit = rigFit(spot.id, 'fly');
     if (!R.rise) {
+      if (inp.down && (profile.fly || 'dry') !== 'streamer') return;
+      if (inp.down && Math.hypot(R.flyPos.x - rod.tipPos.x, R.flyPos.z - rod.tipPos.z) < 2.8) return;
       R.nextRise -= dt;
       if (R.nextRise > 0 || game.scared || !spot.fishZone(R.flyPos.x, R.flyPos.z)) return;
       const rate = biteRate({ spotId: spot.id, mode: 'fly', chumActive: 0, time: game.timeName }) * fit;
@@ -1113,7 +1199,7 @@ export function createFlyMode(game) {
       underwaterFishVisibility(game, spot.id, g.position, water.heightAt(g.position.x, g.position.z, game.time), { fish: r.model });
       rod.tremble = Math.max(rod.tremble || 0, 0.56 + 0.18 * Math.abs(Math.sin(r.t * 22)));
       R.line.vib = 0.01;
-      if (inp.pressed) {
+      if (inp.pressed || inp.space) {
         if (r.t > 0.12) { const c = r.c, m = r.model; R.rise = null; return R.hook(c, m); }
         bus.emit('result', 'early'); removeRise(true);
       } else if (r.t > 0.85 && selfHook('fly', 'wait', r.c)) { const c = r.c, m = r.model; R.rise = null; bus.emit('result', 'selfHook'); return R.hook(c, m); }

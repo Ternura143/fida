@@ -21,10 +21,7 @@ BASE_RAF_ARGS = [
     '--autoplay-policy=no-user-gesture-required',
 ]
 HARDWARE_GPU_CANDIDATES = [
-    (None, [*BASE_RAF_ARGS, '--use-gl=angle', '--use-angle=metal']),
     ('chrome', [*BASE_RAF_ARGS, '--use-gl=angle', '--use-angle=metal']),
-    (None, [*BASE_RAF_ARGS]),
-    ('chrome', [*BASE_RAF_ARGS]),
 ]
 SWIFTSHADER_ARGS = [
     *BASE_RAF_ARGS,
@@ -49,7 +46,7 @@ NATURAL_SPOT_MODE_PAIRS = [
 
 
 async def launch_browser(p):
-    for channel, args in [*HARDWARE_GPU_CANDIDATES, (None, SWIFTSHADER_ARGS), ('chrome', SWIFTSHADER_ARGS)]:
+    for channel, args in HARDWARE_GPU_CANDIDATES:
         try:
             b = await p.chromium.launch(args=args, **({'channel': channel} if channel else {}))
         except Exception:

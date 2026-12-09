@@ -35,10 +35,7 @@ BASE_RAF_ARGS = [
     '--disable-renderer-backgrounding',
 ]
 HARDWARE_GPU_CANDIDATES = [
-    (None, [*BASE_RAF_ARGS, '--use-gl=angle', '--use-angle=metal']),
     ('chrome', [*BASE_RAF_ARGS, '--use-gl=angle', '--use-angle=metal']),
-    (None, [*BASE_RAF_ARGS]),
-    ('chrome', [*BASE_RAF_ARGS]),
 ]
 SWIFTSHADER_ARGS = [
     *BASE_RAF_ARGS,
@@ -314,7 +311,7 @@ async def launch_best_browser(p, force_swiftshader=False):
                 return b, {**info, 'mode': 'hardware', 'channel': channel or 'chromium'}
             await b.close()
 
-    for channel in (None, 'chrome'):
+    for channel in ('chrome',):
         kw = {'args': SWIFTSHADER_ARGS, 'headless': True}
         if channel:
             kw['channel'] = channel

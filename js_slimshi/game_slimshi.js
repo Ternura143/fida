@@ -272,6 +272,7 @@ export function createGame(engine, input) {
   game.reelGear = 3;
   game.openAquarium = (sceneMode) => {
     if (!game.aq) game.aq = createAquarium(engine);
+    if (game.aq.setExternalEnvironment) game.aq.setExternalEnvironment(scene.environment);
     const wantMode = sceneMode || (profile.settings && profile.settings.aqMode) || 'pond';
     if (game.aq.setSceneMode) game.aq.setSceneMode(wantMode);
     game.aq.fill(profile.aquarium);
@@ -282,7 +283,6 @@ export function createGame(engine, input) {
     if (game.aq.setOwner) game.aq.setOwner(null);
     game.uiBlockAq = false;
     game.view = 'aquarium';
-    game.aq.scene.environment = scene.environment;
   };
   game.closeAquarium = () => { game.uiBlockAq = false; game.view = 'swim'; };
 

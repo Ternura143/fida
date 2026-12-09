@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { PACK_K_MAPS, applyCustomMap } from './customtex_slimshi.js';
-import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, ladle, Stream, room, scallionRings, roundBox, addM, latheM, tubeM, Flame, laminarGasFlame } from './recipekit_slimshi.js';
+import { RECIPES, V3, TAU, cl, mix, ss, bumpf, bob, fm, longWok, ladle, Stream, room, scallionRings, roundBox, addM, latheM, tubeM, Flame, laminarGasFlame, wholeFishPlatterDims } from './recipekit_slimshi.js';
 import { cutParts, sectionCap, capCook, bloomFillet, scatter, gm, partBox, splitCap, pasteOn, chilliPasteMaps, vesselInnerY, vesselInnerRXZ, restVesselPos, boardRestPos, fitFishInSpan } from './cookfood_slimshi.js';
 
 /* ------------------------------------------------------------------ shared */
@@ -116,7 +116,8 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
   const sauceStream = new Stream(root, new THREE.MeshPhysicalMaterial({ color: 0xc83012, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0.02, transmission: 0.22, thickness: 0.004 }), 0.0065);
   // the oval plate, and the glossy ruby-amber pool of sauce that spreads on it
   const PLATE = V3(0.3, 0, 0.32);
-  const prx = cl(effL * 0.76, 0.22, 0.40), prz = cl(Wd * 2.6, 0.135, 0.24);
+  const squirrelPlatter = wholeFishPlatterDims(FI.c, effL, Wd, { style: 'squirrel', minRx: 0.24, maxRx: 0.40, minRz: 0.135, maxRz: 0.23 });
+  const prx = squirrelPlatter.rx, prz = squirrelPlatter.rz;
   const platter = K.fishPlatter(prx, prz); platter.position.copy(PLATE); root.add(platter);
   const pf = platter.userData.floor;
   const poolY = PLATE.y + pf + 0.0016;
@@ -125,7 +126,7 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
   pool.scale.set(poolRx0 / Math.max(1e-4, poolRz0), 1, 1); pool.position.set(PLATE.x, poolY, PLATE.z); pool.visible = false; pool.userData.noClip = true; root.add(pool);
   const D = 23.5;
   // where things land on the plate
-  const plateBody = V3(PLATE.x + effL * 0.055, 0, PLATE.z);
+  const plateBody = V3(PLATE.x + effL * 0.035, 0, PLATE.z);
   const headMid = (-0.5 * effL + headCut) / 2;
   const plateHeadDefault = V3(plateBody.x - Lf / 2 - headCut - 0.026, pf + h / 2 + 0.004, PLATE.z - Wf * 0.42);
   void bHalfD;
@@ -241,16 +242,16 @@ RECIPES.songshu = (L, FI, K, kitchen) => {
       }
       const fallbackBodyY = (vesselInnerY(platter, plateBody.x + Lf * 0.4, plateBody.z) ?? pf) + (fl2.userData.sag || 0) + Math.sin(0.22) * Wf * 0.56 + h / 2 + 0.0016;
       const onPlate = V3(plateBody.x + Lf / 2, st.plateBodyY ?? fallbackBodyY, plateBody.z + Wf * 0.5);
-      bp.lerp(onPlate, toPlate); bp.y += bumpf(toPlate) * 0.12;
+      bp.lerp(onPlate, toPlate); bp.y += bumpf(toPlate) * 0.12 + toPlate * 0.014;
       if (t > 12.9 && t < 13.9) bp.y += Math.sin(t * 9) * 0.004;
       bodyG.position.copy(bp);
       const hang = (lift - layDown * 1) * Math.PI / 2 * (1 - toPlate);
       bodyG.rotation.set(0, 0, Math.max(0, hang));
       const tailUp = K.smooth(16.0, 16.8, t);
-      tailJ.rotation.set(0, 0, tailUp * 0.52);
-      tailJ.position.set(-tailUp * 0.014, -tailUp * 0.010, 0);
+      tailJ.rotation.set(0, 0, tailUp * 0.72);
+      tailJ.position.set(-tailUp * 0.010, -tailUp * 0.012, 0);
       hinge.rotation.x += 0;
-      fl2.rotation.x = toPlate * -0.22; fl1.rotation.x = toPlate * 0.22;
+      fl2.rotation.x = toPlate * -0.30; fl1.rotation.x = toPlate * 0.30;
       bodyG.updateMatrixWorld(true);
       // the head: into the oil first, then out to the plate
       const headIn = K.kf(t, [[0, 0], [11.1, 0], [11.7, 1]]);

@@ -25,9 +25,9 @@ import { SEAFOOD_LOOKS } from './seafood_slimshi.js';
 import { RECIPES } from './recipes_slimshi.js';
 import './recipes2_slimshi.js';
 import './recipes3_slimshi.js';
-import { laminarGasFlame } from './recipekit_slimshi.js';
+import { laminarGasFlame, cookFishTuning, wholeFishPose } from './recipekit_slimshi.js';
 import { measure as clipMeasure } from './cookclip_slimshi.js';
-import { syncClip } from './cookfood_slimshi.js';
+import { syncClip, chilliPasteMaps } from './cookfood_slimshi.js';
 import { createCuteFishBar, showCuteSceneLoader, dismissAllSceneLoaders } from './fishloader_slimshi.js';
 
 export const COOKS = [
@@ -185,12 +185,13 @@ function noiseFill(g, w, h, n, alpha, light = 0.5, r = 1.4) {
   }
 }
 function paint(name, w, h, draw) {
-  const key = `${name}-${w}`;
+  const cw = Math.min(w, 256), ch = Math.min(h, 256);
+  const key = `${name}-${cw}`;
   if (TEX.has(key)) return TEX.get(key);
-  const albedo = makeCanvas(w, h);
-  const height = makeCanvas(w, h);
-  const rough = makeCanvas(w, h);
-  draw(albedo[1], height[1], rough[1], w, h);
+  const albedo = makeCanvas(cw, ch);
+  const height = makeCanvas(cw, ch);
+  const rough = makeCanvas(cw, ch);
+  draw(albedo[1], height[1], rough[1], cw, ch);
   const hN = normalsFrom(height[0], 3.2);
   const out = {
     map: texFrom(albedo[0]),
@@ -236,14 +237,14 @@ const T = {
       gd.addColorStop(0, `rgba(${v},0.18)`); gd.addColorStop(1, `rgba(${v},0)`);
       g.fillStyle = gd; g.fillRect(x - r, y - r, r * 2, r * 2);
     }
-    for (let i = 0; i < 22000; i++) {
-      const x = Math.random() * w, y = Math.random() * h, s = 0.5 + Math.random() * 1.6;
+    for (let i = 0; i < 5500; i++) {
+      const x = Math.random() * w, y = Math.random() * h, s = 0.5 + Math.random() * 1.4;
       const k = Math.random();
       g.fillStyle = k > 0.93 ? `rgba(225,222,215,${0.35 + Math.random() * 0.4})` : k > 0.7 ? `rgba(110,104,98,${0.3 + Math.random() * 0.3})` : `rgba(8,8,10,${0.3 + Math.random() * 0.4})`;
       g.fillRect(x, y, s, s);
     }
     gh.fillStyle = '#808080'; gh.fillRect(0, 0, w, h);
-    for (let i = 0; i < 9000; i++) {
+    for (let i = 0; i < 2250; i++) {
       gh.fillStyle = `rgba(${Math.random() > 0.5 ? 150 : 110},${Math.random() > 0.5 ? 150 : 110},128,0.5)`;
       gh.fillRect(Math.random() * w, Math.random() * h, 1, 1);
     }
@@ -1215,7 +1216,9 @@ function deepBowl(r = 0.1) {
 function fishPlatter(rx, rz) {
   const g = new THREE.Group();
   g.name = 'fishPlatter';
-  const pts = [[0, 0.004], [0.55, 0.005], [0.74, 0.008], [0.86, 0.016], [0.94, 0.03], [0.985, 0.042], [1.0, 0.046], [0.995, 0.05], [0.975, 0.049], [0.93, 0.036], [0.85, 0.02], [0.72, 0.012], [0.5, 0.01], [0, 0.01]];
+  /* Long-waisted Jingdezhen fish platter: a restrained blue-and-white oval with a gently raised
+     shoulder and a flatter proud well so a full fish reads long instead of squashed into a bowl. */
+  const pts = [[0, 0.004], [0.50, 0.0048], [0.72, 0.0065], [0.84, 0.012], [0.93, 0.024], [0.982, 0.038], [1.0, 0.043], [0.996, 0.050], [0.978, 0.050], [0.94, 0.040], [0.86, 0.024], [0.72, 0.013], [0.48, 0.0105], [0, 0.0102]];
   const geo = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(1e-4, r * rz), y)), 96);
   geo.computeVertexNormals();
   applyPlanarUV(geo, rz, 0.495);
@@ -1825,14 +1828,117 @@ function getCookPackKTextures() {
   return _cookPackKT;
 }
 
+function gauss01(u, c, w) {
+  const d = (u - c) / Math.max(1e-4, w);
+  return Math.exp(-d * d);
+}
+
+function sculptCookFishGeometry(f, tune) {
+  if (!f || !f.group || !tune) return;
+  let bodyMesh = null;
+  f.group.traverse((o) => {
+    if (o.isMesh && !o.material.transparent && (!bodyMesh || o.geometry.attributes.position.count > bodyMesh.geometry.attributes.position.count)) bodyMesh = o;
+  });
+  if (!bodyMesh || !bodyMesh.geometry || !bodyMesh.geometry.attributes.position) return;
+  const bp = bodyMesh.geometry.attributes.position;
+  let z0 = 1e9, z1 = -1e9, xMax = 1e-4, y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i < bp.count; i++) {
+    const x = Math.abs(bp.getX(i)), y = bp.getY(i), z = bp.getZ(i);
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+    if (x > xMax) xMax = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  const span = Math.max(1e-4, z1 - z0);
+  const yCtr = (y0 + y1) * 0.5;
+  const hRef = Math.max(1e-4, (y1 - y0) * 0.5);
+  const pedA = tune.pedSpan ? tune.pedSpan[0] : 0.0;
+  const pedB = tune.pedSpan ? tune.pedSpan[1] : 0.30;
+  const sculptMesh = (o) => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    const p = o.geometry.attributes.position;
+    const rig = o.geometry.attributes.aRig;
+    const isFin = !!(o.material && o.material.transparent);
+    let dirty = false;
+    for (let i = 0; i < p.count; i++) {
+      let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const u = clamp((z - z0) / span, 0, 1);          // 0 tail -> 1 snout
+      const shoulder = gauss01(u, 0.56, 0.22);
+      const headK = smoothstep01(clamp((u - 0.76) / 0.20));
+      const pedK = 1 - smoothstep01(clamp((u - pedA) / Math.max(1e-4, pedB - pedA)));
+      const bodyY = lerp(lerp(tune.bodyY, tune.bodyYMid, shoulder), tune.bodyYHead, headK) * lerp(1, tune.pedY, pedK);
+      const bodyX = lerp(lerp(tune.bodyX, tune.bodyXMid, shoulder), tune.bodyXHead, headK) * lerp(1, tune.pedX, pedK);
+      if (!isFin) {
+        x *= bodyX;
+        y = yCtr + (y - yCtr) * bodyY;
+        dirty = true;
+        p.setXYZ(i, x, y, z);
+        continue;
+      }
+      const part = rig ? rig.getX(i) : -1;
+      const isCaudal = part > 0.5 && part < 1.5;
+      if (!isCaudal) {
+        p.setXYZ(i, x, y, z);
+        continue;
+      }
+      const yN = Math.abs(y - yCtr) / Math.max(1e-4, hRef);
+      const xN = Math.abs(x) / Math.max(1e-4, xMax);
+      const edge = clamp(Math.max(yN, xN), 0, 1);
+      const lobe = smoothstep01(clamp((yN - 0.10) / 0.78));
+      const center = 1 - smoothstep01(clamp((yN - 0.02) / 0.26));
+      const tailK = 1 - smoothstep01(clamp((u - 0.02) / 0.18));
+      x *= 1 + tune.tailFanX * tailK * (0.32 + edge * 0.68);
+      y = yCtr + (y - yCtr) * (1 + tune.tailFanY * tailK * lobe);
+      z += span * tune.tailFork * tailK * center * (0.38 + 0.62 * edge);
+      dirty = true;
+      p.setXYZ(i, x, y, z);
+    }
+    if (dirty) {
+      p.needsUpdate = true;
+      o.geometry.computeVertexNormals();
+      o.geometry.computeBoundingSphere();
+      o.geometry.computeBoundingBox();
+    }
+  };
+  f.group.traverse(sculptMesh);
+}
+
+function poseCookFish(F, poseK = 0, style = 'whole') {
+  if (!F || !F.fish || typeof F.fish.animate !== 'function') return;
+  const pose = wholeFishPose(F.c || F.look || 'crucian', style);
+  const k = clamp(poseK, 0, 1);
+  try { F.fish.animate(0.35 + k * 0.18, { speed: 0, struggle: 0, bend: pose.bend * k, lift: pose.lift * k }); } catch (_) { /* static pose fallback */ }
+}
+
+const _cookFishSculptCache = new Map();
+
 function makeFish(c, { lookOverride = null } = {}) {
   const sp = (c && SPECIES[c.id]) || null;
   const look = lookOverride || lookOf(c);
   const sea = !!SEAFOOD_LOOKS[look];
-  let f;
-  try { f = buildFish(look, { cloneGeo: true }); } catch (e) { f = buildFish('crucian', { cloneGeo: true }); }
   const cm = c && c.lengthCm ? c.lengthCm : (sea ? SEA_LEN[look] : (sp ? (sp.len[0] + sp.len[1]) / 2 : 28));
   const len = clamp(cm / 100, 0.06, 1.4);
+  const ROLL = sea ? 0 : 0.2;
+  const tune = cookFishTuning(sp || look);
+  const sculptKey = `${look}|${(sp && c && c.id) || look}|${sea ? 1 : 0}`;
+  const cachedSculpt = !sea ? _cookFishSculptCache.get(sculptKey) : null;
+
+  let f;
+  if (cachedSculpt) {
+    try { f = buildFish(look, { cloneGeo: false }); } catch (e) { f = buildFish('crucian', { cloneGeo: false }); }
+    let mIdx = 0;
+    f.group.traverse((o) => {
+      if (o.isMesh && cachedSculpt.geos[mIdx]) {
+        o.geometry = cachedSculpt.geos[mIdx].clone();
+        o.geometry.userData = { ...(o.geometry.userData || {}), shared: false };
+        o.userData.folded = true;
+        mIdx++;
+      }
+    });
+  } else {
+    try { f = buildFish(look, { cloneGeo: true }); } catch (e) { f = buildFish('crucian', { cloneGeo: true }); }
+  }
   f.U.uAmp.value = 0; f.U.uBend.value = 0; f.U.uCurl.value = 0; f.U.uLift.value = 0;
   /* Shellfish are small rigs: pose them once, at rest, and leave them. A scallop lies on the
      board the way it was opened — on its lower valve, both valves turned with it; the game's own
@@ -1842,26 +1948,32 @@ function makeFish(c, { lookOverride = null } = {}) {
   // the body: the largest opaque mesh
   let bodyMesh = null;
   f.group.traverse((o) => { if (o.isMesh && !o.material.transparent && (!bodyMesh || o.geometry.attributes.position.count > bodyMesh.geometry.attributes.position.count)) bodyMesh = o; });
-  /* A dead fish on its side rests on the flat of its lower flank, but the back is the thick
-     side: it settles rolled a little onto its back edge, the upper flank tilted toward the cook.
-     That roll also keeps the camera from looking mostly at the pale belly. Shellfish sit the
-     right way up (+y up), head to the left; their fins are not a fish's and are left alone. */
-  const ROLL = sea ? 0 : 0.2;
-  const prof = sea ? { yc: new Array(16).fill(0), z0: -1, z1: 1, wmax: 0.1 } : layFinsFlat(f.group, bodyMesh, ROLL);
+  let prof;
+  if (cachedSculpt) {
+    prof = cachedSculpt.prof;
+  } else {
+    prof = sea ? { yc: new Array(16).fill(0), z0: -1, z1: 1, wmax: 0.1 } : layFinsFlat(f.group, bodyMesh, ROLL);
+    sculptCookFishGeometry(f, tune);
+  }
   if (sea) f.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 0, 1), V3(0, 1, 0), V3(-1, 0, 0)));
   else f.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(0, 1, 0), V3(0, 0, -1), V3(-1, 0, 0)))
     .premultiply(new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), ROLL));
   f.group.scale.setScalar(len);
   f.group.updateMatrixWorld(true);
-  // measure the body alone, so the fins laid out on the board do not change where it sits
-  const box = new THREE.Box3().setFromObject(bodyMesh || f.group);
-  const ctr = box.getCenter(V3());
-  f.group.position.sub(ctr);
   const pivot = new THREE.Group();
   pivot.add(f.group);
-  const h = box.max.y - box.min.y, w = box.max.z - box.min.z;
+  const tunedBox = new THREE.Box3().setFromObject(bodyMesh || f.group);
+  const tunedCtr = tunedBox.getCenter(V3());
+  f.group.position.sub(tunedCtr);
+  f.group.updateMatrixWorld(true);
+  let h = tunedBox.max.y - tunedBox.min.y, w = tunedBox.max.z - tunedBox.min.z;
   const PK = getCookPackKTextures();
-  const CU = { k: { value: 0 }, col: { value: new THREE.Color(1, 1, 1) }, crust: { value: 0 }, carve: { value: 0 }, braise: { value: 0 }, steam: { value: 0 }, fried: { value: 0 }, sear: { value: 0 }, wet: { value: 1 }, yc: { value: prof.yc }, zr: { value: new THREE.Vector2(prof.z0, prof.z1) }, wmax: { value: prof.wmax }, packK: PK };
+  const CU = {
+    k: { value: 0 }, col: { value: new THREE.Color(1, 1, 1) }, crust: { value: 0 }, carve: { value: 0 },
+    braise: { value: 0 }, steam: { value: 0 }, fried: { value: 0 }, sear: { value: 0 }, wet: { value: 1 },
+    heroOil: { value: 0 }, heroSweep: { value: 0.1 },
+    yc: { value: prof.yc }, zr: { value: new THREE.Vector2(prof.z0, prof.z1) }, wmax: { value: prof.wmax }, packK: PK
+  };
   const mats = [];
   f.group.traverse((o) => {
     if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
@@ -1894,7 +2006,7 @@ function makeFish(c, { lookOverride = null } = {}) {
     const eye = !cornea && !fin && !isBody && ((m.color && m.color.getHex() === 0x0a0c0b) || (m.map && m.map.image && m.map.image.width <= 256 && !m.transmission));
     m.onBeforeCompile = (sh, r) => {
       if (swim) swim(sh, r);
-      sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uCookWet = CU.wet;
+      sh.uniforms.uCook = CU.k; sh.uniforms.uCookCol = CU.col; sh.uniforms.uCrust = CU.crust; sh.uniforms.uBraise = CU.braise; sh.uniforms.uSteam = CU.steam; sh.uniforms.uFried = CU.fried; sh.uniforms.uSear = CU.sear; sh.uniforms.uCookWet = CU.wet; sh.uniforms.uHeroOil = CU.heroOil; sh.uniforms.uHeroSweep = CU.heroSweep;
       sh.uniforms.tCookSteamed = PK.tSteamed; sh.uniforms.tCookBraised = PK.tBraised; sh.uniforms.tCookSeared = PK.tSeared; sh.uniforms.tCookBlisterN = PK.tBlisterN; sh.uniforms.uCookMapsMix = PK.uMix;
       if (isBody) {
         /* the carcass: once the upper fillet is taken, the flank is cut down to the frame —
@@ -1928,7 +2040,7 @@ function makeFish(c, { lookOverride = null } = {}) {
       }
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-        uniform float uCook, uCrust, uBraise, uSteam, uFried, uSear, uCookWet; uniform vec3 uCookCol;
+        uniform float uCook, uCrust, uBraise, uSteam, uFried, uSear, uCookWet, uHeroOil, uHeroSweep; uniform vec3 uCookCol;
         uniform sampler2D tCookSteamed, tCookBraised, tCookSeared, tCookBlisterN;
         uniform vec4 uCookMapsMix;
         float ckBrH = 0.0, ckBrRough = 0.0, ckCrH = 0.0, ckCrRough = 0.7, ckCrSpot = 0.0;
@@ -1971,6 +2083,12 @@ function makeFish(c, { lookOverride = null } = {}) {
             wet = mix(wet, wet * vec3(0.92, 0.99, 0.98), 0.25);
             wet += vec3(0.015, 0.02, 0.019) * fine;
             diffuseColor.rgb = mix(diffuseColor.rgb, wet, uCookWet);
+          }
+          if (uHeroOil > 0.001) {
+            float band = smoothstep(uHeroSweep - 0.18, uHeroSweep - 0.03, CKUV.x) * (1.0 - smoothstep(uHeroSweep + 0.03, uHeroSweep + 0.24, CKUV.x));
+            float gl = band * uHeroOil;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.95) + vec3(0.055, 0.028, 0.006), gl * ${fin ? '0.20' : '0.36'});
+            ckBrH += gl * 0.10;
           }
           ` : ''}
           ${!eye ? `
@@ -2185,6 +2303,13 @@ function makeFish(c, { lookOverride = null } = {}) {
             #ifdef USE_CLEARCOAT
               material.clearcoat = mix(material.clearcoat, 1.0, uCookWet * 0.5);
             #endif
+          }
+          if (uHeroOil > 0.001) {
+            material.roughness = mix(material.roughness, 0.09, uHeroOil * 0.72);
+            #ifdef USE_CLEARCOAT
+              material.clearcoat = mix(material.clearcoat, 1.0, uHeroOil * 0.90);
+              material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.035, uHeroOil * 0.90);
+            #endif
           }`);
     };
     m.customProgramCacheKey = () => (cornea ? 'cook-cornea4' : fin ? 'cook-fin8' : isBody ? 'cook-body8' : eye ? 'cook-eye8' : 'cook-fish8');
@@ -2196,10 +2321,17 @@ function makeFish(c, { lookOverride = null } = {}) {
     o.castShadow = true; o.receiveShadow = true;
     mats.push(m);
   });
-  const F = { fish: f, pivot, len, h, w, look, CU, mats, body: bodyMesh, sea, kind: sea ? SEA_KIND[look] : 'fish', c };
+  const F = { fish: f, pivot, len, h, w, look, tune, CU, mats, body: bodyMesh, sea, kind: sea ? SEA_KIND[look] : 'fish', c };
   buildTopGrid(F);
   // a dead fish's fins are laid down on whatever it lies on; done once, on the geometry
-  if (!sea) foldFins(F);
+  if (!sea && !cachedSculpt) {
+    foldFins(F);
+    if (_cookFishSculptCache.size < 20) {
+      const geos = [];
+      f.group.traverse((o) => { if (o.isMesh && o.geometry) geos.push(o.geometry.clone()); });
+      _cookFishSculptCache.set(sculptKey, { geos, prof });
+    }
+  }
   return F;
 }
 
@@ -2241,22 +2373,25 @@ function layFinsFlat(group, body, roll = 0) {
     if (!o.isMesh || o === body) continue;
     const isFin = !!o.material.transparent;
     const p = o.geometry.attributes.position;
+    const rig = o.geometry.attributes.aRig;
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i);
       const zc = clamp(v.z, z0, z1);
       const T = at(top, zc), B = at(bot, zc), W = at(wid, zc);
       const eTop = v.y - T, eBot = B - v.y, eZ = z0 - v.z;
       const e = Math.max(eTop, eBot, eZ);
+      const part = rig ? rig.getX(i) : -1;
+      const isCaudal = isFin && part > 0.5 && part < 1.5;
       if (e > 0.002) {
         // outside the outline: fall to the board, the membrane shortening as it bends down
         const s = smoothstep01(clamp(e / 0.05));
         /* how far past the outline this vertex may reach: a third of it, and never more than
            a fin stands proud in life — a 45 cm bass's dorsal is 25 mm, its caudal 45 mm */
-        const reach = Math.min(e, FINREACH + e * 0.18);
-        const nx = lerp(v.x, boardX(v.y) + Math.min(0.004, Math.abs(v.x) * 0.15), s);
+        const reach = Math.min(e, (isCaudal ? FINREACH * 1.45 : FINREACH) + e * (isCaudal ? 0.28 : 0.18));
+        const nx = lerp(v.x, boardX(v.y) + Math.min(isCaudal ? 0.006 : 0.004, Math.abs(v.x) * (isCaudal ? 0.22 : 0.15)), s);
         const dx = Math.abs(nx - v.x);
         const k = Math.sqrt(Math.max(e * e - dx * dx * 0.6, 0.36 * e * e)) / e;
-        if (eZ >= eTop && eZ >= eBot) v.z = z0 - reach * k;
+        if (eZ >= eTop && eZ >= eBot) v.z = z0 - reach * k * (isCaudal ? 1.15 : 1.0);
         else if (eTop >= eBot) v.y = T + reach * k;
         else v.y = B - reach * k;
         v.x = nx;
@@ -2264,7 +2399,15 @@ function layFinsFlat(group, body, roll = 0) {
         // a paired fin over the flank: pressed flat onto the skin, a hair proud of it
         const yc = (T + B) / 2, hh = Math.max(1e-4, (T - B) / 2);
         const sx = W * Math.sqrt(Math.max(0, 1 - Math.pow((v.y - yc) / hh, 2)));
-        v.x = Math.sign(v.x) * (sx + 0.0012);
+        v.x = Math.sign(v.x) * (sx + (isCaudal ? 0.0020 : 0.0012));
+      }
+      if (isCaudal) {
+        const yc = (T + B) / 2, hh = Math.max(0.004, (T - B) * 0.5 + 0.004);
+        const yN = Math.abs(v.y - yc) / hh;
+        const lobe = smoothstep01(clamp((yN - 0.08) / 0.84));
+        const notch = 1 - smoothstep01(clamp((yN - 0.02) / 0.26));
+        v.y = yc + (v.y - yc) * (1 + 0.10 * lobe);
+        if (v.z < z0 + 0.002) v.z += notch * 0.0058;
       }
       p.setXYZ(i, v.x, v.y, v.z);
     }
@@ -2304,29 +2447,88 @@ function safeHits(ray, meshes) {
   return out.sort((a, b) => a.distance - b.distance);
 }
 
-/* The fish's upper surface as a height grid in the pivot's frame, raycast once: hands rest
-   on it, garnish lies on it. */
+/* The fish's upper surface as a height grid in the pivot's frame, rasterized in a single
+   triangle pass (<1ms instead of 3,358 brute-force raycasts): hands rest on it, garnish lies on it. */
+function rasterizeMeshesHeightGrid(pivot, meshes, NX, NZ, x0, x1, z0, z1) {
+  const H = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN);
+  const HB = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN);
+  pivot.updateMatrixWorld(true);
+  const inv = pivot.matrixWorld.clone().invert();
+  const toPivot = new THREE.Matrix4();
+  const spanX = Math.max(1e-6, x1 - x0), spanZ = Math.max(1e-6, z1 - z0);
+  const invDx = NX / spanX, invDz = NZ / spanZ;
+  const stepX = spanX / NX, stepZ = spanZ / NZ;
+
+  for (const o of meshes) {
+    const geo = o.geometry;
+    const pos = geo && geo.attributes && geo.attributes.position;
+    if (!pos || pos.count < 3) continue;
+    toPivot.multiplyMatrices(inv, o.matrixWorld);
+    const e = toPivot.elements;
+    const e0 = e[0], e1 = e[1], e2 = e[2];
+    const e4 = e[4], e5 = e[5], e6 = e[6];
+    const e8 = e[8], e9 = e[9], e10 = e[10];
+    const e12 = e[12], e13 = e[13], e14 = e[14];
+    const nV = pos.count;
+    const vx = new Float32Array(nV), vy = new Float32Array(nV), vz = new Float32Array(nV);
+    for (let k = 0; k < nV; k++) {
+      const px = pos.getX(k), py = pos.getY(k), pz = pos.getZ(k);
+      vx[k] = e0 * px + e4 * py + e8 * pz + e12;
+      vy[k] = e1 * px + e5 * py + e9 * pz + e13;
+      vz[k] = e2 * px + e6 * py + e10 * pz + e14;
+    }
+    const idxAttr = geo.index;
+    const triEnd = idxAttr ? idxAttr.count : nV;
+    for (let t = 0; t + 2 < triEnd; t += 3) {
+      const ia = idxAttr ? idxAttr.getX(t) : t;
+      const ib = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+      const ic = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+      const ax = vx[ia], bx = vx[ib], cx = vx[ic];
+      const minX = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+      const maxX = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+      const iMin = Math.max(0, Math.ceil((minX - x0) * invDx - 1e-5));
+      const iMax = Math.min(NX, Math.floor((maxX - x0) * invDx + 1e-5));
+      if (iMin > iMax) continue;
+      const az = vz[ia], bz = vz[ib], cz = vz[ic];
+      const minZ = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
+      const maxZ = az > bz ? (az > cz ? az : cz) : (bx > cx ? Math.max(az, bz, cz) : Math.max(az, bz, cz));
+      const jMin = Math.max(0, Math.ceil((minZ - z0) * invDz - 1e-5));
+      const jMax = Math.min(NZ, Math.floor((maxZ - z0) * invDz + 1e-5));
+      if (jMin > jMax) continue;
+      const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(det) < 1e-12) continue;
+      const invDet = 1 / det;
+      const ay = vy[ia], by = vy[ib], cy = vy[ic];
+      for (let j = jMin; j <= jMax; j++) {
+        const dzc = (z0 + j * stepZ) - cz;
+        const rowOff = j * (NX + 1);
+        for (let i = iMin; i <= iMax; i++) {
+          const dxc = (x0 + i * stepX) - cx;
+          const w0 = ((bz - cz) * dxc + (cx - bx) * dzc) * invDet;
+          if (w0 < -1e-4) continue;
+          const w1 = ((cz - az) * dxc + (ax - cx) * dzc) * invDet;
+          if (w1 < -1e-4) continue;
+          const w2 = 1 - w0 - w1;
+          if (w2 < -1e-4) continue;
+          const gy = w0 * ay + w1 * by + w2 * cy;
+          const cell = rowOff + i;
+          if (!(gy <= H[cell])) H[cell] = gy;
+          if (!(gy >= HB[cell])) HB[cell] = gy;
+        }
+      }
+    }
+  }
+  return { H, HB };
+}
+
 function buildTopGrid(F) {
   const NX = 72, NZ = 22;
   const L = F.len, x0 = -0.62 * L, x1 = 0.62 * L, z0 = -F.w * 0.75, z1 = F.w * 0.75;
-  const H = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN);
-  // and the underside, for when the fish has been turned over (its old belly side is then up)
-  const HB = new Float32Array((NX + 1) * (NZ + 1)).fill(NaN);
-  F.pivot.updateMatrixWorld(true);
   const meshes = [];
   // only what is there: a part set aside (a valve in the bin) is hidden and is not the top
   F.pivot.traverse((o) => { if (!o.isMesh) return; for (let q = o; q && q !== F.pivot; q = q.parent) if (!q.visible) return; meshes.push(o); });
-  const inv = F.pivot.matrixWorld.clone().invert();
-  for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) {
-    const x = lerp(x0, x1, i / NX), z = lerp(z0, z1, j / NZ);
-    const o = V3(x, F.h * 3 + 0.1, z).applyMatrix4(F.pivot.matrixWorld);
-    _ray.set(o, V3(0, -1, 0));
-    const hit = safeHits(_ray, meshes)[0];
-    if (hit) H[j * (NX + 1) + i] = hit.point.applyMatrix4(inv).y;
-    _ray.set(V3(x, -F.h * 3 - 0.1, z).applyMatrix4(F.pivot.matrixWorld), V3(0, 1, 0));
-    const hb = safeHits(_ray, meshes)[0];
-    if (hb) HB[j * (NX + 1) + i] = hb.point.applyMatrix4(inv).y;
-  }
+  const { H, HB } = rasterizeMeshesHeightGrid(F.pivot, meshes, NX, NZ, x0, x1, z0, z1);
+  F._bodyGridFn = null;
   F.grid = { H, NX, NZ, x0, x1, z0, z1 };
   /* pivot-local height at (x, z) of the upper (or, `under`, the lower) surface, or null off the fish */
   F.top = (x, z, under = false) => {
@@ -2364,12 +2566,23 @@ const _ray = new THREE.Raycaster();
 const COOK_CORNEA_DONE = new THREE.Color(0x9f978c);
 function flankY(F, x, z) {
   if (!F.body) return null;
-  F.pivot.updateMatrixWorld(true);
-  const o = F.pivot.localToWorld(V3(x, F.h * 2 + 0.05, z));
-  const d = F.pivot.localToWorld(V3(x, -1, z)).sub(o).normalize();
-  _ray.set(o, d);
-  const hit = safeHits(_ray, [F.body])[0];
-  return hit ? F.pivot.worldToLocal(hit.point.clone()).y : null;
+  if (!F._bodyGridFn) {
+    const NX = 96, NZ = 32;
+    const L = F.len, x0 = -0.62 * L, x1 = 0.62 * L, z0 = -F.w * 0.75, z1 = F.w * 0.75;
+    const { H } = rasterizeMeshesHeightGrid(F.pivot, [F.body], NX, NZ, x0, x1, z0, z1);
+    F._bodyGridFn = (qx, qz) => {
+      const u = (qx - x0) / (x1 - x0) * NX, v = (qz - z0) / (z1 - z0) * NZ;
+      if (u < 0 || v < 0 || u > NX || v > NZ) return null;
+      const i = Math.min(NX - 1, Math.floor(u)), j = Math.min(NZ - 1, Math.floor(v)), fu = u - i, fv = v - j;
+      const g = (a, b) => H[b * (NX + 1) + a];
+      const c = [g(i, j), g(i + 1, j), g(i, j + 1), g(i + 1, j + 1)];
+      const wts = [(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv];
+      let s = 0, ws = 0;
+      for (let k = 0; k < 4; k++) if (!Number.isNaN(c[k])) { s += c[k] * wts[k]; ws += wts[k]; }
+      return ws > 0.5 ? s / ws : null;
+    };
+  }
+  return F._bodyGridFn(x, z);
 }
 
 /* k: how cooked (0..1) toward colour col; gloss: sauce or oil on the skin (0..1);
@@ -3327,6 +3540,7 @@ function foldFins(F, fold = 0.45) {
     if (!o.material.map) return;
     o.userData.folded = true;
     const p = o.geometry.attributes.position;
+    const rig = o.geometry.attributes.aRig;
     for (let i = 0; i < p.count; i++) {
       let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
       const zc = clamp(z, z0, z1);
@@ -3338,20 +3552,30 @@ function foldFins(F, fold = 0.45) {
          comes back to the skin. Under the belly it tucks along the lower edge. */
       const eTop = y - T, eBot = B - y, eSide = Math.abs(x) - W;
       const sy = Math.sign(x || 1);
+      const part = rig ? rig.getX(i) : -1;
+      const isCaudal = part > 0.5 && part < 1.5;
       if (eTop > 0.0005) {
         // Smooth continuous fold (u = 0 stays at x so triangles never tear into vertical sheets!)
         const u = clamp(eTop / 0.055, 0, 1);
-        x = lerp(x, sy * W * 0.72, u);
-        y = T + Math.min(eTop * 0.14, 0.006);
+        x = lerp(x, sy * W * (isCaudal ? 0.84 : 0.72), u * (isCaudal ? 0.78 : 1.0));
+        y = T + Math.min(eTop * (isCaudal ? 0.18 : 0.14), isCaudal ? 0.008 : 0.006);
       } else if (eBot > 0.0005) {
         const u = clamp(eBot / 0.055, 0, 1);
-        x = lerp(x, sy * W * 0.68, u);
-        y = B - Math.min(eBot * 0.14, 0.005);
+        x = lerp(x, sy * W * (isCaudal ? 0.80 : 0.68), u * (isCaudal ? 0.76 : 1.0));
+        y = B - Math.min(eBot * (isCaudal ? 0.18 : 0.14), isCaudal ? 0.007 : 0.005);
       } else if (eSide > 0.0005) {
-        x = sy * (W + 0.0010);
+        x = sy * (W + (isCaudal ? 0.0020 : 0.0010));
       }
-      if (z < z0) z = z0 + (z - z0) * 0.55;
+      if (z < z0) z = z0 + (z - z0) * (isCaudal ? 0.78 : 0.55);
       else if (z > z1) z = z1 + (z - z1) * 0.25;
+      if (isCaudal) {
+        const yc = (T + B) * 0.5, hh = Math.max(0.004, (T - B) * 0.5 + 0.004);
+        const yN = Math.abs(y - yc) / hh;
+        const lobe = smoothstep01(clamp((yN - 0.08) / 0.84));
+        const notch = 1 - smoothstep01(clamp((yN - 0.02) / 0.28));
+        y = yc + (y - yc) * (1 + 0.12 * lobe);
+        if (z < z0 + 0.003) z += notch * 0.0062;
+      }
       p.setXYZ(i, x, y, z);
     }
     p.needsUpdate = true;
@@ -3749,6 +3973,7 @@ function kitchenSiji(L, FI) {
       knife.userData.cut = 0.014;
       sp.position.copy(spRest); sp.rotation.set(0, -Math.PI / 2 - 0.2, 0);
       lid.position.copy(lidOn); pl.position.copy(plateRest);
+      poseCookFish(F, 0, 'steamer');
       // the plate's top as it rests in the steamer, for the carry's height
       st.plateTop = 0.03 * 1;
     },
@@ -3789,6 +4014,7 @@ function kitchenSiji(L, FI) {
       // the slice lifts it a few millimetres as it slides under, then it is carried over and down
       F.pivot.position.y += bump(toPlate) * 0.07 + smooth(6.05, 6.45, t) * (1 - toPlate) * 0.004;
       F.pivot.rotation.set(0, 0, pl.rotation.z);
+      poseCookFish(F, smooth(6.5, 17.6, t), 'steamer');
       // ---- knife: three clean scores, drawn toward the cook
       const w = kf(t, [[0, 0], [1.2, 0], [1.75, 1], [4.3, 1], [4.85, 0]]);
       const tc = t - 1.75;
@@ -4832,7 +5058,7 @@ const KIT = {
   plate, deepBowl, fishPlatter, steamer, steamerLid, wok, fryingPan, oilPan, gasRing, wireRack, spider, sandPot, potLid,
   clayStove, spoon, tweezers, slateTile, spatula, flatStrainer, hob, paperPacket, liquid, softEdgeTex, Drips, Bubbles,
   buildRoom, rand, clamp, lerp, makeCanvas, texFrom, normalsFrom, RoundedBoxGeometry, smoothstep01, makeFish,
-  layFinsOnDish, restHeight, shredBand, threadOnFish, placeToolOver, toolDepth, rebuildTop: buildTopGrid,
+  layFinsOnDish, restHeight, shredBand, threadOnFish, placeToolOver, toolDepth, rebuildTop: buildTopGrid, poseCookFish,
   garlicScoreCut, gasFlame: laminarGasFlame
 };
 
@@ -5591,6 +5817,7 @@ export function createCook(engine) {
     pass, scene, camera, state: 'idle', t: 0, active: false, fading: false,
     station: null, rigKey: null, c: null, item: null, dish: null, onReady: null, onDone: null,
     readyFired: false, doneFired: false, orbit: 0, orbitV: 0, COOKS, THREE,
+    doneHero: { active: false, t: 0, glaze: 0, rim: 0, orbitDeg: 0, steamBursts: 0, dolly: 0, quality: 0, focus: null },
     lights: { key, fill, rim, hemi }, arms
   };
 
@@ -5690,6 +5917,49 @@ export function createCook(engine) {
       finishSpark.spawn(p.x + rand(-0.06, 0.06), p.y + 0.03 + rand(0, 0.03), p.z + rand(-0.04, 0.04), 0.003, { burst: 0.16 + 0.12 * strength, vy: 0.1, floor: p.y + 0.01 });
     }
     emitCraftAroma(0.9 + 0.5 * strength, 0xffefcf);
+  }
+  function resetDoneHero() {
+    R.doneHero = { active: false, t: 0, glaze: 0, rim: 0, orbitDeg: 0, steamBursts: 0, dolly: 0, quality: 0, focus: null };
+    if (R.item && R.item.CU) {
+      R.item.CU.heroOil.value = 0;
+      R.item.CU.heroSweep.value = 0.1;
+    }
+  }
+  function beginDoneHero() {
+    const result = buildCraftResult();
+    const quality = clamp((((result && result.overall) || craftScoreOf(R.craft || null)) - 84) / 16, 0, 1);
+    R.doneHero = {
+      active: true, t: 0, glaze: 0, rim: 0, orbitDeg: 0, steamBursts: 0, dolly: 0,
+      quality, focus: craftFocus()
+    };
+  }
+  function updateDoneHero(dt) {
+    const H = R.doneHero;
+    if (!H || !H.active || !R.item || !R.item.CU) return;
+    H.t += dt;
+    H.glaze = smooth(0, 0.7, H.t);
+    H.rim = smooth(0, 0.85, H.t);
+    H.dolly = smooth(0, 1.15, H.t);
+    H.orbitDeg = 4.5 * smooth(0.25, 1.2, H.t);
+    H.focus = craftFocus();
+    R.item.CU.heroOil.value = H.glaze * (0.74 + H.quality * 0.26);
+    R.item.CU.heroSweep.value = lerp(0.12, 0.90, H.glaze);
+    R.item.CU.wet.value = Math.max(R.item.CU.wet.value, 0.18 + H.glaze * 0.32);
+    const p = H.focus || craftFocus();
+    const L = (R.item && R.item.len) || 0.32;
+    const strength = 0.72 + H.quality * 0.58;
+    if (H.t < 0.72) {
+      if (Math.random() < dt * (18 + strength * 22)) {
+        finishSpark.spawn(p.x + rand(-0.10, 0.10) * L, p.y + 0.026 + rand(0, 0.024), p.z + rand(-0.06, 0.06), 0.0025, { burst: 0.12 + 0.15 * strength, vy: 0.11, floor: p.y + 0.012 });
+      }
+      if (Math.random() < dt * (16 + strength * 16)) {
+        steam.emit(p.x + rand(-0.18, 0.18) * L, p.y + 0.025 + rand(0, 0.03), p.z + rand(-0.08, 0.08), { size: 0.045 + 0.018 * strength, life: 2.4 + 0.9 * strength, drift: 0.04, alpha: 0.22 + 0.10 * strength, rise: 1.15 + 0.45 * strength, tint: 0xfff4e3 });
+        H.steamBursts++;
+      }
+    } else if (Math.random() < dt * 5) {
+      steam.emit(p.x + rand(-0.16, 0.16) * L, p.y + 0.03, p.z + rand(-0.07, 0.07), { size: 0.05, life: 3.2, drift: 0.028, alpha: 0.18, rise: 1.0, tint: 0xf8efe4 });
+      H.steamBursts++;
+    }
   }
   function buildCraftResult() {
     const C = R.craft;
@@ -5855,7 +6125,7 @@ export function createCook(engine) {
     HUD.metricCards.forEach((pill, i) => syncMetricPill(pill, labels[i], vals[i]));
   }
   function syncHud() {
-    if (!pass.enabled || !R.active || R.state !== 'cook') {
+    if ((!pass.enabled && !R.warmingPass) || !R.active || R.state !== 'cook') {
       HUD.root.style.display = 'none';
       return;
     }
@@ -5997,6 +6267,7 @@ export function createCook(engine) {
   function setLook(name) {
     const baseL = LOOK[name] || LOOK.prep;
     const L = CULINARY_LOOK[name] ? { ...baseL, ...CULINARY_LOOK[name] } : { ...baseL, ...CULINARY_LOOK.prep };
+    R.lookState = L;
     key.color.setHex(L.key[0]);
     key.position.set(...L.key[2]); key.target.position.set(0.08, 0.02, 0.06);
     key.intensity = L.key[1] * key.position.distanceToSquared(key.target.position);
@@ -6018,6 +6289,7 @@ export function createCook(engine) {
     if (R.station) { scene.remove(R.station.group); disposeStation(R.station.group); R.station = null; R.rigKey = null; }
     if (R.item) { scene.remove(R.item.pivot); disposeStation(R.item.pivot); R.item = null; }
     if (R.parts) { for (const p of R.parts) { if (p.pivot.parent) p.pivot.parent.remove(p.pivot); disposeStation(p.pivot); } R.parts = null; }
+    resetDoneHero();
     steam.clear(); drips.clear(); finishSpark.clear();
   }
 
@@ -6071,6 +6343,7 @@ export function createCook(engine) {
     if (!st) return;
     const L = R.item ? R.item.len : 0.4;
     const Z = clamp(Math.pow(L / 0.45, 0.6), 0.75, 1.55) * 1.5;
+    const hero = R.doneHero && R.doneHero.active ? R.doneHero : null;
     let at = crSample(st.keys, t, 'at');
     let az = THREE.MathUtils.degToRad(crSample(st.keys, t, 'az') + drift(t, 1.3) * 1.2) + R.orbit;
     let el = THREE.MathUtils.degToRad(crSample(st.keys, t, 'el') + drift(t, 4.1) * 0.8);
@@ -6081,6 +6354,27 @@ export function createCook(engine) {
       const c = R.debugCam;
       az = THREE.MathUtils.degToRad(c[0]); el = THREE.MathUtils.degToRad(c[1]); d = c[2]; fov = c[3];
       if (c.length >= 7) at = [c[4], c[5], c[6]];
+    }
+    if (hero) {
+      const orbit = THREE.MathUtils.degToRad(hero.orbitDeg || 0) * Math.sin(hero.t * 0.75 + 0.55);
+      const base = hero.focus || craftFocus();
+      const poseLook = R.item && R.item.c ? wholeFishPose(R.item.c, R.dish && R.dish.recipe === 'songshu' ? 'squirrel' : (R.rigKey === 'niuti' ? 'braise' : 'whole')) : { plateShift: 0.024 };
+      at = [base.x + (poseLook.plateShift || 0.024), base.y + 0.020, base.z];
+      az = THREE.MathUtils.degToRad(-8) + orbit;
+      el = THREE.MathUtils.degToRad(40 - 4 * hero.dolly);
+      d = lerp(d, 0.52 * Z, hero.dolly);
+      fov = lerp(fov, 29.5, hero.dolly);
+      const rimBoost = hero.rim || 0;
+      const ls = R.lookState || CULINARY_LOOK.prep;
+      key.color.setHex(0xffd5a2);
+      rim.color.setHex(0xffc672);
+      key.position.set(0.18, 1.40, 0.40);
+      key.target.position.set(base.x + 0.03, base.y + 0.01, base.z);
+      key.intensity = (ls.key[1] || 3.3) * key.position.distanceToSquared(key.target.position) * lerp(1, 1.12, rimBoost);
+      rim.intensity = lerp(ls.rim[1] || 1.1, 1.85, rimBoost);
+      kicker.intensity = lerp((ls.rim[1] || 1.1) * 0.34, 0.72, rimBoost);
+      R.lookWarm = lerp(ls.warm || 0.05, 0.11, rimBoost);
+      pass.compMat.uniforms.uWarm.value = R.lookWarm;
     }
     _look.set(at[0], at[1], at[2]);
     // a handheld operator: slow drift, a breath, never a shake
@@ -6102,9 +6396,10 @@ export function createCook(engine) {
     _f.copy(R.focusP).project(camera);
     pass.focus.set(clamp(_f.x * 0.5 + 0.5, 0.1, 0.9), clamp(_f.y * 0.5 + 0.5, 0.1, 0.9));
     // the hero frame: the dish stays sharp from edge to edge, the room only goes soft
-    const hero = smooth(st.duration - 2.2, st.duration - 0.2, t);
-    pass.dof = lerp(1, 0.4, hero);
-    pass.r0 = lerp(0.16, 0.42, hero);
+    const endHero = smooth(st.duration - 2.2, st.duration - 0.2, t);
+    const doneHero = hero ? Math.max(hero.dolly || 0, hero.rim || 0) : 0;
+    pass.dof = lerp(1, 0.4, Math.max(endHero, doneHero));
+    pass.r0 = lerp(0.16, 0.42, Math.max(endHero, doneHero));
   }
 
   // ---------------------------------------------------------------- public API
@@ -6159,6 +6454,50 @@ export function createCook(engine) {
   }
 
   /* ---- the kitchen's own assets, fetched when they are first needed ---- */
+  let procTexWarmed = false;
+  function warmProceduralCookSurfaces() {
+    if (procTexWarmed || typeof window === 'undefined') return;
+    procTexWarmed = true;
+    const keys = Object.keys(T);
+    const probeStyles = ['prep', 'siji', 'jiahua', 'niuti', 'taomilao'];
+    const seedFish = ['crucian', 'mandarin', 'bass', 'carp'];
+    let idx = 0;
+    let pIdx = 0;
+    let pasteDone = false;
+    let fIdx = 0;
+    const step = () => {
+      if (idx < keys.length) {
+        try { T[keys[idx++]](); } catch (_) {}
+        window.requestAnimationFrame(step);
+        return;
+      }
+      if (!pasteDone) {
+        pasteDone = true;
+        try { chilliPasteMaps(); } catch (_) {}
+        window.requestAnimationFrame(step);
+        return;
+      }
+      if (pIdx < probeStyles.length) {
+        const st = probeStyles[pIdx++];
+        try {
+          const baseL = LOOK[st] || LOOK.prep;
+          const L = CULINARY_LOOK[st] ? { ...baseL, ...CULINARY_LOOK[st] } : { ...baseL, ...CULINARY_LOOK.prep };
+          probeFor(st, engine.renderer, L.env);
+        } catch (_) {}
+        window.requestAnimationFrame(step);
+        return;
+      }
+      if (fIdx < seedFish.length) {
+        try {
+          const dummy = makeFish({ id: seedFish[fIdx++], kind: 'fish', lengthCm: 38, weightKg: 1 });
+          disposeStation(dummy.pivot);
+        } catch (_) {}
+        if (fIdx < seedFish.length) window.requestAnimationFrame(step);
+      }
+    };
+    window.requestAnimationFrame(step);
+  }
+
   R.assetsReady = () => cookAssetsReady() && (!cookHandsEnabled() || arms.loaded);
   let assetsPromise = null;
   function loadKitchen() {
@@ -6167,6 +6506,7 @@ export function createCook(engine) {
       const jobs = [preloadCookAssets()];
       if (cookHandsEnabled()) jobs.push(preloadChefHands(), arms.ensureLoaded());
       const fullLoad = Promise.all(jobs).then(() => {
+        warmProceduralCookSurfaces();
         R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' };
         if (R.state === 'choose' && R.c) {
           try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep current */ }
@@ -6252,6 +6592,79 @@ export function createCook(engine) {
       HUD.root.style.display = 'none';
     }
   };
+  let cookCompileSeq = 0;
+  function pollMaterialsCompiled(renderer, materials, seq, timeoutMs = 200) {
+    if (!materials || materials.size === 0 || !renderer.properties) return Promise.resolve();
+    const t0 = performance.now();
+    return new Promise((resolve) => {
+      const step = () => {
+        if (seq !== cookCompileSeq || (performance.now() - t0) >= timeoutMs) {
+          materials.clear();
+          resolve();
+          return;
+        }
+        materials.forEach((m) => {
+          const mp = renderer.properties.get(m);
+          const prog = mp && mp.currentProgram;
+          if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
+            materials.delete(m);
+          }
+        });
+        if (materials.size === 0) {
+          resolve();
+          return;
+        }
+        setTimeout(step, 8);
+      };
+      step();
+    });
+  }
+
+  function enableCookPassAsync() {
+    const fastProbe = typeof window !== 'undefined' && (
+      window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
+    );
+    if (!fastProbe && engine && engine.renderer && typeof engine.renderer.compile === 'function' && typeof window !== 'undefined') {
+      const seq = ++cookCompileSeq;
+      R.warmingPass = true;
+      pass.enabled = false;
+      window.requestAnimationFrame(() => {
+        if (seq !== cookCompileSeq || !R.active || R.state === 'idle') return;
+        const r = engine.renderer;
+        const prevRT = r.getRenderTarget();
+        const prevClip = r.localClippingEnabled;
+        const prevShadowType = r.shadowMap.type;
+        let mats = null;
+        try {
+          if (pass.w <= 4 || pass.h <= 4) {
+            pass.setSize(Math.max(2, engine.width || 1280), Math.max(2, engine.height || 720));
+          }
+          r.localClippingEnabled = true;
+          if (prevShadowType !== THREE.BasicShadowMap) r.shadowMap.type = THREE.PCFShadowMap;
+          r.setRenderTarget(pass.rtScene);
+          mats = r.compile(scene, camera);
+        } catch (_) {
+          mats = null;
+        } finally {
+          r.setRenderTarget(prevRT);
+          r.localClippingEnabled = prevClip;
+          r.shadowMap.type = prevShadowType;
+        }
+        pollMaterialsCompiled(r, mats, seq, 220).then(() => {
+          if (seq !== cookCompileSeq) return;
+          R.warmingPass = false;
+          if (R.active && R.state !== 'idle') {
+            pass.enabled = true;
+            syncHud();
+          }
+        });
+      });
+    } else {
+      R.warmingPass = false;
+      pass.enabled = true;
+    }
+  }
+
   function openPrep(onReady) {
     prepping.style.display = 'none';
     R.state = R.state === 'cook' ? 'cook' : 'choose';
@@ -6259,8 +6672,8 @@ export function createCook(engine) {
     R.onReady = onReady || R.onReady;
     R.state = 'choose';
     R.active = true; R.fading = false;
-    pass.enabled = true;
     pass.amount = Math.min(pass.amount, 0.0);
+    enableCookPassAsync();
     bus.emit('cook-prepared', R.c);
     syncHud();
   }
@@ -6280,7 +6693,8 @@ export function createCook(engine) {
     try {
       build(k, R.c, dishId);
       R.state = 'cook'; R.doneFired = false; R.stepI = -1;
-      R.active = true; R.fading = false; pass.enabled = true;
+      R.active = true; R.fading = false;
+      enableCookPassAsync();
       /* Belt-and-suspenders safety: if R.choose is called directly while #cookui is still in .pick,
          cleanly transition #cookui into the compact top .cooking banner so picker cards never linger. */
       if (typeof document !== 'undefined') {
@@ -6342,6 +6756,8 @@ export function createCook(engine) {
     };
 
   R.hide = () => {
+    cookCompileSeq++;
+    R.warmingPass = false;
     prepping.style.display = 'none';
     dismissAllSceneLoaders();
     if (!pass.enabled) { R.state = 'idle'; syncHud(); return; }
@@ -6351,7 +6767,8 @@ export function createCook(engine) {
 
   R.update = (dt, inp) => {
     // while the kitchen is not on screen, count the seconds of play and fetch the assets
-    if (!pass.enabled) { R.noteFrame(Math.min(0.05, dt || 0.016)); return; }
+    if (!pass.enabled && !R.warmingPass) { R.noteFrame(Math.min(0.05, dt || 0.016)); return; }
+    if (R.warmingPass) return;
     dt = Math.min(0.05, Math.max(0.0005, dt || 0.016));
     // Flush any pending async high-res custom kitchen/food PBR maps while in #cook
     flushCustomTexDecodeWork({ budgetMs: 4, maxTasks: 4 });
@@ -6411,6 +6828,7 @@ export function createCook(engine) {
     }
     if (R.state === 'cook' && R.t >= st.duration) {
       R.state = 'done';
+      beginDoneHero();
       syncHud();
       const result = buildCraftResult();
       if (!R.doneFired) {
@@ -6424,6 +6842,7 @@ export function createCook(engine) {
         injectDoneTastingBadge(result);
       }
     }
+    if (R.state === 'done') updateDoneHero(dt);
     applyCam(R.t, dt);
     if (!cookHandsEnabled()) {
       arms.show(false);

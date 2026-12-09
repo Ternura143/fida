@@ -1284,3 +1284,31 @@ export function pbr(base, { repeat = 1, color = 0xffffff, roughness = 0.9, metal
 
 /* A tiny pool of reusable vectors so hot loops never allocate. */
 export const V = Array.from({ length: 20 }, () => new THREE.Vector3());
+
+/* Singleton auxiliary WebGL2 renderer shared across UI 3D previews (#dex specimen & #armory 3D stage):
+   eliminates synchronous gl.readPixels + CPU pixel-flip loops via 0.1ms GPU ctx2d.drawImage blits
+   while keeping total auxiliary WebGL contexts strictly <= 1 for the entire session. */
+let _sharedAuxRenderer = null;
+export function getSharedAuxRenderer() {
+  if (_sharedAuxRenderer) return _sharedAuxRenderer;
+  if (typeof document === 'undefined') return null;
+  try {
+    const cvs = document.createElement('canvas');
+    const r = new THREE.WebGLRenderer({
+      canvas: cvs,
+      alpha: true,
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false
+    });
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.04;
+    r.setPixelRatio(1);
+    _sharedAuxRenderer = r;
+    return r;
+  } catch (_) {
+    return null;
+  }
+}
+

@@ -10,10 +10,11 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { tex, clamp, lerp, rand } from './core_slimshi.js';
+import { tex, clamp, lerp, rand, bus } from './core_slimshi.js';
 import { applyCustomMap, customCutoutAlphaTex, customTexRecord } from './customtex_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { buildShiba } from './critters_slimshi.js';
+import { getActivePetId } from './profile_slimshi.js';
 import { bladeClump, foliageMaterial, scatterInstances, rockGeometry, rockMaterial, SHARED } from './nature_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
 import { woodMat, disposeTree } from './props_slimshi.js';
@@ -105,10 +106,16 @@ function assignTriplanarBoxUV(geo, scale = 1) {
   return geo;
 }
 
+const AQ_ROCK_GEO_CACHE = new Map();
 function buildRockMesh(seed, detail, material, scale) {
-  const geo = rockGeometry(seed, detail);
-  assignTriplanarBoxUV(geo, scale);
-  geo.userData.shared = true;
+  const cacheKey = `${seed % 10}_${detail}`;
+  let geo = AQ_ROCK_GEO_CACHE.get(cacheKey);
+  if (!geo) {
+    geo = rockGeometry(seed % 10 + 100, detail);
+    assignTriplanarBoxUV(geo, [0.24, 0.20, 0.24]);
+    geo.userData.shared = true;
+    AQ_ROCK_GEO_CACHE.set(cacheKey, geo);
+  }
   const m = new THREE.Mesh(geo, material);
   const sx = Array.isArray(scale) ? (scale[0] ?? 1) : (scale && scale.x) || scale || 1;
   const sy = Array.isArray(scale) ? (scale[1] ?? sx) : (scale && scale.y) || sx;
@@ -342,10 +349,18 @@ export function createAquarium(engine) {
   const aqEnvWarmFill = new THREE.PointLight(0xffddb4, 6.5, 7.5, 1.65);
   aqEnvWarmFill.position.set(1.45, 2.35, 1.1);
   aqStudioEnvScene.add(aqEnvWarmFill);
-  const aqStudioEnvRT = pmrem ? pmrem.fromScene(aqStudioEnvScene, 0.10) : null;
-  if (pmrem) pmrem.dispose();
-  const aqStudioEnv = aqStudioEnvRT ? aqStudioEnvRT.texture : null;
+  let aqStudioEnvRT = null;
+  let aqStudioEnv = null;
   let externalSceneEnv = null;
+  function ensureAqStudioEnv() {
+    if (aqStudioEnv || !pmrem) return aqStudioEnv;
+    aqStudioEnvRT = pmrem.fromScene(aqStudioEnvScene, 0.10);
+    pmrem.dispose();
+    aqStudioEnv = aqStudioEnvRT ? aqStudioEnvRT.texture : null;
+    if (!externalSceneEnv) externalSceneEnv = aqStudioEnv;
+    if (!scene.environment) scene.environment = aqStudioEnv;
+    return aqStudioEnv;
+  }
   const causticRec = customTexRecord('water_caustics_tile_slimshi.jpg', { srgb: false, clampEdge: false });
   if (causticRec.loaded) uCausticMap.value = causticRec.tex;
   else if (!causticRec.failed) causticRec.clones.push((t) => { uCausticMap.value = t; });
@@ -671,113 +686,130 @@ export function createAquarium(engine) {
   // Freshwater indoor aquascape decor (Grand Seiryu Dragon-Stone Canyon Arch + Twin Sunken Roots + Lush Flora)
   const freshTankDecor = new THREE.Group();
   tankGroup.add(freshTankDecor);
-  for (let i = 0; i < 14; i++) {
-    const rk = buildRockMesh(80 + i, 2, dragonStoneMat, [0.11 + (i % 3) * 0.055, 0.09 + (i % 3) * 0.065, 0.09 + (i % 2) * 0.045]);
-    rk.position.set(-1.76 + i * 0.27, TANK.y + 0.085, -0.46 + (i % 2) * 0.16);
-    rk.rotation.y = i * 1.1;
-    rk.castShadow = rk.receiveShadow = true;
-    freshTankDecor.add(rk);
+  let _freshTankBuilt = false;
+  function ensureFreshTankDecor() {
+    if (_freshTankBuilt) return;
+    _freshTankBuilt = true;
+    for (let i = 0; i < 14; i++) {
+      const rk = buildRockMesh(80 + i, 2, dragonStoneMat, [0.11 + (i % 3) * 0.055, 0.09 + (i % 3) * 0.065, 0.09 + (i % 2) * 0.045]);
+      rk.position.set(-1.76 + i * 0.27, TANK.y + 0.085, -0.46 + (i % 2) * 0.16);
+      rk.rotation.y = i * 1.1;
+      rk.castShadow = rk.receiveShadow = true;
+      freshTankDecor.add(rk);
+    }
+    const archLeft = buildRockMesh(181, 2, dragonStoneMat, [0.24, 0.34, 0.18]);
+    archLeft.position.set(-0.42, TANK.y + 0.24, -0.44); archLeft.rotation.set(0.08, 0.3, -0.28);
+    const archRight = buildRockMesh(182, 2, dragonStoneMat, [0.25, 0.36, 0.18]);
+    archRight.position.set(0.44, TANK.y + 0.25, -0.44); archRight.rotation.set(0.06, -0.35, 0.28);
+    const archBridge = buildRockMesh(183, 2, dragonStoneMat, [0.46, 0.12, 0.16]);
+    archBridge.position.set(0.01, TANK.y + 0.48, -0.45); archBridge.rotation.set(0.04, 0.08, 0.03);
+    archLeft.castShadow = archRight.castShadow = archBridge.castShadow = true;
+    freshTankDecor.add(archLeft, archRight, archBridge);
+
+    const driftwood = buildDriftwoodGroup(attachCaustics);
+    driftwood.position.set(-0.88, TANK.y + 0.04, -0.14);
+    driftwood.scale.setScalar(1.26);
+    const driftwoodB = buildDriftwoodGroup(attachCaustics);
+    driftwoodB.position.set(0.96, TANK.y + 0.04, -0.18);
+    driftwoodB.rotation.y = Math.PI * 0.86;
+    driftwoodB.scale.setScalar(1.18);
+    freshTankDecor.add(driftwood, driftwoodB);
+
+    const plantMat = foliageMaterial(null, { sway: 0.38, translucency: 0.55, vertexColors: true, roughness: 0.45 });
+    const tallPlant = bladeClump({ seed: 11, blades: 24, radius: 0.11, hMin: 0.36, hMax: 0.92, wBase: 0.015, lean: 0.28, segs: 6, green: [0.16, 0.48, 0.22], tip: [0.46, 0.76, 0.34], dryShare: 0 });
+    freshTankDecor.add(scatterInstances(tallPlant, plantMat.mat, plantMat.depth, [
+      { x: -1.84, y: TANK.y + 0.05, z: -0.46, s: 1.32 }, { x: -1.52, y: TANK.y + 0.05, z: -0.42, s: 1.08 },
+      { x: -1.18, y: TANK.y + 0.05, z: -0.48, s: 1.22 }, { x: -0.74, y: TANK.y + 0.05, z: -0.50, s: 0.96 },
+      { x: -0.16, y: TANK.y + 0.05, z: -0.52, s: 0.88 }, { x: 0.26, y: TANK.y + 0.05, z: -0.50, s: 0.94 },
+      { x: 0.78, y: TANK.y + 0.05, z: -0.48, s: 1.18 }, { x: 1.22, y: TANK.y + 0.05, z: -0.44, s: 1.28 },
+      { x: 1.58, y: TANK.y + 0.05, z: -0.42, s: 1.36 }, { x: 1.84, y: TANK.y + 0.05, z: -0.26, s: 1.02 }
+    ]));
+    const redPlant = bladeClump({ seed: 19, blades: 18, radius: 0.09, hMin: 0.22, hMax: 0.54, wBase: 0.014, lean: 0.24, segs: 5, green: [0.44, 0.16, 0.18], tip: [0.86, 0.34, 0.28], dryShare: 0 });
+    freshTankDecor.add(scatterInstances(redPlant, plantMat.mat, plantMat.depth, [
+      { x: -1.34, y: TANK.y + 0.05, z: -0.36, s: 1.05 }, { x: -0.52, y: TANK.y + 0.05, z: -0.38, s: 0.95 },
+      { x: 0.58, y: TANK.y + 0.05, z: -0.38, s: 1.08 }, { x: 1.40, y: TANK.y + 0.05, z: -0.34, s: 1.0 }
+    ]));
   }
-  // Monumental rear Seiryu canyon arch (placed cleanly along back half so foreground swim lanes stay wide open)
-  const archLeft = buildRockMesh(181, 2, dragonStoneMat, [0.24, 0.34, 0.18]);
-  archLeft.position.set(-0.42, TANK.y + 0.24, -0.44); archLeft.rotation.set(0.08, 0.3, -0.28);
-  const archRight = buildRockMesh(182, 2, dragonStoneMat, [0.25, 0.36, 0.18]);
-  archRight.position.set(0.44, TANK.y + 0.25, -0.44); archRight.rotation.set(0.06, -0.35, 0.28);
-  const archBridge = buildRockMesh(183, 2, dragonStoneMat, [0.46, 0.12, 0.16]);
-  archBridge.position.set(0.01, TANK.y + 0.48, -0.45); archBridge.rotation.set(0.04, 0.08, 0.03);
-  archLeft.castShadow = archRight.castShadow = archBridge.castShadow = true;
-  freshTankDecor.add(archLeft, archRight, archBridge);
 
-  const driftwood = buildDriftwoodGroup(attachCaustics);
-  driftwood.position.set(-0.88, TANK.y + 0.04, -0.14);
-  driftwood.scale.setScalar(1.26);
-  const driftwoodB = buildDriftwoodGroup(attachCaustics);
-  driftwoodB.position.set(0.96, TANK.y + 0.04, -0.18);
-  driftwoodB.rotation.y = Math.PI * 0.86;
-  driftwoodB.scale.setScalar(1.18);
-  freshTankDecor.add(driftwood, driftwoodB);
-
-  const plantMat = foliageMaterial(null, { sway: 0.38, translucency: 0.55, vertexColors: true, roughness: 0.45 });
-  const tallPlant = bladeClump({ seed: 11, blades: 24, radius: 0.11, hMin: 0.36, hMax: 0.92, wBase: 0.015, lean: 0.28, segs: 6, green: [0.16, 0.48, 0.22], tip: [0.46, 0.76, 0.34], dryShare: 0 });
-  freshTankDecor.add(scatterInstances(tallPlant, plantMat.mat, plantMat.depth, [
-    { x: -1.84, y: TANK.y + 0.05, z: -0.46, s: 1.32 }, { x: -1.52, y: TANK.y + 0.05, z: -0.42, s: 1.08 },
-    { x: -1.18, y: TANK.y + 0.05, z: -0.48, s: 1.22 }, { x: -0.74, y: TANK.y + 0.05, z: -0.50, s: 0.96 },
-    { x: -0.16, y: TANK.y + 0.05, z: -0.52, s: 0.88 }, { x: 0.26, y: TANK.y + 0.05, z: -0.50, s: 0.94 },
-    { x: 0.78, y: TANK.y + 0.05, z: -0.48, s: 1.18 }, { x: 1.22, y: TANK.y + 0.05, z: -0.44, s: 1.28 },
-    { x: 1.58, y: TANK.y + 0.05, z: -0.42, s: 1.36 }, { x: 1.84, y: TANK.y + 0.05, z: -0.26, s: 1.02 }
-  ]));
-  const redPlant = bladeClump({ seed: 19, blades: 18, radius: 0.09, hMin: 0.22, hMax: 0.54, wBase: 0.014, lean: 0.24, segs: 5, green: [0.44, 0.16, 0.18], tip: [0.86, 0.34, 0.28], dryShare: 0 });
-  freshTankDecor.add(scatterInstances(redPlant, plantMat.mat, plantMat.depth, [
-    { x: -1.34, y: TANK.y + 0.05, z: -0.36, s: 1.05 }, { x: -0.52, y: TANK.y + 0.05, z: -0.38, s: 0.95 },
-    { x: 0.58, y: TANK.y + 0.05, z: -0.38, s: 1.08 }, { x: 1.40, y: TANK.y + 0.05, z: -0.34, s: 1.0 }
-  ]));
+  let _sharedKelpMats = null;
+  function ensureSharedKelpMats() {
+    if (_sharedKelpMats) return _sharedKelpMats;
+    const kelpMat = foliageMaterial(null, { sway: 0.44, translucency: 0.50, vertexColors: true, roughness: 0.42 });
+    const kelpFrondTex = customCutoutAlphaTex('foliage_kelp_seaweed_frond_cutout', {
+      size: 256,
+      low: 10,
+      high: 44,
+      chromaWeight: 0.58,
+      clampEdge: true
+    });
+    kelpMat.mat.color.setHex(0xa9d6a5);
+    kelpMat.mat.transparent = false;
+    kelpMat.mat.alphaTest = 0;
+    kelpMat.mat.depthWrite = true;
+    if (kelpMat.depth) kelpMat.depth.alphaTest = 0;
+    const kelpRibbonMat = new THREE.MeshStandardMaterial({
+      color: 0xf0fce8,
+      map: kelpFrondTex,
+      side: THREE.DoubleSide,
+      alphaTest: 0.25,
+      transparent: false,
+      depthWrite: true,
+      roughness: 0.54,
+      metalness: 0.0
+    });
+    _sharedKelpMats = { kelpMat, kelpRibbonMat };
+    return _sharedKelpMats;
+  }
 
   // Saltwater indoor marine reef decor (Terraced Indo-Pacific Coralline Reef Amphitheater + Staghorn/Plate Corals)
   const saltTankDecor = new THREE.Group();
   saltTankDecor.visible = false;
   tankGroup.add(saltTankDecor);
-  for (let i = 0; i < 13; i++) {
-    const rk = buildRockMesh(160 + i, 2, i % 2 === 0 ? corallineRockMat : basaltRockMat, [0.15 + (i % 3) * 0.06, 0.11 + (i % 3) * 0.07, 0.12 + (i % 2) * 0.05]);
-    rk.position.set(-1.72 + i * 0.285, TANK.y + 0.10, -0.42 + (i % 2) * 0.14);
-    rk.rotation.y = i * 1.4;
-    rk.castShadow = rk.receiveShadow = true;
-    saltTankDecor.add(rk);
+  let _saltTankBuilt = false;
+  function ensureSaltTankDecor() {
+    if (_saltTankBuilt) return;
+    _saltTankBuilt = true;
+    const { kelpMat, kelpRibbonMat } = ensureSharedKelpMats();
+    for (let i = 0; i < 13; i++) {
+      const rk = buildRockMesh(160 + i, 2, i % 2 === 0 ? corallineRockMat : basaltRockMat, [0.15 + (i % 3) * 0.06, 0.11 + (i % 3) * 0.07, 0.12 + (i % 2) * 0.05]);
+      rk.position.set(-1.72 + i * 0.285, TANK.y + 0.10, -0.42 + (i % 2) * 0.14);
+      rk.rotation.y = i * 1.4;
+      rk.castShadow = rk.receiveShadow = true;
+      saltTankDecor.add(rk);
+    }
+    const tankCorals = [
+      [-1.56, -0.38, 0xe86b7e, 0xffb3c1, 1.24],
+      [-1.06, -0.42, 0x4cc4d6, 0xb6f6ff, 1.12],
+      [-0.56, -0.40, 0xee8c46, 0xffd28a, 1.16],
+      [-0.04, -0.44, 0x8e6ee2, 0xd4beff, 1.28],
+      [0.50, -0.40, 0xe26488, 0xffc0d0, 1.15],
+      [1.04, -0.42, 0xf2b444, 0xfff0a8, 1.18],
+      [1.54, -0.36, 0x5cd6a8, 0xc8ffea, 1.20]
+    ];
+    tankCorals.forEach(([cx, cz, c1, c2, sc], idx) => {
+      const cr = buildCoralCluster(20 + idx, c1, c2, sc, attachCaustics);
+      cr.position.set(cx, TANK.y + 0.10, cz);
+      saltTankDecor.add(cr);
+    });
+    const kelpClump = bladeClump({ seed: 29, blades: 16, radius: 0.10, hMin: 0.28, hMax: 0.62, wBase: 0.022, lean: 0.32, segs: 6, green: [0.13, 0.38, 0.26], tip: [0.46, 0.58, 0.18], dryShare: 0 });
+    saltTankDecor.add(scatterInstances(kelpClump, kelpMat.mat, kelpMat.depth, [
+      { x: -1.82, y: TANK.y + 0.05, z: -0.46, s: 1.28 },
+      { x: -0.82, y: TANK.y + 0.05, z: -0.48, s: 1.02 },
+      { x: 0.84, y: TANK.y + 0.05, z: -0.46, s: 1.14 },
+      { x: 1.82, y: TANK.y + 0.05, z: -0.40, s: 1.32 }
+    ]));
+    [
+      { x: -1.72, y: TANK.y + 0.05, z: -0.44, s: 1.02, seed: 31 },
+      { x: -0.78, y: TANK.y + 0.05, z: -0.46, s: 0.88, seed: 37 },
+      { x: 0.82, y: TANK.y + 0.05, z: -0.45, s: 0.96, seed: 43 },
+      { x: 1.74, y: TANK.y + 0.05, z: -0.40, s: 1.05, seed: 49 }
+    ].forEach((cfg) => {
+      const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 1.0);
+      ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
+      ribbonPatch.scale.setScalar(cfg.s);
+      saltTankDecor.add(ribbonPatch);
+    });
   }
-  const tankCorals = [
-    [-1.56, -0.38, 0xe86b7e, 0xffb3c1, 1.24],
-    [-1.06, -0.42, 0x4cc4d6, 0xb6f6ff, 1.12],
-    [-0.56, -0.40, 0xee8c46, 0xffd28a, 1.16],
-    [-0.04, -0.44, 0x8e6ee2, 0xd4beff, 1.28],
-    [0.50, -0.40, 0xe26488, 0xffc0d0, 1.15],
-    [1.04, -0.42, 0xf2b444, 0xfff0a8, 1.18],
-    [1.54, -0.36, 0x5cd6a8, 0xc8ffea, 1.20]
-  ];
-  tankCorals.forEach(([cx, cz, c1, c2, sc], idx) => {
-    const cr = buildCoralCluster(20 + idx, c1, c2, sc, attachCaustics);
-    cr.position.set(cx, TANK.y + 0.10, cz);
-    saltTankDecor.add(cr);
-  });
-  const kelpMat = foliageMaterial(null, { sway: 0.44, translucency: 0.50, vertexColors: true, roughness: 0.42 });
-  const kelpFrondTex = customCutoutAlphaTex('foliage_kelp_seaweed_frond_cutout', {
-    size: 1024,
-    low: 10,
-    high: 44,
-    chromaWeight: 0.58,
-    clampEdge: true
-  });
-  kelpMat.mat.color.setHex(0xa9d6a5);
-  kelpMat.mat.transparent = false;
-  kelpMat.mat.alphaTest = 0;
-  kelpMat.mat.depthWrite = true;
-  if (kelpMat.depth) kelpMat.depth.alphaTest = 0;
-  const kelpRibbonMat = new THREE.MeshStandardMaterial({
-    color: 0xf0fce8,
-    map: kelpFrondTex,
-    side: THREE.DoubleSide,
-    alphaTest: 0.25,
-    transparent: false,
-    depthWrite: true,
-    roughness: 0.54,
-    metalness: 0.0
-  });
-  const kelpClump = bladeClump({ seed: 29, blades: 16, radius: 0.10, hMin: 0.28, hMax: 0.62, wBase: 0.022, lean: 0.32, segs: 6, green: [0.13, 0.38, 0.26], tip: [0.46, 0.58, 0.18], dryShare: 0 });
-  saltTankDecor.add(scatterInstances(kelpClump, kelpMat.mat, kelpMat.depth, [
-    { x: -1.82, y: TANK.y + 0.05, z: -0.46, s: 1.28 },
-    { x: -0.82, y: TANK.y + 0.05, z: -0.48, s: 1.02 },
-    { x: 0.84, y: TANK.y + 0.05, z: -0.46, s: 1.14 },
-    { x: 1.82, y: TANK.y + 0.05, z: -0.40, s: 1.32 }
-  ]));
-  [
-    { x: -1.72, y: TANK.y + 0.05, z: -0.44, s: 1.02, seed: 31 },
-    { x: -0.78, y: TANK.y + 0.05, z: -0.46, s: 0.88, seed: 37 },
-    { x: 0.82, y: TANK.y + 0.05, z: -0.45, s: 0.96, seed: 43 },
-    { x: 1.74, y: TANK.y + 0.05, z: -0.40, s: 1.05, seed: 49 }
-  ].forEach((cfg) => {
-    const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 1.0);
-    ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
-    ribbonPatch.scale.setScalar(cfg.s);
-    saltTankDecor.add(ribbonPatch);
-  });
 
   // Animated Refractive Caustics Light Projection Overlay + Oceanarium Volumetric Light Curtain
   const causticOverlayGeo = new THREE.PlaneGeometry(TANK.w - 0.036, TANK.d - 0.036, 44, 18);
@@ -1249,251 +1281,253 @@ export function createAquarium(engine) {
   // ---- B1: Freshwater Palatial Suzhou Koi Courtyard ('fresh') ----
   const freshPondDecor = new THREE.Group();
   pondGroup.add(freshPondDecor);
-
-  // Carved White-Marble Balustrade ("汉白玉莲花望柱曲栏") curving along the rear-right & front-left courtyard rim
-  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xebe6dc, roughness: 0.46, metalness: 0.04 });
-  const balPostGeo = new THREE.CylinderGeometry(0.042, 0.048, 0.46, 10);
-  balPostGeo.userData.shared = true;
-  const balCapGeo = new THREE.SphereGeometry(0.056, 10, 8);
-  balCapGeo.userData.shared = true;
-  const balArcAngles = [];
-  for (let k = 0; k <= 10; k++) balArcAngles.push(-0.92 + (k / 10) * 1.12);
-  for (let i = 0; i < balArcAngles.length; i++) {
-    const a = balArcAngles[i];
-    const bx = Math.cos(a) * (POND.rx + 0.44);
-    const bz = Math.sin(a) * (POND.rz + 0.44);
-    const post = new THREE.Mesh(balPostGeo, marbleMat);
-    post.position.set(bx, POND.yTop + 0.29, bz);
-    post.castShadow = post.receiveShadow = true;
-    const cap = new THREE.Mesh(balCapGeo, marbleMat);
-    cap.position.set(bx, POND.yTop + 0.54, bz);
-    freshPondDecor.add(post, cap);
-    if (i + 1 < balArcAngles.length) {
-      const a2 = balArcAngles[i + 1];
-      const bx2 = Math.cos(a2) * (POND.rx + 0.44);
-      const bz2 = Math.sin(a2) * (POND.rz + 0.44);
-      const segLen = Math.hypot(bx2 - bx, bz2 - bz);
-      const railBar = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.045, 0.052), marbleMat);
-      railBar.position.set((bx + bx2) * 0.5, POND.yTop + 0.44, (bz + bz2) * 0.5);
-      railBar.rotation.y = -Math.atan2(bz2 - bz, bx2 - bx);
-      const latticePanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.06, 0.22, 0.028), marbleMat);
-      latticePanel.position.set((bx + bx2) * 0.5, POND.yTop + 0.25, (bz + bz2) * 0.5);
-      latticePanel.rotation.y = railBar.rotation.y;
-      railBar.castShadow = latticePanel.castShadow = true;
-      freshPondDecor.add(railBar, latticePanel);
-    }
-  }
-
-  // Sculpted Taihu Scholar-Rockery & Living 3-Tier Cascading Waterfall ("太湖石假山叠水飞瀑") at rear-left
-  const rockeryGroup = new THREE.Group();
-  rockeryGroup.position.set(-1.95, POND.yTop + 0.06, -1.68);
-  rockeryGroup.rotation.y = 0.48;
-  const taihuSpecs = [
-    [0, 0.28, -0.22, 0.56, 0.62, 0.42, 301],
-    [-0.48, 0.22, -0.06, 0.42, 0.48, 0.36, 302],
-    [0.46, 0.24, -0.10, 0.44, 0.52, 0.38, 303],
-    [-0.18, 0.68, -0.32, 0.40, 0.66, 0.34, 304],
-    [0.24, 0.62, -0.28, 0.36, 0.58, 0.32, 305],
-    [0.02, 1.04, -0.38, 0.32, 0.54, 0.28, 306]
-  ];
-  for (const [rx, ry, rz, sx, sy, sz, seed] of taihuSpecs) {
-    const rk = buildRockMesh(seed, 2, mossRockMat, [sx, sy, sz]);
-    rk.position.set(rx, ry, rz);
-    rk.castShadow = rk.receiveShadow = true;
-    rockeryGroup.add(rk);
-  }
-  const cascadeMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uTime: uAqTime,
-      uCaustic: uCausticMap
-    },
-    vertexShader: /* glsl */`
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  let _freshPondBuilt = false;
+  function ensureFreshPondDecor() {
+    if (_freshPondBuilt) return;
+    _freshPondBuilt = true;
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xebe6dc, roughness: 0.46, metalness: 0.04 });
+    const balPostGeo = new THREE.CylinderGeometry(0.042, 0.048, 0.46, 10);
+    balPostGeo.userData.shared = true;
+    const balCapGeo = new THREE.SphereGeometry(0.056, 10, 8);
+    balCapGeo.userData.shared = true;
+    const balArcAngles = [];
+    for (let k = 0; k <= 10; k++) balArcAngles.push(-0.92 + (k / 10) * 1.12);
+    for (let i = 0; i < balArcAngles.length; i++) {
+      const a = balArcAngles[i];
+      const bx = Math.cos(a) * (POND.rx + 0.44);
+      const bz = Math.sin(a) * (POND.rz + 0.44);
+      const post = new THREE.Mesh(balPostGeo, marbleMat);
+      post.position.set(bx, POND.yTop + 0.29, bz);
+      post.castShadow = post.receiveShadow = true;
+      const cap = new THREE.Mesh(balCapGeo, marbleMat);
+      cap.position.set(bx, POND.yTop + 0.54, bz);
+      freshPondDecor.add(post, cap);
+      if (i + 1 < balArcAngles.length) {
+        const a2 = balArcAngles[i + 1];
+        const bx2 = Math.cos(a2) * (POND.rx + 0.44);
+        const bz2 = Math.sin(a2) * (POND.rz + 0.44);
+        const segLen = Math.hypot(bx2 - bx, bz2 - bz);
+        const railBar = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.045, 0.052), marbleMat);
+        railBar.position.set((bx + bx2) * 0.5, POND.yTop + 0.44, (bz + bz2) * 0.5);
+        railBar.rotation.y = -Math.atan2(bz2 - bz, bx2 - bx);
+        const latticePanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.06, 0.22, 0.028), marbleMat);
+        latticePanel.position.set((bx + bx2) * 0.5, POND.yTop + 0.25, (bz + bz2) * 0.5);
+        latticePanel.rotation.y = railBar.rotation.y;
+        railBar.castShadow = latticePanel.castShadow = true;
+        freshPondDecor.add(railBar, latticePanel);
       }
-    `,
-    fragmentShader: /* glsl */`
-      uniform float uTime;
-      uniform sampler2D uCaustic;
-      varying vec2 vUv;
-      void main() {
-        float flow1 = texture2D(uCaustic, vec2(vUv.x * 1.8, vUv.y * 1.4 + uTime * 0.92)).r;
-        float flow2 = texture2D(uCaustic, vec2(vUv.x * 3.1 + 0.3, vUv.y * 2.2 + uTime * 1.35)).r;
-        float foam = smoothstep(0.26, 0.85, flow1 * 0.55 + flow2 * 0.60);
-        float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-        float splash = smoothstep(0.32, 0.0, vUv.y) * 0.42;
-        vec3 waterCol = mix(vec3(0.46, 0.80, 0.78), vec3(0.96, 0.99, 1.0), foam * 0.72 + splash);
-        float alpha = (0.34 + 0.52 * foam + splash) * edge;
-        gl_FragColor = vec4(waterCol, clamp(alpha, 0.0, 0.88));
-      }
-    `
-  });
-  for (const [wy, wz, ww, wh, tiltX] of [
-    [0.80, -0.16, 0.32, 0.46, -0.34],
-    [0.42, 0.08, 0.42, 0.48, -0.44],
-    [0.10, 0.30, 0.52, 0.34, -0.58]
-  ]) {
-    const fall = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), cascadeMat);
-    fall.position.set(0.02, wy, wz);
-    fall.rotation.x = tiltX;
-    fall.renderOrder = 9;
-    markNoAO(fall);
-    rockeryGroup.add(fall);
-  }
-  const plungeFoam = new THREE.Mesh(new THREE.CircleGeometry(0.48, 28), cascadeMat);
-  plungeFoam.rotation.x = -Math.PI / 2;
-  plungeFoam.position.set(0.04, -0.068, 0.46);
-  plungeFoam.renderOrder = 9;
-  markNoAO(plungeFoam);
-  rockeryGroup.add(plungeFoam);
-  freshPondDecor.add(rockeryGroup);
-
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2;
-    if (a > 0.22 && a < 1.12) continue;
-    if (a > -0.95 && a < 0.20) continue;
-    const s = 0.17 + (i % 3) * 0.07;
-    const rk = buildRockMesh(120 + i, 2, mossRockMat, [s * 1.25, s * 0.86, s]);
-    rk.position.set(Math.cos(a) * (POND.rx + 0.18), POND.yTop + 0.05, Math.sin(a) * (POND.rz + 0.18));
-    rk.rotation.y = a + i;
-    rk.castShadow = rk.receiveShadow = true;
-    freshPondDecor.add(rk);
-  }
-
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x346e38, roughness: 0.62, side: THREE.DoubleSide });
-  const lotusSpots = [
-    [-2.18, -0.92, 0.25, 0.4, true], [-1.86, -1.18, 0.19, 2.1, false],
-    [-2.42, -0.54, 0.21, 1.5, true], [-1.62, -1.36, 0.17, 0.8, false],
-    [1.82, -1.06, 0.24, -1.2, true], [2.14, -0.78, 0.18, 2.6, false],
-    [1.50, -1.28, 0.20, -0.4, true], [-1.95, 0.96, 0.22, 1.9, true],
-    [-1.58, 1.18, 0.17, 0.3, false]
-  ];
-  for (const [lx, lz, lr, rot, hasFlower] of lotusSpots) {
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(lr, 24, 0.12, Math.PI * 1.92), padMat);
-    pad.rotation.set(-Math.PI / 2, 0, rot);
-    pad.position.set(lx, POND.yTop - 0.012, lz);
-    freshPondDecor.add(pad);
-    if (hasFlower) {
-      const fl = buildLotusBlossom(lx < 0 ? 0xf7b8cc : 0xfff0f5);
-      fl.position.set(lx + 0.02, POND.yTop - 0.01, lz + 0.02);
-      freshPondDecor.add(fl);
     }
-  }
 
-  // Three Carved Jiangnan Stone Garden Lanterns with warm golden reflection halos
-  const lanGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd282 });
-  const lanWaterHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xffc668, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false
-  });
-  for (const [lx, lz, sc] of [[-2.78, -1.42, 1.08], [0.42, -2.36, 0.96], [-2.52, 1.38, 0.94]]) {
-    const lanternGroup = new THREE.Group();
-    lanternGroup.position.set(lx, POND.yTop + 0.06, lz);
-    lanternGroup.scale.setScalar(sc);
-    const lanPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.10, 0.54, 8), stoneMat);
-    lanPost.position.y = 0.27;
-    const lanBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), lanGlowMat);
-    lanBox.position.y = 0.62;
-    const lanRoof = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.17, 6), stoneMat);
-    lanRoof.position.y = 0.80;
-    lanternGroup.add(lanPost, lanBox, lanRoof);
-    freshPondDecor.add(lanternGroup);
-    const halo = new THREE.Mesh(new THREE.CircleGeometry(0.42 * sc, 20), lanWaterHaloMat);
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.set(lx * 0.80, POND.yTop - 0.014, lz * 0.80);
-    halo.renderOrder = 8.5;
-    markNoAO(halo);
-    freshPondDecor.add(halo);
-  }
+    const rockeryGroup = new THREE.Group();
+    rockeryGroup.position.set(-1.95, POND.yTop + 0.06, -1.68);
+    rockeryGroup.rotation.y = 0.48;
+    const taihuSpecs = [
+      [0, 0.28, -0.22, 0.56, 0.62, 0.42, 301],
+      [-0.48, 0.22, -0.06, 0.42, 0.48, 0.36, 302],
+      [0.46, 0.24, -0.10, 0.44, 0.52, 0.38, 303],
+      [-0.18, 0.68, -0.32, 0.40, 0.66, 0.34, 304],
+      [0.24, 0.62, -0.28, 0.36, 0.58, 0.32, 305],
+      [0.02, 1.04, -0.38, 0.32, 0.54, 0.28, 306]
+    ];
+    for (const [rx, ry, rz, sx, sy, sz, seed] of taihuSpecs) {
+      const rk = buildRockMesh(seed, 2, mossRockMat, [sx, sy, sz]);
+      rk.position.set(rx, ry, rz);
+      rk.castShadow = rk.receiveShadow = true;
+      rockeryGroup.add(rk);
+    }
+    const cascadeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: uAqTime,
+        uCaustic: uCausticMap
+      },
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uTime;
+        uniform sampler2D uCaustic;
+        varying vec2 vUv;
+        void main() {
+          float flow1 = texture2D(uCaustic, vec2(vUv.x * 1.8, vUv.y * 1.4 + uTime * 0.92)).r;
+          float flow2 = texture2D(uCaustic, vec2(vUv.x * 3.1 + 0.3, vUv.y * 2.2 + uTime * 1.35)).r;
+          float foam = smoothstep(0.26, 0.85, flow1 * 0.55 + flow2 * 0.60);
+          float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+          float splash = smoothstep(0.32, 0.0, vUv.y) * 0.42;
+          vec3 waterCol = mix(vec3(0.46, 0.80, 0.78), vec3(0.96, 0.99, 1.0), foam * 0.72 + splash);
+          float alpha = (0.34 + 0.52 * foam + splash) * edge;
+          gl_FragColor = vec4(waterCol, clamp(alpha, 0.0, 0.88));
+        }
+      `
+    });
+    for (const [wy, wz, ww, wh, tiltX] of [
+      [0.80, -0.16, 0.32, 0.46, -0.34],
+      [0.42, 0.08, 0.42, 0.48, -0.44],
+      [0.10, 0.30, 0.52, 0.34, -0.58]
+    ]) {
+      const fall = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), cascadeMat);
+      fall.position.set(0.02, wy, wz);
+      fall.rotation.x = tiltX;
+      fall.renderOrder = 9;
+      markNoAO(fall);
+      rockeryGroup.add(fall);
+    }
+    const plungeFoam = new THREE.Mesh(new THREE.CircleGeometry(0.48, 28), cascadeMat);
+    plungeFoam.rotation.x = -Math.PI / 2;
+    plungeFoam.position.set(0.04, -0.068, 0.46);
+    plungeFoam.renderOrder = 9;
+    markNoAO(plungeFoam);
+    rockeryGroup.add(plungeFoam);
+    freshPondDecor.add(rockeryGroup);
 
-  const bambooMat = new THREE.MeshStandardMaterial({ color: 0x486e3a, roughness: 0.56 });
-  for (let i = -12; i <= 12; i++) {
-    const culm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.030, 3.1 + (Math.abs(i) % 3) * 0.45, 8), bambooMat);
-    culm.position.set(i * 0.38, POND.yTop + 1.50, -2.85 - (Math.abs(i) % 2) * 0.18);
-    culm.rotation.z = Math.sin(i * 1.7) * 0.05;
-    freshPondDecor.add(culm);
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2;
+      if (a > 0.22 && a < 1.12) continue;
+      if (a > -0.95 && a < 0.20) continue;
+      const s = 0.17 + (i % 3) * 0.07;
+      const rk = buildRockMesh(120 + i, 2, mossRockMat, [s * 1.25, s * 0.86, s]);
+      rk.position.set(Math.cos(a) * (POND.rx + 0.18), POND.yTop + 0.05, Math.sin(a) * (POND.rz + 0.18));
+      rk.rotation.y = a + i;
+      rk.castShadow = rk.receiveShadow = true;
+      freshPondDecor.add(rk);
+    }
+
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x346e38, roughness: 0.62, side: THREE.DoubleSide });
+    const lotusSpots = [
+      [-2.18, -0.92, 0.25, 0.4, true], [-1.86, -1.18, 0.19, 2.1, false],
+      [-2.42, -0.54, 0.21, 1.5, true], [-1.62, -1.36, 0.17, 0.8, false],
+      [1.82, -1.06, 0.24, -1.2, true], [2.14, -0.78, 0.18, 2.6, false],
+      [1.50, -1.28, 0.20, -0.4, true], [-1.95, 0.96, 0.22, 1.9, true],
+      [-1.58, 1.18, 0.17, 0.3, false]
+    ];
+    for (const [lx, lz, lr, rot, hasFlower] of lotusSpots) {
+      const pad = new THREE.Mesh(new THREE.CircleGeometry(lr, 24, 0.12, Math.PI * 1.92), padMat);
+      pad.rotation.set(-Math.PI / 2, 0, rot);
+      pad.position.set(lx, POND.yTop - 0.012, lz);
+      freshPondDecor.add(pad);
+      if (hasFlower) {
+        const fl = buildLotusBlossom(lx < 0 ? 0xf7b8cc : 0xfff0f5);
+        fl.position.set(lx + 0.02, POND.yTop - 0.01, lz + 0.02);
+        freshPondDecor.add(fl);
+      }
+    }
+
+    const lanGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd282 });
+    const lanWaterHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xffc668, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    for (const [lx, lz, sc] of [[-2.78, -1.42, 1.08], [0.42, -2.36, 0.96], [-2.52, 1.38, 0.94]]) {
+      const lanternGroup = new THREE.Group();
+      lanternGroup.position.set(lx, POND.yTop + 0.06, lz);
+      lanternGroup.scale.setScalar(sc);
+      const lanPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.10, 0.54, 8), stoneMat);
+      lanPost.position.y = 0.27;
+      const lanBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.22), lanGlowMat);
+      lanBox.position.y = 0.62;
+      const lanRoof = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.17, 6), stoneMat);
+      lanRoof.position.y = 0.80;
+      lanternGroup.add(lanPost, lanBox, lanRoof);
+      freshPondDecor.add(lanternGroup);
+      const halo = new THREE.Mesh(new THREE.CircleGeometry(0.42 * sc, 20), lanWaterHaloMat);
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.set(lx * 0.80, POND.yTop - 0.014, lz * 0.80);
+      halo.renderOrder = 8.5;
+      markNoAO(halo);
+      freshPondDecor.add(halo);
+    }
+
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x486e3a, roughness: 0.56 });
+    for (let i = -12; i <= 12; i++) {
+      const culm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.030, 3.1 + (Math.abs(i) % 3) * 0.45, 8), bambooMat);
+      culm.position.set(i * 0.38, POND.yTop + 1.50, -2.85 - (Math.abs(i) % 2) * 0.18);
+      culm.rotation.z = Math.sin(i * 1.7) * 0.05;
+      freshPondDecor.add(culm);
+    }
   }
 
   // ---- B2: Saltwater Basalt Reef Tidal Pool Decor ('salt') ----
   const saltPondDecor = new THREE.Group();
   saltPondDecor.visible = false;
   pondGroup.add(saltPondDecor);
+  let _saltPondBuilt = false;
+  function ensureSaltPondDecor() {
+    if (_saltPondBuilt) return;
+    _saltPondBuilt = true;
+    const { kelpMat, kelpRibbonMat } = ensureSharedKelpMats();
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2;
+      if (a > 0.24 && a < 1.16) continue;
+      const s = 0.17 + (i % 4) * 0.065;
+      const rk = buildRockMesh(210 + i, 2, basaltRockMat, [s * 1.18, s * (0.95 + (i % 3) * 0.28), s * 1.12]);
+      rk.position.set(Math.cos(a) * (POND.rx + 0.17), POND.yTop + 0.07, Math.sin(a) * (POND.rz + 0.17));
+      rk.rotation.set((i % 3) * 0.08, a + i * 0.9, 0);
+      rk.castShadow = rk.receiveShadow = true;
+      saltPondDecor.add(rk);
+    }
 
-  // Craggy dark sea-eroded basalt rim boulders
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2;
-    if (a > 0.24 && a < 1.16) continue;
-    const s = 0.17 + (i % 4) * 0.065;
-    const rk = buildRockMesh(210 + i, 2, basaltRockMat, [s * 1.18, s * (0.95 + (i % 3) * 0.28), s * 1.12]);
-    rk.position.set(Math.cos(a) * (POND.rx + 0.17), POND.yTop + 0.07, Math.sin(a) * (POND.rz + 0.17));
-    rk.rotation.set((i % 3) * 0.08, a + i * 0.9, 0);
-    rk.castShadow = rk.receiveShadow = true;
-    saltPondDecor.add(rk);
-  }
+    const bedY = POND.yTop - POND.depth;
+    const reefPockets = [
+      [-1.78, -0.86, 0xe86b7e, 0xffb8c6, 1.32],
+      [-0.78, -1.14, 0xf08c42, 0xffd28e, 1.18],
+      [0.64, -1.08, 0x8d6de4, 0xd8c2ff, 1.26],
+      [1.76, -0.58, 0xe4608a, 0xffbdd2, 1.14],
+      [-1.42, 0.78, 0xdc9a3c, 0xffe49c, 1.08],
+      [0.48, 0.92, 0x52a8b8, 0xa8f0ff, 1.12]
+    ];
+    reefPockets.forEach(([rx, rz, c1, c2, sc], idx) => {
+      const baseRock = buildRockMesh(260 + idx, 2, idx % 2 === 0 ? corallineRockMat : basaltRockMat, [0.16 * sc, 0.07 * sc, 0.14 * sc]);
+      baseRock.position.set(rx, bedY + 0.035, rz);
+      baseRock.rotation.y = idx * 1.3;
+      baseRock.receiveShadow = true;
+      saltPondDecor.add(baseRock);
 
-  // Seabed coral reef outcrops, staghorn corals, sea star & swaying kelp ribbons
-  const bedY = POND.yTop - POND.depth;
-  const reefPockets = [
-    [-1.78, -0.86, 0xe86b7e, 0xffb8c6, 1.32],
-    [-0.78, -1.14, 0xf08c42, 0xffd28e, 1.18],
-    [0.64, -1.08, 0x8d6de4, 0xd8c2ff, 1.26],
-    [1.76, -0.58, 0xe4608a, 0xffbdd2, 1.14],
-    [-1.42, 0.78, 0xdc9a3c, 0xffe49c, 1.08],
-    [0.48, 0.92, 0x52a8b8, 0xa8f0ff, 1.12]
-  ];
-  reefPockets.forEach(([rx, rz, c1, c2, sc], idx) => {
-    const baseRock = buildRockMesh(260 + idx, 2, idx % 2 === 0 ? corallineRockMat : basaltRockMat, [0.16 * sc, 0.07 * sc, 0.14 * sc]);
-    baseRock.position.set(rx, bedY + 0.035, rz);
-    baseRock.rotation.y = idx * 1.3;
-    baseRock.receiveShadow = true;
-    saltPondDecor.add(baseRock);
+      const coral = buildCoralCluster(40 + idx, c1, c2, 0.85 * sc, attachCaustics);
+      coral.position.set(rx, bedY + 0.04, rz);
+      saltPondDecor.add(coral);
+    });
 
-    const coral = buildCoralCluster(40 + idx, c1, c2, 0.85 * sc, attachCaustics);
-    coral.position.set(rx, bedY + 0.04, rz);
-    saltPondDecor.add(coral);
-  });
+    const pondKelpClump = bladeClump({ seed: 47, blades: 18, radius: 0.12, hMin: 0.24, hMax: 0.50, wBase: 0.024, lean: 0.34, segs: 6, green: [0.12, 0.36, 0.28], tip: [0.44, 0.56, 0.18], dryShare: 0 });
+    saltPondDecor.add(scatterInstances(pondKelpClump, kelpMat.mat, kelpMat.depth, [
+      { x: -2.02, y: bedY + 0.02, z: -0.64, s: 1.18 },
+      { x: -1.02, y: bedY + 0.02, z: -1.16, s: 1.08 },
+      { x: 0.14, y: bedY + 0.02, z: -1.24, s: 1.22 },
+      { x: 1.42, y: bedY + 0.02, z: -0.88, s: 1.08 },
+      { x: -1.78, y: bedY + 0.02, z: 0.68, s: 1.02 }
+    ]));
+    [
+      { x: -2.04, y: bedY + 0.02, z: -0.66, s: 0.96, seed: 53 },
+      { x: 0.14, y: bedY + 0.02, z: -1.26, s: 1.04, seed: 59 },
+      { x: -1.78, y: bedY + 0.02, z: 0.66, s: 0.88, seed: 61 }
+    ].forEach((cfg) => {
+      const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 0.9);
+      ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
+      ribbonPatch.scale.setScalar(cfg.s);
+      saltPondDecor.add(ribbonPatch);
+    });
 
-  // Underwater swaying ocean kelp fronds on the tidal floor
-  const pondKelpClump = bladeClump({ seed: 47, blades: 18, radius: 0.12, hMin: 0.24, hMax: 0.50, wBase: 0.024, lean: 0.34, segs: 6, green: [0.12, 0.36, 0.28], tip: [0.44, 0.56, 0.18], dryShare: 0 });
-  saltPondDecor.add(scatterInstances(pondKelpClump, kelpMat.mat, kelpMat.depth, [
-    { x: -2.02, y: bedY + 0.02, z: -0.64, s: 1.18 },
-    { x: -1.02, y: bedY + 0.02, z: -1.16, s: 1.08 },
-    { x: 0.14, y: bedY + 0.02, z: -1.24, s: 1.22 },
-    { x: 1.42, y: bedY + 0.02, z: -0.88, s: 1.08 },
-    { x: -1.78, y: bedY + 0.02, z: 0.68, s: 1.02 }
-  ]));
-  [
-    { x: -2.04, y: bedY + 0.02, z: -0.66, s: 0.96, seed: 53 },
-    { x: 0.14, y: bedY + 0.02, z: -1.26, s: 1.04, seed: 59 },
-    { x: -1.78, y: bedY + 0.02, z: 0.66, s: 0.88, seed: 61 }
-  ].forEach((cfg) => {
-    const ribbonPatch = buildKelpRibbonCluster(cfg.seed, 4, kelpRibbonMat, 0.9);
-    ribbonPatch.position.set(cfg.x, cfg.y, cfg.z);
-    ribbonPatch.scale.setScalar(cfg.s);
-    saltPondDecor.add(ribbonPatch);
-  });
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(-2.76, POND.yTop + 0.06, -1.66);
+    const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.48, 7), basaltRockMat);
+    bBase.position.y = 0.24;
+    const bLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.22, 8), new THREE.MeshBasicMaterial({ color: 0xaee6ff }));
+    bLamp.position.y = 0.58;
+    const bCap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 7), basaltRockMat);
+    bCap.position.y = 0.75;
+    beaconGroup.add(bBase, bLamp, bCap);
+    saltPondDecor.add(beaconGroup);
 
-  // Coastal basalt beacon lantern & weathered harbor timber bollards along back edge (outside POND.rx/rz)
-  const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(-2.76, POND.yTop + 0.06, -1.66);
-  const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.48, 7), basaltRockMat);
-  bBase.position.y = 0.24;
-  const bLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.22, 8), new THREE.MeshBasicMaterial({ color: 0xaee6ff }));
-  bLamp.position.y = 0.58;
-  const bCap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 7), basaltRockMat);
-  bCap.position.y = 0.75;
-  beaconGroup.add(bBase, bLamp, bCap);
-  saltPondDecor.add(beaconGroup);
-
-  for (let i = -5; i <= 5; i++) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.72 + (Math.abs(i) % 2) * 0.14, 8), deckMat);
-    post.position.set(i * 0.76, POND.yTop + 0.38, -2.78 - (Math.abs(i) % 2) * 0.12);
-    post.castShadow = post.receiveShadow = true;
-    saltPondDecor.add(post);
+    for (let i = -5; i <= 5; i++) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.72 + (Math.abs(i) % 2) * 0.14, 8), deckMat);
+      post.position.set(i * 0.76, POND.yTop + 0.38, -2.78 - (Math.abs(i) % 2) * 0.12);
+      post.castShadow = post.receiveShadow = true;
+      saltPondDecor.add(post);
+    }
   }
 
   /* ======================================================================
@@ -1834,21 +1868,32 @@ export function createAquarium(engine) {
 
   function lockTankEnvironment() {
     if (scene.environment && scene.environment !== aqStudioEnv) externalSceneEnv = scene.environment;
-    if (aqStudioEnv) scene.environment = aqStudioEnv;
+    const stEnv = ensureAqStudioEnv();
+    if (stEnv) scene.environment = stEnv;
   }
 
   function releaseTankEnvironment() {
-    if (scene.environment === aqStudioEnv) scene.environment = externalSceneEnv || null;
+    if (scene.environment === aqStudioEnv || !scene.environment) {
+      scene.environment = externalSceneEnv || aqStudioEnv || null;
+    }
   }
+
+  aq.setExternalEnvironment = (env) => {
+    if (env) externalSceneEnv = env;
+    if (aq.sceneMode === 'pond' || !scene.environment) {
+      scene.environment = externalSceneEnv || aqStudioEnv || null;
+    }
+  };
 
   function applyEnvironment() {
     const isPond = aq.sceneMode === 'pond';
     const isSalt = aq.waterType === 'salt';
     tankGroup.visible = !isPond;
     pondGroup.visible = isPond;
-    tankLight.visible = !isPond;
-    tankCoolFill.visible = !isPond;
-    tankWarmFill.visible = !isPond;
+    // Keep all point lights visible=true (with intensity=0 in pond) so NUM_POINT_LIGHTS never changes -> 0 shader recompiles!
+    tankLight.visible = true;
+    tankCoolFill.visible = true;
+    tankWarmFill.visible = true;
     if (isPond) releaseTankEnvironment();
     else lockTankEnvironment();
 
@@ -1858,7 +1903,19 @@ export function createAquarium(engine) {
     else uCausticCol.value.setRGB(0.58, 0.96, 0.84);
     bubbleMat.uniforms.uTint.value.setHex(isSalt ? 0xd8f4ff : 0xeafcff);
 
-    // Toggle fresh vs salt sub-scenes
+    // Lazily populate sub-scenes across rAF frames (or immediately in ?manual/?probe) so cold open is <30ms!
+    const fastProbeAq = typeof window !== 'undefined' && (
+      window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
+    );
+    if (fastProbeAq || _freshPondBuilt || _saltPondBuilt || _freshTankBuilt || _saltTankBuilt) {
+      if (isPond) {
+        if (isSalt) ensureSaltPondDecor();
+        else ensureFreshPondDecor();
+      } else {
+        if (isSalt) ensureSaltTankDecor();
+        else ensureFreshTankDecor();
+      }
+    }
     freshPondDecor.visible = !isSalt;
     saltPondDecor.visible = isSalt;
     freshTankDecor.visible = !isSalt;
@@ -1891,10 +1948,10 @@ export function createAquarium(engine) {
     uPondVistaTint.value.setHex(isSalt ? 0xb8d4f0 : 0xf5eee2);
     pondVistaMat.opacity = isSalt ? 0.78 : 0.92;
     tankLight.color.setHex(isSalt ? 0x86d0ff : 0xbceaff);
-    tankLight.intensity = isSalt ? 7.1 : 6.2;
+    tankLight.intensity = isPond ? 0 : (isSalt ? 7.1 : 6.2);
     tankCoolFill.color.setHex(isSalt ? 0x9ad8ff : 0xd4edff);
-    tankCoolFill.intensity = isSalt ? 5.4 : 4.8;
-    tankWarmFill.intensity = isSalt ? 2.1 : 2.8;
+    tankCoolFill.intensity = isPond ? 0 : (isSalt ? 5.4 : 4.8);
+    tankWarmFill.intensity = isPond ? 0 : (isSalt ? 2.1 : 2.8);
 
     if (isPond) {
       scene.background.setHex(isSalt ? 0x0b1928 : 0x101c20);
@@ -2026,66 +2083,188 @@ export function createAquarium(engine) {
     return { fresh, salt };
   };
 
-  function rebuildFishModels() {
-    aq.rebuildSeq = (aq.rebuildSeq || 0) + 1;
-    aq.focused = null;
-    feedFrenzyLeft = 0;
-    feedRippleUniforms.uAge.value = 99;
-    feedRippleMesh.visible = false;
-    for (const p of pellets) { p.active = false; p.mesh.visible = false; }
-    aq.fish.forEach((f) => {
-      fishGroup.remove(f.model.group);
-      if (f.shell) fishGroup.remove(f.shell);
-      if (f.model.dispose) f.model.dispose();
-    });
-    aq.fish = [];
-    if (aq.shiba) { root.remove(aq.shiba.group); disposeTree(aq.shiba.group); aq.shiba = null; }
+  // Persistent model pool by look + cached Shiba + frame-budgeted spawn & shader-warm queues (0 hitches!)
+  const aqFishPool = new Map();
+  const aqWarmedLooks = new Set();
+  let aqShibaCached = null;
+  let aqPetCachedId = null;
 
-    const wantSalt = aq.waterType === 'salt';
-    const wantGuarded = aq.sceneMode === 'tank';
-    const filteredFish = (aq.allItems || []).filter(
-      (c) => c && c.kind === 'fish' && SPECIES[c.id] && Boolean(c.guarded) === wantGuarded && isSaltwaterFish(c.id) === wantSalt
-    );
-    const nFish = Math.min(MAX_SHOWN, filteredFish.length);
-    const crowd = nFish > 9 ? Math.sqrt(9 / nFish) : 1;
-
-    let hasAdoptedShiba = false;
-    for (const c of (aq.allItems || [])) {
-      if (!c) continue;
-      if (c.kind === 'shiba') {
-        hasAdoptedShiba = true;
-        continue;
-      }
-      if (c.kind !== 'fish' || !SPECIES[c.id]) continue;
-      if (Boolean(c.guarded) !== wantGuarded || isSaltwaterFish(c.id) !== wantSalt || aq.fish.length >= MAX_SHOWN) continue;
-      const model = buildFish(SPECIES[c.id].look, { detail: 0.6 });
-      const L = clamp((c.lengthCm / 100) * 1.36, 0.18, 0.52) * crowd;
-      model.group.scale.setScalar(L);
-      fishGroup.add(model.group);
-      model.group.position.set(0, 0, 0); model.group.rotation.set(0, 0, 0); model.group.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model.group);
-      const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
-      const len = Math.max(size.z, L);
-      // Protected fish live safely inside the indoor glass tank, so no artificial bubble shell is needed around their body
-      const shell = null;
-      const k = aq.fish.length;
-      const benthic = BOTTOM_DWELLERS.has(c.id);
-      aq.fish.push({
-        c, model, L, len, shell, size, mid, k, benthic,
-        yb: 0.5, lane: 0, dy: 0, dz: 0, happyUntil: 0,
-        phase: Math.random() * 6.28, speed: 0.22 + Math.random() * 0.18, wob: Math.random() * 9,
-        pos: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1)
+  function disposeAqPetCache() {
+    if (!aqShibaCached) return;
+    const grp = aqShibaCached.group;
+    if (grp && grp.parent) grp.parent.remove(grp);
+    if (grp) {
+      grp.traverse((o) => {
+        if (!o.isMesh) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const mt of mats) {
+          if (mt && !mt.userData?.shared && mt.dispose) mt.dispose();
+        }
       });
     }
+    aqShibaCached = null;
+    aq.shiba = null;
+    aqPetCachedId = null;
+  }
 
-    // Courtyard pond always features the resident Shiba companion on the stone bank;
-    // indoor gallery also hosts Shiba if the player adopted one from the sea.
-    if (!wantGuarded || hasAdoptedShiba) {
-      aq.shiba = buildShiba();
-      aq.shiba.group.scale.setScalar(0.9);
-      root.add(aq.shiba.group);
-      syncShibaHomePose(!wantGuarded);
+  function spawnAqPet(visible) {
+    const wantId = getActivePetId();
+    if (aqShibaCached && aqPetCachedId !== wantId) disposeAqPetCache();
+    if (!aqShibaCached) {
+      aqShibaCached = buildShiba(wantId);
+      aqShibaCached.group.scale.setScalar(0.9);
+      root.add(aqShibaCached.group);
+      warmAqGroupShaders(aqShibaCached.group);
+      aqPetCachedId = wantId;
     }
+    aq.shiba = aqShibaCached;
+    aq.shiba.group.visible = visible !== false;
+    return aq.shiba;
+  }
+
+  aq.refreshPet = () => {
+    const wantVisible = !!(aq.shiba && aq.shiba.group && aq.shiba.group.visible) || aq.sceneMode === 'pond';
+    const pos = aq.shiba && aq.shiba.group ? aq.shiba.group.position.clone() : null;
+    const rotY = aq.shiba && aq.shiba.group ? aq.shiba.group.rotation.y : null;
+    const hasAdopted = (aq.allItems || []).some((c) => c && c.kind === 'shiba');
+    const show = aq.sceneMode === 'pond' || hasAdopted;
+    disposeAqPetCache();
+    if (!show) return null;
+    spawnAqPet(wantVisible || show);
+    if (pos) aq.shiba.group.position.copy(pos);
+    if (rotY != null) aq.shiba.group.rotation.y = rotY;
+    aq.shiba.group.visible = show;
+    if (aq.sceneMode === 'tank' && !hasAdopted) {
+      aq.shiba.group.visible = false;
+      aq.shiba = null;
+    }
+    return aq.shiba;
+  };
+  bus.on('pet-changed', () => { if (aq.refreshPet) aq.refreshPet(); });
+  let pendingFishSpawnQueue = [];
+  let pendingLookWarmQueue = [];
+  let activeCrowdScale = 1;
+
+  const _warmVp = new THREE.Vector4();
+  const _warmSc = new THREE.Vector4();
+  let _needShadowFinalize = false;
+  function warmAqGroupShaders(grp) {
+    if (!grp || !engine || !engine.renderer || typeof engine.renderer.compile !== 'function') return;
+    const r = engine.renderer;
+    const prevRT = r.getRenderTarget();
+    const compRT = (engine.composer && engine.composer.readBuffer) || prevRT;
+    try {
+      if (!scene.environment) ensureAqStudioEnv();
+      if (compRT) r.setRenderTarget(compRT);
+      r.compile(grp, camera, scene);
+      _needShadowFinalize = true;
+    } catch (_) {
+    } finally {
+      r.setRenderTarget(prevRT);
+    }
+  }
+
+  function finalizeAqShadowAndColorPSOs() {
+    if (!_needShadowFinalize || !engine || !engine.renderer) return;
+    _needShadowFinalize = false;
+    const r = engine.renderer;
+    const tempHolder = new THREE.Group();
+    const borrowed = [];
+    for (const bucket of aqFishPool.values()) {
+      if (bucket && bucket.length > 0) {
+        const g = bucket[0].model.group;
+        if (!g.parent) {
+          borrowed.push([g, g.visible, g.position.x, g.position.y, g.position.z]);
+          g.visible = true;
+          g.position.set(0, 0.3, 0);
+          tempHolder.add(g);
+        }
+      }
+    }
+    scene.add(tempHolder);
+    const prevRT = r.getRenderTarget();
+    const prevScTest = r.getScissorTest();
+    r.getViewport(_warmVp);
+    r.getScissor(_warmSc);
+    const compRT = (engine.composer && engine.composer.readBuffer) || prevRT;
+    try {
+      if (compRT) r.setRenderTarget(compRT);
+      r.setViewport(0, 0, 1, 1);
+      r.setScissor(0, 0, 1, 1);
+      r.setScissorTest(true);
+      r.shadowMap.needsUpdate = true;
+      r.render(scene, camera);
+    } catch (_) {
+    } finally {
+      r.setScissorTest(prevScTest);
+      r.setViewport(_warmVp);
+      r.setScissor(_warmSc);
+      r.setRenderTarget(prevRT);
+      scene.remove(tempHolder);
+      for (const [g, vis, px, py, pz] of borrowed) {
+        if (g.parent === tempHolder) tempHolder.remove(g);
+        g.visible = vis;
+        g.position.set(px, py, pz);
+      }
+    }
+  }
+
+  function acquireAqFishEntry(look) {
+    const bucket = aqFishPool.get(look);
+    if (bucket && bucket.length) {
+      return bucket.pop();
+    }
+    const model = buildFish(look, { detail: 0.6 });
+    model.group.scale.setScalar(1);
+    model.group.position.set(0, 0, 0);
+    model.group.rotation.set(0, 0, 0);
+    model.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model.group);
+    const unitSize = box.getSize(new THREE.Vector3());
+    const unitMid = box.getCenter(new THREE.Vector3());
+    if (!aqWarmedLooks.has(look)) {
+      aqWarmedLooks.add(look);
+      warmAqGroupShaders(model.group);
+    }
+    return { look, model, unitSize, unitMid };
+  }
+
+  function releaseAqFishEntry(entry) {
+    if (!entry || !entry.model) return;
+    if (entry.model.group.parent) entry.model.group.parent.remove(entry.model.group);
+    let bucket = aqFishPool.get(entry.look);
+    if (!bucket) {
+      bucket = [];
+      aqFishPool.set(entry.look, bucket);
+    }
+    bucket.push(entry);
+  }
+
+  function attachSingleAqFish(c, crowd) {
+    const sp = SPECIES[c.id];
+    if (!sp) return;
+    const look = sp.look;
+    const poolEntry = acquireAqFishEntry(look);
+    const { model, unitSize, unitMid } = poolEntry;
+    const L = clamp((c.lengthCm / 100) * 1.36, 0.18, 0.52) * crowd;
+    model.group.scale.setScalar(L);
+    model.group.visible = true;
+    fishGroup.add(model.group);
+    const size = unitSize.clone().multiplyScalar(L);
+    const mid = unitMid.clone().multiplyScalar(L);
+    const len = Math.max(size.z, L);
+    const shell = null;
+    const k = aq.fish.length;
+    const benthic = BOTTOM_DWELLERS.has(c.id);
+    aq.fish.push({
+      c, model, poolEntry, L, len, shell, size, mid, k, benthic,
+      yb: 0.5, lane: 0, dy: 0, dz: 0, happyUntil: 0,
+      phase: Math.random() * 6.28, speed: 0.22 + Math.random() * 0.18, wob: Math.random() * 9,
+      pos: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1)
+    });
+  }
+
+  function refreshChampionAuraAfterSpawn() {
     spread();
     const champNow = pickChampionFish();
     champAuraGroup.visible = !!champNow;
@@ -2099,6 +2278,136 @@ export function createAquarium(engine) {
         s.life = (i / CHAMP_SPARK_N) * s.maxLife;
       }
     }
+  }
+
+  let pendingShibaSpawn = false;
+  let pendingShibaPondPose = true;
+
+  function flushPendingAqSpawns() {
+    if (pendingShibaSpawn) {
+      pendingShibaSpawn = false;
+      spawnAqPet(true);
+      syncShibaHomePose(pendingShibaPondPose);
+    }
+    if (pendingFishSpawnQueue.length) {
+      let warmAttached = 0;
+      let coldBuilt = 0;
+      while (pendingFishSpawnQueue.length && aq.fish.length < MAX_SHOWN) {
+        const nextC = pendingFishSpawnQueue[0];
+        const sp = nextC && SPECIES[nextC.id];
+        const bucket = sp ? aqFishPool.get(sp.look) : null;
+        const isWarm = !!(bucket && bucket.length > 0);
+        if (isWarm) {
+          if (warmAttached >= 6) break;
+          pendingFishSpawnQueue.shift();
+          attachSingleAqFish(nextC, activeCrowdScale);
+          warmAttached++;
+        } else {
+          if (coldBuilt >= 1 || warmAttached > 0) break;
+          pendingFishSpawnQueue.shift();
+          attachSingleAqFish(nextC, activeCrowdScale);
+          coldBuilt++;
+        }
+      }
+      if (warmAttached > 0 || coldBuilt > 0) refreshChampionAuraAfterSpawn();
+    }
+    let warmedLooksThisFrame = 0;
+    while (pendingLookWarmQueue.length && warmedLooksThisFrame < 2) {
+      const lk = pendingLookWarmQueue.shift();
+      const bucket = aqFishPool.get(lk);
+      if (bucket && bucket.length > 0) {
+        if (!aqWarmedLooks.has(lk)) {
+          aqWarmedLooks.add(lk);
+          warmAqGroupShaders(bucket[0].model.group);
+          warmedLooksThisFrame++;
+        }
+        continue;
+      }
+      const entry = acquireAqFishEntry(lk);
+      releaseAqFishEntry(entry);
+      warmedLooksThisFrame++;
+    }
+    if (!pendingLookWarmQueue.length && !pendingFishSpawnQueue.length && _needShadowFinalize) {
+      finalizeAqShadowAndColorPSOs();
+    }
+  }
+
+  function rebuildFishModels() {
+    aq.rebuildSeq = (aq.rebuildSeq || 0) + 1;
+    aq.focused = null;
+    feedFrenzyLeft = 0;
+    feedRippleUniforms.uAge.value = 99;
+    feedRippleMesh.visible = false;
+    pendingFishSpawnQueue = [];
+    for (const p of pellets) { p.active = false; p.mesh.visible = false; }
+    for (const f of aq.fish) {
+      if (f.shell) fishGroup.remove(f.shell);
+      if (f.poolEntry) releaseAqFishEntry(f.poolEntry);
+      else {
+        fishGroup.remove(f.model.group);
+        if (f.model.dispose) f.model.dispose();
+      }
+    }
+    aq.fish = [];
+    if (aq.shiba) {
+      aq.shiba.group.visible = false;
+      aq.shiba = null;
+    }
+
+    const wantSalt = aq.waterType === 'salt';
+    const wantGuarded = aq.sceneMode === 'tank';
+    const filteredFish = (aq.allItems || []).filter(
+      (c) => c && c.kind === 'fish' && SPECIES[c.id] && Boolean(c.guarded) === wantGuarded && isSaltwaterFish(c.id) === wantSalt
+    );
+    const nFish = Math.min(MAX_SHOWN, filteredFish.length);
+    const crowd = nFish > 9 ? Math.sqrt(9 / nFish) : 1;
+    activeCrowdScale = crowd;
+
+    const fastSync = typeof window !== 'undefined' && (
+      window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
+    );
+
+    let hasAdoptedShiba = false;
+    let selectedCount = 0;
+    let coldBuiltThisFrame = 0;
+    const seenWarmLooks = new Set();
+    for (const c of (aq.allItems || [])) {
+      if (!c) continue;
+      if (c.kind === 'shiba') {
+        hasAdoptedShiba = true;
+        continue;
+      }
+      if (c.kind !== 'fish' || !SPECIES[c.id]) continue;
+      const look = SPECIES[c.id].look;
+      if (look && !seenWarmLooks.has(look)) {
+        seenWarmLooks.add(look);
+        if (!aqWarmedLooks.has(look) && !pendingLookWarmQueue.includes(look)) {
+          pendingLookWarmQueue.push(look);
+        }
+      }
+      if (Boolean(c.guarded) !== wantGuarded || isSaltwaterFish(c.id) !== wantSalt || selectedCount >= MAX_SHOWN) continue;
+      selectedCount++;
+      const warmBucket = aqFishPool.get(look);
+      if (fastSync || (warmBucket && warmBucket.length > 0)) {
+        attachSingleAqFish(c, crowd);
+      } else {
+        pendingFishSpawnQueue.push(c);
+      }
+    }
+
+    // Courtyard pond always features the resident Shiba companion on the stone bank;
+    // indoor gallery also hosts Shiba if the player adopted one from the sea.
+    pendingShibaSpawn = false;
+    if (!wantGuarded || hasAdoptedShiba) {
+      if (aqShibaCached || fastSync) {
+        spawnAqPet(true);
+        syncShibaHomePose(!wantGuarded);
+      } else {
+        pendingShibaSpawn = true;
+        pendingShibaPondPose = !wantGuarded;
+      }
+    }
+    refreshChampionAuraAfterSpawn();
   }
 
   aq.setWaterType = (type, opts = {}) => {
@@ -2231,16 +2540,21 @@ export function createAquarium(engine) {
     }
   }
 
+  let _lastBadgeSig = '';
   aq.setMasterBadge = (badge = null) => {
     if (!badge || (!badge.name && !badge.rankTitle && !badge.bestFishText)) {
+      _lastBadgeSig = '';
       aq.masterBadge = null;
       plaque.visible = false;
       pondPlaqueGroup.visible = false;
       return;
     }
+    const sig = `${badge.name || ''}|${badge.rankTitle || ''}|${badge.dexCount || ''}|${badge.bestFishText || ''}|${badge.lang || ''}`;
     aq.masterBadge = { ...badge };
     plaque.visible = true;
     pondPlaqueGroup.visible = true;
+    if (sig === _lastBadgeSig) return;
+    _lastBadgeSig = sig;
     const W = plaqueC.width, H = plaqueC.height;
     const g = plaqueC.getContext('2d');
     drawPlaqueBase(g, W, H);
@@ -2529,6 +2843,7 @@ export function createAquarium(engine) {
   aq.update = (dt, inp) => {
     aq.t += dt;
     uAqTime.value = aq.t;
+    if (pendingShibaSpawn || pendingFishSpawnQueue.length || pendingLookWarmQueue.length || _needShadowFinalize) flushPendingAqSpawns();
     if (aq.sceneMode === 'tank') lockTankEnvironment();
     const pr = engine.renderer && engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1;
     uPixScale.value = Math.max(320, engine.height * pr);
@@ -2902,26 +3217,91 @@ export function createAquarium(engine) {
     return best;
   };
 
-  if (engine && engine.renderer && typeof engine.renderer.compile === 'function') {
-    try {
-      aq.sceneMode = 'tank';
-      applyEnvironment();
-      freshTankDecor.visible = true; saltTankDecor.visible = true;
-      plaque.visible = true; champAuraGroup.visible = true;
-      engine.renderer.compile(scene, camera);
-
-      aq.sceneMode = 'pond';
-      applyEnvironment();
-      freshPondDecor.visible = true; saltPondDecor.visible = true;
-      pondPlaqueGroup.visible = true; champAuraGroup.visible = true;
-      engine.renderer.compile(scene, camera);
-    } catch (_) { /* ignore */ }
-    aq.sceneMode = 'tank';
-    plaque.visible = false;
-    pondPlaqueGroup.visible = false;
-    champAuraGroup.visible = false;
-  }
   applyEnvironment();
+  if (engine && engine.renderer && typeof engine.renderer.compile === 'function') {
+    const runAqDecorCompile = () => {
+      try {
+        ensureFreshPondDecor();
+        ensureSaltPondDecor();
+        ensureFreshTankDecor();
+        ensureSaltTankDecor();
+        // Non-mutating synchronous traversal in composer HalfFloat MSAA RT compiles BOTH tank & pond
+        // + fresh & salt substrate/decor + pellets + ripples so tank<->pond & fresh<->salt have NewProg === 0!
+        const unitPlane = new THREE.PlaneGeometry(0.01, 0.01);
+        const altMatGroup = new THREE.Group();
+        const altM1 = new THREE.Mesh(unitPlane, saltPatioMat);
+        const altM2 = new THREE.Mesh(unitPlane, coralSandMat);
+        const altM3 = new THREE.Mesh(unitPlane, stoneMat);
+        const altM4 = new THREE.Mesh(unitPlane, sandMat);
+        altM1.receiveShadow = altM2.receiveShadow = altM3.receiveShadow = altM4.receiveShadow = true;
+        altMatGroup.add(altM1, altM2, altM3, altM4);
+        scene.add(altMatGroup);
+
+        const savedVis = [
+          [tankGroup, tankGroup.visible],
+          [pondGroup, pondGroup.visible],
+          [freshTankDecor, freshTankDecor.visible],
+          [saltTankDecor, saltTankDecor.visible],
+          [freshPondDecor, freshPondDecor.visible],
+          [saltPondDecor, saltPondDecor.visible],
+          [plaque, plaque.visible],
+          [pondPlaqueGroup, pondPlaqueGroup.visible],
+          [champAuraGroup, champAuraGroup.visible],
+          [feedRippleMesh, feedRippleMesh.visible],
+          [pellets[0] && pellets[0].mesh, pellets[0] ? pellets[0].mesh.visible : false]
+        ];
+        for (const [obj] of savedVis) { if (obj) obj.visible = true; }
+        const prevShibaVis = aqShibaCached ? aqShibaCached.group.visible : false;
+        spawnAqPet(true);
+
+        ensureAqStudioEnv();
+        const r = engine.renderer;
+        const prevRT = r.getRenderTarget();
+        const prevScTest = r.getScissorTest();
+        r.getViewport(_warmVp);
+        r.getScissor(_warmSc);
+        const compRT = (engine.composer && engine.composer.readBuffer) || prevRT;
+        try {
+          if (compRT) r.setRenderTarget(compRT);
+          r.compile(scene, camera);
+          r.setViewport(0, 0, 1, 1);
+          r.setScissor(0, 0, 1, 1);
+          r.setScissorTest(true);
+          r.shadowMap.needsUpdate = true;
+          // 1x1 scissored micro-draw compiles BOTH composer HalfFloat MSAA color shaders AND WebGLShadowMap MeshDepthMaterial!
+          r.render(scene, camera);
+        } finally {
+          r.setScissorTest(prevScTest);
+          r.setViewport(_warmVp);
+          r.setScissor(_warmSc);
+          r.setRenderTarget(prevRT);
+        }
+
+        scene.remove(altMatGroup);
+        unitPlane.dispose();
+        aqShibaCached.group.visible = aq.shiba === aqShibaCached ? true : prevShibaVis;
+        for (const [obj, vis] of savedVis) { if (obj) obj.visible = vis; }
+        applyEnvironment();
+      } catch (_) {
+        applyEnvironment();
+      }
+    };
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const decorStages = [ensureFreshPondDecor, ensureSaltPondDecor, ensureFreshTankDecor, ensureSaltTankDecor];
+      let dIdx = 0;
+      const stepDecor = () => {
+        if (dIdx < decorStages.length) {
+          try { decorStages[dIdx++](); } catch (_) {}
+          window.requestAnimationFrame(stepDecor);
+          return;
+        }
+        runAqDecorCompile();
+      };
+      window.requestAnimationFrame(stepDecor);
+    } else {
+      runAqDecorCompile();
+    }
+  }
   return aq;
 }
 

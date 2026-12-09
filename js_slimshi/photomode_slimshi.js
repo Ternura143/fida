@@ -353,8 +353,44 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
 
   function capture(opts = null) {
     if (!state.open || !glCanvas) return '';
-    if (typeof game.render === 'function') game.render();
     const z = zh(), meta = pmResolveMeta(game, context, z);
+    const wantSyncReturn = Boolean(opts && opts.download === false);
+    flashEl.classList.add('fire');
+    requestAnimationFrame(() => requestAnimationFrame(() => flashEl.classList.remove('fire')));
+    if (game.engine && game.engine.grade && game.engine.grade.uniforms && game.engine.grade.uniforms.uFlash) {
+      game.engine.grade.uniforms.uFlash.value = 0.42;
+    }
+    if (sfx && sfx.chime) sfx.chime();
+    else if (sfx && sfx.click) sfx.click();
+    if (ui && typeof ui.toast === 'function') ui.toast(z ? '📸 已定格并保存高清纪念美图！' : '📸 HD souvenir photo saved!');
+
+    if (!wantSyncReturn && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const snapFrame = state.frame, snapFilter = state.filter;
+      window.requestAnimationFrame(() => {
+        if (!glCanvas) return;
+        if (typeof game.render === 'function') game.render();
+        const outCanvas = pmCompositeExport(glCanvas, snapFrame, snapFilter, meta, z);
+        if (typeof outCanvas.toBlob === 'function') {
+          outCanvas.toBlob((blob) => {
+            if (!blob) return;
+            const blobUrl = URL.createObjectURL(blob);
+            state.lastDataUrl = blobUrl;
+            window.__fidaLastPhotoUrl = blobUrl;
+            const a = document.createElement('a');
+            a.href = blobUrl; a.download = `fida-photo-${meta.slug}-${Date.now()}.png`;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+          }, 'image/png');
+        } else {
+          const fallbackUrl = outCanvas.toDataURL('image/png');
+          state.lastDataUrl = fallbackUrl;
+          window.__fidaLastPhotoUrl = fallbackUrl;
+        }
+      });
+      return 'blob:pending';
+    }
+
+    if (typeof game.render === 'function') game.render();
     const outCanvas = pmCompositeExport(glCanvas, state.frame, state.filter, meta, z);
     const dataUrl = outCanvas.toDataURL('image/png');
     state.lastDataUrl = dataUrl;
@@ -364,14 +400,6 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
       a.href = dataUrl; a.download = `fida-photo-${meta.slug}-${Date.now()}.png`;
       document.body.appendChild(a); a.click(); a.remove();
     }
-    flashEl.classList.add('fire');
-    requestAnimationFrame(() => requestAnimationFrame(() => flashEl.classList.remove('fire')));
-    if (game.engine && game.engine.grade && game.engine.grade.uniforms && game.engine.grade.uniforms.uFlash) {
-      game.engine.grade.uniforms.uFlash.value = 0.42;
-    }
-    if (sfx && sfx.chime) sfx.chime();
-    else if (sfx && sfx.click) sfx.click();
-    if (ui && typeof ui.toast === 'function') ui.toast(z ? '📸 已定格并保存高清纪念美图！' : '📸 HD souvenir photo saved!');
     return dataUrl;
   }
 

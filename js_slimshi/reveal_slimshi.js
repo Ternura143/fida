@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { clamp, damp, lerp, rand } from './core_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
-import { MAT } from './tackle_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
@@ -85,80 +84,509 @@ class RevealPass extends Pass {
   }
 }
 
-/* The Opus standard scale: a round-faced spring balance, the kind that hangs at every weigh-in.
-   A cream dial with the capacity picked for the catch (1, 2, 5 … 200 kg), a red needle that
-   swings to the weight, and the reading written out under the hub, so it can be read at a
-   glance from across the screen. show(text) keeps the old interface; setKg() moves the needle. */
+/* Procedural horological & tackle textures for the vintage brass/walnut chronograph scale & hoist */
+let sharedWalnutTexCache = null;
+function makeWalnutTex() {
+  if (sharedWalnutTexCache) return sharedWalnutTexCache;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 0, 128);
+  bg.addColorStop(0, '#784726'); bg.addColorStop(0.5, '#9c6035'); bg.addColorStop(1, '#683c1e');
+  g.fillStyle = bg; g.fillRect(0, 0, 256, 128);
+  for (let i = 0; i < 68; i++) {
+    const y0 = (i / 68) * 128;
+    const dark = i % 3 === 0;
+    g.strokeStyle = dark ? 'rgba(42, 20, 8, 0.42)' : 'rgba(205, 142, 86, 0.26)';
+    g.lineWidth = dark ? 1.8 : 1.2;
+    g.beginPath();
+    for (let x = 0; x <= 256; x += 8) {
+      const wave = Math.sin(x * 0.045 + i * 0.7) * 3.2 + Math.cos(x * 0.11 - i * 0.4) * 1.4;
+      if (x === 0) g.moveTo(x, y0 + wave); else g.lineTo(x, y0 + wave);
+    }
+    g.stroke();
+  }
+  const tx = new THREE.CanvasTexture(c);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+  tx.userData = { shared: true };
+  sharedWalnutTexCache = tx;
+  return tx;
+}
+
+function makeBraidedHempTex() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#6e5638'; g.fillRect(0, 0, 64, 256);
+  for (let y = -32; y < 288; y += 11) {
+    g.strokeStyle = '#b49366'; g.lineWidth = 5.2;
+    g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(20, y + 6, 44, y + 12, 64, y + 18); g.stroke();
+    g.strokeStyle = '#382a19'; g.lineWidth = 2.4;
+    g.beginPath(); g.moveTo(0, y + 5.5); g.bezierCurveTo(20, y + 11.5, 44, y + 17.5, 64, y + 23.5); g.stroke();
+  }
+  const tx = new THREE.CanvasTexture(c);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+  tx.repeat.set(1, 14);
+  tx.userData = { shared: true };
+  return tx;
+}
+
+function makeDrawBarTex() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 64, 0);
+  grd.addColorStop(0, '#9e7c3c'); grd.addColorStop(0.32, '#e0c078'); grd.addColorStop(0.68, '#cbb06a'); grd.addColorStop(1, '#8c6c32');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 256);
+  for (let i = 0; i <= 32; i++) {
+    const y = 16 + i * 7;
+    const major = i % 5 === 0;
+    g.fillStyle = major ? 'rgba(34, 24, 12, 0.82)' : 'rgba(44, 32, 16, 0.55)';
+    g.fillRect(major ? 8 : 16, y, major ? 48 : 32, major ? 2.2 : 1.2);
+  }
+  const tx = new THREE.CanvasTexture(c);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  tx.userData = { shared: true };
+  return tx;
+}
+
+/* Overhead braided dark-hemp hoist cord + forged antique-brass clevis shackle.
+   Origin (0, 0, 0) sits at the inner bottom bearing valley of the U-shackle bow, interlocking
+   perpendicularly with the scale's top swivel ring (`0.0mm` gap) and extending +1.78 m overhead. */
+function buildOverheadHoist(antiqueBrass, champagneBrass) {
+  const g = new THREE.Group();
+  const hempMat = new THREE.MeshStandardMaterial({
+    map: makeBraidedHempTex(),
+    roughness: 0.86,
+    metalness: 0.04
+  });
+  // Forged U-clevis shackle angled at 38° so both brass arms & thumbscrew pin read crisply from front camera
+  const shackleGroup = new THREE.Group();
+  shackleGroup.rotation.y = 0.66;
+  const bowCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.025, -0.0110),
+    new THREE.Vector3(0, 0.007, -0.0118),
+    new THREE.Vector3(0, -0.0028, 0),
+    new THREE.Vector3(0, 0.007, 0.0118),
+    new THREE.Vector3(0, 0.025, 0.0110)
+  ]);
+  const bow = new THREE.Mesh(new THREE.TubeGeometry(bowCurve, 24, 0.0028, 10, false), champagneBrass);
+  shackleGroup.add(bow);
+  for (const sz of [-1, 1]) {
+    const lug = new THREE.Mesh(new THREE.CylinderGeometry(0.0052, 0.0052, 0.0042, 16), antiqueBrass);
+    lug.rotation.x = Math.PI / 2;
+    lug.position.set(0, 0.024, sz * 0.0116);
+    shackleGroup.add(lug);
+  }
+  const clevisPin = new THREE.Mesh(new THREE.CylinderGeometry(0.0027, 0.0027, 0.032, 14), champagneBrass);
+  clevisPin.rotation.x = Math.PI / 2;
+  clevisPin.position.set(0, 0.024, 0);
+  const pinThumb = new THREE.Mesh(new THREE.CylinderGeometry(0.0060, 0.0060, 0.0038, 16), antiqueBrass);
+  pinThumb.rotation.x = Math.PI / 2;
+  pinThumb.position.set(0, 0.024, 0.0175);
+  shackleGroup.add(clevisPin, pinThumb);
+  g.add(shackleGroup);
+
+  // Wrought-brass turnbuckle collar + whipping ferrule + braided hoist rope extending +1.78 m overhead
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0088, 0.015, 18), antiqueBrass);
+  crown.position.y = 0.032;
+  const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0072, 0.022, 18), champagneBrass);
+  ferrule.position.y = 0.049;
+  const ferruleRing = new THREE.Mesh(new THREE.TorusGeometry(0.0080, 0.0014, 8, 20), antiqueBrass);
+  ferruleRing.rotation.x = Math.PI / 2;
+  ferruleRing.position.y = 0.039;
+  const cordLen = 1.76;
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.0062, cordLen, 16), hempMat);
+  cord.position.y = 0.058 + cordLen * 0.5;
+  g.add(crown, ferrule, ferruleRing, cord);
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.frustumCulled = false;
+      o.castShadow = false;
+      o.userData = o.userData || {};
+      o.userData.noAO = true;
+    }
+  });
+  return g;
+}
+
+/* Luxury Vintage Salter / Hardy Brass & Walnut Chronograph Spring Scale (`OPUS CHRONO · 精密弹簧衡`):
+   Stepped lathe-turned antique-brass & walnut casing, 4 perimeter dial screws, champagne-brass
+   stepped bezel, domed clearcoat sapphire crystal, 768×768 ivory-enamel guilloché dial face,
+   sculpted blued-steel Breguet pointer with crescent brass counterweight & ruby jewel cap,
+   and a Hooke's-law sliding graduated brass draw-bar (`plungerGroup`) + forged 316 stainless S-hook. */
 function dialScale() {
   const g = new THREE.Group();
-  const R0 = 0.075;
-  const brass = new THREE.MeshPhysicalMaterial({ color: 0xb8924a, metalness: 0.9, roughness: 0.32, clearcoat: 0.4 });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(R0 + 0.006, R0 + 0.006, 0.026, 48), brass);
-  body.rotation.x = Math.PI / 2;
-  const bezel = new THREE.Mesh(new THREE.TorusGeometry(R0 + 0.003, 0.0045, 10, 48), MAT.chrome());
-  bezel.position.z = 0.013;
-  const c = document.createElement('canvas'); c.width = c.height = 512;
-  const ctx = c.getContext('2d');
-  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.generateMipmaps = false; tx.minFilter = THREE.LinearFilter; tx.userData = { shared: true };
-  const face = new THREE.Mesh(new THREE.CircleGeometry(R0, 64), new THREE.MeshBasicMaterial({ map: tx, toneMapped: false }));
-  face.position.z = 0.0132;
-  // the glass: a faint sheen over the face
-  const glass = new THREE.Mesh(new THREE.CircleGeometry(R0, 48), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.05, clearcoat: 1 }));
-  glass.position.z = 0.0145;
-  const needle = new THREE.Group();
-  const nMat = new THREE.MeshBasicMaterial({ color: 0xc0261c, toneMapped: false });
-  const nBlade = new THREE.Mesh(new THREE.BoxGeometry(0.0028, R0 * 0.86, 0.0012), nMat);
-  nBlade.position.y = R0 * 0.36;
-  const nTail = new THREE.Mesh(new THREE.BoxGeometry(0.004, R0 * 0.22, 0.0012), nMat);
-  nTail.position.y = -R0 * 0.1;
-  needle.add(nBlade, nTail);
-  needle.position.z = 0.0138;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.003, 20), MAT.chrome());
-  hub.rotation.x = Math.PI / 2; hub.position.z = 0.0145;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.0032, 8, 22), MAT.chrome());
-  ring.position.y = R0 + 0.022;
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.016, 10), MAT.chrome());
-  stem.position.y = R0 + 0.008;
-  const hookCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, -R0 + 0.002, 0), new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.012, -0.118, 0), new THREE.Vector3(0.016, -0.1, 0)]);
-  const hook = new THREE.Mesh(new THREE.TubeGeometry(hookCurve, 14, 0.0024, 6), MAT.chrome());
-  g.add(body, bezel, face, glass, needle, hub, ring, stem, hook);
-  g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData = o.userData || {}; o.userData.noAO = true; } });
+  const R0 = 0.076;
+  const TOP_SEAT_Y = 0.1154;
+  const SADDLE_CONTACT_Y = -0.1340;
 
-  const A0 = Math.PI * 0.75, SPAN = Math.PI * 1.5;          // 270° of scale, zero at lower left
-  const CAPS = [1, 2, 5, 10, 20, 50, 100, 200];
+  // Use MeshStandardMaterial across solid metals & wood so all share 2 WebGLProgram keys with zero curtain compile overhead!
+  const antiqueBrass = new THREE.MeshStandardMaterial({
+    color: 0xc59b4d, metalness: 0.93, roughness: 0.24
+  });
+  const champagneBrass = new THREE.MeshStandardMaterial({
+    color: 0xe8ca80, metalness: 0.97, roughness: 0.13
+  });
+  const darkBronze = new THREE.MeshStandardMaterial({
+    color: 0x3b2d18, metalness: 0.85, roughness: 0.38
+  });
+  const walnutMat = new THREE.MeshStandardMaterial({
+    map: makeWalnutTex(), roughness: 0.28, metalness: 0.06
+  });
+  const forgedSteel = new THREE.MeshStandardMaterial({
+    color: 0xdbe1e8, metalness: 0.98, roughness: 0.13
+  });
+  const bluedSteel = new THREE.MeshStandardMaterial({
+    color: 0x163a6c, metalness: 0.92, roughness: 0.14,
+    emissive: 0x071630, emissiveIntensity: 0.22
+  });
+  const rubyJewel = new THREE.MeshStandardMaterial({
+    color: 0xc4142c, metalness: 0.16, roughness: 0.08,
+    emissive: 0x260408, emissiveIntensity: 0.18
+  });
+  const drawBarMat = new THREE.MeshStandardMaterial({
+    map: makeDrawBarTex(), metalness: 0.88, roughness: 0.20
+  });
+
+  // Stepped lathe-profiled brushed antique-brass housing (axis rotated along Z)
+  const caseProf = [
+    new THREE.Vector2(0.000, -0.0175),
+    new THREE.Vector2(R0 * 0.76, -0.0175),
+    new THREE.Vector2(R0 * 0.86, -0.0152),
+    new THREE.Vector2(R0 + 0.0078, -0.0152),
+    new THREE.Vector2(R0 + 0.0092, -0.0128),
+    new THREE.Vector2(R0 + 0.0092, -0.0085),
+    new THREE.Vector2(R0 + 0.0062, -0.0082),
+    new THREE.Vector2(R0 + 0.0062, 0.0072),
+    new THREE.Vector2(R0 + 0.0094, 0.0075),
+    new THREE.Vector2(R0 + 0.0094, 0.0122),
+    new THREE.Vector2(R0 + 0.0052, 0.0142),
+    new THREE.Vector2(R0 - 0.0012, 0.0142),
+    new THREE.Vector2(R0 - 0.0012, 0.0122),
+    new THREE.Vector2(0.000, 0.0122)
+  ];
+  const housing = new THREE.Mesh(new THREE.LatheGeometry(caseProf, 64), antiqueBrass);
+  housing.rotation.x = Math.PI / 2;
+  g.add(housing);
+
+  // Warm burl-walnut side-inlay band recessed between the front & rear brass flanges
+  const walnutBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(R0 + 0.0086, R0 + 0.0086, 0.0150, 56, 1, true),
+    walnutMat
+  );
+  walnutBand.rotation.x = Math.PI / 2;
+  walnutBand.position.z = -0.0005;
+  g.add(walnutBand);
+
+  // Polished champagne-brass stepped bezel + 4 micro slotted perimeter dial screws
+  const bezelProf = [
+    new THREE.Vector2(R0 - 0.0014, 0.0126),
+    new THREE.Vector2(R0 + 0.0016, 0.0168),
+    new THREE.Vector2(R0 + 0.0056, 0.0168),
+    new THREE.Vector2(R0 + 0.0084, 0.0138),
+    new THREE.Vector2(R0 + 0.0084, 0.0120),
+    new THREE.Vector2(R0 - 0.0014, 0.0120)
+  ];
+  const bezel = new THREE.Mesh(new THREE.LatheGeometry(bezelProf, 64), champagneBrass);
+  bezel.rotation.x = Math.PI / 2;
+  g.add(bezel);
+
+  const screwHeadGeo = new THREE.CylinderGeometry(0.0022, 0.0024, 0.0016, 14);
+  const screwSlotGeo = new THREE.BoxGeometry(0.0034, 0.00055, 0.0008);
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI * 0.25 + i * Math.PI * 0.5;
+    const sr = R0 + 0.0038;
+    const sg = new THREE.Group();
+    const sh = new THREE.Mesh(screwHeadGeo, antiqueBrass);
+    sh.rotation.x = Math.PI / 2;
+    const sl = new THREE.Mesh(screwSlotGeo, darkBronze);
+    sl.position.z = 0.0007;
+    sg.add(sh, sl);
+    sg.position.set(Math.cos(a) * sr, Math.sin(a) * sr, 0.0166);
+    sg.rotation.z = a * 0.6 + 0.35;
+    g.add(sg);
+  }
+
+  // Knurled top finial crown + forged brass top swivel ring (`TOP_SEAT_Y = +0.1154`)
+  const finialBase = new THREE.Mesh(new THREE.CylinderGeometry(0.0092, 0.0124, 0.009, 24), antiqueBrass);
+  finialBase.position.y = R0 + 0.011;
+  const finialKnurl = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.0068, 20), champagneBrass);
+  finialKnurl.position.y = R0 + 0.0182;
+  const finialNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.0046, 0.0062, 0.0095, 16), antiqueBrass);
+  finialNeck.position.y = R0 + 0.0255;
+  const topRing = new THREE.Mesh(new THREE.TorusGeometry(0.0125, 0.0026, 12, 28), champagneBrass);
+  topRing.position.y = 0.1055;
+  g.add(finialBase, finialKnurl, finialNeck, topRing);
+
+  // Stepped bottom brass guide bushing collar
+  const botCollar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0116, 0.0096, 0.0085, 24), antiqueBrass);
+  botCollar1.position.y = -(R0 + 0.0105);
+  const botCollar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.0082, 0.0074, 0.0065, 20), champagneBrass);
+  botCollar2.position.y = -(R0 + 0.0172);
+  g.add(botCollar1, botCollar2);
+
+  // High-res 768×768 ivory-enamel guilloché dial face
+  const S = 768;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  const tx = new THREE.CanvasTexture(c);
+  tx.colorSpace = THREE.SRGBColorSpace;
+  tx.generateMipmaps = false;
+  tx.minFilter = THREE.LinearFilter;
+  tx.magFilter = THREE.LinearFilter;
+  tx.userData = { shared: true };
+  const face = new THREE.Mesh(
+    new THREE.CircleGeometry(R0 - 0.0006, 64),
+    new THREE.MeshBasicMaterial({ map: tx, toneMapped: false })
+  );
+  face.position.z = 0.0128;
+  g.add(face);
+
+  // Domed clearcoat sapphire crystal glass
+  const domeR = R0 * 2.75;
+  const domeTheta = Math.asin((R0 - 0.0008) / domeR);
+  const glass = new THREE.Mesh(
+    new THREE.SphereGeometry(domeR, 48, 16, 0, Math.PI * 2, 0, domeTheta),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf6fbff,
+      transparent: true,
+      opacity: 0.11,
+      metalness: 0.0,
+      roughness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.35,
+      depthWrite: false
+    })
+  );
+  glass.rotation.x = Math.PI / 2;
+  glass.position.z = 0.0186 - domeR * Math.cos(domeTheta);
+  g.add(glass);
+
+  // Sculpted blued-steel Breguet pointer needle + crescent brass counterweight + ruby jewel center cap
+  const needle = new THREE.Group();
+  {
+    const moonY = R0 * 0.54, moonOuter = 0.0056, moonInner = 0.0033, tipY = R0 * 0.875;
+    // Lower tapered shaft from center collet up to Breguet moon ring
+    const shaftShape = new THREE.Shape();
+    shaftShape.moveTo(-0.0023, -0.006);
+    shaftShape.lineTo(0.0023, -0.006);
+    shaftShape.lineTo(0.00145, moonY - moonOuter + 0.0006);
+    shaftShape.lineTo(-0.00145, moonY - moonOuter + 0.0006);
+    shaftShape.closePath();
+    // Upper lance tip from Breguet moon ring to railway track
+    const lanceShape = new THREE.Shape();
+    lanceShape.moveTo(-0.00135, moonY + moonOuter - 0.0006);
+    lanceShape.lineTo(0.00135, moonY + moonOuter - 0.0006);
+    lanceShape.lineTo(0.00032, tipY - 0.004);
+    lanceShape.lineTo(0.0, tipY);
+    lanceShape.lineTo(-0.00032, tipY - 0.004);
+    lanceShape.closePath();
+    // Open Breguet ring
+    const ringShape = new THREE.Shape();
+    ringShape.absarc(0, moonY, moonOuter, 0, Math.PI * 2, false);
+    const holePath = new THREE.Path();
+    holePath.absarc(0, moonY, moonInner, 0, Math.PI * 2, true);
+    ringShape.holes.push(holePath);
+
+    const extOpts = { depth: 0.0011, bevelEnabled: true, bevelThickness: 0.00025, bevelSize: 0.0002, bevelSegments: 2 };
+    const nShaft = new THREE.Mesh(new THREE.ExtrudeGeometry(shaftShape, extOpts), bluedSteel);
+    const nLance = new THREE.Mesh(new THREE.ExtrudeGeometry(lanceShape, extOpts), bluedSteel);
+    const nMoon = new THREE.Mesh(new THREE.ExtrudeGeometry(ringShape, extOpts), bluedSteel);
+    needle.add(nShaft, nLance, nMoon);
+
+    // Balanced champagne-brass tail stem & crescent counterweight
+    const tailStem = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0155, 0.0012), champagneBrass);
+    tailStem.position.set(0, -0.0125, 0.0005);
+    const crescent = new THREE.Mesh(
+      new THREE.TorusGeometry(0.0056, 0.00155, 8, 22, Math.PI * 1.28),
+      champagneBrass
+    );
+    crescent.position.set(0, -0.0225, 0.0005);
+    crescent.rotation.z = Math.PI * 0.86;
+    needle.add(tailStem, crescent);
+  }
+  needle.position.z = 0.0138;
+  g.add(needle);
+
+  // Center horological collet + synthetic pigeon-blood ruby cap
+  const hubCollet = new THREE.Mesh(new THREE.CylinderGeometry(0.0060, 0.0068, 0.0026, 24), champagneBrass);
+  hubCollet.rotation.x = Math.PI / 2;
+  hubCollet.position.z = 0.0152;
+  const hubRuby = new THREE.Mesh(new THREE.SphereGeometry(0.0029, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), rubyJewel);
+  hubRuby.rotation.x = Math.PI / 2;
+  hubRuby.position.z = 0.0162;
+  g.add(hubCollet, hubRuby);
+
+  // Moving graduated brass draw-bar (`plungerGroup`) + swivel collar + forged 316 stainless S-hook
+  const plungerGroup = new THREE.Group();
+  const drawBar = new THREE.Mesh(new THREE.BoxGeometry(0.0098, 0.058, 0.0062), drawBarMat);
+  drawBar.position.y = -0.080;
+  const barChamfer = new THREE.Mesh(new THREE.BoxGeometry(0.0110, 0.0038, 0.0072), antiqueBrass);
+  barChamfer.position.y = -0.1082;
+  const swivelCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0058, 0.0092, 20), champagneBrass);
+  swivelCollar.position.y = -0.1128;
+  // Forged stainless weigh-hook whose bottom load saddle sits dead-on the central plunger axis (0, -0.1370, 0)
+  const hookCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.0000, -0.1150, 0),
+    new THREE.Vector3(-0.0055, -0.1218, 0),
+    new THREE.Vector3(-0.0132, -0.1298, 0),
+    new THREE.Vector3(0.0000, -0.1370, 0),
+    new THREE.Vector3(0.0136, -0.1302, 0),
+    new THREE.Vector3(0.0156, -0.1180, 0)
+  ]);
+  const hookMesh = new THREE.Mesh(new THREE.TubeGeometry(hookCurve, 32, 0.0030, 12, false), forgedSteel);
+  const hookBall = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 14, 10), champagneBrass);
+  hookBall.position.set(0.0156, -0.1175, 0);
+  plungerGroup.add(drawBar, barChamfer, swivelCollar, hookMesh, hookBall);
+  g.add(plungerGroup);
+
+  const hoistGroup = buildOverheadHoist(antiqueBrass, champagneBrass);
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.frustumCulled = false;
+      o.castShadow = false;
+      o.userData = o.userData || {};
+      o.userData.noAO = true;
+    }
+  });
+
+  const A0 = Math.PI * 0.75, SPAN = Math.PI * 1.5;          // 270° chronograph sweep, zero at lower left
   const bgCache = new Map();
-  function makeBg(cap) {
-    const bg = document.createElement('canvas'); bg.width = bg.height = 512;
+  function makeBg(dialCap) {
+    const bg = document.createElement('canvas'); bg.width = bg.height = S;
     const bgCtx = bg.getContext('2d');
-    const S = 512, cx = S / 2, cy = S / 2;
+    const cx = S / 2, cy = S / 2;
     bgCtx.clearRect(0, 0, S, S);
-    const grd = bgCtx.createRadialGradient(cx, cy - 60, 40, cx, cy, S / 2);
-    grd.addColorStop(0, '#fbf6ea'); grd.addColorStop(1, '#e6dcc4');
-    bgCtx.fillStyle = grd; bgCtx.beginPath(); bgCtx.arc(cx, cy, S / 2, 0, Math.PI * 2); bgCtx.fill();
-    bgCtx.strokeStyle = '#2a2a24'; bgCtx.lineWidth = 3; bgCtx.beginPath(); bgCtx.arc(cx, cy, S / 2 - 18, A0, A0 + SPAN); bgCtx.stroke();
-    if (cap) {
-      const major = cap <= 2 ? cap / 10 : cap / 5, minor = major / 5;
-      bgCtx.fillStyle = '#1f201b'; bgCtx.textAlign = 'center'; bgCtx.textBaseline = 'middle';
-      for (let v = 0; v <= cap + 1e-6; v += minor) {
-        const a = A0 + (v / cap) * SPAN, big = Math.abs(v / major - Math.round(v / major)) < 1e-3;
-        const r0 = S / 2 - 18, r1 = r0 - (big ? 34 : 16);
-        bgCtx.lineWidth = big ? 5 : 2;
-        bgCtx.beginPath(); bgCtx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); bgCtx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); bgCtx.stroke();
-        if (big) {
-          bgCtx.font = '600 36px "Inter", "Helvetica Neue", Arial, sans-serif';
-          const rt = r0 - 64;
-          bgCtx.fillText(String(+v.toFixed(2)), cx + Math.cos(a) * rt, cy + Math.sin(a) * rt);
+
+    // Warm ivory-enamel dial base + subtle bezel shadow rim
+    const grd = bgCtx.createRadialGradient(cx, cy - 84, 48, cx, cy, S / 2);
+    grd.addColorStop(0.0, '#fdfaf1');
+    grd.addColorStop(0.72, '#f3ead6');
+    grd.addColorStop(0.93, '#e4d6b8');
+    grd.addColorStop(1.0, '#cbb994');
+    bgCtx.fillStyle = grd;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, S / 2, 0, Math.PI * 2); bgCtx.fill();
+
+    // Engine-turned guilloché rosette rings in the central medallion
+    bgCtx.save();
+    bgCtx.strokeStyle = 'rgba(168, 145, 102, 0.22)';
+    bgCtx.lineWidth = 1.1;
+    for (let r = 34; r <= 198; r += 9) {
+      bgCtx.beginPath(); bgCtx.arc(cx, cy, r, 0, Math.PI * 2); bgCtx.stroke();
+    }
+    bgCtx.strokeStyle = 'rgba(145, 116, 66, 0.48)';
+    bgCtx.lineWidth = 2.0;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, 204, 0, Math.PI * 2); bgCtx.stroke();
+    bgCtx.restore();
+
+    // Crisp outer railway minute/gram track
+    const rOuter = S / 2 - 26;
+    const rInner = rOuter - 15;
+    bgCtx.strokeStyle = '#26231c';
+    bgCtx.lineWidth = 2.6;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, rOuter, A0, A0 + SPAN); bgCtx.stroke();
+    bgCtx.lineWidth = 1.8;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, rInner, A0, A0 + SPAN); bgCtx.stroke();
+
+    if (dialCap) {
+      const majorCount = dialCap <= 2 ? 10 : 5;
+      const subPerMajor = 5;
+      const totalSteps = majorCount * subPerMajor;
+      bgCtx.fillStyle = '#1d1b16';
+      bgCtx.textAlign = 'center';
+      bgCtx.textBaseline = 'middle';
+
+      // Alternating railway cells along the outer track
+      for (let s = 0; s < totalSteps; s++) {
+        if (s % 2 === 1) continue;
+        const a1 = A0 + (s / totalSteps) * SPAN;
+        const a2 = A0 + ((s + 1) / totalSteps) * SPAN;
+        bgCtx.strokeStyle = 'rgba(42, 37, 28, 0.16)';
+        bgCtx.lineWidth = rOuter - rInner - 3;
+        bgCtx.beginPath(); bgCtx.arc(cx, cy, (rOuter + rInner) * 0.5, a1, a2); bgCtx.stroke();
+      }
+
+      for (let s = 0; s <= totalSteps; s++) {
+        const a = A0 + (s / totalSteps) * SPAN;
+        const isMajor = s % subPerMajor === 0;
+        const r1 = isMajor ? rInner - 28 : rInner - 10;
+        bgCtx.strokeStyle = isMajor ? '#1b1914' : '#3d382e';
+        bgCtx.lineWidth = isMajor ? 5.2 : 2.0;
+        bgCtx.beginPath();
+        bgCtx.moveTo(cx + Math.cos(a) * rOuter, cy + Math.sin(a) * rOuter);
+        bgCtx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        bgCtx.stroke();
+
+        if (isMajor) {
+          const v = (s / totalSteps) * dialCap;
+          const label = dialCap === 1 && v > 0 && v < 1
+            ? v.toFixed(1)
+            : String(Math.round(v * 100) / 100);
+          const fontPx = dialCap >= 100 ? 35 : dialCap <= 2 ? 34 : 38;
+          bgCtx.font = `600 ${fontPx}px "Georgia", "Times New Roman", "Inter", serif`;
+          const rt = rInner - 62;
+          bgCtx.fillText(label, cx + Math.cos(a) * rt, cy + Math.sin(a) * rt);
         }
       }
     }
-    bgCtx.fillStyle = '#b3352a'; bgCtx.font = '600 30px "Noto Serif SC", "Songti SC", serif'; bgCtx.textAlign = 'center';
-    bgCtx.fillText('Opus 标准秤', cx, cy - 92);
-    bgCtx.fillStyle = '#5a564a'; bgCtx.font = '500 26px "Inter", Arial, sans-serif';
-    bgCtx.fillText('kg', cx, cy + 160);
+
+    // Delicate horological crest & `OPUS CHRONO · 精密弹簧衡` typography
+    bgCtx.fillStyle = '#8b261d';
+    bgCtx.font = '700 26px "Georgia", "Times New Roman", serif';
+    bgCtx.textAlign = 'center';
+    bgCtx.fillText('OPUS  CHRONO', cx, cy - 122);
+    bgCtx.fillStyle = '#4a4133';
+    bgCtx.font = '600 24px "Noto Serif SC", "Songti SC", "STSong", serif';
+    bgCtx.fillText('精密弹簧衡', cx, cy - 86);
+    bgCtx.strokeStyle = 'rgba(139, 38, 29, 0.45)';
+    bgCtx.lineWidth = 1.5;
+    bgCtx.beginPath(); bgCtx.moveTo(cx - 72, cy - 105); bgCtx.lineTo(cx + 72, cy - 105); bgCtx.stroke();
+
+    // Recessed chamfered warm-brass sub-plaque window for mechanical/digital readout
+    const pw = 248, ph = 86, px = cx - pw / 2, py = cy + 104, pr = 12;
+    const plaqueGrad = bgCtx.createLinearGradient(px, py, px, py + ph);
+    plaqueGrad.addColorStop(0, '#9c7838');
+    plaqueGrad.addColorStop(0.5, '#dfbe76');
+    plaqueGrad.addColorStop(1, '#8c6a2e');
+    bgCtx.fillStyle = plaqueGrad;
+    bgCtx.beginPath();
+    bgCtx.roundRect(px - 6, py - 6, pw + 12, ph + 12, pr + 4);
+    bgCtx.fill();
+
+    const wellGrad = bgCtx.createLinearGradient(px, py, px, py + ph);
+    wellGrad.addColorStop(0, '#e5dac2');
+    wellGrad.addColorStop(0.18, '#f8f2e4');
+    wellGrad.addColorStop(1, '#ece2cc');
+    bgCtx.fillStyle = wellGrad;
+    bgCtx.beginPath();
+    bgCtx.roundRect(px, py, pw, ph, pr);
+    bgCtx.fill();
+    bgCtx.strokeStyle = 'rgba(48, 36, 18, 0.55)';
+    bgCtx.lineWidth = 2.2;
+    bgCtx.stroke();
+
+    // 4 micro brass corner rivets on the sub-plaque
+    for (const [rx, ry] of [[px + 10, py + 10], [px + pw - 10, py + 10], [px + 10, py + ph - 10], [px + pw - 10, py + ph - 10]]) {
+      bgCtx.fillStyle = '#7a5c28';
+      bgCtx.beginPath(); bgCtx.arc(rx, ry, 2.8, 0, Math.PI * 2); bgCtx.fill();
+    }
+
+    bgCtx.fillStyle = '#5a4f3e';
+    bgCtx.font = '700 22px "Georgia", "Inter", serif';
+    bgCtx.fillText('KG  ·  CAPACITY ' + (dialCap || 1) + ' KG', cx, cy + 216);
     return bg;
   }
-  for (const dialCap of DIAL_CAPS) bgCache.set(dialCap, makeBg(dialCap));
-  let cap = 0, drawn = '', lastPaintAt = -1;
+  bgCache.set(1, makeBg(1));
+
+  let cap = 1, drawn = '', lastPaintAt = -1, springExtNow = 0;
+  function getBg(dialCap) {
+    let b = bgCache.get(dialCap);
+    if (!b) { b = makeBg(dialCap); bgCache.set(dialCap, b); }
+    return b;
+  }
   function paint(text, force = false) {
     const key = cap + '|' + text;
     if (key === drawn) return;
@@ -166,21 +594,48 @@ function dialScale() {
     if (!force && lastPaintAt > 0 && now - lastPaintAt < 75) return;
     lastPaintAt = now;
     drawn = key;
-    const S = 512, cx = S / 2, cy = S / 2;
+    const cx = S / 2, cy = S / 2;
     ctx.clearRect(0, 0, S, S);
-    ctx.drawImage(bgCache.get(cap) || bgCache.get(1), 0, 0);
-    ctx.fillStyle = '#1f201b'; ctx.font = '700 64px "Inter", "Helvetica Neue", Arial, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(text, cx, cy + 112);
+    ctx.drawImage(getBg(cap || 1), 0, 0);
+    ctx.fillStyle = '#1b1914';
+    ctx.font = '700 60px "Inter", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy + 148);
     tx.needsUpdate = true;
   }
+
   const scale = {
-    group: g, hookTip: new THREE.Vector3(0.016, -0.1, 0),
-    // pick the dial for a catch of this weight, with a little headroom
-    setCapacity(kg) { cap = DIAL_CAPS.find((c) => c >= kg * 1.15) || DIAL_CAPS[DIAL_CAPS.length - 1]; drawn = ''; lastPaintAt = -1; },
-    setKg(kg) { needle.rotation.z = -(A0 + Math.min(1.02, Math.max(0, kg / (cap || 1))) * SPAN) - Math.PI / 2; },
+    group: g,
+    hoistGroup,
+    plungerGroup,
+    topSeatLocal: new THREE.Vector3(0, TOP_SEAT_Y, 0),
+    hookSaddleLocal: new THREE.Vector3(0, SADDLE_CONTACT_Y, 0),
+    hookTip: new THREE.Vector3(0, SADDLE_CONTACT_Y, 0),
+    get cap() { return cap; },
+    get springExt() { return springExtNow; },
+    setCapacity(kg) {
+      cap = DIAL_CAPS.find((d) => d >= kg * 1.15) || DIAL_CAPS[DIAL_CAPS.length - 1];
+      drawn = '';
+      lastPaintAt = -1;
+    },
+    setKg(kg) {
+      needle.rotation.z = -(A0 + Math.min(1.02, Math.max(0, kg / (cap || 1))) * SPAN) - Math.PI / 2;
+    },
+    setSpringExt(extM) {
+      springExtNow = clamp(extM || 0, 0, 0.034);
+      plungerGroup.position.y = -springExtNow;
+      scale.hookTip.y = SADDLE_CONTACT_Y - springExtNow;
+    },
+    getTopSeatWorld(out = new THREE.Vector3()) {
+      return g.localToWorld(out.set(0, TOP_SEAT_Y, 0));
+    },
+    getHookSaddleWorld(out = new THREE.Vector3()) {
+      return plungerGroup.localToWorld(out.set(0, SADDLE_CONTACT_Y, 0));
+    },
     show(text, force = false) { paint(text, force); }
   };
-  scale.setCapacity(1); scale.setKg(0); scale.show('0.00', true);
+  scale.setCapacity(1); scale.setKg(0); scale.setSpringExt(0); scale.show('0.00', true);
   return scale;
 }
 
@@ -303,23 +758,114 @@ export function createReveal(engine, mainScene) {
 
   const pass = new RevealPass(scene, camera);
   const scale = dialScale();
-  scene.add(scale.group);
-  // a stainless lip grip: anglers clamp it on the lower jaw and hang it from the scale
+  scene.add(scale.group, scale.hoistGroup);
+
+  /* CNC Titanium / Walnut Boga-Style Lip-Grip (`grip`):
+     Origin (0, 0, 0) is the exact inner top bearing crown of the stainless/titanium top swivel
+     bail ring (resting with 0.0 mm contact inside the scale hook's bottom saddle), extending
+     downward to the closed stainless pincer jaw tip at `(0, -L_GRIP, 0)` around the fish's lower lip! */
+  const L_GRIP = 0.192;
+  const L_HOIST = 0.52;
   const grip = (() => {
     const g = new THREE.Group();
-    const ss = new THREE.MeshStandardMaterial({ color: 0xd8dde2, metalness: 1, roughness: 0.18 });
-    const rub = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.8 });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0022, 8, 18), ss); ring.position.y = 0.205; g.add(ring);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.012, 0.1, 16), rub); handle.position.y = 0.14; g.add(handle);
-    for (let i = 0; i < 6; i++) { const rib = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0012, 5, 16), rub); rib.rotation.x = Math.PI / 2; rib.position.y = 0.1 + i * 0.016; g.add(rib); }
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.07, 10), ss); shaft.position.y = 0.055; g.add(shaft);
-    const trig = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0025, 6, 14, Math.PI), ss); trig.position.set(0.012, 0.085, 0); trig.rotation.z = -Math.PI / 2; g.add(trig);
-    // the jaws: two curved prongs closing on the lip
+    const tiBright = new THREE.MeshStandardMaterial({ color: 0xe2e8ee, metalness: 0.98, roughness: 0.13 });
+    const tiSatin = new THREE.MeshStandardMaterial({ color: 0x7c8794, metalness: 0.90, roughness: 0.21 });
+    const tiGunmetal = new THREE.MeshStandardMaterial({ color: 0x454e59, metalness: 0.88, roughness: 0.23 });
+    const brassTrim = new THREE.MeshStandardMaterial({ color: 0xe2c278, metalness: 0.96, roughness: 0.15 });
+    const gripWalnut = new THREE.MeshStandardMaterial({ map: makeWalnutTex(), roughness: 0.28, metalness: 0.06 });
+
+    // Free-swiveling compact CNC titanium bail ring + clevis boss: inner top wire surface rests at (0, 0, 0)
+    // with a snug 4.4 mm opening around the 6.0 mm forged stainless S-hook (zero hollow air gap!)
+    const bailSwivel = new THREE.Group();
+    const bailMajor = 0.0074, bailWire = 0.0030;
+    const bailRing = new THREE.Mesh(new THREE.TorusGeometry(bailMajor, bailWire, 14, 28), tiBright);
+    bailRing.position.y = -(bailMajor - bailWire); // inner top bearing surface at y = 0.0000!
+    const bailStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0056, 0.0074, 0.009, 18), brassTrim);
+    bailStem.position.y = -(bailMajor * 2 - bailWire) + 0.001;
+    bailSwivel.add(bailRing, bailStem);
+    g.add(bailSwivel);
+
+    // Chamfered anodized titanium 360° swivel head & champagne-brass collar meeting the bail snugly
+    const headCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0076, 0.0104, 0.020, 22), tiSatin);
+    headCap.position.y = -0.021;
+    const swivelSeam = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.0040, 22), brassTrim);
+    swivelSeam.position.y = -0.0325;
+    g.add(headCap, swivelSeam);
+
+    // Ergonomic lathe-turned honey-walnut & satin-titanium grip barrel (zero stacked torus donuts!)
+    const sleeveProf = [
+      new THREE.Vector2(0.0092, -0.115),
+      new THREE.Vector2(0.0116, -0.106),
+      new THREE.Vector2(0.0134, -0.082),
+      new THREE.Vector2(0.0138, -0.064),
+      new THREE.Vector2(0.0120, -0.043),
+      new THREE.Vector2(0.0100, -0.034)
+    ];
+    const walnutSleeve = new THREE.Mesh(new THREE.LatheGeometry(sleeveProf, 32), gripWalnut);
+    const evaCollarTop = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0118, 0.0085, 24), tiGunmetal);
+    evaCollarTop.position.y = -0.0385;
+    const midBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0140, 0.0140, 0.0032, 26), brassTrim);
+    midBand.position.y = -0.075;
+    const evaCollarBot = new THREE.Mesh(new THREE.CylinderGeometry(0.0114, 0.0098, 0.0095, 24), tiGunmetal);
+    evaCollarBot.position.y = -0.112;
+    const trimBot = new THREE.Mesh(new THREE.CylinderGeometry(0.0102, 0.0090, 0.0034, 22), brassTrim);
+    trimBot.position.y = -0.118;
+    g.add(walnutSleeve, evaCollarTop, midBand, evaCollarBot, trimBot);
+
+    // Dual-finger CNC titanium trigger collar with sculpted curved finger wings
+    const trigBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0090, 0.0084, 0.017, 20), tiSatin);
+    trigBarrel.position.y = -0.1275;
+    g.add(trigBarrel);
     for (const sd of [-1, 1]) {
-      const jaw = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0028, 6, 14, Math.PI * 0.8), ss);
-      jaw.position.set(0, 0.014, sd * 0.004); jaw.rotation.set(0, Math.PI / 2, -Math.PI / 2 + sd * 0.2); g.add(jaw);
+      const wingCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.122, sd * 0.0074),
+        new THREE.Vector3(0, -0.125, sd * 0.0168),
+        new THREE.Vector3(0, -0.132, sd * 0.0202),
+        new THREE.Vector3(0, -0.1365, sd * 0.0156)
+      ]);
+      const wing = new THREE.Mesh(new THREE.TubeGeometry(wingCurve, 14, 0.0026, 8, false), tiGunmetal);
+      const tipCap = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 10, 8), brassTrim);
+      tipCap.position.set(0, -0.1365, sd * 0.0156);
+      g.add(wing, tipCap);
     }
-    g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.userData = o.userData || {}; o.userData.noAO = true; } });
+
+    // Exposed brushed titanium inner actuator tube + CNC jaw yoke & brass pivot pins
+    const actTube = new THREE.Mesh(new THREE.CylinderGeometry(0.0058, 0.0054, 0.030, 18), tiBright);
+    actTube.position.y = -0.147;
+    const jawYoke = new THREE.Mesh(new THREE.BoxGeometry(0.0086, 0.015, 0.0138), tiSatin);
+    jawYoke.position.y = -0.160;
+    const pivotPin = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0102, 12), brassTrim);
+    pivotPin.rotation.z = Math.PI / 2;
+    pivotPin.position.y = -0.161;
+    g.add(actTube, jawYoke, pivotPin);
+
+    // Sleek curved 316 stainless pincer jaws closing symmetrically at (0, -L_GRIP, 0) around fish lip
+    for (const sd of [-1, 1]) {
+      const jawCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.161, sd * 0.0046),
+        new THREE.Vector3(0, -0.171, sd * 0.0106),
+        new THREE.Vector3(0, -0.183, sd * 0.0082),
+        new THREE.Vector3(0, -L_GRIP, sd * 0.0012)
+      ]);
+      const jaw = new THREE.Mesh(new THREE.TubeGeometry(jawCurve, 20, 0.0024, 10, false), tiBright);
+      const lipBead = new THREE.Mesh(new THREE.SphereGeometry(0.0025, 10, 8), tiBright);
+      lipBead.position.set(0, -L_GRIP, sd * 0.0011);
+      g.add(jaw, lipBead);
+    }
+
+    g.traverse((o) => {
+      if (o.isMesh) {
+        o.frustumCulled = false;
+        o.castShadow = false;
+        o.userData = o.userData || {};
+        o.userData.noAO = true;
+      }
+    });
+    g.userData.bailSwivel = bailSwivel;
+    g.userData.topRingLocal = new THREE.Vector3(0, 0, 0);
+    g.userData.jawTipLocal = new THREE.Vector3(0, -L_GRIP, 0);
+    g.userData.getTopRingWorld = (out = new THREE.Vector3()) => g.localToWorld(out.set(0, 0, 0));
+    g.userData.getJawTipWorld = (out = new THREE.Vector3()) => g.localToWorld(out.set(0, -L_GRIP, 0));
     g.visible = false;
     scene.add(g);
     return g;
@@ -352,6 +898,9 @@ export function createReveal(engine, mainScene) {
   }));
   let di = 0, bellyEmitAcc = 0, tailEmitAcc = 0;
   const _vScratch = new THREE.Vector3();
+  const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _p3 = new THREE.Vector3(), _upOff = new THREE.Vector3();
+  const _eul = new THREE.Euler(0, 0, 0, 'ZXY');
+  const _qHoist = new THREE.Quaternion(), _qScale = new THREE.Quaternion(), _qGrip = new THREE.Quaternion();
 
   const R = {
     pass, scene, camera, active: false, t: 0, item: null, kind: null,
@@ -359,9 +908,61 @@ export function createReveal(engine, mainScene) {
     hoverYaw: 0, hoverPitch: 0, zoom: 1, zoomTarget: 1, idleT: 0,
     baseDist: 1.6, baseCy: 0, baseShiftX: 0, baseShiftY: 0,
     prevNx: null, prevNy: null,
-    size: 1, shownKg: 0, targetKg: 0, done: false, onReady: null,
-    studioEnv, scale
+    size: 1, shownKg: 0, targetKg: 0, flopImpulse: 0, springExt: 0, done: false, onReady: null,
+    studioEnv, scale, grip, hoist: scale.hoistGroup
   };
+
+  /* True Hierarchical Double-Pendulum + Hooke's-Law Kinematic Chain:
+     Overhead Anchor `P0` -> Hoist Clevis `P1` (`0.0mm` on scale top ring) ->
+     Scale + Sliding Brass Draw-Bar (`springExt`) -> Hook Saddle `P2` (`0.0mm` on lip-grip top ring) ->
+     CNC Lip-Grip Jaw Tip `P3` (`0.0mm` on fish lower lip)! */
+  function poseWeighChain({ anchorX = 0, anchorY = 0.96, swing = 0, showYaw = 0, showPitch = 0.06, springExt = 0, withGrip = true } = {}) {
+    const pitchDelta = showPitch - 0.06;
+    scale.hoistGroup.visible = true;
+    scale.setSpringExt(springExt);
+    R.springExt = scale.springExt;
+
+    // 1. Primary overhead hoist pendulum (P0 -> P1)
+    _p0.set(anchorX, anchorY, 0);
+    _eul.set(pitchDelta * 0.16, showYaw * 0.12, swing * 0.26, 'ZXY');
+    _qHoist.setFromEuler(_eul);
+    _upOff.set(0, -L_HOIST, 0).applyQuaternion(_qHoist);
+    _p1.copy(_p0).add(_upOff);
+    scale.hoistGroup.position.copy(_p1);
+    scale.hoistGroup.quaternion.copy(_qHoist);
+    scale.hoistGroup.updateMatrixWorld(true);
+
+    // 2. Vintage brass scale housing suspended at P1 (swings by theta_1 = swing * 0.42, pitch * 0.25)
+    _eul.set(pitchDelta * 0.25, showYaw * 0.18, swing * 0.42, 'ZXY');
+    _qScale.setFromEuler(_eul);
+    scale.group.scale.setScalar(1);
+    scale.group.quaternion.copy(_qScale);
+    _upOff.copy(scale.topSeatLocal).applyQuaternion(_qScale);
+    scale.group.position.copy(_p1).sub(_upOff);
+    scale.group.updateMatrixWorld(true);
+
+    // Exact world coordinate of the forged S-hook's bottom saddle
+    scale.getHookSaddleWorld(_p2);
+
+    // 3. Secondary pendulum at P2: CNC Lip-Grip + 360° swivel yaw + pitch
+    if (withGrip) {
+      grip.visible = true;
+      _eul.set(showPitch, Math.PI / 2 + showYaw, swing, 'ZXY');
+      _qGrip.setFromEuler(_eul);
+      grip.position.copy(_p2);
+      grip.quaternion.copy(_qGrip);
+      // Free 360° swivel collar angles the sculpted titanium bail ring at ~42° so the open ring
+      // visibly interlocks through the forged S-hook saddle from every camera view!
+      if (grip.userData.bailSwivel) {
+        grip.userData.bailSwivel.rotation.y = -(Math.PI / 2 + showYaw) + 0.74 + showYaw * 0.18;
+      }
+      grip.updateMatrixWorld(true);
+      grip.userData.getJawTipWorld(_p3);
+      return _p3;
+    }
+    grip.visible = false;
+    return _p2;
+  }
   const poolRoot = new THREE.Group();
   poolRoot.visible = false;
   poolRoot.userData.keepHidden = true;
@@ -569,12 +1170,18 @@ export function createReveal(engine, mainScene) {
         item.shiba.animate(0.85 + i * 0.1);
       }
       if (i === 0) {
-        grip.visible = true;
-        grip.position.copy(item.holder.position);
-        grip.rotation.set(0.03, Math.PI / 2 + yaw, swing);
-        scale.group.position.set(item.holder.position.x, item.holder.position.y + 0.33, 0);
-        scale.group.scale.setScalar(1);
-        scale.group.rotation.set(0, yaw * 0.22, swing * 0.6);
+        const p3 = poseWeighChain({
+          anchorX: x,
+          anchorY: 0.96,
+          swing,
+          showYaw: yaw,
+          showPitch: 0.10,
+          springExt: 0.014,
+          withGrip: true
+        });
+        item.holder.position.copy(p3);
+        item.holder.quaternion.copy(_qGrip);
+        item.holder.updateMatrixWorld(true);
       }
     }
     spawnDropXYZ(0, -0.08, 0, 6 + count * 2, 0.06, 1, 0.012);
@@ -656,8 +1263,8 @@ export function createReveal(engine, mainScene) {
     R.hoverYaw = 0; R.hoverPitch = 0; R.zoom = 1; R.zoomTarget = 1; R.idleT = 0;
     R.prevNx = null; R.prevNy = null;
     bellyEmitAcc = 0.9; tailEmitAcc = 0.9;
-    R.targetKg = c.weightKg; R.shownKg = 0;
-    scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0);
+    R.targetKg = c.weightKg; R.shownKg = 0; R.flopImpulse = 0; R.springExt = 0;
+    scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0); scale.setSpringExt(0);
     scene.environment = studioEnv;
     pass.enabled = true; pass.amount = 0; R.active = true;
     R.item = acquirePooledItem(c);
@@ -761,7 +1368,11 @@ export function createReveal(engine, mainScene) {
     if (!pass.enabled) return;
     if (R.fading) {
       pass.amount = damp(pass.amount, 0, 8, dt);
-      if (R.item) R.item.holder.position.y += dt * 2.5;
+      const lift = dt * 2.5;
+      if (R.item) R.item.holder.position.y += lift;
+      scale.group.position.y += lift;
+      scale.hoistGroup.position.y += lift;
+      if (grip.visible) grip.position.y += lift;
       if (pass.amount < 0.02) { pass.enabled = false; R.fading = false; R.clear(); }
       return;
     }
@@ -823,25 +1434,66 @@ export function createReveal(engine, mainScene) {
     const showYaw = R.yaw + R.hoverYaw + Math.sin(R.t * 0.58) * 0.065 * breathBlend;
     const showPitch = clamp(0.06 + R.pitch + R.hoverPitch + Math.cos(R.t * 0.46) * 0.022 * breathBlend, -0.52, 0.56);
 
-    // hook point at the origin; scale hangs above
+    // hook point at the origin; scale & hoist hang physically from overhead
     const drop = 1 - Math.exp(-R.t * 5) * Math.cos(R.t * 9);
     const yIn = lerp(0.9, 0, clamp(drop, 0, 1.1));
     // pendulum swing
     R.swingV += (-12 * R.swing) * dt; R.swingV *= Math.exp(-dt * 0.9); R.swing += R.swingV * dt;
 
+    const isDead = R.kind === 'dead';
+    const flop = (it.fish && !isDead) ? Math.max(0, Math.sin(R.t * 1.7) - 0.75) * 4 : 0;
+    if (flop > 0.3) {
+      R.flopImpulse = Math.max(R.flopImpulse || 0, flop * (0.65 + 0.35 * Math.abs(Math.sin(R.t * 24))));
+    } else {
+      R.flopImpulse = damp(R.flopImpulse || 0, 0, 6.2, dt);
+    }
+
+    // Scale reading counts up, needle overshoots & settles, and Hooke's-law spring draw-bar extends under load!
+    let dialKgNow = 0;
+    if (R.t > 0.6) {
+      const prev = R.shownKg;
+      R.shownKg = damp(R.shownKg, R.targetKg, 3.2, dt);
+      if (Math.floor(prev * 20) !== Math.floor(R.shownKg * 20) && R.t < 2.4) sfx.tick();
+      const shown = R.t > 2.3 ? R.targetKg : R.shownKg;
+      const over = R.t < 2.3 ? Math.sin((R.t - 0.6) * 9) * Math.exp(-(R.t - 0.6) * 3) * 0.06 * R.targetKg : 0;
+      const kickNeedle = (R.flopImpulse || 0) * 0.032 * (scale.cap || 1);
+      dialKgNow = Math.max(0, R.shownKg + over + kickNeedle);
+      scale.setKg(dialKgNow);
+      scale.show(formatWeightKg(shown).replace(/\s*kg$/i, ''), R.t > 2.3);
+    } else {
+      scale.setKg(0);
+      scale.show('- - -', true);
+    }
+    if (!R.done && R.t > 2.3) { R.done = true; sfx.chime(); if (R.onReady) R.onReady(); }
+
+    // Hooke's-law spring extension: static load fraction + initial drop impact bounce + dynamic fish-kick impulse
+    const capKg = Math.max(0.5, scale.cap || 1);
+    const impactLoadFrac = R.t <= 0.6
+      ? clamp(R.targetKg / capKg, 0.08, 1.0) * revSmooth01(0.05, 0.55, R.t) * (1 + 0.32 * Math.sin(R.t * 16) * Math.exp(-R.t * 3.5))
+      : clamp(dialKgNow / capKg, 0, 1.05);
+    const springExt = clamp(impactLoadFrac * 0.026 + (R.flopImpulse || 0) * 0.008, 0, 0.034);
+
     let sagNow = 0;
     if (it.fish) {
-      const isDead = R.kind === 'dead';
       const k = R.size;
+      const anchorY = 0.96 + yIn * (0.3 + k);
+      const jawTipWorld = poseWeighChain({
+        anchorX: 0,
+        anchorY,
+        swing: R.swing,
+        showYaw,
+        showPitch,
+        springExt,
+        withGrip: true
+      });
       it.holder.scale.setScalar(k);
-      it.holder.position.set(0, yIn * (0.3 + k), 0);
-      it.holder.rotation.set(showPitch, Math.PI / 2 + showYaw, R.swing);
+      it.holder.position.copy(jawTipWorld);
+      it.holder.quaternion.copy(_qGrip);
       it.holder.updateMatrixWorld(true);
 
-      const flop = isDead ? 0 : Math.max(0, Math.sin(R.t * 1.7) - 0.75) * 4;
       if (flop > 0.3 && Math.random() < dt * 4) {
         R.swingV += rand(-0.8, 0.8);
-        spawnDropXYZ(0, it.holder.position.y - k * 0.58, 0, 7, 0.055 * k, 1, clamp(k * 0.020, 0.009, 0.016));
+        spawnDropXYZ(jawTipWorld.x, jawTipWorld.y - k * 0.58, jawTipWorld.z, 7, 0.055 * k, 1, clamp(k * 0.020, 0.009, 0.016));
       }
       // a hanging fish sags: the body curves under its own weight, more the heavier it is
       const sag = clamp(0.1 + R.c.weightKg * 0.035, 0, 0.42);
@@ -859,14 +1511,6 @@ export function createReveal(engine, mainScene) {
         dead: isDead
       });
 
-      // the lip grip holds the jaw at the hang point; the scale hangs above the grip's ring
-      grip.visible = true;
-      grip.position.copy(it.holder.position);
-      grip.rotation.set(showPitch * 0.35, Math.PI / 2 + showYaw, R.swing);
-      scale.group.position.set(Math.sin(-R.swing) * 0.21, it.holder.position.y + 0.21 + 0.12, 0);
-      scale.group.scale.setScalar(1);
-      scale.group.rotation.set(0, showYaw * 0.22, R.swing * 0.6);
-
       // First 3.5s freshly-landed crystalline water droplets condensing & sliding off belly & caudal fin tips
       if (R.t < 3.5) {
         const freshFade = 1 - 0.55 * revSmooth01(1.8, 3.5, R.t);
@@ -879,6 +1523,7 @@ export function createReveal(engine, mainScene) {
       }
     } else if (it.shiba) {
       grip.visible = false;
+      scale.setSpringExt(0);
       it.holder.position.set(0, -0.15 + Math.max(0, yIn) * 0.6, 0);
       it.holder.rotation.set(R.pitch * 0.4, showYaw * 0.75, 0);
       it.shiba.animate(R.t);
@@ -888,33 +1533,31 @@ export function createReveal(engine, mainScene) {
       if (sh && Math.random() < dt * 30) spawnDropXYZ(0, 0.3, 0, 3, 0.15, 1, 0.013);
       scale.group.position.set(0.45, 0.55, -0.2);
       scale.group.scale.setScalar(1.2);
+      scale.group.rotation.set(0, 0, 0);
+      scale.group.updateMatrixWorld(true);
+      scale.getTopSeatWorld(_p1);
+      scale.hoistGroup.visible = true;
+      scale.hoistGroup.position.copy(_p1);
+      scale.hoistGroup.rotation.set(0, 0, 0);
+      scale.hoistGroup.updateMatrixWorld(true);
     } else {
-      grip.visible = false;
-      it.holder.position.set(0, yIn - 0.03, 0);
-      it.holder.rotation.set(R.pitch * 0.6, showYaw, R.swing * 1.2);
-      scale.group.position.set(0, yIn + 0.1, 0);
-      scale.group.scale.setScalar(1);
-      scale.group.rotation.set(0, showYaw * 0.25, R.swing);
-      if (R.t < 3.5 && Math.random() < dt * 12) spawnDropXYZ(Math.sin(R.swing) * 0.14, yIn - 0.18, 0, 1, 0.03, 0, 0.011);
+      const hookWorld = poseWeighChain({
+        anchorX: 0,
+        anchorY: 0.74 + yIn,
+        swing: R.swing,
+        showYaw,
+        showPitch: 0.06 + R.pitch * 0.6,
+        springExt,
+        withGrip: false
+      });
+      _eul.set(R.pitch * 0.6, showYaw, R.swing * 1.15, 'ZXY');
+      it.holder.position.copy(hookWorld);
+      it.holder.quaternion.setFromEuler(_eul);
+      it.holder.updateMatrixWorld(true);
+      if (R.t < 3.5 && Math.random() < dt * 12) spawnDropXYZ(hookWorld.x, hookWorld.y - 0.16, hookWorld.z, 1, 0.03, 0, 0.011);
     }
 
     applyCameraFraming(inp);
-
-    // scale reading counts up, then settles
-    if (R.t > 0.6) {
-      const prev = R.shownKg;
-      R.shownKg = damp(R.shownKg, R.targetKg, 3.2, dt);
-      if (Math.floor(prev * 20) !== Math.floor(R.shownKg * 20) && R.t < 2.4) sfx.tick();
-      const shown = R.t > 2.3 ? R.targetKg : R.shownKg;
-      // the needle swings past and settles, like a spring
-      const over = R.t < 2.3 ? Math.sin((R.t - 0.6) * 9) * Math.exp(-(R.t - 0.6) * 3) * 0.06 * R.targetKg : 0;
-      scale.setKg(Math.max(0, R.shownKg + over));
-      scale.show(formatWeightKg(shown).replace(/\s*kg$/i, ''), R.t > 2.3);
-    } else {
-      scale.setKg(0);
-      scale.show('- - -', true);
-    }
-    if (!R.done && R.t > 2.3) { R.done = true; sfx.chime(); if (R.onReady) R.onReady(); }
 
     // Update crystalline droplets: condense & slide along wet skin, then detach & accelerate under gravity
     for (let i = 0; i < DN; i++) {

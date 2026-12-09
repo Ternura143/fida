@@ -226,25 +226,25 @@ def sheet(paths, dst, cols=4, cw=480):
 
 
 def launch_browser(p):
-    for channel in (None, 'chrome'):
-        for launch_args in (
-            ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=metal'],
-            ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-        ):
-            try:
-                b = p.chromium.launch(args=launch_args, **({'channel': channel} if channel else {}))
-            except Exception:
-                continue
-            pg = b.new_page()
-            try:
-                ok = pg.evaluate("() => !!(document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'))")
-            except Exception:
-                ok = False
-            finally:
-                pg.close()
-            if ok:
-                return b
-            b.close()
+    launch_args = ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=metal']
+    try:
+        b = p.chromium.launch(channel='chrome', args=launch_args)
+    except Exception as exc:
+        raise RuntimeError(f'Failed to launch Chrome Metal WebGL browser: {exc}') from exc
+    pg = b.new_page()
+    try:
+        ok = pg.evaluate("""() => {
+            const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+            if (!gl) return false;
+            const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            const renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+            return !/SwiftShader|llvmpipe|Software|Basic Render/i.test(renderer);
+        }""")
+    finally:
+        pg.close()
+    if ok:
+        return b
+    b.close()
     raise RuntimeError('No WebGL-capable Chromium/Chrome browser found')
 
 

@@ -49,7 +49,9 @@ function forgedGoldHookMat() {
     roughness: 0.12,
     clearcoat: 0.72,
     clearcoatRoughness: 0.05,
-    reflectivity: 1.0
+    reflectivity: 1.0,
+    normalMap: customNormalTex('hook_forged_flatbend_microbarb_normal_map', { repeat: [1, 3] }),
+    normalScale: new THREE.Vector2(0.38, 0.38)
   });
   m.userData.shared = true;
   applyOptionalCustomStem(m, 'map', 'hook_forged_gold_platinum_wire_uv', {

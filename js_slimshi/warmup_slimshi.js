@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { bus } from './core_slimshi.js';
-import { SPECIES, SPECIALS, JUNK, BAITFISH } from './content_slimshi.js';
+import { SPECIES, SPECIALS, JUNK, BAITFISH, tackleFor } from './content_slimshi.js';
 import {
   buildFish,
   warmFishLook,
@@ -22,6 +22,10 @@ import { buildJunk, buildShiba } from './critters_slimshi.js';
 import { disposeTree } from './props_slimshi.js';
 import { profile, dev } from './profile_slimshi.js';
 import { optimizeLiveFishGroup, ensureSnagRing } from './modes_slimshi.js';
+import { rodFor } from './gear_slimshi.js';
+import { createRod } from './rod_slimshi.js';
+import { reelFor } from './reels_slimshi.js';
+import { createFloat, createLure, hookBait, hookMesh, splitShot, createLeader } from './tackle_slimshi.js';
 
 const SEAFOOD_POOL_LOOKS = [...new Set([
   ...Object.keys(SEAFOOD_LOOKS),
@@ -422,20 +426,25 @@ export function createWarmup(game, engine) {
     const tPoll0 = performance.now();
     return new Promise((resolve) => {
       function poll() {
-        if ((myGen !== undefined && myGen !== gen) || (performance.now() - tPoll0 >= 2400)) {
+        try {
+          if ((myGen !== undefined && myGen !== gen) || (performance.now() - tPoll0 >= 2400)) {
+            materials.clear();
+            resolve(sceneToCompile);
+            return;
+          }
+          materials.forEach((mat) => {
+            const mp = renderer.properties.get(mat);
+            const prog = mp && mp.currentProgram;
+            if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
+              materials.delete(mat);
+            }
+          });
+          if (materials.size === 0) resolve(sceneToCompile);
+          else setTimeout(poll, 10);
+        } catch (_) {
           materials.clear();
           resolve(sceneToCompile);
-          return;
         }
-        materials.forEach((mat) => {
-          const mp = renderer.properties.get(mat);
-          const prog = mp && mp.currentProgram;
-          if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
-            materials.delete(mat);
-          }
-        });
-        if (materials.size === 0) resolve(sceneToCompile);
-        else setTimeout(poll, 10);
       }
       setTimeout(poll, 10);
     });
@@ -618,14 +627,55 @@ export function createWarmup(game, engine) {
     return arr;
   }
 
+  function refreshLandingAndModeShaders() {
+    if (!renderer || typeof renderer.compile !== 'function') return;
+    ensureHelpers();
+    if (typeof customTex.flushCustomTexDecodeWork === 'function') customTex.flushCustomTexDecodeWork({ budgetMs: 3, maxTasks: 12 });
+    if (typeof customTex.flushDeferredCustomTexMutations === 'function') customTex.flushDeferredCustomTexMutations(32);
+    if (typeof customTex.flushCustomTexGPU === 'function') customTex.flushCustomTexGPU(renderer, 32);
+    const mainMsaaRT = (engine.composer && engine.composer.readBuffer) || rtMsaa;
+    const allowTx = !!(engine.quality && engine.quality.transmission);
+    const holder = new THREE.Group();
+    const roots = [
+      game.net && game.net.group,
+      game.gaff && game.gaff.group,
+      game.harpoon && game.harpoon.group,
+      game._snagRing && game._snagRing.group,
+      ...(game.mode && Array.isArray(game.mode.parts) ? game.mode.parts : [])
+    ];
+    for (const r of roots) {
+      if (r) addBorrowedProxies(holder, r, { allowTransmission: allowTx, fallbackInstMat: unitInstMat });
+    }
+    addBorrowedProxies(holder, game.scene, { allowTransmission: allowTx, fallbackInstMat: unitInstMat });
+    if (holder.children.length > 0) {
+      const camAll = syncCompileCamera();
+      compileAsyncWithRT(holder, camAll, game.scene, mainMsaaRT, gen).catch(() => {});
+      const { shadowScene, cleanShadowRig } = buildShadowWarmScene(holder, game.scene);
+      compileAsyncWithRT(shadowScene, camAll, shadowScene, rtShadow, gen).finally(() => cleanShadowRig()).catch(() => {});
+    }
+  }
+
+  let activeWarmSpotId = '';
+  let asyncStageAt = 0;
   function scheduleSpot(spotId, force = false) {
     const spotKey = `${spotId}|${game.modeId || ''}`;
     if (!force && spotKey === activeSpotKey && stage === 'done' && liveMainAnchor && liveRevealAnchor) {
-      // Time-of-day transitions emit spot-loaded on the same swim/method: only warm newly added looks
+      // Time-of-day transitions or same-swim re-entries: preserve warm pool & refresh any newly decoded textures/materials!
       syncDynamicLooks();
+      refreshLandingAndModeShaders();
+      game.warmingCurtain = false;
       return;
     }
-    if (spotKey !== activeSpotKey) clearFishPool();
+    // Same-spot method switch (e.g. tai <-> lure at reservoir): preserve warm 45-fish pool & only async-compile new rod/tackle!
+    if (!force && spotId === activeWarmSpotId && stage === 'done' && liveMainAnchor && liveRevealAnchor) {
+      activeSpotKey = spotKey;
+      syncDynamicLooks();
+      refreshLandingAndModeShaders();
+      game.warmingCurtain = false;
+      return;
+    }
+    if (spotId !== activeWarmSpotId) clearFishPool();
+    activeWarmSpotId = spotId;
     gen++;
     closeDrawSession();
     activeSpotKey = spotKey;
@@ -744,6 +794,39 @@ export function createWarmup(game, engine) {
       });
       if (proxies.length > 0) {
         warmScene.add(g);
+      }
+    }
+
+    // Pre-warm sibling methods supported on multi-method swims (e.g. tai <-> lure <-> fly) so mid-spot setMode has NewProg === 0!
+    if (game.spotDef && Array.isArray(game.spotDef.modes) && game.spotDef.modes.length > 1) {
+      const sibHolder = new THREE.Group();
+      for (const sibMode of game.spotDef.modes) {
+        if (sibMode === game.modeId) continue;
+        try {
+          const tk = tackleFor(game.spotDef.id, sibMode);
+          if (tk && tk.rod) {
+            const rs = rodFor(sibMode, tk.rod);
+            const r = createRod(sibMode === 'tai' ? { ...rs, handle: 0.42 } : rs);
+            sibHolder.add(r.group);
+          }
+          if (sibMode === 'tai') {
+            const fl = createFloat((profile.settings && profile.settings.floatSkin) || 'ry');
+            const baitKind = profile.bait === 'corn' ? 'corn' : profile.bait === 'worm' ? 'worm' : profile.bait === 'red' ? 'red' : 'dough';
+            sibHolder.add(fl.group, hookBait(baitKind), hookMesh(0.95), splitShot(), createLeader(0xe8efe8, 0.4).mesh);
+          } else if (sibMode === 'lure') {
+            const lureObj = createLure(profile.lure || 'minnow');
+            const rl = reelFor((profile.reel && profile.reel[game.spotDef.id]) || 'spin');
+            sibHolder.add(lureObj.group || lureObj, rl.group);
+          }
+        } catch (_) { /* ignore sibling proxy fallback */ }
+      }
+      if (sibHolder.children.length > 0) {
+        ownedRoots.push(sibHolder);
+        const proxies = addBorrowedProxies(warmScene, sibHolder, {
+          allowTransmission: allowTx,
+          fallbackInstMat: unitInstMat
+        });
+        if (proxies.length === 0) warmScene.add(sibHolder);
       }
     }
 
@@ -1360,12 +1443,30 @@ export function createWarmup(game, engine) {
       }
 
       if (stage === 'compile-main') {
+        asyncStageAt = performance.now();
         compileMainAsync(gen);
         return;
       }
 
+      if (stage === 'waiting-main') {
+        if (asyncStageAt > 0 && (performance.now() - asyncStageAt) >= 2800) {
+          stage = 'compile-reveal';
+          status.stage = stage;
+        }
+        return;
+      }
+
       if (stage === 'compile-reveal') {
+        asyncStageAt = performance.now();
         compileRevealAsync(gen);
+        return;
+      }
+
+      if (stage === 'waiting-reveal') {
+        if (asyncStageAt > 0 && (performance.now() - asyncStageAt) >= 2800) {
+          stage = 'pool-topup';
+          status.stage = stage;
+        }
         return;
       }
 

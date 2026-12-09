@@ -1,13 +1,14 @@
 import * as THREE from 'three';
+import { getSharedAuxRenderer } from './core_slimshi.js';
 import { createRod as createRod3D, resolveRodVisualProfile } from './rod_slimshi.js';
 import { reelFor, flyReel, buildReelSpecForTheme } from './reels_slimshi.js';
-import { createFloat, createLure, hookMesh } from './tackle_slimshi.js';
+import { createFloat, createLure, hookMesh, lureEye, splitRing } from './tackle_slimshi.js';
 import { createFly, iceJig, springBobber } from './tackle2_slimshi.js';
 import { pencilLure, seaPopper, liveRig, circleHook } from './seagear_slimshi.js';
 import { createLandingNet } from './net_slimshi.js';
 import { createSeaGaff, createHarpoonRig } from './gaff_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
-import { gearCoutureCardUrl } from './customtex_slimshi.js';
+import { applyOptionalCustomStem, customNormalTex, gearCoutureCardUrl } from './customtex_slimshi.js';
 
 const STUDIO_BY_RENDERER = new WeakMap();
 const V3 = new THREE.Vector3();
@@ -481,13 +482,24 @@ function drawRodActionBadge(ctx, desc, width, height) {
 }
 
 function metalMat(color, opts = {}) {
-  return new THREE.MeshPhysicalMaterial({
+  const m = new THREE.MeshPhysicalMaterial({
     color,
-    metalness: opts.metalness != null ? opts.metalness : 0.92,
-    roughness: opts.roughness != null ? opts.roughness : 0.22,
-    clearcoat: opts.clearcoat != null ? opts.clearcoat : 0.85,
-    clearcoatRoughness: opts.clearcoatRoughness != null ? opts.clearcoatRoughness : 0.08
+    metalness: opts.metalness != null ? opts.metalness : 0.96,
+    roughness: opts.roughness != null ? opts.roughness : 0.12,
+    clearcoat: opts.clearcoat != null ? opts.clearcoat : 0.92,
+    clearcoatRoughness: opts.clearcoatRoughness != null ? opts.clearcoatRoughness : 0.045,
+    envMapIntensity: opts.envMapIntensity != null ? opts.envMapIntensity : 1.55,
+    reflectivity: 1.0
   });
+  if (opts.hookWire) {
+    applyOptionalCustomStem(m, 'map', 'hook_forged_gold_platinum_wire_uv', {
+      repeat: [1, 2], srgb: true,
+      onApply: (mt) => { mt.color.setHex(0xffffff); }
+    });
+    m.normalMap = customNormalTex('hook_forged_flatbend_microbarb_normal_map', { repeat: [1, 3] });
+    m.normalScale = new THREE.Vector2(0.42, 0.42);
+  }
+  return m;
 }
 
 function softPlasticMat(color) {
@@ -496,35 +508,57 @@ function softPlasticMat(color) {
 
 function makeTreble(scale = 1, color = 0xb9c2ce) {
   const g = new THREE.Group();
+  const wireMat = metalMat(color, { roughness: 0.12, metalness: 0.96, clearcoat: 0.7, hookWire: true });
   for (let i = 0; i < 3; i++) {
     const hk = hookMesh(0.55 * scale);
     hk.rotation.set(Math.PI / 2, i * (Math.PI * 2 / 3), 0);
     hk.traverse((node) => {
-      if (node.isMesh) node.material = metalMat(color, { roughness: 0.26 });
+      if (node.isMesh) node.material = wireMat;
     });
     g.add(hk);
   }
+  const ring = typeof splitRing === 'function' ? splitRing(0.055 * scale) : new THREE.Mesh(new THREE.TorusGeometry(0.04 * scale, 0.006 * scale, 8, 18), wireMat);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.08 * scale;
+  g.add(ring);
+  const hackle = new THREE.Mesh(
+    new THREE.ConeGeometry(0.028 * scale, 0.16 * scale, 7),
+    new THREE.MeshPhysicalMaterial({ color: 0xc45a3a, roughness: 0.42, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
+  );
+  hackle.rotation.z = Math.PI;
+  hackle.position.y = -0.12 * scale;
+  g.add(hackle);
   return g;
 }
 
 function makeHookCurve({ wire = 0.032, shank = 0.72, gape = 0.42, bend = 0.32, pointLift = 0.18, color = 0xbec5ce } = {}) {
   const pts = [
     new THREE.Vector3(-shank * 0.52, shank * 0.48, 0),
-    new THREE.Vector3(-shank * 0.48, shank * 0.08, 0),
-    new THREE.Vector3(-gape * 0.34, -bend * 0.28, 0),
-    new THREE.Vector3(gape * 0.10, -bend * 0.42, 0),
-    new THREE.Vector3(gape * 0.30, -bend * 0.12, 0),
-    new THREE.Vector3(gape * 0.24, pointLift, 0)
+    new THREE.Vector3(-shank * 0.50, shank * 0.16, 0),
+    new THREE.Vector3(-shank * 0.46, shank * 0.02, 0),
+    new THREE.Vector3(-gape * 0.38, -bend * 0.22, 0),
+    new THREE.Vector3(-gape * 0.04, -bend * 0.46, 0),
+    new THREE.Vector3(gape * 0.18, -bend * 0.40, 0),
+    new THREE.Vector3(gape * 0.32, -bend * 0.10, 0),
+    new THREE.Vector3(gape * 0.26, pointLift, 0)
   ];
   const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-  const hook = new THREE.Mesh(new THREE.TubeGeometry(curve, 56, wire, 10, false), metalMat(color, { roughness: 0.24 }));
-  const eye = new THREE.Mesh(new THREE.TorusGeometry(wire * 2.1, wire * 0.48, 8, 20), metalMat(color, { roughness: 0.2 }));
-  eye.position.set(-shank * 0.53, shank * 0.55, 0);
-  const point = new THREE.Mesh(new THREE.ConeGeometry(wire * 1.1, wire * 4.4, 8), metalMat(color, { roughness: 0.18 }));
-  point.rotation.z = -0.26;
-  point.position.set(gape * 0.26, pointLift + wire * 1.1, 0);
+  const mat = metalMat(color, { roughness: 0.12, metalness: 0.96, clearcoat: 0.6, hookWire: true });
+  const hook = new THREE.Mesh(new THREE.TubeGeometry(curve, 96, wire, 14, false), mat);
+  hook.scale.set(1, 1, 0.52);
+  const eye = new THREE.Mesh(new THREE.TorusGeometry(wire * 2.2, wire * 0.42, 10, 28), mat);
+  eye.position.set(-shank * 0.53, shank * 0.56, 0);
+  const eyeRing = new THREE.Mesh(new THREE.TorusGeometry(wire * 1.55, wire * 0.22, 8, 20), mat);
+  eyeRing.position.copy(eye.position);
+  eyeRing.position.y += wire * 0.12;
+  const point = new THREE.Mesh(new THREE.ConeGeometry(wire * 0.92, wire * 5.2, 10), mat);
+  point.rotation.z = -0.34;
+  point.position.set(gape * 0.27, pointLift + wire * 1.35, 0);
+  const barb = new THREE.Mesh(new THREE.ConeGeometry(wire * 0.48, wire * 2.1, 8), mat);
+  barb.rotation.z = 2.45;
+  barb.position.set(gape * 0.22, pointLift - wire * 0.6, 0);
   const g = new THREE.Group();
-  g.add(hook, eye, point);
+  g.add(hook, eye, eyeRing, point, barb);
   return g;
 }
 
@@ -587,26 +621,54 @@ function buildHookObject(meta = {}, scale = 1) {
     : style === 'kanto'
       ? { wire: 0.032, shank: 0.76, gape: 0.34, bend: 0.24, pointLift: 0.24, color: 0x68707a }
       : { wire: 0.024, shank: 0.80, gape: 0.26, bend: 0.22, pointLift: 0.19, color: 0xd5c26f };
-  const hook = makeHookCurve(params);
-  hook.scale.setScalar(scale);
-  return hook;
+  const g = new THREE.Group();
+  const palette = style === 'iseni'
+    ? [0x23272d, 0x3a414c, 0xc9a24a]
+    : style === 'kanto'
+      ? [0x68707a, 0x8a939e, 0xd7c27a]
+      : [0xd5c26f, 0xe8d9b0, 0xcfd6de];
+  const spreads = [-0.40, 0, 0.40];
+  for (let i = 0; i < 3; i++) {
+    const hk = makeHookCurve({ ...params, color: palette[i] });
+    hk.position.set(spreads[i], i === 1 ? 0.05 : -0.02, i === 1 ? 0.03 : -0.05);
+    hk.rotation.y = spreads[i] * 0.72;
+    hk.rotation.z = (i - 1) * 0.14;
+    hk.rotation.x = i === 1 ? 0.08 : 0.02;
+    g.add(hk);
+  }
+  g.scale.setScalar(scale);
+  return g;
 }
 
 function makeMinnowPreview() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.72, 10, 18), new THREE.MeshPhysicalMaterial({ color: 0xa5d4ec, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, iridescence: 0.38 }));
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.72, 12, 24), new THREE.MeshPhysicalMaterial({
+    color: 0xa5d4ec, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04,
+    iridescence: 0.75, iridescenceIOR: 1.5, iridescenceThicknessRange: [120, 480], metalness: 0.18
+  }));
   body.rotation.z = Math.PI / 2;
   body.scale.set(1.0, 0.72, 0.72);
-  const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.68, 8, 16), new THREE.MeshPhysicalMaterial({ color: 0x4b6986, roughness: 0.24, clearcoat: 0.9 }));
+  applyOptionalCustomStem(body.material, 'map', 'lure_holo_scale', { repeat: [2, 1], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.68, 8, 16), new THREE.MeshPhysicalMaterial({
+    color: 0x4b6986, roughness: 0.16, clearcoat: 1, iridescence: 0.45
+  }));
   back.rotation.z = Math.PI / 2;
   back.scale.set(1.02, 0.34, 0.64);
   back.position.y = 0.08;
-  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.018), new THREE.MeshPhysicalMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.7, roughness: 0.06, transmission: 0.4 }));
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.016), new THREE.MeshPhysicalMaterial({
+    color: 0xf4fbff, transparent: true, opacity: 0.62, roughness: 0.04, transmission: 0.52, thickness: 0.04, ior: 1.49
+  }));
   lip.rotation.set(0.2, 0.34, 0.28);
   lip.position.set(0.42, -0.04, 0.02);
   const tail = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.24, 4), new THREE.MeshPhysicalMaterial({ color: 0xe7f4fb, transparent: true, opacity: 0.66, roughness: 0.16, side: THREE.DoubleSide }));
   tail.rotation.z = -Math.PI / 2;
   tail.position.set(-0.48, 0, 0);
+  for (const side of [-1, 1]) {
+    const eye = typeof lureEye === 'function' ? lureEye(0.038, 0xf2a622) : new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), new THREE.MeshPhysicalMaterial({ color: 0xf2a622, metalness: 0.9, roughness: 0.1, clearcoat: 1 }));
+    eye.rotation.x = side > 0 ? 0 : Math.PI;
+    eye.position.set(0.28, 0.02, side * 0.12);
+    g.add(eye);
+  }
   const bellyTreble = makeTreble(0.46, 0xbcc7d2); bellyTreble.position.set(-0.04, -0.18, 0);
   const tailTreble = makeTreble(0.40, 0xbcc7d2); tailTreble.position.set(-0.34, -0.14, 0);
   g.add(body, back, lip, tail, bellyTreble, tailTreble);
@@ -615,7 +677,10 @@ function makeMinnowPreview() {
 
 function makePopperPreview() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.64, 10, 18), new THREE.MeshPhysicalMaterial({ color: 0xe8eef2, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.06 }));
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.64, 10, 18), new THREE.MeshPhysicalMaterial({
+    color: 0xe8eef2, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04,
+    iridescence: 0.75, iridescenceIOR: 1.48, iridescenceThicknessRange: [100, 420]
+  }));
   body.rotation.z = Math.PI / 2;
   const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.15, 0.14, 26, 1, true), new THREE.MeshPhysicalMaterial({ color: 0xe54432, roughness: 0.18, clearcoat: 0.84 }));
   mouth.rotation.z = Math.PI / 2;
@@ -755,7 +820,10 @@ function buildLureObject(lureId = 'minnow') {
     case 'softbait': return makeSoftbaitPreview();
     case 'jig': return makeJigPreview();
     case 'pencil': return makePencilPreview();
-    default: return createLure(lureId || 'minnow');
+    default: {
+      const lr = createLure(lureId || 'minnow');
+      return lr && lr.group ? lr.group : lr;
+    }
   }
 }
 
@@ -808,9 +876,47 @@ function buildLineSpoolDisplay(meta = {}) {
     side.position.x = x;
     g.add(side);
   }
-  const wraps = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, width * 0.86, 28), new THREE.MeshPhysicalMaterial({ color: lineColor, roughness: kg > 10 ? 0.55 : 0.28, clearcoat: kg > 10 ? 0.1 : 0.62 }));
+  const wrapMat = new THREE.MeshPhysicalMaterial({
+    color: lineColor,
+    roughness: kg > 10 ? 0.42 : 0.16,
+    clearcoat: kg > 10 ? 0.22 : 0.82,
+    metalness: kg > 10 ? 0.08 : 0.02
+  });
+  if (kg > 10) {
+    applyOptionalCustomStem(wrapMat, 'map', 'line_pe12_braided_helical_weave_albedo', { repeat: [8, 2], srgb: true });
+    wrapMat.normalMap = customNormalTex('line_pe12_braided_helical_normal_map', { repeat: [8, 2] });
+    wrapMat.normalScale = new THREE.Vector2(0.55, 0.55);
+  } else {
+    applyOptionalCustomStem(wrapMat, 'roughnessMap', 'line_fluorocarbon_wet_waterbead_roughness', { repeat: [6, 2], srgb: false });
+    wrapMat.normalMap = customNormalTex('line_fluorocarbon_waterbead_meniscus_normal_map', { repeat: [6, 2] });
+    wrapMat.normalScale = new THREE.Vector2(0.32, 0.32);
+  }
+  const wraps = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, width * 0.86, 48), wrapMat);
   wraps.rotation.z = Math.PI / 2;
   g.add(core, wraps);
+  const helixPts = [];
+  const helixTurns = 14;
+  for (let i = 0; i <= helixTurns * 12; i++) {
+    const t = i / (helixTurns * 12);
+    const a = t * helixTurns * Math.PI * 2;
+    helixPts.push(new THREE.Vector3((t - 0.5) * width * 0.82, Math.cos(a) * radius * 0.935, Math.sin(a) * radius * 0.935));
+  }
+  const helix = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helixPts), 96, kg > 10 ? 0.011 : 0.007, 8, false),
+    wrapMat
+  );
+  g.add(helix);
+  const rimMat = metalMat(0xe8d9a0, { roughness: 0.1, metalness: 0.96 });
+  for (const x of [-width * 0.5, width * 0.5]) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.98, 0.008, 8, 40), rimMat);
+    rim.rotation.y = Math.PI / 2;
+    rim.position.x = x;
+    g.add(rim);
+  }
+  const clip = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.006, 6, 16, Math.PI * 1.2), rimMat);
+  clip.rotation.z = 1.2;
+  clip.position.set(width * 0.42, radius * 0.82, 0.02);
+  g.add(clip);
   if (kg > 10) {
     const peBands = kg > 25
       ? [0xd8902f, 0xc74e35, 0xd8902f]
@@ -854,10 +960,13 @@ function buildLineSpoolDisplay(meta = {}) {
 
 function buildLiveBaitObject(meta = {}) {
   const live = meta.liveLook ? buildFish(meta.liveLook, { detail: 0.72 }) : makeBaitObject(meta.baitId);
+  const liveObj = live && live.group ? live.group : live;
   const g = new THREE.Group();
-  live.rotation.y = 0.64;
-  live.scale.setScalar(0.58);
-  g.add(live);
+  if (liveObj) {
+    liveObj.rotation.y = 0.64;
+    liveObj.scale.setScalar(0.58);
+    g.add(liveObj);
+  }
   return g;
 }
 
@@ -889,9 +998,9 @@ function createCycloramaTexture() {
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
   const lin = ctx.createLinearGradient(0, 0, 0, cv.height);
-  lin.addColorStop(0.0, '#f3f6fa');
-  lin.addColorStop(0.56, '#ebf0f5');
-  lin.addColorStop(1.0, '#e1e7ee');
+  lin.addColorStop(0.0, '#eef2f6');
+  lin.addColorStop(0.52, '#e6ecf2');
+  lin.addColorStop(1.0, '#dfe6ee');
   ctx.fillStyle = lin;
   ctx.fillRect(0, 0, cv.width, cv.height);
   const rad = ctx.createRadialGradient(cv.width * 0.5, cv.height * 0.42, 12, cv.width * 0.5, cv.height * 0.46, cv.width * 0.62);
@@ -931,112 +1040,150 @@ function createSoftShadowTexture() {
 function createEnvironmentMap(renderer) {
   const envScene = new THREE.Scene();
   const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(8, 32, 20),
-    new THREE.MeshBasicMaterial({ color: 0xf7f9fc, side: THREE.BackSide })
+    new THREE.SphereGeometry(8, 48, 28),
+    new THREE.MeshBasicMaterial({ color: 0x1a1e24, side: THREE.BackSide })
   );
   envScene.add(shell);
 
+  const slateBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(7.4, 7.4, 3.6, 48, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x2a3038, side: THREE.BackSide })
+  );
+  slateBand.position.y = 0.15;
+  envScene.add(slateBand);
+
   const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(4.2, 64),
-    new THREE.MeshBasicMaterial({ color: 0xe6ebf1 })
+    new THREE.CircleGeometry(4.6, 72),
+    new THREE.MeshBasicMaterial({ color: 0xdfe6ee })
   );
   floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -1.05;
+  floor.position.y = -1.12;
   envScene.add(floor);
 
-  const keySoftbox = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.1, 3.2),
-    new THREE.MeshBasicMaterial({ color: 0xfffdf8 })
+  const overheadStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.4, 1.15),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
   );
-  keySoftbox.position.set(0.32, 1.28, 2.8);
+  overheadStrip.position.set(0.05, 3.05, 0.12);
+  overheadStrip.rotation.x = Math.PI / 2;
+  envScene.add(overheadStrip);
+
+  const keyBar = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.42, 3.6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  keyBar.position.set(2.55, 1.05, 2.35);
+  keyBar.rotation.y = -0.55;
+  envScene.add(keyBar);
+
+  const champagneRim = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.38, 3.2),
+    new THREE.MeshBasicMaterial({ color: 0xffe3b0 })
+  );
+  champagneRim.position.set(-2.72, 0.92, -1.85);
+  champagneRim.rotation.y = 2.45;
+  envScene.add(champagneRim);
+
+  const keySoftbox = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.6, 2.6),
+    new THREE.MeshBasicMaterial({ color: 0xfff8ee })
+  );
+  keySoftbox.position.set(0.22, 1.55, 3.15);
   envScene.add(keySoftbox);
 
   const warmKick = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.0, 2.3),
-    new THREE.MeshBasicMaterial({ color: 0xfbe3c2 })
+    new THREE.PlaneGeometry(2.4, 1.8),
+    new THREE.MeshBasicMaterial({ color: 0xf3c98a })
   );
-  warmKick.position.set(2.35, 0.88, -0.68);
-  warmKick.rotation.y = -0.94;
+  warmKick.position.set(2.55, 0.62, -1.05);
+  warmKick.rotation.y = -1.05;
   envScene.add(warmKick);
 
   const coolFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 2.4),
-    new THREE.MeshBasicMaterial({ color: 0xc2e2ff })
+    new THREE.PlaneGeometry(2.8, 2.0),
+    new THREE.MeshBasicMaterial({ color: 0x7eb0d8 })
   );
-  coolFill.position.set(-2.45, 0.36, -0.55);
-  coolFill.rotation.y = 0.88;
+  coolFill.position.set(-2.65, 0.22, -0.72);
+  coolFill.rotation.y = 1.02;
   envScene.add(coolFill);
 
-  const rimStripL = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.62, 2.95),
-    new THREE.MeshBasicMaterial({ color: 0xeaf6ff })
+  const negFillL = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.2, 3.4),
+    new THREE.MeshBasicMaterial({ color: 0x14181e })
   );
-  rimStripL.position.set(-3.05, 0.86, 0.46);
-  rimStripL.rotation.y = 1.26;
-  envScene.add(rimStripL);
+  negFillL.position.set(-3.35, 0.4, 0.55);
+  negFillL.rotation.y = 1.35;
+  envScene.add(negFillL);
 
-  const rimStripR = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.62, 2.95),
-    new THREE.MeshBasicMaterial({ color: 0xfff7ea })
+  const negFillR = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.8, 3.1),
+    new THREE.MeshBasicMaterial({ color: 0x171b22 })
   );
-  rimStripR.position.set(3.08, 0.68, 0.18);
-  rimStripR.rotation.y = -1.2;
-  envScene.add(rimStripR);
+  negFillR.position.set(3.42, 0.28, 0.22);
+  negFillR.rotation.y = -1.32;
+  envScene.add(negFillR);
 
-  const ceilingGlow = new THREE.Mesh(
-    new THREE.CircleGeometry(1.9, 44),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98 })
-  );
-  ceilingGlow.position.set(0, 2.62, -0.14);
-  ceilingGlow.rotation.x = Math.PI / 2;
-  envScene.add(ceilingGlow);
-
-  envScene.add(new THREE.HemisphereLight(0xffffff, 0xd8e8f8, 1.42));
+  envScene.add(new THREE.HemisphereLight(0xfff7ee, 0x3a4450, 0.85));
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(envScene, 0.042).texture;
+  const env = pmrem.fromScene(envScene, 0.018).texture;
   pmrem.dispose();
   return env;
 }
 
 function createBackdrop(scene) {
+  const cycTex = createCycloramaTexture();
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(2.35, 64),
+    new THREE.MeshPhysicalMaterial({
+      map: cycTex,
+      color: 0xeef2f6,
+      roughness: 0.82,
+      metalness: 0.02,
+      envMapIntensity: 0.35
+    })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.545;
+  scene.add(ground);
+
   const shadowTex = createSoftShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.96,
     depthWrite: false
   });
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.85), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = -0.52;
+  shadow.position.y = -0.538;
   scene.add(shadow);
-  return { shadow };
+  return { shadow, ground };
 }
 
 function makeLights(scene) {
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xd4e6f7, 1.32);
+  const hemi = new THREE.HemisphereLight(0xfff6ea, 0x6a7684, 0.72);
   scene.add(hemi);
 
-  const key = new THREE.SpotLight(0xfff8ed, 4.45, 0, 0.72, 0.46, 1.02);
-  key.position.set(2.15, 2.55, 2.85);
+  const key = new THREE.SpotLight(0xfff8ed, 6.2, 0, 0.55, 0.32, 1.05);
+  key.position.set(2.35, 2.85, 2.95);
   key.target.position.set(0.04, 0.02, 0.0);
   scene.add(key, key.target);
 
-  const skyRim = new THREE.SpotLight(0xc2e4ff, 3.35, 0, 0.76, 0.38, 1.02);
-  skyRim.position.set(-2.42, 1.68, -2.12);
-  skyRim.target.position.set(0.12, 0.06, 0.0);
+  const skyRim = new THREE.SpotLight(0xffd9a0, 4.15, 0, 0.48, 0.28, 1.05);
+  skyRim.position.set(-2.55, 1.85, -2.35);
+  skyRim.target.position.set(0.08, 0.04, 0.0);
   scene.add(skyRim, skyRim.target);
 
-  const fill = new THREE.PointLight(0xd9eeff, 2.1, 9.5, 1.75);
-  fill.position.set(-1.35, 0.48, 2.1);
+  const fill = new THREE.PointLight(0xc8e4ff, 1.45, 9.5, 1.85);
+  fill.position.set(-1.55, 0.42, 2.25);
   scene.add(fill);
 
-  const warmAccent = new THREE.PointLight(0xffe1b8, 1.35, 7.2, 1.9);
-  warmAccent.position.set(1.24, -0.18, 1.56);
+  const warmAccent = new THREE.PointLight(0xffd7a0, 1.85, 7.2, 1.7);
+  warmAccent.position.set(1.38, 0.12, 1.42);
   scene.add(warmAccent);
 
-  const bounce = new THREE.PointLight(0xf3f9ff, 0.95, 6.2, 2.0);
+  const bounce = new THREE.PointLight(0xeef3f8, 0.72, 6.2, 2.0);
   bounce.position.set(0, -0.92, 1.15);
   scene.add(bounce);
 }
@@ -1049,7 +1196,10 @@ function tunePreviewMaterials(root, renderer) {
       : [];
     mats.forEach((mat) => {
       if (!mat) return;
-      if (typeof mat.envMapIntensity === 'number') mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.18);
+      if (typeof mat.envMapIntensity === 'number') {
+        const metalish = (mat.metalness || 0) > 0.45 || (mat.clearcoat || 0) > 0.6;
+        mat.envMapIntensity = Math.max(mat.envMapIntensity, metalish ? 1.62 : 1.28);
+      }
       for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'alphaMap', 'emissiveMap']) {
         const tex = mat[key];
         if (tex && typeof tex.anisotropy === 'number' && tex.anisotropy < maxAnisotropy) {
@@ -1081,6 +1231,7 @@ function updateBackdrop(backdrop, desc, built, normalized) {
   const shadowW = THREE.MathUtils.clamp(footprint * stretch, 0.84, 2.15);
   const shadowH = shadowW * (desc.family === 'rod' ? 0.38 : 0.56);
   backdrop.shadow.scale.set(shadowW, shadowH, 1);
+  if (backdrop.ground) backdrop.ground.scale.set(Math.max(1.15, shadowW * 0.92), Math.max(1.15, shadowW * 0.92), 1);
 }
 
 function addSoftLine(group, from, to, color = 0x5280ac, opacity = 0.78) {
@@ -1297,35 +1448,91 @@ function makeScallop() {
   return g;
 }
 
+function makeStudioBaitDish(kind = 'celadon') {
+  const g = new THREE.Group();
+  const isIce = kind === 'ice';
+  const bowlMat = new THREE.MeshPhysicalMaterial({
+    color: isIce ? 0xe8f2f8 : 0x8fbfa8,
+    roughness: isIce ? 0.08 : 0.22,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+    metalness: isIce ? 0.04 : 0.08,
+    envMapIntensity: 1.2
+  });
+  const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.46), bowlMat);
+  bowl.scale.set(1.18, 0.38, 1.18);
+  bowl.position.y = -0.12;
+  g.add(bowl);
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.05, 20), bowlMat);
+  foot.position.y = -0.26;
+  g.add(foot);
+  const bedMat = new THREE.MeshPhysicalMaterial({
+    color: isIce ? 0xf4fbff : 0xd7c4a2,
+    roughness: isIce ? 0.10 : 0.48,
+    clearcoat: isIce ? 1 : 0.35,
+    transparent: isIce,
+    opacity: isIce ? 0.86 : 1,
+    transmission: isIce ? 0.22 : 0,
+    thickness: isIce ? 0.08 : 0
+  });
+  applyOptionalCustomStem(bedMat, 'map', isIce ? 'cook_ice_crushed_shaved_crystal_bed_uv' : 'cook_endgrain_butcher_block_wet', {
+    repeat: [1, 1], srgb: true
+  });
+  if (isIce) {
+    bedMat.normalMap = customNormalTex('cook_ice_crushed_crystal_normal_map', { repeat: [1, 1] });
+    bedMat.normalScale = new THREE.Vector2(0.45, 0.45);
+  }
+  const bed = new THREE.Mesh(new THREE.CircleGeometry(0.34, 28), bedMat);
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.y = -0.02;
+  g.add(bed);
+  return g;
+}
+
+function presentOnStudioDish(content, kind = 'celadon') {
+  const g = new THREE.Group();
+  g.add(makeStudioBaitDish(kind));
+  if (content) {
+    content.position.y += 0.08;
+    content.scale.multiplyScalar(0.82);
+    g.add(content);
+  }
+  return g;
+}
+
 function makeBaitObject(baitId) {
-  if (baitId === 'worm') return makeWormGroup(3);
-  if (baitId === 'red') return makeBloodworms();
-  if (baitId === 'dough') return makeDoughBall();
-  if (baitId === 'corn') {
-    const g = new THREE.Group();
+  if (baitId === 'bucket') return makeBucketWithContents('live');
+  let content = null;
+  let dish = 'celadon';
+  if (baitId === 'worm') content = makeWormGroup(3);
+  else if (baitId === 'red') content = makeBloodworms();
+  else if (baitId === 'dough') content = makeDoughBall();
+  else if (baitId === 'corn') {
+    content = new THREE.Group();
     for (const [x, y, z] of [[-0.12, 0.03, 0], [0.12, -0.03, 0.04], [0.02, 0.12, -0.04]]) {
       const k = makeCornKernel();
       k.position.set(x, y, z);
       k.rotation.set(y * 2.6, x * 1.8, z * 4.2);
-      g.add(k);
+      content.add(k);
     }
-    return g;
-  }
-  if (baitId === 'prawn') return makePrawn();
-  if (baitId === 'crab') return makeCrab();
-  if (baitId === 'squid') return makeSquid();
-  if (baitId === 'scallop') return makeScallop();
-  if (baitId === 'bucket') return makeBucketWithContents('live');
-  return makeSimpleFishBody(0xc5d5e4, 0xfcfdff);
+  } else if (baitId === 'prawn') { content = makePrawn(); dish = 'ice'; }
+  else if (baitId === 'crab') { content = makeCrab(); dish = 'ice'; }
+  else if (baitId === 'squid') { content = makeSquid(); dish = 'ice'; }
+  else if (baitId === 'scallop') { content = makeScallop(); dish = 'ice'; }
+  else content = makeSimpleFishBody(0xc5d5e4, 0xfcfdff);
+  return presentOnStudioDish(content, dish);
 }
 
 function addFloatRig(skinId, hookScale = 0.78, hookMeta = {}) {
   const g = new THREE.Group();
   const fl = createFloat(skinId);
-  fl.rotation.z = 0.12;
-  fl.rotation.y = -0.5;
-  fl.position.set(0, 0.06, 0);
-  g.add(fl);
+  const flObj = fl && fl.group ? fl.group : fl;
+  if (flObj) {
+    flObj.rotation.z = 0.12;
+    flObj.rotation.y = -0.5;
+    flObj.position.set(0, 0.06, 0);
+    g.add(flObj);
+  }
   addSoftLine(g, new THREE.Vector3(0, 0.84, 0), new THREE.Vector3(0, 0.18, 0), 0x4c7aa6, 0.78);
   addSoftLine(g, new THREE.Vector3(0, -0.16, 0), new THREE.Vector3(0, -0.54, 0), 0x5886b2, 0.74);
   const hk = buildHookObject(hookMeta, hookScale);
@@ -1575,19 +1782,30 @@ function computeFrameSize(size, info) {
 }
 
 function createStudio(renderer) {
+  let auxGL = null;
+  let activeGL = renderer;
+  let studioReady = false;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.01, 20);
   camera.position.set(0.98, 0.56, 2.48);
   camera.lookAt(0, 0, 0);
-  scene.background = createCycloramaTexture() || new THREE.Color(0xebf0f5);
-  scene.environment = createEnvironmentMap(renderer);
   const hero = new THREE.Group();
   scene.add(hero);
-  const backdrop = createBackdrop(scene);
-  makeLights(scene);
+  let backdrop = null;
+
+  function ensureStudioReady() {
+    if (studioReady) return;
+    studioReady = true;
+    auxGL = getSharedAuxRenderer();
+    activeGL = auxGL || renderer;
+    scene.background = createCycloramaTexture() || new THREE.Color(0xebf0f5);
+    scene.environment = createEnvironmentMap(activeGL);
+    backdrop = createBackdrop(scene);
+    makeLights(scene);
+  }
 
   const thumbCache = new Map();
-  const thumbSettled = new Set();
+  const rigCache = new Map();
   let work = Promise.resolve();
   let rt = null;
   let pixelBuffer = null;
@@ -1609,26 +1827,104 @@ function createStudio(renderer) {
     return rt;
   }
 
-  function withHero(desc, apply) {
-    hero.clear();
+  function getCachedHeroRig(desc) {
+    ensureStudioReady();
+    const key = `${desc.family || ''}|${desc.key || ''}|${desc.title || ''}`;
+    let entry = rigCache.get(key);
+    if (entry) {
+      rigCache.delete(key);
+      rigCache.set(key, entry);
+      return entry;
+    }
     const built = buildDescriptorObject(desc);
     const normalized = normalizeObject(built);
-    tunePreviewMaterials(normalized.wrap, renderer);
+    tunePreviewMaterials(normalized.wrap, activeGL);
+    entry = { key, built, normalized, compiled: false, compilePromise: null };
+    if (rigCache.size >= 14) {
+      const oldestKey = rigCache.keys().next().value;
+      const oldest = rigCache.get(oldestKey);
+      rigCache.delete(oldestKey);
+      if (oldest && oldest.normalized && oldest.normalized.wrap) {
+        disposePreviewObject(oldest.normalized.wrap);
+      }
+    }
+    rigCache.set(key, entry);
+    return entry;
+  }
+
+  function ensureRigCompiledAsync(desc) {
+    ensureStudioReady();
+    const entry = getCachedHeroRig(desc);
+    if (entry.compiled || !auxGL || typeof auxGL.compile !== 'function' || !auxGL.properties) {
+      entry.compiled = true;
+      return Promise.resolve(entry);
+    }
+    if (entry.compilePromise) return entry.compilePromise;
+    let mats = null;
+    hero.clear();
+    updateBackdrop(backdrop, desc, entry.built, entry.normalized);
+    hero.add(entry.normalized.wrap);
+    try {
+      mats = auxGL.compile(scene, camera);
+    } catch (_) {
+      mats = null;
+    }
+    hero.clear();
+    if (!mats || mats.size === 0) {
+      entry.compiled = true;
+      return Promise.resolve(entry);
+    }
+    const t0 = performance.now();
+    entry.compilePromise = new Promise((resolve) => {
+      const poll = () => {
+        if ((performance.now() - t0) >= 240) {
+          mats.clear();
+          entry.compiled = true;
+          entry.compilePromise = null;
+          resolve(entry);
+          return;
+        }
+        mats.forEach((m) => {
+          const mp = auxGL.properties.get(m);
+          const prog = mp && mp.currentProgram;
+          if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
+            mats.delete(m);
+          }
+        });
+        if (mats.size === 0) {
+          entry.compiled = true;
+          entry.compilePromise = null;
+          resolve(entry);
+          return;
+        }
+        setTimeout(poll, 10);
+      };
+      poll();
+    });
+    return entry.compilePromise;
+  }
+
+  function withHero(desc, apply) {
+    ensureStudioReady();
+    hero.clear();
+    const { built, normalized } = getCachedHeroRig(desc);
     updateBackdrop(backdrop, desc, built, normalized);
     hero.add(normalized.wrap);
     hero.rotation.set(...(built.baseRotation || [0, 0, 0]));
     apply(hero, built, normalized);
     hero.clear();
-    disposePreviewObject(normalized.wrap);
   }
 
-  function renderInto(width, height, desc, rotation = null, mode = 'stage', opts = {}) {
-    const target = ensureTarget(width, height);
-    const prevTarget = renderer.getRenderTarget();
-    const prevAutoClear = renderer.autoClear;
-    const prevClear = renderer.getClearColor(COLOR.clone());
-    const prevAlpha = renderer.getClearAlpha();
-    const aspect = width / Math.max(1, height);
+  function renderToCanvas(width, height, desc, rotation = null, mode = 'stage', opts = {}, outCanvas = null) {
+    const w = Math.max(8, Math.round(width));
+    const h = Math.max(8, Math.round(height));
+    const cvs = outCanvas || document.createElement('canvas');
+    if (cvs.width !== w) cvs.width = w;
+    if (cvs.height !== h) cvs.height = h;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return cvs;
+
+    const aspect = w / Math.max(1, h);
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
 
@@ -1668,44 +1964,57 @@ function createStudio(renderer) {
       camera.far = Math.max(12, distance + radius * 5.2);
       camera.lookAt(LOOK);
       camera.updateProjectionMatrix();
-      renderer.autoClear = true;
-      renderer.setRenderTarget(target);
-      renderer.setClearColor(0xebf0f5, 1);
-      renderer.clear(true, true, true);
-      renderer.render(scene, camera);
-      renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixelBuffer);
-      renderer.setRenderTarget(prevTarget);
-      renderer.setClearColor(prevClear, prevAlpha);
-      renderer.autoClear = prevAutoClear;
-    });
-    return target;
-  }
 
-  function pixelDataToCanvas(width, height, canvas) {
-    const cvs = canvas || document.createElement('canvas');
-    cvs.width = width;
-    cvs.height = height;
-    const ctx = cvs.getContext('2d');
-    if (!ctx) return cvs;
-    imgData = imgData && imgData.width === width && imgData.height === height ? imgData : ctx.createImageData(width, height);
-    const out = imgData.data;
-    for (let y = 0; y < height; y++) {
-      const srcY = height - 1 - y;
-      for (let x = 0; x < width; x++) {
-        const src = (srcY * width + x) * 4;
-        const dst = (y * width + x) * 4;
-        out[dst] = pixelBuffer[src];
-        out[dst + 1] = pixelBuffer[src + 1];
-        out[dst + 2] = pixelBuffer[src + 2];
-        out[dst + 3] = pixelBuffer[src + 3];
+      if (auxGL) {
+        if (auxGL.domElement.width !== w || auxGL.domElement.height !== h) {
+          auxGL.setSize(w, h, false);
+        }
+        auxGL.autoClear = true;
+        auxGL.setClearColor(0xebf0f5, 1);
+        auxGL.clear(true, true, true);
+        auxGL.render(scene, camera);
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(auxGL.domElement, 0, 0, w, h);
+        return;
       }
-    }
-    ctx.putImageData(imgData, 0, 0);
+
+      const target = ensureTarget(w, h);
+      const prevTarget = activeGL.getRenderTarget();
+      const prevAutoClear = activeGL.autoClear;
+      const prevClear = activeGL.getClearColor(COLOR.clone());
+      const prevAlpha = activeGL.getClearAlpha();
+      activeGL.autoClear = true;
+      activeGL.setRenderTarget(target);
+      activeGL.setClearColor(0xebf0f5, 1);
+      activeGL.clear(true, true, true);
+      activeGL.render(scene, camera);
+      activeGL.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixelBuffer);
+      activeGL.setRenderTarget(prevTarget);
+      activeGL.setClearColor(prevClear, prevAlpha);
+      activeGL.autoClear = prevAutoClear;
+
+      imgData = imgData && imgData.width === w && imgData.height === h ? imgData : ctx.createImageData(w, h);
+      const out = imgData.data;
+      const rowStride = w * 4;
+      for (let y = 0; y < h; y++) {
+        const srcOff = (h - 1 - y) * rowStride;
+        out.set(pixelBuffer.subarray(srcOff, srcOff + rowStride), y * rowStride);
+      }
+      ctx.putImageData(imgData, 0, 0);
+    });
     return cvs;
   }
 
+  const nextThumbFrame = () => new Promise((resolve) => {
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+      window.requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+
   function queue(task) {
-    work = work.then(task, task);
+    work = work.then(nextThumbFrame, nextThumbFrame).then(task, task);
     return work;
   }
 
@@ -1713,23 +2022,33 @@ function createStudio(renderer) {
     return `${desc.key || desc.title || desc.family}:${width}x${height}`;
   }
 
-  function renderThumb(desc, width = 300, height = 168, force = false) {
+  function renderThumb(desc, width = 300, height = 168, force = false, isAlive = null) {
     const key = thumbKeyFor(desc, width, height);
     if (!force && thumbCache.has(key)) return Promise.resolve(thumbCache.get(key));
-    return queue(() => {
-      const ss = desc && desc.family === 'fly' ? 3.15 : desc && desc.family === 'rod' ? 2.95 : 2.7;
-      const target = renderInto(Math.round(width * ss), Math.round(height * ss), desc, null, 'thumb');
-      const hires = pixelDataToCanvas(target.width, target.height);
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(hires, 0, 0, width, height);
+    return queue(async () => {
+      if (!force && thumbCache.has(key)) return thumbCache.get(key);
+      if (typeof isAlive === 'function' && !isAlive()) return '';
+      await ensureRigCompiledAsync(desc);
+      if (typeof isAlive === 'function' && !isAlive()) return '';
+      await nextThumbFrame();
+      if (typeof isAlive === 'function' && !isAlive()) return '';
+      const canvas = renderToCanvas(Math.round(width * 1.5), Math.round(height * 1.5), desc, null, 'thumb');
+      if (typeof canvas.toBlob === 'function' && typeof URL !== 'undefined' && URL.createObjectURL) {
+        return new Promise((resolve) => {
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              const fallback = canvas.toDataURL('image/jpeg', 0.86);
+              thumbCache.set(key, fallback);
+              resolve(fallback);
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            thumbCache.set(key, url);
+            resolve(url);
+          }, 'image/jpeg', 0.86);
+        });
       }
-      const url = canvas.toDataURL('image/png');
+      const url = canvas.toDataURL('image/jpeg', 0.86);
       thumbCache.set(key, url);
       return url;
     });
@@ -1746,20 +2065,9 @@ function createStudio(renderer) {
     img.loading = 'lazy';
     img.className = 'arm-gear-art';
     host.append(img);
-    const key = thumbKeyFor(desc, 300, 168);
-    const applyUrl = (url) => {
+    renderThumb(desc, 300, 168, false, () => img.isConnected).then((url) => {
       if (img.isConnected && url) img.src = url;
-    };
-    renderThumb(desc, 300, 168).then(applyUrl).catch(() => {});
-    if (!thumbSettled.has(key) && typeof window !== 'undefined') {
-      thumbSettled.add(key);
-      [220, 980].forEach((delay) => {
-        window.setTimeout(() => {
-          if (!img.isConnected) return;
-          renderThumb(desc, 300, 168, true).then(applyUrl).catch(() => {});
-        }, delay);
-      });
-    }
+    }).catch(() => {});
   }
 
   function mountStage(host, initialDesc) {
@@ -1792,28 +2100,43 @@ function createStudio(renderer) {
       resizeObserver: null
     };
 
+    const _euler = new THREE.Euler();
+    let paintQueued = false;
+
     function fitCanvas() {
       const w = Math.max(160, Math.round(host.clientWidth || 160));
       const h = Math.max(84, Math.round(host.clientHeight || 84));
-      const dpr = Math.max(2, Math.min(2.5, (typeof window !== 'undefined' && window.devicePixelRatio) || 2));
-      state.canvas.width = w * dpr;
-      state.canvas.height = h * dpr;
+      const dpr = Math.max(1.25, Math.min(1.75, (typeof window !== 'undefined' && window.devicePixelRatio) || 1.5));
+      state.canvas.width = Math.round(w * dpr);
+      state.canvas.height = Math.round(h * dpr);
     }
 
     function paint() {
-      if (!state.desc || state.view !== '3d') return;
-      queue(() => {
-        if (!canvas.isConnected || state.view !== '3d') return;
-        const target = renderInto(
+      if (!state.desc || state.view !== '3d' || paintQueued) return;
+      paintQueued = true;
+      window.requestAnimationFrame(() => {
+        paintQueued = false;
+        if (!canvas.isConnected || state.view !== '3d' || !state.desc) return;
+        const targetDesc = state.desc;
+        ensureStudioReady();
+        const entry = getCachedHeroRig(targetDesc);
+        if (!entry.compiled && auxGL) {
+          ensureRigCompiledAsync(targetDesc).then(() => {
+            if (canvas.isConnected && state.view === '3d' && state.desc === targetDesc) paint();
+          });
+          return;
+        }
+        _euler.set(state.pitch, state.yaw, 0);
+        renderToCanvas(
           state.canvas.width,
           state.canvas.height,
-          state.desc,
-          new THREE.Euler(state.pitch, state.yaw, 0),
+          targetDesc,
+          _euler,
           'stage',
-          { zoom: state.zoom }
+          { zoom: state.zoom },
+          state.canvas
         );
-        pixelDataToCanvas(target.width, target.height, state.canvas);
-      }).catch(() => {});
+      });
     }
 
     function tick(ts) {

@@ -347,6 +347,18 @@ button.chip:hover { transform: translateY(-1px) scale(1.015); background: var(--
 #tl.lean3 #where .chips .chip:nth-child(n+3) { display: none; }
 /* on a phone, a fish on the line is the only thing happening: the dock steps out of the way */
 #hud.narrow.fighting #rail, #hud.narrow.fighting #railmore { display: none; }
+@media (hover: hover) and (min-width: 900px) {
+  #hud.hud-focus-cast #tl,
+  #hud.hud-focus-cast #rail {
+    opacity: 0.66;
+    transition: opacity 0.28s ease;
+  }
+  #hud.hud-focus-cast #tl:hover,
+  #hud.hud-focus-cast #rail:hover,
+  #hud.hud-focus-cast #tl:focus-within,
+  #hud.hud-focus-cast #rail:focus-within,
+  #hud.hud-focus-cast:has(#cond.open) #tl { opacity: 1; }
+}
 #pipLabel.shy { opacity: 0 !important; }
 
 /* top right: the purse, one quiet pill; a full-width row on a narrow screen */

@@ -39,7 +39,12 @@ export const OPTIONAL_CUSTOM_PNG_STEMS = new Set([
   'buff_emblem_calm_float_premium', 'buff_emblem_scale_balance_premium', 'buff_emblem_wealth_bounty_premium',
   'buff_emblem_precision_strike_premium', 'buff_emblem_power_pump_premium', 'buff_emblem_night_feast_premium',
   'buff_emblem_sea_luck_premium',
-  'net_mesh_clear_silicone_honeycomb_cutout'
+  'net_mesh_clear_silicone_honeycomb_cutout',
+  // Pack 17: species fin cutouts (true #000000 black bg, customCutoutAlphaTex)
+  'fish_fin_caudal_forked_carp_cutout',
+  'fish_fin_caudal_speckled_trout_grouper_cutout',
+  'fish_fin_caudal_pelagic_lunate_sickle_cutout',
+  'fish_fin_pectoral_gossamer_fan_cutout'
 ]);
 export const KNOWN_PNG_ASSETS = OPTIONAL_CUSTOM_PNG_STEMS;
 
@@ -1182,6 +1187,10 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'dish_card_xiangjianxia', 'dish_card_zha', 'eva_camo_foam_grip', 'fish_belly_pearlescent_ventral',
   'fish_eye_gold_iris_crystalline', 'fish_fin_membrane_rays', 'fish_mouth_palate_cartilage',
   'fish_operculum_gill_plate', 'fish_scales_normal_diamond', 'float_peacock_quill_body', 'float_tail_fluorescent_segments',
+  'fish_mouth_cyprinid_protrusible_lips_uv', 'fish_mouth_predator_toothed_jaw_gill_uv',
+  'fish_head_operculum_nacreous_cheek_uv', 'fish_mouth_lips_palate_normal_map',
+  'fish_eye_iris_koi_carp_rubygold', 'fish_eye_iris_pelagic_silver_sapphire',
+  'fish_eye_iris_predator_emerald_amber', 'fish_head_operculum_sensory_pores_normal_map',
   'floating_duckweed_carpet',
   'fly_peacock_herl_dubbing', 'fly_reel_perforated_face', 'foliage_bamboo_leaves_cutout', 'foliage_lotus_pad_veined',
   'foliage_reed_plume_cutout', 'foliage_underwater_vallisneria_cutout', 'foliage_willow_branch_cutout',
@@ -1272,7 +1281,8 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'gear_bait_live_crystal_shrimp', 'gear_bait_live_silver_sardine_mackerel', 'gear_bait_live_freshwater_loach_minnow',
   'gear_bait_market_seafood_ice_trio', 'gear_chum_artisan_grain_pellets',
   'gear_trident_tigold_carbon', 'gear_landing_silicone_cradle_net', 'gear_landing_316_marine_hook_pole',
-  'hook_forged_gold_platinum_wire_uv', 'tackle_snell_knot_crimson_gold_whip_uv',
+  'hook_forged_gold_platinum_wire_uv', 'hook_forged_flatbend_microbarb_normal_map',
+  'tackle_snell_knot_crimson_gold_whip_uv',
   'tackle_snell_knot_whip_normal_map',
   'tackle_barrel_swivel_brass_stainless_uv', 'tackle_sinker_rolled_copper_leadsheet_uv',
   'tackle_spacebean_translucent_silicone_uv', 'tackle_terminal_rig_swivel_leadsheet_normal_map',
@@ -1418,6 +1428,127 @@ export function hasOptionalCustomStem(stem) {
 
 if (typeof globalThis !== 'undefined' && Array.isArray(globalThis.__SLIMSHI_OPTIONAL_CUSTOM_STEMS)) {
   registerOptionalCustomStem(globalThis.__SLIMSHI_OPTIONAL_CUSTOM_STEMS);
+}
+
+/* Pack Pet1~3: portraits + fur UVs + fur normal. Registered on the allowlist so they
+   auto-upgrade when the owner drops the JPEGs in, without packing as required assets. */
+export const PET_OPTIONAL_STEMS = [
+  'pet_card_shiba_lifebuoy', 'pet_card_calico_cat_omamori', 'pet_card_corgi_honey_scarf',
+  'pet_card_orange_tabby_strawhat', 'pet_card_samoyed_snow_scarf', 'pet_card_siamese_ragdoll_sapphire',
+  'pet_fur_calico_tricolor_seamless_uv', 'pet_fur_ginger_mackerel_tabby_uv',
+  'pet_fur_corgi_sable_fawn_uv', 'pet_fur_samoyed_cloud_white_uv', 'pet_fur_siamese_cream_seal_uv',
+  'pet_fur_plush_shortcoat_normal_map'
+];
+/* Do not allowlist these until the JPEGs exist on disk — otherwise TextureLoader 404s
+   on every pet spawn. applyOptionalCustomStem still upgrades automatically the moment
+   they are added to OPTIONAL_CUSTOM_STEMS after Pack Pet1~3 is dropped in. */
+
+const PET_FUR_CANVAS = new Map();
+function petSeeded(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+function paintPetFur(ctx, w, h, kind) {
+  const rnd = petSeeded(kind === 'calico' ? 91 : kind === 'ginger' ? 44 : kind === 'corgi' ? 17 : kind === 'samoyed' ? 62 : kind === 'siamese' ? 28 : kind === 'normal' ? 7 : 13);
+  const speckle = (n, a, b, alpha) => {
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = `rgba(${a},${b},${Math.round((a + b) * 0.18)},${alpha * rnd()})`;
+      ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2.2, 1 + rnd() * 1.6);
+    }
+  };
+  if (kind === 'normal') {
+    ctx.fillStyle = '#8080ff';
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 2) {
+      const dir = Math.sin(y * 0.11) * 0.35;
+      for (let x = 0; x < w; x += 3) {
+        const nx = 128 + Math.round(Math.sin(x * 0.17 + dir) * 10);
+        const ny = 128 + Math.round(Math.cos(y * 0.19 + x * 0.04) * 8);
+        ctx.fillStyle = `rgb(${nx},${ny},255)`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+    return;
+  }
+  if (kind === 'calico') {
+    ctx.fillStyle = '#f6f0e8'; ctx.fillRect(0, 0, w, h);
+    const blobs = [[0.22, 0.28, 0.24, '#e39a4a'], [0.68, 0.22, 0.2, '#d4782c'], [0.55, 0.62, 0.26, '#2a2422'], [0.18, 0.7, 0.18, '#1c1816'], [0.8, 0.72, 0.16, '#c96a28']];
+    for (const [cx, cy, rad, col] of blobs) {
+      const g = ctx.createRadialGradient(cx * w, cy * h, 2, cx * w, cy * h, rad * w);
+      g.addColorStop(0, col); g.addColorStop(1, 'rgba(246,240,232,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    }
+    speckle(4200, 210, 150, 0.18);
+    return;
+  }
+  if (kind === 'ginger') {
+    ctx.fillStyle = '#e8a24a'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(176,86,22,0.55)'; ctx.lineWidth = 7;
+    for (let i = 0; i < 9; i++) {
+      const x0 = (i / 9) * w;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.quadraticCurveTo(x0 + 18, h * 0.5, x0 - 8, h);
+      ctx.stroke();
+    }
+    speckle(3800, 255, 180, 0.16);
+    return;
+  }
+  if (kind === 'corgi') {
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#e8b15a'); g.addColorStop(0.55, '#d4923a'); g.addColorStop(1, '#f3d7a4');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    speckle(3600, 240, 190, 0.14);
+    return;
+  }
+  if (kind === 'samoyed') {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#f0ebe3');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    speckle(2800, 230, 220, 0.1);
+    return;
+  }
+  if (kind === 'siamese') {
+    ctx.fillStyle = '#f0e0c8'; ctx.fillRect(0, 0, w, h);
+    speckle(3200, 210, 170, 0.12);
+    return;
+  }
+  ctx.fillStyle = '#c97a3a'; ctx.fillRect(0, 0, w, h);
+  const ug = ctx.createRadialGradient(w * 0.5, h * 0.7, 8, w * 0.5, h * 0.7, w * 0.55);
+  ug.addColorStop(0, '#f2e6d0'); ug.addColorStop(1, 'rgba(201,122,58,0)');
+  ctx.fillStyle = ug; ctx.fillRect(0, 0, w, h);
+  speckle(4000, 160, 80, 0.16);
+}
+
+export function petFurCanvasTex(kind = 'shiba') {
+  const key = String(kind || 'shiba');
+  if (PET_FUR_CANVAS.has(key)) return PET_FUR_CANVAS.get(key);
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  paintPetFur(c.getContext('2d'), 256, 256, key);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = key === 'normal' ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  t.userData.shared = true;
+  PET_FUR_CANVAS.set(key, t);
+  return t;
+}
+
+export function petCardCanvasUrl(kind = 'shiba') {
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 200;
+  const x = c.getContext('2d');
+  const bg = { shiba: '#f3d5a8', calico: '#f7efe6', corgi: '#f6e1b8', ginger: '#f4c07a', orangecat: '#f4c07a', samoyed: '#eef4fa', siamese: '#ebe0d2' };
+  x.fillStyle = bg[kind] || '#f0e6d8';
+  x.fillRect(0, 0, 320, 200);
+  paintPetFur(x, 320, 200, kind === 'orangecat' ? 'ginger' : kind);
+  x.fillStyle = 'rgba(255,255,255,0.22)';
+  x.beginPath(); x.ellipse(160, 118, 78, 62, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = 'rgba(40,28,16,0.55)';
+  x.beginPath(); x.ellipse(160, 108, 36, 32, 0, 0, Math.PI * 2); x.fill();
+  return c.toDataURL('image/png');
 }
 
 function stemUrl(stem) {
@@ -1990,7 +2121,19 @@ export const FISH_SKIN_MAP = {
 export const FISH_ANATOMY_MAPS = {
   finMembrane: 'fish_fin_membrane_rays_slimshi.jpg',
   operculum: 'fish_operculum_gill_plate_slimshi.jpg',
-  mouthPalate: 'fish_mouth_palate_cartilage_slimshi.jpg'
+  mouthPalate: 'fish_mouth_palate_cartilage_slimshi.jpg',
+  finCaudalCarp: 'fish_fin_caudal_forked_carp_cutout_slimshi.png',
+  finCaudalTrout: 'fish_fin_caudal_speckled_trout_grouper_cutout_slimshi.png',
+  finCaudalPelagic: 'fish_fin_caudal_pelagic_lunate_sickle_cutout_slimshi.png',
+  finPectoralGossamer: 'fish_fin_pectoral_gossamer_fan_cutout_slimshi.png',
+  mouthCyprinid: 'fish_mouth_cyprinid_protrusible_lips_uv_slimshi.jpg',
+  mouthPredator: 'fish_mouth_predator_toothed_jaw_gill_uv_slimshi.jpg',
+  operculumNacre: 'fish_head_operculum_nacreous_cheek_uv_slimshi.jpg',
+  mouthPalateNormal: 'fish_mouth_lips_palate_normal_map_slimshi.jpg',
+  irisKoiGold: 'fish_eye_iris_koi_carp_rubygold_slimshi.jpg',
+  irisPelagic: 'fish_eye_iris_pelagic_silver_sapphire_slimshi.jpg',
+  irisPredator: 'fish_eye_iris_predator_emerald_amber_slimshi.jpg',
+  operculumPoresNormal: 'fish_head_operculum_sensory_pores_normal_map_slimshi.jpg'
 };
 
 /* Back-lit semi-translucent fin membrane with dichotomous bony rays & clean decontaminated RGBA alpha */
@@ -2001,6 +2144,20 @@ export function fishFinMembraneTex(opts = {}) {
     high: 36,
     chromaWeight: 0.45,
     translucency: 0.24,
+    clampEdge: true,
+    fallbackKind: 'fin',
+    ...opts
+  });
+}
+
+/* Pack 17 species fin cutouts: gossamer-rayed RGBA with true black-bg decontamination */
+export function fishSpeciesFinCutoutTex(stem, opts = {}) {
+  return customCutoutAlphaTex(stem, {
+    size: 512,
+    low: 6,
+    high: 28,
+    chromaWeight: 0.42,
+    translucency: 0.26,
     clampEdge: true,
     fallbackKind: 'fin',
     ...opts

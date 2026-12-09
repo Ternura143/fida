@@ -2922,9 +2922,10 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
 
     const visual = h('div', { class: 'arm-gear-visual' });
     if (preview) {
-      previewStudio.attachThumbnail(visual, preview);
       if (preview.coutureUrl) {
         syncCoutureImgInHost(visual, preview.coutureUrl, 'img.arm-gear-art', 'arm-gear-art', preview.title || String(title || ''));
+      } else {
+        previewStudio.attachThumbnail(visual, preview);
       }
     }
     if (visualStatus === 'equipped') {
@@ -4614,7 +4615,9 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
         })));
     }
 
+    let paintAllToken = 0;
     function paint({ preserveScroll = true } = {}) {
+      const myPaintToken = ++paintAllToken;
       const savedScrollTop = scrollBox ? scrollBox.scrollTop : 0;
       const savedSplitScrollTop = splitWrap ? splitWrap.scrollTop : 0;
       cat = normalizeWorkbenchCategory(targetMode, cat);
@@ -4650,11 +4653,27 @@ export function openArmory(ui, game, opts = {}, initialCat = '') {
       const step3Cat = rigStepCategoryForMode(targetMode);
       if (cat === 'all') {
         renderRodsSection(sectionsHost);
-        renderLinesAndReelsSection(sectionsHost);
-        if (step3Cat === 'lures') renderLuresAndFliesSection(sectionsHost);
-        else renderHooksAndFloatSection(sectionsHost);
-        renderBaitsAndBucketSection(sectionsHost);
-        renderLandingGearSection(sectionsHost);
+        window.requestAnimationFrame(() => {
+          if (myPaintToken !== paintAllToken || !sectionsHost.isConnected) return;
+          renderLinesAndReelsSection(sectionsHost);
+          if (searchQuery) applySearchFilter();
+          window.requestAnimationFrame(() => {
+            if (myPaintToken !== paintAllToken || !sectionsHost.isConnected) return;
+            if (step3Cat === 'lures') renderLuresAndFliesSection(sectionsHost);
+            else renderHooksAndFloatSection(sectionsHost);
+            if (searchQuery) applySearchFilter();
+            window.requestAnimationFrame(() => {
+              if (myPaintToken !== paintAllToken || !sectionsHost.isConnected) return;
+              renderBaitsAndBucketSection(sectionsHost);
+              renderLandingGearSection(sectionsHost);
+              if (searchQuery) applySearchFilter();
+              if (preserveScroll) {
+                if (scrollBox) scrollBox.scrollTop = savedScrollTop;
+                if (splitWrap && savedSplitScrollTop) splitWrap.scrollTop = savedSplitScrollTop;
+              }
+            });
+          });
+        });
       } else if (cat === 'rods') {
         renderRodsSection(sectionsHost);
       } else if (cat === 'lines') {
