@@ -1901,8 +1901,9 @@ function finTexture(color, alpha, spiny = false, edge = false, cutStem = null) {
   return t;
 }
 
-function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
-  const key = `eye-${gold}-${irisStemOverride || 'base'}`;
+function eyeTexture(gold = '#c9a040', irisStemOverride = null, lookId = '') {
+  const variant = lookId || (gold === '#c8d8c0' ? 'glass' : 'base');
+  const key = `eye-${gold}-${irisStemOverride || 'base'}-${variant}`;
   if (skinCache.has(key)) return skinCache.get(key);
   const S = 256;
   const c = document.createElement('canvas'); c.width = c.height = S;
@@ -1912,7 +1913,31 @@ function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
   const hiC = baseC.clone().lerp(new THREE.Color('#fff6d2'), 0.46);
   const greenC = baseC.clone().lerp(new THREE.Color('#7ec4a0'), 0.34);
   const deepC = baseC.clone().multiplyScalar(0.42);
+  const glassEye = lookId === 'walleye' || gold === '#c8d8c0';
+  const tapGold = glassEye ? new THREE.Color('#d9cb74') : hiC.clone().lerp(new THREE.Color('#f1d57d'), 0.45);
+  const tapOlive = glassEye ? new THREE.Color('#748b4e') : greenC.clone().lerp(new THREE.Color('#94d0ae'), 0.2);
   const hex = (col) => `#${col.getHexString()}`;
+  const paintVelvetPupil = () => {
+    const velvet = g.createRadialGradient(S * 0.494, S * 0.496, 0, S * 0.506, S * 0.5, S * 0.112);
+    velvet.addColorStop(0, 'rgba(0,0,0,0.98)');
+    velvet.addColorStop(0.55, 'rgba(1,2,6,0.94)');
+    velvet.addColorStop(1, 'rgba(2,4,10,0)');
+    g.fillStyle = velvet;
+    g.beginPath(); g.ellipse(S * 0.506, S * 0.5, S * 0.112, S * 0.104, 0.12, 0, Math.PI * 2); g.fill();
+  };
+  const paintRetroSheen = () => {
+    const tap = g.createRadialGradient(S * 0.58, S * 0.47, 0, S * 0.55, S * 0.5, S * 0.22);
+    tap.addColorStop(0, `rgba(${Math.round(tapGold.r * 255)},${Math.round(tapGold.g * 255)},${Math.round(tapGold.b * 255)},${glassEye ? '0.44' : '0.18'})`);
+    tap.addColorStop(0.58, `rgba(${Math.round(tapOlive.r * 255)},${Math.round(tapOlive.g * 255)},${Math.round(tapOlive.b * 255)},${glassEye ? '0.32' : '0.12'})`);
+    tap.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = tap;
+    g.beginPath(); g.ellipse(S * 0.55, S * 0.5, S * 0.22, S * 0.18, -0.14, 0, Math.PI * 2); g.fill();
+    const tap2 = g.createRadialGradient(S * 0.39, S * 0.62, 0, S * 0.39, S * 0.62, S * 0.09);
+    tap2.addColorStop(0, glassEye ? 'rgba(212,236,174,0.18)' : 'rgba(235,246,255,0.08)');
+    tap2.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = tap2;
+    g.beginPath(); g.arc(S * 0.39, S * 0.62, S * 0.09, 0, Math.PI * 2); g.fill();
+  };
   // deep limbal socket base
   g.fillStyle = '#120f09'; g.fillRect(0, 0, S, S);
   // layered metallic iris ring: outer limbal ring -> golden/silver-green stroma -> bright pupillary collarette
@@ -1952,6 +1977,7 @@ function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
   pg.addColorStop(0, '#02040a'); pg.addColorStop(0.75, '#05080f'); pg.addColorStop(1, '#120e06');
   g.fillStyle = pg;
   g.beginPath(); g.ellipse(S * 0.506, S * 0.5, S * 0.195, S * 0.185, 0.12, 0, Math.PI * 2); g.fill();
+  paintVelvetPupil();
   // dorsal orbital brow & anterior tear-caruncle (泪阜) ambient shadow
   const cg = g.createRadialGradient(S * 0.52, S * 0.55, S * 0.30, S * 0.5, S * 0.5, S * 0.5);
   cg.addColorStop(0, 'rgba(0,0,0,0)');
@@ -1961,15 +1987,8 @@ function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
   const car = g.createRadialGradient(S * 0.82, S * 0.44, 0, S * 0.82, S * 0.44, S * 0.24);
   car.addColorStop(0, 'rgba(14,9,5,0.42)'); car.addColorStop(1, 'rgba(14,9,5,0)');
   g.fillStyle = car; g.beginPath(); g.arc(S * 0.82, S * 0.44, S * 0.24, 0, Math.PI * 2); g.fill();
-  // primary sky dome wet glint + subtle secondary water-bounce crescent
-  const hl = g.createRadialGradient(S * 0.36, S * 0.33, 0, S * 0.36, S * 0.33, S * 0.115);
-  hl.addColorStop(0, 'rgba(255,255,252,0.90)');
-  hl.addColorStop(0.45, 'rgba(255,254,245,0.38)');
-  hl.addColorStop(1, 'rgba(255,255,250,0)');
-  g.fillStyle = hl; g.beginPath(); g.arc(S * 0.36, S * 0.33, S * 0.115, 0, Math.PI * 2); g.fill();
-  const hl2 = g.createRadialGradient(S * 0.64, S * 0.68, 0, S * 0.64, S * 0.68, S * 0.065);
-  hl2.addColorStop(0, 'rgba(220,242,255,0.28)'); hl2.addColorStop(1, 'rgba(220,242,255,0)');
-  g.fillStyle = hl2; g.beginPath(); g.arc(S * 0.64, S * 0.68, S * 0.065, 0, Math.PI * 2); g.fill();
+  // Internal retroreflective sheen stays subtle so the outer cornea glint can parallax cleanly over it.
+  paintRetroSheen();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.userData.shared = true;
   const irisStem = resolveOptionalStem(irisStemOverride) || resolveOptionalStem(EYE_IRIS_STEM);
@@ -2009,6 +2028,8 @@ function eyeTexture(gold = '#c9a040', irisStemOverride = null) {
         pup.addColorStop(1, 'rgba(2,4,10,0)');
         g.fillStyle = pup;
         g.beginPath(); g.arc(S / 2, S / 2, S * 0.195, 0, Math.PI * 2); g.fill();
+        paintVelvetPupil();
+        paintRetroSheen();
         t.needsUpdate = true;
       };
       if (deferFishAssetMutations) {
@@ -3234,17 +3255,17 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
       return lamMat;
     }
     case 'iris': {
-      const iTex = eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(lookId));
+      const iTex = eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(lookId), lookId);
       return swimify(new THREE.MeshPhysicalMaterial({
         map: iTex,
         bumpMap: iTex,
         bumpScale: 0.0008,
-        roughness: 0.20,
-        metalness: L.gold ? 0.34 : anatomyGuildOf(lookId) === 'pelagic' ? 0.30 : 0.22,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.12,
-        iridescence: L.glassEye ? 0.85 : anatomyGuildOf(lookId) === 'pelagic' ? 0.42 : 0.18,
-        iridescenceIOR: 1.42,
+        roughness: L.glassEye ? 0.16 : 0.20,
+        metalness: L.gold ? 0.34 : L.glassEye ? 0.18 : anatomyGuildOf(lookId) === 'pelagic' ? 0.30 : 0.22,
+        clearcoat: L.glassEye ? 0.62 : 0.45,
+        clearcoatRoughness: L.glassEye ? 0.08 : 0.12,
+        iridescence: L.glassEye ? 0.92 : anatomyGuildOf(lookId) === 'pelagic' ? 0.42 : 0.18,
+        iridescenceIOR: L.glassEye ? 1.38 : 1.42,
         side: THREE.DoubleSide
       }), U);
     }
@@ -3252,17 +3273,17 @@ function makeFishMaterial(slot, lookId, L, variant, U) {
       return swimify(new THREE.MeshPhysicalMaterial({ color: 0x050709, roughness: 0.12, clearcoat: 0.85, clearcoatRoughness: 0.06 }), U);
     case 'cornea': {
       const corMat = swimify(new THREE.MeshPhysicalMaterial({
-        color: 0x05090d,
+        color: 0xf3fbff,
         roughness: 0.04,
         metalness: 0,
         clearcoat: 1.0,
         clearcoatRoughness: 0.018,
-        ior: 1.48,
+        ior: 1.38,
         reflectivity: 1.0,
         specularIntensity: 1.0,
-        envMapIntensity: 1.18,
+        envMapIntensity: 1.28,
         transparent: true,
-        opacity: 0.06,
+        opacity: 0.075,
         depthWrite: false
       }), U, 'cornea');
       corMat.userData.isCornea = true;
@@ -3794,18 +3815,19 @@ function getFishTemplate(lookId, L, hi) {
   const eyeIrisDisc = (r, theta) => {
     const gg = new THREE.SphereGeometry(r, hi ? 28 : 18, hi ? 10 : 7, 0, Math.PI * 2, 0, theta);
     const pp = gg.attributes.position, uv = gg.attributes.uv;
-    const yLimbus = r * Math.cos(theta);
-    const yApex = r * 0.90;
+      const yLimbus = r * Math.cos(theta) * 0.68;
+      const yPupil = r * 0.58;
     for (let k = 0; k < pp.count; k++) {
       const x = pp.getX(k), y = pp.getY(k), z = pp.getZ(k);
       const th = Math.acos(Math.min(1, Math.max(-1, y / r)));
       const uRad = clamp(th / theta, 0, 1);
       const az = Math.atan2(z, x);
       // Concave-recessed iris dish: outer rim at yLimbus, stroma collarette peaking slightly then dipping at pupil
-      const dish = Math.pow(uRad, 1.35);
-      const collarette = Math.exp(-Math.pow((uRad - 0.44) / 0.18, 2)) * r * 0.028;
-      const ny = lerp(yApex, yLimbus, dish) + collarette;
-      const rr = Math.sin(th) * r * 0.995;
+        const dish = Math.pow(uRad, 1.18);
+        const collarette = Math.exp(-Math.pow((uRad - 0.46) / 0.16, 2)) * r * 0.040;
+        const pupilCup = Math.exp(-Math.pow(uRad / 0.18, 2)) * r * 0.072;
+        const ny = lerp(yPupil, yLimbus, dish) + collarette - pupilCup;
+        const rr = Math.sin(th) * r * lerp(0.84, 0.997, Math.pow(uRad, 0.82));
       pp.setXYZ(k, Math.cos(az) * rr, ny, Math.sin(az) * rr);
       uv.setXY(k, 0.5 + 0.5 * Math.cos(az) * uRad, 0.5 + 0.5 * Math.sin(az) * uRad);
     }
@@ -3838,13 +3860,13 @@ function getFishTemplate(lookId, L, hi) {
     ball.position.copy(ctr); ball.userData.rig = eyeRig;
     group.add(ball);
     // Dark spherical teleost crystalline lens bead protruding gently through the center of the pupil
-    const pupilBead = new THREE.Mesh(new THREE.SphereGeometry(er * 0.37, hi ? 16 : 10, hi ? 12 : 8), ballMat);
-    pupilBead.position.copy(ctr).addScaledVector(n, er * 0.59);
+    const pupilBead = new THREE.Mesh(new THREE.SphereGeometry(er * 0.29, hi ? 16 : 10, hi ? 12 : 8), ballMat);
+    pupilBead.position.copy(ctr).addScaledVector(n, er * 0.22);
     pupilBead.userData.rig = eyeRig;
     group.add(pupilBead);
     // Recessed golden crystalline iris disc (fish_eye_gold_iris_crystalline) behind the wet anterior chamber
     const iris = new THREE.Mesh(eyeIrisDisc(er * 1.002, Math.PI * 0.42), irisMat);
-    iris.position.copy(ctr); iris.quaternion.copy(q); iris.userData.rig = eyeRig;
+    iris.position.copy(ctr).addScaledVector(n, -er * 0.10); iris.quaternion.copy(q); iris.userData.rig = eyeRig;
     group.add(iris);
     // the lid: the cheek's own skin, rolling over the edge of the socket and gripping the
     // ball. It uses the body material and the skin's own texture coordinates, so the cheek
@@ -3883,8 +3905,8 @@ function getFishTemplate(lookId, L, hi) {
     lid.computeVertexNormals();
     group.add(new THREE.Mesh(lid, body));
     // Overarching glossy wet cornea dome (clearcoat: 1, roughness: 0.04) catching crisp glints from every angle
-    const cor = new THREE.Mesh(eyeCap(er * 1.058, Math.PI * 0.385), corneaMat);
-    cor.position.copy(ctr); cor.quaternion.copy(q); cor.userData.rig = eyeRig;
+    const cor = new THREE.Mesh(eyeCap(er * 1.10, Math.PI * 0.34), corneaMat);
+    cor.position.copy(ctr).addScaledVector(n, er * 0.045); cor.quaternion.copy(q); cor.userData.rig = eyeRig;
     group.add(cor);
   }
 
@@ -4276,7 +4298,7 @@ export function warmFishLook(lookId, detail = 1) {
   for (const p of tpl.parts) {
     if (p.slot === 'finSoft') { const ft = finTextureFor(L, false, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
     else if (p.slot === 'finSpiny') { const ft = finTextureFor(L, true, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
-    else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(k)));
+    else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(k), k));
     else if (p.slot === 'cavity') pushTex(cavityTexture(L, k));
   }
   return { lookId: k, seafood: false, textures };

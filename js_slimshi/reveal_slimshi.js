@@ -351,12 +351,12 @@ function dialScale() {
     new THREE.MeshPhysicalMaterial({
       color: 0xf6fbff,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.082,
       metalness: 0.0,
-      roughness: 0.04,
+      roughness: 0.032,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      envMapIntensity: 1.35,
+      clearcoatRoughness: 0.018,
+      envMapIntensity: 1.50,
       depthWrite: false
     })
   );
@@ -490,6 +490,21 @@ function dialScale() {
     bgCtx.beginPath(); bgCtx.arc(cx, cy, rOuter, A0, A0 + SPAN); bgCtx.stroke();
     bgCtx.lineWidth = 1.8;
     bgCtx.beginPath(); bgCtx.arc(cx, cy, rInner, A0, A0 + SPAN); bgCtx.stroke();
+    const bezelShadow = bgCtx.createRadialGradient(cx, cy, rInner - 28, cx, cy, rOuter + 12);
+    bezelShadow.addColorStop(0.0, 'rgba(0,0,0,0)');
+    bezelShadow.addColorStop(0.72, 'rgba(66,48,20,0.06)');
+    bezelShadow.addColorStop(0.88, 'rgba(46,34,14,0.18)');
+    bezelShadow.addColorStop(1.0, 'rgba(12,9,5,0.40)');
+    bgCtx.strokeStyle = bezelShadow;
+    bgCtx.lineWidth = 16;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, rOuter - 3, A0, A0 + SPAN); bgCtx.stroke();
+    const rehaut = bgCtx.createLinearGradient(0, cy - rOuter, 0, cy + rOuter);
+    rehaut.addColorStop(0, 'rgba(255,243,210,0.42)');
+    rehaut.addColorStop(0.55, 'rgba(147,114,56,0.08)');
+    rehaut.addColorStop(1, 'rgba(58,40,16,0.30)');
+    bgCtx.strokeStyle = rehaut;
+    bgCtx.lineWidth = 7;
+    bgCtx.beginPath(); bgCtx.arc(cx, cy, rInner - 7, A0, A0 + SPAN); bgCtx.stroke();
 
     if (dialCap) {
       const majorCount = dialCap <= 2 ? 10 : 5;
@@ -639,69 +654,8 @@ function dialScale() {
   return scale;
 }
 
-function makeDropSprite() {
-  const S = 64;
-  const c = document.createElement('canvas'); c.width = c.height = S;
-  const g = c.getContext('2d');
-  const cx = S * 0.5, cy = S * 0.5, R = S * 0.44;
-  // Soft refractive water sphere body with dark meniscus rim & lower-right aqua-gold caustic focus
-  const bodyG = g.createRadialGradient(cx + R * 0.16, cy + R * 0.22, R * 0.05, cx, cy, R);
-  bodyG.addColorStop(0.0, 'rgba(210, 250, 255, 0.88)');
-  bodyG.addColorStop(0.38, 'rgba(165, 228, 252, 0.52)');
-  bodyG.addColorStop(0.76, 'rgba(92, 168, 206, 0.34)');
-  bodyG.addColorStop(0.91, 'rgba(255, 226, 168, 0.46)');
-  bodyG.addColorStop(1.0, 'rgba(130, 225, 255, 0.0)');
-  g.fillStyle = bodyG;
-  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
-  // Crisp upper-left sun/key specular pinpoint glint
-  const specG = g.createRadialGradient(cx - R * 0.30, cy - R * 0.32, 0, cx - R * 0.30, cy - R * 0.32, R * 0.30);
-  specG.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
-  specG.addColorStop(0.45, 'rgba(255, 252, 240, 0.62)');
-  specG.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  g.fillStyle = specG;
-  g.beginPath(); g.arc(cx - R * 0.30, cy - R * 0.32, R * 0.30, 0, Math.PI * 2); g.fill();
-  // Secondary cyan-gold rim glint opposite the key
-  const rimG = g.createRadialGradient(cx + R * 0.32, cy + R * 0.30, 0, cx + R * 0.32, cy + R * 0.30, R * 0.22);
-  rimG.addColorStop(0.0, 'rgba(168, 248, 255, 0.78)');
-  rimG.addColorStop(1.0, 'rgba(168, 248, 255, 0.0)');
-  g.fillStyle = rimG;
-  g.beginPath(); g.arc(cx + R * 0.32, cy + R * 0.30, R * 0.22, 0, Math.PI * 2); g.fill();
-  const tx = new THREE.CanvasTexture(c);
-  tx.colorSpace = THREE.SRGBColorSpace;
-  tx.userData.shared = true;
-  return tx;
-}
-
-const DROP_SHADER = {
-  vertexShader: `
-    attribute vec3 aDrop;
-    uniform float uPixScale;
-    varying float vAlpha;
-    varying float vStretch;
-    void main() {
-      vAlpha = aDrop.y;
-      vStretch = aDrop.z;
-      vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      gl_Position = projectionMatrix * mv;
-      gl_PointSize = aDrop.y > 0.001 ? clamp(aDrop.x * uPixScale / max(0.12, -mv.z), 1.5, 44.0) : 0.0;
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D uMap;
-    varying float vAlpha;
-    varying float vStretch;
-    void main() {
-      if (vAlpha <= 0.002) discard;
-      vec2 uv = gl_PointCoord - 0.5;
-      uv.x *= 1.0 + vStretch * 0.55;
-      uv += 0.5;
-      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-      vec4 c = texture2D(uMap, uv);
-      if (c.a < 0.02) discard;
-      gl_FragColor = vec4(c.rgb * 1.12, c.a * vAlpha);
-    }
-  `
-};
+const DROP_POOL_N = 12;
+const DROP_GRAVITY_MPS2 = 9.81;
 
 const revSmooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -871,36 +825,77 @@ export function createReveal(engine, mainScene) {
     return g;
   })();
 
-  // Zero-GC pre-allocated crystalline droplet particle pool (condense -> slide down wet belly/tail -> free-fall)
-  const DN = 180;
-  const dpos = new Float32Array(DN * 3);
-  const dmeta = new Float32Array(DN * 3);
-  const dg = new THREE.BufferGeometry();
-  dg.setAttribute('position', new THREE.BufferAttribute(dpos, 3).setUsage(THREE.DynamicDrawUsage));
-  dg.setAttribute('aDrop', new THREE.BufferAttribute(dmeta, 3).setUsage(THREE.DynamicDrawUsage));
-  const dropMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uMap: { value: makeDropSprite() },
-      uPixScale: { value: 600 }
-    },
-    vertexShader: DROP_SHADER.vertexShader,
-    fragmentShader: DROP_SHADER.fragmentShader,
+  // Zero-GC pre-allocated gravity droplet pool: 12 tiny instanced wet beads that stretch with fall speed.
+  const dropGeo = new THREE.SphereGeometry(1, 12, 10);
+  const dropMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe9fbff,
+    roughness: 0.035,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.018,
+    ior: 1.33,
+    reflectivity: 1.0,
+    envMapIntensity: 1.42,
     transparent: true,
+    opacity: 0.72,
     depthWrite: false
   });
-  const drops = new THREE.Points(dg, dropMat);
+  const drops = new THREE.InstancedMesh(dropGeo, dropMat, DROP_POOL_N);
+  drops.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  drops.count = DROP_POOL_N;
   drops.frustumCulled = false;
+  drops.renderOrder = 6;
   scene.add(drops);
-  // mode: 0 = free-fall, 1 = condensing & sliding along wet belly, 2 = beading on caudal fin tip
-  const D = Array.from({ length: DN }, () => ({
-    active: false, mode: 0, age: 0, cling: 0, u: 0.4, side: 1, lobe: 0,
-    x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, size: 0.012, alpha: 0
+  const D = Array.from({ length: DROP_POOL_N }, () => ({
+    active: false, mode: 0, age: 0, ttl: 0, cling: 0, u: 0.4, side: 1, lobe: 0,
+    x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, size: 0.008, drag: 1.4
   }));
   let di = 0, bellyEmitAcc = 0, tailEmitAcc = 0;
   const _vScratch = new THREE.Vector3();
   const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _p3 = new THREE.Vector3(), _upOff = new THREE.Vector3();
   const _eul = new THREE.Euler(0, 0, 0, 'ZXY');
   const _qHoist = new THREE.Quaternion(), _qScale = new THREE.Quaternion(), _qGrip = new THREE.Quaternion();
+  const _dropScale = new THREE.Vector3();
+  const _dropPos = new THREE.Vector3();
+  const _dropDir = new THREE.Vector3();
+  const _dropMat4 = new THREE.Matrix4();
+  const _dropQuat = new THREE.Quaternion();
+  const DROP_UP = new THREE.Vector3(0, 1, 0);
+
+  function writeDropInstance(i, d) {
+    if (!d.active) {
+      _dropPos.set(0, -99, 0);
+      _dropQuat.identity();
+      _dropScale.setScalar(1e-4);
+    } else {
+      const fade = 1 - revSmooth01(d.ttl * 0.68, d.ttl, d.age);
+      const fallStretch = clamp(Math.max(0, -d.vy) * 0.085, 0, 0.78);
+      const squash = 1 - fallStretch * 0.18;
+      _dropPos.set(d.x, d.y, d.z);
+      _dropDir.set(d.vx, d.vy, d.vz);
+      if (_dropDir.lengthSq() > 1e-6) _dropQuat.setFromUnitVectors(DROP_UP, _dropDir.normalize());
+      else _dropQuat.identity();
+      _dropScale.set(d.size * squash * fade, d.size * (1 + fallStretch) * fade, d.size * squash * fade);
+    }
+    _dropMat4.compose(_dropPos, _dropQuat, _dropScale);
+    drops.setMatrixAt(i, _dropMat4);
+  }
+
+  function flushDropInstances() {
+    for (let i = 0; i < DROP_POOL_N; i++) writeDropInstance(i, D[i]);
+    drops.instanceMatrix.needsUpdate = true;
+  }
+
+  function resetDrop(d) {
+    d.active = false;
+    d.age = 0;
+    d.ttl = 0;
+    d.x = 0; d.y = -99; d.z = 0;
+    d.vx = 0; d.vy = 0; d.vz = 0;
+  }
+
+  for (let i = 0; i < DROP_POOL_N; i++) resetDrop(D[i]);
+  flushDropInstances();
 
   const R = {
     pass, scene, camera, active: false, t: 0, item: null, kind: null,
@@ -1122,14 +1117,8 @@ export function createReveal(engine, mainScene) {
       }
     }
     warmBakeItems = null;
-    for (let i = 0; i < DN; i++) {
-      D[i].active = false;
-      D[i].y = -99;
-      dpos[i * 3 + 1] = -99;
-      dmeta[i * 3 + 1] = 0;
-    }
-    dg.attributes.position.needsUpdate = true;
-    dg.attributes.aDrop.needsUpdate = true;
+    for (let i = 0; i < DROP_POOL_N; i++) resetDrop(D[i]);
+    flushDropInstances();
   };
 
   R.beginWarmBake = (items = [], step = 0, total = 1) => {
@@ -1184,36 +1173,41 @@ export function createReveal(engine, mainScene) {
         item.holder.updateMatrixWorld(true);
       }
     }
-    spawnDropXYZ(0, -0.08, 0, 6 + count * 2, 0.06, 1, 0.012);
-    dg.attributes.position.needsUpdate = true;
-    dg.attributes.aDrop.needsUpdate = true;
+    spawnDropXYZ(0, -0.08, 0, Math.min(DROP_POOL_N, 4 + count * 2), 0.045, 1, 0.0082);
+    flushDropInstances();
   };
 
   function spawnDropXYZ(x, y, z, n = 1, spread = 0.02, burst = 0, baseSize = 0.011) {
     for (let i = 0; i < n; i++) {
-      const d = D[di]; di = (di + 1) % DN;
-      d.active = true; d.mode = 0; d.age = 0; d.cling = 0;
+      const d = D[di]; di = (di + 1) % DROP_POOL_N;
+      d.active = true; d.mode = 0; d.age = 0; d.ttl = burst ? rand(0.58, 0.92) : rand(0.82, 1.24); d.cling = 0;
       d.x = x + rand(-spread, spread);
       d.y = y + rand(-spread * 0.5, spread * 0.5);
       d.z = z + rand(-spread, spread);
-      d.vy = burst ? rand(0.35, 1.35) : rand(-0.08, 0.02);
-      d.vx = burst ? rand(-1.05, 1.05) : rand(-0.06, 0.06);
-      d.vz = burst ? rand(-1.05, 1.05) : rand(-0.06, 0.06);
-      d.size = baseSize * rand(0.78, 1.32);
-      d.alpha = rand(0.80, 0.98);
+      d.vy = burst ? rand(0.18, 0.92) : rand(-0.16, -0.03);
+      d.vx = burst ? rand(-0.72, 0.72) : rand(-0.05, 0.05);
+      d.vz = burst ? rand(-0.72, 0.72) : rand(-0.05, 0.05);
+      d.size = baseSize * rand(0.82, 1.26);
+      d.drag = burst ? 2.1 : 1.4;
     }
   }
 
-  function spawnSurfaceBead(mode, kScale) {
-    const d = D[di]; di = (di + 1) % DN;
-    d.active = true; d.mode = mode; d.age = 0;
-    d.cling = mode === 1 ? rand(0.22, 0.48) : rand(0.18, 0.42);
-    d.u = mode === 1 ? rand(0.18, 0.68) : rand(-0.03, 0.03);
+  function spawnFishDrip(it, mode, sagBend, kScale) {
+    const d = D[di]; di = (di + 1) % DROP_POOL_N;
+    d.active = true; d.mode = mode; d.age = 0; d.ttl = rand(0.74, 1.18);
+    d.cling = 0;
+    d.u = mode === 1 ? rand(0.18, 0.70) : rand(-0.03, 0.04);
     d.side = Math.random() < 0.5 ? -1 : 1;
     d.lobe = Math.random() < 0.72 ? (Math.random() < 0.5 ? -1 : 1) : 0;
-    d.vx = 0; d.vy = 0; d.vz = 0;
-    d.size = clamp(kScale * 0.022, 0.0085, 0.0175) * rand(0.82, 1.26);
-    d.alpha = 0.92;
+    sampleFishWetPoint(it, d, sagBend, _vScratch);
+    d.x = _vScratch.x;
+    d.y = _vScratch.y - clamp(kScale * 0.012, 0.0024, 0.012);
+    d.z = _vScratch.z;
+    d.vx = (mode === 2 ? d.lobe : d.side) * rand(0.015, 0.085) * kScale;
+    d.vy = -(0.22 + rand(0.06, 0.30) + (mode === 2 ? 0.10 : 0.0));
+    d.vz = rand(-0.035, 0.035) * Math.max(0.6, kScale);
+    d.size = clamp(kScale * (mode === 2 ? 0.010 : 0.012), 0.0044, 0.0104) * rand(0.86, 1.18);
+    d.drag = mode === 2 ? 1.8 : 1.45;
   }
 
   // Evaluate exact world-space point on the hanging fish's curved wet belly or caudal fin tip (zero GC)
@@ -1246,7 +1240,7 @@ export function createReveal(engine, mainScene) {
       const cf = L.caudal || 'forked';
       const fz = (cf === 'none' ? -0.36 : cf === 'round' ? -0.47 : -0.525) + d.u * 0.4;
       const lobeSpan = cf === 'lunate' ? 0.19 : cf === 'forked' ? 0.155 : cf === 'round' ? 0.045 : 0.105;
-      const fy = d.lobe * lobeSpan * rand(0.96, 1.0);
+      const fy = d.lobe * lobeSpan * (d.side < 0 ? 0.975 : 1.0);
       const dp = 0.5 - fz - 0.03;
       const sagX = 0.5 * (sagBend * 1.8) * dp * dp;
       out.set(sagX, fz - 0.5, -fy);
@@ -1262,7 +1256,7 @@ export function createReveal(engine, mainScene) {
     R.yaw = -0.35; R.yawV = 0; R.pitch = 0; R.pitchV = 0;
     R.hoverYaw = 0; R.hoverPitch = 0; R.zoom = 1; R.zoomTarget = 1; R.idleT = 0;
     R.prevNx = null; R.prevNy = null;
-    bellyEmitAcc = 0.9; tailEmitAcc = 0.9;
+    bellyEmitAcc = 0.35; tailEmitAcc = 0.75;
     R.targetKg = c.weightKg; R.shownKg = 0; R.flopImpulse = 0; R.springExt = 0; R.scaleKg = 0; R.scaleKgV = 0; R.springDisp = 0; R.springV = 0;
     scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0); scale.setSpringExt(0);
     scene.environment = studioEnv;
@@ -1336,7 +1330,6 @@ export function createReveal(engine, mainScene) {
     R.baseShiftX = aspect > 1.2 ? 0.27 * hFill * aspect * 0.5 : 0;
     R.baseShiftY = portrait ? -hFill * 0.62 : 0;
     R.baseCy = cy;
-    dropMat.uniforms.uPixScale.value = (engine.height * (engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1)) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
     applyCameraFraming(null);
     camera.updateProjectionMatrix();
   };
@@ -1356,12 +1349,8 @@ export function createReveal(engine, mainScene) {
       }
       R.item = null;
     }
-    for (let i = 0; i < DN; i++) {
-      D[i].active = false; D[i].y = -99;
-      dpos[i * 3 + 1] = -99; dmeta[i * 3 + 1] = 0;
-    }
-    dg.attributes.position.needsUpdate = true;
-    dg.attributes.aDrop.needsUpdate = true;
+    for (let i = 0; i < DROP_POOL_N; i++) resetDrop(D[i]);
+    flushDropInstances();
   };
 
   R.update = (dt, inp) => {
@@ -1506,7 +1495,7 @@ export function createReveal(engine, mainScene) {
 
       if (flop > 0.3 && Math.random() < dt * 4) {
         R.swingV += rand(-0.8, 0.8);
-        spawnDropXYZ(jawTipWorld.x, jawTipWorld.y - k * 0.58, jawTipWorld.z, 7, 0.055 * k, 1, clamp(k * 0.020, 0.009, 0.016));
+        spawnDropXYZ(jawTipWorld.x, jawTipWorld.y - k * 0.58, jawTipWorld.z, 5, 0.042 * k, 1, clamp(k * 0.012, 0.0046, 0.0095));
       }
       // a hanging fish sags: the body curves under its own weight, more the heavier it is
       const sag = clamp(0.1 + R.c.weightKg * 0.035, 0, 0.42);
@@ -1524,15 +1513,13 @@ export function createReveal(engine, mainScene) {
         dead: isDead
       });
 
-      // First 3.5s freshly-landed crystalline water droplets condensing & sliding off belly & caudal fin tips
-      if (R.t < 3.5) {
-        const freshFade = 1 - 0.55 * revSmooth01(1.8, 3.5, R.t);
-        bellyEmitAcc += dt * 15.5 * freshFade;
-        tailEmitAcc += dt * 12.5 * freshFade;
-        while (bellyEmitAcc >= 1) { bellyEmitAcc -= 1; spawnSurfaceBead(1, k); }
-        while (tailEmitAcc >= 1) { tailEmitAcc -= 1; spawnSurfaceBead(2, k); }
-      } else if (Math.random() < dt * 2.6) {
-        spawnSurfaceBead(2, k);
+      // First 2.8s: a compact gravity-drip pool sheds from the belly keel and caudal lobes.
+      if (R.t < 2.8) {
+        const freshFade = 1 - 0.72 * revSmooth01(1.35, 2.8, R.t);
+        bellyEmitAcc += dt * (2.9 + loadNorm * 1.5) * freshFade;
+        tailEmitAcc += dt * (3.4 + loadNorm * 1.8) * freshFade;
+        while (bellyEmitAcc >= 1) { bellyEmitAcc -= 1; spawnFishDrip(it, 1, sagNow, k); }
+        while (tailEmitAcc >= 1) { tailEmitAcc -= 1; spawnFishDrip(it, 2, sagNow, k); }
       }
     } else if (it.shiba) {
       grip.visible = false;
@@ -1572,58 +1559,21 @@ export function createReveal(engine, mainScene) {
 
     applyCameraFraming(inp);
 
-    // Update crystalline droplets: condense & slide along wet skin, then detach & accelerate under gravity
-    for (let i = 0; i < DN; i++) {
+    // Update the pre-allocated droplet instance pool with simple gravity and velocity-aligned stretching.
+    for (let i = 0; i < DROP_POOL_N; i++) {
       const d = D[i];
-      if (!d.active) {
-        dpos[i * 3 + 1] = -99;
-        dmeta[i * 3 + 1] = 0;
-        continue;
-      }
+      if (!d.active) continue;
       d.age += dt;
-      if (d.mode > 0 && it.fish) {
-        const prevX = d.x, prevY = d.y, prevZ = d.z;
-        if (d.mode === 1) {
-          // Slide downward along the curved belly toward the peduncle as the water bead swells
-          d.u -= dt * (0.20 + 0.28 * (d.age / Math.max(0.1, d.cling)));
-        } else {
-          d.u -= dt * 0.04;
-        }
-        sampleFishWetPoint(it, d, sagNow, _vScratch);
-        d.x = _vScratch.x; d.y = _vScratch.y; d.z = _vScratch.z;
-        if (d.age > dt * 1.5 && dt > 1e-4) {
-          d.vx = clamp((d.x - prevX) / dt * 0.35, -0.8, 0.8);
-          d.vy = clamp(Math.min(-0.04, (d.y - prevY) / dt * 0.45), -1.2, 0);
-          d.vz = clamp((d.z - prevZ) / dt * 0.35, -0.8, 0.8);
-        }
-        const grow = revSmooth01(0, d.cling * 0.75, d.age);
-        dpos[i * 3] = d.x; dpos[i * 3 + 1] = d.y; dpos[i * 3 + 2] = d.z;
-        dmeta[i * 3] = d.size * (0.42 + 0.58 * grow);
-        dmeta[i * 3 + 1] = d.alpha * (0.45 + 0.55 * grow);
-        dmeta[i * 3 + 2] = d.mode === 1 ? 0.18 : 0.10;
-        if (d.age >= d.cling || (d.mode === 1 && d.u <= 0.07)) {
-          d.mode = 0;
-          d.vy = Math.min(d.vy, -0.06);
-        }
-      } else {
-        d.vy -= 9.8 * dt;
-        d.vx *= Math.exp(-dt * 1.6);
-        d.vz *= Math.exp(-dt * 1.6);
-        d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
-        if (d.y < -3.2) {
-          d.active = false; d.y = -99;
-          dpos[i * 3 + 1] = -99; dmeta[i * 3 + 1] = 0;
-          continue;
-        }
-        const fallFade = revSmooth01(-3.2, -2.1, d.y);
-        dpos[i * 3] = d.x; dpos[i * 3 + 1] = d.y; dpos[i * 3 + 2] = d.z;
-        dmeta[i * 3] = d.size;
-        dmeta[i * 3 + 1] = d.alpha * fallFade;
-        dmeta[i * 3 + 2] = clamp(Math.abs(d.vy) * 0.16, 0, 0.75);
+      d.vy -= DROP_GRAVITY_MPS2 * dt;
+      const dragDamp = Math.exp(-dt * d.drag);
+      d.vx *= dragDamp;
+      d.vz *= dragDamp;
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+      if (d.age >= d.ttl || d.y < -3.2) {
+        resetDrop(d);
       }
     }
-    dg.attributes.position.needsUpdate = true;
-    dg.attributes.aDrop.needsUpdate = true;
+    flushDropInstances();
   };
 
   R.resize = () => { if (R.item) R.layout(); };

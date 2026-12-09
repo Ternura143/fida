@@ -5,8 +5,8 @@
          emerald bamboo fence, stone lantern, warm jade freshwater — freshwater species only.
        * 'salt'  (海水礁石潮汐池): Dark sea-eroded basalt rim, crystal-clear azure ocean water,
          coral sand, staghorn/table coral reef & swaying kelp — marine fish & seafood only.
-   Supports interactive pellet feeding (aq.feed()), close-up fish tracking (aq.focusFish()),
-   1.0s first-person walk-in camera transition (aq.playWalkIn()), and strict snout/tail containment. */
+   Supports interactive Stokes-settling pellet feeding (aq.feed() / click-to-feed), close-up fish
+   tracking (aq.focusFish()), 1.0s first-person walk-in (aq.playWalkIn()), and strict snout/tail containment. */
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -27,7 +27,13 @@ const pondFishYHi = () => POND.yTop - 0.18;
 const pondFeedFloorY = () => Math.max(POND.yTop - 1.12, POND.yTop - POND.depth + 0.16);
 const MAX_SHOWN = 28;
 const V0 = new THREE.Vector3(), V1 = new THREE.Vector3();
+const _imDummy = new THREE.Object3D();
+const _feedPlane = new THREE.Plane();
+const _feedHit = new THREE.Vector3();
 const LAP_TANK = 0.28, LAP_POND = 0.22;
+const PELLET_MAX = 24;
+const RIPPLE_MAX = 8;
+const GULP_RANGE = 0.12;
 
 const BOTTOM_DWELLERS = new Set(['carp', 'blackcarp', 'catfish', 'burbot', 'loach', 'mandarin', 'grouper', 'seabream', 'prawn', 'crab', 'scallop']);
 const SALT_SPOTS = new Set(['coast', 'harbor']);
@@ -674,6 +680,35 @@ export function createAquarium(engine) {
   markNoAO(tankSurface);
   tankGroup.add(tankSurface);
 
+  // Wet-glass capillary meniscus film sitting exactly on the free-surface waterline
+  const meniscusMat = new THREE.MeshBasicMaterial({
+    color: 0xc8eef2, transparent: true, opacity: 0.30, depthWrite: false, side: THREE.DoubleSide
+  });
+  const tankMeniscusGeo = new THREE.BoxGeometry(1, 0.011, 0.016);
+  tankMeniscusGeo.userData.shared = true;
+  const tankMeniscus = new THREE.InstancedMesh(tankMeniscusGeo, meniscusMat, 4);
+  tankMeniscus.frustumCulled = false;
+  tankMeniscus.userData.noAO = true;
+  tankMeniscus.renderOrder = 8.2;
+  const meniscusYTank = TANK.y + TANK.h - 0.07;
+  const meniscusStrips = [
+    [0, meniscusYTank, TANK.d / 2 - 0.008, 0, TANK.w - 0.03],
+    [0, meniscusYTank, -TANK.d / 2 + 0.008, 0, TANK.w - 0.03],
+    [TANK.w / 2 - 0.008, meniscusYTank, 0, Math.PI / 2, TANK.d - 0.03],
+    [-TANK.w / 2 + 0.008, meniscusYTank, 0, Math.PI / 2, TANK.d - 0.03]
+  ];
+  for (let mi = 0; mi < 4; mi++) {
+    const [mx, my, mz, mry, mlen] = meniscusStrips[mi];
+    _imDummy.position.set(mx, my, mz);
+    _imDummy.rotation.set(0, mry, 0);
+    _imDummy.scale.set(mlen, 1, 1);
+    _imDummy.updateMatrix();
+    tankMeniscus.setMatrixAt(mi, _imDummy.matrix);
+  }
+  tankMeniscus.instanceMatrix.needsUpdate = true;
+  markNoAO(tankMeniscus);
+  tankGroup.add(tankMeniscus);
+
   const sandGeo = new THREE.PlaneGeometry(TANK.w - 0.02, TANK.d - 0.02, 44, 18);
   const sp = sandGeo.attributes.position;
   for (let i = 0; i < sp.count; i++) {
@@ -1024,13 +1059,18 @@ export function createAquarium(engine) {
     const z0 = -TANK.d * 0.36 + ((i % 3) - 1) * 0.010;
     const sz = 0.0065 + (i % 5) * 0.0021;
     const ang = (i * 2.39996) % (Math.PI * 2);
+    // Davies-Taylor / inertial bubble rise: terminal speed v_y ∝ √r
+    const vTerm = 0.20 * Math.sqrt(sz / 0.0065);
     return {
       y: TANK.y + 0.07 + Math.random() * (TANK.h - 0.145),
       x0, z0,
       x: x0 + rand(-0.012, 0.012),
       z: z0 + rand(-0.012, 0.012),
-      v: 0.19 + (sz / 0.016) * 0.24 + Math.random() * 0.08,
+      v: vTerm,
       sz,
+      stFreq: 0.20 * vTerm / Math.max(0.004, 2 * sz),
+      helixR: 0.0065 + sz * 0.85,
+      pop: 0,
       freq: 4.4 + (i % 7) * 0.65,
       phase: Math.random() * 6.283,
       sx: Math.cos(ang) * (0.09 + Math.random() * 0.09),
@@ -1278,6 +1318,66 @@ export function createAquarium(engine) {
   pondSurface.position.y = POND.yTop - 0.02;
   pondSurface.renderOrder = 8;
   pondGroup.add(pondSurface);
+
+  // Wet-stone capillary meniscus ring hugging the courtyard waterline
+  const pondMeniscusGeo = new THREE.RingGeometry(0.965, 1.0, 72);
+  pondMeniscusGeo.rotateX(-Math.PI / 2);
+  pondMeniscusGeo.userData.shared = true;
+  const pondMeniscus = new THREE.Mesh(pondMeniscusGeo, meniscusMat);
+  pondMeniscus.scale.set(POND.rx + 0.02, 1, POND.rz + 0.02);
+  pondMeniscus.position.y = POND.yTop - 0.017;
+  pondMeniscus.renderOrder = 8.3;
+  pondMeniscus.userData.noAO = true;
+  markNoAO(pondMeniscus);
+  pondGroup.add(pondMeniscus);
+
+  // Pre-allocated 3-tier Taihu waterfall splash bubble plume (shares airstone bubbleMat — 0 extra PSO)
+  const PBN = 96;
+  const pbpos = new Float32Array(PBN * 3);
+  const pbmeta = new Float32Array(PBN * 2);
+  const pbGeo = new THREE.BufferGeometry();
+  pbGeo.setAttribute('position', new THREE.BufferAttribute(pbpos, 3).setUsage(THREE.DynamicDrawUsage));
+  pbGeo.setAttribute('aMeta', new THREE.BufferAttribute(pbmeta, 2).setUsage(THREE.DynamicDrawUsage));
+  const pondBubbles = new THREE.Points(pbGeo, bubbleMat);
+  pondBubbles.frustumCulled = false;
+  pondBubbles.renderOrder = 7;
+  pondGroup.add(pondBubbles);
+  const WF_ROT = 0.48, WF_C = Math.cos(WF_ROT), WF_S = Math.sin(WF_ROT);
+  const WF_OX = -1.95, WF_OY = POND.yTop + 0.06, WF_OZ = -1.68;
+  const wfSrcLocal = [
+    [0.04, -0.14, 0.46],
+    [0.02, -0.06, 0.30],
+    [-0.10, -0.10, 0.38]
+  ];
+  const wfSrc = wfSrcLocal.map(([lx, ly, lz]) => ({
+    x: WF_OX + lx * WF_C - lz * WF_S,
+    y: Math.min(WF_OY + ly, POND.yTop - 0.06),
+    z: WF_OZ + lx * WF_S + lz * WF_C
+  }));
+  const PB = Array.from({ length: PBN }, (_, i) => {
+    const src = wfSrc[i % 3];
+    const sz = 0.0072 + (i % 6) * 0.0020;
+    const vTerm = 0.18 * Math.sqrt(sz / 0.0072);
+    return {
+      x0: src.x + rand(-0.055, 0.055),
+      y: Math.min(src.y + Math.random() * 0.14, POND.yTop - 0.05),
+      z0: src.z + rand(-0.055, 0.055),
+      x: 0, z: 0,
+      v: vTerm,
+      sz,
+      stFreq: 0.20 * vTerm / Math.max(0.004, 2 * sz),
+      helixR: 0.010 + sz * 1.05,
+      pop: 0,
+      phase: Math.random() * 6.283,
+      src
+    };
+  });
+  for (let i = 0; i < PBN; i++) {
+    const b = PB[i];
+    b.x = b.x0; b.z = b.z0;
+    pbpos[i * 3] = b.x; pbpos[i * 3 + 1] = b.y; pbpos[i * 3 + 2] = b.z;
+    pbmeta[i * 2] = b.sz; pbmeta[i * 2 + 1] = 0.82;
+  }
 
   // ---- B1: Freshwater Palatial Suzhou Koi Courtyard ('fresh') ----
   const freshPondDecor = new THREE.Group();
@@ -1672,24 +1772,51 @@ export function createAquarium(engine) {
   const shellGeo = new THREE.SphereGeometry(1, 32, 18);
   shellGeo.userData.shared = true;
 
-  // Interactive golden-amber feeding pellets (18–24 scattered per feed) + soft water surface ripple
-  const PELLET_MAX = 36;
-  const pelletGeo = new THREE.SphereGeometry(0.0115, 8, 6);
+  // Pre-allocated 24-slot InstancedMesh golden-brown extruded koi-pellet pool (Stokes settling)
+  const pelletGeo = new THREE.CylinderGeometry(0.0066, 0.0074, 0.0128, 8);
   pelletGeo.userData.shared = true;
   const pelletMat = new THREE.MeshStandardMaterial({
-    color: 0xe8a435,
-    emissive: 0x5c3406,
-    emissiveIntensity: 0.24,
-    roughness: 0.42,
-    metalness: 0.06
+    color: 0xc9923a,
+    emissive: 0x5a3208,
+    emissiveIntensity: 0.22,
+    roughness: 0.58,
+    metalness: 0.04
   });
+  const pelletMesh = new THREE.InstancedMesh(pelletGeo, pelletMat, PELLET_MAX);
+  pelletMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  pelletMesh.frustumCulled = false;
+  pelletMesh.castShadow = pelletMesh.receiveShadow = false;
+  pelletMesh.userData.noAO = true;
+  pelletMesh.count = PELLET_MAX;
+  root.add(pelletMesh);
   const pellets = [];
-  for (let i = 0; i < PELLET_MAX; i++) {
-    const pm = new THREE.Mesh(pelletGeo, pelletMat);
-    pm.visible = false;
-    pm.userData.noAO = true;
-    root.add(pm);
-    pellets.push({ mesh: pm, active: false, pos: new THREE.Vector3(), vy: 0, life: 0, phase: Math.random() * 6.28 });
+  function writePelletMatrix(i) {
+    const p = pellets[i];
+    if (!p || !p.active || p.fade < 0.02) {
+      _imDummy.position.set(0, -90, 0);
+      _imDummy.scale.set(0, 0, 0);
+      _imDummy.rotation.set(0, 0, 0);
+    } else {
+      _imDummy.position.copy(p.pos);
+      _imDummy.rotation.set(p.rx, p.ry, p.rz);
+      const s = p.scale * p.fade;
+      _imDummy.scale.set(s, s, s);
+    }
+    _imDummy.updateMatrix();
+    pelletMesh.setMatrixAt(i, _imDummy.matrix);
+  }
+  function hideAllPellets() {
+    for (let i = 0; i < PELLET_MAX; i++) {
+      const p = pellets[i];
+      if (p) {
+        p.active = false;
+        p.fade = 0;
+        p.wet = false;
+        p.life = 0;
+      }
+      writePelletMatrix(i);
+    }
+    pelletMesh.instanceMatrix.needsUpdate = true;
   }
 
   // Soft expanding surface ripple ring triggered when scattering feed pellets
@@ -1738,10 +1865,86 @@ export function createAquarium(engine) {
   feedRippleMesh.renderOrder = 8.4;
   feedRippleMesh.userData.noAO = true;
   root.add(feedRippleMesh);
+
+  // Tiny per-pellet surface-entry ripple rings (8-slot InstancedMesh, MeshBasic — no extra PSO)
+  const tinyRippleGeo = new THREE.RingGeometry(0.16, 0.205, 28);
+  tinyRippleGeo.rotateX(-Math.PI / 2);
+  tinyRippleGeo.userData.shared = true;
+  const tinyRippleMat = new THREE.MeshBasicMaterial({
+    color: 0xd4f4f0, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide
+  });
+  const tinyRippleMesh = new THREE.InstancedMesh(tinyRippleGeo, tinyRippleMat, RIPPLE_MAX);
+  tinyRippleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  tinyRippleMesh.frustumCulled = false;
+  tinyRippleMesh.userData.noAO = true;
+  tinyRippleMesh.renderOrder = 8.45;
+  tinyRippleMesh.count = RIPPLE_MAX;
+  root.add(tinyRippleMesh);
+  const tinyRipples = [];
+  function writeRippleMatrix(i) {
+    const r = tinyRipples[i];
+    if (!r || !r.active) {
+      _imDummy.position.set(0, -90, 0);
+      _imDummy.scale.set(0, 0, 0);
+      _imDummy.rotation.set(0, 0, 0);
+    } else {
+      const u = clamp(r.age / 0.72, 0, 1);
+      const sc = r.s0 * (0.22 + u * 1.15);
+      _imDummy.position.set(r.x, r.y, r.z);
+      _imDummy.rotation.set(0, r.phase, 0);
+      _imDummy.scale.set(sc, 1, sc);
+    }
+    _imDummy.updateMatrix();
+    tinyRippleMesh.setMatrixAt(i, _imDummy.matrix);
+  }
+  function hideAllRipples() {
+    for (let i = 0; i < RIPPLE_MAX; i++) {
+      const r = tinyRipples[i];
+      if (r) { r.active = false; r.age = 99; }
+      writeRippleMatrix(i);
+    }
+    tinyRippleMesh.instanceMatrix.needsUpdate = true;
+  }
+  function spawnTinyRipple(x, y, z, s0) {
+    let slot = -1, oldest = -1, oldestAge = -1;
+    for (let i = 0; i < RIPPLE_MAX; i++) {
+      if (!tinyRipples[i].active) { slot = i; break; }
+      if (tinyRipples[i].age > oldestAge) { oldestAge = tinyRipples[i].age; oldest = i; }
+    }
+    if (slot < 0) slot = oldest < 0 ? 0 : oldest;
+    const r = tinyRipples[slot];
+    r.active = true;
+    r.age = 0;
+    r.x = x; r.y = y; r.z = z;
+    r.s0 = s0;
+    r.phase = Math.random() * 6.283;
+    writeRippleMatrix(slot);
+    tinyRippleMesh.instanceMatrix.needsUpdate = true;
+  }
+  for (let i = 0; i < PELLET_MAX; i++) {
+    pellets.push({
+      idx: i, active: false, pos: new THREE.Vector3(),
+      vy: 0, vx: 0, vz: 0, vSettle: 0.18,
+      life: 0, phase: Math.random() * 6.28,
+      wet: false, fade: 0, scale: 1,
+      rx: 0, ry: 0, rz: 0,
+      spinX: 0, spinY: 0, spinZ: 0
+    });
+    writePelletMatrix(i);
+  }
+  pelletMesh.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < RIPPLE_MAX; i++) {
+    tinyRipples.push({ active: false, age: 99, x: 0, y: -90, z: 0, s0: 0.3, phase: 0 });
+    writeRippleMatrix(i);
+  }
+  tinyRippleMesh.instanceMatrix.needsUpdate = true;
+
   let feedFrenzyLeft = 0;
   let feedCenterX = 0;
   let feedCenterZ = 0;
   let _zenMode = false;
+  let _ptrDrag = 0;
+  let _feedClickCool = 0;
 
   const camTarget = new THREE.Vector3(0.75, TANK.y + TANK.h * 0.42, 0);
   const desiredTarget = new THREE.Vector3().copy(camTarget);
@@ -1830,6 +2033,9 @@ export function createAquarium(engine) {
     shibaCtrl.focusX = fx;
     shibaCtrl.focusZ = fz;
     shibaCtrl.tiltSign = -shibaCtrl.tiltSign;
+    shibaMood.excite = 1;
+    shibaMood.perk = 1;
+    if (aq.sceneMode === 'pond') shibaMood.trot = Math.max(shibaMood.trot, 0.92);
     if (aq.sceneMode === 'pond') {
       let wantAng = clamp(1.58 - fx * 0.24, 1.36, 1.84);
       if (Math.abs(wantAng - shibaCtrl.curAng) < 0.20) {
@@ -1852,7 +2058,14 @@ export function createAquarium(engine) {
       const next = !!v;
       const opening = next && !_active;
       _active = next;
-      if (!next) aq._waterLocked = false;
+      if (!next) {
+        aq._waterLocked = false;
+        hideAllPellets();
+        hideAllRipples();
+        feedFrenzyLeft = 0;
+        feedRippleUniforms.uAge.value = 99;
+        feedRippleMesh.visible = false;
+      }
       if (opening) aq.playWalkIn(1.0);
     }
   });
@@ -2255,7 +2468,7 @@ export function createAquarium(engine) {
     const benthic = BOTTOM_DWELLERS.has(c.id);
     aq.fish.push({
       c, model, poolEntry, L, len, shell, size, mid, k, benthic,
-      yb: 0.5, lane: 0, dy: 0, dz: 0, happyUntil: 0,
+      yb: 0.5, lane: 0, dy: 0, dz: 0, happyUntil: 0, _gapePulse: 0, _wantNip: false,
       phase: Math.random() * 6.28, speed: 0.22 + Math.random() * 0.18, wob: Math.random() * 9,
       pos: new THREE.Vector3(), head: new THREE.Vector3(0, 0, 1)
     });
@@ -2336,7 +2549,8 @@ export function createAquarium(engine) {
     feedRippleUniforms.uAge.value = 99;
     feedRippleMesh.visible = false;
     pendingFishSpawnQueue = [];
-    for (const p of pellets) { p.active = false; p.mesh.visible = false; }
+    hideAllPellets();
+    hideAllRipples();
     for (const f of aq.fish) {
       if (f.shell) fishGroup.remove(f.shell);
       if (f.poolEntry) releaseAqFishEntry(f.poolEntry);
@@ -2441,41 +2655,69 @@ export function createAquarium(engine) {
     });
   };
 
-  aq.feed = () => {
+  function clampFeedXZ(x, z, isPond) {
+    if (isPond) {
+      const mx = POND.rx * 0.70, mz = POND.rz * 0.70;
+      const q = (x * x) / (mx * mx) + (z * z) / (mz * mz);
+      if (q > 1) {
+        const k = 1 / Math.sqrt(q);
+        return [x * k, z * k];
+      }
+      return [x, z];
+    }
+    return [
+      clamp(x, -TANK.w * 0.5 + 0.22, TANK.w * 0.5 - 0.22),
+      clamp(z, -TANK.d * 0.5 + 0.18, TANK.d * 0.5 - 0.18)
+    ];
+  }
+
+  aq.feed = (cx, cz) => {
     const isPond = aq.sceneMode === 'pond';
     const isSalt = aq.waterType === 'salt';
     const surfY = isPond ? POND.yTop - 0.025 : TANK.y + TANK.h - 0.082;
-    const spreadR = isPond ? 0.36 : 0.26;
+    const spreadR = isPond ? 0.32 : 0.22;
     const spreadZMul = isPond ? 0.78 : 0.58;
-    const wantCount = 18 + ((Math.random() * 7) | 0); // 18..24 golden-amber pellets
-    const dropCx = rand(-0.06, 0.06);
-    const dropCz = rand(-0.04, 0.04);
+    const wantCount = 8 + ((Math.random() * 7) | 0); // 8..14 physical koi pellets
+    const hasAim = typeof cx === 'number' && typeof cz === 'number' && Number.isFinite(cx + cz);
+    const aimed = hasAim ? clampFeedXZ(cx, cz, isPond) : null;
+    const dropCx = aimed ? aimed[0] : rand(-0.08, 0.08);
+    const dropCz = aimed ? aimed[1] : rand(-0.05, 0.05);
     let spawned = 0, sumX = 0, sumZ = 0;
 
-    // First fill inactive slots, then recycle oldest low/settled pellets if needed to hit 18..24
     for (let pass = 0; pass < 2 && spawned < wantCount; pass++) {
       for (const p of pellets) {
         if (pass === 0 && p.active) continue;
-        if (pass === 1 && p.active && p.life > 5.5) continue;
+        if (pass === 1 && p.active && (p.life < 2.2 || p.fade < 0.45)) continue;
         const ang = Math.random() * Math.PI * 2;
-        const r = Math.pow(Math.random(), 0.62) * spreadR;
+        const r = Math.pow(Math.random(), 0.58) * spreadR;
         p.active = true;
-        p.life = 7.5 + Math.random() * 3.5;
-        p.vy = -(0.052 + Math.random() * 0.046);
+        p.wet = false;
+        p.fade = 1;
+        p.life = 6.8 + Math.random() * 2.4;
+        p.vSettle = 0.14 + Math.random() * 0.08;
+        p.vy = -(0.58 + Math.random() * 0.42);
+        p.vx = rand(-0.05, 0.05);
+        p.vz = rand(-0.045, 0.045);
         p.phase = Math.random() * 6.283;
+        p.scale = 0.86 + Math.random() * 0.32;
+        p.rx = rand(-0.55, 0.55);
+        p.ry = Math.random() * 6.283;
+        p.rz = rand(-0.40, 0.40);
+        p.spinX = rand(-2.4, 2.4);
+        p.spinY = rand(-3.6, 3.6);
+        p.spinZ = rand(-1.8, 1.8);
         p.pos.set(
           dropCx + Math.cos(ang) * r,
-          surfY - Math.random() * 0.028,
+          surfY + 0.036 + Math.random() * 0.032,
           dropCz + Math.sin(ang) * r * spreadZMul
         );
-        p.mesh.position.copy(p.pos);
-        p.mesh.scale.setScalar(0.86 + Math.random() * 0.32);
-        p.mesh.visible = true;
+        writePelletMatrix(p.idx);
         sumX += p.pos.x;
         sumZ += p.pos.z;
         if (++spawned >= wantCount) break;
       }
     }
+    if (spawned > 0) pelletMesh.instanceMatrix.needsUpdate = true;
 
     if (spawned > 0) {
       feedCenterX = sumX / spawned;
@@ -2486,6 +2728,7 @@ export function createAquarium(engine) {
       feedRippleMesh.position.set(feedCenterX, surfY + 0.006, feedCenterZ);
       feedRippleMesh.scale.setScalar(isPond ? 1.15 : 0.78);
       feedRippleMesh.visible = true;
+      spawnTinyRipple(feedCenterX, surfY + 0.005, feedCenterZ, isPond ? 0.55 : 0.38);
       aq.exciteShiba(feedCenterX, feedCenterZ);
     }
     return spawned;
@@ -2831,6 +3074,8 @@ export function createAquarium(engine) {
     aq.shiba.animate(aq.t, shibaMood);
   }
 
+  const ray = new THREE.Raycaster();
+
   aq.update = (dt, inp) => {
     aq.t += dt;
     uAqTime.value = aq.t;
@@ -2841,8 +3086,11 @@ export function createAquarium(engine) {
     uPixScale.value = Math.max(320, engine.height * pr);
     const isPond = aq.sceneMode === 'pond';
 
+    if (_feedClickCool > 0) _feedClickCool = Math.max(0, _feedClickCool - dt);
     if (inp) {
+      if (inp.pressed) _ptrDrag = 0;
       if (inp.down) {
+        _ptrDrag += Math.hypot(inp.dx || 0, inp.dy || 0);
         walkIn.active = false;
         const yawLim = isPond ? 2.4 : 0.92;
         aq.yaw = clamp(aq.yaw - inp.dx * 0.004, -yawLim, yawLim);
@@ -2850,6 +3098,31 @@ export function createAquarium(engine) {
       }
       if (Math.abs(inp.wheel) > 0.001) walkIn.active = false;
       aq.dist = clamp(aq.dist + inp.wheel * 0.24, isPond ? 2.8 : 2.4, isPond ? 9.2 : 7.4);
+      if (inp.released && _ptrDrag < 14 && _feedClickCool <= 0 && Number.isFinite(inp.nx + inp.ny)) {
+        const surfYClick = isPond ? POND.yTop - 0.025 : TANK.y + TANK.h - 0.082;
+        ray.setFromCamera(_pickVec2.set(inp.nx, inp.ny), camera);
+        let overFish = false;
+        for (const f of aq.fish) {
+          if (ray.ray.distanceToPoint(f.pos) < Math.max(0.12, f.size.z * 0.55)) { overFish = true; break; }
+        }
+        if (!overFish) {
+          _feedPlane.set(V0.set(0, 1, 0), -surfYClick);
+          if (ray.ray.intersectPlane(_feedPlane, _feedHit)) {
+            const [hx, hz] = clampFeedXZ(_feedHit.x, _feedHit.z, isPond);
+            let onWater = false;
+            if (isPond) {
+              const q = (hx * hx) / (POND.rx * POND.rx) + (hz * hz) / (POND.rz * POND.rz);
+              onWater = q <= 1.02;
+            } else {
+              onWater = Math.abs(hx) <= TANK.w * 0.5 - 0.04 && Math.abs(hz) <= TANK.d * 0.5 - 0.04;
+            }
+            if (onWater) {
+              _feedClickCool = 0.42;
+              aq.feed(hx, hz);
+            }
+          }
+        }
+      }
     }
     if (_zenMode && !(inp && inp.down) && !walkIn.active) {
       const yawLim = isPond ? 2.4 : 0.72;
@@ -2871,25 +3144,79 @@ export function createAquarium(engine) {
       }
     }
 
-    // Step food pellets & compute live centroid for zero-GC Shiba gaze & upward fish steering
+    let rippleDirty = false;
+    for (let ri = 0; ri < RIPPLE_MAX; ri++) {
+      const r = tinyRipples[ri];
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age >= 0.72) { r.active = false; }
+      writeRippleMatrix(ri);
+      rippleDirty = true;
+    }
+    if (rippleDirty) tinyRippleMesh.instanceMatrix.needsUpdate = true;
+
+    // Stokes viscous settling pellets + live centroid for Shiba gaze & fish intercept
     const floorY = isPond ? pondFeedFloorY() : TANK.y + 0.18;
     const surfTopY = isPond ? POND.yTop - 0.03 : TANK.y + TANK.h - 0.085;
+    const pelletSurfY = isPond ? POND.yTop - 0.025 : TANK.y + TANK.h - 0.082;
     let livePellets = 0, pelSumX = 0, pelSumY = 0, pelSumZ = 0;
+    let pelletDirty = false;
     for (const p of pellets) {
       if (!p.active) continue;
       p.life -= dt;
-      if (p.life <= 0) { p.active = false; p.mesh.visible = false; continue; }
-      if (p.pos.y > floorY) {
-        p.pos.y = Math.max(floorY, p.pos.y + p.vy * dt);
-        p.pos.x += Math.sin(aq.t * 3.2 + p.phase) * 0.015 * dt;
-        p.pos.z += Math.cos(aq.t * 2.7 + p.phase) * 0.012 * dt;
+      p.rx += p.spinX * dt;
+      p.ry += p.spinY * dt;
+      p.rz += p.spinZ * dt;
+      if (!p.wet) {
+        p.vy -= 9.2 * dt;
+        p.pos.x += p.vx * dt;
+        p.pos.z += p.vz * dt;
+        p.pos.y += p.vy * dt;
+        if (p.pos.y <= pelletSurfY) {
+          p.pos.y = pelletSurfY;
+          p.wet = true;
+          p.vy = Math.max(p.vy, -p.vSettle * 1.85);
+          spawnTinyRipple(p.pos.x, pelletSurfY + 0.004, p.pos.z, isPond ? 0.36 : 0.24);
+        }
+      } else {
+        const stokesK = 1 - Math.exp(-dt * 11.0);
+        p.vy += (-p.vSettle - p.vy) * stokesK;
+        p.pos.x += (Math.sin(aq.t * 2.55 + p.phase) * 0.034 + p.vx * 0.22) * dt;
+        p.pos.z += (Math.cos(aq.t * 2.12 + p.phase * 1.17) * 0.028 + p.vz * 0.22) * dt;
+        p.pos.y += p.vy * dt;
+        const vanishY = floorY + 0.050;
+        if (p.pos.y <= vanishY) {
+          p.fade = clamp((p.pos.y - (floorY + 0.012)) / 0.038, 0, 1);
+          p.pos.y = Math.max(p.pos.y, floorY + 0.014);
+        }
       }
-      p.mesh.position.copy(p.pos);
+      if (isPond) {
+        const mx = POND.rx * 0.78, mz = POND.rz * 0.78;
+        const q = (p.pos.x * p.pos.x) / (mx * mx) + (p.pos.z * p.pos.z) / (mz * mz);
+        if (q > 1) {
+          const k = 1 / Math.sqrt(q);
+          p.pos.x *= k;
+          p.pos.z *= k;
+        }
+      } else {
+        p.pos.x = clamp(p.pos.x, -TANK.w * 0.5 + 0.10, TANK.w * 0.5 - 0.10);
+        p.pos.z = clamp(p.pos.z, -TANK.d * 0.5 + 0.10, TANK.d * 0.5 - 0.10);
+      }
+      if (p.life <= 0 || p.fade < 0.045) {
+        p.active = false;
+        p.fade = 0;
+        writePelletMatrix(p.idx);
+        pelletDirty = true;
+        continue;
+      }
+      writePelletMatrix(p.idx);
+      pelletDirty = true;
       pelSumX += p.pos.x;
       pelSumY += p.pos.y;
       pelSumZ += p.pos.z;
       livePellets++;
     }
+    if (pelletDirty) pelletMesh.instanceMatrix.needsUpdate = true;
     const pelCx = livePellets > 0 ? pelSumX / livePellets : feedCenterX;
     const pelCy = livePellets > 0 ? pelSumY / livePellets : (surfTopY - 0.14);
     const pelCz = livePellets > 0 ? pelSumZ / livePellets : feedCenterZ;
@@ -2910,36 +3237,38 @@ export function createAquarium(engine) {
       const ax = Math.max(0.18, wallRx - halfSafe - latSafe);
       const az = Math.max(0.05, wallRz - halfSafe - latSafe - Math.abs(laneOff));
 
-      // During the 5.5s feeding window (or while nearby falling pellets remain), steer upward & inward!
-      let bestPellet = null, bestScore = detectRange;
-      if (livePellets > 0 && feedFrenzyLeft > 0) {
+      // Steer toward the nearest falling pellet; gulp & consume within 0.12 m
+      let bestPellet = null, bestScore = detectRange, bestDist = detectRange;
+      if (livePellets > 0) {
         for (let pi = 0; pi < pellets.length; pi++) {
           const p = pellets[pi];
           if (!p.active) continue;
           const d = f.pos.distanceTo(p.pos);
-          // Favor upper-column falling pellets & stagger fish preference slightly by fish index f.k
           const score = d - (p.pos.y - floorY) * 0.22 + (((pi + f.k) % 4 === 0) ? -0.10 : 0);
           if (d < detectRange && score < bestScore) {
             bestScore = score;
+            bestDist = d;
             bestPellet = p;
           }
         }
       }
+      f._gapePulse = Math.max(0, (f._gapePulse || 0) - dt * 3.4);
+      if (bestPellet && bestDist < 0.28) {
+        f._gapePulse = Math.max(f._gapePulse, 0.55 + 0.45 * (1 - bestDist / 0.28));
+      }
 
-      if (bestPellet) {
+      if (bestPellet && bestPellet.active) {
         V1.subVectors(bestPellet.pos, f.pos);
         const distP = V1.length();
-        if (distP < Math.max(0.078, halfSafe * 0.82)) {
-          if (bestPellet.pos.y > surfTopY - 0.14 && !feedRippleMesh.visible) {
-            feedRippleUniforms.uAge.value = 0.22;
-            feedRippleMesh.position.set(bestPellet.pos.x, surfTopY + 0.006, bestPellet.pos.z);
-            feedRippleMesh.scale.setScalar(isPond ? 0.65 : 0.48);
-            feedRippleMesh.visible = true;
-          }
+        if (distP < GULP_RANGE) {
           bestPellet.active = false;
-          bestPellet.mesh.visible = false;
-          f.happyUntil = aq.t + 1.25;
-          f.phase += 0.10;
+          bestPellet.fade = 0;
+          writePelletMatrix(bestPellet.idx);
+          pelletMesh.instanceMatrix.needsUpdate = true;
+          livePellets = Math.max(0, livePellets - 1);
+          f.happyUntil = aq.t + 1.45;
+          f._gapePulse = 1;
+          f.phase += 0.12;
         } else {
           V1.normalize();
           f.head.lerp(V1, 1 - Math.exp(-dt * 6.2)).normalize();
@@ -3053,13 +3382,13 @@ export function createAquarium(engine) {
       g.lookAt(g.position.x + f.head.x, g.position.y + f.head.y * pitchFollow, g.position.z + f.head.z);
       g.position.copy(f.pos).sub(V0.copy(f.mid).applyQuaternion(g.quaternion));
       const turning = 1 - Math.abs(f.head.x);
-      const happyBurst = f.happyUntil > aq.t ? 0.48 : 0;
-      const wagBoost = frenzyEnv * (0.95 + happyBurst);
-      const wagBend = frenzyEnv * 0.15 * Math.sin(aq.t * 10.5 + f.wob);
+      const happyBurst = f.happyUntil > aq.t ? 0.72 : 0;
+      const wagBoost = frenzyEnv * (0.95 + happyBurst) + happyBurst * 0.55;
+      const wagBend = (frenzyEnv * 0.15 + happyBurst * 0.18) * Math.sin(aq.t * 10.5 + f.wob);
       f.model.animate(aq.t + f.wob, {
         speed: 0.65 + turning * 0.72 + wagBoost,
         bend: turning * 0.20 * Math.sign(Math.sin(f.phase)) + wagBend,
-        gape: frenzyEnv * (f._wantNip ? 0.42 : 0.12)
+        gape: Math.max(frenzyEnv * (f._wantNip ? 0.42 : 0.12), f._gapePulse || 0)
       });
       if (f.shell) {
         f.shell.quaternion.copy(g.quaternion);
@@ -3121,33 +3450,85 @@ export function createAquarium(engine) {
     stepShiba(dt, isPond, livePellets, pelCx, pelCz);
 
     if (!isPond) {
-      const surfTop = TANK.y + TANK.h - 0.072;
-      const spreadZone = 0.068;
+      const meniscusY = TANK.y + TANK.h - 0.072;
       for (let i = 0; i < BN; i++) {
         const b = B[i];
-        const nearTop = clamp(1 - (surfTop - b.y) / spreadZone, 0, 1);
-        b.y += b.v * (1 - 0.55 * nearTop) * dt;
-        // Gentle circulation current drift + outward radial dispersion right under the meniscus
-        const currentDrift = Math.sin(aq.t * 0.65 + b.y * 2.4) * 0.012 * dt;
-        b.x += currentDrift + b.sx * nearTop * dt;
-        b.z += b.szd * nearTop * dt;
-        if (b.y > surfTop) {
-          b.y = TANK.y + 0.072 + rand(0, 0.018);
-          b.x = b.x0 + rand(-0.014, 0.014);
-          b.z = b.z0 + rand(-0.010, 0.010);
+        const omega = Math.PI * 2 * b.stFreq;
+        const helix = Math.sin(aq.t * omega + b.phase);
+        const helixC = Math.cos(aq.t * omega * 0.93 + b.phase);
+        b.x = b.x0 + helix * b.helixR + Math.sin(aq.t * 0.55 + b.y * 2.1) * 0.006;
+        b.z = b.z0 + helixC * b.helixR * 0.82;
+        const nextY = b.y + b.v * dt;
+        if (nextY >= meniscusY - 0.005) {
+          b.pop += dt;
+          b.y = meniscusY - 0.002;
+          const popU = clamp(b.pop / 0.085, 0, 1);
+          bpos[i * 3] = b.x;
+          bpos[i * 3 + 1] = b.y;
+          bpos[i * 3 + 2] = b.z;
+          bmeta[i * 2] = b.sz * (1.0 + 1.55 * popU);
+          bmeta[i * 2 + 1] = (1 - popU) * (1 - popU) * 0.90;
+          if (b.pop >= 0.085) {
+            b.y = TANK.y + 0.072 + rand(0, 0.016);
+            b.x = b.x0 + rand(-0.012, 0.012);
+            b.z = b.z0 + rand(-0.010, 0.010);
+            b.pop = 0;
+            b.phase = Math.random() * 6.283;
+          }
+        } else {
+          b.pop = 0;
+          b.y = nextY;
+          bpos[i * 3] = b.x;
+          bpos[i * 3 + 1] = b.y;
+          bpos[i * 3 + 2] = b.z;
+          bmeta[i * 2] = b.sz;
+          bmeta[i * 2 + 1] = 0.88;
         }
-        const wob = Math.sin(aq.t * b.freq + b.phase) * (0.0055 + 0.004 * (1 - nearTop));
-        const wobZ = Math.cos(aq.t * (b.freq * 0.82) + b.phase) * 0.0045;
-        bpos[i * 3] = b.x + wob;
-        bpos[i * 3 + 1] = b.y;
-        bpos[i * 3 + 2] = b.z + wobZ;
-        bmeta[i * 2] = b.sz * (1 + 0.25 * nearTop);
-        bmeta[i * 2 + 1] = (1 - nearTop * nearTop) * 0.88;
       }
       bGeo.attributes.position.needsUpdate = true;
       bGeo.attributes.aMeta.needsUpdate = true;
       tankSurface.material.normalMap.offset.set(aq.t * 0.02, aq.t * 0.015);
     } else {
+      const meniscusY = POND.yTop - 0.018;
+      for (let i = 0; i < PBN; i++) {
+        const b = PB[i];
+        const omega = Math.PI * 2 * b.stFreq;
+        const helix = Math.sin(aq.t * omega + b.phase);
+        const helixC = Math.cos(aq.t * omega * 0.91 + b.phase);
+        b.x = b.x0 + helix * b.helixR;
+        b.z = b.z0 + helixC * b.helixR * 0.78;
+        const nextY = b.y + b.v * dt;
+        if (nextY >= meniscusY - 0.004) {
+          b.pop += dt;
+          b.y = meniscusY - 0.002;
+          const popU = clamp(b.pop / 0.08, 0, 1);
+          pbpos[i * 3] = b.x;
+          pbpos[i * 3 + 1] = b.y;
+          pbpos[i * 3 + 2] = b.z;
+          pbmeta[i * 2] = b.sz * (1.0 + 1.7 * popU);
+          pbmeta[i * 2 + 1] = (1 - popU) * (1 - popU) * 0.86;
+          if (b.pop >= 0.08) {
+            const src = b.src;
+            b.x0 = src.x + rand(-0.055, 0.055);
+            b.z0 = src.z + rand(-0.055, 0.055);
+            b.x = b.x0;
+            b.z = b.z0;
+            b.y = src.y + rand(0, 0.04);
+            b.pop = 0;
+            b.phase = Math.random() * 6.283;
+          }
+        } else {
+          b.pop = 0;
+          b.y = nextY;
+          pbpos[i * 3] = b.x;
+          pbpos[i * 3 + 1] = b.y;
+          pbpos[i * 3 + 2] = b.z;
+          pbmeta[i * 2] = b.sz;
+          pbmeta[i * 2 + 1] = 0.82;
+        }
+      }
+      pbGeo.attributes.position.needsUpdate = true;
+      pbGeo.attributes.aMeta.needsUpdate = true;
       pondSurface.material.normalMap.offset.set(aq.t * 0.016, -aq.t * 0.012);
     }
 
@@ -3198,7 +3579,6 @@ export function createAquarium(engine) {
     }
   };
 
-  const ray = new THREE.Raycaster();
   aq.pick = (nx, ny) => {
     ray.setFromCamera(_pickVec2.set(nx, ny), camera);
     let best = null, bd = 1e9;
