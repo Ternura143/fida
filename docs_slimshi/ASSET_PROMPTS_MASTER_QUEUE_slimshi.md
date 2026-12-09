@@ -65,28 +65,15 @@
 
 ## 第二部分：需要修改重刷的图片提示词（Priority 1）
 
-**待重刷数量：0 张。**
+**待重刷数量：0 张（无强制立刻退回包）。**
 
 本轮严格目检后，没有发现需要立刻退回重刷的伪字、错种、错钩型、透视 UV、灰白棋盘底、残缺肢体或明显 anatomy 崩坏。
 
 ### 已发现并现场修复的源图瑕疵（无需立即重刷）
-- `reel_fly_cnc_arbor_spokes_cutout_slimshi.png`：原始包里误生成为四宫格（3 个 albedo + 1 个 normal 的拼贴），不符合“单个居中 cutout”要求；已在 staging 中裁切出最佳单件轮面并重建为居中黑底版，现可直接挂载。
+- `reel_fly_cnc_arbor_spokes_cutout_slimshi.png`：原始包里误生成为四宫格（3 个 albedo + 1 个 normal 的拼贴），不符合“单个居中 cutout”要求；已在 staging 中裁切出最佳单件轮面并重建为居中黑底版，现可直接挂载。可选原生单件补刷已并入下方 **Pack R4** 第 4 张，不再单独开 1 图 ZIP。
 - `Pack 04 / C1` 四张 garnish：原始素材为纯黑底 PNG，已通过去黑底 + 反污染处理转成透明 cutout，并用白底/深底双底板复核通过。
 
-### 如机主仍想补一版“更原生”的单件飞蝇轮 cutout，可用下面 1 张补刷 prompt
-
-**建议 zip 名：** `fida_3d_packP1_fly_reel_cutout_repair_1_slimshi.zip`
-
-```text
-Create a 1-image ZIP named fida_3d_packP1_fly_reel_cutout_repair_1_slimshi.zip.
-
-GLOBAL RULES:
-- Output exactly one 1024x1024 PNG named reel_fly_cnc_arbor_spokes_cutout_slimshi.png.
-- Pure black #000000 background only, centered single object only, zero text, zero watermark, zero extra variants, zero normal-map quadrant.
-- Flat orthographic front view of ONE large-arbor fly-reel spool face centered at (512,512).
-- Satin champagne-gunmetal CNC aluminum with six symmetrical swept teardrop port cutouts, brushed bronze rim chamfer, center drag hub with three tiny stainless hex screws, crisp circular lathe grain.
-- Ports and outside background must stay pure black for clean alpha extraction.
-```
+原 Section 2 的 1 张可选飞蝇轮 cutout + 原 Section 3 的 `4 + 4 + 1 + 3 + 3` 不均匀分包，已全部合并为下面 4 个统一 **4 图 ZIP（Pack R1 ~ Pack R4，合计 16 张）**。
 
 ## 第三部分：全游戏剩余 1:1 单品精配与新资产补充提示词（Priority 2）
 
@@ -100,110 +87,108 @@ GLOBAL RULES:
 - `gear_bait_live_silver_sardine_mackerel`
 - `gear_bait_live_freshwater_loach_minnow`
 
-**仍然建议继续补齐的剩余 1:1 缺口：**
-- `landing:auto` 目前仍借用 `gear_landing_silicone_cradle_net_slimshi.jpg`，没有专属“智能分级起鱼”卡面。
-- 5 种台钓漂色号仍共用 2 张图：`gear_float_peacock_urushi_trio`（`ry/rw/ro`）与 `gear_float_night_luminous_crystal`（`rg/rb`）。
-- 3 支飞蝇竿规格仍共用 1 张图：`rod:fly:w3 / w5 / w8 -> gear_rod_fly_emerald_spey_slimshi.jpg`。
-- 3 支冰钓竿规格仍共用 1 张图：`rod:ice:UL / L / M -> gear_rod_ice_custom_carbon_slimshi.jpg`。
-- 仍缺少若干“裸钩单件”卡：如路亚三本钩、飞蝇细钢钩/长柄 streamer 钩等；当前若干钩号仍借用 `gold_sode` / `iseama` 共享图。
+**仍然建议继续补齐的剩余 1:1 缺口（16 张 → 4 个均匀 4 图包）：**
+- `landing:auto` / `飞鱼直提` 目前仍借用抄网卡，需要专属无抄网直提画面（Pack R1 #4）。
+- 5 种台钓漂色号仍共用 2 张图：`gear_float_peacock_urushi_trio`（`ry/rw/ro`）与 `gear_float_night_luminous_crystal`（`rg/rb`）→ Pack R2 四色 + Pack R3 #1 的 `rb`。
+- 3 支飞蝇竿规格仍共用 1 张图：`rod:fly:w3 / w5 / w8 -> gear_rod_fly_emerald_spey_slimshi.jpg` → Pack R3 #2–#4。
+- 3 支冰钓竿规格仍共用 1 张图：`rod:ice:UL / L / M -> gear_rod_ice_custom_carbon_slimshi.jpg` → Pack R4 #1–#3。
+- 仍缺少若干“裸钩单件”卡：路亚三本钩、飞蝇细钢干蝇钩、长柄 streamer 钩 → Pack R1 #1–#3。
+- 可选原生单件飞蝇轮 cutout（替代已裁切的四宫格源图）→ Pack R4 #4。
 
 **已确认暂时无需补图：**
 - `CURIO_META` 的 8 个奇物已都有独立图或独立 3D specimen 入口。
 - `DISH_CARD_MAP` 当前菜品卡已全覆盖，未发现新的 dish-card 硬缺口。
 
-### Priority 2 Pack A — Hooks & Auto-Landing（4 张）
-**建议 zip 名：** `fida_armory_packP2A_hooks_and_autolanding_4_slimshi.zip`
+### Pack R1 — Hooks & Auto-Land（4× `1600x1000` JPG）
+**建议 zip 名：** `fida_armory_packR1_hooks_and_autoland_4_slimshi.zip`
 
 ```text
-Please generate 4 commercial industrial DSLR catalog images and package them into a single zip named fida_armory_packP2A_hooks_and_autolanding_4_slimshi.zip.
+Please generate 4 commercial industrial DSLR catalog images and package them into a single zip named fida_armory_packR1_hooks_and_autoland_4_slimshi.zip.
 
 GLOBAL RULES:
-- Exact 1600x1000 RGB JPEG, seamless matte light cool-grey tabletop (#E8ECF0), zero text, zero watermark, zero fishing line unless explicitly requested.
-- Bare hooks must lie naturally flat under gravity, zero bait, zero swivels, zero beads, zero props.
+- Output exactly four 1600x1000 RGB JPEG files. Zero text, zero watermark, zero logos, zero extra variants, zero 4-grid.
+- Images 1–3: seamless matte light cool-grey tabletop (#E8ECF0). Each frame contains ONE single bare hook only, lying naturally flat under gravity. Zero bait, zero flies, zero swivels, zero beads, zero extra hooks, zero fishing line.
+- Image 4 uses a dark slate tabletop as specified below (not the cool-grey hook tabletop).
 
 1. gear_hook_lure_treble_highcarbon_slimshi.jpg
 ONE single premium #6 high-carbon saltwater treble hook, black-nickel finish, three perfectly even bends, micro-barbs, ringed eye, industrial macro DSLR flat-lay.
 
 2. gear_hook_fly_dry_finewire_slimshi.jpg
-FOUR identical bare fine-wire dry-fly hooks (#14), bronzed finish, round eye, light-wire shank, slight sproat bend, macro catalog flat-lay.
+ONE single bare bronzed fine-wire dry-fly hook #14, round eye, light-wire shank, slight sproat bend, no fly dressing, macro catalog flat-lay.
 
 3. gear_hook_fly_streamer_longshank_slimshi.jpg
-THREE identical bare long-shank streamer hooks (#6), stainless / black-nickel finish, ringed eye, elongated shank for bucktail streamer tying, macro flat-lay.
+ONE single bare black-nickel long-shank streamer hook #6, ringed eye, elongated shank for bucktail streamer tying, no dressing, macro flat-lay.
 
-4. gear_card_landing_auto_smartselect_slimshi.jpg
-A dedicated premium armory card for Smart Auto-Select landing mode: one silicone net, one 316 gaff, and one Ti-gold carbon trident arranged cleanly left-to-right as a system trio on the same studio tabletop, with a balanced premium catalog look, zero text.
+4. gear_landing_swing_lift_carbon_slimshi.jpg
+Arched high-modulus carbon rod tip hoisting taut fluorocarbon line and a gleaming hook with water droplets above a dark slate tabletop — direct swing-landing without a net, matching landing:auto / 飞鱼直提. Zero landing net, zero gaff, zero trident, zero text.
 ```
 
-### Priority 2 Pack B — Herabuna Float Variants A（4 张）
-**建议 zip 名：** `fida_armory_packP2B_herabuna_day_night_floats_A_4_slimshi.zip`
+### Pack R2 — Herabuna Floats A（4× `1600x1000` JPG）
+**建议 zip 名：** `fida_armory_packR2_herabuna_floats_A_4_slimshi.zip`
 
 ```text
-Please generate 4 commercial industrial DSLR catalog images and package them into a single zip named fida_armory_packP2B_herabuna_day_night_floats_A_4_slimshi.zip.
+Please generate 4 commercial industrial DSLR catalog images and package them into a single zip named fida_armory_packR2_herabuna_floats_A_4_slimshi.zip.
 
 GLOBAL RULES:
-- Exact 1600x1000 RGB JPEG, true 35:1 ultra-slender tournament float proportions, lying flat on seamless matte cool-grey tabletop, zero text.
+- Exact 1600x1000 RGB JPEG, true 35:1 ultra-slender tournament float proportions, lying flat on seamless matte cool-grey tabletop, zero text, zero watermark, zero 4-grid.
 - Each image contains ONE single float only, perfectly straight carbon foot, no rigging line.
 
 1. gear_float_herabuna_ry_single_slimshi.jpg
-Day float, red/yellow segmented antenna, stripped peacock-quill body, polished urushi body finish.
+ONE herabuna float, red / yellow alternating tail segments, peacock quill urushi body, polished lacquer, carbon foot.
 
 2. gear_float_herabuna_rw_single_slimshi.jpg
-Day float, red/white segmented antenna, stripped peacock-quill body, polished urushi finish.
+ONE herabuna float, red / white alternating tail segments, peacock quill urushi body, polished lacquer, carbon foot.
 
 3. gear_float_herabuna_ro_single_slimshi.jpg
-Day float, red/orange segmented antenna, stripped peacock-quill body, polished urushi finish.
+ONE herabuna float, red / orange alternating tail segments, peacock quill urushi body, polished lacquer, carbon foot.
 
 4. gear_float_herabuna_rg_single_slimshi.jpg
-Night float, red/green luminous fiber-optic antenna, ultra-slender nano body, premium night-fishing visibility.
+ONE herabuna night float, red / green luminous fiber-optic alternating tail segments, slender nano body, carbon foot, premium night-fishing visibility.
 ```
 
-### Priority 2 Pack C — Herabuna Float Variants B（1 张）
-**建议 zip 名：** `fida_armory_packP2C_herabuna_night_float_rb_1_slimshi.zip`
+### Pack R3 — Float RB & Fly Rods（4× `1600x1000` JPG）
+**建议 zip 名：** `fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip`
 
 ```text
-Create a 1-image ZIP named fida_armory_packP2C_herabuna_night_float_rb_1_slimshi.zip.
-
-Output exactly one 1600x1000 RGB JPEG named gear_float_herabuna_rb_single_slimshi.jpg.
-- One single night float lying flat on a seamless cool-grey tabletop.
-- Red/black luminous fiber-optic antenna, ultra-slender 35:1 tournament float body, carbon foot, zero text, zero rigging line.
-```
-
-### Priority 2 Pack D — Fly Rod Actions（3 张）
-**建议 zip 名：** `fida_armory_packP2D_fly_rod_weights_3_slimshi.zip`
-
-```text
-Create a 3-image ZIP named fida_armory_packP2D_fly_rod_weights_3_slimshi.zip.
+Please generate 4 commercial industrial DSLR catalog images and package them into a single zip named fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip.
 
 GLOBAL RULES:
-- Exact 1600x1000 RGB JPEG, premium rod-catalog studio photography, rods resting diagonally on a clean cool-grey tabletop, zero text.
-- Show enough handle, blank, guides and reel-seat personality to clearly separate each weight class.
+- Exact 1600x1000 RGB JPEG, premium tackle-catalog studio photography, zero text, zero watermark, zero 4-grid.
+- Image 1: one single float on seamless matte cool-grey tabletop, no rigging line.
+- Images 2–4: each frame contains ONE single fly rod only, resting diagonally so cork grip, reel seat, snake/stripping guides, and blank personality read clearly.
 
-1. gear_rod_fly_w3_creek_bamboo_slimshi.jpg
-A delicate #3 creek fly rod with warm cane / bamboo-inspired reel-seat personality, tiny snake guides, small-stream trout vibe.
+1. gear_float_herabuna_rb_single_slimshi.jpg
+ONE herabuna float, red / black high-contrast alternating tail segments, peacock quill urushi body, polished lacquer, carbon foot. Not a 4-pack of floats.
 
-2. gear_rod_fly_w5_emerald_trout_slimshi.jpg
-A versatile #5 emerald trout fly rod, classic all-round freshwater proportions, polished hardware, refined guide wraps.
+2. gear_rod_fly_w3_creek_bamboo_slimshi.jpg
+A delicate #3 creek bamboo / cane-accented fly rod with cork grip and tiny snake guides, small-stream trout vibe.
 
-3. gear_rod_fly_w8_bluewater_salt_slimshi.jpg
-A powerful #8 saltwater fly rod, darker blue-green / gunmetal hardware, heavier stripping guides, more muscular butt section.
+3. gear_rod_fly_w5_emerald_trout_slimshi.jpg
+A versatile #5 emerald graphite all-round trout fly rod with burled walnut reel seat, classic freshwater proportions, refined guide wraps.
+
+4. gear_rod_fly_w8_bluewater_salt_slimshi.jpg
+A powerful #8 deep-teal saltwater fly rod with fighting butt and anodized gunmetal reel seat, heavier stripping guides, muscular butt section.
 ```
 
-### Priority 2 Pack E — Ice Rod Powers（3 张）
-**建议 zip 名：** `fida_armory_packP2E_ice_rod_powers_3_slimshi.zip`
+### Pack R4 — Ice Rods & Fly Reel（3× `1600x1000` JPG + 1× `1024x1024` PNG）
+**建议 zip 名：** `fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip`
 
 ```text
-Create a 3-image ZIP named fida_armory_packP2E_ice_rod_powers_3_slimshi.zip.
+Please generate 4 images and package them into a single zip named fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip.
 
 GLOBAL RULES:
-- Exact 1600x1000 RGB JPEG, premium ice-fishing tackle catalog photography, rods on matte cool-grey tabletop, zero text.
-- Each image contains ONE single rod only, showing blank, grip, reel-seat, and tip personality clearly.
+- Images 1–3: exact 1600x1000 RGB JPEG, premium ice-fishing tackle catalog photography, matte cool-grey tabletop, zero text, zero watermark, zero 4-grid. Each frame contains ONE single ice rod only, showing blank, grip, reel-seat, and tip personality clearly.
+- Image 4: exact 1024x1024 PNG on pure #000000 black, orthographic front view, ONE single object, zero 4-grid, zero extra variants, zero normal-map quadrant, zero text.
 
 1. gear_rod_ice_ul_softtip_slimshi.jpg
-UL ice rod with ultra-soft glass tip, compact cork/EVA grip, panfish finesse character.
+UL panfish ice rod with a translucent flat glass nodder tip and compact cork grip, ultra-finesse character.
 
 2. gear_rod_ice_l_allround_slimshi.jpg
-L ice rod with balanced all-round bend, slightly sturdier blank, versatile perch/trout setup.
+L perch/trout carbon ice rod with split EVA/cork handle and titanium guides, balanced all-round bend.
 
 3. gear_rod_ice_m_walleye_slimshi.jpg
-M ice rod with stronger backbone, tougher guides, and a firmer jigging personality for larger predators.
+M heavy predator carbon ice rod with stout backbone and oversized freeze-free guides, firmer jigging personality.
+
+4. reel_fly_cnc_arbor_spokes_cutout_slimshi.png
+1024x1024 orthographic front view of ONE single CNC large-arbor fly-reel spool face centered at (512,512) on pure #000000 black background, zero 4-grid. Satin champagne-gunmetal CNC aluminum with six symmetrical swept teardrop port cutouts, brushed bronze rim chamfer, center drag hub with three tiny stainless hex screws, crisp circular lathe grain. Ports and outside background must stay pure black for clean alpha extraction.
 ```
