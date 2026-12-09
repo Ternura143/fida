@@ -52,5 +52,6 @@
 
 ---
 
-## 🎨 四、晨起可选生图锦上添花包（详见 `docs_slimshi/ASSET_PROMPTS_BEDTIME_AND_MORNING_WAVE4_slimshi.md`）
-- 若机主后续想把 `#armory` 里最后几组共用大类精拍图的细分单品（如 8 款独立毛钩/裸钩、4 款海鲜真饵/活饵桶单品）及飞蝇轮/水滴轮 3D 微距贴图再细分独立化，可直接按 `docs_slimshi/ASSET_PROMPTS_BEDTIME_AND_MORNING_WAVE4_slimshi.md` 里的 **Morning Pack L ~ Pack Q** 提示词按需投喂。
+## 🎨 四、晨起可选生图锦上添花包（详见 `docs_slimshi/ASSET_PROMPTS_MASTER_QUEUE_slimshi.md`）
+- 全部待刷生图已合并为 **12 Pending Packs（`Pack 01` ~ `Pack 12`，共 48 张）**：萌宠猫狗 3 包 + 料理摆盘/3D 微距 3 包 + 武备独立单品 Armory L~O 4 包 + 3D 竿轮微距 P~Q 2 包。
+- 机主只需打开 `docs_slimshi/ASSET_PROMPTS_MASTER_QUEUE_slimshi.md`，按 `Window 1 ~ Window 6`（**每刷 2 个 Pack 新开一个空白 ChatGPT 对话窗口**）从 `Pack 01` 直刷到 `Pack 12`。Bedtime Pack 1~3（奇物志 / 同钓家宴）已生成挂载，不在队列内。

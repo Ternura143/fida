@@ -1159,6 +1159,82 @@ function microGreens(n = 6) {
   }
   return g;
 }
+
+const HERO_GARNISH_LAYOUT = Object.freeze([
+  { stem: 'cook_garnish_scallion_curls_cutout', w: 0.048, h: 0.036, dx: -0.010, dz: -0.004, yaw: -0.28 },
+  { stem: 'cook_garnish_ginger_threads_cutout', w: 0.044, h: 0.026, dx: 0.014, dz: 0.006, yaw: 0.36 },
+  { stem: 'cook_garnish_chili_rings_cutout', w: 0.032, h: 0.024, dx: 0.004, dz: -0.012, yaw: -0.12 },
+  { stem: 'cook_garnish_cilantro_leaves_cutout', w: 0.038, h: 0.030, dx: 0.018, dz: -0.002, yaw: 0.52 }
+]);
+const HERO_GARNISH_MAT_CACHE = new Map();
+
+function heroGarnishCutoutMat(stem) {
+  if (HERO_GARNISH_MAT_CACHE.has(stem)) return HERO_GARNISH_MAT_CACHE.get(stem);
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.74,
+    clearcoat: 0.18,
+    side: THREE.DoubleSide,
+    transparent: true,
+    alphaTest: 0.08,
+    depthWrite: false
+  });
+  applyOptionalCustomStem(m, 'map', stem, { srgb: true, clampEdge: true, onApply: (mat) => { mat.color.setHex(0xffffff); } });
+  applyOptionalCustomStem(m, 'alphaMap', stem, { srgb: false, clampEdge: true });
+  m.userData.shared = true;
+  HERO_GARNISH_MAT_CACHE.set(stem, m);
+  return m;
+}
+
+function heroGarnishCutouts(scale = 1) {
+  const g = new THREE.Group();
+  for (const def of HERO_GARNISH_LAYOUT) {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.w * scale, def.h * scale), heroGarnishCutoutMat(def.stem));
+    mesh.userData.layout = def;
+    mesh.renderOrder = 8;
+    g.add(mesh);
+  }
+  return g;
+}
+
+function placeHeroGarnishCutouts(group, F, centerX, centerZ, yaw = 0) {
+  if (!group || !F || typeof F.top !== 'function') return;
+  for (const mesh of group.children) {
+    const def = mesh.userData.layout || {};
+    const x = centerX + (def.dx || 0);
+    const z = centerZ + (def.dz || 0);
+    const y = F.top(x, z);
+    if (y == null) {
+      mesh.visible = false;
+      continue;
+    }
+    mesh.visible = true;
+    mesh.position.set(x, y + 0.0007, z);
+    mesh.rotation.set(-Math.PI / 2, yaw + (def.yaw || 0), 0);
+  }
+}
+
+function applyCookGlazeFinish(mat, { repeat = [1, 1], offset = null, normalScale = 0.24 } = {}) {
+  if (!mat) return mat;
+  applyOptionalCustomStem(mat, 'map', 'cook_glaze_braised_caramelized_uv', {
+    repeat,
+    offset,
+    srgb: true,
+    onApply: (mt) => { if (mt.color) mt.color.setHex(0xffffff); }
+  });
+  mat.normalMap = customNormalTex(PACK_K_MAPS.cookGlazeHotOilNormal, { repeat, offset, clampEdge: false });
+  if (mat.normalScale) mat.normalScale.set(normalScale, normalScale);
+  else mat.normalScale = new THREE.Vector2(normalScale, normalScale);
+  return mat;
+}
+
+function applyCookOilNormal(mat, { repeat = [1, 1], offset = null, normalScale = 0.18 } = {}) {
+  if (!mat) return mat;
+  mat.normalMap = customNormalTex(PACK_K_MAPS.cookGlazeHotOilNormal, { repeat, offset, clampEdge: false });
+  if (mat.normalScale) mat.normalScale.set(normalScale, normalScale);
+  else mat.normalScale = new THREE.Vector2(normalScale, normalScale);
+  return mat;
+}
 function chilli() {
   const g = new THREE.Group();
   const body = add(g, new THREE.CapsuleGeometry(0.0055, 0.05, 4, 8), mat('chilli'), 0, 0, 0);
@@ -2001,6 +2077,17 @@ function makeFish(c, { lookOverride = null } = {}) {
     // keep the game's own bend shader (clone() drops it), then add the cook tint
     const swim = o.material.onBeforeCompile;
     const fin = !!m.transparent && !cornea;
+    if (fin) {
+      applyOptionalCustomStem(m, 'map', 'cook_fin_caudal_crispy_amber_uv', {
+        repeat: [1, 1],
+        srgb: true,
+        onApply: (mt) => { if (mt.color) mt.color.setHex(0xffffff); }
+      });
+      m.normalMap = customNormalTex(PACK_K_MAPS.cookFinCrispyNormal, { repeat: [1, 1], clampEdge: true });
+      m.normalScale = new THREE.Vector2(0.26, 0.26);
+      m.alphaTest = Math.max(m.alphaTest || 0, 0.08);
+      m.depthWrite = false;
+    }
     const isBody = o === bodyMesh && !sea;
     // the eye: the dark ball and the painted iris; cooked, a fish's eye turns opaque white
     const eye = !cornea && !fin && !isBody && ((m.color && m.color.getHex() === 0x0a0c0b) || (m.map && m.map.image && m.map.image.width <= 256 && !m.transmission));
@@ -4465,9 +4552,11 @@ function kitchenNiuti(L, FI) {
   pot.traverse((o) => { if (o.isMesh) o.material = sandM; });
   const pR = 0.175 * ps, pk = ps;
   const glaze = lathe([[pR * 0.38, 0.0075 * pk], [pR * 0.77, 0.021 * pk], [pR * 0.79, 0.09 * pk], [pR * 0.825, 0.146 * pk]].map(([r, y]) => [r * 0.985, y]), 'soy', 48);
+  applyCookGlazeFinish(glaze.material, { repeat: [1.7, 1.7], normalScale: 0.18 });
   glaze.position.copy(POT); root.add(glaze);
   const pr = 0.175 * ps * 0.9;
   const braise = liquid(pr, { color: 0x2a0e04, opacity: 1, rough: 0.08, ripple: 0.08, env: 0.18 }); braise.position.set(POT.x, POT.y + 0.1 * ps, POT.z); root.add(braise);
+  applyCookGlazeFinish(braise.material, { repeat: [2.4, 2.4], normalScale: 0.20 });
   const floaters = new THREE.Group(); root.add(floaters);
   for (let i = 0; i < 4; i++) { const a = starAnise(); a.userData.o = [rand(-0.7, 0.7) * pr, rand(-0.7, 0.7) * pr, rand(0, 6)]; floaters.add(a); }
   for (let i = 0; i < 4; i++) { const c = chilli(); c.userData.o = [rand(-0.7, 0.7) * pr, rand(-0.7, 0.7) * pr, rand(0, 6)]; c.rotation.y = rand(0, 6.28); floaters.add(c); }
@@ -4486,6 +4575,7 @@ function kitchenNiuti(L, FI) {
   // Rich ruby-mahogany Jiangnan rock-sugar soy reduction pooled round the fish
   const bowlSauce = liquid(platRz * 0.9, { color: 0x6c1d08, opacity: 0.98, rough: 0.022, env: 0.78, depth: 0.004, meniscus: 0.002 });
   bowlSauce.scale.set(platRx / platRz, 1, 1);
+  applyCookGlazeFinish(bowlSauce.material, { repeat: [1.6, 1.3], normalScale: 0.24 });
   bowlSauce.position.set(BOWL.x, plFloor + 0.0045, BOWL.z); bowlSauce.visible = false; root.add(bowlSauce);
   // beads of chilli oil on the sauce, and what came out of the pot with the fish
   const oilBeads = new THREE.Group(); oilBeads.visible = false; root.add(oilBeads);
@@ -4503,6 +4593,7 @@ function kitchenNiuti(L, FI) {
   }
   // the finish on the fish: scallion and red chilli cut fine, a few rings of fresh chilli
   const topping = new THREE.Group(); topping.visible = false;
+  const garnishCards = heroGarnishCutouts(Math.max(0.9, L / 0.4)); garnishCards.visible = false; root.add(garnishCards);
   const freshChilli = new THREE.MeshPhysicalMaterial({ color: 0xc8201a, roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15 });
   const sauce = new Drips(root, 220, { color: 0x4a1c08, size: 0.006, opacity: 0.95, grav: 9.8 });
 
@@ -4641,6 +4732,10 @@ function kitchenNiuti(L, FI) {
         sl.position.copy(sl.userData.to); sl.position.y += (1 - e) * 0.08;
         sl.rotation.set(0, sl.userData.ry + (1 - e) * 1.5, 0);
       }
+      garnishCards.visible = topping.visible;
+      if (garnishCards.visible) {
+        placeHeroGarnishCutouts(garnishCards, F, p.x - 0.02 * L, p.z + 0.01 * F.w, 0.42);
+      }
       if (t > 18.0 && Math.random() < dt * 7) X.steam.emit(BOWL.x + rand(-0.5, 0.5) * platRx, plFloor + 0.05, BOWL.z + rand(-0.4, 0.4) * platRz, { size: 0.05, life: 3, drift: 0.03, alpha: 0.24 });
       if (t < 3.4 && Math.random() < dt * 6) X.drips.spawn(p.x + rand(-0.3, 0.3) * L, p.y - h * 0.3, p.z + F.w * 0.45, 0.004, { floor: bt });
       /* ---------------- the cook's hands ---------------- */
@@ -4675,6 +4770,7 @@ function kitchenTaomilao(L, FI) {
   // the pan's handle points left, so the left hand holds it and the right hand bastes
   const pan = fryingPan(rp); pan.position.copy(PAN); pan.rotation.y = Math.PI; root.add(pan);
   const panOil = liquid(rp * 0.92, { color: 0xa07a2a, opacity: 0.32, rough: 0.02, soft: true, ripple: 0.1, env: 0.6 }); panOil.position.set(PAN.x, PAN.y + 0.0105, PAN.z); root.add(panOil);
+  applyCookOilNormal(panOil.material, { repeat: [1.8, 1.8], normalScale: 0.16 });
   const foam = new Bubbles(root, 110, { r: rp * 0.86, x: PAN.x, y: PAN.y + 0.011, z: PAN.z, color: 0xf6dc94, size: 0.0045, opacity: 0.85 });
   const dish = plate(0.06); dish.position.set(0.0, 0, -0.34); root.add(dish);
   const butter = add(root, new RoundedBoxGeometry(0.03, 0.014, 0.022, 2, 0.003), mat('butter'), 0, 0.019, -0.34);
@@ -4801,6 +4897,7 @@ function kitchenTaomilao(L, FI) {
   const baster = spoon(0.2); root.add(baster);
   const bsRest = V3(0.5, 0.012, 0.06);
   const garnish = microGreens(7); garnish.visible = false; root.add(garnish);
+  const garnishCards = heroGarnishCutouts(Math.max(0.82, flL / 0.26)); garnishCards.visible = false; root.add(garnishCards);
   // flakes of sea salt on the skin, last
   const salt = new THREE.Group(); salt.visible = false; root.add(salt);
   {
@@ -4958,6 +5055,10 @@ function kitchenTaomilao(L, FI) {
       const gTo = V3(gx, t > 13.3 ? topAt(gx, gz) - 0.0008 : slP.y + flT * 0.5, gz);
       garnish.position.set(gTo.x, lerp(gTo.y + 0.16, gTo.y, gw), gTo.z);
       garnish.rotation.set(0, 0.4, 0);
+      garnishCards.visible = garnish.visible;
+      if (garnishCards.visible) {
+        placeHeroGarnishCutouts(garnishCards, F, gTo.x - flL * 0.01, gTo.z, 0.38);
+      }
       // the salt falls from the fingers in a short shower, onto the skin
       salt.visible = t > 15.3;
       salt.children.forEach((f, k) => {

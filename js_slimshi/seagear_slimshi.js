@@ -41,7 +41,9 @@ function seaHoloMat(key, paintBase) {
     iridescenceIOR: 1.68,
     iridescenceThicknessRange: [220, 580]
   });
-  applyCustomMap(mat, 'bumpMap', 'lure_holo_scale_slimshi.jpg', {
+  mat.normalMap = customNormalTex('lure_holofoil_microfacet_normal_map', { repeat: [2, 2] });
+  mat.normalScale = new THREE.Vector2(0.34, 0.34);
+  applyCustomMap(mat, 'bumpMap', 'lure_holofoil_scale_flash_uv_slimshi.jpg', {
     repeat: [2, 2], srgb: false,
     onApply: (m, holoTex) => {
       m.bumpScale = 0.00068;
@@ -49,7 +51,7 @@ function seaHoloMat(key, paintBase) {
       tex.needsUpdate = true;
     }
   });
-  applyCustomMap(mat, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 2], srgb: false });
+  applyCustomMap(mat, 'iridescenceMap', 'lure_holofoil_scale_flash_uv_slimshi.jpg', { repeat: [2, 2], srgb: false });
   seaSkinCache.set(key, mat);
   return mat;
 }

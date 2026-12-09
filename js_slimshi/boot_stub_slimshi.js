@@ -20,6 +20,18 @@ function detectBootLang() {
 const isZh = detectBootLang() !== 'en';
 const STUB_STYLE_ID = 'fida-boot-stub-style-slimshi';
 
+function warmCoreGameFonts() {
+  if (typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') return;
+  // One glyph loads the entire atomic unified WOFF2; fail-open so boot never stalls.
+  try {
+    const regular = document.fonts.load('400 16px "Noto Serif SC"', '一');
+    const display = document.fonts.load('700 24px "Noto Serif SC"', '一');
+    if (regular && typeof regular.catch === 'function') regular.catch(() => {});
+    if (display && typeof display.catch === 'function') display.catch(() => {});
+  } catch (_) { /* fail-open: never block boot */ }
+}
+warmCoreGameFonts();
+
 const PHASE_META = {
   'stub-ready':       { floor: 6,  cap: 44, zh: '正在载入 3D 引擎模块…',   en: 'Loading 3D engine modules…' },
   'stub-import-main': { floor: 12, cap: 56, zh: '正在载入 3D 引擎模块…',   en: 'Loading 3D engine modules…' },

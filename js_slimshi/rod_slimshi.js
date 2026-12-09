@@ -241,7 +241,7 @@ export const ROD_MAT = {
     const m = new THREE.MeshPhysicalMaterial({
       color, roughness: 0.30, metalness: 0.12,
       clearcoat: 0.94, clearcoatRoughness: 0.09, specularIntensity: 0.92,
-      normalMap: customNormalTex('rod_xwrap_carbon_normal_map', { repeat: [2, 22] })
+      normalMap: customNormalTex('rod_blank_1k_spiral_x_carbon_normal_map', { repeat: [2, 22] })
     });
     m.normalScale.set(0.44, 0.44);
     applyCustomMap(m, 'map', 'rod_blank_xwrap_toray_carbon_slimshi.jpg', {
@@ -406,13 +406,13 @@ export const ROD_MAT = {
   rubber: (color = 0x141414) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 }),
   wood: (color = 0x6a3a1e) => {
     const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.04 });
-    applyCustomMap(m, 'map', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+    applyCustomMap(m, 'map', 'rod_fly_burled_walnut_reelseat_uv_slimshi.jpg', {
       repeat: [1.2, 1],
       clampT: true,
       srgb: true,
       onApply: (mat) => { mat.color.setHex(0xf4e4d4); }
     });
-    applyCustomMap(m, 'bumpMap', 'rod_walnut_burl_reelseat_spacer_slimshi.jpg', {
+    applyCustomMap(m, 'bumpMap', 'rod_fly_burled_walnut_reelseat_uv_slimshi.jpg', {
       repeat: [1.2, 1],
       clampT: true,
       srgb: false,
@@ -618,6 +618,18 @@ export function createRod(spec) {
         onApply: (mat) => { mat.bumpScale = kind === 'pole' ? 0.00085 : 0.00075; }
       });
     }
+    if (kind === 'fly') {
+      applyCustomMap(blank, 'map', 'rod_fly_emerald_graphite_silk_wrap_uv_slimshi.jpg', {
+        repeat: [1.3, 14],
+        srgb: true,
+        onApply: (mat) => { mat.color.setHex(0xffffff); }
+      });
+      applyCustomMap(blank, 'bumpMap', 'rod_fly_emerald_graphite_silk_wrap_uv_slimshi.jpg', {
+        repeat: [1.3, 14],
+        srgb: false,
+        onApply: (mat) => { mat.bumpScale = 0.00072; }
+      });
+    }
     return blank;
   })();
   material.vertexColors = true;
@@ -677,6 +689,14 @@ export function createRod(spec) {
 
   const frameMat = ROD_MAT.frame(frameColor), insertMat = ROD_MAT.insert();
   const wrapMat = ROD_MAT.wrap(spec.wrapColor || visual.wrapColor || (kind === 'fly' ? 0x263822 : kind === 'conv' ? 0x2b1014 : 0x161c28));
+  if (kind === 'fly') {
+    applyCustomMap(wrapMat, 'map', 'rod_fly_emerald_graphite_silk_wrap_uv_slimshi.jpg', {
+      repeat: [1, 0.42],
+      offset: [0, 0.22],
+      srgb: true,
+      onApply: (mat) => { mat.color.setHex(0xffffff); }
+    });
+  }
   const goldTrimMat = ROD_MAT.goldTrim(trimColor);
   const shapesExtra = [];
   /* a hook keeper: a wire loop / vintage spool-ring on a short leg whose foot is whipped to the blank

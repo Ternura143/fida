@@ -618,11 +618,12 @@ function ensureArmoryStyles() {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 2px 10px;
+      min-height: 28px;
+      padding: 5px 12px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 650;
-      line-height: 1.35;
+      line-height: 1.25;
       border: 1px solid transparent;
       min-width: 0;
       max-width: 100%;

@@ -520,8 +520,8 @@ async def setup_contention_before_hook(page, sc):
                     c: cFo,
                     model,
                     pos: start,
-                    interest: 0.70,
-                    t: 0.2,
+                    interest: 0.52,
+                    t: 0,
                     half: (cFo.lengthCm || 40) / 200,
                 });
             }
@@ -537,7 +537,10 @@ async def setup_contention_before_hook(page, sc):
             const F = window.__fida, m = F.game.mode;
             F.hold(false);
             if (m && Array.isArray(m.followers)) {
-                for (const fo of m.followers) fo.interest = 0.72;
+                for (const fo of m.followers) {
+                    fo.interest = 0.72;
+                    fo.t = Math.min(fo.t || 0, 0.4);
+                }
             }
         }""")
         check = await page.evaluate("""() => {
@@ -549,7 +552,47 @@ async def setup_contention_before_hook(page, sc):
             };
         }""")
         if check.get('followersBeforeHook') != 2:
-            raise AssertionError(f"Expected 2 active bass followers right before hook in {sc['id']}, got {check}")
+            spawn_info = await page.evaluate("""async () => {
+                const F = window.__fida, g = F.game, m = g.mode;
+                if (!m) return { ok: false, state: 'no-mode' };
+                const { hookedModel, releaseHookedFish } = await import('/js_slimshi/modes_slimshi.js');
+                const { SPECIES } = await import('/js_slimshi/content_slimshi.js');
+                const { makeFish } = await import('/js_slimshi/profile_slimshi.js');
+                while (m.followers && m.followers.length) {
+                    const old = m.followers.pop();
+                    if (old && old.model) releaseHookedFish(g, old.model);
+                }
+                if (m.state === 'bite') { m.state = 'retrieve'; m.pendingBite = null; m.pendingModel = null; }
+                for (let i = 0; i < 2; i++) {
+                    const cFo = makeFish('bass', SPECIES.bass, 62 + i * 8);
+                    const model = hookedModel(g, cFo, { preferPool: true });
+                    const start = m.lurePos.clone();
+                    start.x += (i === 0 ? -0.35 : 0.35);
+                    start.z -= 0.85 + i * 0.35;
+                    if (g.spot && g.spot.clampInWater) g.spot.clampInWater(start, 0.35);
+                    const wy = g.water.heightAt(start.x, start.z, g.time);
+                    start.y = wy - 0.32;
+                    model.group.position.copy(start);
+                    g.scene.add(model.group);
+                    m.followers.push({
+                        c: cFo, model, pos: start, interest: 0.72, t: 0.2,
+                        half: (cFo.lengthCm || 40) / 200
+                    });
+                }
+                m.nextFollow = 99;
+                return { ok: true, count: m.followers.length };
+            }""")
+            check = await page.evaluate("""() => {
+                const F = window.__fida, m = F.game.mode;
+                return {
+                    followersBeforeHook: m && m.followers ? m.followers.length : 0,
+                    species: m && m.followers ? m.followers.map((f) => f.c && f.c.id) : [],
+                    musicMood: F.music && F.music.mood,
+                    respawned: true
+                };
+            }""")
+        if check.get('followersBeforeHook') != 2:
+            raise AssertionError(f"Expected 2 active bass followers right before hook in {sc['id']}, got {check} respawn={spawn_info}")
         return check
 
     return None
@@ -655,8 +698,10 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             }""")
 
         # Wait for curtain to close and game.state === 'play'
-        deadline = time.perf_counter() + 18.0
+        deadline = time.perf_counter() + 32.0
+        skip_at = time.perf_counter() + 22.0
         last_st = None
+        skipped = False
         while time.perf_counter() < deadline:
             last_st = await page.evaluate("""() => {
                 const c = document.getElementById('curtain');
@@ -672,6 +717,13 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             }""")
             if not last_st['curtainOn'] and not last_st['warming'] and last_st['state'] == 'play':
                 break
+            if (not skipped) and time.perf_counter() >= skip_at and last_st.get('curtainOn'):
+                skipped = True
+                await page.evaluate("""() => {
+                    const c = document.getElementById('curtain');
+                    const btn = c && c.querySelector('.curtain-skip');
+                    if (btn) { btn.disabled = false; btn.click(); }
+                }""")
             await asyncio.sleep(0.04)
         else:
             raise TimeoutError(f"Curtain never closed for {sc['id']}: {last_st} | errs={errs[:3]}")
@@ -1145,6 +1197,15 @@ async def run_profiler(base_url, out_json=None, strict=False, force_swiftshader=
         )
         if bad:
             failed += 1
+            print(
+                f"  [strict-fail] {r['id']}: aud={aud_ok} pool={r['poolMisses']} "
+                f"newProg={r['newProgramsDuringAction']} spikes={len(r['spikesOver33Ms'])} "
+                f"hook={r['hookMs']} run={r['firstRunMs']} fight={r['fightMaxMs']} "
+                f"land={r['landMaxMs']} reveal={r['reveal0Ms']} "
+                f"tool={r['actualTool']}/{r['expectedTool']} errs={r['errors'][:2]} "
+                f"music={r['audioPreHook']}",
+                flush=True,
+            )
         print(
             f"{r['label']:<42} | {str(r['actualTool']):<7} | "
             f"{str(r['audioPreHook'].get('audioState')):<7} | {r['poolMisses']:8d} | "

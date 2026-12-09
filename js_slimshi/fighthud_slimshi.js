@@ -1,24 +1,23 @@
-/* The fight on screen. Two pieces, kept apart so neither sits over the line or the fish:
-   - the instrument card (bottom-left): a Swiss-watch / Song-gold tension dial, a mode-exclusive
-     tactical sub-module tailored to each of the 5 angling methods (tai / lure / sea / fly / ice),
-     and an unmistakable Counter-Pull Steering Compass showing fish surge vs emerald target zone;
-   - the three-stage fight banner (top centre): method gold seal, fish name & weight feel, live
-     distance-to-landing-ring capsule, 3-stage stamina bar with 28% landing threshold marker,
-     and calm dwell-locked action guidance (swing / net / 316 gaff / bronze toggle harpoon).
-   Danger is felt at the edge of the screen (a faint red rim that grows toward the break),
-   never as a box in the middle. Zero GC in the hot loop. */
+/* Unified 3A Top-Center Frosted-Glass Fight Cockpit (#fishbar).
+   Inspired by Ghost of Tsushima, Sekiro, Monster Hunter Wilds & Call of the Wild: The Angler.
+   - Rock-solid top-center coordinate: ZERO dynamic obstacle dodging, ZERO shake animations, ZERO height jitter.
+   - Tier 1 (Always-Visible Slim Strip, ~74px): Method & Hookset pills, Boss Name + Trophy Rank + Feel Weight,
+     live Distance pill, [操控 H ▾] toggle pill, recessed Boss Stamina Bar (with delayed champagne ghost trail
+     & 28% landing diamond tick), and precision damped Line Tension & Drag Gauge + calm 1-line action cue.
+   - Tier 2 (Collapsible Tactical Operation Frame, CLOSED BY DEFAULT): Dark-glass & champagne-gold Chronograph
+     Tension Dial, Counter-Pull Rod Steering Horizon + 5-method Tactical Sub-Instrument, and live-illuminated
+     3A Keycap Operation Matrix. Zero GC allocations in the hot loop. */
 
 import * as THREE from 'three';
-import { clamp } from './core_slimshi.js';
+import { clamp, damp } from './core_slimshi.js';
 import { SPECIES, SPECIALS } from './content_slimshi.js';
-import { profile, formatWeightKg } from './profile_slimshi.js';
+import { profile, save, formatWeightKg } from './profile_slimshi.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-// Pre-allocated scratch vector for screen-space velocity tracking (zero per-frame allocations)
 const _projV = new THREE.Vector3();
 
-// 200° watchmaker tension arc: 0 = slack, 1 = the line's rated breaking strength
-const A0 = Math.PI * 1.06, A1 = -Math.PI * 0.06, CX = 110, CY = 104, R = 84;
+// 200° watchmaker chronograph arc: 0 = slack, 1 = rated line breaking strength
+const A0 = Math.PI * 1.06, A1 = -Math.PI * 0.06, CX = 110, CY = 102, R = 82;
 const ang = (v) => A0 + (A1 - A0) * clamp(v, 0, 1);
 const pt = (v, r) => [CX + Math.cos(ang(v)) * r, CY - Math.sin(ang(v)) * r];
 const arc = (v0, v1, r) => {
@@ -27,13 +26,13 @@ const arc = (v0, v1, r) => {
   return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
 };
 
-const MODE_SEALS = {
-  tai:  { zh: '【台钓·无轮硬刚】', en: '[Pole · Direct Flex]' },
-  lure: { zh: '【路亚·星形泄力】', en: '[Lure · Star Drag]' },
-  sea:  { zh: '【远海·垂直泵鱼】', en: '[Offshore · Deep Pump]' },
-  fly:  { zh: '【飞蝇·指间控线】', en: '[Fly · Finger Tippet]' },
-  ice:  { zh: '【冰钓·引鱼入洞】', en: '[Ice · Lead to Bore]' },
-  hand: { zh: '【冰钓·徒手捯线】', en: '[Ice · Hand-Line]' }
+const MODE_PILLS = {
+  tai:  { zh: '台钓', en: 'Pole' },
+  lure: { zh: '路亚', en: 'Lure' },
+  sea:  { zh: '远海', en: 'Sea' },
+  fly:  { zh: '飞蝇', en: 'Fly' },
+  ice:  { zh: '冰钓', en: 'Ice' },
+  hand: { zh: '冰捯', en: 'Hand' }
 };
 
 function setTxt(el, s) {
@@ -63,1020 +62,1471 @@ function setLeftPct(el, pct) {
   if (el._lp !== q) { el.style.left = `${q.toFixed(1)}%`; el._lp = q; }
 }
 
+function isTypingTarget(el) {
+  if (!el) return false;
+  if (el instanceof HTMLInputElement) {
+    return el.type !== 'range' && el.type !== 'button' && el.type !== 'checkbox' && el.type !== 'radio';
+  }
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el.isContentEditable) return true;
+  const tn = el.tagName;
+  return tn === 'INPUT' || tn === 'TEXTAREA' || tn === 'SELECT';
+}
+
 export function createFightHud(h, game) {
-  const zh = () => profile.settings.lang !== 'en';
+  const zh = () => !profile.settings || profile.settings.lang !== 'en';
+  const getOpsExpanded = () => !!(profile && profile.settings && profile.settings.fightOpsExpanded === true);
 
   if (typeof document !== 'undefined' && !document.getElementById('fida-fighthud-ext')) {
     const st = document.createElement('style');
     st.id = 'fida-fighthud-ext';
     st.textContent = `
-      /* ---------- Instrument Card: Luminous Xuan-Paper & Precision Chronograph ---------- */
-      #fight {
-        backdrop-filter: blur(10px) saturate(155%);
-        -webkit-backdrop-filter: blur(10px) saturate(155%);
-        will-change: transform, opacity;
-        transform: translateZ(0);
-      }
-      #fight:not(.on), #fishbar:not(.on) {
-        opacity: 0;
-        pointer-events: none;
-        visibility: hidden;
-      }
-      #fight.on {
-        opacity: 1;
-        pointer-events: auto;
-        visibility: visible;
-      }
-      #fishbar.on {
-        opacity: 1;
-        pointer-events: none;
-        visibility: visible;
-      }
-      #hud.revealing #fight,
-      #hud.modal-open #fight {
-        display: flex !important;
+      /* ========== Legacy #fight retired cleanly into unified #fishbar ========== */
+      html body #ui #hud #fight {
+        display: none !important;
+        visibility: hidden !important;
         opacity: 0 !important;
         pointer-events: none !important;
-        visibility: hidden !important;
       }
-      #hud.revealing #fishbar,
-      #hud.modal-open #fishbar {
-        display: block !important;
-        opacity: 0 !important;
+
+      /* ========== Unified 3A Top-Center Dark-Obsidian & Moonlight Frosted Glass ========== */
+      html body #ui #hud #fishbar {
+        box-sizing: border-box;
+        padding: 6px 14px 7px !important;
+        border-radius: 16px !important;
+        background: linear-gradient(180deg, rgba(10, 19, 26, 0.46) 0%, rgba(7, 14, 20, 0.34) 100%) !important;
+        backdrop-filter: blur(22px) saturate(145%) !important;
+        -webkit-backdrop-filter: blur(22px) saturate(145%) !important;
+        border: 1px solid rgba(240, 224, 190, 0.22) !important;
+        box-shadow: 0 16px 42px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+        color: #f6f2e8 !important;
+        text-align: left !important;
         pointer-events: none !important;
+        contain: layout style;
+        transform: translate3d(0, 0, 0) !important;
+        animation: none !important;
+        transition: opacity .22s ease, border-color .22s ease, box-shadow .22s ease !important;
+      }
+      html body #ui #hud #fishbar::before {
+        content: '';
+        position: absolute;
+        left: 16%;
+        right: 16%;
+        top: 0;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(248, 226, 178, 0.42), transparent);
+        pointer-events: none;
+      }
+      html body #ui #hud #fishbar:not(.on) {
+        opacity: 0 !important;
         visibility: hidden !important;
+        pointer-events: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
       }
-      #hud:not(.portrait) #fight {
-        width: min(404px, calc(100vw - 32px));
-        padding: 11px 14px 11px 12px;
-        gap: 8px 12px;
-        border-radius: 18px;
-        background: var(--hud-paper-strong);
-        border: 0;
-        box-shadow: var(--hud-shadow);
-        backdrop-filter: blur(10px) saturate(155%);
-        -webkit-backdrop-filter: blur(10px) saturate(155%);
+      html body #ui #hud #fishbar.on {
+        opacity: 1 !important;
+        visibility: visible !important;
       }
-      #hud.narrow:not(.portrait) #fight {
-        width: min(352px, calc(100vw - 24px));
-        padding: 9px 11px 9px 9px;
-        gap: 6px 10px;
-      }
-      #fight.hot {
-        box-shadow: inset 0 0 0 1.5px rgba(218, 148, 42, 0.55), 0 12px 30px rgba(185, 128, 34, 0.22);
-      }
-      #fight.crit {
-        box-shadow: inset 0 0 0 2px rgba(208, 56, 42, 0.78), 0 12px 32px rgba(196, 52, 38, 0.28);
-      }
-      #fight .fh-top {
-        display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0;
-      }
-      #fight .dialbox {
-        width: 158px; flex: none; position: relative;
-      }
-      #fight .dial {
-        display: block; width: 158px; height: 86px; overflow: visible;
-        filter: none;
-      }
-      #fight .dial .drag-mark {
-        transition: opacity .18s ease, filter .18s ease;
-      }
-      #fight .dial .drag-mark.slipping {
-        filter: drop-shadow(0 0 5px rgba(216, 152, 36, 0.75));
-      }
-      #fight .num {
-        margin-top: -2px;
-        font-family: var(--sans); font-size: 20px; font-weight: 700;
-        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--ink);
-      }
-      #fight .num small {
-        font-size: 11.5px; font-weight: 500; color: var(--ink-3); margin-left: 3px;
-      }
-      #fight .cap {
-        font-family: var(--serif); font-size: 11.5px; font-weight: 600; letter-spacing: .02em;
-        color: var(--ink-2); margin-top: 1px; white-space: nowrap;
-      }
-      #fight .cap.slip { color: var(--gold-ink); }
-
-      /* ---------- Right-hand Mode Tactical Sub-Module ---------- */
-      #fight .fh-side {
-        flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px;
-        font-family: var(--serif); font-size: 12.5px;
-      }
-      #fight .fh-mode-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        padding-bottom: 4px; border-bottom: 1px solid var(--sl-line-2, rgba(92, 122, 152, 0.16));
-      }
-      #fight .fh-mode-tag {
-        display: inline-flex; align-items: center; gap: 4px;
-        font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
-        color: var(--hud-accent, var(--ink)); white-space: nowrap;
-      }
-      #fight .fh-feel-chip {
-        font-family: var(--sans); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
-        color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      }
-      #fight .fh-feel-chip:empty { display: none; }
-
-      #fight .m-mod { display: flex; flex-direction: column; gap: 6px; }
-      #fight .m-mod.hidden { display: none !important; }
-      #fight .m-kv {
-        display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
-        line-height: 1.2;
-      }
-      #fight .m-kv .k { color: var(--ink-3); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
-      #fight .m-kv .v {
-        font-family: var(--sans); font-size: 13.5px; font-weight: 700;
-        font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap;
-      }
-      #fight .m-kv .v small {
-        font-family: var(--serif); font-size: 10.5px; font-weight: 600;
-        color: var(--gold-ink); margin-left: 4px;
-      }
-      #fight .m-kv .v.warn { color: var(--gold-ink); }
-      #fight .m-kv .v.danger { color: var(--seal-ink); }
-      #fight .m-kv .v.jade { color: var(--jade-ink); }
-
-      /* Precision horizontal tracks inside mode sub-modules */
-      #fight .m-bar {
-        position: relative; height: 7px; border-radius: 999px;
-        background: var(--sl-wash, #e5effa);
-        overflow: hidden;
-      }
-      #fight .m-bar > i {
-        display: block; height: 100%; width: 0; border-radius: 999px;
-        transition: width .12s linear, background .2s ease;
-      }
-      #fight .m-bar .red-zone {
-        position: absolute; right: 0; top: 0; bottom: 0; width: 22%;
-        background: rgba(214, 72, 54, 0.16);
-        border-left: 1.5px solid rgba(204, 62, 46, 0.55);
-        pointer-events: none;
-      }
-      #fight .m-bar.tai-bow > i {
-        background: linear-gradient(90deg, #4eb888 0%, #98cf72 68%, #e69c46 85%, #d94c38 100%);
-      }
-      #fight .m-bar.tai-margin > i {
-        background: linear-gradient(90deg, #52b48a, #8ed8b4);
-      }
-      #fight .m-bar.tai-margin.low > i {
-        background: linear-gradient(90deg, #df5840, #eba850);
-      }
-      #fight .m-bar.spool-bar > i {
-        background: linear-gradient(90deg, #54b68e, #9adcb8);
-      }
-      #fight .m-bar.spool-bar.low > i {
-        background: linear-gradient(90deg, #eba050, #dc5038);
+      html body #ui #hud.revealing #fishbar,
+      html body #ui #hud.modal-open #fishbar {
+        display: none !important;
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
       }
 
-      /* Lure 5-speed staircase & jump alert */
-      #fight .lure-gear-row {
-        display: flex; align-items: flex-end; justify-content: space-between; gap: 6px;
+      /* Optical 3A State Luminescence — ZERO shake, pure border & specular aura */
+      html body #ui #hud #fishbar.surge {
+        border-color: rgba(243, 207, 130, 0.42) !important;
+        box-shadow: 0 16px 42px rgba(0, 0, 0, 0.34), 0 0 22px rgba(243, 207, 130, 0.16), inset 0 1px 0 rgba(255, 238, 196, 0.20) !important;
       }
-      #fight .stair-wrap {
-        display: inline-flex; align-items: flex-end; gap: 3.5px; height: 17px; padding-bottom: 1px;
+      html body #ui #hud #fishbar.hot {
+        border-color: rgba(245, 184, 78, 0.50) !important;
+        box-shadow: 0 16px 42px rgba(0, 0, 0, 0.35), 0 0 24px rgba(245, 184, 78, 0.20), inset 0 1px 0 rgba(255, 232, 182, 0.22) !important;
       }
-      #fight .stair-wrap i {
-        width: 7px; border-radius: 2px 2px 1px 1px;
-        background: var(--sl-wash, #e5effa);
-        border: 0;
-        transition: background .14s ease, box-shadow .14s ease;
+      html body #ui #hud #fishbar.crit {
+        border-color: rgba(236, 78, 62, 0.66) !important;
+        box-shadow: 0 16px 42px rgba(0, 0, 0, 0.38), 0 0 28px rgba(236, 78, 62, 0.28), inset 0 0 18px rgba(236, 78, 62, 0.12) !important;
       }
-      #fight .stair-wrap i.s1 { height: 5px; }
-      #fight .stair-wrap i.s2 { height: 8px; }
-      #fight .stair-wrap i.s3 { height: 11px; }
-      #fight .stair-wrap i.s4 { height: 14px; }
-      #fight .stair-wrap i.s5 { height: 17px; }
-      #fight .stair-wrap i.on {
-        background: var(--sl-accent-fill, #8cbde8);
-      }
-      #fight .lure-jump-pill {
-        display: none; align-items: center; justify-content: center; gap: 5px;
-        padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700;
-        background: var(--bad-soft, #fbe5e8);
-        color: var(--seal-ink);
-        animation: coverFlash .42s ease-in-out infinite alternate;
-      }
-      #fight .lure-jump-pill.on { display: flex; }
-      #fight .lure-jump-pill.shake {
-        background: var(--apricot-soft, #fdf0e2);
-        box-shadow: none; animation: none; color: var(--apricot-deep, #783a0b);
+      html body #ui #hud #fishbar.land {
+        border-color: rgba(243, 207, 130, 0.56) !important;
+        box-shadow: 0 16px 42px rgba(0, 0, 0, 0.34), 0 0 26px rgba(111, 227, 180, 0.20), inset 0 1px 0 rgba(255, 242, 204, 0.24) !important;
       }
 
-      /* Sea Deep-Water Vertical Ascent Altimeter + 2-Beat Pump Metronome */
-      #fight .sea-alt-track {
-        position: relative; height: 18px; border-radius: 9px;
-        background: linear-gradient(90deg, #cfe3f5 0%, #dff0fb 62%, #d8f4ec 100%);
-        border: 0;
-        display: flex; align-items: center; justify-content: space-between;
-        padding: 0 7px; font-family: var(--sans); font-size: 10px; font-weight: 600; color: var(--ink-2);
-        overflow: hidden;
+      /* ---------- TIER 1: Compact Fixed-Geometry Header Row (.fb-head) ---------- */
+      html body #ui #hud #fishbar .fb-head {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+        align-items: center !important;
+        gap: 8px !important;
+        height: 21px !important;
+        min-height: 21px !important;
+        max-height: 21px !important;
+        overflow: visible !important;
       }
-      #fight .sea-alt-fill {
-        position: absolute; left: 0; top: 0; bottom: 0; width: 0;
-        background: linear-gradient(90deg, rgba(64, 156, 224, 0.22), rgba(72, 196, 164, 0.36));
-        border-right: 2px solid var(--jade, #1b6b57);
-        transition: width .15s linear; pointer-events: none;
+      html body #ui #hud.mobile-compact #fishbar .fb-head > * {
+        display: inline-flex !important;
       }
-      #fight .sea-alt-fish {
-        position: absolute; top: 50%; left: 10%; transform: translate(-50%, -50%);
-        font-size: 11.5px; line-height: 1; z-index: 2;
-        transition: left .15s linear; pointer-events: none;
+      #hud #fishbar .fh-head-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        justify-self: start;
       }
-      #fight .sea-alt-lbl { position: relative; z-index: 1; font-size: 10px; letter-spacing: .01em; }
-      #fight .sea-beats {
-        display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      #hud #fishbar .fh-head-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        justify-self: end;
       }
-      #fight .sea-beat {
-        text-align: center; padding: 3px 5px; border-radius: 7px;
-        font-size: 10.5px; font-weight: 600; color: var(--ink-3);
-        background: var(--sl-paper-2, #f5f9fd); border: 0;
-        white-space: nowrap; transition: all .14s ease;
-      }
-      #fight .sea-beat.on-lift {
-        color: var(--apricot-deep, #783a0b); background: var(--apricot-soft, #fdf0e2);
+      #hud #fishbar .mode-seal {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 8px !important;
+        border-radius: 999px;
+        font-family: var(--serif);
+        font-size: 11px !important;
         font-weight: 700;
+        letter-spacing: .04em;
+        color: #f3cf82 !important;
+        background: rgba(243, 207, 130, 0.12) !important;
+        border: 1px solid rgba(243, 207, 130, 0.26) !important;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        white-space: nowrap;
+        flex: none;
       }
-      #fight .sea-beat.on-wind {
-        color: var(--mint-deep, #135847); background: var(--mint-soft, #e2f4ed);
+      #hud #fishbar .hook-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 7.5px !important;
+        border-radius: 999px;
+        font-family: var(--serif);
+        font-size: 10.5px !important;
         font-weight: 700;
+        letter-spacing: .03em;
+        white-space: nowrap;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        border: 1px solid rgba(255, 255, 255, 0.15) !important;
+        background: rgba(255, 255, 255, 0.08) !important;
+        color: #f6f2e8 !important;
+        flex: none;
+      }
+      #hud #fishbar .hook-badge.solid {
+        color: #6fe3b4 !important;
+        background: rgba(54, 186, 138, 0.16) !important;
+        border-color: rgba(111, 227, 180, 0.36) !important;
+      }
+      #hud #fishbar .hook-badge.standard {
+        color: #e8eef4 !important;
+        background: rgba(232, 238, 244, 0.10) !important;
+        border-color: rgba(232, 238, 244, 0.22) !important;
+      }
+      #hud #fishbar .hook-badge.shallow {
+        color: #f3cf82 !important;
+        background: rgba(243, 207, 130, 0.15) !important;
+        border-color: rgba(243, 207, 130, 0.36) !important;
       }
 
-      /* Fly Tippet Sweet-Zone Gauge */
-      #fight .fly-sweet-bar {
-        position: relative; height: 10px; border-radius: 999px;
-        background: var(--sl-wash, #e5effa);
-        border: 0;
+      /* Center Boss Name + Trophy Rank + Live Feel Weight */
+      html body #ui #hud #fishbar .nm {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 7px !important;
+        margin: 0 !important;
+        min-width: 0;
+        justify-self: center;
+        font-family: var(--serif) !important;
+        font-size: 19.5px !important;
+        font-weight: 700 !important;
+        line-height: 1.08 !important;
+        letter-spacing: .03em !important;
+        color: #f8f4ea !important;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65) !important;
+        white-space: nowrap;
+      }
+      html body #ui #hud #fishbar .nm b {
+        display: inline-flex;
+        align-items: center;
+        height: 18px;
+        padding: 0 6.5px !important;
+        border-radius: 999px !important;
+        font-family: var(--serif) !important;
+        font-size: 10.5px !important;
+        font-weight: 700 !important;
+        letter-spacing: .06em !important;
+        color: #1b1306 !important;
+        background: linear-gradient(135deg, #f8df9c 0%, #dfb056 100%) !important;
+        border: 0 !important;
+        box-shadow: 0 1px 6px rgba(243, 207, 130, 0.32) !important;
+        transform: none !important;
+        text-shadow: none !important;
+        flex: none;
+      }
+      #hud #fishbar .nm .nm-txt {
         overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-      #fight .fly-sweet-zone {
-        position: absolute; left: 15%; width: 53%; top: 0; bottom: 0;
-        background: rgba(82, 196, 146, 0.28);
-        border-left: 1.5px dashed rgba(25, 128, 88, 0.65);
-        border-right: 1.5px dashed rgba(196, 138, 36, 0.72);
-      }
-      #fight .fly-sweet-pip {
-        position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px;
-        border-radius: 2px; background: var(--ink);
-        transition: left .1s linear, background .15s ease;
-      }
-      #fight .fly-sweet-pip.hot { background: var(--seal); }
-
-      /* Ice Bore Proximity & Ice-Rim Chafe Guard */
-      #fight .ice-bore-track {
-        position: relative; height: 16px; border-radius: 8px;
-        background: linear-gradient(90deg, #d0e4f5 0%, #e3f2fc 62%, #f4fbff 100%);
-        border: 0;
-        display: flex; align-items: center; justify-content: space-between;
-        padding: 0 7px; font-family: var(--sans); font-size: 10px; font-weight: 600; color: var(--ink-2);
-        overflow: hidden;
-      }
-      #fight .ice-bore-fish {
-        position: absolute; top: 50%; left: 20%; transform: translate(-50%, -50%);
-        font-size: 11px; line-height: 1; z-index: 2;
-        transition: left .14s linear; pointer-events: none;
-      }
-      #fight .ice-bore-lbl { position: relative; z-index: 1; font-size: 10px; }
-      #fight .ice-rim-guard {
-        font-size: 11px; padding: 2px 7px; border-radius: 6px; text-align: center;
-        background: var(--sky-soft, #e3f0f9); border: 0;
-        color: var(--sky-deep, #164d82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      }
-      #fight .ice-rim-guard.near {
-        background: var(--mint-soft, #e2f4ed);
-        color: var(--mint-deep, #135847); font-weight: 700;
-      }
-      #fight .ice-rim-guard.warn {
-        background: var(--bad-soft, #fbe5e8);
-        color: var(--seal-ink); font-weight: 700;
+      #hud #fishbar .nm em.wt {
+        font-style: normal;
+        font-family: var(--sans);
+        font-size: 12px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0;
+        color: rgba(232, 238, 244, 0.74) !important;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        flex: none;
       }
 
-      /* Leader abrasion row */
-      #fight .row.abrasion {
-        display: flex; align-items: center; gap: 6px; margin-top: 1px;
+      /* Right Distance Pill + Interactive [操控 H ▾] Toggle Button */
+      #hud #fishbar .dist-pill {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 8px !important;
+        border-radius: 999px;
+        font-family: var(--sans);
+        font-size: 11px !important;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #f6f2e8 !important;
+        background: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        white-space: nowrap;
+        transition: background .18s ease, color .18s ease, border-color .18s ease;
+        flex: none;
       }
-      #fight .row.abrasion.hidden { display: none !important; }
-      #fight .row.abrasion .k { font-size: 11px; color: var(--gold-ink); min-width: auto; }
-      #fight .row.abrasion b { font-size: 12.5px; color: var(--gold-ink); }
-      #fight .row.abrasion.scraping .k, #fight .row.abrasion.scraping b { color: var(--seal-ink); }
-      #fight .row.abrasion .spool { flex: 1; flex-basis: auto; height: 5px; }
-      #fight .row.abrasion .spool i { background: linear-gradient(90deg, #eba648, #dc4e38); transition: width .1s linear; }
-      #fight .row.abrasion.scraping .spool { box-shadow: 0 0 0 1px rgba(214,72,54,.65); }
-
-      /* ---------- Counter-Pull Steering Compass (0.5s Instant Clarity) ---------- */
-      #fight .steer-compass {
-        flex-basis: 100%; width: 100%;
-        padding: 6px 9px 7px; border-radius: 12px;
-        background: var(--sl-paper-2, #f5f9fd);
-        border: 0;
-        transition: box-shadow .18s ease, background .18s ease;
+      #hud #fishbar .dist-pill.close {
+        color: #f3cf82 !important;
+        background: rgba(243, 207, 130, 0.14) !important;
+        border-color: rgba(243, 207, 130, 0.34) !important;
       }
-      #fight .steer-compass.good {
-        background: var(--mint-soft, #e2f4ed);
-        box-shadow: inset 0 0 0 1.5px rgba(25, 128, 88, 0.35);
-      }
-      #fight .steer-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        margin-bottom: 5px; font-family: var(--serif); font-size: 11.5px; line-height: 1.15;
-      }
-      #fight .steer-title {
-        color: var(--ink-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
-      }
-      #fight .steer-cue {
-        font-style: normal; font-size: 12px; font-weight: 700; color: var(--gold-ink);
-        white-space: nowrap; transition: color .15s ease;
-      }
-      #fight .steer-compass.good .steer-cue {
-        color: var(--mint-deep, #135847);
-      }
-      #fight .steer-track {
-        position: relative; height: 26px; border-radius: 13px;
-        background: var(--sl-wash, #e5effa);
-        overflow: hidden;
-      }
-      #fight .steer-track::before {
-        content: ''; position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px;
-        background: rgba(36, 69, 98, 0.24); z-index: 1;
-      }
-      #fight .target-zone {
-        position: absolute; top: 2px; bottom: 2px; width: 44%;
-        border-radius: 11px;
-        background: rgba(72, 192, 138, 0.22);
-        border: 1.5px dashed rgba(19, 88, 71, 0.55);
-        display: flex; align-items: center; justify-content: center;
-        padding: 0 6px; z-index: 1;
-        transition: left .18s cubic-bezier(.22,1,.36,1), background .16s ease, border-color .16s ease;
-      }
-      #fight .target-zone.left-side { left: 2.5%; }
-      #fight .target-zone.right-side { left: 53.5%; }
-      #fight .target-zone .tz-lbl {
-        font-family: var(--serif); font-size: 10.5px; font-weight: 700;
-        color: var(--mint-deep, #135847); letter-spacing: .01em; white-space: nowrap;
-        pointer-events: none;
-      }
-      #fight .steer-compass.good .target-zone {
-        border-style: solid;
-        border-color: rgba(19, 88, 71, 0.78);
-        background: rgba(72, 192, 138, 0.34);
-      }
-      #fight .steer-compass.good .target-zone .tz-lbl {
-        color: #0b3f32;
-      }
-      #fight .fish-cur {
-        position: absolute; top: 50%; transform: translate(-50%, -50%);
-        padding: 1px 6px; height: 20px; border-radius: 10px;
-        display: inline-flex; align-items: center; justify-content: center; gap: 1px;
-        background: #fde8d6;
-        border: 1px solid rgba(186, 88, 24, 0.55);
-        color: #783a0b; font-family: var(--sans); font-size: 11.5px; font-weight: 700; line-height: 1;
-        z-index: 2; white-space: nowrap; transition: left .13s linear; pointer-events: none;
-      }
-      #fight .rod-cur {
-        position: absolute; top: 50%; transform: translate(-50%, -50%);
-        width: 24px; height: 22px; border-radius: 11px;
-        display: grid; place-items: center;
-        background: #ffffff;
-        border: 1.5px solid var(--sl-accent, #164d82);
-        color: var(--ink); font-size: 12.5px; line-height: 1;
-        box-shadow: 0 2px 6px rgba(16, 36, 56, 0.22);
-        z-index: 3; transition: left .07s linear, box-shadow .15s ease, border-color .15s ease;
-        pointer-events: none;
-      }
-      #fight .steer-compass.good .rod-cur {
-        border-color: var(--mint-deep, #135847);
-        box-shadow: 0 0 0 2px rgba(56, 178, 128, 0.32), 0 2px 6px rgba(16, 36, 56, 0.2);
+      #hud #fishbar .dist-pill.ready {
+        color: #6fe3b4 !important;
+        background: rgba(54, 186, 138, 0.20) !important;
+        border-color: rgba(111, 227, 180, 0.48) !important;
       }
 
-      /* ---------- Rhythm / Coaching Badge ---------- */
-      #fight .pump-badge {
-        flex-basis: 100%; width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
-        padding: 4.5px 10px; border-radius: 999px;
-        font-family: var(--serif); font-size: 12px; font-weight: 600; letter-spacing: .02em;
-        border: 0; background: var(--sl-wash, #e5effa); color: var(--ink);
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        transition: background .16s ease, color .16s ease, transform .14s ease;
-      }
-      #fight .pump-badge:empty { display: none; }
-
-      /* Desktop keycap strip: one line under the instrument card (hidden on narrow/touch) */
-      #fight .fh-kbd-strip {
-        display: none;
-        flex: 1 0 100%;
-        width: 100%;
+      #hud #fishbar button.fh-ops-toggle {
+        position: relative;
+        pointer-events: auto !important;
+        cursor: pointer;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
-        flex-wrap: nowrap;
-        gap: 0 2px;
-        margin-top: 1px;
-        padding-top: 5px;
-        border-top: 1px solid rgba(92, 122, 152, 0.14);
+        gap: 3px;
+        height: 21px;
+        padding: 0 8.5px;
+        border-radius: 999px;
+        border: 1px solid rgba(240, 224, 190, 0.28);
+        background: rgba(255, 255, 255, 0.09);
+        color: #f6f2e8;
         font-family: var(--serif);
         font-size: 10.5px;
         font-weight: 600;
-        color: var(--ink-2);
-        line-height: 1.15;
+        letter-spacing: .02em;
+        line-height: 1;
         white-space: nowrap;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        transition: background .16s ease, border-color .16s ease, color .16s ease;
+        flex: none;
+      }
+      #hud #fishbar button.fh-ops-toggle::after {
+        content: '';
+        position: absolute;
+        inset: -8px -4px;
+        border-radius: 999px;
+      }
+      #hud #fishbar button.fh-ops-toggle:hover {
+        background: rgba(243, 207, 130, 0.18);
+        border-color: rgba(243, 207, 130, 0.48);
+        color: #fff8e6;
+      }
+      #hud #fishbar.fh-expanded button.fh-ops-toggle {
+        background: rgba(243, 207, 130, 0.16);
+        border-color: rgba(243, 207, 130, 0.50);
+        color: #f3cf82;
+      }
+
+      /* ---------- Track 1: Boss Stamina Bar (.bar-wrap) ---------- */
+      html body #ui #hud #fishbar .bar-wrap {
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        height: 11px !important;
+        margin-top: 5px !important;
+        padding: 0 !important;
+      }
+      #hud #fishbar .fh-trk-lbl {
+        width: 34px;
+        flex: none;
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 600;
+        color: rgba(232, 238, 244, 0.74);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        white-space: nowrap;
+      }
+      #hud #fishbar .fh-bar-slot {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        height: 8.5px;
+      }
+      #hud #fishbar.big .fh-bar-slot {
+        height: 10px;
+      }
+      html body #ui #hud #fishbar .bar {
+        position: absolute !important;
+        inset: 0 !important;
+        height: 100% !important;
+        margin: 0 !important;
+        border-radius: 999px !important;
+        background: linear-gradient(90deg, rgba(243, 207, 130, 0.14) 0 28%, rgba(4, 10, 14, 0.54) 28% 100%) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        box-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.62) !important;
+        overflow: hidden !important;
+        animation: none !important;
+        transform: none !important;
+      }
+      html body #ui #hud #fishbar .bar::after {
+        display: none !important;
+      }
+      #hud #fishbar .bar .ghost {
+        background: linear-gradient(90deg, rgba(243, 207, 130, 0.42), rgba(255, 244, 214, 0.82)) !important;
+        transition: width .12s linear;
+      }
+      #hud #fishbar .bar .fill {
+        background: linear-gradient(90deg, #289e76 0%, #56d6a6 64%, #7ff0c4 100%) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+        transition: width .10s linear, background .22s ease !important;
+      }
+      #hud #fishbar.tiring .bar .fill {
+        background: linear-gradient(90deg, #c97d2e 0%, #eea94e 64%, #f8cf7d 100%) !important;
+      }
+      #hud #fishbar.land .bar .fill {
+        background: linear-gradient(90deg, #d89e38 0%, #f5cf76 58%, #fff2c2 100%) !important;
+        box-shadow: 0 0 10px rgba(243, 207, 130, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+      }
+      #hud #fishbar .kill-mark {
+        position: absolute;
+        left: 28%;
+        top: -2px;
+        bottom: -2px;
+        width: 2px;
+        margin-left: -1px;
+        background: #f3cf82;
+        box-shadow: 0 0 6px rgba(243, 207, 130, 0.65);
+        z-index: 4;
+        pointer-events: none;
+      }
+      #hud #fishbar .kill-mark::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: -2px;
+        width: 5px;
+        height: 5px;
+        transform: translateX(-50%) rotate(45deg);
+        background: #f3cf82;
+        box-shadow: 0 0 4px rgba(0, 0, 0, 0.6);
+      }
+      #hud #fishbar .kill-mark i {
+        position: absolute;
+        left: 6px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-style: normal;
+        font-family: var(--serif);
+        font-size: 8.5px;
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: .02em;
+        color: rgba(255, 246, 220, 0.88);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.88);
+        white-space: nowrap;
+      }
+      #hud #fishbar .kill-mark.passed {
+        background: #6fe3b4;
+        box-shadow: 0 0 7px rgba(111, 227, 180, 0.72);
+      }
+      #hud #fishbar .kill-mark.passed::before {
+        background: #6fe3b4;
+      }
+      #hud #fishbar .kill-mark.passed i {
+        color: #9ef7d4;
+      }
+      #hud #fishbar .fh-trk-val {
+        width: 44px;
+        flex: none;
+        text-align: right;
+        font-family: var(--sans);
+        font-size: 10.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: rgba(232, 238, 244, 0.78);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        white-space: nowrap;
+      }
+      #hud #fishbar .fh-trk-val.jade { color: #6fe3b4; font-family: var(--serif); }
+      #hud #fishbar .fh-trk-val.gold { color: #f3cf82; }
+      #hud #fishbar .fh-trk-val.coral { color: #ff7b6b; }
+
+      /* ---------- Track 2: Unified Line Tension & Drag Gauge (.fh-tension-strip) ---------- */
+      #hud #fishbar .fh-tension-strip {
+        margin-top: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      #hud #fishbar .fh-ten-bar-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 8px;
+      }
+      #hud #fishbar .fh-ten-slot {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        height: 5.5px;
+      }
+      #hud #fishbar .fh-ten-track {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: rgba(4, 10, 14, 0.54);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.58);
         overflow: hidden;
       }
-      #fight .fh-kbd-item {
+      #hud #fishbar .fh-ten-sweet {
+        position: absolute;
+        left: 25%;
+        width: 47%;
+        top: 0;
+        bottom: 0;
+        background: rgba(111, 227, 180, 0.10);
+        pointer-events: none;
+      }
+      #hud #fishbar .fh-ten-fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #2ca67c, #6fe3b4);
+        transition: width .07s linear, background .16s ease;
+      }
+      #hud #fishbar .fh-ten-fill.warn {
+        background: linear-gradient(90deg, #d89636, #f5cb70);
+      }
+      #hud #fishbar .fh-ten-fill.crit {
+        background: linear-gradient(90deg, #de4a38, #ff7b6b);
+        box-shadow: 0 0 8px rgba(255, 104, 88, 0.55);
+      }
+      #hud #fishbar .fh-drag-tick {
+        position: absolute;
+        top: -2px;
+        bottom: -2px;
+        width: 2px;
+        margin-left: -1px;
+        border-radius: 1px;
+        background: #f3cf82;
+        box-shadow: 0 0 4px rgba(243, 207, 130, 0.65);
+        z-index: 3;
+        pointer-events: none;
+        transition: left .12s ease;
+      }
+      #hud #fishbar .fh-drag-tick.slip {
+        background: #ffe6a3;
+        box-shadow: 0 0 8px rgba(255, 222, 132, 0.95);
+      }
+
+      /* Fixed 18px Inline Telemetry + Calm 1-Line Action Cue Row */
+      #hud #fishbar .fh-meta-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        height: 18px !important;
+        min-height: 18px !important;
+        max-height: 18px !important;
+        overflow: hidden;
+      }
+      #hud #fishbar .fh-ten-meta {
+        flex: none;
         display: inline-flex;
         align-items: center;
-        gap: 3px;
-        min-width: 0;
-      }
-      #fight .fh-kbd-item + .fh-kbd-item::before {
-        content: '·';
-        margin: 0 7px 0 5px;
-        opacity: .42;
-        font-weight: 700;
-      }
-      #fight .fh-kbd-act { white-space: nowrap; }
-      #fight .fh-kbd-item.land { display: none; }
-      #fight .fh-kbd-item.land.on { display: inline-flex; }
-      #fight .fh-kbd-item.land .hud-kbd {
-        background: #d7efe3;
-        color: #135847;
-        border-color: rgba(19, 88, 71, 0.34);
-        box-shadow: 0 1.5px 0 rgba(19, 88, 71, 0.22);
-      }
-      #fight .fh-kbd-item.land .hud-kbd.is-pressed {
-        background: #f3c969;
-        color: #1c1406;
-        box-shadow: none;
-      }
-      @media (min-width: 960px) and (min-height: 620px) {
-        #hud:not(.coarse):not(.mobile-compact):not(.portrait) #fight .fh-kbd-strip {
-          display: flex;
-        }
-      }
-      @media (max-width: 959px), (max-height: 619px) {
-        #fight .fh-kbd-strip { display: none !important; }
-      }
-      #hud.coarse #fight .fh-kbd-strip,
-      #hud.mobile-compact #fight .fh-kbd-strip,
-      #hud.portrait #fight .fh-kbd-strip,
-      #hud.short-landscape #fight .fh-kbd-strip,
-      #hud.narrow #fight .fh-kbd-strip { display: none !important; }
-      #fight .pump-badge.up, #fight .pump-badge.lifting, #fight .pump-badge.lip-amber { background: var(--apricot-soft, #fdf0e2); color: var(--apricot-deep, #783a0b); }
-      #fight .pump-badge.drop, #fight .pump-badge.wind, #fight .pump-badge.calm-jade { background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847); }
-      #fight .pump-badge.ice-near { background: var(--sky-soft, #e3f0f9); color: var(--sky-deep, #164d82); }
-      #fight .pump-badge.grind { background: var(--bad-soft, #fbe5e8); color: var(--seal-ink); animation: dialShake .16s linear infinite; }
-
-      /* ---------- Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
-      #fishbar {
-        width: min(510px, 64vw);
-        padding: 8px 14px 9px;
-        border-radius: 18px;
-        background: var(--hud-paper-strong);
-        border: 0;
-        box-shadow: var(--hud-shadow);
-        backdrop-filter: blur(10px) saturate(155%);
-        -webkit-backdrop-filter: blur(10px) saturate(155%);
-        will-change: transform, opacity;
-        transform: translateZ(0);
-      }
-      #fishbar.big { width: min(610px, 68vw); }
-      #fishbar .fb-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        flex-wrap: wrap;
-      }
-      #fishbar .mode-seal {
-        font-family: var(--serif); font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
-        padding: 2px 8px; border-radius: 999px;
-        color: var(--hud-accent, var(--ink));
-        background: var(--sl-wash, #e5effa);
-        border: 0;
+        gap: 5px;
+        font-family: var(--sans);
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: rgba(232, 238, 244, 0.74);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
         white-space: nowrap;
       }
-      #fishbar .nm {
-        font-family: var(--brush); font-size: 22px; line-height: 1.08; letter-spacing: .04em;
-        color: var(--ink); text-shadow: none;
-        display: inline-flex; gap: 7px; justify-content: center; align-items: center;
-        margin: 0 auto;
+      #hud #fishbar .fh-ten-meta b {
+        color: #f6f2e8;
+        font-weight: 700;
       }
-      #fishbar .nm b {
-        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .08em;
-        color: #6e4206; background: #fcf0d2; border: 0;
-        padding: 2px 7px; border-radius: 999px; transform: none; box-shadow: none;
+      #hud #fishbar .fh-ten-meta em {
+        font-style: normal;
+        color: rgba(232, 238, 244, 0.68);
       }
-      #fishbar .nm em.wt {
-        font-style: normal; font-family: var(--sans); font-size: 11.5px; font-weight: 600;
-        color: var(--ink-3); letter-spacing: 0;
+      #hud #fishbar .fh-ten-meta em.slip {
+        color: #f3cf82;
+        font-weight: 700;
       }
-      #fishbar .dist-pill {
-        font-family: var(--sans); font-size: 11.5px; font-weight: 700;
+      html body #ui #hud #fishbar .tag {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        height: 18px !important;
+        min-height: 18px !important;
+        max-height: 18px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        animation: none !important;
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        gap: 5px !important;
+        font-family: var(--serif) !important;
+        font-size: 11.5px !important;
+        font-weight: 600 !important;
+        line-height: 18px !important;
+        color: rgba(246, 242, 232, 0.90) !important;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.62) !important;
+        overflow: hidden !important;
+        white-space: nowrap !important;
+      }
+      #hud #fishbar .tag .arrow {
+        font-family: var(--sans);
+        font-size: 12px;
+        font-weight: 700;
+        color: #f3cf82 !important;
+        flex: none;
+      }
+      #hud #fishbar .tag .txt {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+      }
+      #hud #fishbar.run .tag .txt { color: #f3cf82 !important; }
+      #hud #fishbar.tiring .tag .txt { color: #6fe3b4 !important; }
+      #hud #fishbar.hot .tag .txt { color: #f5c66b !important; }
+      #hud #fishbar.crit .tag .txt,
+      #hud #fishbar.snag-warn .tag .txt { color: #ff7b6b !important; font-weight: 700 !important; }
+      #hud #fishbar.land .tag .txt { color: #f3cf82 !important; font-weight: 700 !important; }
+      html body #ui #hud #fishbar .tag kbd.cap {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 16px !important;
+        padding: 0 6px !important;
+        border-radius: 4px !important;
+        font-family: var(--sans) !important;
+        font-size: 10px !important;
+        font-weight: 700 !important;
+        line-height: 1 !important;
+        color: #191205 !important;
+        background: linear-gradient(180deg, #fae29f, #dfad4e) !important;
+        border: 0 !important;
+        box-shadow: 0 1px 4px rgba(243, 207, 130, 0.35) !important;
+        text-shadow: none !important;
+        flex: none;
+      }
+      html body #ui #hud #fishbar .tag kbd.cap:empty {
+        display: none !important;
+      }
+
+      /* ========== TIER 2: Collapsible 3A Frosted Tactical Operation Frame (.fh-ops-drawer) ========== */
+      #hud #fishbar .fh-ops-drawer {
+        display: none !important;
+      }
+      #hud #fishbar.fh-expanded .fh-ops-drawer {
+        display: grid !important;
+        grid-template-columns: 138px minmax(0, 1fr) 152px;
+        gap: 9px;
+        margin-top: 8px;
+        padding-top: 9px;
+        border-top: 1px solid rgba(240, 224, 190, 0.13);
+        align-items: stretch;
+      }
+      #hud #fishbar .fh-panel {
+        background: rgba(4, 10, 15, 0.40);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 11px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        min-width: 0;
+      }
+
+      /* Col 1: Precision Chronograph Tension & Drag Dial */
+      #hud #fishbar .fh-col-dial {
+        padding: 6px 8px 6px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        gap: 3px;
+      }
+      #hud #fishbar .fh-dial-svg {
+        display: block;
+        width: 122px;
+        height: 64px;
+        overflow: visible;
+      }
+      #hud #fishbar .fh-dial-svg .drag-mark {
+        transition: opacity .16s ease, filter .16s ease;
+      }
+      #hud #fishbar .fh-dial-svg .drag-mark.slipping {
+        filter: drop-shadow(0 0 5px rgba(243, 207, 130, 0.85));
+      }
+      #hud #fishbar .fh-dial-num {
+        font-family: var(--sans);
+        font-size: 13px;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
-        padding: 2px 9px; border-radius: 999px;
-        background: var(--sl-wash, #e5effa);
-        border: 0;
-        color: var(--ink-2); white-space: nowrap;
-        transition: background .18s ease, color .18s ease;
+        color: #f6f2e8;
+        line-height: 1.1;
+        white-space: nowrap;
       }
-      #fishbar .dist-pill.close {
-        background: var(--apricot-soft, #fdf0e2); color: var(--apricot-deep, #783a0b);
+      #hud #fishbar .fh-dial-num small {
+        font-size: 10px;
+        font-weight: 500;
+        color: rgba(232, 238, 244, 0.65);
+        margin-left: 2px;
       }
-      #fishbar .dist-pill.ready {
-        background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847);
-      }
-      #fishbar .hook-badge {
-        display: inline-flex; align-items: center; justify-content: center;
-        padding: 2px 9px; border-radius: 999px;
-        font-family: var(--serif); font-size: 11px; font-weight: 700; letter-spacing: .02em;
-        white-space: nowrap; border: 0;
-        background: var(--sl-wash, #e5effa); color: var(--ink-2);
-        text-shadow: none;
-      }
-      #fishbar .hook-badge.solid {
-        color: var(--mint-deep, #135847);
-        background: var(--mint-soft, #e2f4ed);
-        box-shadow: none;
-      }
-      #fishbar .hook-badge.standard {
-        color: var(--sky-deep, #164d82);
-        background: var(--sky-soft, #e3f0f9);
-        border: 0;
-      }
-      #fishbar .hook-badge.shallow {
-        color: var(--apricot-deep, #783a0b);
-        background: var(--apricot-soft, #fdf0e2);
-        box-shadow: none;
-      }
-
-      /* 3-stage fight progression strip + stamina bar with 28% landing line */
-      #fishbar .fb-stages {
-        display: flex; align-items: center; justify-content: space-between;
-        margin-top: 5px; padding: 0 2px;
-        font-family: var(--serif); font-size: 10.5px; color: var(--ink-3);
-        letter-spacing: .02em;
-      }
-      #fishbar .fb-stages span {
-        display: inline-flex; align-items: center; gap: 3px; transition: color .2s ease;
-      }
-      #fishbar .fb-stages span.on {
-        color: var(--hud-accent, var(--ink)); font-weight: 700;
-      }
-      #fishbar.land .fb-stages span.s3 {
-        color: var(--mint-deep, #135847); text-shadow: none;
-      }
-      #fishbar .bar-wrap {
-        position: relative; margin-top: 5px; padding-top: 1px;
-      }
-      #fishbar .bar {
-        margin-top: 0; height: 9px; border-radius: 999px;
-        background: linear-gradient(90deg, rgba(242, 198, 102, 0.28) 0 28%, var(--sl-wash, #e5effa) 28% 100%);
-        box-shadow: none;
-      }
-      #fishbar .bar::after { display: none; }
-      #fishbar.big .bar { height: 12px; }
-      #fishbar .kill-mark {
-        position: absolute; left: 28%; top: -2px; bottom: -2px; width: 2px;
-        background: #c98618; box-shadow: none;
-        z-index: 4; pointer-events: none;
-      }
-      #fishbar .kill-mark i {
-        position: absolute; left: 50%; top: -14px; transform: translateX(-50%);
-        font-style: normal; font-family: var(--serif); font-size: 9.5px; font-weight: 700;
-        line-height: 1; padding: 1.5px 5px; border-radius: 999px;
-        background: #fcf0d2; border: 0;
-        color: #6e4206; white-space: nowrap;
-      }
-      #fishbar .kill-mark.passed {
-        background: var(--mint-deep, #135847);
-      }
-      #fishbar .kill-mark.passed i {
-        color: var(--mint-deep, #135847); background: var(--mint-soft, #e2f4ed);
-      }
-      #fishbar .tag {
-        margin-top: 6px; font-size: 13.5px; font-weight: 600; min-height: 1.35em;
-        border: 0; background: var(--sl-paper-2, #f5f9fd); color: var(--ink);
-        text-shadow: none; box-shadow: none; padding: 4px 12px;
-      }
-      #fishbar .tag .arrow { color: var(--seal); }
-      #fishbar.run .tag .txt { color: var(--apricot-deep, #783a0b); }
-      #fishbar.tiring .tag .txt { color: var(--mint-deep, #135847); }
-      #fishbar.land .tag { background: var(--mint-soft, #e2f4ed); color: var(--mint-deep, #135847); font-size: 15px; font-weight: 700; }
-      #fishbar.land .tag kbd.cap { border-color: rgba(19,88,71,.28); background: #ffffff; color: var(--mint-deep, #135847); }
-
-      /* Cover escape alert & special landing tools */
-      #fishbar .cover-alert {
-        display: none; margin: 6px auto 0; padding: 5px 12px 6px; max-width: 98%; border-radius: 9px;
-        background: linear-gradient(90deg, rgba(185,56,28,.88), rgba(218,116,28,.88));
-        border: 1px solid rgba(255,212,140,.92); color: #fff8ec;
-        font-family: var(--serif); font-size: 13px; font-weight: 600;
-        box-shadow: 0 4px 16px rgba(220,68,36,.42);
-        animation: coverFlash .48s ease-in-out infinite alternate;
-      }
-      #fishbar .cover-alert.on { display: block; }
-      #fishbar .cover-alert .turn-bar {
-        height: 4px; margin-top: 4px; border-radius: 2px; background: rgba(10,16,16,.45); overflow: hidden;
-      }
-      #fishbar .cover-alert .turn-bar i {
-        display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffe08a, #98f0b8);
-        transition: width .08s linear;
-      }
-      #fishbar.land.harpoon .tag {
-        padding: 4px 12px; border-radius: 999px;
-        background: linear-gradient(90deg, rgba(168,104,34,.88), rgba(214,148,56,.88));
-        border: 1px solid rgba(255,226,158,.95); color: #fffaf0; font-weight: 700;
-        box-shadow: 0 3px 16px rgba(214,142,48,.48);
-        animation: coverFlash .52s ease-in-out infinite alternate;
-      }
-      #fishbar.land.harpoon .tag .cap.land {
-        background: rgba(28,18,8,.72); border-color: rgba(255,232,176,.9); color: #ffe8ad;
-      }
-      #fishbar.land.gaff .tag {
-        padding: 4px 12px; border-radius: 999px;
-        background: linear-gradient(90deg, rgba(30,78,118,.88), rgba(54,118,162,.88));
-        border: 1px solid rgba(196,234,255,.92); color: #f4fbff; font-weight: 700;
-        box-shadow: 0 3px 15px rgba(58,138,192,.44);
-        animation: coverFlash .56s ease-in-out infinite alternate;
-      }
-      #fishbar.land.gaff .tag .cap.land {
-        background: rgba(10,24,38,.72); border-color: rgba(198,236,255,.88); color: #dff4ff;
-      }
-
-      /* Responsive refinements (narrow / portrait / 4K) */
-      #hud.narrow #fight .dialbox, #hud.narrow #fight .dial { width: 128px; }
-      #hud.narrow #fight .dial { height: 70px; }
-      #hud.narrow #fight .num { font-size: 17px; }
-      #hud.narrow #fishbar { padding: 6px 10px 7px; }
-      #hud.narrow #fishbar .mode-seal { font-size: 10.5px; padding: 1px 5px; }
-      #hud.narrow #fishbar .dist-pill { font-size: 10.5px; padding: 1px 7px; }
-      #hud.narrow #fishbar .fb-stages { display: none; }
-
-      #hud.portrait #fight {
-        flex-wrap: wrap; padding: 7px 10px; gap: 5px 8px;
-        background: var(--hud-paper-strong);
-        border: 0;
-        box-shadow: var(--hud-shadow);
-      }
-      #hud.mobile-compact #fight .steer-compass {
-        display: none;
-      }
-      #hud.portrait #fight .fh-top { gap: 8px; }
-      #hud.portrait #fight .dialbox, #hud.portrait #fight .dial { width: 102px; }
-      #hud.portrait #fight .dial { height: 56px; }
-      #hud.portrait #fight .num { font-size: 15.5px; }
-      #hud.portrait #fight .cap { font-size: 10.5px; }
-      #hud.portrait #fight .fh-mode-head, #hud.portrait #fight .sea-beats, #hud.portrait #fight .pump-badge { display: none; }
-      #hud.portrait #fight .steer-compass { padding: 4px 7px 5px; }
-      #hud.portrait #fight .steer-track { height: 22px; }
-      #hud.portrait #fight .target-zone .tz-lbl { font-size: 9.5px; }
-      #hud.portrait #fishbar {
-        width: min(94vw, 370px);
-        padding: 6px 10px 7px;
-        border-radius: 12px;
-      }
-      #hud.portrait #fishbar .nm {
-        font-size: 18px;
+      #hud #fishbar .fh-spool-row {
+        width: 100%;
+        display: flex;
+        align-items: center;
         gap: 5px;
       }
-      #hud.portrait #fishbar .mode-seal,
-      #hud.portrait #fishbar .dist-pill {
-        font-size: 10px;
+      #hud #fishbar .fh-spool-lbl {
+        font-family: var(--sans);
+        font-size: 9.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: rgba(232, 238, 244, 0.68);
+        white-space: nowrap;
       }
-      #hud.portrait #fishbar .fb-stages {
-        display: none;
+      #hud #fishbar .fh-spool-bar {
+        flex: 1;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.10);
+        overflow: hidden;
       }
-      #hud.portrait #fishbar .tag {
-        margin-top: 5px;
-        font-size: 12.5px;
-        min-height: 1.2em;
+      #hud #fishbar .fh-spool-bar > i {
+        display: block;
+        height: 100%;
+        width: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #3fb88c, #7be6bc);
+        transition: width .12s linear;
       }
-      #hud.short-landscape #fight {
-        width: min(302px, calc(100vw - 24px));
-        padding: 6px 8px 7px;
-        gap: 4px 7px;
-      }
-      #hud.short-landscape #fight .dialbox,
-      #hud.short-landscape #fight .dial {
-        width: 102px;
-      }
-      #hud.short-landscape #fight .dial {
-        height: 54px;
-      }
-      #hud.short-landscape #fight .num {
-        font-size: 14.5px;
-      }
-      #hud.short-landscape #fight .cap,
-      #hud.short-landscape #fight .fh-side {
-        font-size: 10.5px;
-      }
-      #hud.short-landscape #fight .fh-mode-head,
-      #hud.short-landscape #fight .pump-badge {
-        display: none;
-      }
-      #hud.short-landscape #fight .steer-compass {
-        padding: 3px 6px 4px;
-      }
-      #hud.short-landscape #fight .steer-track {
-        height: 18px;
-      }
-      #hud.short-landscape #fishbar {
-        width: min(370px, 50vw);
-        padding: 4px 9px 5px;
-        border-radius: 12px;
-      }
-      #hud.short-landscape #fishbar .nm {
-        font-size: 17px;
-      }
-      #hud.short-landscape #fishbar .mode-seal,
-      #hud.short-landscape #fishbar .dist-pill {
-        font-size: 10px;
-      }
-      #hud.short-landscape #fishbar .fb-stages {
-        display: none;
-      }
-      #hud.short-landscape #fishbar .tag {
-        margin-top: 4px;
-        font-size: 12px;
+      #hud #fishbar .fh-spool-bar.low > i {
+        background: linear-gradient(90deg, #e08b3e, #ff6e5c);
       }
 
-      @media (min-width: 1800px) and (min-height: 950px) {
-        #hud:not(.portrait) #fight { width: 456px; padding: 14px 18px 13px 14px; }
-        #fight .dialbox, #fight .dial { width: 184px; }
-        #fight .dial { height: 98px; }
-        #fight .num { font-size: 23px; }
-        #fishbar { width: min(590px, 48vw); padding: 10px 18px 11px; }
-        #fishbar.big { width: min(700px, 56vw); }
+      /* Col 2: Counter-Pull Steering Horizon + 5-Method Tactical Sub-Instrument */
+      #hud #fishbar .fh-col-tac {
+        padding: 6px 10px 7px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 6px;
       }
-      #fishbar.kick-a .bar { animation: fbKickA .45s cubic-bezier(.3,1.6,.5,1); }
-      #fishbar.kick-b .bar { animation: fbKickB .45s cubic-bezier(.3,1.6,.5,1); }
-      @keyframes fbKickA { 30% { transform: translateX(-5px) scaleY(1.25); } 60% { transform: translateX(3px); } }
-      @keyframes fbKickB { 30% { transform: translateX(-5px) scaleY(1.25); } 60% { transform: translateX(3px); } }
-      @keyframes pumpCue { from { transform: translateY(0); } to { transform: translateY(1.5px); } }
-      @keyframes coverFlash { from { opacity: .86; transform: scale(.992); } to { opacity: 1; transform: scale(1.012); } }
+      #hud #fishbar .steer-compass {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      #hud #fishbar .steer-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        height: 15px;
+      }
+      #hud #fishbar .steer-title {
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: .02em;
+        color: rgba(232, 238, 244, 0.76);
+        white-space: nowrap;
+      }
+      #hud #fishbar .steer-cue {
+        font-style: normal;
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #f3cf82;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #hud #fishbar .steer-compass.good .steer-cue {
+        color: #6fe3b4;
+      }
+      #hud #fishbar .steer-track {
+        position: relative;
+        height: 22px;
+        border-radius: 11px;
+        background: rgba(3, 8, 12, 0.58);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        overflow: hidden;
+      }
+      #hud #fishbar .steer-track::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 3px;
+        bottom: 3px;
+        width: 1px;
+        background: rgba(255, 255, 255, 0.18);
+        z-index: 1;
+      }
+      #hud #fishbar .target-zone {
+        position: absolute;
+        top: 2px;
+        bottom: 2px;
+        width: 44%;
+        border-radius: 9px;
+        background: rgba(68, 198, 146, 0.16);
+        border: 1px dashed rgba(111, 227, 180, 0.52);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1;
+        transition: left .16s cubic-bezier(.22,1,.36,1), background .16s ease, border-color .16s ease;
+      }
+      #hud #fishbar .target-zone.left-side { left: 2.5%; }
+      #hud #fishbar .target-zone.right-side { left: 53.5%; }
+      #hud #fishbar .target-zone .tz-lbl {
+        font-family: var(--serif);
+        font-size: 9.5px;
+        font-weight: 700;
+        color: rgba(111, 227, 180, 0.90);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      #hud #fishbar .steer-compass.good .target-zone {
+        border-style: solid;
+        border-color: rgba(111, 227, 180, 0.82);
+        background: rgba(68, 198, 146, 0.28);
+      }
+      #hud #fishbar .fish-cur {
+        position: absolute;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        padding: 0 5px;
+        height: 16px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(232, 138, 62, 0.28);
+        border: 1px solid rgba(245, 178, 96, 0.65);
+        color: #ffdba0;
+        font-family: var(--sans);
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1;
+        z-index: 2;
+        white-space: nowrap;
+        transition: left .11s linear;
+        pointer-events: none;
+      }
+      #hud #fishbar .rod-cur {
+        position: absolute;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 20px;
+        height: 18px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        background: rgba(248, 244, 234, 0.94);
+        border: 1.5px solid #f3cf82;
+        color: #101b24;
+        font-size: 10.5px;
+        font-weight: 800;
+        z-index: 3;
+        transition: left .06s linear, border-color .14s ease, box-shadow .14s ease;
+        pointer-events: none;
+      }
+      #hud #fishbar .steer-compass.good .rod-cur {
+        border-color: #6fe3b4;
+        box-shadow: 0 0 8px rgba(111, 227, 180, 0.65);
+      }
+
+      /* Mode Sub-Instrument inside Col 2 */
+      #hud #fishbar .fh-sub-box {
+        padding-top: 5px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      #hud #fishbar .m-mod { display: flex; flex-direction: column; gap: 4px; }
+      #hud #fishbar .m-mod.hidden { display: none !important; }
+      #hud #fishbar .m-kv {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        height: 15px;
+      }
+      #hud #fishbar .m-kv .k {
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 600;
+        color: rgba(232, 238, 244, 0.72);
+        white-space: nowrap;
+      }
+      #hud #fishbar .m-kv .v {
+        font-family: var(--sans);
+        font-size: 11px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #f6f2e8;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #hud #fishbar .m-kv .v.jade { color: #6fe3b4; }
+      #hud #fishbar .m-kv .v.warn { color: #f3cf82; }
+      #hud #fishbar .m-kv .v.danger { color: #ff7b6b; }
+
+      #hud #fishbar .m-bar {
+        position: relative;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(3, 8, 12, 0.56);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        overflow: hidden;
+      }
+      #hud #fishbar .m-bar > i {
+        display: block;
+        height: 100%;
+        width: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #32a87e, #6fe3b4);
+        transition: width .10s linear;
+      }
+      #hud #fishbar .m-bar.tai-bow > i {
+        background: linear-gradient(90deg, #36b488 0%, #8cd974 66%, #eea248 86%, #ea5542 100%);
+      }
+      #hud #fishbar .m-bar .red-zone {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        width: 22%;
+        background: rgba(236, 78, 62, 0.22);
+        border-left: 1px solid rgba(255, 123, 107, 0.55);
+        pointer-events: none;
+      }
+      #hud #fishbar .stair-wrap {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 3px;
+        height: 13px;
+      }
+      #hud #fishbar .stair-wrap i {
+        width: 6px;
+        border-radius: 1.5px;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      #hud #fishbar .stair-wrap i.s1 { height: 4px; }
+      #hud #fishbar .stair-wrap i.s2 { height: 6px; }
+      #hud #fishbar .stair-wrap i.s3 { height: 8.5px; }
+      #hud #fishbar .stair-wrap i.s4 { height: 11px; }
+      #hud #fishbar .stair-wrap i.s5 { height: 13px; }
+      #hud #fishbar .stair-wrap i.on {
+        background: linear-gradient(180deg, #f8df9c, #d99f3c);
+      }
+
+      #hud #fishbar .sea-alt-track,
+      #hud #fishbar .ice-bore-track {
+        position: relative;
+        height: 15px;
+        border-radius: 8px;
+        background: rgba(3, 8, 12, 0.58);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 7px;
+        font-family: var(--sans);
+        font-size: 9.5px;
+        font-weight: 600;
+        color: rgba(232, 238, 244, 0.72);
+        overflow: hidden;
+      }
+      #hud #fishbar .sea-alt-fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        background: linear-gradient(90deg, rgba(56, 152, 214, 0.24), rgba(111, 227, 180, 0.30));
+        border-right: 1.5px solid #6fe3b4;
+        pointer-events: none;
+      }
+      #hud #fishbar .sea-alt-fish,
+      #hud #fishbar .ice-bore-fish {
+        position: absolute;
+        top: 50%;
+        left: 20%;
+        transform: translate(-50%, -50%);
+        font-size: 10px;
+        line-height: 1;
+        z-index: 2;
+        pointer-events: none;
+        transition: left .14s linear;
+      }
+      #hud #fishbar .sea-beats {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5px;
+      }
+      #hud #fishbar .sea-beat {
+        text-align: center;
+        padding: 1.5px 5px;
+        border-radius: 6px;
+        font-family: var(--serif);
+        font-size: 10px;
+        font-weight: 600;
+        color: rgba(232, 238, 244, 0.62);
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #hud #fishbar .sea-beat.on-lift {
+        color: #f3cf82;
+        background: rgba(243, 207, 130, 0.16);
+        border-color: rgba(243, 207, 130, 0.42);
+      }
+      #hud #fishbar .sea-beat.on-wind {
+        color: #6fe3b4;
+        background: rgba(54, 186, 138, 0.18);
+        border-color: rgba(111, 227, 180, 0.44);
+      }
+      #hud #fishbar .fly-sweet-bar {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(3, 8, 12, 0.58);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        overflow: hidden;
+      }
+      #hud #fishbar .fly-sweet-zone {
+        position: absolute;
+        left: 15%;
+        width: 53%;
+        top: 0;
+        bottom: 0;
+        background: rgba(111, 227, 180, 0.22);
+        border-left: 1px dashed rgba(111, 227, 180, 0.65);
+        border-right: 1px dashed rgba(243, 207, 130, 0.68);
+      }
+      #hud #fishbar .fly-sweet-pip {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        margin-left: -2px;
+        border-radius: 2px;
+        background: #f8f4ea;
+        transition: left .09s linear;
+      }
+      #hud #fishbar .fly-sweet-pip.hot { background: #ff7b6b; }
+
+      /* Col 3: Illuminated 3A Keycap Operation Matrix */
+      #hud #fishbar .fh-col-keys {
+        padding: 6px 8px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 3px;
+      }
+      #hud #fishbar .fh-krow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        height: 18px;
+        padding: 0 3px;
+        border-radius: 6px;
+        transition: background .12s ease;
+      }
+      #hud #fishbar .fh-krow.muted {
+        opacity: 0.42;
+      }
+      #hud #fishbar .fh-krow.ready .fh-klbl {
+        color: #6fe3b4;
+        font-weight: 700;
+      }
+      #hud #fishbar .fh-krow.ready .fh-kcap {
+        border-color: rgba(111, 227, 180, 0.56);
+        color: #6fe3b4;
+      }
+      #hud #fishbar .fh-kcap {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 48px;
+        height: 16px;
+        padding: 0 5px;
+        border-radius: 4px;
+        font-family: var(--sans);
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: .01em;
+        color: #e8eef4;
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(240, 224, 190, 0.24);
+        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+        white-space: nowrap;
+        transition: background .09s ease, color .09s ease, border-color .09s ease, box-shadow .09s ease;
+        flex: none;
+      }
+      #hud #fishbar .fh-klbl {
+        font-family: var(--serif);
+        font-size: 10.5px;
+        font-weight: 600;
+        color: rgba(232, 238, 244, 0.78);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #hud #fishbar .fh-krow.lit {
+        background: rgba(243, 207, 130, 0.12);
+      }
+      #hud #fishbar .fh-krow.lit .fh-kcap {
+        background: linear-gradient(180deg, #fae29f 0%, #dfad4e 100%);
+        border-color: #ffeab0;
+        color: #191205;
+        box-shadow: 0 0 10px rgba(243, 207, 130, 0.52);
+      }
+      #hud #fishbar .fh-krow.lit .fh-klbl {
+        color: #f8e3a6;
+        font-weight: 700;
+      }
+
+      /* ---------- Responsive Refinements (Compact / Portrait / Mobile) ---------- */
+      @media (max-width: 960px) {
+        #hud #fishbar.fh-expanded .fh-ops-drawer {
+          grid-template-columns: 122px minmax(0, 1fr);
+        }
+        #hud #fishbar .fh-col-keys {
+          grid-column: 1 / -1;
+          flex-direction: row;
+          flex-wrap: wrap;
+          gap: 4px 8px;
+        }
+        #hud #fishbar .fh-krow {
+          flex: 1 1 auto;
+        }
+      }
+      #hud.coarse #fishbar .fh-col-keys {
+        display: none !important;
+      }
+      #hud.coarse #fishbar.fh-expanded .fh-ops-drawer {
+        grid-template-columns: 118px minmax(0, 1fr);
+      }
+      html body #ui #hud.narrow #fishbar,
+      html body #ui #hud.portrait #fishbar,
+      html body #ui #hud.mobile-compact #fishbar {
+        padding: 6px 10px 7px !important;
+        border-radius: 13px !important;
+      }
+      html body #ui #hud.narrow #fishbar .fb-head,
+      html body #ui #hud.portrait #fishbar .fb-head,
+      html body #ui #hud.mobile-compact #fishbar .fb-head {
+        height: 20px !important;
+        min-height: 20px !important;
+        max-height: 20px !important;
+        gap: 4px !important;
+      }
+      html body #ui #hud.narrow #fishbar .nm,
+      html body #ui #hud.portrait #fishbar .nm,
+      html body #ui #hud.mobile-compact #fishbar .nm {
+        font-size: 15px !important;
+        gap: 4px !important;
+      }
+      html body #ui #hud.mobile-compact #fishbar .hook-badge,
+      html body #ui #hud.mobile-compact #fishbar .nm em.wt,
+      html body #ui #hud.mobile-compact #fishbar .fh-trk-val {
+        display: none !important;
+      }
+      html body #ui #hud.mobile-compact #fishbar .mode-seal,
+      html body #ui #hud.mobile-compact #fishbar .dist-pill {
+        font-size: 10px !important;
+        height: 18px !important;
+        padding: 0 6px !important;
+      }
+      html body #ui #hud.mobile-compact #fishbar button.fh-ops-toggle {
+        height: 18px;
+        padding: 0 6.5px;
+        font-size: 9.5px;
+      }
+      html body #ui #hud.mobile-compact #fishbar .fh-trk-lbl {
+        width: 28px;
+        font-size: 9.5px;
+      }
+      html body #ui #hud.mobile-compact #fishbar .bar-wrap {
+        margin-top: 4px !important;
+        height: 9px !important;
+        gap: 5px !important;
+      }
+      html body #ui #hud.mobile-compact #fishbar .fh-tension-strip {
+        margin-top: 3px;
+        gap: 2.5px;
+      }
+      html body #ui #hud.mobile-compact #fishbar .fh-meta-row {
+        height: 15px !important;
+        min-height: 15px !important;
+        max-height: 15px !important;
+        gap: 6px;
+      }
+      html body #ui #hud.mobile-compact #fishbar .fh-ten-meta {
+        font-size: 9.5px;
+      }
+      html body #ui #hud.mobile-compact #fishbar .tag {
+        font-size: 10px !important;
+        height: 15px !important;
+        min-height: 15px !important;
+        max-height: 15px !important;
+        line-height: 15px !important;
+      }
     `;
     document.head.appendChild(st);
   }
 
-  /* ---------- 1. Swiss Mechanical Watch + Song-Gold SVG Tension Dial ---------- */
-  const dial = document.createElementNS(NS, 'svg');
-  dial.setAttribute('viewBox', '0 0 220 122');
-  dial.setAttribute('class', 'dial');
-  let ticks = '';
-  for (let i = 0; i <= 20; i++) {
-    const u = i / 20;
-    const major = i % 5 === 0 || i === 14 || i === 17;
-    const r0 = major ? 69.5 : 73.5, r1 = 78.5;
-    const [x0, y0] = pt(u, r0), [x1, y1] = pt(u, r1);
-    const col = i >= 17 ? 'rgba(208,62,44,.82)' : i >= 14 ? 'rgba(196,134,32,.78)' : `rgba(36,69,98,${major ? 0.56 : 0.24})`;
-    ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${col}" stroke-width="${major ? 1.8 : 1.0}" stroke-linecap="round"/>`;
-  }
-  const initNeedleDeg = (-ang(0) * 180 / Math.PI).toFixed(1);
-  dial.innerHTML = `
-    <defs>
-      <linearGradient id="fh-grad-safe" x1="0%" y1="100%" x2="72%" y2="0%">
-        <stop offset="0%" stop-color="#3a9e74"/>
-        <stop offset="100%" stop-color="#7fd6ae"/>
-      </linearGradient>
-      <linearGradient id="fh-grad-warn" x1="0%" y1="0%" x2="100%" y2="40%">
-        <stop offset="0%" stop-color="#cc9230"/>
-        <stop offset="100%" stop-color="#f2c464"/>
-      </linearGradient>
-      <linearGradient id="fh-grad-crit" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#d44834"/>
-        <stop offset="100%" stop-color="#f06b54"/>
-      </linearGradient>
-      <linearGradient id="fh-grad-gold" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#f6d884"/>
-        <stop offset="55%" stop-color="#d49e38"/>
-        <stop offset="100%" stop-color="#8e6018"/>
-      </linearGradient>
-    </defs>
-    <path d="${arc(0, 1, 92)}" stroke="rgba(36,69,98,.18)" stroke-width="0.9" stroke-dasharray="1.5 3.5" fill="none"/>
-    <path d="${arc(0, 1, 66)}" stroke="rgba(36,69,98,.10)" stroke-width="0.8" fill="none"/>
-    <path d="${arc(0, 1, R)}" stroke="rgba(36,69,98,.12)" stroke-width="9.5" fill="none" stroke-linecap="round"/>
-    <path d="${arc(0, 0.70, R)}" stroke="url(#fh-grad-safe)" stroke-width="9.5" fill="none" stroke-linecap="round" opacity=".82"/>
-    <path d="${arc(0.70, 0.85, R)}" stroke="url(#fh-grad-warn)" stroke-width="9.5" fill="none" opacity=".88"/>
-    <path d="${arc(0.85, 1, R)}" stroke="url(#fh-grad-crit)" stroke-width="9.5" fill="none" stroke-linecap="round" opacity=".92"/>
-    <path class="live" d="${arc(0, 0.002, R)}" stroke="#164d82" stroke-width="3.4" fill="none" stroke-linecap="round" opacity=".92"/>
-    ${ticks}
-    <g class="drag-mark">
-      <line x1="0" y1="2" x2="0" y2="15" stroke="#b87d1e" stroke-width="1.3" stroke-dasharray="2 1.5"/>
-      <path d="M0 2 L-5.2 -7.5 L0 -5.6 L5.2 -7.5 Z" fill="url(#fh-grad-gold)" stroke="#ffffff" stroke-width="0.6"/>
-    </g>
-    <g class="needle-grp" transform="translate(${CX},${CY}) rotate(${initNeedleDeg})">
-      <path d="M-13 0 L-4 -2.3 L54 -1.4 L72 0 L54 1.4 L-4 2.3 Z" fill="#13283b"/>
-      <path d="M-13 0 L-4 2.3 L54 1.4 L72 0 Z" fill="#2d4f6e"/>
-      <circle cx="0" cy="0" r="6.4" fill="url(#fh-grad-gold)"/>
-      <circle cx="0" cy="0" r="2.6" fill="#ffffff"/>
-    </g>`;
-
-  const liveArcEl = dial.querySelector('.live');
-  const dragMarkEl = dial.querySelector('.drag-mark');
-  const needleGrpEl = dial.querySelector('.needle-grp');
-
-  const numMain = h('span');
-  const numSub = h('small');
-  const num = h('div', { class: 'num' }, numMain, numSub);
-  const cap = h('div', { class: 'cap' });
-  const dialBox = h('div', { class: 'dialbox' }, dial, num, cap);
-
-  /* ---------- 2. Five Mode-Exclusive Tactical Sub-Modules ---------- */
-  const modeTagEl = h('span', { class: 'fh-mode-tag' });
-  const feelChipEl = h('span', { class: 'fh-feel-chip' });
-  const modeHead = h('div', { class: 'fh-mode-head' }, modeTagEl, feelChipEl);
-
-  // ① TAI (台钓手竿：竿身满弓蓄能条 + 当前线长余量)
-  const taiBowLbl = h('span', { class: 'k' });
-  const taiBowVal = h('span', { class: 'v' });
-  const taiBowFill = h('i');
-  const taiBowBar = h('div', { class: 'm-bar tai-bow' }, taiBowFill, h('span', { class: 'red-zone' }));
-  const taiLenLbl = h('span', { class: 'k' });
-  const taiLenVal = h('span', { class: 'v' });
-  const taiLenFill = h('i');
-  const taiLenBar = h('div', { class: 'm-bar tai-margin' }, taiLenFill);
-  const modTai = h('div', { class: 'm-mod hidden' },
-    h('div', { class: 'm-kv' }, taiBowLbl, taiBowVal),
-    taiBowBar,
-    h('div', { class: 'm-kv' }, taiLenLbl, taiLenVal),
-    taiLenBar
-  );
-
-  // ② LURE (路亚：星形泄力 + 1~5速收线阶梯柱 + 主线余量 + 跃水洗鳃瞬时高亮)
-  const lureDragLbl = h('span', { class: 'k' });
-  const lureDragVal = h('span', { class: 'v' });
-  const lureGearLbl = h('span', { class: 'k' });
-  const gearBars = [1, 2, 3, 4, 5].map((k) => h('i', { class: `s${k}` }));
-  const lureStairWrap = h('span', { class: 'stair-wrap' }, ...gearBars);
-  const lureLineLbl = h('span', { class: 'k' });
-  const lureLineVal = h('span', { class: 'v' });
-  const lureSpoolFill = h('i');
-  const lureSpoolBar = h('div', { class: 'm-bar spool-bar' }, lureSpoolFill);
-  const lureJumpPill = h('div', { class: 'lure-jump-pill' });
-  const modLure = h('div', { class: 'm-mod hidden' },
-    h('div', { class: 'm-kv' }, lureDragLbl, lureDragVal),
-    h('div', { class: 'lure-gear-row' }, lureGearLbl, lureStairWrap),
-    h('div', { class: 'm-kv' }, lureLineLbl, lureLineVal),
-    lureSpoolBar,
-    lureJumpPill
-  );
-
-  // ③ SEA (远海大物船钓：深海垂直起浮高度计 + 双键连携泵鱼节拍槽 + 杠杆泄力)
-  const seaDepthLbl = h('span', { class: 'k' });
-  const seaDepthVal = h('span', { class: 'v' });
-  const seaAltFill = h('i', { class: 'sea-alt-fill' });
-  const seaAltLeft = h('span', { class: 'sea-alt-lbl' });
-  const seaAltRight = h('span', { class: 'sea-alt-lbl' });
-  const seaAltFish = h('span', { class: 'sea-alt-fish' }, '🐟▸');
-  const seaAltTrack = h('div', { class: 'sea-alt-track' }, seaAltFill, seaAltLeft, seaAltRight, seaAltFish);
-  const seaDragLbl = h('span', { class: 'k' });
-  const seaDragVal = h('span', { class: 'v' });
-  const seaBeat1 = h('span', { class: 'sea-beat' });
-  const seaBeat2 = h('span', { class: 'sea-beat' });
-  const seaBeats = h('div', { class: 'sea-beats' }, seaBeat1, seaBeat2);
-  const modSea = h('div', { class: 'm-mod hidden' },
-    h('div', { class: 'm-kv' }, seaDepthLbl, seaDepthVal),
-    seaAltTrack,
-    h('div', { class: 'm-kv' }, seaDragLbl, seaDragVal),
-    seaBeats
-  );
-
-  // ④ FLY (山溪飞蝇：细子线护线甜区 + 指间阻尼 & 手控收线节奏)
-  const flySweetLbl = h('span', { class: 'k' });
-  const flySweetVal = h('span', { class: 'v' });
-  const flySweetPip = h('i', { class: 'fly-sweet-pip' });
-  const flySweetBar = h('div', { class: 'fly-sweet-bar' }, h('span', { class: 'fly-sweet-zone' }), flySweetPip);
-  const flyLineLbl = h('span', { class: 'k' });
-  const flyLineVal = h('span', { class: 'v' });
-  const flyRhythmLbl = h('span', { class: 'k' });
-  const flyRhythmVal = h('span', { class: 'v' });
-  const modFly = h('div', { class: 'm-mod hidden' },
-    h('div', { class: 'm-kv' }, flySweetLbl, flySweetVal),
-    flySweetBar,
-    h('div', { class: 'm-kv' }, flyLineLbl, flyLineVal),
-    h('div', { class: 'm-kv' }, flyRhythmLbl, flyRhythmVal)
-  );
-
-  // ⑤ ICE (冰湖冰钓：距冰洞口垂直距离 + 冰洞导引槽 + 防蹭冰棱警戒)
-  const iceDistLbl = h('span', { class: 'k' });
-  const iceDistVal = h('span', { class: 'v' });
-  const iceLeftLbl = h('span', { class: 'ice-bore-lbl' });
-  const iceRightLbl = h('span', { class: 'ice-bore-lbl' });
-  const iceFishCur = h('span', { class: 'ice-bore-fish' }, '🐟▸');
-  const iceBoreTrack = h('div', { class: 'ice-bore-track' }, iceLeftLbl, iceRightLbl, iceFishCur);
-  const iceRimGuard = h('div', { class: 'ice-rim-guard' });
-  const modIce = h('div', { class: 'm-mod hidden' },
-    h('div', { class: 'm-kv' }, iceDistLbl, iceDistVal),
-    iceBoreTrack,
-    iceRimGuard
-  );
-
-  // Leader abrasion against underwater cover (0..100%, shared across modes when near cover)
-  const abrK = h('span', { class: 'k' });
-  const abrB = h('b', {});
-  const abrFill = h('i');
-  const abrasionRow = h('div', { class: 'row abrasion hidden' }, abrK, abrB, h('span', { class: 'spool' }, abrFill));
-
-  const sidePanel = h('div', { class: 'fh-side' }, modeHead, modTai, modLure, modSea, modFly, modIce, abrasionRow);
-  const topCluster = h('div', { class: 'fh-top' }, dialBox, sidePanel);
-
-  /* ---------- 3. Counter-Pull Steering Compass (0.5s Zero-Learning-Curve) ---------- */
-  const steerTitle = h('span', { class: 'steer-title' });
-  const steerCue = h('em', { class: 'steer-cue' });
-  const targetLbl = h('span', { class: 'tz-lbl' });
-  const targetZone = h('div', { class: 'target-zone left-side' }, targetLbl);
-  const fishCur = h('span', { class: 'fish-cur' }, '🐟▸');
-  const rodCur = h('span', { class: 'rod-cur' }, '🎣');
-  const steerTrack = h('div', { class: 'steer-track' }, targetZone, fishCur, rodCur);
-  const steerCompass = h('div', { class: 'steer-compass' },
-    h('div', { class: 'steer-head' }, steerTitle, steerCue),
-    steerTrack
-  );
-
-  const pumpBadge = h('div', { class: 'pump-badge' });
-  const kbdMk = (code, txt) => h('kbd', { class: 'hud-kbd', 'data-kbd-key': code }, txt);
-  const stripJ = kbdMk('KeyJ', 'J');
-  const stripK = kbdMk('KeyK', 'K');
-  const stripA = kbdMk('KeyA', 'A');
-  const stripD = kbdMk('KeyD', 'D');
-  const stripQ = kbdMk('KeyQ', 'Q');
-  const stripE = kbdMk('KeyE', 'E');
-  const stripSp = kbdMk('Space', 'Space');
-  const stripActJ = h('span', { class: 'fh-kbd-act' });
-  const stripActK = h('span', { class: 'fh-kbd-act' });
-  const stripActAD = h('span', { class: 'fh-kbd-act' });
-  const stripActQE = h('span', { class: 'fh-kbd-act' });
-  const stripActLand = h('span', { class: 'fh-kbd-act' });
-  const stripLand = h('span', { class: 'fh-kbd-item land' }, stripSp, stripActLand);
-  const kbdStrip = h('div', { class: 'fh-kbd-strip' },
-    h('span', { class: 'fh-kbd-item' }, stripJ, stripActJ),
-    h('span', { class: 'fh-kbd-item' }, stripK, stripActK),
-    h('span', { class: 'fh-kbd-item' }, stripA, stripD, stripActAD),
-    h('span', { class: 'fh-kbd-item' }, stripQ, stripE, stripActQE),
-    stripLand
-  );
-  const card = h('div', { id: 'fight', class: 'shadowed' }, topCluster, steerCompass, pumpBadge, kbdStrip);
-
-  /* ---------- 4. Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
+  /* ---------- TIER 1 DOM: Boss & Tension Strip ---------- */
   const modeSealEl = h('span', { class: 'mode-seal' });
+  const hookBadgeEl = h('span', { class: 'hook-badge' });
+  const headLeft = h('div', { class: 'fh-head-left' }, modeSealEl, hookBadgeEl);
+
   const nmBadgeEl = h('b');
-  const nmTextEl = h('span');
+  const nmTextEl = h('span', { class: 'nm-txt' });
   const nmWtEl = h('em', { class: 'wt' });
   const nmEl = h('div', { class: 'nm' }, nmBadgeEl, nmTextEl, nmWtEl);
-  const hookBadgeEl = h('span', { class: 'hook-badge' });
+
   const distPillEl = h('span', { class: 'dist-pill' });
-  const fbHead = h('div', { class: 'fb-head' }, modeSealEl, nmEl, hookBadgeEl, distPillEl);
+  const opsToggleBtn = h('button', {
+    type: 'button',
+    class: 'fh-ops-toggle tiny-ok',
+    'aria-expanded': 'false'
+  });
+  const headRight = h('div', { class: 'fh-head-right' }, distPillEl, opsToggleBtn);
+  const fbHead = h('div', { class: 'fb-head' }, headLeft, nmEl, headRight);
 
-  const stg1El = h('span', { class: 's1' });
-  const stg2El = h('span', { class: 's2' });
-  const stg3El = h('span', { class: 's3' });
-  const fbStages = h('div', { class: 'fb-stages' }, stg1El, stg2El, stg3El);
-
+  // Track 1: Boss Stamina Bar (.bar-wrap)
+  const stamLblEl = h('span', { class: 'fh-trk-lbl' });
   const ghostBarEl = h('i', { class: 'ghost' });
   const fillBarEl = h('i', { class: 'fill' });
   const killLblEl = h('i');
   const killMarkEl = h('span', { class: 'kill-mark' }, killLblEl);
-  const barWrap = h('div', { class: 'bar-wrap' },
+  const barSlot = h('div', { class: 'fh-bar-slot' },
     h('div', { class: 'bar' }, ghostBarEl, fillBarEl),
     killMarkEl
   );
+  const stamValEl = h('span', { class: 'fh-trk-val' });
+  const barWrap = h('div', { class: 'bar-wrap' }, stamLblEl, barSlot, stamValEl);
+
+  // Track 2: Unified Line Tension & Drag Gauge (.fh-tension-strip)
+  const tenLblEl = h('span', { class: 'fh-trk-lbl' });
+  const tenFillEl = h('i', { class: 'fh-ten-fill' });
+  const dragTickEl = h('span', { class: 'fh-drag-tick' });
+  const tenSlot = h('div', { class: 'fh-ten-slot' },
+    h('div', { class: 'fh-ten-track' }, h('span', { class: 'fh-ten-sweet' }), tenFillEl),
+    dragTickEl
+  );
+  const tenPctEl = h('span', { class: 'fh-trk-val' });
+  const tenBarRow = h('div', { class: 'fh-ten-bar-row' }, tenLblEl, tenSlot, tenPctEl);
+
+  const tenMainNumEl = h('b');
+  const tenDragSubEl = h('em');
+  const tenReserveSubEl = h('span');
+  const tenMetaEl = h('div', { class: 'fh-ten-meta' }, tenMainNumEl, tenDragSubEl, tenReserveSubEl);
 
   const arrowEl = h('span', { class: 'arrow' });
   const tagTxtEl = h('span', { class: 'txt' });
   const keyCapEl = h('kbd', { class: 'cap land' });
   const tagRow = h('div', { class: 'tag' }, arrowEl, tagTxtEl, keyCapEl);
 
-  const coverTxt = h('div', { class: 'cover-txt' });
-  const coverTurnFill = h('i');
-  const coverAlert = h('div', { class: 'cover-alert' }, coverTxt, h('div', { class: 'turn-bar' }, coverTurnFill));
+  const metaRow = h('div', { class: 'fh-meta-row' }, tenMetaEl, tagRow);
+  const tensionStrip = h('div', { class: 'fh-tension-strip' }, tenBarRow, metaRow);
 
-  const fishbar = h('div', { id: 'fishbar' }, fbHead, fbStages, barWrap, tagRow, coverAlert);
+  /* ---------- TIER 2 DOM: Collapsible 3A Tactical Operation Drawer ---------- */
+  // Col 1: Dark-Glass & Champagne-Gold SVG Chronograph Dial
+  const dial = document.createElementNS(NS, 'svg');
+  dial.setAttribute('viewBox', '0 0 220 116');
+  dial.setAttribute('class', 'fh-dial-svg');
+  let ticks = '';
+  for (let i = 0; i <= 20; i++) {
+    const u = i / 20;
+    const major = i % 5 === 0 || i === 14 || i === 17;
+    const r0 = major ? 67.5 : 71.5, r1 = 76.5;
+    const [x0, y0] = pt(u, r0), [x1, y1] = pt(u, r1);
+    const col = i >= 17
+      ? 'rgba(255,123,107,.88)'
+      : i >= 14
+        ? 'rgba(243,207,130,.85)'
+        : `rgba(232,238,244,${major ? 0.62 : 0.24})`;
+    ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${col}" stroke-width="${major ? 1.7 : 1.0}" stroke-linecap="round"/>`;
+  }
+  const initNeedleDeg = (-ang(0) * 180 / Math.PI).toFixed(1);
+  dial.innerHTML = `
+    <defs>
+      <linearGradient id="fh3a-safe" x1="0%" y1="100%" x2="72%" y2="0%">
+        <stop offset="0%" stop-color="#2ca67c"/>
+        <stop offset="100%" stop-color="#6fe3b4"/>
+      </linearGradient>
+      <linearGradient id="fh3a-warn" x1="0%" y1="0%" x2="100%" y2="40%">
+        <stop offset="0%" stop-color="#d89636"/>
+        <stop offset="100%" stop-color="#f5cb70"/>
+      </linearGradient>
+      <linearGradient id="fh3a-crit" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#de4a38"/>
+        <stop offset="100%" stop-color="#ff7b6b"/>
+      </linearGradient>
+      <linearGradient id="fh3a-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#fae29f"/>
+        <stop offset="55%" stop-color="#dfad4e"/>
+        <stop offset="100%" stop-color="#9e7020"/>
+      </linearGradient>
+    </defs>
+    <path d="${arc(0, 1, 90)}" stroke="rgba(240,224,190,.20)" stroke-width="0.9" stroke-dasharray="1.5 3.5" fill="none"/>
+    <path d="${arc(0, 1, R)}" stroke="rgba(255,255,255,.10)" stroke-width="8.5" fill="none" stroke-linecap="round"/>
+    <path d="${arc(0, 0.72, R)}" stroke="url(#fh3a-safe)" stroke-width="8.5" fill="none" stroke-linecap="round" opacity=".82"/>
+    <path d="${arc(0.72, 0.86, R)}" stroke="url(#fh3a-warn)" stroke-width="8.5" fill="none" opacity=".88"/>
+    <path d="${arc(0.86, 1, R)}" stroke="url(#fh3a-crit)" stroke-width="8.5" fill="none" stroke-linecap="round" opacity=".92"/>
+    <path class="live" d="${arc(0, 0.002, R)}" stroke="#f3cf82" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+    ${ticks}
+    <g class="drag-mark">
+      <line x1="0" y1="2" x2="0" y2="14" stroke="#f3cf82" stroke-width="1.3" stroke-dasharray="2 1.5"/>
+      <path d="M0 2 L-4.8 -7 L0 -5.2 L4.8 -7 Z" fill="url(#fh3a-gold)" stroke="rgba(16,24,32,.8)" stroke-width="0.6"/>
+    </g>
+    <g class="needle-grp" transform="translate(${CX},${CY}) rotate(${initNeedleDeg})">
+      <path d="M-11 0 L-3 -2.1 L52 -1.2 L70 0 L52 1.2 L-3 2.1 Z" fill="#f8f4ea"/>
+      <circle cx="0" cy="0" r="6" fill="url(#fh3a-gold)"/>
+      <circle cx="0" cy="0" r="2.2" fill="#141e28"/>
+    </g>`;
+
+  const liveArcEl = dial.querySelector('.live');
+  const dragMarkEl = dial.querySelector('.drag-mark');
+  const needleGrpEl = dial.querySelector('.needle-grp');
+
+  const dialNumMain = h('span');
+  const dialNumSub = h('small');
+  const dialNum = h('div', { class: 'fh-dial-num' }, dialNumMain, dialNumSub);
+  const spoolLblEl = h('span', { class: 'fh-spool-lbl' });
+  const spoolFillEl = h('i');
+  const spoolBarEl = h('span', { class: 'fh-spool-bar' }, spoolFillEl);
+  const spoolRow = h('div', { class: 'fh-spool-row' }, spoolLblEl, spoolBarEl);
+  const colDial = h('div', { class: 'fh-panel fh-col-dial' }, dial, dialNum, spoolRow);
+
+  // Col 2: Counter-Pull Rod Steering Horizon + Mode Sub-Instrument
+  const steerTitle = h('span', { class: 'steer-title' });
+  const steerCue = h('em', { class: 'steer-cue' });
+  const targetLbl = h('span', { class: 'tz-lbl' });
+  const targetZone = h('div', { class: 'target-zone left-side' }, targetLbl);
+  const fishCur = h('span', { class: 'fish-cur' }, '🐟▸');
+  const rodCur = h('span', { class: 'rod-cur' }, '◈');
+  const steerCompass = h('div', { class: 'steer-compass' },
+    h('div', { class: 'steer-head' }, steerTitle, steerCue),
+    h('div', { class: 'steer-track' }, targetZone, fishCur, rodCur)
+  );
+
+  // 5 Mode Tactical Sub-Instruments
+  const taiBowLbl = h('span', { class: 'k' });
+  const taiBowVal = h('span', { class: 'v' });
+  const taiBowFill = h('i');
+  const modTai = h('div', { class: 'm-mod hidden' },
+    h('div', { class: 'm-kv' }, taiBowLbl, taiBowVal),
+    h('div', { class: 'm-bar tai-bow' }, taiBowFill, h('span', { class: 'red-zone' }))
+  );
+
+  const lureGearLbl = h('span', { class: 'k' });
+  const gearBars = [1, 2, 3, 4, 5].map((k) => h('i', { class: `s${k}` }));
+  const lureStateLbl = h('span', { class: 'k' });
+  const lureStateVal = h('span', { class: 'v' });
+  const modLure = h('div', { class: 'm-mod hidden' },
+    h('div', { class: 'm-kv' }, lureGearLbl, h('span', { class: 'stair-wrap' }, ...gearBars)),
+    h('div', { class: 'm-kv' }, lureStateLbl, lureStateVal)
+  );
+
+  const seaAltFill = h('i', { class: 'sea-alt-fill' });
+  const seaAltLeft = h('span');
+  const seaAltRight = h('span');
+  const seaAltFish = h('span', { class: 'sea-alt-fish' }, '🐟▸');
+  const seaBeat1 = h('span', { class: 'sea-beat' });
+  const seaBeat2 = h('span', { class: 'sea-beat' });
+  const modSea = h('div', { class: 'm-mod hidden' },
+    h('div', { class: 'sea-alt-track' }, seaAltFill, seaAltLeft, seaAltRight, seaAltFish),
+    h('div', { class: 'sea-beats' }, seaBeat1, seaBeat2)
+  );
+
+  const flySweetLbl = h('span', { class: 'k' });
+  const flySweetVal = h('span', { class: 'v' });
+  const flySweetPip = h('i', { class: 'fly-sweet-pip' });
+  const modFly = h('div', { class: 'm-mod hidden' },
+    h('div', { class: 'm-kv' }, flySweetLbl, flySweetVal),
+    h('div', { class: 'fly-sweet-bar' }, h('span', { class: 'fly-sweet-zone' }), flySweetPip)
+  );
+
+  const iceDistLbl = h('span', { class: 'k' });
+  const iceDistVal = h('span', { class: 'v' });
+  const iceLeftLbl = h('span');
+  const iceRightLbl = h('span');
+  const iceFishCur = h('span', { class: 'ice-bore-fish' }, '🐟▸');
+  const modIce = h('div', { class: 'm-mod hidden' },
+    h('div', { class: 'm-kv' }, iceDistLbl, iceDistVal),
+    h('div', { class: 'ice-bore-track' }, iceLeftLbl, iceRightLbl, iceFishCur)
+  );
+
+  const subBox = h('div', { class: 'fh-sub-box' }, modTai, modLure, modSea, modFly, modIce);
+  const colTac = h('div', { class: 'fh-panel fh-col-tac' }, steerCompass, subBox);
+
+  // Col 3: Illuminated 3A Keycap Operation Matrix
+  const mkKeyRow = () => {
+    const capEl = h('span', { class: 'fh-kcap' });
+    const lblEl = h('span', { class: 'fh-klbl' });
+    const rowEl = h('div', { class: 'fh-krow' }, capEl, lblEl);
+    return { rowEl, capEl, lblEl };
+  };
+  const kReel = mkKeyRow();
+  const kPump = mkKeyRow();
+  const kDrag = mkKeyRow();
+  const kSteer = mkKeyRow();
+  const kLand = mkKeyRow();
+  const colKeys = h('div', { class: 'fh-panel fh-col-keys' },
+    kReel.rowEl, kPump.rowEl, kDrag.rowEl, kSteer.rowEl, kLand.rowEl
+  );
+
+  const opsDrawer = h('div', { class: 'fh-ops-drawer' }, colDial, colTac, colKeys);
+
+  const fishbar = h('div', { id: 'fishbar' }, fbHead, barWrap, tensionStrip, opsDrawer);
+  // Hidden compatibility stub for #fight so ui_slimshi.js references stay 100% intact with zero floating box
+  const card = h('div', { id: 'fight', 'aria-hidden': 'true' });
   const edge = h('div', { id: 'dangeredge' });
 
-  let ghost = 1, seen = false, runT = 0, landed0 = false, tired0 = false, sx = null, vx = 0, feelKg = 0, onBeat = null;
-  let pumpHoldT = 0, heldPumpCls = 'pump-badge', heldPumpTxt = '';
+  /* ---------- Interactive Toggle Pill + KeyH Shortcut ---------- */
+  const syncToggleVisuals = () => {
+    const exp = getOpsExpanded();
+    const Z = zh();
+    const isTouch = !!(game && game.input && game.input.touch);
+    fishbar.classList.toggle('fh-expanded', exp);
+    setAttr(opsToggleBtn, 'aria-expanded', exp ? 'true' : 'false');
+    const lbl = exp
+      ? (isTouch ? (Z ? '收起 ▴' : 'Hide ▴') : (Z ? '收起 [H] ▴' : 'Hide [H] ▴'))
+      : (isTouch ? (Z ? '操控 ▾' : 'Ops ▾') : (Z ? '操控 [H] ▾' : 'Ops [H] ▾'));
+    setTxt(opsToggleBtn, lbl);
+  };
+
+  const toggleOpsExpanded = () => {
+    const next = !getOpsExpanded();
+    if (profile && profile.settings) {
+      profile.settings.fightOpsExpanded = next;
+    }
+    try { save(); } catch (_) {}
+    syncToggleVisuals();
+  };
+
+  for (const evName of ['pointerdown', 'mousedown', 'touchstart']) {
+    opsToggleBtn.addEventListener(evName, (e) => { e.stopPropagation(); }, { passive: true });
+  }
+  opsToggleBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleOpsExpanded();
+  });
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'KeyH' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!fishbar.classList.contains('on')) return;
+      if (isTypingTarget(e.target) || (typeof document !== 'undefined' && isTypingTarget(document.activeElement))) return;
+      if (game && (game.photo || game.uiBlock || game.state !== 'play')) return;
+      const hudEl = fishbar.parentElement;
+      if (hudEl && (hudEl.classList.contains('modal-open') || hudEl.classList.contains('revealing'))) return;
+      e.preventDefault();
+      toggleOpsExpanded();
+    });
+  }
+
+  // Pre-seed static text nodes once at boot so the first hook frame allocates zero text nodes
+  {
+    const Z0 = zh();
+    setTxt(modeSealEl, Z0 ? '路亚' : 'Lure');
+    setTxt(hookBadgeEl, Z0 ? '正口' : 'Solid');
+    setTxt(nmBadgeEl, Z0 ? '大物' : 'Trophy');
+    setTxt(nmTextEl, Z0 ? '水下大物' : 'Fish On');
+    setTxt(distPillEl, '12.0m');
+    setTxt(stamLblEl, Z0 ? '鱼体力' : 'Stam');
+    setTxt(killLblEl, Z0 ? '可抄鱼' : '28%');
+    setTxt(stamValEl, '100%');
+    setTxt(tenLblEl, Z0 ? '线张力' : 'Load');
+    setTxt(tenPctEl, '35%');
+    setTxt(tenMainNumEl, '3.0 / 8.0 kg');
+    setTxt(tenDragSubEl, Z0 ? '· 泄力 45%' : '· Drag 45%');
+    setTxt(tenReserveSubEl, Z0 ? '· 余线 95m' : '· Spool 95m');
+    setTxt(tagTxtEl, Z0 ? '稳住顶竿消耗体力 · 侧拉加速耗体' : 'Pump & counter-steer to wear down');
+  }
+  syncToggleVisuals();
+
+  /* ---------- Zero-GC Hot-Loop State ---------- */
+  let ghost = 1, dispV = 0, seen = false, runT = 0, landed0 = false, tired0 = false;
+  let sx = null, vx = 0, feelKg = 0, onBeat = null;
   let tagHoldT = 0, heldTagTxt = '', heldArrowTxt = '';
-  let lastGear = -1, lastEdgeOp = -1, kickAlt = false;
+  let lastGear = -1, lastEdgeOp = -1;
 
   const F = { card, fishbar, edge };
   F.onBeat = (fn) => { onBeat = fn; };
   F.hooked = (c) => { feelKg = Number(c && (c.fakeKg || c.weightKg)) || 0; };
   F.run = () => {
+    // Pure optical border luminescence — ZERO transform / position shake!
     runT = 1.3;
-    kickAlt = !kickAlt;
-    fishbar.classList.toggle('kick-a', kickAlt);
-    fishbar.classList.toggle('kick-b', !kickAlt);
   };
   F.reset = () => {
     card.classList.remove('on', 'hot', 'crit', 'pole');
-    fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'kick', 'kick-a', 'kick-b');
-    coverAlert.classList.remove('on');
-    abrasionRow.classList.add('hidden');
-    setTxt(hookBadgeEl, ''); setCls(hookBadgeEl, 'hook-badge');
-    setTxt(pumpBadge, ''); setCls(pumpBadge, 'pump-badge');
-    pumpHoldT = 0; heldPumpTxt = ''; tagHoldT = 0; heldTagTxt = ''; heldArrowTxt = '';
+    fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'hot', 'crit', 'surge', 'snag-warn');
+    tagHoldT = 0; heldTagTxt = ''; heldArrowTxt = '';
     if (game && game._snagRing) game._snagRing.group.visible = false;
     edge.style.opacity = '0'; lastEdgeOp = 0;
-    ghost = 1; seen = false; runT = 0; landed0 = false; tired0 = false; sx = null; vx = 0;
+    ghost = 1; dispV = 0; seen = false; runT = 0; landed0 = false; tired0 = false; sx = null; vx = 0;
   };
 
   F.update = (m, dt, W, H) => {
     const f = m && m.fight;
     const fighting = !!f && (m.state === 'fight' || m.state === 'hand') && game.state === 'play';
     if (!fighting) {
-      if (card.classList.contains('on') || fishbar.classList.contains('on')) F.reset();
+      if (fishbar.classList.contains('on')) F.reset();
       return;
     }
 
@@ -1086,58 +1536,16 @@ export function createFightHud(h, game) {
     const modeId = ['tai', 'lure', 'sea', 'fly', 'ice'].includes(rawMode) ? rawMode : (f.dragKg == null ? 'tai' : 'lure');
     const noDrag = f.dragKg == null;
     const c = f.c;
+    const expanded = getOpsExpanded();
+    syncToggleVisuals();
 
-    card.classList.add('on');
-    card.classList.toggle('pole', noDrag);
-
-    /* ---------- 1. Watchmaker Tension Dial ---------- */
-    const v = clamp(f.tension / f.lineKg, 0, 1.1);
-    const clampedV = Math.min(v, 1.02);
-    const needleDeg = (-ang(clampedV) * 180 / Math.PI).toFixed(1);
-    setAttr(needleGrpEl, 'transform', `translate(${CX},${CY}) rotate(${needleDeg})`);
-
-    const arcV = Math.round(Math.max(0.002, Math.min(v, 1)) * 250) / 250;
-    if (liveArcEl._av !== arcV) {
-      liveArcEl._av = arcV;
-      liveArcEl.setAttribute('d', arc(0, arcV, R));
-    }
-    setAttr(liveArcEl, 'stroke', v > 0.85 ? '#c93828' : v > 0.70 ? '#ba7e18' : '#164d82');
-
-    setDisp(dragMarkEl, !noDrag);
-    if (!noDrag) {
-      const dv = clamp(f.dragKg / f.lineKg, 0, 1);
-      const dvQ = Math.round(dv * 200) / 200;
-      if (dragMarkEl._dv !== dvQ) {
-        dragMarkEl._dv = dvQ;
-        const [dx, dy] = pt(dvQ, R + 8.5);
-        const rot = (90 - ang(dvQ) * 180 / Math.PI).toFixed(1);
-        dragMarkEl.setAttribute('transform', `translate(${dx.toFixed(1)},${dy.toFixed(1)}) rotate(${rot})`);
-      }
-      setCls(dragMarkEl, f.paying ? 'drag-mark slipping' : 'drag-mark');
-    }
-
-    const danger = clamp((v - 0.72) / 0.28, 0, 1);
-    const isCrit = (f.overT || 0) > 0.02 || v > 0.98;
-    card.classList.toggle('hot', v > 0.85 && !isCrit);
-    card.classList.toggle('crit', isCrit);
-
-    const tStr = f.tension < 10 ? f.tension.toFixed(1) : f.tension.toFixed(0);
-    setTxt(numMain, tStr);
-    setTxt(numSub, `/ ${f.lineKg} kg`);
-
-    let capTxt, capCls = 'cap';
-    if (v > 0.98) {
-      capTxt = Z ? '⚠ 断线红区 · 立刻松手' : '⚠ Breaking! Release now';
-    } else if (v > 0.85) {
-      capTxt = Z ? '张力逼近极限 · 准备卸力' : 'High load · Ease off';
-    } else if (f.paying) {
-      capTxt = Z ? '✦ 泄力滑出护线中' : '✦ Drag slipping safely';
-      capCls = 'cap slip';
-    } else {
-      capTxt = Z ? '线组张力（安全区）' : 'Line Tension (Safe)';
-    }
-    setCls(cap, capCls);
-    setTxt(cap, capTxt);
+    /* ---------- 1. Smooth Damped Physics & Danger Luminescence ---------- */
+    const rawV = clamp(f.tension / Math.max(0.1, f.lineKg), 0, 1.12);
+    dispV = damp(dispV, rawV, 16, dt);
+    const vPct = clamp(dispV, 0, 1) * 100;
+    const danger = clamp((rawV - 0.72) / 0.28, 0, 1);
+    const isCrit = (f.overT || 0) > 0.02 || rawV > 0.90;
+    const isHot = !isCrit && rawV > 0.75;
 
     const edgeOp = Math.round(danger * danger * 850) / 1000;
     if (edgeOp !== lastEdgeOp) {
@@ -1145,403 +1553,124 @@ export function createFightHud(h, game) {
       edge.style.opacity = edgeOp.toFixed(3);
     }
 
-    /* ---------- 2. Mode Header & Weight Feel ---------- */
-    feelKg = Number(c && (c.fakeKg || c.weightKg)) || feelKg;
-    const feelStr = formatWeightKg(feelKg);
-    const feelTxt = f.t > 1.1
-      ? (c.kind === 'shiba'
-          ? (Z ? `${SPECIALS.shiba.fakeZh} ${feelStr}` : `${SPECIALS.shiba.fakeEn} ${feelStr}`)
-          : (Z ? `重量 ${feelStr}` : `Weight ${feelStr}`))
-      : '';
-    setTxt(feelChipEl, feelTxt);
+    /* ---------- 2. Tier 1 Header Row (.fb-head) ---------- */
+    const pillObj = MODE_PILLS[isIceHand ? 'hand' : modeId] || MODE_PILLS.lure;
+    setTxt(modeSealEl, Z ? pillObj.zh : pillObj.en);
 
-    modTai.classList.toggle('hidden', modeId !== 'tai');
-    modLure.classList.toggle('hidden', modeId !== 'lure');
-    modSea.classList.toggle('hidden', modeId !== 'sea');
-    modFly.classList.toggle('hidden', modeId !== 'fly');
-    modIce.classList.toggle('hidden', modeId !== 'ice');
-
-    const g = clamp(game.reelGear || 3, 1, 5);
-    const inpDown = !!(game.input && game.input.down);
-    let wantPumpCls = 'pump-badge', wantPumpTxt = '', urgentPump = false;
-
-    /* ---- Mode Sub-Module ①: TAI (台钓手竿模式) ---- */
-    if (modeId === 'tai') {
-      setTxt(modeTagEl, Z ? '🎋 手竿满弓溜鱼' : '🎋 Fixed-Pole Cushion');
-      const reachFrac = clamp(f.dist / Math.max(1, f.maxDist), 0, 1.08);
-      const rodOver = f.rodLoad || 0;
-      const bowLoad = clamp(Math.max(v, rodOver * 0.85, reachFrac > 0.86 ? (reachFrac - 0.12) : 0), 0, 1);
-      const tugWarn = reachFrac > 0.84 || v > 0.82 || rodOver > 0.88;
-
-      setTxt(taiBowLbl, Z ? '🎋 竿身满弓蓄能' : '🎋 Blank Bow Flex');
-      setCls(taiBowVal, tugWarn ? 'v danger' : bowLoad > 0.35 ? 'v jade' : 'v');
-      setTxt(taiBowVal, tugWarn
-        ? (Z ? '⚠ 拔河切线警戒' : '⚠ Straight-Pull Risk')
-        : (Z ? `弹性护线 ${Math.round(bowLoad * 100)}%` : `Flex Cushion ${Math.round(bowLoad * 100)}%`));
-      setWidthPct(taiBowFill, bowLoad * 100);
-
-      const marginM = Math.max(0, f.maxDist - f.dist);
-      const lowMargin = marginM < 1.3 || reachFrac > 0.78;
-      setTxt(taiLenLbl, Z ? '当前线长余量' : 'Line Reach Left');
-      setCls(taiLenVal, lowMargin ? 'v warn' : 'v');
-      setTxt(taiLenVal, Z ? `余 ${marginM.toFixed(1)} m（距尖 ${f.dist.toFixed(1)}m）` : `${marginM.toFixed(1)} m left`);
-      setCls(taiLenBar, lowMargin ? 'm-bar tai-margin low' : 'm-bar tai-margin');
-      setWidthPct(taiLenFill, clamp(marginM / Math.max(1, f.maxDist), 0, 1) * 100);
-
-      if (!f.canLand) {
-        if (v > 0.85 || reachFrac > 0.90) {
-          wantPumpCls += ' grind';
-          wantPumpTxt = Z ? '● 拔河红区警戒 · 立刻松开左键借竿身回弹卸力！' : '● Red Zone · Release LMB to let blank cushion!';
-          urgentPump = true;
-        } else if (inpDown) {
-          wantPumpCls += ' lifting';
-          wantPumpTxt = Z ? '🎋 立竿满弓蓄劲中 · 进红区松手借竿身回弹溜鱼' : '🎋 Pole Bowed · Release in red zone to cushion';
-        } else {
-          wantPumpCls += ' calm-jade';
-          wantPumpTxt = Z ? '🎋 按住左键抬竿立弓 · 进红区松手借竿身回弹溜鱼' : '🎋 Hold LMB to bow pole · Release in red to cushion';
-        }
-      }
-    }
-
-    /* ---- Mode Sub-Module ②: LURE (路亚模式) ---- */
-    else if (modeId === 'lure') {
-      setTxt(modeTagEl, Z ? '⚙️ 星形泄力 · 路亚' : '⚙️ Star-Drag Lure');
-      const dragVal = (f.dragKg || 0).toFixed(1);
-      setTxt(lureDragLbl, Z ? '星形泄力 [Q/E]' : 'Star Drag [Q/E]');
-      setCls(lureDragVal, f.paying ? 'v warn' : 'v');
-      setTxt(lureDragVal, f.paying ? (Z ? `${dragVal} kg · 出线中` : `${dragVal} kg · Slip`) : `${dragVal} kg`);
-
-      setTxt(lureGearLbl, Z ? `收线档位 ${g}/5 速 [滚轮]` : `Retrieve ${g}/5 [Wheel]`);
-      if (g !== lastGear) {
-        lastGear = g;
-        for (let i = 0; i < 5; i++) gearBars[i].classList.toggle('on', i < g);
-      }
-
-      const outM = f.dist + 1.5;
-      const spFrac = clamp(f.dist / Math.max(1, f.maxDist), 0, 1);
-      setTxt(lureLineLbl, Z ? '线杯出线' : 'Line Out');
-      setCls(lureLineVal, spFrac > 0.72 ? 'v danger' : 'v');
-      setTxt(lureLineVal, `${outM.toFixed(1)} / ${Math.round(f.maxDist)} m`);
-      setCls(lureSpoolBar, spFrac > 0.72 ? 'm-bar spool-bar low' : 'm-bar spool-bar');
-      setWidthPct(lureSpoolFill, spFrac * 100);
-
-      const jumping = f.behaviour === 'jump';
-      const shaking = !jumping && f.behaviour === 'headshake';
-      if (jumping) {
-        setCls(lureJumpPill, 'lure-jump-pill on');
-        setTxt(lureJumpPill, Z ? '💦 跃水洗鳃！松手压竿护线防脱钩！' : '💦 Gill-jump! Release & drop tip!');
-      } else if (shaking) {
-        setCls(lureJumpPill, 'lure-jump-pill on shake');
-        setTxt(lureJumpPill, Z ? '〰 水下顿头洗鳃 · 稳住张力勿硬拽' : '〰 Headshake · Keep steady cushion');
-      } else {
-        setCls(lureJumpPill, 'lure-jump-pill');
-      }
-    }
-
-    /* ---- Mode Sub-Module ③: SEA (远海大物船钓模式) ---- */
-    else if (modeId === 'sea') {
-      const bottomM = Math.max(12, Math.round(m.bottomM || 78));
-      const curDepth = clamp(Number.isFinite(m.depthM) ? m.depthM : (f.fishDepth != null ? f.fishDepth : f.dist * 0.65), 0.3, bottomM);
-      const ascentPct = clamp((1 - curDepth / bottomM) * 100, 3, 97);
-      const hullDive = !!m.dive;
-
-      setTxt(modeTagEl, hullDive ? (Z ? '⚠ 巨物钻船底警戒' : '⚠ Hull-Keel Dive!') : (Z ? '🌊 深海垂直起浮计' : '🌊 Deep Ascent Meter'));
-      setTxt(seaDepthLbl, Z ? `海底 ${bottomM}m` : `Seabed ${bottomM}m`);
-      setCls(seaDepthVal, hullDive ? 'v danger' : curDepth < 5 ? 'v jade' : 'v');
-      setTxt(seaDepthVal, hullDive
-        ? (Z ? '⚠ 防蹭龙骨！反压竿' : '⚠ Clear the keel!')
-        : (Z ? `鱼深 ${curDepth.toFixed(1)} m ▶ 水面` : `Depth ${curDepth.toFixed(1)} m ▶ 0m`));
-
-      setTxt(seaAltLeft, `${bottomM}m`);
-      setTxt(seaAltRight, Z ? '水面 0m' : 'Surface');
-      setWidthPct(seaAltFill, ascentPct);
-      setLeftPct(seaAltFish, ascentPct);
-
-      const dragVal = (f.dragKg || 0).toFixed(1);
-      setTxt(seaDragLbl, Z ? '杠杆泄力 [Q/E]' : 'Lever Drag [Q/E]');
-      setCls(seaDragVal, f.paying ? 'v warn' : 'v');
-      setTxt(seaDragVal, `${dragVal} kg · ${Z ? '出线' : 'Out'} ${(f.dist + 1.5).toFixed(0)}m`);
-
-      const liftingStep = !!(f.pumpLift || (f.dualCoop && !f.windWindow));
-      const windStep = !!(f.windWindow || f.pumpTopped || (f.dualCoop && !f.pumpLift));
-      setCls(seaBeat1, liftingStep ? 'sea-beat on-lift' : 'sea-beat');
-      setTxt(seaBeat1, f.dualCoop ? (Z ? '① 双键自动拔起' : '① Auto Lift') : (Z ? '① 按住右键拔起' : '① Hold RMB Lift'));
-      setCls(seaBeat2, windStep ? 'sea-beat on-wind' : 'sea-beat');
-      setTxt(seaBeat2, f.dualCoop ? (Z ? '② 自动 2× 快收' : '② Auto 2× Wind') : (Z ? '② 松右按左 2×快收' : '② Drop + LMB 2×'));
-    }
-
-    /* ---- Mode Sub-Module ④: FLY (山溪飞蝇模式) ---- */
-    else if (modeId === 'fly') {
-      setTxt(modeTagEl, Z ? '🪶 细子线护线控鱼' : '🪶 Fine Tippet Control');
-      const sweetIn = v >= 0.15 && v <= 0.68;
-      const tippetHot = v > 0.68;
-      setTxt(flySweetLbl, Z ? '🪶 细子线护线甜区' : '🪶 Tippet Sweet Zone');
-      setCls(flySweetVal, tippetHot ? 'v danger' : sweetIn ? 'v jade' : 'v warn');
-      setTxt(flySweetVal, tippetHot
-        ? (Z ? '⚠ 过载 · 松手滑线' : '⚠ Overload · Slip!')
-        : sweetIn
-          ? (Z ? '✓ 甜区缓冲中' : '✓ In Sweet Zone')
-          : (Z ? '偏松 · 轻收绷紧' : 'Light · Strip taut'));
-      setCls(flySweetPip, tippetHot ? 'fly-sweet-pip hot' : 'fly-sweet-pip');
-      setLeftPct(flySweetPip, clamp(v, 0.02, 0.98) * 100);
-
-      setTxt(flyLineLbl, Z ? '指间阻尼 [Q/E]' : 'Finger Drag [Q/E]');
-      setTxt(flyLineVal, `${(f.dragKg || 0).toFixed(1)} kg · ${(f.dist + 1.5).toFixed(1)}m`);
-
-      setTxt(flyRhythmLbl, Z ? '手控收线节奏' : 'Hand-Strip Pace');
-      setCls(flyRhythmVal, f.paying ? 'v warn' : 'v');
-      setTxt(flyRhythmVal, f.paying
-        ? (Z ? '指间滑线卸力中' : 'Slipping through fingers')
-        : inpDown
-          ? (Z ? `轻柔捯线 · ${g}档` : `Gentle strip · G${g}`)
-          : (Z ? '长竿满弓缓冲中' : '9ft rod cushioning'));
-
-      if (!f.canLand) {
-        if (f.behaviour === 'jump') {
-          wantPumpCls += ' grind';
-          wantPumpTxt = Z ? '🪶 溪鳟跃水！松开按键轻垂竿尖防断细子线！' : '🪶 Trout jumping! Ease off to save tippet!';
-          urgentPump = true;
-        } else if (v > 0.78) {
-          wantPumpCls += ' grind';
-          wantPumpTxt = Z ? '● 细子线逼近极限 · 松开左键让飞蝇线滑出缓冲' : '● Fine tippet strained · Release LMB to slip line';
-          urgentPump = true;
-        } else {
-          wantPumpCls += ' calm-jade';
-          wantPumpTxt = Z ? '🪶 左键轻柔收线保持翠绿甜区 · 猛冲松手护细子线' : '🪶 Feather LMB in sweet zone · Let runs slip gently';
-        }
-      }
-    }
-
-    /* ---- Mode Sub-Module ⑤: ICE (冰湖冰洞模式) ---- */
-    else if (modeId === 'ice') {
-      setTxt(modeTagEl, isIceHand ? (Z ? '❄️ 冰洞徒手捯线' : '❄️ Tip-Up Handline') : (Z ? '❄️ 冰洞短竿垂直控鱼' : '❄️ Ice-Bore Short Rod'));
-      const maxHoleD = Math.max(3, Math.round(m.bottom || 10));
-      const boreDist = m.fishPos ? Math.max(0, -m.fishPos.y - 0.16) : Math.max(0, f.dist - 0.2);
-      const nearHole = boreDist < 1.5;
-      const rimScrapeRisk = boreDist < 2.6 && (Math.abs(f.lateral || 0) > 0.42 || v > 0.80);
-      const iceProg = clamp((1 - boreDist / maxHoleD) * 100, 4, 96);
-
-      setTxt(iceDistLbl, Z ? '❄️ 距冰洞口垂直距离' : '❄️ Vertical to Ice Bore');
-      setCls(iceDistVal, f.canLand || nearHole ? 'v jade' : rimScrapeRisk ? 'v warn' : 'v');
-      setTxt(iceDistVal, f.canLand ? (Z ? '0.0 m（已入洞口）' : '0.0 m (In bore)') : `${boreDist.toFixed(1)} m`);
-
-      setTxt(iceLeftLbl, Z ? `冰下 ${maxHoleD}m` : `Deep ${maxHoleD}m`);
-      setTxt(iceRightLbl, Z ? '❄️ 冰洞口' : '❄️ Bore');
-      setLeftPct(iceFishCur, iceProg);
-
-      if (rimScrapeRisk && !f.canLand) {
-        setCls(iceRimGuard, 'ice-rim-guard warn');
-        setTxt(iceRimGuard, Z ? '⚠ 防蹭冰棱！柔带居中切勿猛拽' : '⚠ Ice-rim chafe risk! Steer gently');
-      } else if (nearHole) {
-        setCls(iceRimGuard, 'ice-rim-guard near');
-        setTxt(iceRimGuard, f.canLand
-          ? (Z ? '✓ 鱼头已入洞 · 按空格拎鱼上冰' : '✓ Nose in bore · Press Space!')
-          : (Z ? '❄️ <1.5m 临近洞口 · 稳住垂直轻提领鱼入洞' : '❄️ <1.5m to bore · Steady vertical lift'));
-      } else {
-        setCls(iceRimGuard, 'ice-rim-guard');
-        setTxt(iceRimGuard, isIceHand
-          ? (Z ? '徒手无竿缓冲 · 猛冲立刻松手放线' : 'No rod flex · Release when fish surges')
-          : (Z ? `冰轮泄力 ${(f.dragKg || 0).toFixed(1)}kg · 稳提防蹭冰口` : `Drag ${(f.dragKg || 0).toFixed(1)}kg · Lift steady`));
-      }
-
-      if (!f.canLand) {
-        if (v > 0.86) {
-          wantPumpCls += ' grind';
-          wantPumpTxt = Z ? '● 冰下张力过高 · 立刻松手防冰棱割断细线！' : '● High tension · Ease off before ice rim cuts line!';
-          urgentPump = true;
-        } else if (nearHole) {
-          wantPumpCls += ' ice-near';
-          wantPumpTxt = Z ? '❄️ 鱼已抵冰洞正下方 (<1.5m) · 稳住垂直轻提领鱼入洞！' : '❄️ Under the bore (<1.5m) · Lift smoothly into hole!';
-        } else if (isIceHand) {
-          wantPumpCls += ' up';
-          wantPumpTxt = Z ? '🧤 按住左键一把把捯线 · 遇猛冲松手滑线卸力' : '🧤 Hold LMB hand-over-hand · Release on surges';
-        } else {
-          wantPumpCls += ' calm-jade';
-          wantPumpTxt = Z ? '❄️ 轻提短竿稳速摇轮 · 靠近洞口时居中防蹭冰棱' : '❄️ Steady reel up · Keep centred near ice bore';
-        }
-      }
-    }
-
-    /* Shared Pump + Wind rhythm pill for LURE & SEA when not overridden */
-    if ((modeId === 'lure' || modeId === 'sea') && !f.canLand) {
-      if (modeId === 'sea' && m.dive) {
-        wantPumpCls += ' grind';
-        wantPumpTxt = Z ? '⚠ 巨物钻向船底龙骨 · 往反侧死压竿身拉出！' : '⚠ Diving under keel · Pull rod opposite hard!';
-        urgentPump = true;
-      } else if (modeId === 'lure' && f.behaviour === 'jump') {
-        wantPumpCls += ' grind';
-        wantPumpTxt = Z ? '💦 路亚洗鳃跃水 · 松开按键放低竿尖防脱钩！' : '💦 Jumping! Release & bow tip to keep hook!';
-        urgentPump = true;
-      } else if (f.grinding) {
-        wantPumpCls += ' grind';
-        wantPumpTxt = Z ? '● 红区强摇过载 · 松开左键用右键拔鱼' : '● Red Zone Grind · Release LMB & Pump';
-        urgentPump = true;
-      } else if (f.dualCoop) {
-        wantPumpCls += ' wind';
-        wantPumpTxt = Z ? '◆ 左右双键连携中 · 自动扬竿拔鱼与 2× 快收' : '◆ LMB+RMB Co-op · Auto Pump & 2× Wind';
-      } else if (f.windWindow && inpDown) {
-        wantPumpCls += ' wind';
-        wantPumpTxt = Z ? '▼ 借回落余线 · 2× 高速收线中' : '▼ Recovering slack · Fast Wind 2×';
-      } else if (f.pumpTopped || (!f.pumpLift && (f.windWindow || (f.pumpSlack || 0) > 0.025))) {
-        wantPumpCls += ' drop';
-        wantPumpTxt = Z ? '▼ 已拔到顶 · 松右键按住左键 2× 快收' : '▼ Topped · Release RMB & Hold LMB 2×';
-      } else if (f.pumpLift) {
-        wantPumpCls += ' lifting';
-        wantPumpTxt = Z ? '▲ 扬竿拔鱼起浮中 · 到顶松右键换快收' : '▲ Pumping fish up · Drop at top to wind';
-      } else if (f.usePump) {
-        wantPumpCls += ' up';
-        wantPumpTxt = Z ? '▲ 按住右键扬竿拔起 → 松右按左快收（或双键同按）' : '▲ Hold RMB Lift → LMB Wind (or Hold Both)';
-      } else {
-        wantPumpCls += ' calm-jade';
-        wantPumpTxt = Z ? '按住左键稳收 · 进红区松手让泄力出线缓冲' : 'Hold LMB to reel · Ease off in red zone';
-      }
-    }
-
-    if (f.hooksetTier === 'shallow' && !f.canLand) {
-      if (v > 0.80 || (f.lipTear || 0) > 0.72) {
-        wantPumpCls = 'pump-badge lip-amber grind';
-        wantPumpTxt = Z ? '【唇皮浅挂 · 已进红区】立刻松手降张力，柔竿控在绿区慢溜！' : '[Shallow Lip Skin] Too hot! Ease off and play it in the green.';
-        urgentPump = true;
-      } else if (!urgentPump) {
-        wantPumpCls = 'pump-badge lip-amber';
-        wantPumpTxt = Z ? '【唇皮浅挂 · 柔竿控在绿区慢溜】别红区硬拔，顺鱼势温柔控线也能稳稳上岸。' : '[Shallow Lip Skin] Stay green and guide gently for a safe landing.';
-      }
-    }
-
-    /* Dwell-locked rhythm pill update (>= 2.0s calm dwell unless urgent) */
-    pumpHoldT = Math.max(0, pumpHoldT - dt);
-    if (wantPumpTxt) {
-      if (!heldPumpTxt || urgentPump || pumpHoldT <= 0) {
-        if (wantPumpTxt !== heldPumpTxt || urgentPump) {
-          heldPumpCls = wantPumpCls;
-          heldPumpTxt = wantPumpTxt;
-          pumpHoldT = urgentPump ? 1.3 : 2.1;
-        }
-      }
-      setCls(pumpBadge, heldPumpCls);
-      setTxt(pumpBadge, heldPumpTxt);
-    } else if (heldPumpTxt) {
-      heldPumpTxt = '';
-      setTxt(pumpBadge, '');
-      setCls(pumpBadge, 'pump-badge');
-    }
-
-    /* ---------- 3. Leader Abrasion Row ---------- */
-    const abr = clamp(f.abrasion || 0, 0, 1);
-    const showAbr = abr > 0.004 || !!f.coverTarget || !!f.inCover;
-    abrasionRow.classList.toggle('hidden', !showAbr);
-    abrasionRow.classList.toggle('scraping', !!f.inCover);
-    if (showAbr) {
-      const abrPct = Math.round(abr * 100);
-      setTxt(abrK, Z ? '⚠ 障碍磨线' : '⚠ Chafe');
-      setTxt(abrB, `${abrPct}%`);
-      setWidthPct(abrFill, abrPct);
-    }
-
-    /* ---------- 4. Counter-Pull Steering Compass ---------- */
-    const sideGain = modeId === 'sea' ? 1.2 : modeId === 'fly' ? 1.3 : 1.4;
-    const rawLat = (modeId === 'sea' && m.dive) ? (m.dive.side * 0.85) : (f.lateral || 0);
-    const fishX = clamp(rawLat / 1.2, -1, 1);
-    const rodX = clamp(((game.input && game.input.nx) || 0) * sideGain, -1, 1);
-    const fishRight = (rawLat || 1e-3) >= 0; // matches modes_slimshi.js: Math.sign(f.lateral || 1e-3)
-    const good = (modeId === 'sea' && m.dive) ? (-rodX * m.dive.side > 0.3) : ((f.sidePress || 0) > 0.2);
-
-    setTxt(steerTitle, Z ? '反向控鱼牵引' : 'Counter-Pull');
-    setCls(steerCompass, good ? 'steer-compass good' : 'steer-compass');
-    setCls(targetZone, fishRight ? 'target-zone left-side' : 'target-zone right-side');
-    setTxt(targetLbl, good
-      ? (Z ? '🎯 反拉命中 ✦' : '🎯 Locked ✦')
-      : (Z ? '🎯 移鼠标至此反拉' : '🎯 Move Mouse Here'));
-
-    setTxt(fishCur, fishRight ? '🐟▸' : '◂🐟');
-    setLeftPct(fishCur, 50 + fishX * 42);
-    setLeftPct(rodCur, 50 + rodX * 43);
-
-    let cueTxt;
-    if (good) {
-      cueTxt = Z ? '✓ 反向控头 · 耗体加速' : '✓ Counter-Pull · Fast Drain';
-    } else if (Math.abs(fishX) > 0.14) {
-      cueTxt = fishRight
-        ? (Z ? '← 往左带竿牵制' : '← Pull Rod Left')
-        : (Z ? '往右带竿牵制 →' : 'Pull Rod Right →');
-    } else {
-      cueTxt = Z ? '↔ 移入翠绿靶区反拉' : '↔ Aim into green zone';
-    }
-    setTxt(steerCue, cueTxt);
-
-    /* ---------- 5. Top-Centre Three-Stage Fight Banner (#fishbar) ---------- */
-    const sealObj = MODE_SEALS[isIceHand ? 'hand' : modeId] || MODE_SEALS.lure;
-    setTxt(modeSealEl, Z ? sealObj.zh : sealObj.en);
     if (f.hooksetTier === 'solid') {
       setCls(hookBadgeEl, 'hook-badge solid');
-      setTxt(hookBadgeEl, Z ? '【正口稳锁】' : '[Solid Jaw Corner]');
+      setTxt(hookBadgeEl, Z ? '死口' : 'Locked');
     } else if (f.hooksetTier === 'shallow') {
       setCls(hookBadgeEl, 'hook-badge shallow');
-      setTxt(hookBadgeEl, Z ? '【唇皮浅挂 · 柔竿慢溜】' : '[Shallow Lip Skin]');
+      setTxt(hookBadgeEl, Z ? '浅挂' : 'Shallow');
     } else {
       setCls(hookBadgeEl, 'hook-badge standard');
-      setTxt(hookBadgeEl, Z ? '【常规挂颌】' : '[Standard Hookset]');
+      setTxt(hookBadgeEl, Z ? '正口' : 'Solid');
     }
 
-    const big = c.kind === 'shiba' ? true : c.weightKg >= 2.5 || (c.rarity || 0) >= 3;
-    if (!seen && f.dist < 6 && f.depthFrac < 0.5) seen = true;
+    feelKg = Number(c && (c.fakeKg || c.weightKg)) || feelKg;
+    const wKg = Number(c && c.weightKg) || feelKg;
+    const rar = Number(c && c.rarity) || 0;
+    const isKing = c.kind === 'shiba' || rar >= 5 || wKg >= 35;
+    const isGiant = !isKing && (rar >= 4 || wKg >= 10);
+    const big = isKing || isGiant || rar >= 3 || wKg >= 2.5;
+
+    if (!seen && (f.t > 1.3 || f.dist < 8 || f.behaviour === 'jump' || f.canLand)) seen = true;
     const sp = c.kind === 'fish' ? SPECIES[c.id] : null;
     const fishName = c.kind === 'fish' && seen && sp
       ? (Z ? sp.zh : sp.en)
       : c.kind === 'shiba' && seen
         ? (Z ? SPECIALS.shiba.zh : SPECIALS.shiba.en)
-        : (Z ? '水下有货' : 'Fish On');
+        : (Z ? '水下大物' : 'Fish On');
+
     setDisp(nmBadgeEl, big);
-    if (big) setTxt(nmBadgeEl, Z ? '大鱼' : 'Big');
+    if (big) {
+      setTxt(nmBadgeEl, isKing ? (Z ? '鱼王' : 'King') : isGiant ? (Z ? '巨物' : 'Giant') : (Z ? '大物' : 'Trophy'));
+    }
     setTxt(nmTextEl, fishName);
-    const wtHint = f.t > 1.2 ? formatWeightKg(feelKg) : '';
+
+    const wtHint = f.t > 0.6 && feelKg > 0
+      ? (feelKg >= 1 ? `~${feelKg.toFixed(1)} kg` : `~${formatWeightKg(feelKg)}`)
+      : '';
     setDisp(nmWtEl, !!wtHint);
     if (wtHint) setTxt(nmWtEl, wtHint);
 
-    // Distance to landing ring (matches modes_slimshi.js: landDist + (mode === 'sea' ? 1.2 : 0))
     const effLandDist = (f.landDist || (modeId === 'ice' ? 1.0 : 2.4)) + (f.mode === 'sea' ? 1.2 : 0);
     const remDist = Math.max(0, f.dist - effLandDist);
     if (f.canLand) {
       setCls(distPillEl, 'dist-pill ready');
-      setTxt(distPillEl, Z ? '✓ 已入起鱼圈' : '✓ In Ring');
-    } else if (remDist <= 0.08) {
-      setCls(distPillEl, 'dist-pill close');
-      setTxt(distPillEl, Z ? '已入圈 · 耗体中' : 'In Ring · Tiring');
+      setTxt(distPillEl, Z ? `${f.dist.toFixed(1)}m · 可抄` : `${f.dist.toFixed(1)}m · Land`);
     } else {
       setCls(distPillEl, remDist < 2.5 ? 'dist-pill close' : 'dist-pill');
-      setTxt(distPillEl, Z ? `距起鱼圈 ${remDist.toFixed(1)} m` : `To ring ${remDist.toFixed(1)} m`);
+      setTxt(distPillEl, `${f.dist.toFixed(1)}m`);
     }
 
+    /* ---------- 3. Tier 1 Track 1: Boss Stamina Bar ---------- */
+    setTxt(stamLblEl, Z ? '鱼体力' : 'Stam');
     const st = clamp(f.stamina, 0, 1);
     ghost = Math.max(st, ghost - 0.22 * dt);
     setWidthPct(fillBarEl, st * 100);
     setWidthPct(ghostBarEl, ghost * 100);
 
-    // 3-stage fight progression + 28% landing threshold tick
-    const stg = st < 0.28 ? 3 : st < 0.58 ? 2 : 1;
-    setCls(stg1El, stg === 1 ? 's1 on' : 's1');
-    setCls(stg2El, stg === 2 ? 's2 on' : 's2');
-    setCls(stg3El, stg === 3 ? 's3 on' : 's3');
-    setTxt(stg1El, Z ? 'Ⅰ 猛冲卸力' : 'I Surge');
-    setTxt(stg2El, Z ? 'Ⅱ 相持消耗' : 'II Wear Down');
-    setTxt(stg3El, Z ? 'Ⅲ 斩杀起鱼' : 'III Land');
-
-    const killPassed = st < 0.28;
+    const killPassed = st <= 0.28;
     setCls(killMarkEl, killPassed ? 'kill-mark passed' : 'kill-mark');
-    setTxt(killLblEl, killPassed ? (Z ? '✓ 可起鱼' : '✓ Ready') : (Z ? '起鱼线' : 'Land'));
+    setTxt(killLblEl, Z ? '可抄鱼' : '28%');
+    if (killPassed) {
+      setCls(stamValEl, 'fh-trk-val jade');
+      setTxt(stamValEl, Z ? '✓ 可抄' : 'Ready');
+    } else {
+      setCls(stamValEl, st < 0.38 ? 'fh-trk-val gold' : 'fh-trk-val');
+      setTxt(stamValEl, `${Math.round(st * 100)}%`);
+    }
 
-    // Zero-GC screen-space fish velocity projection
+    /* ---------- 4. Tier 1 Track 2: Unified Line Tension & Drag Gauge ---------- */
+    setTxt(tenLblEl, Z ? '线张力' : 'Load');
+    setWidthPct(tenFillEl, vPct);
+    setCls(tenFillEl, rawV > 0.86 ? 'fh-ten-fill crit' : rawV > 0.72 ? 'fh-ten-fill warn' : 'fh-ten-fill');
+
+    setDisp(dragTickEl, !noDrag);
+    if (!noDrag) {
+      const dragFrac = clamp((f.dragKg || 0) / Math.max(0.1, f.lineKg), 0.05, 0.96);
+      setLeftPct(dragTickEl, dragFrac * 100);
+      setCls(dragTickEl, f.paying ? 'fh-drag-tick slip' : 'fh-drag-tick');
+    }
+
+    setCls(tenPctEl, rawV > 0.86 ? 'fh-trk-val coral' : rawV > 0.72 ? 'fh-trk-val gold' : 'fh-trk-val');
+    setTxt(tenPctEl, `${Math.round(vPct)}%`);
+
+    const tStr = f.tension < 10 ? f.tension.toFixed(1) : f.tension.toFixed(0);
+    const lStr = f.lineKg < 10 ? f.lineKg.toFixed(1) : Math.round(f.lineKg);
+    setTxt(tenMainNumEl, `${tStr} / ${lStr} kg`);
+
+    const remLineM = Math.max(0, f.maxDist - f.dist);
+    if (noDrag) {
+      const reachFrac = clamp(f.dist / Math.max(1, f.maxDist), 0, 1.08);
+      const bowPct = Math.round(clamp(Math.max(rawV, (f.rodLoad || 0) * 0.85, reachFrac > 0.86 ? (reachFrac - 0.12) : 0), 0, 1) * 100);
+      setCls(tenDragSubEl, bowPct > 84 ? 'slip' : '');
+      setTxt(tenDragSubEl, Z ? `· 满弓 ${bowPct}%` : `· Flex ${bowPct}%`);
+      setTxt(tenReserveSubEl, Z ? `· 余量 ${remLineM.toFixed(1)}m` : `· Left ${remLineM.toFixed(1)}m`);
+    } else {
+      const dPct = Math.round(clamp((f.dragKg || 0) / Math.max(0.1, f.lineKg), 0.15, 0.90) * 100);
+      setCls(tenDragSubEl, f.paying ? 'slip' : '');
+      setTxt(tenDragSubEl, f.paying
+        ? (Z ? `· 泄力 ${dPct}% 滑出` : `· Drag ${dPct}% Slip`)
+        : (Z ? `· 泄力 ${dPct}%` : `· Drag ${dPct}%`));
+      setTxt(tenReserveSubEl, Z ? `· 余线 ${Math.round(remLineM)}m` : `· Spool ${Math.round(remLineM)}m`);
+    }
+
+    // Zero-GC screen-space fish velocity projection for directional surge cue
     if (m.fishPos && game.camera) {
       _projV.copy(m.fishPos).project(game.camera);
-      const x = _projV.x * W * 0.5;
-      if (sx != null) vx = vx * 0.85 + ((x - sx) / Math.max(dt, 1e-3)) * 0.15;
-      sx = x;
+      const px = _projV.x * W * 0.5;
+      if (sx != null) vx = vx * 0.85 + ((px - sx) / Math.max(dt, 1e-3)) * 0.15;
+      sx = px;
     }
 
     runT = Math.max(0, runT - dt);
     tagHoldT = Math.max(0, tagHoldT - dt);
-    const tiring = !f.canLand && (st < 0.32);
+    const tiring = !f.canLand && (st < 0.34);
     const running = runT > 0 || (f.behaviour === 'run' && st > 0.25);
+    const covActive = !f.canLand && (!!f.coverTarget || !!f.inCover);
     const landTool = f.canLand
       ? (modeId === 'ice' ? 'ice' : game.landingToolFor ? game.landingToolFor(c) : (game.canSwing && game.canSwing(c) ? 'swing' : 'net'))
       : null;
@@ -1550,100 +1679,233 @@ export function createFightHud(h, game) {
     const isTouch = !!(game.input && game.input.touch);
     if (f.canLand) {
       if (landTool === 'harpoon') {
-        nextTag = isTouch
-          ? (Z ? '【青铜脱镖鱼叉】巨物翻白 · 点按钮刺鱼叉' : '[Bronze Harpoon] Giant spent · Tap Harpoon')
-          : (Z ? '【青铜脱镖鱼叉】巨物翻白 · 按空格投掷鱼叉' : '[Bronze Harpoon] Giant spent · Press Space');
-        nextKey = isTouch ? (Z ? '投掷鱼叉' : 'Harpoon') : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 巨物翻白 · 点刺鱼叉' : '✦ Giant spent · Tap Harpoon') : (Z ? '✦ 巨物翻白 · 按 [空格] 投鱼叉！' : '✦ Giant spent · Harpoon!');
+        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
       } else if (landTool === 'gaff') {
-        nextTag = isTouch
-          ? (Z ? '【316海钓搭钩】大鱼靠舷 · 点按钮下搭钩' : '[316 Sea Gaff] Close in · Tap Gaff')
-          : (Z ? '【316海钓搭钩】大鱼靠舷 · 按空格下搭钩' : '[316 Sea Gaff] Close in · Press Space');
-        nextKey = isTouch ? (Z ? '下搭钩' : 'Gaff') : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 大鱼靠舷 · 点下搭钩' : '✦ Close in · Tap Gaff') : (Z ? '✦ 大鱼靠舷 · 按 [空格] 下搭钩！' : '✦ Close in · Gaff!');
+        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
       } else if (landTool === 'swing') {
-        nextTag = isTouch
-          ? (Z ? '乏力入圈 · 点按钮直接飞鱼上岸' : 'Spent · Tap to Swing Ashore')
-          : (Z ? '乏力入圈 · 按空格直接飞鱼上岸' : 'Spent · Press Space to Swing');
-        nextKey = isTouch ? (Z ? '飞鱼上岸' : 'Swing') : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 乏力入圈 · 点飞鱼上岸' : '✦ Spent · Tap Swing') : (Z ? '✦ 已入圈 · 按 [空格] 飞鱼上岸！' : '✦ Spent · Swing!');
+        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
       } else if (landTool === 'ice') {
-        nextTag = isTouch
-          ? (Z ? '鱼头入冰洞 · 点按钮拎鱼上冰' : 'In the bore · Tap to Lift')
-          : (Z ? '鱼头入冰洞 · 按空格顺洞拎鱼上冰' : 'In the bore · Press Space to Lift');
-        nextKey = isTouch ? (Z ? '拎鱼上冰' : 'Lift') : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 已入冰洞 · 点拎鱼上冰' : '✦ In bore · Tap Lift') : (Z ? '✦ 鱼头入洞 · 按 [空格] 起鱼！' : '✦ In bore · Lift!');
+        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
       } else {
-        nextTag = isTouch
-          ? (Z ? '翻白入圈 · 点按钮下抄网起鱼' : 'Spent in ring · Tap Net')
-          : (Z ? '翻白入圈 · 按空格下抄网起鱼' : 'Spent in ring · Press Space to Net');
-        nextKey = isTouch ? (Z ? '下抄网' : 'Net') : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 已入抄网圈 · 点击起鱼！' : '✦ In net ring · Tap Net!') : (Z ? '✦ 已入抄网圈 · 按 [空格] 起鱼！' : '✦ In net ring · Land!');
+        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
       }
       urgentTag = true;
-    } else if (v > 0.92) {
-      nextTag = Z ? '【红区警报】张力过载 · 立刻松手护线！' : '[Red Zone] Overload · Ease off now!';
+    } else if (covActive) {
+      const dirW = (f.coverSide || 1) < 0 ? (Z ? '往左反拉' : 'Pull Left') : (Z ? '往右反拉' : 'Pull Right');
+      nextTag = Z ? `⚠ 窜向障碍 · ${dirW}顶竿脱离！` : `⚠ Near snag · ${dirW} & lift!`;
+      urgentTag = true;
+    } else if (rawV > 0.90) {
+      nextTag = Z ? '⚠ 张力红区 · 立即松手护线！' : '⚠ Overload · Release now!';
       urgentTag = true;
     } else if (f.behaviour === 'jump') {
-      nextTag = Z ? '洗鳃跃出水面 · 松手压低竿尖护线！' : 'Airborne jump · Release & bow tip!';
+      nextTag = Z ? '跃水洗鳃 · 立即松手防切线' : 'Airborne jump · Release line!';
       urgentTag = true;
     } else if (modeId === 'sea' && m.dive) {
-      nextTag = Z ? '巨物钻船底 · 往翠绿靶区死压竿身防磨断！' : 'Diving under hull · Pull into green zone!';
+      nextTag = Z ? '⚠ 巨物钻船底 · 反侧压竿防磨断' : '⚠ Under hull · Pull opposite!';
       urgentTag = true;
     } else if (tiring) {
       nextTag = remDist > 0.1
-        ? (Z ? `体力已破起鱼线 · 再收 ${remDist.toFixed(1)}m 入圈即可起鱼` : `Below threshold · Reel ${remDist.toFixed(1)}m closer`)
-        : (Z ? '体力即将见底 · 稳住竿角准备起鱼' : 'Almost spent · Steady for landing');
+        ? (Z ? `体力已破起鱼线 · 再收 ${remDist.toFixed(1)}m 入圈` : `Tiring · Reel ${remDist.toFixed(1)}m closer`)
+        : (Z ? '体力将尽 · 稳住竿角准备起鱼' : 'Almost spent · Ready to land');
     } else if (running) {
       nextArrow = Math.abs(vx) > W * 0.02 ? (vx > 0 ? '→' : '←') : '';
       nextTag = noDrag
-        ? (Z ? '发力猛冲 · 松手送竿借弹性缓冲' : 'Surging · Ease hand & let blank flex')
-        : (Z ? '发力冲刺 · 顺势出线并移入反拉靶区' : 'Running · Let drag work & counter-pull');
+        ? (Z ? '发力猛冲 · 松手借竿身弹性缓冲' : 'Surging · Let blank cushion')
+        : (Z ? '发力冲刺 · 顺势卸力并侧拉控头' : 'Running · Let drag work & steer');
+    } else if (modeId === 'tai') {
+      nextTag = Z ? '立竿满弓蓄劲 · 借弹性消耗体力' : 'Bow pole steady to drain stamina';
+    } else if (modeId === 'fly') {
+      nextTag = Z ? '指间轻柔控线 · 稳守翠绿甜区' : 'Feather line in emerald sweet-spot';
+    } else if (modeId === 'ice') {
+      nextTag = Z ? '短竿稳提领鱼 · 居中防蹭冰棱' : 'Lift steady · Keep centered in bore';
     } else {
-      nextTag = Z ? '相持消耗中 · 将 🎣 保持在翠绿反拉靶区' : 'Wearing it down · Keep 🎣 in green zone';
+      nextTag = Z ? '稳住顶竿消耗体力 · 侧拉加速耗体' : 'Pump & counter-steer to wear down';
     }
 
     if (!heldTagTxt || urgentTag || tagHoldT <= 0) {
       if (nextTag !== heldTagTxt || urgentTag) {
         heldTagTxt = nextTag;
         heldArrowTxt = nextArrow;
-        tagHoldT = urgentTag ? 1.2 : 2.3;
+        tagHoldT = urgentTag ? 1.0 : 2.0;
       }
     }
     setTxt(tagTxtEl, heldTagTxt);
     setTxt(arrowEl, heldArrowTxt);
     setTxt(keyCapEl, nextKey);
 
-    /* ---------- 6. Directional Structure Escape Banner ---------- */
-    const covActive = !f.canLand && (!!f.coverTarget || !!f.inCover);
-    coverAlert.classList.toggle('on', covActive);
-    if (covActive) {
-      const dirWord = (f.coverSide || 1) < 0 ? (Z ? '← 鼠标往左带' : '← Pull Left') : (Z ? '→ 鼠标往右带' : '→ Pull Right');
-      const liftWord = noDrag ? (Z ? '按住左键抬竿' : 'Hold LMB') : (Z ? '按住右键扬竿' : 'Hold RMB');
-      const alertMsg = f.inCover
-        ? (Z ? `${dirWord} + ${liftWord} · 强拔脱离障碍区！` : `${dirWord} + ${liftWord} · Wrench clear!`)
-        : (Z ? `鱼窜向水下障碍 · ${dirWord} + ${liftWord}！` : `Bolting to snag · ${dirWord} + ${liftWord}!`);
-      setTxt(coverTxt, alertMsg);
-      const turnProg = f.coverTarget ? clamp((f.coverTarget.turnT || 0) / Math.max(0.2, f.coverTarget.turnNeed || 1.0), 0, 1) : 0;
-      const escProg = clamp(f.escapeProg || 0, 0, 1);
-      setWidthPct(coverTurnFill, Math.max(turnProg, escProg) * 100);
+    /* ---------- 5. Tier 2 Updates (Only when Tactical Drawer is Expanded!) ---------- */
+    if (expanded) {
+      // Col 1: Chronograph Dial + Spool Reserve
+      const clampedV = Math.min(dispV, 1.02);
+      const needleDeg = (-ang(clampedV) * 180 / Math.PI).toFixed(1);
+      setAttr(needleGrpEl, 'transform', `translate(${CX},${CY}) rotate(${needleDeg})`);
+
+      const arcV = Math.round(Math.max(0.002, Math.min(dispV, 1)) * 250) / 250;
+      if (liveArcEl._av !== arcV) {
+        liveArcEl._av = arcV;
+        liveArcEl.setAttribute('d', arc(0, arcV, R));
+      }
+      setAttr(liveArcEl, 'stroke', rawV > 0.86 ? '#ff7b6b' : rawV > 0.72 ? '#f3cf82' : '#6fe3b4');
+
+      setDisp(dragMarkEl, !noDrag);
+      if (!noDrag) {
+        const dv = clamp(f.dragKg / Math.max(0.1, f.lineKg), 0, 1);
+        const dvQ = Math.round(dv * 200) / 200;
+        if (dragMarkEl._dv !== dvQ) {
+          dragMarkEl._dv = dvQ;
+          const [dx, dy] = pt(dvQ, R + 8);
+          const rot = (90 - ang(dvQ) * 180 / Math.PI).toFixed(1);
+          dragMarkEl.setAttribute('transform', `translate(${dx.toFixed(1)},${dy.toFixed(1)}) rotate(${rot})`);
+        }
+        setCls(dragMarkEl, f.paying ? 'drag-mark slipping' : 'drag-mark');
+      }
+
+      setTxt(dialNumMain, tStr);
+      setTxt(dialNumSub, `/ ${lStr} kg`);
+
+      const remFrac = clamp(remLineM / Math.max(1, f.maxDist), 0, 1);
+      setTxt(spoolLblEl, noDrag ? (Z ? `余 ${remLineM.toFixed(1)}m` : `${remLineM.toFixed(1)}m`) : (Z ? `余线 ${Math.round(remLineM)}m` : `${Math.round(remLineM)}m`));
+      setCls(spoolBarEl, remFrac < 0.25 ? 'fh-spool-bar low' : 'fh-spool-bar');
+      setWidthPct(spoolFillEl, remFrac * 100);
+
+      // Col 2 Top: Counter-Pull Rod Steering Horizon
+      const sideGain = modeId === 'sea' ? 1.2 : modeId === 'fly' ? 1.3 : 1.4;
+      const rawLat = (modeId === 'sea' && m.dive) ? (m.dive.side * 0.85) : (f.lateral || 0);
+      const fishX = clamp(rawLat / 1.2, -1, 1);
+      const rodX = clamp(((game.input && game.input.nx) || 0) * sideGain, -1, 1);
+      const fishRight = (rawLat || 1e-3) >= 0;
+      const good = (modeId === 'sea' && m.dive) ? (-rodX * m.dive.side > 0.3) : ((f.sidePress || 0) > 0.2);
+
+      setTxt(steerTitle, Z ? 'A ◀ 侧向控竿对拉 ▶ D' : 'A ◀ Counter-Steer ▶ D');
+      setCls(steerCompass, good ? 'steer-compass good' : 'steer-compass');
+      setCls(targetZone, fishRight ? 'target-zone left-side' : 'target-zone right-side');
+      setTxt(targetLbl, good ? (Z ? '✓ 反拉命中' : '✓ Locked') : (Z ? '反拉靶区' : 'Target'));
+      setTxt(fishCur, fishRight ? '🐟▸' : '◂🐟');
+      setLeftPct(fishCur, 50 + fishX * 41);
+      setLeftPct(rodCur, 50 + rodX * 42);
+
+      const cueTxt = good
+        ? (Z ? '✓ 加速耗体' : '✓ Fast Drain')
+        : Math.abs(fishX) > 0.14
+          ? (fishRight ? (Z ? '← 往左带竿' : '← Pull Left') : (Z ? '往右带竿 →' : 'Pull Right →'))
+          : (Z ? '移入绿区反拉' : 'Steer to green');
+      setTxt(steerCue, cueTxt);
+
+      // Col 2 Bottom: Mode Tactical Sub-Instrument
+      modTai.classList.toggle('hidden', modeId !== 'tai');
+      modLure.classList.toggle('hidden', modeId !== 'lure');
+      modSea.classList.toggle('hidden', modeId !== 'sea');
+      modFly.classList.toggle('hidden', modeId !== 'fly');
+      modIce.classList.toggle('hidden', modeId !== 'ice');
+
+      const g = clamp(game.reelGear || 3, 1, 5);
+      if (modeId === 'tai') {
+        const reachFrac = clamp(f.dist / Math.max(1, f.maxDist), 0, 1.08);
+        const bowLoad = clamp(Math.max(rawV, (f.rodLoad || 0) * 0.85, reachFrac > 0.86 ? (reachFrac - 0.12) : 0), 0, 1);
+        const tugWarn = reachFrac > 0.84 || rawV > 0.82 || (f.rodLoad || 0) > 0.88;
+        setTxt(taiBowLbl, Z ? '手竿满弓蓄能' : 'Pole Bow Flex');
+        setCls(taiBowVal, tugWarn ? 'v danger' : bowLoad > 0.35 ? 'v jade' : 'v');
+        setTxt(taiBowVal, tugWarn ? (Z ? '⚠ 拔河警戒' : '⚠ Red Zone') : `${Math.round(bowLoad * 100)}%`);
+        setWidthPct(taiBowFill, bowLoad * 100);
+      } else if (modeId === 'lure') {
+        setTxt(lureGearLbl, Z ? `收线速比 G${g}/5` : `Gear G${g}/5`);
+        if (g !== lastGear) {
+          lastGear = g;
+          for (let i = 0; i < 5; i++) gearBars[i].classList.toggle('on', i < g);
+        }
+        setTxt(lureStateLbl, Z ? '洗鳃/动态' : 'Fish State');
+        if (f.behaviour === 'jump') {
+          setCls(lureStateVal, 'v danger');
+          setTxt(lureStateVal, Z ? '💦 跃水压竿护线' : '💦 Jump · Drop Tip');
+        } else if (f.behaviour === 'headshake') {
+          setCls(lureStateVal, 'v warn');
+          setTxt(lureStateVal, Z ? '〰 水下顿头洗鳃' : '〰 Headshake');
+        } else {
+          setCls(lureStateVal, 'v jade');
+          setTxt(lureStateVal, Z ? '✓ 稳收控张力' : '✓ Steady Retrieve');
+        }
+      } else if (modeId === 'sea') {
+        const bottomM = Math.max(12, Math.round(m.bottomM || 78));
+        const curDepth = clamp(Number.isFinite(m.depthM) ? m.depthM : (f.fishDepth != null ? f.fishDepth : f.dist * 0.65), 0.3, bottomM);
+        const ascentPct = clamp((1 - curDepth / bottomM) * 100, 4, 96);
+        setTxt(seaAltLeft, `${bottomM}m`);
+        setTxt(seaAltRight, Z ? `深 ${curDepth.toFixed(1)}m ▶ 0m` : `${curDepth.toFixed(1)}m ▶ 0m`);
+        setWidthPct(seaAltFill, ascentPct);
+        setLeftPct(seaAltFish, ascentPct);
+
+        const liftingStep = !!(f.pumpLift || (f.dualCoop && !f.windWindow));
+        const windStep = !!(f.windWindow || f.pumpTopped || (f.dualCoop && !f.pumpLift));
+        setCls(seaBeat1, liftingStep ? 'sea-beat on-lift' : 'sea-beat');
+        setTxt(seaBeat1, Z ? '① 右键拔起' : '① RMB Lift');
+        setCls(seaBeat2, windStep ? 'sea-beat on-wind' : 'sea-beat');
+        setTxt(seaBeat2, Z ? '② 左键2×快收' : '② LMB 2× Wind');
+      } else if (modeId === 'fly') {
+        const sweetIn = rawV >= 0.15 && rawV <= 0.68;
+        const tippetHot = rawV > 0.68;
+        setTxt(flySweetLbl, Z ? '细子线护线甜区' : 'Tippet Sweet-Spot');
+        setCls(flySweetVal, tippetHot ? 'v danger' : sweetIn ? 'v jade' : 'v warn');
+        setTxt(flySweetVal, tippetHot ? (Z ? '⚠ 过载滑线' : '⚠ Overload') : sweetIn ? (Z ? '✓ 甜区缓冲' : '✓ Sweet Zone') : (Z ? '轻收绷紧' : 'Strip Taut'));
+        setCls(flySweetPip, tippetHot ? 'fly-sweet-pip hot' : 'fly-sweet-pip');
+        setLeftPct(flySweetPip, clamp(dispV, 0.02, 0.98) * 100);
+      } else if (modeId === 'ice') {
+        const maxHoleD = Math.max(3, Math.round(m.bottom || 10));
+        const boreDist = m.fishPos ? Math.max(0, -m.fishPos.y - 0.16) : Math.max(0, f.dist - 0.2);
+        const rimRisk = boreDist < 2.6 && (Math.abs(f.lateral || 0) > 0.42 || rawV > 0.80);
+        const iceProg = clamp((1 - boreDist / maxHoleD) * 100, 5, 95);
+        setTxt(iceDistLbl, Z ? '距冰洞垂直距离' : 'To Ice Bore');
+        setCls(iceDistVal, f.canLand || boreDist < 1.5 ? 'v jade' : rimRisk ? 'v danger' : 'v');
+        setTxt(iceDistVal, rimRisk ? (Z ? `${boreDist.toFixed(1)}m · 防蹭冰棱` : `${boreDist.toFixed(1)}m · Rim!`) : `${boreDist.toFixed(1)} m`);
+        setTxt(iceLeftLbl, `${maxHoleD}m`);
+        setTxt(iceRightLbl, Z ? '❄️ 冰洞口' : '❄️ Bore');
+        setLeftPct(iceFishCur, iceProg);
+      }
+
+      // Col 3: Illuminated 3A Keycap Operation Matrix
+      const inp = game.input;
+      const ks = inp && inp.keys;
+      const reelLit = !!(inp && inp.down) || !!(ks && ks.has('KeyJ'));
+      const pumpLit = !noDrag && (!!(inp && inp.right) || !!(ks && ks.has('KeyK')));
+      const dragLit = !noDrag && !!(ks && (ks.has('KeyQ') || ks.has('KeyE')));
+      const steerLit = !!(ks && (ks.has('KeyA') || ks.has('KeyD') || ks.has('ArrowLeft') || ks.has('ArrowRight'))) || good;
+      const spaceLit = !!(ks && ks.has('Space')) || !!game.injectSpace;
+
+      setTxt(kReel.capEl, Z ? '左键 / J' : 'LMB / J');
+      setTxt(kReel.lblEl, noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '收线' : 'Reel'));
+      setCls(kReel.rowEl, reelLit ? 'fh-krow lit' : 'fh-krow');
+
+      setTxt(kPump.capEl, Z ? '右键 / K' : 'RMB / K');
+      setTxt(kPump.lblEl, Z ? '顶竿' : 'Pump');
+      setCls(kPump.rowEl, noDrag ? 'fh-krow muted' : pumpLit ? 'fh-krow lit' : 'fh-krow');
+
+      setTxt(kDrag.capEl, 'Q / E');
+      setTxt(kDrag.lblEl, Z ? '泄力±' : 'Drag±');
+      setCls(kDrag.rowEl, noDrag ? 'fh-krow muted' : dragLit ? 'fh-krow lit' : 'fh-krow');
+
+      setTxt(kSteer.capEl, 'A / D');
+      setTxt(kSteer.lblEl, Z ? '侧拉' : 'Steer');
+      setCls(kSteer.rowEl, steerLit ? 'fh-krow lit' : 'fh-krow');
+
+      setTxt(kLand.capEl, 'Space');
+      setTxt(kLand.lblEl, Z ? '抄鱼' : 'Land');
+      setCls(kLand.rowEl, spaceLit ? 'fh-krow lit' : f.canLand ? 'fh-krow ready' : 'fh-krow muted');
     }
 
-    const showKbdStrip = W >= 960 && H >= 620 && !isTouch;
-    setDisp(kbdStrip, showKbdStrip);
-    if (showKbdStrip) {
-      setTxt(stripJ, Z ? '左键/J' : 'LMB/J');
-      setTxt(stripK, Z ? '右键/K' : 'RMB/K');
-      setTxt(stripActJ, Z ? '摇轮收线' : 'Reel');
-      setTxt(stripActK, Z ? '扬竿牵鱼' : 'Pump');
-      setTxt(stripActAD, Z ? '左右控竿' : 'Steer');
-      setTxt(stripActQE, Z ? '泄力' : 'Drag');
-      setTxt(stripSp, Z ? '空格' : 'Space');
-      setTxt(stripActLand, Z ? '起鱼' : 'Land');
-      setCls(stripLand, f.canLand ? 'fh-kbd-item land on' : 'fh-kbd-item land');
-    }
-
+    /* ---------- 6. Unified Root State Classes ---------- */
     fishbar.classList.toggle('big', big);
     fishbar.classList.toggle('tiring', tiring);
     fishbar.classList.toggle('land', !!f.canLand);
     fishbar.classList.toggle('harpoon', landTool === 'harpoon');
     fishbar.classList.toggle('gaff', landTool === 'gaff');
     fishbar.classList.toggle('run', running && !tiring && !f.canLand);
+    fishbar.classList.toggle('surge', runT > 0 && !isCrit && !isHot);
+    fishbar.classList.toggle('hot', isHot && !f.canLand);
+    fishbar.classList.toggle('crit', isCrit && !f.canLand);
+    fishbar.classList.toggle('snag-warn', covActive);
     fishbar.classList.add('on');
 
     if (f.canLand && !landed0) { landed0 = true; onBeat && onBeat('land'); }

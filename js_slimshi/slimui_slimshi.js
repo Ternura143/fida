@@ -301,13 +301,14 @@ function injectSlimStyles() {
       --r-xl: 26px;
       --r-pill: 999px;
 
-      --formal: 'Fida Formal Serif', 'Cormorant Garamond', 'EB Garamond', 'Cinzel', 'Baskerville', 'Palatino', 'Palatino Linotype', 'Book Antiqua', 'Georgia', 'Times New Roman', serif;
-      --brush: 'Fida Formal Serif', 'Ma Shan Zheng', 'Noto Serif SC', 'STKaiti', 'Kaiti SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
-      --serif: 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
-      --sans: 'Inter', 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
-      --mono: 'Inter', 'Fida Formal Serif', 'Noto Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', serif;
+      --formal: 'Noto Serif SC', 'Songti SC', 'STSong', 'PMingLiU', serif;
+      --brush: 'Noto Serif SC', 'Songti SC', 'STSong', 'PMingLiU', serif;
+      --serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'PMingLiU', serif;
+      --sans: 'Inter', 'Noto Serif SC', 'Songti SC', 'STSong', 'PMingLiU', serif;
+      --mono: 'Inter', 'Noto Serif SC', 'Songti SC', 'STSong', 'PMingLiU', serif;
       --sl-formal-font: var(--formal);
       --sl-title-font: var(--brush);
+      --sl-body-font: var(--serif);
       --sl-ui-font: var(--serif);
       --sl-num-font: 'Inter', var(--serif);
       --sl-ease: cubic-bezier(.22, .8, .24, 1);
@@ -524,9 +525,9 @@ function injectSlimStyles() {
       font-family: var(--sl-title-font);
       color: var(--sl-ink);
       font-size: 26px;
-      font-weight: 400;
+      font-weight: 700;
       line-height: 1.3;
-      letter-spacing: .03em;
+      letter-spacing: .04em;
     }
 
     #ui .modal > .paper .note,
@@ -1347,7 +1348,7 @@ function injectSlimStyles() {
       }
     }
 
-    /* Rare ichthyology CJK glyphs absent from upstream Ma Shan Zheng render in unified bold Song serif */
+    /* Rare ichthyology CJK glyphs share the same unified Noto Serif SC face as every other title. */
     .fida-rare-glyph-serif {
       font-family: var(--serif) !important;
       font-weight: 700 !important;
@@ -1390,12 +1391,10 @@ function buildAllGameTitleChars() {
 export function warmCoreGameFonts() {
   if (coreFontsWarmed || typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') return;
   coreFontsWarmed = true;
-  const allTitleChars = buildAllGameTitleChars();
+  // One glyph loads the entire atomic unified WOFF2 (~6k CJK) in a single fetch.
   const specs = [
-    ['400 36px "Ma Shan Zheng"', allTitleChars],
-    ['400 24px "Ma Shan Zheng"', allTitleChars],
-    ['400 16px "Noto Serif SC"', allTitleChars],
-    ['600 18px "Noto Serif SC"', allTitleChars],
+    ['400 16px "Noto Serif SC"', '一'],
+    ['700 24px "Noto Serif SC"', '一'],
     ['600 14px "Inter"', '0123456789.kgcm%']
   ];
   for (const [spec, sample] of specs) {

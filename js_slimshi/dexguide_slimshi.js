@@ -1149,6 +1149,12 @@ export function injectDexGuideStyles() {
     }
     .dg-card {
       position: relative;
+      overflow: hidden;
+      box-sizing: border-box;
+      isolation: isolate;
+      z-index: 0;
+      min-height: 112px;
+      min-width: 0;
       flex: none;
       border: 0;
       border-radius: 16px;
@@ -1161,6 +1167,17 @@ export function injectDexGuideStyles() {
       gap: 5px;
       box-shadow: var(--sl-shadow-1, 0 6px 18px -10px rgba(29,58,80,.15));
       transition: transform .26s var(--sl-spring, cubic-bezier(.34,1.56,.64,1)), box-shadow .22s ease, background-color .2s ease;
+    }
+    .dg-card > *,
+    .dg-card img,
+    .dg-card .dg-card-art,
+    .dg-card .dg-card-badge,
+    .dg-card .dg-card-rate,
+    .dg-card .dg-card-title,
+    .dg-card .dg-card-sub,
+    .dg-card .dg-card-king-crest,
+    .dg-card .dg-tag {
+      pointer-events: none;
     }
     .dg-card:hover {
       transform: translateY(-2.5px);
@@ -2079,12 +2096,16 @@ export function injectDexGuideStyles() {
     }
     @media (max-width: 640px) {
       #ui .modal > .paper.fida-dex-paper {
+        display: flex;
+        flex-direction: column;
         width: 100% !important;
         max-width: 100%;
+        height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
         max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
         align-self: end;
         padding: 12px 12px max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));
         border-radius: 22px 22px 0 0;
+        overflow: hidden;
       }
       .dg-banner {
         border-radius: 18px;
@@ -2117,10 +2138,26 @@ export function injectDexGuideStyles() {
       }
       .dg-workspace {
         gap: 10px;
+        flex: 1 1 0;
+        min-height: 0;
+        overflow: hidden;
+        align-items: stretch;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .dg-workspace:not(.mobile-focus) .dg-detail {
+        display: none;
       }
       .dg-gallery-col {
         border-radius: 18px;
         padding: 8px;
+        min-height: 0;
+        max-height: none;
+        height: auto;
+        overflow: hidden;
+        align-self: stretch;
+        display: flex;
+        flex-direction: column;
       }
       .dg-gallery-head {
         padding: 2px 4px 6px;
@@ -2128,29 +2165,47 @@ export function injectDexGuideStyles() {
       .dg-gallery {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: minmax(118px, auto);
         gap: 8px;
-        overflow: visible;
+        overflow-x: hidden;
+        overflow-y: auto;
         padding: 0 1px 2px;
         max-height: none;
+        min-height: 0;
+        flex: 1 1 0;
+        align-content: start;
+        -webkit-overflow-scrolling: touch;
       }
       .dg-card {
+        position: relative;
+        overflow: hidden;
+        box-sizing: border-box;
+        isolation: isolate;
+        min-height: 118px;
         min-width: 0;
         padding: 7px;
         border-radius: 14px;
       }
       .dg-card-art {
         height: 64px;
+        pointer-events: none;
       }
       .dg-card-title {
         font-size: 12px;
+        pointer-events: none;
       }
       .dg-card-sub {
         display: none;
+        pointer-events: none;
       }
       .dg-detail {
         border-radius: 20px;
         padding: 13px;
         font-size: 14px;
+        min-height: 0;
+        max-height: none;
+        overflow-x: hidden;
+        overflow-y: auto;
       }
       .dg-mobile-back {
         display: inline-flex;
@@ -2170,6 +2225,10 @@ export function injectDexGuideStyles() {
         display: none;
       }
       .dg-workspace.mobile-focus .dg-detail {
+        display: flex;
+        min-height: 0;
+        max-height: none;
+        overflow-y: auto;
         animation: dgDetailIn .24s var(--sl-enter, cubic-bezier(.22,1,.36,1)) both;
       }
       .dg-hero-title-row h3 {

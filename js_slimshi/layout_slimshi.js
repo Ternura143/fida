@@ -62,13 +62,107 @@ export function createLayout() {
   const L = { pieces };
   L.add = (p) => { pieces.push({ cur: -1, badT: 0, betterT: 0, ...p }); return p; };
 
+  /* Deterministic, rock-solid top-center coordinate for the unified 3A #fishbar cockpit.
+     Pure JS math on pre-cached ctx.taken rects (ZERO getBoundingClientRect / getComputedStyle /
+     offsetHeight reflows on the hook frame!), NEVER touching ctx.crit or ctx.soft, and staying
+     100% locked for the entire fight unless viewport dimensions change. */
+  const resolvePinnedFishbar = (p, el, ctx) => {
+    const hudEl = el.parentElement;
+    const mobCompact = !!(hudEl && hudEl.classList.contains('mobile-compact'));
+    const portrait = ctx.W < ctx.H;
+    const pinKey = `${ctx.W}|${ctx.H}|${ctx.pad}|${mobCompact ? 1 : 0}|${portrait ? 1 : 0}`;
+    if (p._pinKey === pinKey && p._pinW > 0) {
+      return { x: p._pinX, y: p._pinY, w: p._pinW, mobCompact };
+    }
+
+    const topY = (!portrait && ctx.W >= 900) ? Math.max(ctx.pad, 14) : ctx.pad;
+    const desiredW = ctx.W >= 1800
+      ? 648
+      : ctx.W >= 1280
+        ? 584
+        : ctx.W >= 900
+          ? 496
+          : portrait
+            ? Math.min(ctx.W >= 600 ? 480 : 372, ctx.W - 2 * ctx.pad)
+            : Math.min(416, ctx.W - 2 * ctx.pad);
+
+    let leftLim = ctx.pad;
+    let rightLim = ctx.W - ctx.pad;
+    let staticBottom = topY;
+    for (let i = 0; i < ctx.taken.length; i++) {
+      const o = ctx.taken[i];
+      if (!o || o.id === 'rail' || o.id === 'mobleft' || o.id === 'br') continue;
+      const ow = o.r - o.x, oh = o.b - o.y;
+      if (ow <= 2 || oh <= 2) continue;
+      if (o.y > topY + 200) continue;
+      if (ow > ctx.W * 0.72 && o.y < 84) {
+        staticBottom = Math.max(staticBottom, Math.ceil(o.b + 6));
+        leftLim = ctx.W; // full-width top row (#ledger.row) occupies top band
+      } else {
+        const cx = (o.x + o.r) * 0.5;
+        if (cx < ctx.W * 0.44 && o.y < topY + 84) {
+          leftLim = Math.max(leftLim, Math.ceil(o.r + 10));
+          staticBottom = Math.max(staticBottom, Math.ceil(o.b + (portrait ? 6 : 8)));
+        } else if (cx > ctx.W * 0.56) {
+          rightLim = Math.min(rightLim, Math.floor(o.x - 10));
+          if (o.y < topY + 84) staticBottom = Math.max(staticBottom, Math.ceil(o.b + (portrait ? 6 : 8)));
+        }
+      }
+    }
+
+    const symHalf = Math.min(ctx.W * 0.5 - leftLim, rightLim - ctx.W * 0.5);
+    const symMaxW = Math.floor(symHalf * 2);
+    const gapSpan = rightLim - leftLim;
+
+    let w = Math.min(desiredW, ctx.W - 2 * ctx.pad);
+    let x = Math.round((ctx.W - w) * 0.5);
+    let y = topY;
+
+    if (!portrait && ctx.W >= 900) {
+      const minTopW = ctx.W >= 1280 ? 476 : 408;
+      if (symMaxW >= minTopW) {
+        w = Math.min(desiredW, symMaxW);
+        x = Math.round((ctx.W - w) * 0.5);
+        y = topY;
+      } else if (gapSpan >= minTopW) {
+        w = Math.min(desiredW, gapSpan);
+        x = Math.min(Math.max(Math.round((ctx.W - w) * 0.5), leftLim), rightLim - w);
+        y = topY;
+      } else {
+        y = Math.min(staticBottom, Math.max(topY, Math.round(ctx.H * 0.24)));
+      }
+    } else {
+      const minNarrowTopW = Math.min(desiredW, 308);
+      if (symMaxW >= minNarrowTopW) {
+        w = Math.min(desiredW, symMaxW);
+        x = Math.round((ctx.W - w) * 0.5);
+        y = topY;
+      } else if (gapSpan >= minNarrowTopW) {
+        w = Math.min(desiredW, gapSpan);
+        x = Math.min(Math.max(Math.round((ctx.W - w) * 0.5), leftLim), rightLim - w);
+        y = topY;
+      } else {
+        y = Math.min(staticBottom, Math.max(topY, Math.round(ctx.H * 0.22)));
+      }
+    }
+
+    x = Math.min(Math.max(x, ctx.pad), Math.max(ctx.pad, ctx.W - ctx.pad - w));
+    p._pinKey = pinKey;
+    p._pinW = w;
+    p._pinX = x;
+    p._pinY = y;
+    p._expH = 0;
+    return { x, y, w, mobCompact };
+  };
+
   L.solve = (dt, ctx) => {
     const taken = ctx.taken.slice();
-    // the order pieces claim their places in: the lower the rank, the earlier it chooses
-    const order = pieces.every((p) => !p.rank) ? pieces : [...pieces].sort((a, b) => (a.rank ? a.rank() : 0) - (b.rank ? b.rank() : 0));
+    // the order pieces claim their places in: #fishbar always claims its top-center pin first
+    const rankOf = (p) => (p.el && p.el.id === 'fishbar') ? -10 : (p.rank ? p.rank() : 0);
+    const order = [...pieces].sort((a, b) => rankOf(a) - rankOf(b));
     const inside = (r) => r.x >= ctx.pad - 0.5 && r.y >= ctx.pad - 0.5 && r.r <= ctx.W - ctx.pad + 0.5 && r.b <= ctx.H - ctx.pad + 0.5;
     const mobileCrowded = ctx.W <= 760 || ctx.H <= 500 || taken.some((r) => r.id === 'mobleft' || r.id === 'br');
-    const bottomCritical = new Set(['fight', 'fishbar', 'bc', 'br']);
+    const bottomCritical = new Set(['bc', 'br']);
     const gapFor = (id, kind) => {
       if (!mobileCrowded) return kind === 'crit' ? 6 : kind === 'soft' ? 0 : 5;
       if (bottomCritical.has(id)) return kind === 'soft' ? 1 : 8;
@@ -76,7 +170,47 @@ export function createLayout() {
     };
     for (const p of order) {
       const el = p.el;
-      if ((p.when && !p.when()) || el.classList.contains('hidden') || !el.isConnected || getComputedStyle(el).display === 'none') { p.cur = -1; p.rect = null; continue; }
+      if (el.id === 'fight') { p.cur = -1; p.rect = null; continue; }
+      if (el.id === 'fishbar') {
+        const hudEl = el.parentElement;
+        const suppressed = !el.isConnected || el.classList.contains('hidden')
+          || !!(hudEl && (hudEl.classList.contains('revealing') || hudEl.classList.contains('modal-open')));
+        if (suppressed) {
+          p.cur = -1;
+          p.rect = null;
+          continue;
+        }
+        const pin = resolvePinnedFishbar(p, el, ctx);
+        if (el._w !== pin.w) { el.style.width = `${pin.w}px`; el._w = pin.w; }
+        if (p.x !== pin.x || p.y !== pin.y) {
+          el.style.left = `${pin.x}px`;
+          el.style.top = `${pin.y}px`;
+          p.x = pin.x;
+          p.y = pin.y;
+        }
+        el.classList.remove('ghost');
+        const active = !p.when || p.when();
+        if (!active) {
+          p.cur = -1;
+          p.rect = null;
+          continue;
+        }
+        const expanded = el.classList.contains('fh-expanded');
+        const h = expanded ? (p._expH || (p._expH = el.offsetHeight || 220)) : (pin.mobCompact ? 68 : 85);
+        if (!expanded) p._expH = 0;
+        const r = rect(pin.x, pin.y, pin.w, h);
+        r.id = 'fishbar';
+        p.cur = 0;
+        p.badT = p.betterT = 0;
+        p.rect = r;
+        taken.push(r);
+        continue;
+      }
+      if ((p.when && !p.when()) || el.classList.contains('hidden') || !el.isConnected || getComputedStyle(el).display === 'none') {
+        p.cur = -1;
+        p.rect = null;
+        continue;
+      }
       if (p.fit) p.fit(ctx, el, taken);
       const w = el.offsetWidth, h = el.offsetHeight;
       if (w < 2 || h < 2) { p.rect = null; continue; }

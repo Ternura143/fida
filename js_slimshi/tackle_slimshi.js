@@ -863,7 +863,7 @@ function embossedGillPlate(rx = 0.0058, ry = 0.0074) {
   return plate;
 }
 
-/* Holographic laser scale lure finish: composites `lure_holo_scale_slimshi.jpg` under the
+/* Holographic laser scale lure finish: composites `lure_holofoil_scale_flash_uv_slimshi.jpg` under the
    dorsal/belly airbrush and binds it as micro-scale bumpMap & iridescenceMap under thick urethane clearcoat! */
 const lureSkins = new Map();
 function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots = null, gill = true, foil = true, zebraGlow = false, sideNormal = false }) {
@@ -877,7 +877,7 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
     gr.addColorStop(0, belly); gr.addColorStop(0.18, belly); gr.addColorStop(0.35, flank); gr.addColorStop(0.47, back);
     gr.addColorStop(0.53, back); gr.addColorStop(0.65, flank); gr.addColorStop(0.82, belly); gr.addColorStop(1, belly);
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
-    // Composite `lure_holo_scale_slimshi.jpg` holographic laser foil across the flanks under clearcoat
+    // Composite `lure_holofoil_scale_flash_uv_slimshi.jpg` holographic laser foil across the flanks under clearcoat
     if (holoImg && (holoImg.width || holoImg.naturalWidth)) {
       g.save();
       g.globalCompositeOperation = 'overlay';
@@ -935,7 +935,7 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
     iridescenceThicknessRange: [220, 580]
   });
   if (sideNormal) {
-    m.normalMap = customNormalTex('lure_diamond_scale_gill_normal_map', {
+    m.normalMap = customNormalTex('lure_holofoil_microfacet_normal_map', {
       repeat: [2, 1],
       wrapS: THREE.RepeatWrapping,
       wrapT: THREE.ClampToEdgeWrapping
@@ -968,7 +968,7 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
     });
     applyCustomMap(m, 'emissiveMap', 'lure_jig_zebra_luminous_foil_slimshi.jpg', { repeat: [2, 1], srgb: true });
   } else {
-    applyOptionalCustomStem(m, 'lure_minnow_laser_hologram_foil', {
+    applyOptionalCustomStem(m, 'lure_holofoil_scale_flash_uv', {
       repeat: [2, 1],
       srgb: true,
       onApply: (_mat, holoTex) => {
@@ -978,8 +978,8 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
         }
       }
     });
-    // Bind `lure_holo_scale_slimshi.jpg` under the clearcoat for scale relief, iridescence & foil composite
-    applyCustomMap(m, 'bumpMap', 'lure_holo_scale_slimshi.jpg', {
+    // Bind the new holofoil scale flash under the clearcoat for scale relief, iridescence & foil composite
+    applyCustomMap(m, 'bumpMap', 'lure_holofoil_scale_flash_uv_slimshi.jpg', {
       repeat: [2, 1], srgb: false,
       onApply: (mat, holoTex) => {
         mat.bumpScale = 0.00065;
@@ -987,7 +987,7 @@ function lureSkin(key, { back, flank, belly, scales = true, stripe = null, spots
         t.needsUpdate = true;
       }
     });
-    applyCustomMap(m, 'iridescenceMap', 'lure_holo_scale_slimshi.jpg', { repeat: [2, 1], srgb: false });
+    applyCustomMap(m, 'iridescenceMap', 'lure_holofoil_scale_flash_uv_slimshi.jpg', { repeat: [2, 1], srgb: false });
   }
   lureSkins.set(key, m);
   return m;

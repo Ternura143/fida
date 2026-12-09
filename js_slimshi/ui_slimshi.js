@@ -38,8 +38,8 @@ import { applySpotSlimAccent, renderSlimAccentPicker, createSlimTour, needsUnifi
 import {
   spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl,
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
-  GYOTAKU_PAPER_URL, RARE_FISH_KING_CREST_URL,
-  customTexStatus, flushCustomTexGPU, petCardCanvasUrl
+  GYOTAKU_PAPER_URL, RARE_FISH_KING_CREST_URL, petPortraitCardUrl,
+  customTexStatus, flushCustomTexGPU
 } from './customtex_slimshi.js';
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
 import { showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
@@ -2258,17 +2258,17 @@ export function createUI(game, engine) {
     if (!document.getElementById('fida-pet-ward-style')) {
       const st = document.createElement('style');
       st.id = 'fida-pet-ward-style';
-      st.textContent = `.fida-pet-ward{display:grid;grid-template-columns:minmax(220px,0.9fr) minmax(260px,1.1fr);gap:14px;align-items:stretch;max-height:min(78vh,720px)}
-.fida-pet-ward-stage{position:relative;border-radius:18px;overflow:hidden;background:linear-gradient(180deg,#f4f8fb,#e7f0f6);min-height:240px}
-.fida-pet-ward-stage canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+      st.textContent = `.fida-pet-ward{display:grid;grid-template-columns:minmax(220px,0.9fr) minmax(260px,1.1fr);gap:14px;align-items:stretch;max-height:min(78vh,720px);overflow:hidden}
+.fida-pet-ward-stage{position:relative;border-radius:18px;overflow:hidden;background:radial-gradient(120% 90% at 50% 8%,#fff8ee 0%,#f3e4c8 42%,#d9c4a2 100%);height:min(42vh,380px);min-height:220px;max-height:420px}
+.fida-pet-ward-stage canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;object-fit:contain}
 .fida-pet-ward-list{overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
-.fida-pet-card{display:grid;grid-template-columns:72px 1fr;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.72);border:1px solid rgba(22,77,130,.12);cursor:pointer;text-align:left}
+.fida-pet-card{display:grid;grid-template-columns:88px 1fr;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.72);border:1px solid rgba(22,77,130,.12);cursor:pointer;text-align:left}
 .fida-pet-card.on{border-color:#1a6bb0;box-shadow:0 0 0 2px rgba(26,107,176,.18)}
 .fida-pet-card.locked{opacity:.78}
-.fida-pet-card img{width:72px;height:48px;object-fit:cover;border-radius:10px}
+.fida-pet-card img{width:88px;height:64px;object-fit:cover;border-radius:10px;background:#efe4d4}
 .fida-pet-card h4{margin:0 0 2px;font-size:14px}
 .fida-pet-card p{margin:0;font-size:11.5px;line-height:1.35;color:#4a6580}
-@media (max-width:720px){.fida-pet-ward{grid-template-columns:1fr;max-height:min(82vh,820px)}.fida-pet-ward-stage{min-height:200px}}`;
+@media (max-width:720px){.fida-pet-ward{grid-template-columns:1fr;max-height:min(82vh,820px)}.fida-pet-ward-stage{height:min(34vh,280px);min-height:180px}}`;
       document.head.append(st);
     }
     let wardCleanup = () => {};
@@ -2285,20 +2285,45 @@ export function createUI(game, engine) {
       paper.append(layout);
 
       const cvs = document.createElement('canvas');
-      cvs.width = 420; cvs.height = 320;
       stage.append(cvs);
       const ctx2d = cvs.getContext('2d');
       const aux = getSharedAuxRenderer();
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0xedf5fa);
-      const cam = new THREE.PerspectiveCamera(28, 420 / 320, 0.05, 12);
-      cam.position.set(0.55, 0.42, 1.35);
+      scene.background = new THREE.Color(0xf3e6cf);
+      const cam = new THREE.PerspectiveCamera(32, 1, 0.05, 12);
+      cam.position.set(0.38, 0.62, 1.42);
       cam.lookAt(0, 0.18, 0);
-      scene.add(new THREE.HemisphereLight(0xf7fbff, 0x8fb2c9, 1.05));
-      const key = new THREE.DirectionalLight(0xfff3e0, 1.2); key.position.set(1.4, 2.2, 1.8); scene.add(key);
-      const fill = new THREE.DirectionalLight(0xcce8f8, 0.7); fill.position.set(-1.6, 0.4, 1.2); scene.add(fill);
+      scene.add(new THREE.HemisphereLight(0xfff8f0, 0x6a4a32, 0.98));
+      const key = new THREE.DirectionalLight(0xfff6ea, 1.95); key.position.set(0.85, 2.35, 1.75); scene.add(key);
+      const fill = new THREE.DirectionalLight(0xd8eeff, 0.78); fill.position.set(-1.7, 0.55, 1.1); scene.add(fill);
+      const rim = new THREE.DirectionalLight(0xffe8c8, 1.05); rim.position.set(-0.4, 1.4, -1.8); scene.add(rim);
       const pivot = new THREE.Group(); scene.add(pivot);
-      let built = null, yaw = 0.55, pitch = 0.12, dragId = null, lastX = 0, lastY = 0, raf = 0, live = true;
+      const PLINTH_H = 0.036;
+      const pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.155, 0.175, PLINTH_H, 48),
+        new THREE.MeshStandardMaterial({ color: 0x3a2416, roughness: 0.58, metalness: 0.14 })
+      );
+      pedestal.position.y = -PLINTH_H * 0.5;
+      scene.add(pedestal);
+      const plinthRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.158, 0.007, 8, 48),
+        new THREE.MeshStandardMaterial({ color: 0x6b4a28, roughness: 0.42, metalness: 0.22 })
+      );
+      plinthRim.rotation.x = Math.PI / 2;
+      plinthRim.position.y = 0.001;
+      scene.add(plinthRim);
+      const syncStageSize = () => {
+        const w = Math.max(220, Math.round(stage.clientWidth || 420));
+        const h = Math.max(180, Math.round(stage.clientHeight || 320));
+        if (cvs.width === w && cvs.height === h) return { w, h };
+        cvs.width = w; cvs.height = h;
+        cam.aspect = w / Math.max(1, h);
+        cam.updateProjectionMatrix();
+        if (aux && aux.setSize) aux.setSize(w, h, false);
+        return { w, h };
+      };
+      syncStageSize();
+      let built = null, yaw = 0.42, pitch = 0.02, dragId = null, lastX = 0, lastY = 0, raf = 0, live = true;
 
       const disposeBuilt = () => {
         if (!built) return;
@@ -2318,23 +2343,25 @@ export function createUI(game, engine) {
         const box = new THREE.Box3().setFromObject(built.group);
         const sz = box.getSize(new THREE.Vector3());
         const ctr = box.getCenter(new THREE.Vector3());
-        built.group.position.sub(ctr);
-        const span = Math.max(0.2, sz.x, sz.y * 1.2, sz.z);
-        cam.position.set(span * 0.85, span * 0.55, span * 2.15);
-        cam.lookAt(0, 0.02, 0);
+        built.group.position.x -= ctr.x;
+        built.group.position.z -= ctr.z;
+        built.group.position.y -= box.min.y;
+        const span = Math.max(0.22, sz.x, sz.y * 1.05, sz.z);
+        cam.position.set(span * 0.38, span * 0.95, span * 2.28);
+        cam.lookAt(0, sz.y * 0.42, 0);
       };
       const render = (ts) => {
         if (!live || !ctx2d) return;
+        const { w, h } = syncStageSize();
         if (built && built.animate) built.animate(ts * 0.001, { excite: 0.22, perk: 0.45, pant: 0.2, tilt: Math.sin(ts * 0.0012) * 0.4 });
         pivot.rotation.set(pitch, yaw, 0);
         yaw += 0.008;
         if (aux) {
-          if (aux.domElement.width !== 420 || aux.domElement.height !== 320) aux.setSize(420, 320, false);
-          aux.setClearColor(0xedf5fa, 1);
+          aux.setClearColor(0xf3e6cf, 1);
           aux.clear(true, true, false);
           aux.render(scene, cam);
-          ctx2d.clearRect(0, 0, 420, 320);
-          ctx2d.drawImage(aux.domElement, 0, 0, 420, 320);
+          ctx2d.clearRect(0, 0, w, h);
+          ctx2d.drawImage(aux.domElement, 0, 0, w, h);
         }
         raf = requestAnimationFrame(render);
       };
@@ -2344,7 +2371,7 @@ export function createUI(game, engine) {
       const onMove = (e) => {
         if (dragId == null || e.pointerId !== dragId) return;
         yaw += (e.clientX - lastX) * 0.012;
-        pitch = Math.max(-0.4, Math.min(0.45, pitch + (e.clientY - lastY) * 0.008));
+        pitch = Math.max(-0.10, Math.min(0.22, pitch + (e.clientY - lastY) * 0.008));
         lastX = e.clientX; lastY = e.clientY;
       };
       const onUp = (e) => { if (e.pointerId === dragId) dragId = null; };
@@ -2372,7 +2399,7 @@ export function createUI(game, engine) {
             class: `fida-pet-card ${previewId === id ? 'on' : ''} ${unlocked ? '' : 'locked'}`,
             onclick: () => { previewId = id; mountPreview(id); paintCards(); }
           },
-            h('img', { src: petCardCanvasUrl(def.furKey || id), alt: def.zh }),
+            h('img', { src: petPortraitCardUrl(id) || `./assets_slimshi/custom_slimshi/${def.cardStem || 'pet_card_shiba_lifebuoy'}_slimshi.jpg`, alt: def.zh }),
             h('div', {},
               h('h4', {}, `${def.emoji} ${zh ? def.zh : def.en}`),
               h('p', {}, `${typeTag} · ${unlocked ? (id === active ? (zh ? '正在出战' : 'On duty') : (zh ? '已领养' : 'Owned')) : (zh ? '未解锁' : 'Locked')}`),

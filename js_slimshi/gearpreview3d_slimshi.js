@@ -562,10 +562,64 @@ function makeHookCurve({ wire = 0.032, shank = 0.72, gape = 0.42, bend = 0.32, p
   return g;
 }
 
+function makeOffsetPreview(scale = 1, color = 0x2d3138) {
+  const g = new THREE.Group();
+  const hook = makeHookCurve({ wire: 0.024 * scale, shank: 0.54, gape: 0.34, bend: 0.24, pointLift: 0.11, color });
+  hook.rotation.z = -0.42;
+  hook.position.set(0.06 * scale, -0.02 * scale, 0);
+  const shankMat = metalMat(color, { roughness: 0.14, metalness: 0.96, clearcoat: 0.55, hookWire: true });
+  const rear = new THREE.Mesh(new THREE.CylinderGeometry(0.012 * scale, 0.012 * scale, 0.26 * scale, 10), shankMat);
+  rear.rotation.z = Math.PI / 2;
+  rear.position.set(-0.15 * scale, 0.18 * scale, 0);
+  const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.010 * scale, 0.010 * scale, 0.08 * scale, 10), shankMat);
+  drop.position.set(-0.03 * scale, 0.15 * scale, 0);
+  const front = new THREE.Mesh(new THREE.CylinderGeometry(0.010 * scale, 0.010 * scale, 0.16 * scale, 10), shankMat);
+  front.rotation.z = Math.PI / 2;
+  front.position.set(0.05 * scale, 0.11 * scale, 0);
+  g.add(hook, rear, drop, front);
+  return g;
+}
+
+function makeFlyHook(scale = 1, color = 0x7f5a34) {
+  const g = new THREE.Group();
+  const hook = makeHookCurve({ wire: 0.022 * scale, shank: 0.96, gape: 0.26, bend: 0.18, pointLift: 0.18, color });
+  hook.rotation.z = -0.18;
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.010 * scale, 0.010 * scale, 0.28 * scale, 10),
+    new THREE.MeshPhysicalMaterial({ color: 0x5d452b, roughness: 0.34, clearcoat: 0.44 })
+  );
+  neck.rotation.z = Math.PI / 2;
+  neck.position.set(-0.15 * scale, 0.18 * scale, 0);
+  g.add(hook, neck);
+  return g;
+}
+
+function makeTreblePreview(scale = 1, color = 0xd7dfe7, heavy = false) {
+  const g = new THREE.Group();
+  const main = makeTreble(scale * (heavy ? 0.92 : 0.82), color);
+  main.rotation.set(0.82, -0.34, 0.72);
+  main.position.set(-0.05, 0.01, 0.02);
+  g.add(main);
+  if (heavy) {
+    const tail = makeTreble(scale * 0.62, 0xbdc7d0);
+    tail.position.set(0.30, -0.10, -0.04);
+    tail.rotation.set(-0.18, 0.22, 0.24);
+    g.add(tail);
+  }
+  return g;
+}
+
 function hookStyleFromMeta(meta = {}) {
   const tag = `${meta.mode || ''} ${meta.hookId || ''} ${meta.hookName || ''}`.toLowerCase();
   if (meta.mode === 'sea') return meta.sabiki ? 'sabiki' : 'circle';
   if (meta.mode === 'ice') return 'ice';
+  if (meta.mode === 'lure') {
+    if (meta.hookId === 'h1' || meta.hookId === 'offset' || tag.includes('offset') || tag.includes('widegap') || tag.includes('wide gap') || tag.includes('texas') || tag.includes('weedless')) {
+      return 'offset';
+    }
+    return Number(meta.hookMax || 0) >= 12 || tag.includes('3/0') || tag.includes('#1') ? 'heavy-treble' : 'treble';
+  }
+  if (meta.mode === 'fly') return 'fly';
   if (tag.includes('sabiki') || tag.includes('串')) return 'sabiki';
   if (tag.includes('圆') || tag.includes('circle')) return 'circle';
   if (tag.includes('关东') || tag.includes('kanto')) return 'kanto';
@@ -616,6 +670,17 @@ function buildHookObject(meta = {}, scale = 1) {
     g.scale.setScalar(scale);
     return g;
   }
+  if (style === 'treble' || style === 'heavy-treble') {
+    const g = makeTreblePreview(scale, style === 'heavy-treble' ? 0xc3ccd4 : 0xdfe6ee, style === 'heavy-treble');
+    return g;
+  }
+  if (style === 'offset') {
+    return makeOffsetPreview(scale, 0x262b32);
+  }
+  if (style === 'fly') {
+    const g = makeFlyHook(scale, 0x8f6a42);
+    return g;
+  }
   const params = style === 'iseni'
     ? { wire: 0.040, shank: 0.62, gape: 0.46, bend: 0.38, pointLift: 0.18, color: 0x23272d }
     : style === 'kanto'
@@ -648,7 +713,9 @@ function makeMinnowPreview() {
   }));
   body.rotation.z = Math.PI / 2;
   body.scale.set(1.0, 0.72, 0.72);
-  applyOptionalCustomStem(body.material, 'map', 'lure_holo_scale', { repeat: [2, 1], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  applyOptionalCustomStem(body.material, 'map', 'lure_holofoil_scale_flash_uv', { repeat: [2, 1], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  body.material.normalMap = customNormalTex('lure_holofoil_microfacet_normal_map', { repeat: [2, 1] });
+  body.material.normalScale = new THREE.Vector2(0.34, 0.34);
   const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.68, 8, 16), new THREE.MeshPhysicalMaterial({
     color: 0x4b6986, roughness: 0.16, clearcoat: 1, iridescence: 0.45
   }));
@@ -682,18 +749,27 @@ function makePopperPreview() {
     iridescence: 0.75, iridescenceIOR: 1.48, iridescenceThicknessRange: [100, 420]
   }));
   body.rotation.z = Math.PI / 2;
+  applyOptionalCustomStem(body.material, 'map', 'lure_holofoil_scale_flash_uv', { repeat: [2, 1], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  body.material.normalMap = customNormalTex('lure_holofoil_microfacet_normal_map', { repeat: [2, 1] });
+  body.material.normalScale = new THREE.Vector2(0.34, 0.34);
+  const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.60, 10, 18), new THREE.MeshPhysicalMaterial({
+    color: 0xc8ee5a, roughness: 0.16, clearcoat: 0.92, clearcoatRoughness: 0.06
+  }));
+  back.rotation.z = Math.PI / 2;
+  back.scale.set(1.02, 0.26, 0.62);
+  back.position.y = 0.09;
   const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.15, 0.14, 26, 1, true), new THREE.MeshPhysicalMaterial({ color: 0xe54432, roughness: 0.18, clearcoat: 0.84 }));
   mouth.rotation.z = Math.PI / 2;
   mouth.position.set(0.37, 0, 0);
   const tail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 4), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, roughness: 0.24 }));
   tail.rotation.z = -Math.PI / 2;
   tail.position.set(-0.42, 0.02, 0);
-  const feather = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 6), new THREE.MeshPhysicalMaterial({ color: 0xff6a5c, roughness: 0.4 }));
+  const feather = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 6), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, clearcoat: 0.48 }));
   feather.rotation.z = -Math.PI / 2;
   feather.position.set(-0.52, -0.03, 0);
   const bellyTreble = makeTreble(0.5, 0xc8d1d8); bellyTreble.position.set(-0.02, -0.22, 0);
   const tailTreble = makeTreble(0.42, 0xc8d1d8); tailTreble.position.set(-0.31, -0.17, 0);
-  g.add(body, mouth, tail, feather, bellyTreble, tailTreble);
+  g.add(body, back, mouth, tail, feather, bellyTreble, tailTreble);
   return g;
 }
 
@@ -799,6 +875,9 @@ function makePencilPreview() {
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.84, 8, 18), new THREE.MeshPhysicalMaterial({ color: 0xc7d7e3, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08 }));
   body.rotation.z = Math.PI / 2;
   body.scale.set(1.1, 0.6, 0.6);
+  applyOptionalCustomStem(body.material, 'map', 'lure_holofoil_scale_flash_uv', { repeat: [2, 1], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  body.material.normalMap = customNormalTex('lure_holofoil_microfacet_normal_map', { repeat: [2, 1] });
+  body.material.normalScale = new THREE.Vector2(0.30, 0.30);
   const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.80, 8, 18), new THREE.MeshPhysicalMaterial({ color: 0x6485a6, roughness: 0.24, clearcoat: 0.86 }));
   back.rotation.z = Math.PI / 2;
   back.scale.set(1.12, 0.22, 0.64);
@@ -883,8 +962,8 @@ function buildLineSpoolDisplay(meta = {}) {
     metalness: kg > 10 ? 0.08 : 0.02
   });
   if (kg > 10) {
-    applyOptionalCustomStem(wrapMat, 'map', 'line_pe12_braided_helical_weave_albedo', { repeat: [8, 2], srgb: true });
-    wrapMat.normalMap = customNormalTex('line_pe12_braided_helical_normal_map', { repeat: [8, 2] });
+    applyOptionalCustomStem(wrapMat, 'map', 'line_braided_spool_micro_weave_uv', { repeat: [8, 2], srgb: true });
+    wrapMat.normalMap = customNormalTex('line_braided_spool_micro_normal_map', { repeat: [8, 2] });
     wrapMat.normalScale = new THREE.Vector2(0.55, 0.55);
   } else {
     applyOptionalCustomStem(wrapMat, 'roughnessMap', 'line_fluorocarbon_wet_waterbead_roughness', { repeat: [6, 2], srgb: false });
@@ -972,21 +1051,36 @@ function buildLiveBaitObject(meta = {}) {
 
 function makeLandingAutoRack() {
   const g = new THREE.Group();
-  const net = createLandingNet();
-  net.setLength(1.58);
-  net.update(0, 0, { sway: 0.12, wet: 0 });
-  net.root.scale.setScalar(0.54);
-  net.root.rotation.set(0.26, 0.86, 0.06);
-  net.root.position.set(-0.42, -0.02, 0.08);
-  const gaff = createSeaGaff().root;
-  gaff.scale.setScalar(0.58);
-  gaff.rotation.set(0.22, 0.82, -0.08);
-  gaff.position.set(0.02, 0.0, 0.02);
-  const harpoon = createHarpoonRig().root;
-  harpoon.scale.setScalar(0.56);
-  harpoon.rotation.set(0.16, 0.72, -0.12);
-  harpoon.position.set(0.42, 0.03, -0.04);
-  g.add(net.root, gaff, harpoon);
+  const shaftMat = new THREE.MeshPhysicalMaterial({ color: 0x1d2329, roughness: 0.28, clearcoat: 0.92, clearcoatRoughness: 0.06 });
+  applyOptionalCustomStem(shaftMat, 'map', 'rod_finish_sapphire_cobalt_weave', { repeat: [1.2, 5], srgb: true, onApply: (m) => { m.color.setHex(0xffffff); } });
+  const arc = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.62, -0.18, 0.02),
+    new THREE.Vector3(-0.18, 0.18, 0.05),
+    new THREE.Vector3(0.18, 0.34, 0.02),
+    new THREE.Vector3(0.54, 0.26, -0.02)
+  ]);
+  const blank = new THREE.Mesh(new THREE.TubeGeometry(arc, 72, 0.022, 10, false), shaftMat);
+  const linePts = [new THREE.Vector3(0.48, 0.28, 0), new THREE.Vector3(0.58, 0.12, 0.02), new THREE.Vector3(0.66, -0.04, 0.01)];
+  const line = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(linePts), 42, 0.0042, 6, false),
+    new THREE.MeshPhysicalMaterial({ color: 0xdde8f0, roughness: 0.18, transmission: 0.38, transparent: true, opacity: 0.88 })
+  );
+  const hook = makeHookCurve({ wire: 0.020, shank: 0.22, gape: 0.14, bend: 0.12, pointLift: 0.06, color: 0xc9d1da });
+  hook.rotation.set(0.08, -0.42, -0.28);
+  hook.position.set(0.69, -0.09, 0.0);
+  const swivel = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0045, 6, 18), metalMat(0xcfd6df, { roughness: 0.16 }));
+  swivel.rotation.y = Math.PI / 2;
+  swivel.position.set(0.60, 0.06, 0.01);
+  const droplets = new THREE.Group();
+  for (const [x, y, z, s] of [[0.56, 0.04, 0.02, 0.018], [0.62, -0.01, -0.01, 0.014], [0.64, 0.02, 0.04, 0.012]]) {
+    const drop = new THREE.Mesh(
+      new THREE.SphereGeometry(s, 12, 10),
+      new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, transmission: 0.88, roughness: 0.04, clearcoat: 1.0 })
+    );
+    drop.position.set(x, y, z);
+    droplets.add(drop);
+  }
+  g.add(blank, line, hook, swivel, droplets);
   return g;
 }
 

@@ -2718,7 +2718,7 @@ export function createMobileRig(game, ui, engine) {
   function ensureHudDragTargets() {
     if (dragHandlesBound) return;
     dragHandlesBound = true;
-    for (const [id, label] of [['sonar', '拖动'], ['flasher', '拖动'], ['fight', '拖动']]) {
+    for (const [id, label] of [['sonar', '拖动'], ['flasher', '拖动']]) {
       const node = document.getElementById(id);
       if (!node) continue;
       node.classList.add('hud-drag-target');

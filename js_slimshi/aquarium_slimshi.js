@@ -1385,7 +1385,13 @@ export function createAquarium(engine) {
     markNoAO(plungeFoam);
     rockeryGroup.add(plungeFoam);
     freshPondDecor.add(rockeryGroup);
+    queueAqInit(ensureFreshPondOrnaments);
+  }
 
+  let _freshPondOrnBuilt = false;
+  function ensureFreshPondOrnaments() {
+    if (_freshPondOrnBuilt) return;
+    _freshPondOrnBuilt = true;
     for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2;
       if (a > 0.22 && a < 1.12) continue;
@@ -1397,7 +1403,6 @@ export function createAquarium(engine) {
       rk.castShadow = rk.receiveShadow = true;
       freshPondDecor.add(rk);
     }
-
     const padMat = new THREE.MeshStandardMaterial({ color: 0x346e38, roughness: 0.62, side: THREE.DoubleSide });
     const lotusSpots = [
       [-2.18, -0.92, 0.25, 0.4, true], [-1.86, -1.18, 0.19, 2.1, false],
@@ -1781,7 +1786,7 @@ export function createAquarium(engine) {
       shibaCtrl.yaw = 1.18;
       const sx = Math.cos(SHIBA_HOME_ANG) * SHIBA_RX * 1.03;
       const sz = Math.sin(SHIBA_HOME_ANG) * SHIBA_RZ * 1.03;
-      aq.shiba.group.position.set(sx, POND.yTop + 0.08, sz);
+      aq.shiba.group.position.set(sx, POND.yTop, sz);
       aq.shiba.group.rotation.y = shibaCtrl.yaw;
     } else {
       shibaCtrl.mode = 'idle';
@@ -1885,6 +1890,23 @@ export function createAquarium(engine) {
     }
   };
 
+  const pendingInitStep = [];
+  const pendingInitSeen = new Set();
+  function queueAqInit(fn) {
+    if (typeof fn !== 'function' || pendingInitSeen.has(fn)) return;
+    pendingInitSeen.add(fn);
+    pendingInitStep.push(fn);
+  }
+  function runAqInitBudget(maxMs = 8) {
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    while (pendingInitStep.length) {
+      const fn = pendingInitStep.shift();
+      try { fn(); } catch (_) {}
+      const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      if (now - t0 >= maxMs) break;
+    }
+  }
+
   function applyEnvironment() {
     const isPond = aq.sceneMode === 'pond';
     const isSalt = aq.waterType === 'salt';
@@ -1903,19 +1925,9 @@ export function createAquarium(engine) {
     else uCausticCol.value.setRGB(0.58, 0.96, 0.84);
     bubbleMat.uniforms.uTint.value.setHex(isSalt ? 0xd8f4ff : 0xeafcff);
 
-    // Lazily populate sub-scenes across rAF frames (or immediately in ?manual/?probe) so cold open is <30ms!
-    const fastProbeAq = typeof window !== 'undefined' && (
-      window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
-    );
-    if (fastProbeAq || _freshPondBuilt || _saltPondBuilt || _freshTankBuilt || _saltTankBuilt) {
-      if (isPond) {
-        if (isSalt) ensureSaltPondDecor();
-        else ensureFreshPondDecor();
-      } else {
-        if (isSalt) ensureSaltTankDecor();
-        else ensureFreshTankDecor();
-      }
-    }
+    // Amortize courtyard ornaments across aquarium.update() so first #aquarium open stays hitch-free.
+    if (isPond) queueAqInit(isSalt ? ensureSaltPondDecor : ensureFreshPondDecor);
+    else queueAqInit(isSalt ? ensureSaltTankDecor : ensureFreshTankDecor);
     freshPondDecor.visible = !isSalt;
     saltPondDecor.visible = isSalt;
     freshTankDecor.visible = !isSalt;
@@ -2399,13 +2411,8 @@ export function createAquarium(engine) {
     // indoor gallery also hosts Shiba if the player adopted one from the sea.
     pendingShibaSpawn = false;
     if (!wantGuarded || hasAdoptedShiba) {
-      if (aqShibaCached || fastSync) {
-        spawnAqPet(true);
-        syncShibaHomePose(!wantGuarded);
-      } else {
-        pendingShibaSpawn = true;
-        pendingShibaPondPose = !wantGuarded;
-      }
+      spawnAqPet(true);
+      syncShibaHomePose(!wantGuarded);
     }
     refreshChampionAuraAfterSpawn();
   }
@@ -2555,6 +2562,10 @@ export function createAquarium(engine) {
     pondPlaqueGroup.visible = true;
     if (sig === _lastBadgeSig) return;
     _lastBadgeSig = sig;
+    queueAqInit(() => paintMasterBadgeCanvas(badge));
+  };
+
+  function paintMasterBadgeCanvas(badge) {
     const W = plaqueC.width, H = plaqueC.height;
     const g = plaqueC.getContext('2d');
     drawPlaqueBase(g, W, H);
@@ -2623,7 +2634,7 @@ export function createAquarium(engine) {
     g.fillStyle = '#362109';
     g.fillText(subLine, textCx, 136);
     plaqueT.needsUpdate = true;
-  };
+  }
 
   aq.setOwner = (name, meta = null) => {
     if (!name) {
@@ -2813,7 +2824,7 @@ export function createAquarium(engine) {
 
       const sx = Math.cos(shibaCtrl.curAng) * SHIBA_RX * shibaCtrl.curRadMul;
       const sz = Math.sin(shibaCtrl.curAng) * SHIBA_RZ * shibaCtrl.curRadMul;
-      aq.shiba.group.position.set(sx, POND.yTop + 0.08, sz);
+      aq.shiba.group.position.set(sx, POND.yTop, sz);
       aq.shiba.group.rotation.y = shibaCtrl.yaw;
     } else {
       // Indoor gallery companion: perks up, tilts head & wags tail toward the giant tank on feeding/focus
@@ -2843,6 +2854,7 @@ export function createAquarium(engine) {
   aq.update = (dt, inp) => {
     aq.t += dt;
     uAqTime.value = aq.t;
+    runAqInitBudget(8);
     if (pendingShibaSpawn || pendingFishSpawnQueue.length || pendingLookWarmQueue.length || _needShadowFinalize) flushPendingAqSpawns();
     if (aq.sceneMode === 'tank') lockTankEnvironment();
     const pr = engine.renderer && engine.renderer.getPixelRatio ? engine.renderer.getPixelRatio() : 1;
@@ -3219,88 +3231,11 @@ export function createAquarium(engine) {
 
   applyEnvironment();
   if (engine && engine.renderer && typeof engine.renderer.compile === 'function') {
-    const runAqDecorCompile = () => {
-      try {
-        ensureFreshPondDecor();
-        ensureSaltPondDecor();
-        ensureFreshTankDecor();
-        ensureSaltTankDecor();
-        // Non-mutating synchronous traversal in composer HalfFloat MSAA RT compiles BOTH tank & pond
-        // + fresh & salt substrate/decor + pellets + ripples so tank<->pond & fresh<->salt have NewProg === 0!
-        const unitPlane = new THREE.PlaneGeometry(0.01, 0.01);
-        const altMatGroup = new THREE.Group();
-        const altM1 = new THREE.Mesh(unitPlane, saltPatioMat);
-        const altM2 = new THREE.Mesh(unitPlane, coralSandMat);
-        const altM3 = new THREE.Mesh(unitPlane, stoneMat);
-        const altM4 = new THREE.Mesh(unitPlane, sandMat);
-        altM1.receiveShadow = altM2.receiveShadow = altM3.receiveShadow = altM4.receiveShadow = true;
-        altMatGroup.add(altM1, altM2, altM3, altM4);
-        scene.add(altMatGroup);
-
-        const savedVis = [
-          [tankGroup, tankGroup.visible],
-          [pondGroup, pondGroup.visible],
-          [freshTankDecor, freshTankDecor.visible],
-          [saltTankDecor, saltTankDecor.visible],
-          [freshPondDecor, freshPondDecor.visible],
-          [saltPondDecor, saltPondDecor.visible],
-          [plaque, plaque.visible],
-          [pondPlaqueGroup, pondPlaqueGroup.visible],
-          [champAuraGroup, champAuraGroup.visible],
-          [feedRippleMesh, feedRippleMesh.visible],
-          [pellets[0] && pellets[0].mesh, pellets[0] ? pellets[0].mesh.visible : false]
-        ];
-        for (const [obj] of savedVis) { if (obj) obj.visible = true; }
-        const prevShibaVis = aqShibaCached ? aqShibaCached.group.visible : false;
-        spawnAqPet(true);
-
-        ensureAqStudioEnv();
-        const r = engine.renderer;
-        const prevRT = r.getRenderTarget();
-        const prevScTest = r.getScissorTest();
-        r.getViewport(_warmVp);
-        r.getScissor(_warmSc);
-        const compRT = (engine.composer && engine.composer.readBuffer) || prevRT;
-        try {
-          if (compRT) r.setRenderTarget(compRT);
-          r.compile(scene, camera);
-          r.setViewport(0, 0, 1, 1);
-          r.setScissor(0, 0, 1, 1);
-          r.setScissorTest(true);
-          r.shadowMap.needsUpdate = true;
-          // 1x1 scissored micro-draw compiles BOTH composer HalfFloat MSAA color shaders AND WebGLShadowMap MeshDepthMaterial!
-          r.render(scene, camera);
-        } finally {
-          r.setScissorTest(prevScTest);
-          r.setViewport(_warmVp);
-          r.setScissor(_warmSc);
-          r.setRenderTarget(prevRT);
-        }
-
-        scene.remove(altMatGroup);
-        unitPlane.dispose();
-        aqShibaCached.group.visible = aq.shiba === aqShibaCached ? true : prevShibaVis;
-        for (const [obj, vis] of savedVis) { if (obj) obj.visible = vis; }
-        applyEnvironment();
-      } catch (_) {
-        applyEnvironment();
-      }
-    };
-        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      const decorStages = [ensureFreshPondDecor, ensureSaltPondDecor, ensureFreshTankDecor, ensureSaltTankDecor];
-      let dIdx = 0;
-      const stepDecor = () => {
-        if (dIdx < decorStages.length) {
-          try { decorStages[dIdx++](); } catch (_) {}
-          window.requestAnimationFrame(stepDecor);
-          return;
-        }
-        runAqDecorCompile();
-      };
-      window.requestAnimationFrame(stepDecor);
-    } else {
-      runAqDecorCompile();
-    }
+    try {
+      const r = engine.renderer;
+      const prevRT = r.getRenderTarget();
+      try { r.compile(scene, camera); } finally { r.setRenderTarget(prevRT); }
+    } catch (_) {}
   }
   return aq;
 }

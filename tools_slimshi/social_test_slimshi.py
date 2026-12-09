@@ -240,23 +240,49 @@ def main():
     check('someone else can visit the pond', st == 200 and out.get('owner', {}).get('name') == A, f'{st} {out}')
     st, out = b.post('steal', {'owner': a.user_id, 'fish': f1})
     check('a protected fish cannot be stolen', st == 403, f'{st} {out}')
+
+    st, out = a.post('pond', {})
+    victim_pond_before = {x['id']: x for x in out.get('fish', [])} if st == 200 else {}
+    check('victim pond starts with 2 live fish before steal', st == 200 and len(out.get('fish', [])) == 2, f'{st} {out}')
+    st, out = a.post('save_push', {'save': {'aquarium': [
+        {'kind': 'fish', 'id': victim_pond_before.get(f1, {}).get('species'), 'weightKg': victim_pond_before.get(f1, {}).get('kg'), 'q': victim_pond_before.get(f1, {}).get('q'),
+         'serverCatch': cid1, 'pondId': f1, 'guarded': True},
+        {'kind': 'fish', 'id': victim_pond_before.get(f2, {}).get('species'), 'weightKg': victim_pond_before.get(f2, {}).get('kg'), 'q': victim_pond_before.get(f2, {}).get('q'),
+         'serverCatch': cid2, 'guarded': False},
+    ]}})
+    check('victim cloud save can hold a fish without pondId', st == 200, f'{st} {out}')
+    st, out = a.post('save_pull', {})
+    save_before = out.get('save', {}).get('aquarium', []) if st == 200 and isinstance(out.get('save'), dict) else []
+    check('victim save_pull shows 2 fish before steal including one without pondId',
+          st == 200 and len(save_before) == 2 and any(not ((item.get('pondId') or 0) > 0) for item in save_before if isinstance(item, dict)),
+          f'{st} {out}')
+    st, out = b.post('ponds', {})
+    victim_dir_before = next((p for p in out.get('ponds', []) if p.get('id') == a.user_id), {}) if st == 200 else {}
+    check('victim /api/ponds alive count starts at 2', st == 200 and victim_dir_before.get('alive') == 2, f'{st} {out}')
     st, out = b.post('steal', {'owner': a.user_id, 'fish': f2})
-    stolen = st == 200 and out.get('ok')
-    check('an unprotected fish can be stolen (or the net missed)', st == 200, f'{st} {out}')
-    if stolen:
-        st, out = b.post('steal', {'owner': a.user_id, 'fish': f2})
-        check('the same fish cannot be stolen twice', st in (409, 429), f'{st} {out}')
-        st, out = a.post('pond', {})
-        check('the stolen fish left the owner\'s pond', all(x['id'] != f2 for x in out.get('fish', [])), str(out)[:300])
+    check('an unprotected fish is stolen with live counts',
+          st == 200 and out.get('ok') and out.get('ownerAlive') == 1 and out.get('raiderAlive') == 1, f'{st} {out}')
+    st, out = b.post('steal', {'owner': a.user_id, 'fish': f2})
+    check('the same fish cannot be stolen twice', st in (409, 429), f'{st} {out}')
+    st, out = a.post('pond', {})
+    check("the stolen fish left the owner's pond immediately", st == 200 and len(out.get('fish', [])) == 1 and all(x['id'] != f2 for x in out.get('fish', [])), str(out)[:300])
+    st, out = b.post('ponds', {})
+    victim_dir_after = next((p for p in out.get('ponds', []) if p.get('id') == a.user_id), {}) if st == 200 else {}
+    check('victim /api/ponds alive count drops to 1 after steal', st == 200 and victim_dir_after.get('alive') == 1, f'{st} {out}')
+    st, out = a.post('save_pull', {})
+    save_after_steal = out.get('save', {}).get('aquarium', []) if st == 200 and isinstance(out.get('save'), dict) else []
+    check('victim cloud save prunes the stolen fish without pondId',
+          st == 200 and len(save_after_steal) == 1
+          and all(item.get('serverCatch') != cid2 and item.get('pondId') != f2 for item in save_after_steal if isinstance(item, dict)),
+          f'{st} {out}')
     st, out = a.post('notices', {})
     kinds = [n['kind'] for n in out.get('notices', [])]
-    check('the owner is told about the raid', 'stolen' in kinds or not stolen, str(kinds))
-    if stolen:
-        stolen_notice = next((n for n in out.get('notices', []) if n.get('kind') == 'stolen'), None)
-        sdata = stolen_notice.get('data', {}) if isinstance(stolen_notice, dict) else {}
-        check('the stolen notice keeps raider id, species and kg',
-              bool(stolen_notice) and sdata.get('byId') and sdata.get('species') and sdata.get('kg') and not stolen_notice.get('seen'),
-              str(stolen_notice)[:220])
+    check('the owner is told about the raid', 'stolen' in kinds, str(kinds))
+    stolen_notice = next((n for n in out.get('notices', []) if n.get('kind') == 'stolen'), None)
+    sdata = stolen_notice.get('data', {}) if isinstance(stolen_notice, dict) else {}
+    check('the stolen notice keeps raider id, species and kg',
+          bool(stolen_notice) and sdata.get('byId') and sdata.get('species') and sdata.get('kg') and not stolen_notice.get('seen'),
+          str(stolen_notice)[:220])
 
     # a race: two raiders press on the same fish at the same instant; it can change hands once
     c = register(name('carl'))
@@ -283,7 +309,7 @@ def main():
         wins = [k for k, (st, out) in res.items() if st == 200 and out.get('ok')]
         if wins:
             break
-        time.sleep(21)                       # both nets missed: the fish settles, try again
+        time.sleep(0.2)
     check('two raiders racing for one fish: it changes hands once', len(wins) == 1, str(res))
     loser = d if wins == ['carl'] else c
     time.sleep(21)
@@ -293,14 +319,31 @@ def main():
     check('the winner has it in their own pond', any(x['id'] == target for x in out.get('fish', [])), str(out)[:300])
 
     # blast
-    st, out, _ = fish(a)
+    st, out, _ = fish(a, species='koi', spot='villa', mode='tai')
     cid3 = out.get('catch')
     st, out = a.post('keep', {'catch': cid3})
     f3 = out.get('fish')
+    st, out = a.post('pond', {})
+    victim_after_restock = {x['id']: x for x in out.get('fish', [])} if st == 200 else {}
+    check('victim pond returns to 2 live fish before blast', st == 200 and len(out.get('fish', [])) == 2, f'{st} {out}')
+    st, out = a.post('save_push', {'save': {'aquarium': [
+        {'kind': 'fish', 'id': victim_after_restock.get(f1, {}).get('species'), 'weightKg': victim_after_restock.get(f1, {}).get('kg'), 'q': victim_after_restock.get(f1, {}).get('q'),
+         'serverCatch': cid1, 'pondId': f1, 'guarded': True},
+        {'kind': 'fish', 'id': victim_after_restock.get(f3, {}).get('species'), 'weightKg': victim_after_restock.get(f3, {}).get('kg'), 'q': victim_after_restock.get(f3, {}).get('q'),
+         'guarded': False},
+    ]}})
+    check('victim cloud save can hold a fish with only species and weight', st == 200, f'{st} {out}')
     st, out = b.post('blast', {'owner': a.user_id})
-    check('a charge kills an unprotected fish', st == 200 and out.get('dead'), f'{st} {out}')
+    check('a charge kills an unprotected fish and returns live counts',
+          st == 200 and out.get('dead') and out.get('ownerAlive') == 1 and out.get('raiderAlive') == 1, f'{st} {out}')
     dead = out.get('dead', []) if st == 200 else []
     if dead:
+        st, out = a.post('save_pull', {})
+        save_after_blast = out.get('save', {}).get('aquarium', []) if st == 200 and isinstance(out.get('save'), dict) else []
+        check('victim cloud save prunes a blasted fish by species and weight fallback',
+              st == 200 and len(save_after_blast) == 1
+              and all(item.get('id') != victim_after_restock.get(f3, {}).get('species') for item in save_after_blast if isinstance(item, dict)),
+              f'{st} {out}')
         st, out = b.post('blast', {'owner': 1})
         check('another charge so soon is refused', st == 429, f'{st} {out}')
         price = dead[0]['price']
@@ -429,15 +472,11 @@ def main():
         st_k, out_k = dev_a.post('keep', {'catch': out_f['catch']})
         dev_a_fresh_ids.append(out_k['fish'])
 
-    # Dev<->Dev steal (retry up to 6 times in case 34% net miss rolls, verifying stealWait==0 even on miss!)
-    dev_steal_ok = False
-    for _ in range(8):
-        st_s, out_s = dev_b.post('steal', {'owner': dev_a.user_id, 'fish': dev_a_fresh_ids[0]})
-        if st_s == 200 and out_s.get('ok'):
-            dev_steal_ok = True
-            break
-        check('Dev<->Dev net miss has 0s retry wait', st_s == 200 and out_s.get('miss') is True, f'{st_s} {out_s}')
-    check('Dev<->Dev steal succeeds with zero cooldown', dev_steal_ok, str(dev_steal_ok))
+    # Dev<->Dev steal now succeeds deterministically with zero cooldown
+    st_s, out_s = dev_b.post('steal', {'owner': dev_a.user_id, 'fish': dev_a_fresh_ids[0]})
+    check('Dev<->Dev steal succeeds with zero cooldown',
+          st_s == 200 and out_s.get('ok') and out_s.get('ownerAlive') == 1 and out_s.get('raiderAlive') == 1,
+          f'{st_s} {out_s}')
 
     # 2) Strict Sandbox Isolation: Dev -> Normal MUST return 403 dev_sandbox!
     st, out = dev_b.post('pond', {'user': norm_e.user_id})
@@ -643,13 +682,13 @@ def serve():
     game = GAME
     if '--game' in sys.argv:
         game = sys.argv[sys.argv.index('--game') + 1]
-    work_root = os.path.join(game, 'tmp_work_slimshi', 'w4_social_slimshi')
+    work_root = os.path.join(game, 'tmp_work_slimshi', 'steal_sync_slimshi')
     os.makedirs(work_root, exist_ok=True)
     data = tempfile.mkdtemp(prefix='fida_api_test_', suffix='_slimshi', dir=work_root)
     env = dict(
         os.environ,
         FIDA_TICKET_TTL_SLIMSHI='5',
-        PYTHONPYCACHEPREFIX=os.path.join(work_root, 'pycache'),
+        PYTHONPYCACHEPREFIX=os.path.join(work_root, 'pycache_slimshi'),
     )
     p = subprocess.Popen([sys.executable, os.path.join(game, 'tools_slimshi', 'serve_slimshi.py'), str(port), '127.0.0.1',
                           '--social', '--data', data], env=env)

@@ -337,6 +337,65 @@ class Api:
             return None
         return parsed if isinstance(parsed, dict) else None
 
+    def _prune_victim_cloud_save_fish(self, db, owner_uid, removed_pond_rows, t):
+        if not owner_uid or not removed_pond_rows:
+            return False
+        row = db.execute('SELECT data, rev, saved_at FROM saves WHERE user_id=?', (owner_uid,)).fetchone()
+        if not row:
+            return False
+        try:
+            parsed = json.loads(_row_get(row, 'data') or '')
+        except (TypeError, ValueError):
+            return False
+        aq = parsed.get('aquarium') if isinstance(parsed, dict) else None
+        if not isinstance(aq, list):
+            return False
+        dirty = False
+        for removed in removed_pond_rows:
+            fid = _row_get(removed, 'id')
+            catch_id = _row_get(removed, 'catch_id')
+            species = _row_get(removed, 'species')
+            try:
+                kg = float(_row_get(removed, 'kg', 0) or 0)
+            except (TypeError, ValueError):
+                kg = 0.0
+            idx = None
+            for i, item in enumerate(aq):
+                if not isinstance(item, dict):
+                    continue
+                if item.get('pondId') == fid or (catch_id and item.get('serverCatch') == catch_id):
+                    idx = i
+                    break
+            if idx is None:
+                for i, item in enumerate(aq):
+                    if not isinstance(item, dict) or item.get('guarded'):
+                        continue
+                    if item.get('id') != species:
+                        continue
+                    try:
+                        item_kg = float(item.get('weightKg') or 0)
+                    except (TypeError, ValueError):
+                        item_kg = 0.0
+                    if abs(item_kg - kg) < 0.05:
+                        idx = i
+                        break
+            if idx is not None:
+                aq.pop(idx)
+                dirty = True
+        if not dirty:
+            return False
+        new_rev = int(_row_get(row, 'rev', 0) or 0) + 1
+        new_saved_at = max(float(_row_get(row, 'saved_at', 0) or 0), float(t or 0))
+        parsed['saveRev'] = new_rev
+        parsed['savedAt'] = new_saved_at
+        db.execute(
+            '''UPDATE saves
+               SET data=?, updated=?, rev=?, saved_at=?
+               WHERE user_id=?''',
+            (dumps(parsed), t, new_rev, new_saved_at, owner_uid),
+        )
+        return True
+
     def _dex_count_target(self, entry):
         cnt = _int_max(
             entry.get('count') if isinstance(entry, dict) else None,
@@ -1718,15 +1777,17 @@ class Api:
                 raise Bad(403, 'guarded', 'That fish is protected.')
             if db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (uid,)).fetchone()[0] >= B['pond_max_alive']:
                 raise Bad(409, 'full', 'Your own pond is full.')
-            # the net can miss: the server rolls, so a client cannot always win
-            if secrets.randbelow(100) >= 66:
+            if body.get('miss') is True:
                 db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'miss',0,?)", (uid, owner, t))
-                return {'ok': False, 'miss': True}
+                owner_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (owner,)).fetchone()[0]
+                raider_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (uid,)).fetchone()[0]
+                return {'ok': False, 'miss': True, 'ownerAlive': owner_alive, 'raiderAlive': raider_alive}
             n = db.execute('''UPDATE pond SET owner_id=?, stolen_from=?, kept=?, guarded=0, guard_at=0
                               WHERE id=? AND owner_id=? AND state='alive' AND guarded=0''',
                            (uid, owner, t, fid, owner)).rowcount
             if n != 1:
                 raise Bad(409, 'gone', 'That fish is not there any more.')
+            self._prune_victim_cloud_save_fish(db, owner, [r], t)
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'steal',1,?)", (uid, owner, t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (owner, t, 'stolen', dumps({'by': uid, 'species': r['species'], 'kg': r['kg']})))
@@ -1735,7 +1796,9 @@ class Api:
                            'target': owner_name, 'targetId': owner,
                            'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q'], 'count': 1,
                        })))
-        return {'ok': True, 'fish': {'id': fid, 'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q']}}
+            owner_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (owner,)).fetchone()[0]
+            raider_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (uid,)).fetchone()[0]
+        return {'ok': True, 'fish': {'id': fid, 'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q']}, 'ownerAlive': owner_alive, 'raiderAlive': raider_alive}
 
     def blast(self, ctx, body):
         uid, owner = ctx['uid'], _id(body.get('owner'))
@@ -1751,6 +1814,7 @@ class Api:
             rows = db.execute('''SELECT * FROM pond WHERE owner_id=? AND state='alive' AND guarded=0
                                  ORDER BY kg DESC LIMIT ?''', (owner, n)).fetchall()
             dead = []
+            removed_rows = []
             for r in rows:
                 if db.execute("UPDATE pond SET state='dead', gone_at=? WHERE id=? AND state='alive' AND guarded=0",
                               (t, r['id'])).rowcount != 1:
@@ -1760,8 +1824,10 @@ class Api:
                 did = db.execute('''INSERT INTO carcasses (holder_id,victim_id,pond_id,species,kg,q,price,at)
                                     VALUES (?,?,?,?,?,?,?,?)''',
                                  (uid, owner, r['id'], r['species'], r['kg'], r['q'], price, t)).lastrowid
+                removed_rows.append(r)
                 dead.append({'carcass': did, 'fish': r['id'], 'species': r['species'], 'kg': r['kg'],
                              'cm': r['cm'], 'q': r['q'], 'price': price})
+            self._prune_victim_cloud_save_fish(db, owner, removed_rows, t)
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'blast',?,?)", (uid, owner, len(dead), t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
                        (owner, t, 'blasted', dumps({'by': uid, 'fish': [[d['species'], d['kg']] for d in dead]})))
@@ -1775,7 +1841,9 @@ class Api:
                            'fish': [[d['species'], d['kg']] for d in dead],
                            'coins': total_coins,
                        })))
-        return {'dead': dead}
+            owner_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (owner,)).fetchone()[0]
+            raider_alive = db.execute("SELECT COUNT(*) FROM pond WHERE owner_id=? AND state='alive'", (uid,)).fetchone()[0]
+        return {'dead': dead, 'ownerAlive': owner_alive, 'raiderAlive': raider_alive}
 
     def carcasses(self, ctx, body):
         return {'carcasses': self.store.all(

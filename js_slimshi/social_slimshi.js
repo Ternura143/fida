@@ -2590,11 +2590,13 @@ export function createSocial(game, ui, engine) {
       const r = await api('keep', { catch: c.serverCatch });
       if (r.ok) {
         c.pondId = r.data.fish;
+        save();
+        if (S.online && S.user && !P.isDev) pushCloudSave(false);
         if (c.guarded) {
           const gr = await api('guard', { fish: c.pondId, on: true });
           if (!gr.ok && gr.status && gr.status >= 400 && gr.status < 500) c.guarded = false;
         }
-        save();
+        await syncPond();
       } else if (r.code === 'used' || r.code === 'none') c.pondId = -1;
       delete c._keeping;
     }
@@ -2669,6 +2671,38 @@ export function createSocial(game, ui, engine) {
     if (ui.renderRail) ui.renderRail();
     bus.emit('social-pond-changed');
   }
+
+  function updatePondDirectoryAlive(ownerId, alive) {
+    if (!(Number(ownerId) > 0) || !Number.isFinite(Number(alive))) return;
+    const nextAlive = Math.max(0, Number(alive) || 0);
+    for (const list of [S.pondsList, S.pondsCache]) {
+      if (!Array.isArray(list)) continue;
+      const row = list.find((x) => Number(x && x.id) === Number(ownerId));
+      if (row) row.alive = nextAlive;
+    }
+  }
+
+  async function refreshAfterRaidMutation() {
+    if (!S._raidNeedsSync || S._raidSyncing || S.online !== true) return;
+    S._raidSyncing = true;
+    try {
+      const myPondOk = !S.user || Boolean(await syncPond({ timeout: 8500 }));
+      const pondsRes = await api('ponds', { includeSelf: true }, { timeout: 8500, retries: 1 });
+      if (myPondOk && pondsRes.ok && pondsRes.data && Array.isArray(pondsRes.data.ponds)) {
+        S.pondsList = pondsRes.data.ponds;
+        S._raidNeedsSync = false;
+      }
+    } finally {
+      S._raidSyncing = false;
+    }
+  }
+
+  let wasInRaid = false;
+  setInterval(() => {
+    const inRaid = Boolean(S.raid && game && game.modeId === 'raid' && game.spotDef && game.spotDef.id === 'neighbor');
+    if (wasInRaid && !inRaid && S._raidNeedsSync) refreshAfterRaidMutation().catch(() => {});
+    wasInRaid = inRaid;
+  }, 450);
 
   /* my fish that were stolen or blasted leave my local tank too; guarded status stays synced */
   async function syncPond({ timeout = 7500 } = {}) {
@@ -3577,10 +3611,12 @@ export function createSocial(game, ui, engine) {
         totalUsers = 0;
         onlineUsers = 0;
         serverNow = Date.now() / 1000;
+        S.pondsList = realPonds;
         if (S.online) {
           const r = await api('ponds', { includeSelf: true });
           if (r.ok && Array.isArray(r.data.ponds)) {
             realPonds = r.data.ponds;
+            S.pondsList = realPonds;
             totalUsers = r.data.totalUsers != null ? r.data.totalUsers : realPonds.length;
             onlineUsers = r.data.onlineUsers != null ? r.data.onlineUsers : realPonds.filter((x) => x.online || x.isMe).length;
             if (r.data.serverTime) serverNow = r.data.serverTime;
@@ -4831,7 +4867,7 @@ export function createSocial(game, ui, engine) {
       return true;
     }
     // Zero-delay instant scoop: fire /api/steal in parallel while the 1.85s locked scoop plays!
-    const verdict = api('steal', { owner: S.raid.owner, fish: target.pondId }, { timeout: 2400, retries: 0 });
+    const verdict = api('steal', { owner: S.raid.owner, fish: target.pondId }, { timeout: 8500, retries: 1 });
     let earlyReject = null;
     verdict.then((r) => {
       if (!r || !r.ok || !r.data || !r.data.ok) {
@@ -4850,7 +4886,7 @@ export function createSocial(game, ui, engine) {
       onScoopEnd: () => {
         Promise.race([
           verdict,
-          sleep(2200).then(() => ({ ok: false, code: 'timeout' }))
+          sleep(7500).then(() => ({ ok: false, code: 'timeout' }))
         ]).then((r) => {
           if (!r || !r.ok) {
             target.dart = 1.6;
@@ -4873,6 +4909,14 @@ export function createSocial(game, ui, engine) {
           if (target.guardHalo) target.guardHalo.visible = false;
           R.follow = null;
           R.steals++;
+          S.raid.fish = (S.raid.fish || []).filter((x) => x.id !== target.pondId);
+          if (S.raid.raid && S.raid.raid.stealsLeft > 0) S.raid.raid.stealsLeft--;
+          if (S.tank && S.tank.owner && Number(S.tank.owner.id) === Number(S.raid.owner) && Array.isArray(S.tank.fish)) {
+            S.tank.fish = S.tank.fish.filter((x) => x.id !== target.pondId);
+          }
+          updatePondDirectoryAlive(S.raid.owner, r.data.ownerAlive);
+          updatePondDirectoryAlive(S.user && S.user.id, r.data.raiderAlive);
+          S._raidNeedsSync = true;
           const f = r.data.fish;
           const sp = SPECIES[f.species];
           const c = f.cm ? makeFishLen(f.species, sp, f.cm) : makeFish(f.species, sp, f.q);
@@ -4907,6 +4951,16 @@ export function createSocial(game, ui, engine) {
       b.promise = api('blast', { owner: S.raid.owner }).then((r) => {
         if (r.ok) {
           b.result = r.data;
+          const deadIds = new Set((r.data.dead || []).map((d) => d.fish));
+          if (deadIds.size) {
+            S.raid.fish = (S.raid.fish || []).filter((x) => !deadIds.has(x.id));
+            if (S.tank && S.tank.owner && Number(S.tank.owner.id) === Number(S.raid.owner) && Array.isArray(S.tank.fish)) {
+              S.tank.fish = S.tank.fish.filter((x) => !deadIds.has(x.id));
+            }
+            S._raidNeedsSync = true;
+          }
+          updatePondDirectoryAlive(S.raid.owner, r.data.ownerAlive);
+          updatePondDirectoryAlive(S.user && S.user.id, r.data.raiderAlive);
           if (b.detonatedEarly && game.spot && Array.isArray(game.spot.fishes)) {
             for (const d of (r.data.dead || [])) {
               const s = game.spot.fishes.find((x) => x.pondId === d.fish && x.alive);
