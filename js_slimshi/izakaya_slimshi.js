@@ -290,6 +290,7 @@ function guestCravingDishesText(guest) {
 const REAL_FISH_COIN_MUL = 2.0;
 const REAL_FISH_REP_MUL = 1.6;
 const MAX_CANDIDATES_PER_COURSE = 100;
+let izkUiRefreshQueued = false;
 
 function defaultState() {
   return {
@@ -755,6 +756,21 @@ function syncCloudPondReleases(pondIds, ui) {
   }
 }
 
+function queueUiRefresh(ui) {
+  if (!ui || izkUiRefreshQueued) return;
+  const flush = () => {
+    izkUiRefreshQueued = false;
+    ui.renderLedger && ui.renderLedger();
+    ui.renderRail && ui.renderRail();
+  };
+  izkUiRefreshQueued = true;
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(flush);
+  } else {
+    flush();
+  }
+}
+
 function serviceNight(st, ui) {
   const useReal = !!st.useRealFish;
   const entries = allEntries(st);
@@ -1086,6 +1102,7 @@ function injectStyles() {
   padding: 3px 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, .74);
+  max-width: 100%;
   white-space: nowrap;
 }
 @keyframes izkRealGlow {
@@ -2010,6 +2027,14 @@ function injectStyles() {
   .izk-hero-toprow {
     padding-right: 0;
   }
+  .izk-cook-mode-bar {
+    align-items: stretch;
+  }
+  .izk-mode-guard-note {
+    flex-basis: 100%;
+    white-space: normal;
+    text-align: center;
+  }
   .izk-signboard-plaque {
     width: min(160px, 52vw);
   }
@@ -2180,6 +2205,11 @@ function injectStyles() {
   }
   .izk-cand-scroll {
     max-height: 180px;
+  }
+}
+@media (max-height: 500px) and (max-width: 860px) {
+  .izk-course-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-height: 500px) and (max-width: 600px) {
@@ -2624,8 +2654,7 @@ function renderSpotlightBill(st, viewState, ui, repaint) {
           sfx.coin && sfx.coin();
           const msg = rewardClaim(st, rw.id);
           if (msg && ui.toast) ui.toast(msg);
-          ui.renderLedger && ui.renderLedger();
-          ui.renderRail && ui.renderRail();
+          queueUiRefresh(ui);
           repaint();
         }
       }, tr(`立即领取 ${rw.icon}`, `Claim ${rw.icon}`))))
@@ -2676,8 +2705,7 @@ function renderMilestoneDrawer(st, viewState, ui, repaint) {
                   sfx.coin && sfx.coin();
                   const msg = rewardClaim(st, rw.id);
                   if (msg && ui.toast) ui.toast(msg);
-                  ui.renderLedger && ui.renderLedger();
-                  ui.renderRail && ui.renderRail();
+                  queueUiRefresh(ui);
                   repaint();
                 }
               }, tr('🎁 立即领取', '🎁 Claim Gift'))
@@ -2979,16 +3007,15 @@ export function createIzakaya(ui) {
                 viewState.spotlightOpen = true;
                 const msg = res.result.afterLevel > res.result.beforeLevel
                   ? tr(
-                      `🏮 掌灯开席大吉！入账 +${fmt(res.result.totalCoins)} 金币，晋升【${res.result.afterTitleZh}】！`,
-                      `🏮 +${fmt(res.result.totalCoins)} coins earned — promoted to ${res.result.afterTitleEn}!`
+                      `🏮 掌灯开席大吉！入账 +${fmt(res.result.totalCoins)} 金币 · 口碑 +${res.result.repGain}，晋升【${res.result.afterTitleZh}】！`,
+                      `🏮 +${fmt(res.result.totalCoins)} coins · +${res.result.repGain} Rep — promoted to ${res.result.afterTitleEn}!`
                     )
                   : tr(
-                      `🏮 掌灯开席圆满！入账 +${fmt(res.result.totalCoins)} 金币 · 席评 ★${res.result.overall.toFixed(1)}`,
-                      `🏮 +${fmt(res.result.totalCoins)} coins earned · Rated ★${res.result.overall.toFixed(1)}`
+                      `🏮 掌灯开席圆满！入账 +${fmt(res.result.totalCoins)} 金币 · 口碑 +${res.result.repGain} · 席评 ★${res.result.overall.toFixed(1)}`,
+                      `🏮 +${fmt(res.result.totalCoins)} coins · +${res.result.repGain} Rep · Rated ★${res.result.overall.toFixed(1)}`
                     );
                 ui.toast && ui.toast(msg);
-                ui.renderLedger && ui.renderLedger();
-                ui.renderRail && ui.renderRail();
+                queueUiRefresh(ui);
                 repaint({ scrollTop: true });
               } finally {
                 viewState.servingBusy = false;

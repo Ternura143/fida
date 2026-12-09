@@ -1048,7 +1048,7 @@ const plopBuf = (size) => T(fin(size, 0.3) > 0.36 ? 'plopB' : 'plopS');
    Models the collapsing underwater air pocket when sinkers, baits, lures, or fish pierce the surface. */
 function playLiquidCavity(t0, f0Raw, chirpMul = 1.42, durRaw = 0.038, peak = 0.04, panVal = 0, sendLv = 0.14) {
   if (!ctx) return;
-  const f0 = finClamp(f0Raw, 120, 1200, 320);
+  const f0 = finClamp(f0Raw, 85, 1400, 320);
   const dur = finClamp(durRaw, 0.020, 0.065, 0.038);
   const f1 = finClamp(f0 * chirpMul, f0, 2400, f0 * 1.42);
   const o1 = ctx.createOscillator(); o1.type = 'sine';
@@ -1075,6 +1075,39 @@ function playLiquidCavity(t0, f0Raw, chirpMul = 1.42, durRaw = 0.038, peak = 0.0
   };
   o1.start(t0); o2.start(t0);
   o1.stop(t0 + dur + 0.015); o2.stop(t0 + dur + 0.015);
+}
+
+function invDistanceGain(distanceM, d0 = 0.85) {
+  const d = Math.max(0, fin(distanceM, 0));
+  const ref = Math.max(0.15, fin(d0, 0.85));
+  return 1 / (1 + d / ref);
+}
+
+function cavityRadiusM(size) {
+  const k = finClamp(size, 0.02, 2.5, 0.3);
+  if (k <= 0.20) return 0.0027 + smooth01((k - 0.02) / 0.18) * 0.0020; // 700-1200 Hz micro plops
+  if (k <= 0.85) return 0.0062 + smooth01((k - 0.20) / 0.65) * 0.0040; // 320-520 Hz medium ker-plunk
+  return 0.0205 + smooth01(Math.min(1, (k - 0.85) / 1.65)) * 0.0180;   // 85-160 Hz heavy cavity boom
+}
+
+function cavityPitchHz(size) {
+  return finClamp(3.26 / cavityRadiusM(size), 85, 1200, 320);
+}
+
+function splashDistanceProfile(basePan, strength = 0.5) {
+  const k = finClamp(strength, 0.02, 2.5, 0.5);
+  const d0 = k < 0.20 ? 0.55 : k > 0.85 ? 1.18 : 0.82;
+  const d = 0.08 + Math.abs(fin(basePan, 0)) * 0.58 + rand(0.02, 0.58) * (k < 0.20 ? 0.65 : k > 0.85 ? 1.10 : 0.90);
+  const gain = invDistanceGain(d, d0);
+  return { distanceM: d, gain, sendMul: 0.92 + (1 - gain) * 0.42 };
+}
+
+function singingLoadFrac(tensionFrac) {
+  return clamp((fin(tensionFrac, 0) - 0.45) / 0.33, 0, 1);
+}
+
+function singingLoadSqrt(tensionFrac) {
+  return Math.sqrt(singingLoadFrac(tensionFrac));
 }
 
 /* Luminous Song-celadon jade-chime / celesta harmonic voice:
@@ -1252,30 +1285,35 @@ export const sfx = {
   plop(size = 0.3, panHint = null) {
     const k = finClamp(size, 0.02, 2.2, 0.3);
     const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.1, 0.1);
-    const gain = k < 0.20
+    const dist = splashDistanceProfile(basePan, k);
+    const gain = (k < 0.20
       ? 0.036 + k * 0.42
       : k <= 1.0
         ? 0.12 + k * 0.26
-        : 0.38 + Math.min(1.2, k - 1.0) * 0.16;
+        : 0.38 + Math.min(1.2, k - 1.0) * 0.16) * dist.gain;
     const rate = k < 0.20
       ? finClamp(1.48 - k * 1.15 + rand(-0.04, 0.04), 1.18, 1.56, 1.35)
       : finClamp(1.25 - Math.min(1.5, k) * 0.34 + rand(-0.04, 0.04), 0.64, 1.32, 1.0);
-    play(plopBuf(k), { gain, rate, pan: basePan, send: 0.10 + Math.min(0.10, k * 0.08) });
+    play(plopBuf(k), { gain, rate, pan: basePan, send: (0.10 + Math.min(0.10, k * 0.08)) * dist.sendMul });
     if (!ctx) return;
     const t = ctx.currentTime;
 
-    // Continuous size-scaled Helmholtz air-cavity pinch-off ("啵/叮咚" -> "咕咚", f0 -> 1.42x over 28-54 ms)
-    const cavF0 = k <= 0.26
-      ? (615 - (k / 0.26) * 95)
-      : k <= 0.85
-        ? (520 - ((k - 0.26) / 0.59) * 312)
-        : Math.max(185, 208 - Math.min(1, (k - 0.85) / 1.2) * 23);
+    // Piecewise Minnaert cavity pitch: dry flies high and delicate, medium lures crisp, heavy plunges deep.
+    const cavF0 = cavityPitchHz(k);
     const cavDur = finClamp(0.028 + Math.min(1.1, k) * 0.024, 0.028, 0.054, 0.036);
-    const cavPeak = k < 0.20 ? (0.012 + k * 0.095) : (0.028 + Math.min(1.1, k) * 0.034);
+    const cavPeak = (k < 0.20 ? (0.012 + k * 0.095) : (0.028 + Math.min(1.1, k) * 0.034)) * dist.gain;
     const tPinch = t + 0.0045 + Math.min(0.008, k * 0.006);
-    playLiquidCavity(tPinch, cavF0 * rand(0.97, 1.03), 1.42, cavDur, cavPeak, basePan, 0.14);
+    playLiquidCavity(tPinch, cavF0 * rand(0.97, 1.03), 1.42, cavDur, cavPeak, basePan, 0.14 * dist.sendMul);
     if (k >= 0.10 && k <= 0.95) {
-      playLiquidCavity(tPinch + 0.020 + k * 0.012, Math.min(1080, cavF0 * 1.52), 1.36, cavDur * 0.64, cavPeak * 0.28, basePan + rand(-0.05, 0.05), 0.12);
+      playLiquidCavity(
+        tPinch + 0.020 + k * 0.012,
+        Math.min(k < 0.20 ? 1200 : 860, cavF0 * (k < 0.20 ? 1.08 : 1.36)),
+        1.36,
+        cavDur * 0.64,
+        cavPeak * 0.28,
+        basePan + rand(-0.05, 0.05),
+        0.12 * dist.sendMul
+      );
     }
 
     if (k > 0.88) {
@@ -1287,7 +1325,7 @@ export const sfx = {
       const hpCav = ctx.createBiquadFilter(); hpCav.type = 'highpass'; hpCav.frequency.value = 95;
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 265;
       const g = ctx.createGain();
-      env(g, t, 0.006, 0.052 + hv * 0.14, 0.18 + hv * 0.22);
+      env(g, t, 0.006, (0.052 + hv * 0.14) * dist.gain, 0.18 + hv * 0.22);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       sCav.connect(bp); bp.connect(hpCav); hpCav.connect(lp); lp.connect(g);
       if (p) { p.pan.value = basePan; g.connect(p); p.connect(sfxBus); }
@@ -1302,7 +1340,8 @@ export const sfx = {
   splash(size = 1, panHint = null) {
     const k = finClamp(size, 0.05, 2.5, 0.8);
     const basePan = panHint != null ? finClamp(panHint, -0.75, 0.75, 0) : rand(-0.15, 0.15);
-    const spGain = k < 0.25 ? 0.045 + k * 0.42 : 0.15 + Math.min(1.9, k) * 0.22;
+    const dist = splashDistanceProfile(basePan, k);
+    const spGain = (k < 0.25 ? 0.045 + k * 0.42 : 0.15 + Math.min(1.9, k) * 0.22) * dist.gain;
     const spRate = k < 0.25
       ? finClamp(1.38 - k * 0.72 + rand(-0.04, 0.04), 1.12, 1.46, 1.25)
       : finClamp(1.20 - Math.min(1.8, k) * 0.28 + rand(-0.04, 0.04), 0.62, 1.35, 1);
@@ -1310,10 +1349,23 @@ export const sfx = {
       gain: spGain,
       rate: spRate,
       pan: basePan,
-      send: 0.14 + Math.min(0.10, k * 0.06)
+      send: (0.14 + Math.min(0.10, k * 0.06)) * dist.sendMul
     });
-    if (!ctx || k < 0.22) return;
+    if (!ctx) return;
     const t = ctx.currentTime;
+    if (k < 0.22) {
+      const microF0 = cavityPitchHz(k);
+      playLiquidCavity(
+        t + 0.0035,
+        microF0 * rand(0.98, 1.03),
+        1.34,
+        0.022 + k * 0.030,
+        (0.010 + k * 0.050) * dist.gain,
+        basePan,
+        0.12 * dist.sendMul
+      );
+      return;
+    }
     const w = clamp((k - 0.18) / 1.85, 0.06, 1.15);
 
     // 1. Low-frequency water-mass displacement surge (strictly >= 95 Hz, zero < 90 Hz boom)
@@ -1325,7 +1377,7 @@ export const sfx = {
       const hpCav = ctx.createBiquadFilter(); hpCav.type = 'highpass'; hpCav.frequency.value = 95;
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 285;
       const g = ctx.createGain();
-      env(g, t, 0.006, 0.056 + w * 0.20, 0.20 + w * 0.28);
+      env(g, t, 0.006, (0.056 + w * 0.20) * dist.gain, 0.20 + w * 0.28);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       sCav.connect(bp); bp.connect(hpCav); hpCav.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(basePan * 0.6, -1, 1, 0); g.connect(p); p.connect(sfxBus); }
@@ -1333,11 +1385,25 @@ export const sfx = {
       sCav.start(t); sCav.stop(t + 0.58);
     }
 
-    // 2. Rich liquid Helmholtz water-bubble cavity collapse ("咕咚/哗", 185->263 Hz over 44-55 ms)
-    const cavF0 = finClamp(248 - w * 58, 185, 250, 198);
+    // 2. Minnaert bubble-cavity boom tracks cavity radius: medium splashes stay 320-520 Hz,
+    // while big marlin/tuna/pike breaches fall into the 85-160 Hz chesty boom range.
+    const cavF0 = cavityPitchHz(k);
     const cavDur = finClamp(0.044 + w * 0.010, 0.040, 0.055, 0.048);
-    playLiquidCavity(t + 0.011, cavF0 * rand(0.97, 1.03), 1.42, cavDur, 0.030 + w * 0.042, basePan * 0.8, 0.16);
-    playLiquidCavity(t + 0.048 + rand(0, 0.012), cavF0 * 1.56, 1.38, 0.032, 0.014 + w * 0.018, basePan + rand(-0.18, 0.18), 0.14);
+    playLiquidCavity(t + 0.011, cavF0 * rand(0.97, 1.03), 1.42, cavDur, (0.030 + w * 0.042) * dist.gain, basePan * 0.8, 0.16 * dist.sendMul);
+    playLiquidCavity(t + 0.048 + rand(0, 0.012), Math.min(1200, cavF0 * (k > 0.85 ? 1.18 : 1.56)), 1.38, 0.032, (0.014 + w * 0.018) * dist.gain, basePan + rand(-0.18, 0.18), 0.14 * dist.sendMul);
+    if (k > 0.85) {
+      const boomF0 = finClamp(cavF0 * rand(0.97, 1.02), 85, 160, 122);
+      playLiquidCavity(t + 0.007, boomF0, 1.22, finClamp(0.052 + w * 0.020, 0.050, 0.082, 0.064), (0.040 + w * 0.070) * dist.gain, basePan * 0.55, 0.20 * dist.sendMul);
+      const boom = ctx.createOscillator(); boom.type = 'sine';
+      boom.frequency.setValueAtTime(Math.max(85, boomF0 * 0.92), t + 0.004);
+      boom.frequency.exponentialRampToValueAtTime(Math.max(58, boomF0 * 0.62), t + 0.20 + w * 0.12);
+      const boomHp = ctx.createBiquadFilter(); boomHp.type = 'highpass'; boomHp.frequency.value = 52;
+      const boomLp = ctx.createBiquadFilter(); boomLp.type = 'lowpass'; boomLp.frequency.value = 175;
+      const boomG = ctx.createGain();
+      env(boomG, t + 0.004, 0.005, (0.040 + w * 0.060) * dist.gain, 0.22 + w * 0.12);
+      boom.connect(boomHp); boomHp.connect(boomLp); boomLp.connect(boomG); boomG.connect(sfxBus);
+      boom.start(t + 0.004); boom.stop(t + 0.32 + w * 0.10);
+    }
 
     // 3. Mid-frequency stereo wave churn & net-rim wash ("中频浪花翻涌", 320-1180 Hz)
     const spread = 0.16 + w * 0.24;
@@ -1349,7 +1415,7 @@ export const sfx = {
       bp.frequency.exponentialRampToValueAtTime(320 + w * 60, t0 + 0.24 + w * 0.26);
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2250;
       const g = ctx.createGain();
-      env(g, t0, 0.008, (0.042 + w * 0.105) * (idx === 0 ? 1 : 0.92), 0.26 + w * 0.30);
+      env(g, t0, 0.008, (0.042 + w * 0.105) * (idx === 0 ? 1 : 0.92) * dist.gain, 0.26 + w * 0.30);
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       sMid.connect(bp); bp.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(basePan + side * spread, -0.95, 0.95, 0); g.connect(p); p.connect(sfxBus); }
@@ -1358,7 +1424,7 @@ export const sfx = {
     });
 
     // 3. High-frequency falling water-droplet scatter tail ("高频水珠散落", <= 4.5 kHz, zero hiss)
-    const dropCount = 2 + Math.round(w * 4);
+    const dropCount = 2 + Math.round(w * 4) + (k > 0.85 ? 2 : 0);
     for (let i = 0; i < dropCount; i++) {
       const td = t + 0.038 + i * (0.028 + rand(0.006, 0.026));
       const sDr = noiseSrc();
@@ -1369,7 +1435,7 @@ export const sfx = {
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4500;
       const g = ctx.createGain();
       const fall = Math.pow(1 - i / (dropCount + 1), 0.85);
-      env(g, td, 0.004, (0.018 + w * 0.042) * fall, 0.075 + rand(0.02, 0.08));
+      env(g, td, 0.004, (0.018 + w * 0.042) * fall * dist.gain, 0.075 + rand(0.02, 0.08));
       const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       sDr.connect(bp); bp.connect(lp); lp.connect(g);
       if (p) { p.pan.value = finClamp(basePan + rand(-0.48, 0.48), -0.95, 0.95, 0); g.connect(p); p.connect(sfxBus); }
@@ -2291,8 +2357,9 @@ export function updateAudio(dtRaw) {
   const geom = RIGS[rig.reel] || RIGS.spin;
   const empty = clamp((fight.paid || 0) / 45, 0, 1);
   const perM = geom.perM / Math.max(0.6, rig.size) * (1 + 0.16 * empty);
-  const toothRate = geom.teeth ? Math.max(payRate * perM, (cont.drag || 0) * perM * 1.2) : 0;
-  const slip = Math.max(payRate, (cont.drag || 0) * 1.2);
+  const payoutVel = payRate;
+  const toothRate = geom.teeth ? payoutVel * perM : 0;
+  const slip = Math.max(payoutVel, (cont.drag || 0) * 0.9);
   const dragVel = clamp(slip / 3.2, 0, 1.15);
   const single = clamp((36 - toothRate) / 16, 0, 1);
   const loopK = clamp((toothRate - 15) / 18, 0, 1);
@@ -2548,14 +2615,15 @@ export function updateAudio(dtRaw) {
     // Strouhal relation f_s ≈ 0.195 * v_air / d coupled with taut string tension sqrt(T):
     // In big-game tug-of-war, the upper air-span whips at ~2.8-5.4x the water-entry speed.
     const tensOver = clamp((Math.max(effTension, effLoadKg > 1.2 ? 0.44 + clamp((effLoadKg - 1.2) / 14, 0, 0.54) : 0) - 0.36) / 0.64, 0, 1);
+    const tensSing = singingLoadSqrt(effTension);
     const speedOver = clamp((Math.max(aeolianSpeed, line.aeolianFloor * 1.7) - 0.65) / 4.85, 0, 1);
-    const vAirEff = (0.40 + aeolianSpeed * (1.18 + 1.05 * tensOver)); // effective cross-flow velocity (m/s)
+    const vAirEff = (0.36 + aeolianSpeed * (1.10 + 1.02 * tensOver + 0.42 * tensSing)); // effective cross-flow velocity (m/s)
     const dEffMm = clamp(diamMm * 0.72 + 0.11, 0.17, 0.58);       // boundary-layer effective cylinder diameter
     const fStrouhal = 0.195 * (vAirEff * 1000) / dEffMm;          // Hz (0.195 * v / d)
-    const fString = (255 + 430 * Math.sqrt(clamp(effTension, 0.1, 1.15)) + 310 * speedOver) * clamp(0.28 / dEffMm, 0.78, 1.22);
+    const fString = (225 + 275 * tensSing + 355 * Math.sqrt(clamp(effTension, 0.1, 1.15)) + 320 * speedOver) * clamp(0.28 / dEffMm, 0.78, 1.22);
     const physicalPitch = clamp((fStrouhal * 0.34 + fString * 0.66) * dopplerK, 260, 1320);
     const fTarget = clamp(
-      baseAeolianPitch * 0.72 + physicalPitch * 0.28 + headshakePulse * 110 + (accLine > 0 ? Math.min(95, accLine * 30) : Math.max(-85, accLine * 18)),
+      baseAeolianPitch * (0.76 - tensSing * 0.10) + physicalPitch * (0.24 + tensSing * 0.10) + headshakePulse * 110 + (accLine > 0 ? Math.min(95, accLine * 30) : Math.max(-85, accLine * 18)),
       260, 1320
     );
 
@@ -2579,7 +2647,7 @@ export function updateAudio(dtRaw) {
     safeTarget(ae.gSub.gain, isTaiPole ? 0.32 : 0.20, now, 0.12, 0.25);
 
     const rawLevel = wantAeolian
-      ? clamp(Math.pow(speedOver, 0.88) * (0.30 + 0.70 * tensOver) * (0.92 + headshakeBurst * 0.18) + line.aeolianFloor * 0.28, 0, 1.15)
+      ? clamp(Math.pow(speedOver, 0.88) * (0.22 + 0.58 * tensOver + 0.20 * tensSing) * (0.92 + headshakeBurst * 0.18) + line.aeolianFloor * 0.28, 0, 1.15)
       : 0;
     const modeBoost = isTaiPole ? 1.28 : 1.04;
     const targetGain = wantAeolian ? clamp(0.116 * rawLevel * modeBoost * (1 - reversalDip * 0.18), 0, 0.19) : 0;
@@ -2612,11 +2680,13 @@ export function updateAudio(dtRaw) {
      Low-Q (0.85-1.15) hollow carbon mandrel resonance + wind-shear hum with ZERO pitch warble. */
   if (cont.sing > 0.52 || nodes.sing) {
     const sing = ensure('sing', buildSingNode);
-    const sf = clamp(220 + cont.sing * 250, 200, 600);
-    safeTarget(sing.fMandrel.frequency, clamp(165 + cont.sing * 115, 160, 310), now, 0.14, 195);
+    const singRise = singingLoadSqrt(cont.sing);
+    const humBed = smooth01((cont.sing - 0.38) / 0.18);
+    const sf = clamp(205 + humBed * 38 + singRise * 335, 200, 620);
+    safeTarget(sing.fMandrel.frequency, clamp(158 + humBed * 34 + singRise * 118, 155, 320), now, 0.14, 195);
     safeTarget(sing.f.frequency, sf, now, 0.14, 320);
-    safeTarget(sing.f2.frequency, sf * 2.55, now, 0.14, 820);
-    fadeNode('sing', sing.g, cont.sing > 0.52 ? 0.13 * Math.min(1, (cont.sing - 0.52) / 0.38) : 0, 0.16);
+    safeTarget(sing.f2.frequency, sf * (2.18 + singRise * 0.62), now, 0.14, 820);
+    fadeNode('sing', sing.g, cont.sing > 0.42 ? (0.032 + singRise * 0.108) * Math.min(1, humBed * 0.68 + singRise * 0.88 + 0.16) : 0, 0.16);
   }
 
   /* Carbon-fiber blank deep-arc micro-stick-slip creak & guide-wrap thread tension ticks */

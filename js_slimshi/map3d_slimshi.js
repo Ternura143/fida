@@ -342,8 +342,12 @@ function ensureMap3DStyles() {
     flex: none;
   }
   .m3d-pin.is-open .m3d-badge {
-    background: radial-gradient(circle at 36% 35%, #49a58d, #235c4e);
-    box-shadow: 0 0 0 1px rgba(212, 172, 92, .75), 0 0 8px rgba(62, 168, 140, .45);
+    background: radial-gradient(circle at 36% 35%, #6ad4b4, #1e6a56);
+    box-shadow: 0 0 0 1px rgba(232, 196, 118, .88), 0 0 12px rgba(90, 210, 168, .62), 0 0 22px rgba(232, 180, 92, .28);
+  }
+  .m3d-pin.is-open .m3d-pin-dot {
+    background: #f0c46a;
+    box-shadow: 0 0 10px rgba(240, 196, 106, .95), 0 0 18px rgba(62, 180, 150, .45);
   }
   .m3d-pin.is-open .m3d-badge::after {
     content: '';
@@ -651,14 +655,27 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 sunDir = normalize(uSunDir);
 
-  /* Gently animated silk ripples on inland streams/lakes & slow pelagic swell on eastern sea */
+  /* Channel-aligned silk flow: inland streams streak along the local slope (Poiseuille
+     channel), eastern sea keeps a slower pelagic swell. Specular then reads as moving water. */
   if (waterMask > 0.01) {
     vec2 wp = vWorldPos.xz;
-    float w1 = vnoise2(wp * 3.1 + vec2(uTime * 0.28, -uTime * 0.19));
-    float w2 = vnoise2(wp * 6.4 + vec2(-uTime * 0.22, uTime * 0.34));
-    float amp = mix(0.085, 0.12, eastChart);
-    vec3 wN = normalize(vec3((w1 - 0.5) * amp + (w2 - 0.5) * 0.05, 1.0, (w2 - 0.5) * amp - (w1 - 0.5) * 0.05));
-    N = normalize(mix(N, wN, waterMask * 0.84));
+    vec2 slope2 = vec2(-dx, -dz);
+    float slopeLen = length(slope2);
+    vec2 flowDir = slopeLen > 0.002 ? slope2 / slopeLen : vec2(0.92, 0.18);
+    flowDir = mix(flowDir, vec2(0.16, 0.98), eastChart);
+    float flowSpd = mix(1.18, 0.26, eastChart);
+    vec2 flowUv = wp * mix(5.6, 2.15, eastChart) - flowDir * uTime * flowSpd;
+    float w1 = vnoise2(flowUv);
+    float w2 = vnoise2(flowUv * 2.15 + vec2(1.7, -0.45));
+    float w3 = vnoise2(wp * 3.05 + vec2(uTime * 0.22, -uTime * 0.16));
+    float amp = mix(0.11, 0.09, eastChart);
+    float streak = (w1 - 0.5) * 0.72 + (w2 - 0.5) * 0.28;
+    vec3 wN = normalize(vec3(
+      flowDir.x * streak * amp + (w3 - 0.5) * 0.045,
+      1.0,
+      flowDir.y * streak * amp - (w3 - 0.5) * 0.045
+    ));
+    N = normalize(mix(N, wN, waterMask * mix(0.90, 0.62, eastChart)));
   }
 
   float ndl = max(dot(N, sunDir), 0.0);
@@ -722,6 +739,12 @@ void main() {
                     * smoothstep(0.28, 0.76, mistDrift)
                     * (1.0 - inlandWater * 0.52);
   inlandCol = mix(inlandCol, vec3(0.895, 0.835, 0.705), clamp(valleyBasin * 0.60, 0.0, 0.55));
+
+  /* Subtle mist wisps hugging mountain ridges (not just basins) */
+  float ridgeCrest = smoothstep(0.36, 0.64, h) * smoothstep(0.07, 0.30, slope) * (1.0 - eastChart * 0.88);
+  float ridgeWisp = vnoise2(vWorldPos.xz * 0.82 + vec2(-uTime * 0.045, uTime * 0.02));
+  float ridgeMist = ridgeCrest * smoothstep(0.40, 0.78, ridgeWisp) * (0.30 + 0.42 * (1.0 - ndl));
+  inlandCol = mix(inlandCol, vec3(0.91, 0.87, 0.77), clamp(ridgeMist * 0.46, 0.0, 0.36));
 
   /* ============================================================================
      2. EASTERN COAST & PELAGIC SEA (u >= 0.72): Antique Deep-Sea Nautical Chart
@@ -795,16 +818,16 @@ void main() {
   /* Seamless West-to-East scroll -> nautical chart fusion around u = 0.72 */
   vec3 col = mix(inlandCol, eastCol, eastChart);
 
-  /* Restrained water surface specular glint & grazing sky sheen */
+  /* Crisp channel specular: tight anisotropic glints on inland streams, softer gilt on the sea */
   vec3 H = normalize(sunDir + V);
   if (waterMask > 0.01) {
     float fres = pow(1.0 - max(dot(N, V), 0.0), 4.2);
-    float specTight = pow(max(dot(N, H), 0.0), 110.0);
-    float specSoft  = pow(max(dot(N, H), 0.0), 24.0);
-    vec3 glintTint = mix(vec3(0.88, 0.82, 0.68), vec3(0.68, 0.54, 0.28), eastChart);
-    vec3 fresTint  = mix(vec3(0.66, 0.70, 0.66), vec3(0.04, 0.11, 0.20), eastChart);
-    col += glintTint * (specTight * 0.42 + specSoft * 0.08) * waterMask;
-    col = mix(col, fresTint, fres * 0.22 * waterMask);
+    float specTight = pow(max(dot(N, H), 0.0), mix(72.0, 130.0, eastChart));
+    float specSoft  = pow(max(dot(N, H), 0.0), mix(16.0, 28.0, eastChart));
+    vec3 glintTint = mix(vec3(0.94, 0.90, 0.78), vec3(0.68, 0.54, 0.28), eastChart);
+    vec3 fresTint  = mix(vec3(0.70, 0.76, 0.72), vec3(0.04, 0.11, 0.20), eastChart);
+    col += glintTint * (specTight * mix(0.62, 0.38, eastChart) + specSoft * 0.10) * waterMask;
+    col = mix(col, fresTint, fres * mix(0.28, 0.20, eastChart) * waterMask);
   }
 
   /* Subtle warm lantern illumination around the currently selected fishing spot */
@@ -898,10 +921,14 @@ varying vec3 vN;
 varying vec3 vV;
 void main() {
   float edgeSoft = pow(abs(dot(normalize(vN), normalize(vV))), 0.85);
-  float vFade = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.65);
-  float shimmer = 0.86 + 0.14 * sin(vUv.y * 18.0 - uTime * 3.4);
-  vec3 col = mix(uColorA, uColorB, vUv.y) * shimmer;
-  gl_FragColor = vec4(col, vFade * edgeSoft * uAlpha);
+  float vFade = smoothstep(0.0, 0.10, vUv.y) * pow(1.0 - vUv.y, 1.55);
+  float shimmer = 0.82 + 0.18 * sin(vUv.y * 18.0 - uTime * 3.4);
+  float pulse = 0.88 + 0.12 * sin(uTime * 2.55);
+  float hearth = exp(-pow(vUv.y - 0.06, 2.0) * 22.0);
+  vec3 warm = mix(uColorA, vec3(1.0, 0.78, 0.42), 0.28 + 0.22 * sin(uTime * 1.85));
+  vec3 col = mix(warm, uColorB, vUv.y) * shimmer * pulse;
+  col += vec3(1.0, 0.82, 0.48) * hearth * 0.55;
+  gl_FragColor = vec4(col, vFade * edgeSoft * uAlpha * pulse);
 }
 `;
 
@@ -1204,6 +1231,7 @@ export function createMap3D({
 
   /* ---------- Dedicated WebGLRenderer & resource registry ---------- */
   const ownedTextures = new Set();
+  let disposed = false;
   let renderer = null;
   try {
     renderer = new THREE.WebGLRenderer({
@@ -1245,6 +1273,11 @@ export function createMap3D({
 
   function loadDedicatedTex(url, { srgb = true, repeat = null, onDone = null } = {}) {
     const tex = trackTex(texLoader.load(url, (loaded) => {
+      if (disposed) {
+        try { loaded.dispose(); } catch (_) { /* already gone */ }
+        ownedTextures.delete(loaded);
+        return;
+      }
       loaded.needsUpdate = true;
       if (onDone) onDone(loaded);
     }));
@@ -1403,7 +1436,11 @@ export function createMap3D({
     { x:  0.6, y: 0.28, z: -2.1, sx: 3.5, sy: 0.66, spd: 0.16, op: 0.22, ph: 5.0 },
     { x:  2.6, y: 0.26, z: -0.9, sx: 3.1, sy: 0.62, spd: 0.14, op: 0.20, ph: 3.4 },
     { x: -1.3, y: 0.36, z: -2.8, sx: 3.6, sy: 0.74, spd: 0.11, op: 0.28, ph: 0.9 },
-    { x: -3.2, y: 0.28, z:  1.6, sx: 3.3, sy: 0.64, spd: 0.14, op: 0.22, ph: 2.1 }
+    { x: -3.2, y: 0.28, z:  1.6, sx: 3.3, sy: 0.64, spd: 0.14, op: 0.22, ph: 2.1 },
+    { x: -6.8, y: 0.78, z: -3.6, sx: 2.8, sy: 0.42, spd: 0.07, op: 0.22, ph: 1.1 },
+    { x: -5.6, y: 0.70, z: -2.2, sx: 2.4, sy: 0.38, spd: 0.08, op: 0.18, ph: 3.3 },
+    { x: -7.2, y: 0.62, z: -0.4, sx: 2.6, sy: 0.36, spd: 0.06, op: 0.16, ph: 4.8 },
+    { x: -4.8, y: 0.58, z: -3.8, sx: 2.2, sy: 0.34, spd: 0.09, op: 0.15, ph: 2.4 }
   ];
   const mistPlaneGeo = new THREE.PlaneGeometry(1, 1);
   for (const cfg of mistConfigs) {
@@ -1460,6 +1497,8 @@ export function createMap3D({
   rippleGeo.rotateX(-Math.PI * 0.5);
   const pillarGeo = new THREE.CylinderGeometry(0.045, 0.125, 1.05, 20, 1, true);
   pillarGeo.translate(0, 0.525, 0);
+  const glowDiscGeo = new THREE.CircleGeometry(0.46, 20);
+  glowDiscGeo.rotateX(-Math.PI * 0.5);
   const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.35, 12);
   hitGeo.translate(0, 0.50, 0);
   const hitInvisibleMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -1556,6 +1595,19 @@ export function createMap3D({
     pillar.renderOrder = 3;
     anchor.add(pillar);
 
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xf2c46a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const glow = new THREE.Mesh(glowDiscGeo, glowMat);
+    glow.position.y = 0.016;
+    glow.renderOrder = 1;
+    glow.frustumCulled = false;
+    anchor.add(glow);
+
     const hit = new THREE.Mesh(hitGeo, hitInvisibleMat);
     hit.userData.spotId = sp.id;
     anchor.add(hit);
@@ -1611,6 +1663,8 @@ export function createMap3D({
       ripMat2,
       pillar,
       beaconMat,
+      glow,
+      glowMat,
       pillarScale: 0.25,
       departPing: 0,
       btn,
@@ -1643,7 +1697,6 @@ export function createMap3D({
     : (SPOTS[0] ? SPOTS[0].id : 'reservoir');
   let hoveredId = null;
   let departing = false;
-  let disposed = false;
   let everMounted = false;
 
   let viewW = 960;
@@ -1697,22 +1750,24 @@ export function createMap3D({
       rec.badge.textContent = isZh ? '钓' : '✦';
       rec.discMat.color.setHex(0xf2be5c);
       rec.discMat.emissive.setHex(0xb3352a);
-      rec.discMat.emissiveIntensity = 0.75;
+      rec.discMat.emissiveIntensity = 1.15;
       rec.finial.visible = true;
       rec.finialMat.color.setHex(0xffdf9a);
       rec.finialMat.emissive.setHex(0xd43f2f);
+      rec.finialMat.emissiveIntensity = 1.05;
       rec.beaconMat.uniforms.uColorA.value.setHex(0xd43b2c);
       rec.beaconMat.uniforms.uColorB.value.setHex(0xfbe094);
     } else if (rec.open) {
       rec.badge.innerHTML = '<i class="m3d-badge-core"></i>';
-      rec.discMat.color.setHex(0xcfa352);
-      rec.discMat.emissive.setHex(0x1f6b58);
-      rec.discMat.emissiveIntensity = 0.45;
+      rec.discMat.color.setHex(0xe0b45c);
+      rec.discMat.emissive.setHex(0xc48a32);
+      rec.discMat.emissiveIntensity = 0.85;
       rec.finial.visible = true;
-      rec.finialMat.color.setHex(0x88e2c4);
-      rec.finialMat.emissive.setHex(0x1f6b58);
-      rec.beaconMat.uniforms.uColorA.value.setHex(0x2d9c82);
-      rec.beaconMat.uniforms.uColorB.value.setHex(0xe8c97a);
+      rec.finialMat.color.setHex(0xffe4a8);
+      rec.finialMat.emissive.setHex(0xe8a84a);
+      rec.finialMat.emissiveIntensity = 0.92;
+      rec.beaconMat.uniforms.uColorA.value.setHex(0xe8a24a);
+      rec.beaconMat.uniforms.uColorB.value.setHex(0xffe6a8);
     } else {
       rec.badge.innerHTML = lockSvgMarkup;
       rec.discMat.color.setHex(0x8a7248);
@@ -2139,7 +2194,16 @@ export function createMap3D({
       rec.pillarScale = mDamp(rec.pillarScale, targetPillar, 9.5, dt);
       rec.pillar.scale.set(isSel ? 1.04 : 0.70, Math.max(0.02, rec.pillarScale), isSel ? 1.04 : 0.70);
       rec.beaconMat.uniforms.uTime.value = elapsed;
-      rec.beaconMat.uniforms.uAlpha.value = isSel ? 0.70 : (rec.open ? (isHov ? 0.38 : 0.20) : 0.05);
+      rec.beaconMat.uniforms.uAlpha.value = isSel ? 0.82 : (rec.open ? (isHov ? 0.52 : 0.34) : 0.05);
+      if (rec.glowMat) {
+        if (rec.open) {
+          rec.glowMat.color.setHex(isSel ? 0xf6c464 : 0xe8b45a);
+          rec.glowMat.opacity = (isSel ? 0.46 : 0.24) * (0.78 + 0.22 * Math.sin(elapsed * 2.15 + rec.wx));
+          rec.glow.scale.setScalar(isSel ? 1.18 : 0.94);
+        } else {
+          rec.glowMat.opacity = 0;
+        }
+      }
 
       if (rec.finial.visible) {
         rec.finial.rotation.y = elapsed * (isSel ? 1.7 : 0.85);
@@ -2309,30 +2373,42 @@ export function createMap3D({
 
     const geometries = new Set();
     const materials = new Set();
+    const TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap', 'displacementMap', 'envMap'];
     scene.traverse((obj) => {
       if (obj.geometry) geometries.add(obj.geometry);
-      if (obj.material) {
-        if (Array.isArray(obj.material)) {
-          for (const m of obj.material) if (m) materials.add(m);
-        } else {
-          materials.add(obj.material);
+      const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+      for (const m of mats) {
+        if (!m) continue;
+        materials.add(m);
+        for (const k of TEX_KEYS) {
+          const t = m[k];
+          if (t && t.isTexture) ownedTextures.add(t);
         }
       }
     });
-    for (const g of geometries) g.dispose();
-    for (const m of materials) m.dispose();
-    for (const t of ownedTextures) t.dispose();
+    for (const g of geometries) { try { g.dispose(); } catch (_) { /* already released */ } }
+    for (const m of materials) { try { m.dispose(); } catch (_) { /* already released */ } }
+    for (const t of ownedTextures) { try { t.dispose(); } catch (_) { /* already released */ } }
     ownedTextures.clear();
     cpuHeightGrid = null;
+    try { scene.clear(); } catch (_) { /* three r152+ */ }
 
     if (renderer) {
       try {
+        renderer.setAnimationLoop(null);
         if (renderer.renderLists) renderer.renderLists.dispose();
         renderer.dispose();
         renderer.forceContextLoss();
       } catch (_) { /* context already released */ }
       renderer = null;
     }
+    canvas.width = 1;
+    canvas.height = 1;
+    canvas.style.filter = '';
+    while (pinsLayer.firstChild) pinsLayer.removeChild(pinsLayer.firstChild);
+    spotRecords.clear();
+    hitMeshes.length = 0;
+    mistClouds.length = 0;
   }
 
   window.addEventListener('pagehide', dispose);

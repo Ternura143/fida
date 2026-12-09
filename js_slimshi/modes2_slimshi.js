@@ -22,8 +22,11 @@ import { customCutoutAlphaTex } from './customtex_slimshi.js';
 const UP = new THREE.Vector3(0, 1, 0);
 /* how far a fly fisher's line hand travels in one strip (an arm's length, near enough) */
 const STRIP_LEN = 0.42;
-const W = Array.from({ length: 24 }, () => new THREE.Vector3());
+const W = Array.from({ length: 32 }, () => new THREE.Vector3());
 const WQ = new THREE.Quaternion();          // scratch for the frame clamp
+/* Traveling U-loop nose radius: tight sweet-spot ~0.28 m, open/late ~0.52 m */
+const FLY_LOOP_R_MIN = 0.28;
+const FLY_LOOP_R_MAX = 0.52;
 
 /* Selectable first-person hold & slack presets for fly and ice fishing:
    - profile.settings.flyHold:  'natural' (default, lower-right comfort zone) | 'compact' | 'classic'
@@ -255,6 +258,8 @@ export function createFlyMode(game) {
   R.pitch = 0.28; R.yaw = 0;
   R.flyPos = new THREE.Vector3();
   R.drag = 0; R.mendT = 0; R.dragMode = 0;
+  R.loopR = 0.40; R.mendAmp = 0; R.mendWaveS = 0;
+  R.mendAxis = new THREE.Vector3(1, 0, 0);
   R.tension = 0;
   R.stripPool = 0; R.slackExtra = 0.002;
   const slackDown = new THREE.Vector3(0, -1, 0);
@@ -470,7 +475,16 @@ export function createFlyMode(game) {
       if (wet) {
         // floating line: its velocity relaxes toward the current under it
         v.y = 0;
-        if (flow && spot.flowAt && spot.heightFn(p[i].x, p[i].z) < wy - 0.03) { const f = spot.flowAt(p[i].x, p[i].z); v.multiplyScalar(0.8); v.x += f.x * dt * 0.2; v.z += f.y * dt * 0.2; }
+        if (flow && spot.flowAt && spot.heightFn(p[i].x, p[i].z) < wy - 0.03) {
+          const f = spot.flowAt(p[i].x, p[i].z);
+          /* Parabolic Poiseuille/channel shear: mid-stream (fast) water drags the
+             floating belly downstream harder than bankside water, bowing a downstream U. */
+          const fSpd = Math.hypot(f.x, f.y);
+          const shear = 0.30 + 0.58 * clamp(fSpd / 1.15, 0, 1);
+          v.multiplyScalar(0.78);
+          v.x += f.x * dt * shear;
+          v.z += f.y * dt * shear;
+        }
         else v.multiplyScalar(0.6);
       } else v.multiplyScalar(airDrag);
       q[i].copy(p[i]);
@@ -522,7 +536,8 @@ export function createFlyMode(game) {
   R.reset = () => {
     R.headDir = null; R.headPitch = 0; R.mouthPos = null; R.roll = 0; R.rollSide = 0;
     if (R.rise && R.rise.model) releaseHookedFish(game, R.rise.model);
-    R.state = 'ready'; R.L = 1.65; R.casts = 0; R.loopH = 0.6; R.shoot = 0; R.ropeInit = false;
+    R.state = 'ready'; R.L = 1.65; R.casts = 0; R.loopH = 0.6; R.loopR = 0.40; R.shoot = 0; R.ropeInit = false;
+    R.mendAmp = 0; R.mendWaveS = 0; R.mendT = 0;
     R.rise = null; R.dragMode = 0; R.stripPool = 0; R.slackExtra = 0.002; R.sweetSpot = 0; R.inSweetSpot = false; R.risePulse = 0;
     R._retrievePull = 0; R._sweetCued = false; trailPrimed = false; buttPrimed = false;
     silkRibbon.visible = false; tipHalo.visible = false; flyMeniscus.visible = false;
@@ -555,26 +570,54 @@ export function createFlyMode(game) {
     // the rod leg aims a little up behind on the back cast and level in front on the forward cast
     const lift = dir < 0 ? 0.22 : -0.03;
     const legDir = W[4].copy(fwd).multiplyScalar(dir * Math.cos(lift)).addScaledVector(UP, Math.sin(lift)).normalize();
-    // the fly leg sits below the rod leg on the back cast, above it on the forward cast
-    const off = W[5].copy(UP).addScaledVector(legDir, -legDir.y).normalize().multiplyScalar(dir < 0 ? -R.loopH : R.loopH);
+    // Unit offset in the loop plane (perpendicular to the rod leg). Backcast: fly leg below;
+    // forward delivery: fly (upper) leg rolls over the stationary rod (lower) leg.
+    const offHat = W[5].copy(UP).addScaledVector(legDir, -legDir.y);
+    if (offHat.lengthSq() < 1e-8) offHat.set(0, 1, 0); else offHat.normalize();
+    if (dir < 0) offHat.multiplyScalar(-1);
+    /* True traveling U-loop nose radius: 0.28–0.52 m. Sweet-spot timing tightens the
+       rolling 鞭梢环; late/open casts keep a fat loop. Unrolling itself conserves
+       momentum by shrinking the nose as fly-leg mass peels onto the rod leg. */
+    const gradeR = R.lastGrade === 'great' ? FLY_LOOP_R_MIN
+      : R.lastGrade === 'good' ? 0.36
+      : R.lastGrade === 'late' ? 0.48
+      : R.lastGrade === 'early' ? 0.42
+      : R.lastGrade === 'drop' ? FLY_LOOP_R_MAX
+      : clamp((R.loopR || (R.loopH || 0.6) * 0.5), FLY_LOOP_R_MIN, FLY_LOOP_R_MAX);
+    const unrollTight = dir > 0
+      ? (0.16 + (R.lastGrade === 'great' ? 0.12 : R.lastGrade === 'good' ? 0.06 : 0))
+      : 0.05;
+    const r = clamp(gradeR * (1 - unrollTight * u), FLY_LOOP_R_MIN, FLY_LOOP_R_MAX);
+    R.loopR = r;
+    R.loopH = r * 2;
     const front = u * R.L;
-    const r = R.loopH / 2;
+    const turn = Math.PI * r;
     for (let i = 1; i < N; i++) {
       const sArc = (i / (N - 1)) * R.L;
       const tgt = W[6];
-      if (sArc <= front) tgt.copy(tip).addScaledVector(legDir, sArc);
-      else {
+      if (sArc <= front) {
+        tgt.copy(tip).addScaledVector(legDir, sArc);
+      } else {
         const over = sArc - front;
-        const turn = Math.PI * r;
         if (over < turn) {
           const a = over / r;
-          tgt.copy(tip).addScaledVector(legDir, front + Math.sin(a) * r).addScaledVector(off, (1 - Math.cos(a)) / 2);
-        } else tgt.copy(tip).addScaledVector(legDir, front - (over - turn)).addScaledVector(off, 1);
+          tgt.copy(tip).addScaledVector(legDir, front + Math.sin(a) * r).addScaledVector(offHat, r * (1 - Math.cos(a)));
+        } else {
+          tgt.copy(tip).addScaledVector(legDir, front - (over - turn)).addScaledVector(offHat, r * 2);
+        }
       }
       // held too long behind: the straight line sags
       if (u >= 1 && dir < 0) tgt.y -= Math.min(R.overT, 1.5) ** 2 * 1.2 * (i / (N - 1));
-      // the part already in the loop's rod leg follows tightly; the fly leg lags as it is dragged
-      const k = sArc <= front ? 22 : 9;
+      // Forward delivery: leader + dry fly stay slightly elevated until the traveling
+      // nose reaches them, so they land last (轻落水面) instead of slapping as a parabola.
+      if (dir > 0 && sArc > R.L * 0.88) {
+        const tail = (sArc / R.L - 0.88) / 0.12;
+        if (sArc > front + turn * 0.35 || u < 0.94) tgt.y += (0.09 + r * 0.16) * (1 - u) * tail;
+      }
+      // Traveling-wave stiffness: rod leg already laid (stiff), nose follows, fly leg lags
+      const inRod = sArc <= front;
+      const inNose = !inRod && sArc <= front + turn;
+      const k = inRod ? 26 : inNose ? 16 : 7.4;
       q[i].copy(p[i]);
       p[i].lerp(tgt, 1 - Math.exp(-k * dt));
       const wy = water.heightAt(p[i].x, p[i].z, game.time);
@@ -641,11 +684,11 @@ export function createFlyMode(game) {
       if (inp.released) {
         // release timing sets the forward loop and how much line it can shoot
         let gain, q;
-        if (u < 0.75) { gain = -0.3; q = 'early'; R.loopH = 0.12; }
-        else if (u < 1) { gain = 1.4; q = 'good'; R.loopH = 0.7; }
-        else if (R.overT < 0.35) { gain = 2.4; q = 'great'; R.loopH = 0.45; }
-        else if (R.overT < 0.8) { gain = 0.6; q = 'late'; R.loopH = 1.1; }
-        else { gain = -1; q = 'drop'; R.loopH = 1.3; }
+        if (u < 0.75) { gain = -0.3; q = 'early'; R.loopR = 0.42; R.loopH = 0.84; }
+        else if (u < 1) { gain = 1.4; q = 'good'; R.loopR = 0.36; R.loopH = 0.72; }
+        else if (R.overT < 0.35) { gain = 2.4; q = 'great'; R.loopR = FLY_LOOP_R_MIN; R.loopH = 0.56; }
+        else if (R.overT < 0.8) { gain = 0.6; q = 'late'; R.loopR = 0.48; R.loopH = 0.96; }
+        else { gain = -1; q = 'drop'; R.loopR = FLY_LOOP_R_MAX; R.loopH = 1.04; }
         if (q !== 'drop' || !R.dropped) grade(q);
         R.lastGrade = q;
         if (q === 'great') fightSfx.zip(0.35 + R.L / 50);
@@ -666,10 +709,47 @@ export function createFlyMode(game) {
       if (inp.pressed) startStroke('back');
       else if (u >= 1) { R.state = 'settle'; R.settleT = 0; }
     } else if (R.state === 'settle') {
-      // the unrolled line falls to the water, the fly last
+      // Traveling turnover: rod-leg lays first, leader+dry fly kiss the film last (轻落水面)
       R.settleT += dt;
       pitchT = 0.12;
-      stepRope(dt, tip, null, { g: 7, airDrag: 0.97 });
+      const fwdS = fwdDir();
+      const waveSpd = 9.4 + (R.lastGrade === 'great' ? 2.2 : R.lastGrade === 'good' ? 1.0 : 0);
+      const waveS = Math.min(R.L + 0.62, R.settleT * waveSpd);
+      const flyKindSettle = profile.fly || 'dry';
+      const flyDelay = flyKindSettle === 'dry' ? 0.48 : flyKindSettle === 'nymph' ? 0.20 : 0.06;
+      const segS = R.L / (N - 1);
+      p[0].copy(rod.tipRing || tip);
+      for (let i = 1; i < N; i++) {
+        const sArc = (i / (N - 1)) * R.L;
+        const isFly = i === N - 1;
+        const delay = isFly ? flyDelay : Math.max(0, (sArc - R.L * 0.86) / Math.max(0.08, R.L * 0.14)) * flyDelay * 0.6;
+        const laid = clamp((waveS - sArc - delay) / 0.92, 0, 1);
+        const laidS = laid * laid * (3 - 2 * laid);
+        const along = sArc * (0.96 + 0.03 * laidS);
+        W[24].copy(tip).addScaledVector(fwdS, along);
+        const wyS = water.heightAt(W[24].x, W[24].z, game.time);
+        const gyS = spot.heightFn(W[24].x, W[24].z);
+        const surfS = Math.max(wyS, gyS + 0.02);
+        const airH = (1 - laidS) * (0.20 + (R.loopR || 0.36) * (1 - sArc / Math.max(0.2, R.L)));
+        W[24].y = surfS + airH;
+        const kS = 5.2 + laidS * 14;
+        q[i].copy(p[i]);
+        p[i].lerp(W[24], 1 - Math.exp(-kS * dt));
+        if (laidS > 0.55) p[i].y = Math.max(surfS, p[i].y);
+      }
+      for (let pass = 0; pass < 4; pass++) {
+        for (let i = 0; i < N - 1; i++) {
+          const d = W[2].subVectors(p[i + 1], p[i]);
+          const len = d.length() || 1e-6;
+          if (len <= segS) continue;
+          const diff = (len - segS) / len;
+          const wa = i === 0 ? 0 : 0.5;
+          p[i].addScaledVector(d, diff * (wa / (wa + 0.5)));
+          p[i + 1].addScaledVector(d, -diff * (0.5 / (wa + 0.5)));
+        }
+        p[0].copy(rod.tipRing || tip);
+      }
+      tube.set(p, cam.position);
       if (inp.pressed) startStroke('back');
       else {
         const end = p[N - 1];
@@ -720,12 +800,17 @@ export function createFlyMode(game) {
       if (!reelingDrift && ((inp.rightPressed && !R._mendKeyConsumed) || keyMend)) {
         const add = Math.min(R.L * 0.3 - R.slack, R.L * 0.12 + 0.6);
         R.slack += Math.max(0, add);
-        for (let i = 2; i < N - 1; i++) {
-          const w = Math.sin(Math.PI * i / (N - 1));
-          p[i].addScaledVector(flowDir, -(0.5 + R.L * 0.07) * w);
-          p[i].y += 0.08 * w;
+        /* Seed an upstream U near the rod; the traveling wave then flips the downstream
+           belly as it propagates toward the fly (RMB / K 翻线防拖漂). */
+        for (let i = 2; i < Math.min(9, N - 1); i++) {
+          const w = Math.sin(Math.PI * i / (N - 1)) * 0.28;
+          p[i].addScaledVector(flowDir, -(0.14 + R.L * 0.014) * w);
+          p[i].y += 0.055 * w;
         }
-        R.mendT = 0.35; sfx.whoosh(0.2); fightSfx.zip(0.12);
+        R.mendAmp = 0.52 + R.L * 0.07;
+        R.mendWaveS = 0;
+        R.mendAxis.copy(flowDir);
+        R.mendT = 0.62; sfx.whoosh(0.2); fightSfx.zip(0.12);
         water.addRipple(mid.x, mid.z, clamp(0.28 + R.L * 0.022, 0.30, 0.78));
         if (R.rise && R.rise.phase === 'up' && Math.random() < 0.35) { removeRise(true); bus.emit('cast-grade', 'spook'); }
         else bus.emit('cast-grade', 'mend');
@@ -733,6 +818,25 @@ export function createFlyMode(game) {
       if (game.input && game.input.rightReleased) R._mendKeyConsumed = false;
       R.mendT = Math.max(0, R.mendT - dt);
       if (R.mendT > 0) pitchT = 0.6;
+      if ((R.mendAmp || 0) > 0.004) {
+        const axis = R.mendAxis;
+        R.mendWaveS = (R.mendWaveS || 0) + dt * (7.6 + R.L * 0.38);
+        const sWave = R.mendWaveS;
+        const width = 0.88 + R.L * 0.036;
+        const inv2w = 1 / (2 * width * width);
+        for (let i = 2; i < N - 1; i++) {
+          const s = (i / (N - 1)) * R.L;
+          const ds = s - sWave;
+          const env = Math.exp(-ds * ds * inv2w);
+          if (env < 0.012) continue;
+          const uArc = Math.sin(Math.PI * i / (N - 1));
+          const kick = R.mendAmp * env * uArc;
+          p[i].x -= axis.x * kick * dt * 9.4;
+          p[i].z -= axis.z * kick * dt * 9.4;
+          p[i].y += 0.09 * env * uArc * Math.max(0, 1 - sWave / Math.max(0.5, R.L));
+        }
+        R.mendAmp *= Math.exp(-dt * 2.35);
+      }
       const dragT = clamp(1 - R.slack / (0.035 * R.L + 0.15), 0, 1);
       R.drag = damp(R.drag, reelingDrift ? 1 : dragT, reelingDrift ? 10 : 4, dt);
       const swing = W[11].subVectors(tip, R.flyPos).setY(0);

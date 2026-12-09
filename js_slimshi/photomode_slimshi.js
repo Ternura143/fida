@@ -256,6 +256,7 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
   const revealMixU = (isReveal && game.reveal && game.reveal.pass && game.reveal.pass.mixMat) ? game.reveal.pass.mixMat.uniforms : null;
   const savedRevealDim = revealMixU && revealMixU.uDim ? revealMixU.uDim.value : null;
   if (revealMixU && revealMixU.uDim) revealMixU.uDim.value = 1.0;
+  const blobUrls = new Set();
 
   let swimSaved = null;
   if (isSwim && game.camera) {
@@ -268,13 +269,26 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
       on: true,
       update(dt, inp) {
         const sdt = Math.min(Math.max(dt || 0.016, 0.001), 0.05);
+        const keys = inp && inp.keys;
+        const keyYaw = ((keys && (keys.has('KeyA') || keys.has('ArrowLeft'))) ? 1 : 0) - ((keys && (keys.has('KeyD') || keys.has('ArrowRight'))) ? 1 : 0);
+        const keyPitch = ((keys && (keys.has('KeyW') || keys.has('ArrowUp'))) ? 1 : 0) - ((keys && (keys.has('KeyS') || keys.has('ArrowDown'))) ? 1 : 0);
+        const keyZoom = ((keys && (keys.has('KeyE') || keys.has('Equal') || keys.has('NumpadAdd'))) ? -1 : 0) + ((keys && (keys.has('KeyQ') || keys.has('Minus') || keys.has('NumpadSubtract'))) ? 1 : 0);
         if (inp && (inp.down || inp.right)) {
           yawT -= (inp.dx || 0) * 0.0042;
           pitchT = clamp(pitchT - (inp.dy || 0) * 0.0038, -1.22, 1.22);
         }
+        if (keyYaw) yawT += keyYaw * sdt * 1.28;
+        if (keyPitch) pitchT = clamp(pitchT + keyPitch * sdt * 0.96, -1.22, 1.22);
         if (inp && inp.wheel) fovT = clamp(fovT + inp.wheel * 2.4, 22, 75);
+        if (keyZoom) fovT = clamp(fovT + keyZoom * sdt * 32, 22, 75);
         swimSaved.yaw = damp(swimSaved.yaw, yawT, 16, sdt);
         swimSaved.pitch = damp(swimSaved.pitch, pitchT, 16, sdt);
+        const floorY = game.spot && typeof game.spot.heightFn === 'function' ? game.spot.heightFn(swimSaved.pos.x, swimSaved.pos.z) : -1e9;
+        const waterY = game.water && typeof game.water.heightAt === 'function' ? game.water.heightAt(swimSaved.pos.x, swimSaved.pos.z, game.time || 0) : -1e9;
+        const deckY = game.spot && game.spot.boat && game.spot.angler && Number.isFinite(game.spot.angler.y)
+          ? game.spot.angler.y - 1.58
+          : -1e9;
+        swimSaved.pos.y = Math.max(swimSaved.pos.y, floorY + 0.08, waterY + 0.08, deckY + 0.08);
         cam.position.copy(swimSaved.pos);
         cam.rotation.set(swimSaved.pitch, swimSaved.yaw, 0, 'YXZ');
         cam.fov = damp(cam.fov, fovT, 12, sdt);
@@ -295,8 +309,9 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
   const flashEl = document.createElement('div'); flashEl.className = 'fida-pm-flash';
   const topHint = document.createElement('div'); topHint.className = 'fida-pm-top';
   const dockEl = document.createElement('div'); dockEl.className = 'fida-pm-dock';
-  for (const ev of ['pointerdown', 'pointermove', 'mousedown', 'touchstart', 'touchmove', 'wheel', 'click']) {
-    dockEl.addEventListener(ev, (e) => e.stopPropagation());
+  const stopDockEvent = (e) => e.stopPropagation();
+  for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchmove', 'touchend', 'wheel', 'click']) {
+    dockEl.addEventListener(ev, stopDockEvent);
   }
   rootEl.append(tintEl, frameEl, flashEl, topHint, dockEl);
   document.body.appendChild(rootEl);
@@ -308,7 +323,9 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
     const flt = PM_FILTERS.find((f) => f.id === state.filter) || PM_FILTERS[0];
     if (glCanvas) glCanvas.style.filter = flt.css;
     tintEl.style.background = flt.wash ? `radial-gradient(circle at 50% 50%, ${flt.lift || 'transparent'} 20%, ${flt.wash} 100%)` : 'none';
-    topHint.textContent = z ? '📸 纪念摄影棚 · 拖拽旋转 3D 视角 · 滚轮缩放 · Esc 退出' : '📸 3D Photo Studio · Drag to Orbit · Scroll to Zoom · Esc';
+    topHint.textContent = z
+      ? '📸 纪念摄影棚 · 拖拽/触控旋转 · WASD/方向键微调 · 滚轮/QE 缩放 · Esc 退出'
+      : '📸 3D Photo Studio · Drag/Touch Orbit · WASD/Arrows Nudge · Scroll/QE Zoom · Esc';
 
     frameEl.className = `fida-pm-frame f-${state.frame}`;
     if (state.frame === 'raw') {
@@ -375,6 +392,7 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
             if (!blob) return;
             const blobUrl = URL.createObjectURL(blob);
             state.lastDataUrl = blobUrl;
+            blobUrls.add(blobUrl);
             window.__fidaLastPhotoUrl = blobUrl;
             const a = document.createElement('a');
             a.href = blobUrl; a.download = `fida-photo-${meta.slug}-${Date.now()}.png`;
@@ -423,9 +441,14 @@ export function openPhotoMode({ game, ui, context = null } = {}) {
       game.camera.fov = swimSaved.fov; game.camera.updateProjectionMatrix(); game.camera.updateMatrixWorld();
     }
     game.uiBlock = savedUiBlock;
-    game.uiBlockAq = isAquarium ? false : savedUiBlockAq;
+    game.uiBlockAq = savedUiBlockAq;
+    blobUrls.forEach((url) => {
+      try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+    });
+    blobUrls.clear();
     rootEl.remove();
     if (activeSession === api) activeSession = null;
+    if (typeof window !== 'undefined' && window.__fidaPhotoStudio === api) window.__fidaPhotoStudio = null;
   }
 
   window.addEventListener('keydown', onKeyDown, true);

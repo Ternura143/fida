@@ -765,11 +765,13 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
   .mp .pin:focus { outline: none; }
   .mp .pin:focus-visible .mp-stamp { transform: scale(1.14); }
   .mp .mp-halo { opacity: 0; transition: opacity .3s ease; }
+  .mp .pin:not(.locked) .mp-halo { opacity: .72; stroke: #e0b45c; }
   .mp .pin.on .mp-halo { opacity: 1; }
   .mp .pin.on .mp-ring2 { stroke: #ad8743; stroke-width: 1.5; }
   .mp .pin.on .mp-outer { opacity: 0.85; }
   .mp .mp-outer { opacity: 0; transition: opacity .25s ease; }
   .mp .pin:focus-visible .mp-outer { opacity: 0.85; }
+  .mp .pin:not(.locked) .mp-dot { filter: drop-shadow(0 0 3.2px rgba(232, 164, 72, .85)); }
   /* label type lives here, scoped above the game's own '.pin text' rule */
   .mp .pin .mp-name { font-family: 'Noto Serif SC', 'Songti SC', Georgia, serif; font-size: 15px; fill: #25241c; }
   .mp .pin .mp-sub { font-family: 'ZCOOL XiaoWei', Georgia, serif; font-size: 8.2px; fill: #5b5443; }
@@ -779,16 +781,22 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
   .mp .mp-lab { transition: opacity .25s ease; }
   .mp .pin:hover .mp-name { fill: #000; }
   .mp .mp-shine { opacity: 0; stroke-dasharray: 2.2 3.1; transition: opacity .35s ease; }
+  .mp .pin:not(.locked) .mp-shine { opacity: .55; }
   .mp .pin.on .mp-shine { opacity: .95; animation: mpSpin 16s linear infinite; }
+  .mp .pin:not(.locked) .mp-halo { animation: mpBreathe 3.2s ease-in-out infinite; }
   .mp .pin.on .mp-halo { animation: mpBreathe 2.8s ease-in-out infinite; }
   .mp .mp-ping { fill: none; stroke: #ad8743; animation: mpPing .9s cubic-bezier(.15,.7,.3,1) forwards; pointer-events: none; }
   .mp .mp-rip { animation: mpShimmer 6s ease-in-out infinite; }
-  .mp .mp-flow { animation: mpFlow 3.2s linear infinite; }
+  .mp .mp-flow { animation: mpFlow 2.4s linear infinite; }
+  .mp .mp-flow-spec { animation: mpFlowSpec 1.6s linear infinite; }
+  .mp .mp-ridge-mist { animation: mpMistDrift 14s ease-in-out infinite; }
   @keyframes mpSpin { to { transform: rotate(360deg); } }
   @keyframes mpBreathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
   @keyframes mpPing { from { r: 11px; stroke-width: 1.6px; opacity: .95; } to { r: 34px; stroke-width: .2px; opacity: 0; } }
   @keyframes mpShimmer { 0%, 100% { opacity: .12; transform: translateX(-1.2px); } 50% { opacity: .62; transform: translateX(1.2px); } }
   @keyframes mpFlow { to { stroke-dashoffset: -36; } }
+  @keyframes mpFlowSpec { to { stroke-dashoffset: -22; } }
+  @keyframes mpMistDrift { 0%, 100% { opacity: .16; transform: translateX(-6px); } 50% { opacity: .34; transform: translateX(8px); } }
   @keyframes mpRise { from { opacity: 0; transform: translateY(-16px); } 60% { opacity: 1; } to { opacity: 1; transform: none; } }
   @keyframes mpPop { from { transform: scale(.4); } 70% { transform: scale(1.12); } to { transform: scale(1); } }
   @keyframes mpFade { from { opacity: 0; } to { opacity: 1; } }
@@ -800,7 +808,7 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
   .mp.mp-intro.mp-s-pins .pin .mp-stamp { animation: mpPop .7s cubic-bezier(.2,.9,.25,1.2) both; animation-delay: var(--d); }
   .mp.mp-intro.mp-s-notes .mp-notes { animation: mpFade 1.2s ease both; }
   @media (prefers-reduced-motion: reduce) {
-    .mp .mp-rip, .mp .mp-flow, .mp .pin.on .mp-shine, .mp .pin.on .mp-halo { animation: none; }
+    .mp .mp-rip, .mp .mp-flow, .mp .mp-flow-spec, .mp .mp-ridge-mist, .mp .pin.on .mp-shine, .mp .pin.on .mp-halo, .mp .pin:not(.locked) .mp-halo { animation: none; }
   }
   `;
   root.append(style);
@@ -1018,6 +1026,8 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
     g.append(el('path', { d: ribbon, fill: '#7eaaab', stroke: '#47676a', 'stroke-width': 0.4, 'stroke-linejoin': 'round' }));
     g.append(el('path', { d: center, class: 'mp-flow', fill: 'none', stroke: '#dcf0e8', 'stroke-width': 0.7, 'stroke-linecap': 'round', opacity: 0.9,
       'stroke-dasharray': '5 13' }));
+    g.append(el('path', { d: center, class: 'mp-flow-spec', fill: 'none', stroke: '#fff8e4', 'stroke-width': 0.45, 'stroke-linecap': 'round', opacity: 0.72,
+      'stroke-dasharray': '2.2 18' }));
     // a fall where the stream drops off the col: two ink ticks across the water
     const fi = Math.floor(P.length * 0.42), fa = P[fi], fb = P[fi + 1];
     if (fa && fb) {
@@ -1650,7 +1660,7 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
   // live layer: shimmer and flow lifted out of the static plate
   const liveG = el('g', { class: 'mp-live', fill: 'none', 'pointer-events': 'none' });
   lpClip.append(liveG);
-  for (const n of [...scene.querySelectorAll('.mp-rip, .mp-flow')]) liveG.append(n);
+  for (const n of [...scene.querySelectorAll('.mp-rip, .mp-flow, .mp-flow-spec')]) liveG.append(n);
 
   // a slow glint of light on the sea, clipped to the water
   const seaClip = el('clipPath', { id: 'mp-seaclip' });
@@ -1662,6 +1672,20 @@ export function createMapArt({ SPOTS, spotOpen, lang, onPick, intro = true }) {
   glintMove.append(glint);
   glintG.append(glintMove);
   lpClip.append(glintG);
+
+  // ridge mist wisps hugging the NW peaks (宣纸留白), kept off the live water layer
+  {
+    const mistG = el('g', { class: 'mp-ridge-mists', 'pointer-events': 'none' });
+    lpClip.append(mistG);
+    const ridgePuffs = [[12, 11, 46, 16], [20, 16, 38, 13], [8, 22, 32, 12], [28, 10, 30, 11]];
+    for (const [mx, my, rx, ry] of ridgePuffs) {
+      mistG.append(el('ellipse', {
+        class: 'mp-ridge-mist',
+        cx: f1(MX(mx)), cy: f1(MY(my)), rx, ry,
+        fill: 'url(#mp-glint)', opacity: 0.22
+      }));
+    }
+  }
 
   // cloud shadows: soft gradient puffs, no filters, drifting east on the wind
   const cloudG = el('g', { class: 'mp-clouds', 'pointer-events': 'none' });
