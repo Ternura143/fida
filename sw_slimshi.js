@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'fida-slimshi-v18';
+const CACHE_VERSION = 'fida-slimshi-v19';
 const CODE_CACHE = `${CACHE_VERSION}-code`;
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 

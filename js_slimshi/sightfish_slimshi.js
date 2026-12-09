@@ -2192,13 +2192,14 @@ export function createSightFishing(game) {
                 a.ignoreUntil = now + rand(7.5, 12.5);
                 a.dartAt = now;
                 a.dartSide = Math.random() < 0.5 ? -1 : 1;
-                const turnAway = a.heading + Math.PI * (0.72 + rand(-0.2, 0.2)) * a.dartSide;
+                const turnAway = a.heading + Math.PI * (0.8 + rand(-0.15, 0.15)) * a.dartSide;
                 a.fleeGoal.set(a.pos.x + Math.sin(turnAway) * 4.2, 0, a.pos.z + Math.cos(turnAway) * 4.2);
-                if (w && typeof w.addRipple === 'function' && a.subDepth < 0.95) {
-                  w.addRipple(a.pos.x, a.pos.z, a.isVeteran ? 0.24 : 0.16);
-                }
-                if (game && game.fx && game.fx.splash && a.subDepth < 0.42) {
-                  game.fx.splash(a.pos.x, a.pos.z, 0.14);
+                if (a.subDepth < 0.95) {
+                  if (w && typeof w.addRipple === 'function') w.addRipple(a.pos.x, a.pos.z, a.isVeteran ? 0.28 : 0.22);
+                  if (a.subDepth < 0.45) {
+                    if (game && game.fx && game.fx.splash) game.fx.splash(a.pos.x, a.pos.z, 0.15);
+                    if (sfx && sfx.splash) sfx.splash(0.15);
+                  }
                 }
                 if (baitInfo.modeId === 'fly' || baitInfo.modeId === 'lure') {
                   bus.emit('cast-grade', 'refuse');
@@ -2328,7 +2329,16 @@ export function createSightFishing(game) {
 
       // Subtle pitch toward vertical motion
       const vy = (a.pos.y - prevY) / Math.max(stepDt, 1e-3);
-      const wantPitch = clamp(vy * 0.32, -0.42, 0.48);
+      let wantPitch = clamp(vy * 0.32, -0.42, 0.48);
+      
+      if (a.state === 'stalk' && a.inspectT > 0 && baitInfo) {
+        const dyB = baitInfo.pos.y - a.pos.y;
+        const dxB = baitInfo.pos.x - a.pos.x;
+        const dzB = baitInfo.pos.z - a.pos.z;
+        const distHoriz = Math.max(0.1, Math.hypot(dxB, dzB));
+        wantPitch = clamp(Math.atan2(dyB, distHoriz), -0.24, 0.24);
+      }
+
       a.pitch = damp(a.pitch, wantPitch, 6.0, stepDt);
 
       const wasVis = a.fish.group.visible;

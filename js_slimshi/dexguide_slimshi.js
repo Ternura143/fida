@@ -2313,19 +2313,43 @@ export function createDexGuide(game, ui) {
     if (specScene) return;
     specScene = new THREE.Scene();
     specScene.background = new THREE.Color(0xedf5fa);
-    specCam = new THREE.PerspectiveCamera(32, 360 / 280, 0.05, 20);
+    specCam = new THREE.PerspectiveCamera(32, 360 / 280, 0.035, 20);
     specPivot = new THREE.Group();
     specScene.add(specPivot);
-    const key = new THREE.DirectionalLight(0xfffaf0, 2.2);
-    key.position.set(1.8, 2.4, 2.6);
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.82, 0.96, 0.11, 48),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xf6fbff,
+        roughness: 0.62,
+        metalness: 0.02,
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.16
+      })
+    );
+    pedestal.position.y = -0.74;
+    specScene.add(pedestal);
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.96, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x7d94a8,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false
+      })
+    );
+    shadow.rotation.x = -Math.PI * 0.5;
+    shadow.position.y = -0.682;
+    specScene.add(shadow);
+    const key = new THREE.DirectionalLight(0xfff1de, 2.55);
+    key.position.set(2.1, 2.75, 2.85);
     specScene.add(key);
-    const fill = new THREE.DirectionalLight(0xcce8f8, 1.15);
-    fill.position.set(-2.0, 0.6, 1.8);
+    const fill = new THREE.DirectionalLight(0xd7e9ff, 1.18);
+    fill.position.set(-2.2, 0.85, 2.05);
     specScene.add(fill);
-    const rim = new THREE.DirectionalLight(0x9ee6d4, 0.9);
-    rim.position.set(0, -1.6, -2.2);
+    const rim = new THREE.DirectionalLight(0x86d8ff, 1.28);
+    rim.position.set(-1.45, 0.38, -2.85);
     specScene.add(rim);
-    specScene.add(new THREE.HemisphereLight(0xf6fbff, 0x8fb2c9, 0.95));
+    specScene.add(new THREE.HemisphereLight(0xf8fcff, 0x89a6bc, 0.98));
   }
 
   function mountSpecimen3D(artBox, sp, zh, customBuilder = null) {
@@ -2356,10 +2380,14 @@ export function createDexGuide(game, ui) {
     let yaw = 0.42;
     let pitch = 0.12;
     let camDist = 1.65;
+    let baseCamDist = camDist;
+    let modelRadius = 0.4;
     let dragId = null;
     let lastX = 0, lastY = 0;
-    let lastRenderAt = 0;
     let dragRafPending = false;
+    let velYaw = 0;
+    let lastDragTs = 0;
+    let lastLoopTs = 0;
     const token = ++specBuildToken;
 
     const loaderWrap = elH('div', { class: 'dg-art-loader' });
@@ -2384,7 +2412,10 @@ export function createDexGuide(game, ui) {
       if (specFish.swim) specFish.swim(tSec, { speed: 0.38 });
       specPivot.rotation.set(pitch, yaw, 0);
       specCam.position.set(0, 0.02, camDist);
+      specCam.near = THREE.MathUtils.clamp(camDist - modelRadius * 1.9, 0.018, Math.max(0.22, camDist * 0.74));
+      specCam.far = Math.max(specCam.near + 4.5, camDist + modelRadius * 5.2);
       specCam.lookAt(0, 0, 0);
+      specCam.updateProjectionMatrix();
 
       if (auxRenderer) {
         if (auxRenderer.domElement.width !== W || auxRenderer.domElement.height !== H) {
@@ -2437,16 +2468,26 @@ export function createDexGuide(game, ui) {
       dragId = e.pointerId;
       lastX = e.clientX;
       lastY = e.clientY;
+      lastDragTs = Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now();
+      velYaw = 0;
       if (cvs.setPointerCapture) {
         try { cvs.setPointerCapture(dragId); } catch (_) {}
       }
     };
     const onMove = (e) => {
       if (dragId == null || e.pointerId !== dragId) return;
-      yaw += (e.clientX - lastX) * 0.013;
-      pitch = Math.max(-0.55, Math.min(0.55, pitch + (e.clientY - lastY) * 0.009));
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      const nextYaw = dx * 0.013;
+      const nextPitch = dy * 0.009;
+      yaw += nextYaw;
+      pitch = Math.max(-0.55, Math.min(0.55, pitch + nextPitch));
       lastX = e.clientX;
       lastY = e.clientY;
+      const stamp = Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now();
+      const dt = Math.max(0.008, (stamp - (lastDragTs || stamp)) * 0.001);
+      lastDragTs = stamp;
+      velYaw = THREE.MathUtils.lerp(velYaw, nextYaw / dt, 0.42);
       scheduleDragRender();
     };
     const onUp = (e) => {
@@ -2455,12 +2496,33 @@ export function createDexGuide(game, ui) {
         dragId = null;
       }
     };
+    const onWheel = (e) => {
+      if (!specFish) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = THREE.MathUtils.clamp(e.deltaY, -160, 160);
+      const nextDist = camDist * (1 + delta * 0.00105);
+      camDist = THREE.MathUtils.clamp(nextDist, baseCamDist * 0.72, baseCamDist * 1.48);
+      scheduleDragRender();
+    };
+    const onReset = () => {
+      if (!specFish) return;
+      yaw = 0.42;
+      pitch = 0.12;
+      camDist = baseCamDist;
+      velYaw = 0;
+      scheduleDragRender();
+    };
     cvs.addEventListener('pointerdown', onDown);
+    cvs.addEventListener('wheel', onWheel, { passive: false });
+    cvs.addEventListener('dblclick', onReset);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     specCleanupDrag = () => {
       cvs.removeEventListener('pointerdown', onDown);
+      cvs.removeEventListener('wheel', onWheel);
+      cvs.removeEventListener('dblclick', onReset);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -2475,7 +2537,7 @@ export function createDexGuide(game, ui) {
       try {
         const built = customBuilder
           ? customBuilder()
-          : buildFish((sp && sp.look) || 'crucian', { detail: 0.65 });
+          : buildFish((sp && sp.look) || 'crucian', { detail: (profile?.settings?.quality === 'low' ? 0.65 : 1.0) });
         specFish = built;
         if (!customBuilder) {
           built.group.position.set(0, 0, 0);
@@ -2488,7 +2550,10 @@ export function createDexGuide(game, ui) {
         const ctr = box.getCenter(new THREE.Vector3());
         built.group.position.sub(ctr);
         const maxSpan = Math.max(0.16, sz.x, sz.y * 1.35, sz.z);
-        camDist = Math.max(0.42, maxSpan * 1.62);
+        modelRadius = Math.max(0.22, sz.length() * 0.34, maxSpan * 0.52);
+        baseCamDist = Math.max(0.42, maxSpan * 1.62);
+        camDist = baseCamDist;
+        velYaw = 0;
         renderOnce(performance.now());
       } catch (err) {
         console.warn('dex 3d specimen failed:', err);
@@ -2512,9 +2577,16 @@ export function createDexGuide(game, ui) {
 
       const loop = (ts) => {
         if (token !== specBuildToken || !cvs.isConnected) return;
-        if (dragId == null && ts - lastRenderAt >= 45) {
-          yaw += 0.022;
-          lastRenderAt = ts;
+        const dt = lastLoopTs ? Math.max(0.001, Math.min(0.05, (ts - lastLoopTs) * 0.001)) : (1 / 60);
+        lastLoopTs = ts;
+        if (dragId == null) {
+          if (Math.abs(velYaw) > 0.002) {
+            yaw += velYaw * dt;
+            velYaw *= Math.exp(-dt * 5.2);
+            if (Math.abs(velYaw) < 0.002) velYaw = 0;
+          } else {
+            yaw += 0.49 * dt;
+          }
           renderOnce(ts);
         }
         specRaf = requestAnimationFrame(loop);
@@ -2579,7 +2651,7 @@ export function createDexGuide(game, ui) {
     }
 
     if (curioId === 'lurker') {
-      const built = buildFish('giant', { detail: 0.65 });
+      const built = buildFish('giant', { detail: (profile?.settings?.quality === 'low' ? 0.65 : 1.0) });
       built.group.rotation.set(0, Math.PI * 0.5, 0);
       built.group.traverse((o) => {
         if (o.isMesh && o.material && o.material.color) {

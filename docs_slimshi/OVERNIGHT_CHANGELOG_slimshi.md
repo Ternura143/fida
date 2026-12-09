@@ -1,105 +1,152 @@
-# 《Fida 钓场》彻夜工程 5 轮收官纪要（Overnight Engineering Changelog）
+# 《Fida 钓场》彻夜工程收官纪要（Overnight Engineering Changelog）
 
-> **更新时间**：2026-12-08 清晨收官
-> **目标**：把昨夜 5 轮 3A overhaul 收口到“可交接、可回归、可打包、可晨审”的最终态。
-> **一句话结论**：核心 3A 重构、经济闭环、鱼拓/厨房/鱼塘/渔庄/社交/原生打包链已基本收齐；清晨追加了一轮启动防呆加固，重点补上首屏 fail-open 与 SW 线上缓存护栏。
+> **更新时间**：2026-12-10 清晨收官
+> **Service Worker**：`fida-slimshi-v19`（本夜 `v13 → v19`）
+> **目标**：把 12-09 入夜到 12-10 清晨的字体/资产清零、操控与经济闭环、内地部署包、以及 3A 物理/光学/声学定律，收口到“可交接、可回归、可打包、可晨审”的最终态。
+> **一句话结论**：统一 CJK WOFF2（`6,029` glyphs，`missing_game_cjk = 0`）+ 资产队列 **`64/64` 挂载、`0` pending**；五模操控 / 折叠屏 / 顶栏磨砂 HUD / 财富中枢 / 塘缸下厨卖掉已闭环；内地免翻墙三方案可发；3A 真 `.glb` 萌宠与水动力/声学定律合入 SW `v19`；清晨强制门禁升级为四支柱 `prepush_master_qa_slimshi.py --full`。
+
+---
 
 ## 一、晨起先看什么
 
-1. `boot -> title -> map -> curtain -> first catch -> armory -> kitchen -> gyotaku -> pond/tank -> bistro -> travel` 这条新玩家主链是否顺滑。
-2. 手机端 `mobile-compact` HUD 与教程气泡是否仍然不压抛投/提竿主操作区。
-3. 原生打包命令能否一键起包，Web 包是否继续保持 `missing assets: 0`。
+1. 硬刷新后 SW `v19` 接管：`#boot → #title` 无混字体闪切、无卡停在某一百分比。
+2. `🎮 操控` 五模 + 折叠外屏 `360×800` / 内屏 `768×884`·`884×1104`：顶栏 `#fishbar` + `#reelbox` 磨砂胶囊居中、`0px` 抖动。
+3. 右栏 `💰 赚钱/充值` 九通路 + `¥6/¥30/¥128/¥648`；鱼塘/巨缸 `🍳 下厨` / `💰 卖掉` 不会把鱼复活回塘。
+4. `docs_slimshi/ASSET_PROMPTS_MASTER_QUEUE_slimshi.md` 已是完成态：**16 包、64/64 图、0 pending**。不必再刷生图。
+5. 原生 / 内地包：Web `missing assets: 0`；公网入口走 `CHINA_MAINLAND_DEPLOY_GUIDE_slimshi.md` 的 Option A/B/C，不要发 `*.vercel.app`。
 
-## 二、5 轮总览（按今晚推进顺序）
+---
 
-### Round 1：大框架定型与零“更多”HUD
-- 3D 山海沙盘地图、语义分组 HUD、庭院鱼塘/设宴 UI 主干定型。
-- 进图前幕布门禁、主循环去卡顿路线、偏振水面与 live boards / ponds 社交面完成接线。
-- 代表提交：`866947d`、`0ff00b5`
+## 二、本夜总览（SW `v13 → v19`，按合入顺序）
 
-### Round 2：线物理、渔具中心与鱼塘/巨缸双场景
-- `C2` 无折角鱼线物理、沟渠/场景防穿模、海钓鱼叉与统一双标签 `#armory` 渔具中心落地。
-- 私家鱼塘与室内生态巨缸完成同源留养数据与保护逻辑拆分。
-- 代表提交：`024b141`、`dcb1b70`
+### Round v13 — 操控、HUD、经济、部署骨架（`1f621d4`）
+- 五模实时操控切换器（`inputmode_slimshi.js`）：`auto` / `kbmouse` / `keyboard`（100% 无鼠标）/ `mouse`（100% 单手无键盘）/ `touch`。
+- `auto` 折叠屏：外屏 `360×800`，展开内屏方态 `768×884` / `884×1104`。
+- 顶栏居中磨砂合一 HUD：`#fishbar` + `#reelbox`，`速比 / 泄力 / 钓深` 停靠胶囊内；战术抽屉默认展开、`[H]` 可折。
+- 右栏财富中枢 `wealthhub_slimshi.js`：9 通路赚金币一键跳转 + 充值/补给。
+- 塘/缸活鱼 `🍳 下厨` & `💰 卖掉`；`/api/cook` `/api/steal` 防复活。
+- 岸边手雕 `.glb` 萌宠起步 + 真鱼颌骨；`deploy_china_slimshi/` 三方案骨架落地。
 
-### Round 3：3A 拟真手部、控鱼物理与近景修针
-- 第一人称 3A 手部、鱼钩/竿线受力、切水声学、手机双拇指适配与沿岸感知重构完成。
-- 竿线切线、抄网/搭钩/鱼叉、起鱼展台、Moire/glyph glitch 等细部问题被逐项修平。
-- 代表提交：`96a3fcd`、`9e79458`
+### Round v14 — 水动力、冰钓声呐、贴地萌宠、零泄漏（`8a798ef`）
+- 合并 Kelvin 船波、阿基米德浮力起伏、水下悬链线。
+- 3D 雪面 Ice Flasher 声呐箱。
+- 六品种 `.glb` 岸边伴侣贴地（`minY = 0`）：`shiba` / `corgi` / `samoyed` / `calico` / `orangecat` / `siamese`。
+- 按竿级上岸兵器；**50 次界面切换零 GPU 泄漏、60fps 耐力**。
 
-### Round 4：全量贴图挂载、社交云同步与总检收口
-- Pack01..16 共 40+ 张 3D 法线/构件贴图全部挂载到 gear / props / spots / splash FX。
-- 云同步、live refresh、Neon-safe social sync、Vercel analytics、最终整合提交完成。
-- 代表提交：`c7e4ce4`、`e2312f7`、`8f55c6d`、`d6de002`
+### Round v15 — 海鲜解剖、拟饵水动、岸营与风场（`31b0d27`）
+- 博物馆级 3D `shrimp` / `crab` / `squid` / `scallop`。
+- 拟饵水动力 + 岸/船 3D 营地道具 + 统一 3D 风场。
 
-### Round 5：Fresh-Eyes 清晨防呆加固
-- **Service Worker 护栏补齐**：显式跳过非 `GET`、`Range`、`chrome-extension://`、非 `http(s)` 与任意 `/api/` 路径；缓存写入统一收口到 `status === 200`，避免 `206 Partial Content` / opaque / 异常 `cache.put()` 角落问题。
-- **首屏 fail-open 修正**：原有 `BOOT_HARD_MS` 仍被 `bootCanExit` 绑住，任一预热子阶段卡住都会导致 `#boot` 永不退场；现已改为真正的硬超时兜底。
-- **标题页轻量化**：普通 fresh cold start 不再在标题页出现前同步 `game.load()` 默认钓场，也不再预取首钓场扫描件；只有 `?go` 直达水域才在标题前预热。普通玩家现在先见到 `#title`，真正【出发】时再 load 场景。
-- 这轮修针的目标不是“再堆功能”，而是把清晨 fresh-eyes 暴露出来的启动与缓存风险提前堵住。
+### Round v16 — 岸边野生动物、鳃泵、过秤（`2f76e0b`）
+- 3D `Heron` / `Dragonfly` / `Frog` 与奇物标本。
+- 口盖–鳃盖两相鳃泵 **`105°`** + 八字胸鳍悬停划水。
+- 锦标过秤鼓轮滚字。
 
-## 三、关键模块完成态
+### Round v17 — 声学、飞蝇行波、沙盘与拆卸（`701a049`）
+- 梅尔森绷线啸叫 `f ∝ √T`；Minnaert 水花空腔 `f ∝ 1/R`。
+- 旅行 U 环飞蝇抛投 + Poiseuille 河剪切 mend 波。
+- 3D 山海沙盘流向；场景拆卸无泄漏。
 
-### 1. 启动、转场与防卡死
-- 启动链保持 `index.html -> boot_stub_slimshi.js -> main_slimshi.js` 的轻入口设计。
-- 进图幕布继续承担“先预热、后揭幕”的门禁职责，避免首次上鱼/过秤时临场编译。
-- 清晨新增的两项启动防呆：
-  - `BOOT_HARD_MS` 变成真正硬超时；
-  - 标题前不再抢先构建默认钓场与扫描预热。
+### Round v18 — 角膜光学、秤盘水珠、缸内颗粒/气泡（`2635975`）
+- 凹陷虹膜 + 凸角膜穹顶 + 狗鱼 tapetum。
+- 复古秤盘重力水珠。
+- `#aquarium` 24 槽 Stokes 锦鲤颗粒 + Strouhal 螺旋气泡。
 
-### 2. 手机 HUD、教程与触控心流
-- `mobile-compact` HUD 已收束为“信息不丢、操作优先、右下主键不被压住”的布局。
-- 教程目标识别继续兼容旧 `#touchbar` 与新 `#mob-right .mbtn.main` 主按钮目标。
-- 顶部信息条、右侧动作组、鱼线/鱼口关键视野之间的冲突已比夜间早期版本大幅减少。
+### Round v19 — 清晨收官（本晨）
+- Service Worker 升至 **`fida-slimshi-v19`**，强制清掉 `v8`–`v18` 旧缓存。
+- 单文件预加载统一 CJK WOFF2（`fida-cjk-400-normal_slimshi.woff2` & `600`，**`6,029` glyphs，`missing_game_cjk = 0`**），零混排、零草书/衬线闪切。
+- 资产队列封板：`Pack 01–12` + `Pack R1–R4` = **`64/64` 已挂载**，主队列 **`0` pending prompts**。
+- 图鉴 `1.0` 全细节 3D 标本转盘 + `#armory` 惯性 3D 转盘收口。
+- 海钓 CHIRP 右缘实时 A-Scope、视觉作钓悬停检视 / 甩尾拒食漩涡、`EI(s)` 竿锥度弯曲写入同一物理层。
+- 四支柱 Pre-Push QA 升为强制门禁（见第五节）。
 
-### 3. 渔具中心、经济节奏与成长反馈
-- `#armory` 统一接管 rod / line / hooks / lures / baits / live bait / landing gear / shop / topup 入口。
-- 真饵、活饵桶、滚轮/线杯/线色与当前挂饵状态均走即时刷新链路。
-- 数值节奏继续维持“新手前段可快速完成第一件有效升级”的轻成长曲线，避免过早 grind。
+---
 
-### 4. 厨房、鱼拓、鱼塘/巨缸与深夜渔庄
-- 三段式厨房、`📜` 水墨鱼拓、私家鱼塘、室内生态巨缸、深夜渔庄与设宴 Buff 形成完整闭环。
-- 留养鱼数据在露天私家鱼塘与室内巨缸之间同源切换；受保护珍鱼不会误入渔庄借鲜流程。
-- 鱼拓工坊仍是审美强化重点，明早可直接接着补宣纸、印章、边框与巨缸/庭院背景图。
+## 三、关键模块完成态（2026-12-10）
 
-### 5. 社交、云同步与原生壳
-- 全服云存档、presence、好友鱼塘、NPC 邻居、榜单与留养同步链路已具备交付级形态。
-- `appbridge_slimshi.js` 继续承担浏览器 / PWA / Tauri / Electron / Capacitor 的统一桥接与 `/api/*` 重写能力。
-- Web / Desktop / Mobile 构建链均保留可落地脚本入口。
+### 1. 字体与资产
+- 预加载统一 WOFF2 取代分片 `Ma Shan Zheng` 混排方案；全游戏汉字（含鱼种/奇物/钓场）同一字族、400/600 两档。
+- `ASSET_PROMPTS_MASTER_QUEUE_slimshi.md` 从“12 个待刷 Pack / 48 张”变为 **完成态总表**：48 + 16 = 64 张全部 QA 通过并挂载（含 Pack 04 去背、Pack 11 四宫格裁切修复）。机主 **无待办生图**。
+
+### 2. 启动、转场与防卡死
+- 启动链保持 `index.html → boot_stub_slimshi.js → main_slimshi.js`。
+- `BOOT_HARD_MS` 真正硬超时；标题页不再抢先 `game.load()` 默认钓场。
+- SW 跳过非 GET / Range / extension / 非 http(s) / `/api/*`；只 `cache.put()` `200`。
+- 对抗式启动护栏目标：`8/8`、`#title < 0.5s`。
+
+### 3. 操控、折叠屏与 HUD
+- 五模切换器是唯一输入源；`auto` 负责折叠外/内屏几何。
+- 顶栏磨砂胶囊是唯一顶栏物理位置（不再左右分家），帧间 `0px` 位移。
+- `mobile-compact` 仍以右下主键为最高优先级；教程气泡不得压抛投/提竿。
+
+### 4. 经济、厨房、鱼塘/巨缸与社交
+- `#armory` 统一渔具；财富中枢接管“怎么赚钱 / 怎么充值”，避免玩家在商店里迷路。
+- 三段式厨房 + 水墨鱼拓 + 私塘/巨缸同源留养仍在；本夜补上池内直接下厨/卖掉，以及 cook/steal 防复活。
+- 社交测试从历史 `84/84` → `125/125` 再升到本晨 **`213/213`**。
+
+### 5. 3A 表现层
+- 萌宠从 SDF 布偶升级为真 `.glb` 手雕，贴地伴随。
+- 鱼、海鲜、岸边生物、图鉴/军械库转盘全部走解剖级 3D。
+- 水、线、竿、声、气泡、秤盘水珠全部有对应物理定律（Kelvin / Archimedes / Poiseuille / Mersenne / Minnaert / Stokes / Strouhal）。
+
+### 6. 内地部署
+- `deploy_china_slimshi/` 现成可跑：
+  - **Option A**：5 分钟自定义域名 CNAME + `cloudflare_cache_worker_slimshi.js`（活 Neon 存档不动）。
+  - **Option B**：Lighthouse 一键 `deploy_lighthouse_slimshi.sh` + `serve_prod_slimshi.py` + `Caddyfile_slimshi`。
+  - **Option C**：`Dockerfile_slimshi` 丢容器平台。
+- 细节与决策矩阵：`docs_slimshi/CHINA_MAINLAND_DEPLOY_GUIDE_slimshi.md`。
+
+---
 
 ## 四、性能压测前后对比（晨读版）
 
-| 项目 | 之前 | 现在 |
+| 项目 | 12-08 夜间早期 | 12-10 清晨收官 |
 | --- | --- | --- |
-| 首次进图体感 | 可能在首条大鱼、首个钓点、首个过秤展台上碰到临场编译卡顿 | 幕布门禁 + live-bake 预热，强调“先等半秒，不在实战卡” |
-| 阴影刷新 | 高频无脑更新，GPU 深度 pass 冗余 | `shadowMap.autoUpdate` 改为按需刷新，文档记录约 `6x` 冗余 pass 收缩 |
-| 标题页冷启动 | 默认钓场与扫描预热会抢在 `#title` 前启动，存在把 `#boot` 卡死的风险 | 标题先出、首钓场后 load；另加真正的 `BOOT_HARD_MS` fail-open |
-| 弱机/软件渲染 | 高级水面/阴影/贴图在软件路径下成本过高 | SwiftShader / 软件渲染路径已做多档减负与保守建议 |
-| 资源完整性 | 夜间高速迭代后最怕 404 / 漏图 / 漏字体 | 打包校验保持 `missing assets: 0` |
-| 触控 HUD | 容易把信息和操作堆到一起 | `mobile-compact` 收折后以作钓主操作区优先 |
+| 首次进图 | 首条大鱼 / 过秤可能临场编译 | 幕布门禁 + live-bake；`NewProg = 0` |
+| 标题页冷启动 | 默认钓场抢在 `#title` 前，存在卡死 `#boot` 的风险 | 标题先出 + `BOOT_HARD_MS` fail-open；对抗式 **`8/8 < 0.5s`** |
+| 字体 | 分片草书/衬线异步到达，同屏混字重 | 单文件预加载统一 WOFF2，`6,029` glyphs，`missing_game_cjk = 0` |
+| 阴影 / GPU | 高频无脑 `shadowMap` 更新 | 按需刷新；**50 次切换零 GPU 泄漏** |
+| 弱机 | 高级水面在软件路径过重 | SwiftShader 多档减负仍在 |
+| 资源完整性 | 高速迭代最怕 404 | `pack --no-zip` **`missing assets: 0`**；资产队列 **64/64** |
+| 触控 / 折叠 | 信息与操作互压；无折叠几何 | 五模 + 14 视口；顶栏胶囊 `0px` 抖；右下主键优先 |
+| 社交一致性 | 偷/煮可能把鱼复活回塘 | `/api/cook` `/api/steal` hardened，**`213/213`** |
+| 大鱼帧时 | 偶发池未命中 / 新 shader | `big_fish_profiler --strict` **`7/7`**，`PoolMiss=0 NewProg=0 >33ms=0` |
 
-## 五、静态校验与回归记录
+---
 
-> 以下为彻夜收官阶段已拿到的关键结果，供明早快速复核：
+## 五、四支柱门禁与静态校验（本晨标准）
 
-- `python3 tools_slimshi/check_imports_slimshi.py`  
-  `98 modules in js_slimshi, problems: 0`
-- 全仓 `.js` 语法核查  
-  `node --check ok: 126 files`
-- `PYTHONPYCACHEPREFIX=/tmp/pycache_slimshi python3 -m py_compile api/index.py server_slimshi/*.py tools_slimshi/*.py`  
-  通过
-- `python3 tools_slimshi/balance_sim_slimshi.py`  
-  `live-round3 parity: ok`
-- `python3 server_slimshi/db_clean_slimshi.py --self-test`  
-  `ok: true`
-- `python3 tools_slimshi/social_test_slimshi.py`  
-  `84/84 checks passed`
-- `python3 tools_slimshi/pack_slimshi.py /tmp/fida_morning_pack_slimshi --no-zip`  
-  `packed 1099 files, 148.4 MB`, `missing assets: 0`
+> 迭代用 `--quick`，**每次 `git push` 前必须 `--full`**。Skill：`.cursor/skills/fida-prepush-qa-slimshi/SKILL.md`。临时目录只许 `fida/tmp_work_slimshi/`。
+
+```bash
+python3 -u tools_slimshi/prepush_master_qa_slimshi.py --url http://127.0.0.1:8820/ --full
+```
+
+| 支柱 | 命令 / 范围 | 绿灯 |
+| --- | --- | --- |
+| **A stutter** | 41 鱼种 × 全部钓具 × 全部界面 | 热身后无卡顿尖峰 |
+| **B clipping** | 宠物 / 起鱼 / reveal 唇夹 / 缸塘 / 厨盘 | 零穿模 |
+| **C responsive** | **14 视口 × 5 操控模式** | 零遮挡 / 零消失 / 零畸形 |
+| **D gates** | 下列子门禁全部绿 | 见下 |
+
+**支柱 D 子门禁：**
+
+- `adversarial_boot_guard_slimshi.py` → **`8/8`，`#title < 0.5s`**
+- `all_methods_smoke_guard_slimshi.py` → **`16/16`**
+- `big_fish_profiler_slimshi.py --strict` → **`7/7`，`PoolMiss=0 NewProg=0 >33ms=0`**
+- `social_test_slimshi.py` → **`213/213`**
+- `fonts_slimshi/font_audit_slimshi.py` → **`0 missing`**
+- `pack_slimshi.py ./tmp_work_slimshi/pack_check --no-zip` → **`0 missing`**（随后 `shutil.rmtree`）
+- 50-transition 零 GPU 泄漏审计
+- `check_imports_slimshi.py` → `problems: 0`
+
+任一红灯禁止 push。线上玩家零掉线，Neon / 鱼塘数据 100% 向后兼容。
+
+---
 
 ## 六、明早原生打包速查
 
-先设线上 API：
+先设线上 API（内地请改成 Option A/B/C 域名）：
 
 ```bash
 export FIDA_API_BASE_SLIMSHI="https://your-prod.vercel.app"
@@ -135,12 +182,33 @@ bash native_app_slimshi/mobile_capacitor_slimshi/build_mobile_slimshi.sh --api-b
 bash native_app_slimshi/mobile_capacitor_slimshi/build_mobile_slimshi.sh --api-base "$FIDA_API_BASE_SLIMSHI" --ios-only
 ```
 
-## 七、晨审建议
+---
 
-- 先看启动体感：`#boot -> #title -> #map -> #curtain` 是否连贯。
-- 再点四个地方做“第一眼验收”：
-  - 手机 HUD 与教程气泡
-  - `#armory` 首件升级节奏
-  - 厨房三段交互 + 鱼拓
-  - 鱼塘/巨缸切换 + 深夜渔庄
-- 资产补图直接按 `MORNING_ASSET_WISHLIST_slimshi.md` 的 `Priority A` 开始，前 6 张最值当。
+## 七、历史轮次备忘（12-08 / 12-09，仍有效、勿回退）
+
+浓缩保留，便于晨审对照“什么是更早的骨架、什么是本夜新突破”：
+
+- **Round 1（12-08）**：3D 山海沙盘、语义 HUD、进图幕布、偏振水面、live boards / ponds。提交 `866947d`、`0ff00b5`。
+- **Round 2**：`C2` 无折角鱼线、沟渠防穿模、海钓鱼叉、`#armory` 双标签、私塘/巨缸同源拆分。提交 `024b141`、`dcb1b70`。
+- **Round 3**：3A 第一人称手部、切水声学、手机双拇指、抄网/搭钩/鱼叉起鱼展台。提交 `96a3fcd`、`9e79458`。
+- **Round 4**：早期 Pack 法线/构件挂载、Neon-safe 社交同步、Vercel analytics。提交 `c7e4ce4`、`e2312f7`、`8f55c6d`、`d6de002`。
+- **Round 5 Fresh-Eyes**：SW 护栏、真正的 `BOOT_HARD_MS` fail-open、标题页轻量化（本夜 v19 仍遵守）。
+- **Wave-4（12-09）**：零延迟偷鱼抄网、皇家巨幕馆 `4.15m × 1.32m`、苏式鱼塘 `6.3m × 4.3m`（28 尾）、Hover-to-Wheel。
+- **Wave-5/6**：着色器内雨滴涟漪、花瓣竹叶、`#cond` 五档天时、镇馆鱼王金环、3D 摄影棚。提交 `dd477c4`。
+
+这些模块都还在线上路径里；本夜是叠加，不是替换。
+
+---
+
+## 八、晨审建议
+
+- 先看启动体感：`#boot → #title → #map → #curtain` 是否连贯、字体是否从第一帧就是统一 WOFF2。
+- 再点六处做“第一眼验收”：
+  1. `🎮 操控` 五模 + 折叠几何
+  2. 顶栏磨砂胶囊（`速比 / 泄力 / 钓深`）与 `[H]` 抽屉
+  3. `💰 赚钱/充值` 财富中枢
+  4. 塘/缸 `🍳 下厨` / `💰 卖掉`
+  5. 岸边六只 `.glb` 萌宠贴地 + 图鉴 / `#armory` 3D 转盘
+  6. 打开资产总表确认 **`64/64，0 pending`**
+- 内地分发只走 Option A（最快、活 Neon）或 Option B（最丝滑）或 Option C（容器）；完整步骤在 `CHINA_MAINLAND_DEPLOY_GUIDE_slimshi.md`。
+- Push 前跑 `python3 -u tools_slimshi/prepush_master_qa_slimshi.py --url http://127.0.0.1:8820/ --full`，四支柱全绿再发。

@@ -2207,10 +2207,16 @@ function createStudio(renderer) {
       pointerId: null,
       dragX: 0,
       dragY: 0,
+      dragStamp: 0,
+      velYaw: 0,
+      velPitch: 0,
       move: null,
       up: null,
       frameId: 0,
       spinStamp: 0,
+      cruiseTimer: 0,
+      inertiaActive: false,
+      inertiaStamp: 0,
       resizeObserver: null
     };
 
@@ -2253,22 +2259,65 @@ function createStudio(renderer) {
       });
     }
 
-    function tick(ts) {
-      if (!canvas.isConnected || state.view !== '3d') {
+    function stopAnimator() {
+      if (state.frameId) {
+        window.cancelAnimationFrame(state.frameId);
         state.frameId = 0;
+      }
+      state.inertiaStamp = 0;
+    }
+
+    function clearCruiseTimer() {
+      if (state.cruiseTimer) {
+        clearTimeout(state.cruiseTimer);
+        state.cruiseTimer = 0;
+      }
+    }
+
+    function scheduleCruise() {
+      clearCruiseTimer();
+      if (!canvas.isConnected || state.view !== '3d' || state.pointerId != null || state.inertiaActive) return;
+      state.cruiseTimer = window.setTimeout(() => {
+        state.cruiseTimer = 0;
+        if (!canvas.isConnected || state.view !== '3d' || state.pointerId != null || state.inertiaActive) return;
+        state.yaw += 0.026;
+        state.spinStamp = performance.now();
+        paint();
+        scheduleCruise();
+      }, 70);
+    }
+
+    function tick(ts) {
+      if (!canvas.isConnected || state.view !== '3d' || !state.inertiaActive) {
+        state.inertiaActive = false;
+        state.frameId = 0;
+        state.inertiaStamp = 0;
         return;
       }
-      if (state.pointerId == null && (!state.spinStamp || ts - state.spinStamp >= 70)) {
-        state.yaw += 0.026;
-        state.spinStamp = ts;
-        paint();
+      const dt = state.inertiaStamp ? Math.max(1 / 120, Math.min(0.05, (ts - state.inertiaStamp) * 0.001)) : (1 / 60);
+      state.inertiaStamp = ts;
+      state.yaw += state.velYaw * dt;
+      state.pitch = Math.max(-0.55, Math.min(0.55, state.pitch + state.velPitch * dt));
+      const damping = Math.exp(-dt * 5.2);
+      state.velYaw *= damping;
+      state.velPitch *= damping;
+      paint();
+      if (Math.hypot(state.velYaw, state.velPitch) <= 0.002) {
+        state.velYaw = 0;
+        state.velPitch = 0;
+        state.inertiaActive = false;
+        state.frameId = 0;
+        state.inertiaStamp = 0;
+        scheduleCruise();
+        return;
       }
       state.frameId = window.requestAnimationFrame(tick);
     }
 
     function stopDragging() {
-      if (state.pointerId == null) return;
-      try { canvas.releasePointerCapture(state.pointerId); } catch (_) {}
+      if (state.pointerId != null) {
+        try { canvas.releasePointerCapture(state.pointerId); } catch (_) {}
+      }
       state.pointerId = null;
       if (state.move) window.removeEventListener('pointermove', state.move);
       if (state.up) {
@@ -2298,46 +2347,88 @@ function createStudio(renderer) {
         canvas.removeEventListener('wheel', onCanvasWheel);
         wheelBound = false;
       }
-      if (is3D && !state.frameId) {
-        state.spinStamp = 0;
-        state.frameId = window.requestAnimationFrame(tick);
-      } else if (!is3D && state.frameId) {
-        window.cancelAnimationFrame(state.frameId);
-        state.frameId = 0;
+      if (is3D) {
+        if (!state.inertiaActive && state.pointerId == null) scheduleCruise();
+      } else {
+        clearCruiseTimer();
+        state.inertiaActive = false;
+        state.velYaw = 0;
+        state.velPitch = 0;
+        stopAnimator();
       }
     };
 
-    canvas.addEventListener('pointerdown', (e) => {
+    function startInertia() {
+      clearCruiseTimer();
       if (state.view !== '3d') return;
+      if (Math.hypot(state.velYaw, state.velPitch) <= 0.002) {
+        state.velYaw = 0;
+        state.velPitch = 0;
+        state.inertiaActive = false;
+        stopAnimator();
+        scheduleCruise();
+        return;
+      }
+      state.inertiaActive = true;
+      state.inertiaStamp = 0;
+      if (!state.frameId) state.frameId = window.requestAnimationFrame(tick);
+    }
+
+    const onPointerDown = (e) => {
+      if (state.view !== '3d') return;
+      clearCruiseTimer();
+      state.inertiaActive = false;
+      state.velYaw = 0;
+      state.velPitch = 0;
+      stopAnimator();
       state.pointerId = e.pointerId;
       state.dragX = e.clientX;
       state.dragY = e.clientY;
+      state.dragStamp = Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now();
       canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
       state.move = (ev) => {
         if (state.pointerId == null || ev.pointerId !== state.pointerId) return;
         const dx = ev.clientX - state.dragX;
         const dy = ev.clientY - state.dragY;
+        const deltaYaw = dx * 0.012;
+        const deltaPitch = dy * 0.008;
         state.dragX = ev.clientX;
         state.dragY = ev.clientY;
-        state.yaw += dx * 0.012;
-        state.pitch = Math.max(-0.55, Math.min(0.55, state.pitch + dy * 0.008));
+        state.yaw += deltaYaw;
+        state.pitch = Math.max(-0.55, Math.min(0.55, state.pitch + deltaPitch));
+        const stamp = Number.isFinite(ev.timeStamp) ? ev.timeStamp : performance.now();
+        const dt = Math.max(0.008, (stamp - (state.dragStamp || stamp)) * 0.001);
+        state.dragStamp = stamp;
+        state.velYaw = THREE.MathUtils.lerp(state.velYaw, deltaYaw / dt, 0.38);
+        state.velPitch = THREE.MathUtils.lerp(state.velPitch, deltaPitch / dt, 0.38);
         paint();
       };
       state.up = (ev) => {
-        if (state.pointerId != null && ev.pointerId === state.pointerId) stopDragging();
+        if (state.pointerId != null && ev.pointerId === state.pointerId) {
+          stopDragging();
+          startInertia();
+        }
       };
       window.addEventListener('pointermove', state.move);
       window.addEventListener('pointerup', state.up);
       window.addEventListener('pointercancel', state.up);
-    });
+    };
+    canvas.addEventListener('pointerdown', onPointerDown);
 
-    canvas.addEventListener('dblclick', () => {
+    const onCanvasDblClick = () => {
       if (state.view !== '3d') return;
+      clearCruiseTimer();
+      state.inertiaActive = false;
+      state.velYaw = 0;
+      state.velPitch = 0;
+      stopAnimator();
       state.yaw = 0;
       state.pitch = 0;
       state.zoom = 0;
       paint();
-    });
+      scheduleCruise();
+    };
+    canvas.addEventListener('dblclick', onCanvasDblClick);
 
     fitCanvas();
     paintStillFigure(still, initialDesc, 'stage', { stageHost: host });
@@ -2357,8 +2448,14 @@ function createStudio(renderer) {
         state.yaw = 0;
         state.pitch = 0;
         state.zoom = 0;
+        state.velYaw = 0;
+        state.velPitch = 0;
+        state.inertiaActive = false;
+        stopAnimator();
+        clearCruiseTimer();
         paintStillFigure(still, desc, 'stage', { ...opts, stageHost: host });
         if (state.view === '3d') paint();
+        if (state.view === '3d') scheduleCruise();
       },
       setStillUrl(url, alt = '') {
         syncStageStillUrl(still, url, alt, host);
@@ -2378,6 +2475,13 @@ function createStudio(renderer) {
       },
       destroy() {
         stopDragging();
+        clearCruiseTimer();
+        state.inertiaActive = false;
+        state.velYaw = 0;
+        state.velPitch = 0;
+        stopAnimator();
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('dblclick', onCanvasDblClick);
         if (wheelBound) {
           canvas.removeEventListener('wheel', onCanvasWheel);
           wheelBound = false;
@@ -2385,10 +2489,6 @@ function createStudio(renderer) {
         if (still && still._fadeTimer) {
           clearTimeout(still._fadeTimer);
           still._fadeTimer = 0;
-        }
-        if (state.frameId) {
-          window.cancelAnimationFrame(state.frameId);
-          state.frameId = 0;
         }
         if (state.resizeObserver) state.resizeObserver.disconnect();
         host.innerHTML = '';

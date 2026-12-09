@@ -65,7 +65,9 @@ export function createSonar(canvas) {
   const cssH = Math.max(1, Math.round(canvas.clientHeight || canvas.height || 1));
   const W = cssW;
   const H = cssH;
-  const AX = 30, TW = W - AX;
+  const compactInit = W < 155;
+  const AS = (!compactInit && W >= 176) ? 18 : 0;
+  const AX = 30, TW = Math.max(24, W - AX - AS);
   if (!canvas.style.width) canvas.style.width = `${cssW}px`;
   if (!canvas.style.height) canvas.style.height = `${cssH}px`;
   canvas.width = Math.max(1, Math.round(W * dpr));
@@ -79,13 +81,14 @@ export function createSonar(canvas) {
   tc.fillStyle = 'rgb(6,14,34)'; tc.fillRect(0, 0, TW, H);
   const colImg = tc.createImageData(1, H);
   const v = new Float32Array(H);
+  const ascope = new Float32Array(H);
   const over = new Float32Array(H * 3);
   const overA = new Float32Array(H);
   let acc = 0, ping = 0, maxD = 0, lastFeedKey = '';
   const arches = [];
   const icons = [];
   const S = { fishId: true, draw, reset };
-  const SERIF = '"Fida Formal Serif", "Iowan Old Style", Georgia, serif';
+  const SERIF = '"Fida Unified SC", system-ui, -apple-system, sans-serif';
   const MONO = '"SFMono-Regular", "Roboto Mono", "Fida Mono", ui-monospace, Menlo, monospace';
 
   function reset() {
@@ -184,6 +187,7 @@ export function createSonar(canvas) {
     }
     const data = colImg.data;
     for (let y = 0; y < H; y++) {
+      ascope[y] = Math.max(v[y], ascope[y] * 0.82);
       const i = (clamp(v[y]) * 255) | 0;
       let r = LUT[i * 3], g = LUT[i * 3 + 1], b = LUT[i * 3 + 2];
       const a = overA[y];
@@ -244,6 +248,39 @@ export function createSonar(canvas) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     ctx.drawImage(trace, AX, 0);
+    
+    if (AS > 0) {
+      const asX = AX + TW;
+      ctx.fillStyle = '#050c12';
+      ctx.fillRect(asX, 0, AS, H);
+      ctx.fillStyle = 'rgba(143,216,200,.35)';
+      ctx.fillRect(asX, 0, 1, H);
+      for (let y = 0; y < H; y++) {
+        const val = ascope[y];
+        if (val > 0.05) {
+          ctx.fillStyle = shade(val);
+          ctx.fillRect(asX + 1, y, Math.min(AS - 2, val * (AS - 2)), 1);
+        }
+      }
+      ctx.fillStyle = 'rgba(143,216,200,.8)';
+      ctx.font = `700 9px ${MONO}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('A', asX + AS * 0.5, 10);
+    }
+    
+    const thermo = F.thermo || 24;
+    if (thermo > 4 && thermo < maxD - 4) {
+      const ty = Math.round((thermo / maxD) * H);
+      ctx.strokeStyle = 'rgba(143,216,200,.4)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(AX, ty);
+      ctx.lineTo(W, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // depth grid and ruler
     ctx.fillStyle = '#071119'; ctx.fillRect(0, 0, AX, H);
     ctx.font = compact ? `700 10.5px ${MONO}` : `600 9.5px ${MONO}`;
