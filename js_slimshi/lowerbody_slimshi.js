@@ -474,7 +474,7 @@ export function createLowerBody(scene) {
   scene.add(g);
   // like the arms, the legs stay out of the water mirror; layer 2 keeps their shadows
   g.traverse((o) => { if (o.isMesh) o.layers.set(2); });
-  const T2 = Array.from({ length: 10 }, () => new THREE.Vector3());
+  const T2 = Array.from({ length: 14 }, () => new THREE.Vector3());
   /* What the feet stand on. The game passes the height the eye was set above (the bank, the
      ice); a deck, a platform or a rock under the feet can be higher than that, so the feet are
      dropped onto the first upward-facing surface below the hips (only small meshes are tested:
@@ -483,6 +483,7 @@ export function createLowerBody(scene) {
   const ray = new THREE.Raycaster(); ray.far = 2.2;
   const DOWN = new THREE.Vector3(0, -1, 0), probeAt = new THREE.Vector3(1e9, 0, 0), nrm = new THREE.Vector3();
   let groundHit = null, groundS = null, probeT = 0;
+  let braceS = 0, braceTurn = 0, lastYaw = null;
   const mine = new Set(); g.traverse((o) => mine.add(o));
   const probe = (x, y, z, hint) => {
     ray.set(T2[8].set(x, y, z), DOWN);
@@ -510,6 +511,22 @@ export function createLowerBody(scene) {
       const fwd = T2[0].set(-Math.sin(yaw), 0, -Math.cos(yaw));
       const right = T2[1].set(Math.cos(yaw), 0, -Math.sin(yaw));
       const sit = pose === 'sit';
+      const camDir = T2[10];
+      if (cam && cam.getWorldDirection) cam.getWorldDirection(camDir);
+      else camDir.set(fwd.x, 0, fwd.z);
+      const lookLift = clamp((camDir.y - 0.04) / 0.34, 0, 1);
+      const lookDrive = clamp((-camDir.y - 0.18) / 0.42, 0, 1);
+      if (lastYaw == null) lastYaw = yaw;
+      const dYaw = Math.atan2(Math.sin(yaw - lastYaw), Math.cos(yaw - lastYaw));
+      lastYaw = yaw;
+      braceTurn += (clamp(Math.abs(dYaw) * 3.8, 0, 1) - braceTurn) * 0.18;
+      const braceWant = sit ? 0 : Math.max(lookLift, lookDrive * 0.45, braceTurn * 0.82);
+      braceS += (braceWant - braceS) * 0.18;
+      const braceBack = braceS * 0.085;
+      const braceWide = braceS * 0.07;
+      const braceDrop = braceS * 0.035;
+      const braceKnee = braceS * 0.05;
+      const braceTwist = clamp(camDir.x * 0.04, -0.04, 0.04);
       // the floor under the angler (see probe above)
       probeT--;
       if (probeAt.distanceToSquared(cam.position) > 0.01 || probeT <= 0 || groundHit == null) {
@@ -522,8 +539,13 @@ export function createLowerBody(scene) {
       const onBucket = sit && seat === 'bucket';
       const seatTop = ground + bucket.userData.seatTop;
       const hipY = sit ? (onBucket ? seatTop + 0.075 : ground + 0.5) : cam.position.y - 0.82;
-      const back = sit ? SEAT_BACK : 0.05;
+      const back = sit ? SEAT_BACK : 0.05 + braceBack;
       const mid = T2[2].copy(cam.position).addScaledVector(fwd, -back); mid.y = hipY;
+      if (!sit) {
+        mid.addScaledVector(fwd, -braceBack * 0.16);
+        mid.addScaledVector(right, braceTwist);
+        mid.y -= braceDrop;
+      }
       bucket.visible = onBucket;
       if (onBucket) { bucket.position.copy(mid).addScaledVector(fwd, -0.035); bucket.position.y = ground; bucket.rotation.y = yaw + 0.5; }
       for (const L of legs) {
@@ -536,8 +558,8 @@ export function createLowerBody(scene) {
           foot.copy(L.knee).addScaledVector(fwd, 0.03).addScaledVector(right, L.side * 0.015); foot.y = ground;
         } else {
           // a relaxed stance: feet a shoulder apart, the left a little ahead, knees soft
-          foot.copy(L.hip).addScaledVector(right, L.side * 0.035).addScaledVector(fwd, L.side < 0 ? 0.15 : -0.05); foot.y = ground;
-          L.knee.copy(foot).addScaledVector(fwd, 0.03); L.knee.y = ground + KNEE_H;
+          foot.copy(L.hip).addScaledVector(right, L.side * (0.035 + braceWide)).addScaledVector(fwd, L.side < 0 ? 0.15 - braceBack * 0.45 : -0.05 - braceBack * 0.75); foot.y = ground;
+          L.knee.copy(foot).addScaledVector(fwd, 0.03 - braceBack * 0.22); L.knee.y = ground + KNEE_H - braceKnee;
           // the thigh cannot be longer than it is: if the hip is high, the knee straightens under it
           const th = L.hip.distanceTo(L.knee);
           if (th > 0.42) L.knee.lerp(T2[3].copy(L.hip).lerp(foot, 0.47), clamp((th - 0.42) / 0.1, 0, 1));
@@ -549,13 +571,13 @@ export function createLowerBody(scene) {
         L.front.copy(fwd);
         L.tr.set(L.hip, L.knee, L.ankle, T2[4].copy(right).multiplyScalar(L.side));
         L.boot.position.copy(foot);
-        L.boot.rotation.y = yaw + BOOT_YAW - L.side * (sit ? 0.22 : 0.14);
+        L.boot.rotation.y = yaw + BOOT_YAW - L.side * (sit ? 0.22 : 0.14 + braceS * 0.11) + (sit ? 0 : braceTwist * 0.6);
         // the shadow lies on the surface the boot stands on, a hair above it
         L.shadow.position.set(foot.x, foot.y + 0.004, foot.z);
-        L.shadow.position.addScaledVector(fwd, 0.04);
+        L.shadow.position.addScaledVector(fwd, 0.04 + braceBack * 0.1);
         L.shadow.rotation.z = -L.boot.rotation.y;
       }
-      seatM.position.copy(mid).addScaledVector(fwd, sit ? -0.035 : -0.005); seatM.position.y = hipY - (sit ? 0.0 : 0.03);
+      seatM.position.copy(mid).addScaledVector(fwd, sit ? -0.035 : -0.005 - braceBack * 0.3); seatM.position.y = hipY - (sit ? 0.0 : 0.03 + braceS * 0.016);
       seatM.scale.set(sit ? 0.185 : 0.168, sit ? 0.075 : 0.12, sit ? 0.135 : 0.1);
       seatM.rotation.set(0, yaw, 0);
       POSE.has = g.visible; POSE.sit = sit; POSE.hip.copy(mid);

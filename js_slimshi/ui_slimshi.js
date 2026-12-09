@@ -2040,9 +2040,26 @@ export function createUI(game, engine) {
       `<text x="64" y="36" text-anchor="middle" dominant-baseline="central" font-size="${topFs}" letter-spacing="${zh ? '0.6' : '0.45'}">${escSvg(topLabel)}</text>` +
       `${lines}</g>${stars}</svg>`;
   }
+  let cardWeightRollGen = 0;
+  const formatCardKg = (kg) => {
+    const n = Math.max(0, Number(kg) || 0);
+    return n >= 100 ? n.toFixed(1) : n.toFixed(2);
+  };
+  const stopCardWeightRoll = () => { cardWeightRollGen += 1; };
+  const shimmerCardWeight = (el) => {
+    if (!el || typeof el.animate !== 'function') return;
+    try {
+      el.animate([
+        { filter: 'brightness(1)', textShadow: '0 0 0 rgba(212,168,70,0)' },
+        { filter: 'brightness(1.48)', textShadow: '0 0 16px rgba(232,188,72,0.88), 0 0 3px rgba(255,236,180,0.95)' },
+        { filter: 'brightness(1.06)', textShadow: '0 0 7px rgba(212,168,70,0.38)' }
+      ], { duration: 420, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' });
+    } catch (_) { /* WAAPI optional */ }
+  };
   function showCard(c) {
     const t = T(), cc = t.catchCard;
     const zh = zhNow();
+    stopCardWeightRoll();
     card.innerHTML = '';
     F.reset();
     const isFish = c.kind === 'fish';
@@ -2069,6 +2086,18 @@ export function createUI(game, engine) {
     const grade = q == null ? null : GRADE.find(([min]) => q >= min);
     const fidaBar = h('i');
     const reach = isFish && c.task && DOMAIN_NAME[c.task.domain] ? DOMAIN_NAME[c.task.domain][zh ? 0 : 1] : (isFish && c.task ? c.task.domain : null);
+    const kgStr = formatCardKg(c.weightKg);
+    const rollTrophy = !isFastProbeMode() && isFish && (rarityNum >= 3 || (Number(c.rarity) || 0) >= 3 || (Number(c.weightKg) || 0) >= 5 || !!c.isRecord);
+    const kgNum = h('span', {
+      class: 'kg-roll',
+      style: {
+        display: 'inline-block',
+        minWidth: `${kgStr.length}ch`,
+        textAlign: 'right',
+        fontVariantNumeric: 'tabular-nums',
+        ...(rollTrophy ? { color: '#6e4206' } : {})
+      }
+    }, rollTrophy ? formatCardKg(0) : kgStr);
     put(card,
       h('div', { class: 'ch' },
         h('div', { class: 'who' },
@@ -2080,7 +2109,7 @@ export function createUI(game, engine) {
           h('div', { class: 'en' }, en, rar && h('span', { class: `rar r${rarIdx}` }, L(rar)))),
         sealsBox),
       h('div', { class: 'stats' },
-        h('div', {}, h('span', { class: 'k' }, cc.weight), h('b', {}, c.weightKg >= 100 ? c.weightKg.toFixed(1) : c.weightKg.toFixed(2), h('small', {}, 'kg'))),
+        h('div', {}, h('span', { class: 'k' }, cc.weight), h('b', {}, kgNum, h('small', {}, 'kg'))),
         isFish && h('div', {}, h('span', { class: 'k' }, cc.length), h('b', {}, c.lengthCm.toFixed(1), h('small', {}, 'cm'))),
         reach && h('div', {}, h('span', { class: 'k' }, zh ? '类别' : 'Domain'), h('b', { class: 'txt' }, reach)),
         isFish && c.onBait && h('div', {}, h('span', { class: 'k' }, zh ? '中钩饵' : 'Took'), h('b', { class: 'txt' }, SPECIES[c.onBait] ? L(SPECIES[c.onBait]) : c.onBait))),
@@ -2099,6 +2128,33 @@ export function createUI(game, engine) {
       setTimeout(() => { fidaBar.style.width = `${q || 0}%`; }, 150);
       setTimeout(() => { stamp.classList.add('on'); sfx.thud(); }, 700);
     });
+    if (rollTrophy) {
+      const gen = ++cardWeightRollGen;
+      const target = Math.max(0, Number(c.weightKg) || 0);
+      const t0 = performance.now();
+      const dur = 750;
+      let lastTick = -1;
+      const step = (now) => {
+        if (gen !== cardWeightRollGen) return;
+        const u = Math.min(1, (now - t0) / dur);
+        const eased = 1 - (1 - u) * (1 - u) * (1 - u);
+        kgNum.textContent = formatCardKg(target * eased);
+        const tickIdx = Math.floor((now - t0) / 90);
+        if (u < 1 && tickIdx > 0 && tickIdx !== lastTick) {
+          lastTick = tickIdx;
+          sfx.tick && sfx.tick();
+        }
+        if (u < 1) {
+          requestAnimationFrame(step);
+          return;
+        }
+        kgNum.textContent = formatCardKg(target);
+        shimmerCardWeight(kgNum.parentElement || kgNum);
+        if (sfx.chime) sfx.chime();
+        else if (sfx.coin) sfx.coin();
+      };
+      requestAnimationFrame(step);
+    }
     renderLedger();
   }
 
@@ -2294,6 +2350,7 @@ export function createUI(game, engine) {
   });
 
   function closeCard() {
+    stopCardWeightRoll();
     card.classList.remove('on');
     bumpHudGeom();
     game.closeReveal();

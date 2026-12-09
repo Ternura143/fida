@@ -805,8 +805,11 @@ const CUFF0 = 0.56, CUFF_H = 0.052;       // the band: where it starts (s) and h
 
 /* half-widths across (rx, radial–ulnar) and through (ry, back–palm), s: 0 wrist → 1 elbow */
 function foreR(s, cap) {
-  const rx = cap.rx * 1.0 + (0.04 - cap.rx) * ease(clamp((s - 0.06) / 0.66));
-  const ry = cap.ry * 1.02 + (0.034 - cap.ry) * ease(clamp((s - 0.04) / 0.62));
+  const wrist = smooth01(clamp(s / 0.16));
+  const rxAim = cap.rx * 1.0 + (0.04 - cap.rx) * ease(clamp((s - 0.06) / 0.66));
+  const ryAim = cap.ry * 1.02 + (0.034 - cap.ry) * ease(clamp((s - 0.04) / 0.62));
+  const rx = lerp(cap.rx * 1.03, rxAim, wrist);
+  const ry = lerp(cap.ry * 1.08, ryAim, wrist);
   return [rx, ry];
 }
 /* the shape of the section at s, angle a (a = 0 along +X, a = π/2 the back of the arm).
@@ -1054,7 +1057,8 @@ function elbowDir(A, camera, wristW) {
   const C = V3().setFromMatrixPosition(camera.matrixWorld);
   const fwd = V3().setFromMatrixColumn(camera.matrixWorld, 2).negate();
   const depth = wristW.clone().sub(C).dot(fwd);
-  _ndc.set(A.side * 0.62, -1.45, 0.5).unproject(camera);
+  const nearK = clamp((0.54 - depth) / 0.24, 0, 1);
+  _ndc.set(A.side * lerp(0.62, 0.78, nearK), lerp(-1.45, -1.74, nearK), 0.5).unproject(camera);
   const ray = _ndc.sub(C).normalize();
   const target = C.clone().addScaledVector(ray, (depth * 0.78) / Math.max(0.2, ray.dot(fwd)));
   return target.sub(wristW).normalize();
@@ -1202,13 +1206,23 @@ function buildForearm(A, capC, hX, hY, hZ, E, grip) {
   }
   frames.forEach((fr, i) => {
     const sC = Math.max(0, fr.s);
-    const [rx, ry] = foreR(sC, cap);
+    const [rxBase, ryBase] = foreR(sC, cap);
+    const wristBlend = smooth01(clamp((fr.s + 0.03) / 0.18));
+    const rx = lerp(cap.rx * 0.98, rxBase, wristBlend);
+    const ry = lerp(cap.ry * 1.03, ryBase, wristBlend);
+    const seamPush = (1 - wristBlend) * 0.006;
+    const seamLift = (1 - wristBlend) * 0.004;
     for (let j = 0; j <= NR; j++) {
       const a = (j / NR) * Math.PI * 2;
       const [sx, sy] = foreShape(sC, a, rs, grip);
-      const x = sx * rx, y = sy * ry;
+      const x = sx * rx, y = sy * ry + Math.max(0, sy) * seamLift;
       const v = i * (NR + 1) + j;
-      pos.setXYZ(v, fr.c.x + fr.X.x * x + fr.Y.x * y, fr.c.y + fr.X.y * x + fr.Y.y * y, fr.c.z + fr.X.z * x + fr.Y.z * y);
+      pos.setXYZ(
+        v,
+        fr.c.x + fr.X.x * x + fr.Y.x * y + fr.T.x * seamPush,
+        fr.c.y + fr.X.y * x + fr.Y.y * y + fr.T.y * seamPush,
+        fr.c.z + fr.X.z * x + fr.Y.z * y + fr.T.z * seamPush
+      );
       rest.setXYZ(v, x * rs, y, fr.s * LF);
     }
   });

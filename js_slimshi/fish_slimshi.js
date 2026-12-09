@@ -86,6 +86,7 @@ const PELAGIC_NOSE_LOOKS = new Set([
   'bluefin', 'skipjack', 'mackerel', 'yellowtail', 'culter', 'sharpbelly',
   'sardine', 'horsemackerel', 'marlin'
 ]);
+const RAM_VENT_LOOKS = new Set(['bluefin', 'skipjack', 'marlin', 'mackerel']);
 const PREDATOR_JAW_LOOKS = new Set([
   'bass', 'mandarin', 'grouper', 'pike', 'walleye', 'perch', 'snakehead',
   'rainbow', 'browntrout', 'char', 'salmon', 'seabass', 'hairtail'
@@ -4396,6 +4397,8 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
       const hover = 1 - smooth01(0.05, 0.45, speed);
       const run = smooth01(1.2, 2.4, speed);
       const cruise = smooth01(0, 0.9, speed);
+      const burst = Math.max(run, smooth01(0.58, 1.08, struggle));
+      const labriform = hover * (1 - burst);
       const pD = o.darts === false || struggle > 0.4 ? 0 : 0.12 + 0.25 * hover + 0.18 * (1 - run) * (1 - hover);
       // o.dart: the time a dart starts (a strike or a spook, triggered by the caller); o.dartSide ±1
       let D = o.dart != null && t >= o.dart && t - o.dart < 1.45 ? { tau: t - o.dart, side: o.dartSide || 1 } : dartAt(t, pD);
@@ -4412,42 +4415,63 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
       }
       // targets
       const fT = swimFreq(speed) * sz * fMul + struggle * 4.5;
-      const aT = (style.amp * (lerp(0.16, 1, cruise) + 0.12 * run)) * aMul + struggle * 0.045;
+      const aT = (style.amp * (lerp(0.09, 1, cruise) + 0.12 * run) * (1 - 0.42 * labriform)) * aMul + struggle * 0.045;
       const k1 = (tc) => (fresh ? 1 : 1 - Math.exp(-dt / tc));
       const fast = D ? 0.03 : 0.22;
       ST.f += (fT - ST.f) * k1(fast);
       ST.amp += (aT - ST.amp) * k1(D ? 0.04 : 0.2);
       ST.alarm += (Math.max(alarmT, struggle > 0.5 ? struggle : 0) - ST.alarm) * k1(alarmT > ST.alarm ? 0.06 : 1.2);
       if (fresh) ST.ph = Math.PI * 2 * ST.f * t + seed * 3; else ST.ph += Math.PI * 2 * ST.f * dt;
-      // breathing: buccal-opercular two-phase pump (water/air in through mouth, out under gill covers ~110 deg later)
+      // breathing: two-phase buccal-opercular pump — mouth gape peaks first, opercula flare ~105° later
       const isDead = !!o.dead;
       const gulp = isDead ? 0 : clamp(o.gulp || 0, 0, 1.2);
-      const stress = isDead ? 0 : clamp(Math.max(struggle * 1.1, ST.alarm * 0.8, run * 0.45, gulp), 0, 1);
-      const respF = isDead ? 0 : (0.86 + 1.48 * stress) * clamp(Math.pow(0.4 / len, 0.2), 0.75, 1.35);
+      const airGulp = gulp > 0.3 ? smooth01(0.3, 1.05, gulp) : 0;
+      const ramBlend = (!isDead && gulp < 0.12 && RAM_VENT_LOOKS.has(k)) ? smooth01(1.3, 2.05, speed) : 0;
+      const stress = isDead ? 0 : clamp(Math.max(struggle * 1.1, ST.alarm * 0.8, run * 0.45 * (1 - ramBlend), gulp), 0, 1);
+      const respF = isDead ? 0 : (0.86 + 1.48 * stress - 0.28 * airGulp) * clamp(Math.pow(0.4 / len, 0.2), 0.75, 1.35);
       if (fresh) ST.resp = Math.PI * 2 * respF * t + seed * 7; else ST.resp += Math.PI * 2 * respF * dt;
       const r = ST.resp;
-      // occasional deeper sigh/gasp modulation when breathing slowly or held in air
-      const deepBreath = 1 + 0.18 * Math.pow(Math.max(0, Math.sin(r * 0.25 + seed)), 3);
-      const mouthWave = Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r)), 1.45);
-      let gape = isDead ? 0.08 : (0.12 + 0.22 * stress) * deepBreath * mouthWave;
+      const GILL_LAG = 1.832595714835712;
+      const deepBreath = 1 + 0.18 * Math.pow(Math.max(0, Math.sin(r * 0.25 + seed)), 3) + 0.22 * airGulp;
+      const mouthWave = Math.pow(Math.max(0, Math.sin(r)), 1.32);
+      let gape = isDead ? 0.08 : (0.035 + (0.10 + 0.20 * stress + 0.16 * airGulp) * deepBreath * mouthWave);
       if (gulp > 0) {
-        const gulpSoft = clamp(gulp, 0, 1) * 0.80;
-        gape = Math.max(gape, gulpSoft * (0.18 + 0.58 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(r * 0.85 + 0.45)), 1.75)));
+        const gulpSoft = clamp(gulp, 0, 1);
+        const gulpWave = Math.pow(Math.max(0, Math.sin(r * (0.92 - 0.12 * airGulp) + 0.22)), 1.28);
+        gape = Math.max(gape, gulpSoft * (0.22 + 0.46 * gulpSoft + 0.28 * airGulp) * gulpWave);
       }
       if (o.gape != null) gape = Math.max(gape, o.gape * 0.88);
       gape = clamp(gape, 0, 1);
-      // strictly non-negative outward gill flare with asymmetric expansion-plateau-settle profile (~110 deg phase lag)
-      const gillPhase = 0.5 + 0.5 * Math.sin(r - 1.92 + 0.24 * Math.cos(r - 1.92));
-      const gill = isDead
+      const gillArg = r - GILL_LAG;
+      const gillWave = Math.pow(Math.max(0, Math.sin(gillArg) + 0.10 * Math.max(0, Math.sin(gillArg))), 1.10);
+      let gill = isDead
         ? 0.035
-        : Math.max(0, (0.112 + 0.17 * stress + 0.10 * gulp) * deepBreath * Math.pow(Math.max(0, gillPhase), 1.14));
-      // fins: soft-bounded inward fold & living pectoral sculling/fanning without flank penetration
-      let pfT = isDead ? 0.36 : clamp(0.08 + 0.38 * cruise + 0.38 * run - 0.36 * hover + struggle * 0.16 - gulp * 0.10, -0.22, 0.88);
+        : Math.max(0, 0.028 + (0.090 + 0.15 * stress + 0.10 * gulp + 0.22 * airGulp) * deepBreath * gillWave);
+      if (airGulp > 0) {
+        const airWave = Math.pow(Math.max(0, Math.sin((r * (0.92 - 0.12 * airGulp) + 0.22) - GILL_LAG)), 1.08);
+        gill = Math.max(gill, (0.16 + 0.30 * airGulp) * airWave);
+      }
+      if (ramBlend > 0) {
+        gape = lerp(gape, 0.145 + 0.04 * cruise, ramBlend);
+        gill = lerp(gill, 0.052 + 0.018 * cruise, ramBlend);
+      }
+      gape = clamp(gape, 0, 1);
+      gill = Math.max(0, gill);
+      // fins: labriform pectoral scull at hover, sleek flank-tuck on burst / hard struggle
+      let pfT = isDead ? 0.36 : clamp(
+        0.06 + 0.22 * cruise + 0.70 * burst - 0.40 * labriform - gulp * 0.10,
+        -0.22, 0.88
+      );
       if (pf !== null) pfT = Math.min(0.92, pf);
       ST.pfold += (pfT - ST.pfold) * k1(D ? 0.05 : 0.28);
-      const flapT = isDead ? 0 : (D && D.tau > 0.42 && D.tau < 1.15 ? 0.03 : 0.38 * hover + 0.10 * (1 - hover) * (1 - run) + 0.03 + gulp * 0.10) + struggle * 0.20;
-      ST.flap += (flapT - ST.flap) * k1(0.22);
-      const fp = isDead ? 0 : (1.22 + 0.85 * hover + gulp * 0.55 + struggle * 2.1) * Math.sqrt(sz);
+      const flapT = isDead ? 0 : (
+        D && D.tau > 0.42 && D.tau < 1.15
+          ? 0.03
+          : (0.56 * labriform + 0.12 * (1 - hover) * (1 - burst) + 0.03 + gulp * 0.10) * (1 - 0.92 * burst)
+            + struggle * 0.05 * (1 - burst)
+      );
+      ST.flap += (flapT - ST.flap) * k1(0.18);
+      const fp = isDead ? 0 : (1.22 + 1.18 * labriform + gulp * 0.55 + struggle * 2.1 * (1 - 0.65 * burst)) * Math.sqrt(sz);
       if (fresh) ST.pec = Math.PI * 2 * fp * t + seed * 5; else ST.pec += Math.PI * 2 * fp * dt;
       let dfT = isDead ? 0.55 : clamp(0.3 + 0.6 * run - 0.22 * hover - 1.0 * ST.alarm - gulp * 0.25, 0, 1);
       if (df !== null) dfT = df;

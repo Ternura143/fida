@@ -1005,3 +1005,305 @@ export function forestMask(heightFn, rect, { res = 256, water = 0, seed = 0 } = 
     }
   };
 }
+
+const ambientLifeGeoCache = new Map();
+const ambientLifeMatCache = new Map();
+function ambientGeo(key, make) {
+  if (!ambientLifeGeoCache.has(key)) {
+    const g = make();
+    g.userData = g.userData || {};
+    g.userData.shared = true;
+    ambientLifeGeoCache.set(key, g);
+  }
+  return ambientLifeGeoCache.get(key);
+}
+function ambientMat(key, make) {
+  if (!ambientLifeMatCache.has(key)) {
+    const m = make();
+    const mats = Array.isArray(m) ? m : [m];
+    for (const it of mats) {
+      if (!it) continue;
+      it.userData = it.userData || {};
+      it.userData.shared = true;
+      if (it.map) {
+        it.map.userData = it.map.userData || {};
+        it.map.userData.shared = true;
+      }
+    }
+    ambientLifeMatCache.set(key, m);
+  }
+  return ambientLifeMatCache.get(key);
+}
+
+function ambientCanvasTex(key, w, h, draw) {
+  if (ambientLifeMatCache.has(`tex:${key}`)) return ambientLifeMatCache.get(`tex:${key}`);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.userData.shared = true;
+  ambientLifeMatCache.set(`tex:${key}`, t);
+  return t;
+}
+
+export function createButterflyCluster({ count = 8, radius = 2.8, seed = 11, height = 0.9 } = {}) {
+  const rng = seeded(seed * 19 + 7);
+  const root = new THREE.Group();
+  const butterflies = [];
+  const bodyGeo = ambientGeo('butterfly-body', () => {
+    const g = new THREE.CapsuleGeometry(0.008, 0.045, 3, 6);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+  const wingTex = ambientCanvasTex('butterfly-wing', 256, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#f8cb4f');
+    grad.addColorStop(0.45, '#ec7a48');
+    grad.addColorStop(1, '#30231d');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.06, h * 0.7);
+    ctx.quadraticCurveTo(w * 0.12, h * 0.08, w * 0.66, h * 0.14);
+    ctx.quadraticCurveTo(w * 0.98, h * 0.2, w * 0.9, h * 0.58);
+    ctx.quadraticCurveTo(w * 0.76, h * 0.98, w * 0.26, h * 0.88);
+    ctx.quadraticCurveTo(w * 0.04, h * 0.84, w * 0.06, h * 0.7);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(24,18,14,0.68)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,244,220,0.78)';
+    ctx.beginPath(); ctx.arc(w * 0.55, h * 0.42, h * 0.09, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(w * 0.42, h * 0.68, h * 0.06, 0, Math.PI * 2); ctx.fill();
+  });
+  const foreWingGeo = ambientGeo('butterfly-forewing', () => new THREE.PlaneGeometry(0.16, 0.1, 1, 3));
+  const hindWingGeo = ambientGeo('butterfly-hindwing', () => new THREE.PlaneGeometry(0.12, 0.085, 1, 3));
+  const bodyMat = ambientMat('butterfly-body-mat', () => new THREE.MeshPhysicalMaterial({
+    color: 0x3d2c20, roughness: 0.55, clearcoat: 0.36
+  }));
+  const wingMat = ambientMat('butterfly-wing-mat', () => {
+    const m = new THREE.MeshPhysicalMaterial({
+      map: wingTex, transparent: true, alphaTest: 0.08, roughness: 0.48,
+      clearcoat: 0.64, side: THREE.DoubleSide
+    });
+    m.forceSinglePass = true;
+    return m;
+  });
+  for (let i = 0; i < count; i++) {
+    const b = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    b.add(body);
+    const wingRoots = [];
+    for (const s of [-1, 1]) {
+      for (const desc of [
+        { geo: foreWingGeo, x: 0.055, y: 0.018, z: 0.004, hind: false },
+        { geo: hindWingGeo, x: 0.044, y: -0.006, z: -0.01, hind: true }
+      ]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(s * 0.008, desc.y, desc.z);
+        const wing = new THREE.Mesh(desc.geo, wingMat);
+        wing.position.x = s * desc.x;
+        if (s < 0) wing.rotation.y = Math.PI;
+        pivot.add(wing);
+        b.add(pivot);
+        wingRoots.push({ pivot, side: s, hind: desc.hind });
+      }
+    }
+    b.scale.setScalar(0.52 + rng() * 0.26);
+    root.add(b);
+    butterflies.push({
+      mesh: b,
+      wingRoots,
+      ang: rng() * Math.PI * 2,
+      r: radius * (0.25 + rng() * 0.9),
+      y: height + (rng() - 0.5) * 0.55,
+      sp: 0.22 + rng() * 0.24,
+      bob: rng() * Math.PI * 2,
+      flap: rng() * Math.PI * 2
+    });
+  }
+  root.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+  return {
+    group: root,
+    items: butterflies,
+    update(dt, time) {
+      for (let i = 0; i < butterflies.length; i++) {
+        const bf = butterflies[i];
+        bf.ang += dt * bf.sp;
+        const drift = Math.sin(time * 0.42 + bf.bob) * 0.25;
+        const x = Math.cos(bf.ang) * (bf.r + drift);
+        const z = Math.sin(bf.ang * 0.82 + bf.bob) * (bf.r * 0.7);
+        const y = bf.y + Math.sin(time * 2.1 + bf.bob) * 0.08 + Math.cos(time * 1.15 + bf.bob) * 0.04;
+        bf.mesh.position.set(x, y, z);
+        bf.mesh.rotation.y = Math.atan2(Math.cos(bf.ang), -Math.sin(bf.ang * 0.82 + bf.bob));
+        bf.mesh.rotation.z = Math.sin(time * 1.3 + bf.bob) * 0.12;
+        const flap = Math.sin(time * (12.5 + bf.sp * 9) + bf.flap);
+        for (let k = 0; k < bf.wingRoots.length; k++) {
+          const wr = bf.wingRoots[k];
+          wr.pivot.rotation.z = wr.side * flap * (wr.hind ? 0.72 : 0.96);
+          wr.pivot.rotation.y = wr.side * (wr.hind ? 0.22 : 0.14);
+        }
+      }
+    }
+  };
+}
+
+const FIREFLY_CLUSTER_VERT = /* glsl */`
+attribute vec4 aSeed;
+uniform float uTime, uAlpha;
+varying float vGlow;
+varying float vWarm;
+void main() {
+  float t = uTime;
+  float ph = aSeed.x * 6.2831853;
+  vec3 wp = position;
+  wp.x += sin(t * (0.62 + aSeed.y * 0.38) + ph) * (0.28 + aSeed.z * 0.44);
+  wp.z += cos(t * (0.54 + aSeed.z * 0.32) + ph * 1.3) * (0.22 + aSeed.y * 0.38);
+  wp.y += sin(t * (1.3 + aSeed.w * 0.8) + ph * 2.0) * 0.14 + cos(t * 0.55 + ph) * 0.08;
+  float cyc = fract(t * (0.14 + aSeed.z * 0.12) + aSeed.x);
+  float pulse = smoothstep(0.03, 0.22, cyc) * (1.0 - smoothstep(0.44, 0.88, cyc));
+  vGlow = (0.08 + 0.92 * pow(pulse, 1.2)) * uAlpha;
+  vWarm = aSeed.w;
+  vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+  gl_PointSize = clamp((0.05 + 0.03 * aSeed.y) * 880.0 / max(1.0, -mv.z), 2.0, 24.0);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const FIREFLY_CLUSTER_FRAG = /* glsl */`
+varying float vGlow;
+varying float vWarm;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+  float halo = pow(max(0.0, 1.0 - r), 2.8);
+  float core = exp(-r * r * 14.0);
+  float a = (halo * 0.62 + core * 0.96) * vGlow;
+  vec3 warm = mix(vec3(1.35, 1.9, 0.42), vec3(1.96, 1.62, 0.34), vWarm);
+  vec3 col = mix(warm, vec3(2.28, 2.48, 1.1), core * 0.72);
+  gl_FragColor = vec4(col * a, a);
+}`;
+
+export function createFireflyCloud({ count = 28, radius = 2.6, seed = 23, height = 0.9 } = {}) {
+  const rng = seeded(seed * 29 + 3);
+  const pos = new Float32Array(count * 3);
+  const meta = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = Math.sqrt(rng()) * radius;
+    pos[i * 3] = Math.cos(a) * r;
+    pos[i * 3 + 1] = height + (rng() - 0.5) * 0.65;
+    pos[i * 3 + 2] = Math.sin(a) * r;
+    meta[i * 4] = rng();
+    meta[i * 4 + 1] = rng();
+    meta[i * 4 + 2] = rng();
+    meta[i * 4 + 3] = rng();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(meta, 4));
+  const uniforms = { uTime: { value: 0 }, uAlpha: { value: 1 } };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: FIREFLY_CLUSTER_VERT,
+    fragmentShader: FIREFLY_CLUSTER_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  mat.userData.shared = true;
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.renderOrder = 7.1;
+  points.userData.noAO = true;
+  return {
+    group: points,
+    uniforms,
+    update(dt, time, alpha = 1) {
+      void dt;
+      uniforms.uTime.value = time;
+      uniforms.uAlpha.value = alpha;
+    }
+  };
+}
+
+export function createShoreBirdFlock({ count = 5, radius = 12, height = 7.5, seed = 41, color = 0xf3f1ea } = {}) {
+  const rng = seeded(seed * 37 + 5);
+  const root = new THREE.Group();
+  const birds = [];
+  const bodyGeo = ambientGeo('shorebird-body', () => {
+    const g = new THREE.CapsuleGeometry(0.055, 0.22, 4, 8);
+    g.scale(0.68, 0.82, 1.55);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+  const wingGeo = ambientGeo('shorebird-wing', () => {
+    const g = new THREE.CapsuleGeometry(0.032, 0.26, 4, 8);
+    g.scale(0.35, 0.9, 1.9);
+    return g;
+  });
+  const bodyMat = ambientMat(`shorebird-body-${color}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.86 }));
+  const wingMat = ambientMat('shorebird-wing-mat', () => new THREE.MeshStandardMaterial({ color: 0xe7e1d8, roughness: 0.88 }));
+  const beakMat = ambientMat('shorebird-beak-mat', () => new THREE.MeshStandardMaterial({ color: 0xcda247, roughness: 0.54 }));
+  for (let i = 0; i < count; i++) {
+    const bird = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    bird.add(body);
+    const head = new THREE.Mesh(ambientGeo('shorebird-head', () => new THREE.SphereGeometry(0.05, 14, 12)), bodyMat);
+    head.position.set(0, 0.015, 0.17);
+    bird.add(head);
+    const beak = new THREE.Mesh(ambientGeo('shorebird-beak', () => {
+      const g = new THREE.ConeGeometry(0.012, 0.09, 6);
+      g.rotateX(Math.PI / 2);
+      return g;
+    }), beakMat);
+    beak.position.z = 0.24;
+    bird.add(beak);
+    const wingRoots = [];
+    for (const s of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * 0.04, 0.012, 0.0);
+      const wing = new THREE.Mesh(wingGeo, wingMat);
+      wing.position.x = s * 0.15;
+      wing.rotation.z = s * 0.2;
+      pivot.add(wing);
+      bird.add(pivot);
+      wingRoots.push({ pivot, side: s });
+    }
+    bird.scale.setScalar(0.8 + rng() * 0.42);
+    root.add(bird);
+    birds.push({
+      mesh: bird,
+      wingRoots,
+      ang: rng() * Math.PI * 2,
+      r: radius * (0.65 + rng() * 0.75),
+      h: height + rng() * 4.5,
+      sp: 0.11 + rng() * 0.08,
+      flap: rng() * Math.PI * 2
+    });
+  }
+  root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  return {
+    group: root,
+    items: birds,
+    update(dt, time) {
+      for (let i = 0; i < birds.length; i++) {
+        const bd = birds[i];
+        bd.ang += dt * bd.sp;
+        const x = Math.cos(bd.ang) * bd.r;
+        const z = Math.sin(bd.ang * 0.82 + i) * bd.r * 0.7;
+        const y = bd.h + Math.sin(time * 1.8 + i) * 0.7;
+        bd.mesh.position.set(x, y, z);
+        bd.mesh.rotation.y = Math.atan2(Math.cos(bd.ang), -Math.sin(bd.ang * 0.82 + i));
+        bd.mesh.rotation.z = Math.sin(time * 0.6 + i) * 0.08;
+        const flap = Math.sin(time * (5.0 + bd.sp * 10) + bd.flap);
+        const glide = Math.sin(time * 0.35 + i) > 0.2 ? 0.18 : 1;
+        for (let k = 0; k < bd.wingRoots.length; k++) {
+          const wr = bd.wingRoots[k];
+          wr.pivot.rotation.z = wr.side * flap * 0.82 * glide;
+        }
+      }
+    }
+  };
+}
