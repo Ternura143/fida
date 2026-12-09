@@ -18,13 +18,13 @@ const landed = (c) => ['landing', 'reveal', 'netting', 'tipland'].includes(c.st)
 const soon = (sec) => (c) => { if (c.m && c.m.nextBiteIn > sec) c.m.nextBiteIn = sec; if (c.m && c.m.nextFollow > sec) c.m.nextFollow = sec; };
 
 const FIGHT_POLE = {
-  zh: '中鱼了！手竿没有绕线轮，全靠整根竿子弯成满弓护线：按住左键立竿，左下角拉力进红区就立刻松手送竿，鼠标往鱼逃跑的反方向横压！',
+  zh: '中鱼了！手竿没有绕线轮，全靠整根竿子弯成满弓护线：按住左键立竿，顶部拉力条进红区就立刻松手送竿，鼠标往鱼逃跑的反方向横压！',
   en: 'Fish on! A fixed pole has no reel drag—its bend protects the line: hold to lift, release in the red zone to bow, and steer opposite its run.',
   whyZh: '老钓手秘诀：细线入口好但怕拔河；“八字横压”能迫使鱼掉头，消耗体力最快。',
   whyEn: 'Angler secret: fine line gets more bites—side pressure turns the fish\'s head and tires it twice as fast.'
 };
 const FIGHT_REEL = {
-  zh: '中鱼了！按住左键收线，Q / E 随时微调泄力刹车：指针进红区就松手让轮子出线缓冲，鼠标往鱼冲刺的反方向压竿！',
+  zh: '中鱼了！按住左键收线，Q / E 随时微调泄力刹车：顶部拉力条进红区就松手让轮子出线缓冲，鼠标往鱼冲刺的反方向压竿！',
   en: 'Fish on! Hold to reel and tap Q / E to tune drag: ease off in the red so the spool slips smoothly, and lean opposite the fish\'s run.',
   whyZh: '老钓手秘诀：鱼跃出水面洗鳃时务必松手降拉力，死绷硬拉最容易甩脱鱼钩。',
   whyEn: 'Angler secret: whenever a fish jumps and shakes its head, ease off—tight line on a leap throws the hook.'
@@ -81,8 +81,8 @@ export const COACH = {
       done: (c) => c.reel > 1.2 && (c.twitch || c.t > 7)
     },
     {
-      zh: '滚轮调收线档位（下方圆点）：慢速让软虫贴底搜鳜鱼，快速让米诺/亮片走上层诱翘嘴。',
-      en: 'Scroll the wheel to set retrieve speed: slow crawls bottom rocks for mandarin fish, fast burns upper water for culter.',
+      zh: '调收线速比档位（顶部总舱）：慢速让软虫贴底搜鳜鱼，快速让米诺/亮片走上层诱翘嘴。',
+      en: 'Set retrieve speed on the top-center dock: slow crawls bottom rocks for mandarin fish, fast burns upper water for culter.',
       whyZh: '原理：不同猎手住不同水层——鳜鱼贴死石底绝不上浮，翘嘴和黑鱼则盯紧中表层。',
       whyEn: 'Why: match the species\' water column—mandarin hug deep stones while culter hunt near the surface.',
       keys: 'Wheel', target: '#reelbox', auto: 7, done: (c) => c.gearChanged || c.t > 7
@@ -240,8 +240,99 @@ const failedImgs = new Set();
 
 function stepDiagramKey(mode, step) {
   if (!step) return null;
-  if (step.target === '#fight') return 'fight';
+  if (step.target === '#fight' || step.target === '#fishbar') return 'fight';
   return ACADEMY_IMG[mode] ? mode : null;
+}
+
+/* Rewrite mouse-centric tutorial prose for the live control scheme.
+   kbmouse / auto keep the original copy; keyboard / mouse / touch swap the hand verbs. */
+const ZH_ADAPT = {
+  keyboard: [
+    ['按住左键', '按住 J/空格'],
+    ['点一下左键', '按一下 J'],
+    ['点左键', '按 J'],
+    ['点右键', '按 K'],
+    ['配合右键', '配合 K'],
+    ['把鼠标往', '用 A / D 方向键往'],
+    ['鼠标往', 'A / D 方向键往'],
+    ['鼠标瞄准', '用 WASD / 方向键瞄准']
+  ],
+  mouse: [
+    ['按空格', '点右下起竿钮或右键']
+  ],
+  touch: [
+    ['按住左键', '按住右侧大键'],
+    ['点一下左键', '点一下右侧大键'],
+    ['点左键', '点右侧大键'],
+    ['点右键', '点副键'],
+    ['配合右键', '配合副键'],
+    ['把鼠标往', '用左摇杆往'],
+    ['鼠标往', '左摇杆往'],
+    ['鼠标瞄准', '用左摇杆瞄准'],
+    ['按空格', '点金色大键']
+  ]
+};
+const EN_ADAPT = {
+  keyboard: [
+    ['hold left click', 'hold J / Space'],
+    ['Hold left click', 'Hold J / Space'],
+    ['Tap left click', 'Tap J'],
+    ['tapping right click', 'tapping K'],
+    ['right click to', 'press K to'],
+    ['Right click', 'K'],
+    ['right click', 'K'],
+    ['left click', 'J'],
+    ['click at once', 'press J at once'],
+    ['click promptly', 'press J promptly'],
+    ['click to throw', 'press J to throw'],
+    ['click to engage', 'press J to engage'],
+    ['click to drop', 'press J to drop'],
+    ['click again', 'press J again'],
+    ['click to set', 'press J to set'],
+    ['Click to', 'Press J to'],
+    ['click to', 'press J to'],
+    ['click it', 'press J']
+  ],
+  mouse: [
+    ['strike with Space', 'strike with the land button or right-click'],
+    ['press Space', 'tap the bottom-right land button or right-click'],
+    ['Press Space', 'Tap the bottom-right land button or right-click']
+  ],
+  touch: [
+    ['hold left click', 'hold the big right button'],
+    ['Hold left click', 'Hold the big right button'],
+    ['Tap left click', 'Tap the big right button'],
+    ['tapping right click', 'tapping the aux button'],
+    ['right click to', 'tap the aux button to'],
+    ['Right click', 'The aux button'],
+    ['right click', 'the aux button'],
+    ['left click', 'the big right button'],
+    ['strike with Space', 'strike with the gold key'],
+    ['press Space', 'tap the gold key'],
+    ['Press Space', 'Tap the gold key'],
+    ['click at once', 'tap the big right button at once'],
+    ['click promptly', 'tap the big right button promptly'],
+    ['click to throw', 'tap the big right button to throw'],
+    ['click to engage', 'tap the big right button to engage'],
+    ['click to drop', 'tap the big right button to drop'],
+    ['click again', 'tap the big right button again'],
+    ['click to set', 'tap the big right button to set'],
+    ['Click to', 'Tap the big right button to'],
+    ['click to', 'tap the big right button to'],
+    ['click it', 'tap it']
+  ]
+};
+
+function adaptStepCopy(text, scheme, isZh) {
+  if (!text || (scheme !== 'keyboard' && scheme !== 'mouse' && scheme !== 'touch')) return text;
+  const pairs = (isZh ? ZH_ADAPT : EN_ADAPT)[scheme];
+  if (!pairs) return text;
+  let out = String(text);
+  for (let i = 0; i < pairs.length; i++) {
+    const from = pairs[i][0], to = pairs[i][1];
+    if (from && out.indexOf(from) !== -1) out = out.split(from).join(to);
+  }
+  return out;
 }
 
 export function createCoach(h, { game, profile, persist, lang, touch, bus, onChange }) {
@@ -252,6 +343,18 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
   const ctx = { reel: 0, twitch: false, gearChanged: false, mend: false };
   bus.on('gear', () => { ctx.gearChanged = true; });
   bus.on('cast-grade', (k) => { if (k === 'mend') ctx.mend = true; });
+
+  function resolveCoachScheme() {
+    const cm = game && game.controlMode;
+    let s = (cm && typeof cm.effectiveScheme === 'function') ? cm.effectiveScheme() : null;
+    if (!s && game) s = game.effectiveControlSchemeSlimshi;
+    if (!s && profile && profile.settings) {
+      const sel = profile.settings.controlScheme;
+      if (sel && sel !== 'auto') s = sel;
+    }
+    if (s === 'keyboard' || s === 'mouse' || s === 'touch' || s === 'kbmouse') return s;
+    return touch() ? 'touch' : 'kbmouse';
+  }
 
   function warmImages() {
     if (preloaded || typeof Image === 'undefined') return;
@@ -276,7 +379,8 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
     const s = steps()[i];
     if (!s) return end(true);
     const Z = zh();
-    const why = Z ? s.whyZh : s.whyEn;
+    const scheme = resolveCoachScheme();
+    const why = adaptStepCopy(Z ? s.whyZh : s.whyEn, scheme, Z);
     const winW = typeof window === 'undefined' ? 1280 : window.innerWidth;
     const winH = typeof window === 'undefined' ? 800 : window.innerHeight;
     const showWhy = !!(why && winW >= 460 && winH >= 600);
@@ -342,9 +446,9 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
         h('b', {}, TITLE[mode][Z ? 0 : 1]),
         h('span', { class: 'dots' }, ...steps().map((_, k) => h('i', { class: k < i ? 'done' : k === i ? 'on' : '' })))),
       figEl,
-      h('p', {}, Z ? s.zh : s.en),
+      h('p', {}, adaptStepCopy(Z ? s.zh : s.en, scheme, Z)),
       showWhy ? h('p', { style: { fontSize: '12.5px', lineHeight: '1.48', color: 'var(--ink-3)', margin: '-4px 0 10px', paddingLeft: '8px', borderLeft: '2px solid rgba(45,107,92,.45)' } }, why) : null,
-      s.keys ? h('div', { class: 'keys' }, keyCaps(h, s.keys, Z ? 'zh' : 'en', touch())) : null,
+      s.keys ? h('div', { class: 'keys' }, keyCaps(h, s.keys, Z ? 'zh' : 'en', scheme)) : null,
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost-ink small', onclick: () => end(true) }, Z ? '跳过教程' : 'Skip tutorial'),
         s.auto ? h('button', { class: 'btn small', onclick: () => next() }, Z ? '下一步' : 'Next') : h('span', { class: 'wait' }, Z ? '做到这一步就继续' : 'Do it to continue')));
@@ -369,6 +473,8 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
   // what the step is waiting for, for the probe and the dev panel
   C.state = () => ({ mode, i, t, ...ctx, st: game.mode && game.mode.state });
   C.repaint = () => { if (C.active) paint(); };
+  bus.on('control-scheme-slimshi', () => C.repaint());
+  bus.on('touch-mode', () => C.repaint());
 
   C.update = (dt, W, H, boxOf) => {
     if (!C.active) return;
@@ -377,16 +483,22 @@ export function createCoach(h, { game, profile, persist, lang, touch, bus, onCha
     const s = steps()[i];
     if (!s) return end(true);
     t += dt;
-    if (game.input.down && ['retrieve', 'jig', 'soak'].includes(m.state)) ctx.reel += dt;
-    if (game.input.rightPressed || game.injectTwitch) ctx.twitch = true;
+    const inp = game.input;
+    const ks = inp && inp.keys;
+    const reeling = !!(inp && inp.down)
+      || !!game.mobileDown
+      || !!(ks && (ks.has('KeyJ') || ks.has('Enter') || ks.has('NumpadEnter')));
+    if (reeling && ['retrieve', 'jig', 'soak'].includes(m.state)) ctx.reel += dt;
+    if ((inp && (inp.rightPressed || (ks && ks.has('KeyK')))) || game.injectTwitch) ctx.twitch = true;
     const c = { m, g: game, st: m.state, t, ...ctx };
     if (!entered) { entered = true; s.enter && s.enter(c); }
     if (s.lost && s.lost.includes(m.state) && i > 0) { i = 0; t = 0; entered = false; paint(); return; }
     // a short tick mark before moving on, so the player sees the step was taken
     if (okT > 0) { okT -= dt; if (okT <= 0) next(); }
     else if (s.done(c)) { okT = 0.7; card.classList.add('ok'); }
-    // the ring round the thing the step is about
-    const r = s.target ? boxOf(s.target) : null;
+    // the ring round the thing the step is about (#fight was superseded by top-center #fishbar)
+    const ringSel = s.target === '#fight' ? '#fishbar' : s.target;
+    const r = ringSel ? boxOf(ringSel) : null;
     if (r && r.w > 4) {
       const pad = s.target === 'pip' ? 6 : 8;
       ring.classList.remove('hidden');

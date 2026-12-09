@@ -4,8 +4,12 @@
 > **仓库根目录**：`/Users/slimshi/VSCode/Tencent/fishing-game/fida`
 > **线上远端**：`origin` → `git@github.com:Slimshilin/fida.git`（主分支 `main`）
 > **本地联机开发服务**：`http://127.0.0.1:8820/`（进程 `python3 tools_slimshi/serve_slimshi.py 8820 127.0.0.1 --social`，常驻勿杀）
-> **Service Worker 缓存版本**：`fida-slimshi-v19`（自动清理 `v8`–`v18` 旧缓存）
-> **一句话结论**：字体零混排、资产队列 `64/64` 清空、五模操控 + 顶栏磨砂 HUD + 经济闭环、内地免翻墙部署包、以及 SW `v13→v19` 的 3A 物理/光学/声学全部合入；清晨验收入口是四支柱 `prepush_master_qa_slimshi.py --full`。
+> **Service Worker 缓存版本**：`fida-slimshi-v20`（自动清理 `v8`–`v19` 旧缓存）
+> **一句话结论**：字体零混排、资产队列 `64/64` 清空、五模操控 + 顶栏磨砂 HUD + 经济闭环、内地免翻墙部署包、以及 SW `v13→v20` 的 3A 物理/光学/声学全部合入；清晨验收入口是四支柱 `prepush_master_qa_slimshi.py --full`。
+>
+> **SW `v20` 增量**：
+> - 3D 远洋海鸟（pelagic seabirds）+ 五模 Coach 高亮环对齐顶栏磨砂 `#fishbar`（`#coachring` 跟打 live HUD）。
+> - 下线 `fonts_slimshi/brush/` 草书包，打包体积 **`-3.6MB`**。
 
 ---
 

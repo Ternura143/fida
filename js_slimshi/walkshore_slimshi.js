@@ -70,14 +70,176 @@ function smooth01(v) {
 
 function birdGeometry() {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array([
-    0.00, 0.00, 0.30,  -0.06, 0.00, 0.02,   0.06, 0.00, 0.02,
-   -0.06, 0.00, 0.02,  -0.58, 0.03, -0.15, -0.02, -0.01, -0.08,
-    0.06, 0.00, 0.02,   0.02, -0.01, -0.08, 0.58, 0.03, -0.15,
-   -0.11, 0.00, -0.01,  0.11, 0.00, -0.01,  0.00, -0.01, -0.32
-  ]);
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const positions = [];
+  const colors = [];
+
+  function rgb(hex) {
+    return [
+      ((hex >> 16) & 255) / 255,
+      ((hex >> 8) & 255) / 255,
+      (hex & 255) / 255
+    ];
+  }
+
+  function tri(a, b, c, ca, cb = ca, cc = ca) {
+    positions.push(
+      a[0], a[1], a[2],
+      b[0], b[1], b[2],
+      c[0], c[1], c[2]
+    );
+    colors.push(
+      ca[0], ca[1], ca[2],
+      cb[0], cb[1], cb[2],
+      cc[0], cc[1], cc[2]
+    );
+  }
+
+  function quad(a, b, c, d, ca, cb = ca, cc = cb, cd = ca) {
+    tri(a, b, c, ca, cb, cc);
+    tri(a, c, d, ca, cc, cd);
+  }
+
+  function triMirror(sign, a, b, c, ca, cb = ca, cc = ca) {
+    if (sign > 0) tri(a, b, c, ca, cb, cc);
+    else tri(a, c, b, ca, cc, cb);
+  }
+
+  function quadMirror(sign, a, b, c, d, ca, cb = ca, cc = cb, cd = ca) {
+    triMirror(sign, a, b, c, ca, cb, cc);
+    triMirror(sign, a, c, d, ca, cc, cd);
+  }
+
+  function px(x, y, z) {
+    return [x, y, z];
+  }
+
+  function sx(sign, x, y, z) {
+    return [sign * x, y, z];
+  }
+
+  function connectBody(a, b, topColor, sideColor, bellyColor) {
+    tri(a.top, b.top, b.left, topColor);
+    tri(a.top, b.left, a.left, topColor);
+    tri(a.top, a.right, b.right, topColor);
+    tri(a.top, b.right, b.top, topColor);
+    tri(a.left, b.left, b.bottom, sideColor);
+    tri(a.left, b.bottom, a.bottom, bellyColor);
+    tri(a.right, a.bottom, b.bottom, bellyColor);
+    tri(a.right, b.bottom, b.right, sideColor);
+  }
+
+  const BODY = rgb(0xf7f6f1);
+  const BELLY = rgb(0xf0f1ee);
+  const MANTLE = rgb(0x9aa7b4);
+  const TIP = rgb(0x27303a);
+  const BEAK = rgb(0xe6a328);
+
+  const head0 = {
+    top: px(0.0, 0.034, 0.28),
+    left: px(-0.032, 0.012, 0.25),
+    right: px(0.032, 0.012, 0.25),
+    bottom: px(0.0, -0.016, 0.24)
+  };
+  const head1 = {
+    top: px(0.0, 0.048, 0.18),
+    left: px(-0.052, 0.026, 0.16),
+    right: px(0.052, 0.026, 0.16),
+    bottom: px(0.0, -0.028, 0.15)
+  };
+  const chest = {
+    top: px(0.0, 0.062, 0.08),
+    left: px(-0.096, 0.016, 0.06),
+    right: px(0.096, 0.016, 0.06),
+    bottom: px(0.0, -0.076, 0.04)
+  };
+  const mid = {
+    top: px(0.0, 0.052, -0.04),
+    left: px(-0.108, 0.010, -0.04),
+    right: px(0.108, 0.010, -0.04),
+    bottom: px(0.0, -0.082, -0.03)
+  };
+  const hip = {
+    top: px(0.0, 0.028, -0.18),
+    left: px(-0.072, 0.000, -0.18),
+    right: px(0.072, 0.000, -0.18),
+    bottom: px(0.0, -0.052, -0.16)
+  };
+  const tail0 = {
+    top: px(0.0, 0.010, -0.28),
+    left: px(-0.036, -0.002, -0.27),
+    right: px(0.036, -0.002, -0.27),
+    bottom: px(0.0, -0.024, -0.25)
+  };
+
+  tri(head0.top, head0.right, head0.left, BODY);
+  tri(head0.left, head0.right, head0.bottom, BELLY);
+  connectBody(head0, head1, BODY, BODY, BELLY);
+  connectBody(head1, chest, BODY, BODY, BELLY);
+  connectBody(chest, mid, BODY, BODY, BELLY);
+  connectBody(mid, hip, BODY, BODY, BELLY);
+  connectBody(hip, tail0, BODY, BODY, BELLY);
+
+  const beakTip = px(0.0, 0.010, 0.42);
+  const beakL = px(-0.024, 0.015, 0.30);
+  const beakR = px(0.024, 0.015, 0.30);
+  const beakB = px(0.0, -0.003, 0.29);
+  tri(beakTip, beakR, beakL, BEAK);
+  tri(beakTip, beakB, beakR, BEAK);
+  tri(beakTip, beakL, beakB, BEAK);
+  tri(beakL, beakR, beakB, BEAK);
+
+  const tailTipL = px(-0.185, 0.000, -0.43);
+  const tailTipR = px(0.185, 0.000, -0.43);
+  const tailNotchU = px(0.0, -0.002, -0.36);
+  const tailNotchD = px(0.0, -0.015, -0.37);
+  tri(tail0.top, tail0.left, tailTipL, BODY);
+  tri(tail0.top, tailTipL, tailNotchU, BODY);
+  tri(tail0.top, tailNotchU, tailTipR, BODY);
+  tri(tail0.top, tailTipR, tail0.right, BODY);
+  tri(tail0.left, tail0.bottom, tailTipL, BELLY);
+  tri(tailTipL, tail0.bottom, tailNotchD, BELLY);
+  tri(tail0.bottom, tailTipR, tailNotchD, BELLY);
+  tri(tail0.bottom, tail0.right, tailTipR, BELLY);
+
+  function addWing(sign) {
+    const rootLeadTop = sx(sign, 0.11, -0.010, 0.07);
+    const rootLeadBot = sx(sign, 0.11, -0.030, 0.07);
+    const rootTrailTop = sx(sign, 0.17, 0.000, -0.05);
+    const rootTrailBot = sx(sign, 0.17, -0.020, -0.05);
+    const wristLeadTop = sx(sign, 0.40, 0.080, 0.00);
+    const wristLeadBot = sx(sign, 0.40, 0.050, -0.01);
+    const wristTrailTop = sx(sign, 0.50, 0.044, -0.15);
+    const wristTrailBot = sx(sign, 0.50, 0.020, -0.16);
+    const tipLeadTop = sx(sign, 0.74, 0.030, -0.18);
+    const tipLeadBot = sx(sign, 0.74, 0.010, -0.19);
+    const tipTrailTop = sx(sign, 0.88, 0.002, -0.30);
+    const tipTrailBot = sx(sign, 0.88, -0.016, -0.31);
+    const primaryTop = sx(sign, 0.98, -0.004, -0.35);
+    const primaryBot = sx(sign, 0.98, -0.020, -0.36);
+
+    quadMirror(sign, rootLeadTop, wristLeadTop, wristTrailTop, rootTrailTop, BODY, MANTLE, MANTLE, BODY);
+    quadMirror(sign, wristLeadTop, tipLeadTop, tipTrailTop, wristTrailTop, MANTLE, TIP, TIP, MANTLE);
+    triMirror(sign, tipLeadTop, primaryTop, tipTrailTop, TIP, TIP, TIP);
+
+    quadMirror(sign, rootLeadBot, rootTrailBot, wristTrailBot, wristLeadBot, BELLY, BELLY, BELLY, BELLY);
+    quadMirror(sign, wristLeadBot, wristTrailBot, tipTrailBot, tipLeadBot, BELLY, BELLY, MANTLE, BELLY);
+    triMirror(sign, tipLeadBot, tipTrailBot, primaryBot, TIP, TIP, TIP);
+
+    quadMirror(sign, rootLeadTop, rootLeadBot, wristLeadBot, wristLeadTop, BODY, BELLY, BELLY, MANTLE);
+    quadMirror(sign, wristLeadTop, wristLeadBot, tipLeadBot, tipLeadTop, MANTLE, BELLY, MANTLE, TIP);
+    quadMirror(sign, rootTrailTop, wristTrailTop, wristTrailBot, rootTrailBot, BODY, MANTLE, BELLY, BELLY);
+    quadMirror(sign, wristTrailTop, tipTrailTop, tipTrailBot, wristTrailBot, MANTLE, TIP, MANTLE, BELLY);
+    quadMirror(sign, tipLeadTop, primaryTop, primaryBot, tipLeadBot, TIP, TIP, TIP, MANTLE);
+    quadMirror(sign, tipTrailTop, primaryTop, primaryBot, tipTrailBot, TIP, TIP, TIP, MANTLE);
+  }
+
+  addWing(-1);
+  addWing(1);
+
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
   g.computeVertexNormals();
+  g.computeBoundingSphere();
   return g;
 }
 
@@ -137,7 +299,8 @@ export function createWalkShoreSystem(game) {
   const birds = new THREE.InstancedMesh(
     birdGeometry(),
     new THREE.MeshStandardMaterial({
-      color: 0xf2f1eb,
+      color: 0xffffff,
+      vertexColors: true,
       roughness: 0.86,
       metalness: 0.02,
       side: THREE.DoubleSide
@@ -690,11 +853,13 @@ export function createWalkShoreSystem(game) {
       let x = 0;
       let y = 0;
       let z = 0;
+      let diveK = 0;
       birdA[i] += dt * birdSp[i] * (i & 1 ? 1.0 : -1.0);
       if (birdDive[i] >= 0) {
         birdDive[i] += dt;
         const u = birdDive[i] / 1.18;
         const dip = clamp(u * 1.42, 0, 1);
+        diveK = smooth01(clamp(u * 1.18, 0, 1));
         x = _boilPos.x + Math.cos(birdA[i]) * birdR[i] * lerp(1, 0.36, dip);
         z = _boilPos.z + Math.sin(birdA[i]) * birdR[i] * lerp(1, 0.36, dip);
         y = lerp(_boilPos.y + birdH[i], _boilPos.y + 0.12, dip);
@@ -708,16 +873,23 @@ export function createWalkShoreSystem(game) {
           birdHit[i] = 0;
         }
       } else {
+        const flap = Math.sin(game.time * (3.4 + birdSp[i] * 1.9) + i * 0.82);
         x = _boilPos.x + Math.cos(birdA[i]) * birdR[i];
         z = _boilPos.z + Math.sin(birdA[i]) * birdR[i];
-        y = _boilPos.y + birdH[i] + Math.sin((game.time + i * 0.7) * (1.3 + birdSp[i])) * 0.28;
+        y = _boilPos.y + birdH[i]
+          + Math.sin((game.time + i * 0.7) * (1.3 + birdSp[i])) * 0.18
+          + flap * (0.06 + birdTilt[i] * 0.06);
         if (Math.random() < dt * 0.08 * boilStrength) birdDive[i] = 0;
       }
       _orbit.set(x - birdPX[i], y - birdPY[i], z - birdPZ[i]);
+      const flap = Math.sin(game.time * (3.4 + birdSp[i] * 1.9) + i * 0.82);
+      const turnSign = i & 1 ? 1 : -1;
       const yaw = Math.atan2(_orbit.x, _orbit.z);
-      const pitch = -Math.atan2(_orbit.y, Math.max(0.1, Math.hypot(_orbit.x, _orbit.z)));
+      const pitchBase = -Math.atan2(_orbit.y, Math.max(0.1, Math.hypot(_orbit.x, _orbit.z)));
+      const pitch = pitchBase + flap * 0.035 * (1 - diveK) - diveK * 0.72;
+      const bank = turnSign * (0.22 + birdTilt[i] * 0.28) * (1 - diveK * 0.42) + flap * 0.055 * (1 - diveK);
       _tmpObj.position.set(x, y, z);
-      _tmpObj.rotation.set(pitch, yaw, Math.sin(birdA[i] * 1.5) * birdTilt[i] * 0.14, 'YXZ');
+      _tmpObj.rotation.set(pitch, yaw, bank, 'YXZ');
       _tmpObj.scale.setScalar(0.62 + (i / Math.max(1, boilBirds - 1)) * 0.18);
       _tmpObj.updateMatrix();
       birds.setMatrixAt(i, _tmpObj.matrix);

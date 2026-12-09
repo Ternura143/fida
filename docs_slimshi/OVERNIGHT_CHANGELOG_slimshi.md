@@ -1,15 +1,15 @@
 # 《Fida 钓场》彻夜工程收官纪要（Overnight Engineering Changelog）
 
 > **更新时间**：2026-12-10 清晨收官
-> **Service Worker**：`fida-slimshi-v19`（本夜 `v13 → v19`）
+> **Service Worker**：`fida-slimshi-v20`（本夜 `v13 → v20`）
 > **目标**：把 12-09 入夜到 12-10 清晨的字体/资产清零、操控与经济闭环、内地部署包、以及 3A 物理/光学/声学定律，收口到“可交接、可回归、可打包、可晨审”的最终态。
-> **一句话结论**：统一 CJK WOFF2（`6,029` glyphs，`missing_game_cjk = 0`）+ 资产队列 **`64/64` 挂载、`0` pending**；五模操控 / 折叠屏 / 顶栏磨砂 HUD / 财富中枢 / 塘缸下厨卖掉已闭环；内地免翻墙三方案可发；3A 真 `.glb` 萌宠与水动力/声学定律合入 SW `v19`；清晨强制门禁升级为四支柱 `prepush_master_qa_slimshi.py --full`。
+> **一句话结论**：统一 CJK WOFF2（`6,029` glyphs，`missing_game_cjk = 0`）+ 资产队列 **`64/64` 挂载、`0` pending**；五模操控 / 折叠屏 / 顶栏磨砂 HUD / 财富中枢 / 塘缸下厨卖掉已闭环；内地免翻墙三方案可发；3A 真 `.glb` 萌宠与水动力/声学定律合入 SW `v20`；清晨强制门禁升级为四支柱 `prepush_master_qa_slimshi.py --full`。
 
 ---
 
 ## 一、晨起先看什么
 
-1. 硬刷新后 SW `v19` 接管：`#boot → #title` 无混字体闪切、无卡停在某一百分比。
+1. 硬刷新后 SW `v20` 接管：`#boot → #title` 无混字体闪切、无卡停在某一百分比。
 2. `🎮 操控` 五模 + 折叠外屏 `360×800` / 内屏 `768×884`·`884×1104`：顶栏 `#fishbar` + `#reelbox` 磨砂胶囊居中、`0px` 抖动。
 3. 右栏 `💰 赚钱/充值` 九通路 + `¥6/¥30/¥128/¥648`；鱼塘/巨缸 `🍳 下厨` / `💰 卖掉` 不会把鱼复活回塘。
 4. `docs_slimshi/ASSET_PROMPTS_MASTER_QUEUE_slimshi.md` 已是完成态：**16 包、64/64 图、0 pending**。不必再刷生图。
@@ -17,7 +17,7 @@
 
 ---
 
-## 二、本夜总览（SW `v13 → v19`，按合入顺序）
+## 二、本夜总览（SW `v13 → v20`，按合入顺序）
 
 ### Round v13 — 操控、HUD、经济、部署骨架（`1f621d4`）
 - 五模实时操控切换器（`inputmode_slimshi.js`）：`auto` / `kbmouse` / `keyboard`（100% 无鼠标）/ `mouse`（100% 单手无键盘）/ `touch`。
@@ -59,6 +59,10 @@
 - 图鉴 `1.0` 全细节 3D 标本转盘 + `#armory` 惯性 3D 转盘收口。
 - 海钓 CHIRP 右缘实时 A-Scope、视觉作钓悬停检视 / 甩尾拒食漩涡、`EI(s)` 竿锥度弯曲写入同一物理层。
 - 四支柱 Pre-Push QA 升为强制门禁（见第五节）。
+
+### Round v20 — Milestone 22 门禁收口（本晨）
+- 3D 远洋海鸟（pelagic seabirds）+ 五模 Coach 高亮环对齐顶栏磨砂 `#fishbar`（`#coachring` 跟打 live HUD，纯键盘 `J` / `K` / `A D` / `Q E`）。
+- 下线 `fonts_slimshi/brush/` 草书包，打包体积 **`-3.6MB`**；Service Worker 升至 **`fida-slimshi-v20`**，强制清掉 `v8`–`v19` 旧缓存。
 
 ---
 

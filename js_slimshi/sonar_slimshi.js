@@ -88,7 +88,7 @@ export function createSonar(canvas) {
   const arches = [];
   const icons = [];
   const S = { fishId: true, draw, reset };
-  const SERIF = '"Fida Unified SC", system-ui, -apple-system, sans-serif';
+  const SERIF = '"Fida Formal Serif", "Noto Serif SC", Georgia, serif';
   const MONO = '"SFMono-Regular", "Roboto Mono", "Fida Mono", ui-monospace, Menlo, monospace';
 
   function reset() {
