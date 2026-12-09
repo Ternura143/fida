@@ -2136,9 +2136,33 @@ export function createGame(engine, input) {
   });
 
   game.cook = cook;
-  game.startCook = (c) => { game.catch = c; reveal.hide(); game.state = 'cook'; cook.show(c, () => bus.emit('cook-ready', c)); };
+  game.startCook = (c, opts = {}) => {
+    const returnToAq = !!(opts.fromAquarium || game.view === 'aquarium');
+    game._cookCtx = {
+      c,
+      returnToAq,
+      pondSource: !!(opts.fromPond || (c && c.pondId > 0)),
+      consumed: false,
+    };
+    if (game.view === 'aquarium') game.closeAquarium();
+    game.catch = c;
+    reveal.hide();
+    game.state = 'cook';
+    cook.show(c, () => bus.emit('cook-ready', c));
+  };
   game.chooseCook = (key, dish = null) => cook.choose(key, (k) => bus.emit('cook-done', k, game.catch, cook.dish && cook.dish.id), dish);
-  game.closeCook = () => { cook.hide(); game.catch = null; game.state = 'play'; if (game.mode) game.mode.afterReveal(); };
+  game.closeCook = () => {
+    const ctx = game._cookCtx || null;
+    cook.hide();
+    game.catch = null;
+    game.state = 'play';
+    game._cookCtx = null;
+    if (game.mode) game.mode.afterReveal();
+    if (ctx && ctx.returnToAq) {
+      if (game.ui && typeof game.ui.aquarium === 'function') game.ui.aquarium();
+      else game.openAquarium((profile.settings && profile.settings.aqMode) || 'pond');
+    }
+  };
 
   game.closeReveal = () => {
     reveal.hide();

@@ -239,6 +239,23 @@ const DEX_LIVE_STEMS = new Set([
   'hairtail', 'bluefin', 'marlin', 'giant'
 ]);
 
+function studioRodTint(meta = {}) {
+  const spec = meta.rodSpec || {};
+  const kind = String(spec.kind || meta.mode || '').toLowerCase();
+  const act = String(meta.actionId || meta.powerId || spec.actionId || '').toLowerCase();
+  if (kind === 'fly' || meta.mode === 'fly') {
+    if (act === 'w3') return { blankColor: 0xc48a3a, wrapColor: 0x7a1824 };
+    if (act === 'w8') return { blankColor: 0x0c6b78, wrapColor: 0x16343c };
+    return { blankColor: 0x0f5c3a, wrapColor: 0xd4b24a };
+  }
+  if (kind === 'inline' || meta.mode === 'ice') {
+    if (act === 'ul') return { blankColor: 0x1a1c20, wrapColor: 0x6a3aa0 };
+    if (act === 'm') return { blankColor: 0x14161a, wrapColor: 0x1a6fe8 };
+    return { blankColor: 0x16181c, wrapColor: 0xe45c14 };
+  }
+  return null;
+}
+
 function stillFileForDesc(desc = {}) {
   const meta = desc.meta || {};
   if (desc.family === 'rod') {
@@ -304,7 +321,8 @@ function stillFileForDesc(desc = {}) {
     return 'gear_card_bait_live_bucket_slimshi.jpg';
   }
   if (desc.family === 'landing') {
-    if (meta.kind === 'net' || meta.kind === 'auto') return 'gear_card_tool_silicone_net_slimshi.jpg';
+    if (meta.kind === 'auto') return 'gear_landing_swing_lift_carbon_slimshi.jpg';
+    if (meta.kind === 'net') return 'gear_card_tool_silicone_net_slimshi.jpg';
     return 'gear_card_tool_gaff_316_slimshi.jpg';
   }
   return 'gear_card_rod_tai_master_slimshi.jpg';
@@ -1689,12 +1707,14 @@ function buildDescriptorObject(desc = {}) {
     const reelSpec = wantsPole ? null : meta.reelKind === 'fly'
       ? flyReel(buildReelSpecForTheme({ kind: 'fly' }, rodTheme.id, { lineColor: meta.lineColor || lineColorForStrength(meta.lineStrength || 20) }))
       : reelFor(buildReelSpecForTheme(reelBase, rodTheme.id, { lineColor: meta.lineColor || lineColorForStrength(meta.lineStrength || 20) }));
+    const studioTint = studioRodTint(meta);
     const rod = createRod3D({
       ...(meta.rodSpec || {}),
       actionId: meta.actionId || (meta.rodSpec && meta.rodSpec.actionId) || rodTheme.id,
       reel: reelSpec,
       handle: meta.handle != null ? meta.handle : (meta.reelKind === 'conv' ? 0.34 : meta.reelKind === 'fly' ? 0.17 : 0.26),
-      lineColor: meta.lineColor || lineColorForStrength(meta.lineStrength || 20)
+      lineColor: meta.lineColor || lineColorForStrength(meta.lineStrength || 20),
+      ...(studioTint || {})
     });
     rod.bend = rod.target = 0.08;
     rod.bendVel = 0;

@@ -1,14 +1,17 @@
 # ASSET_PROMPTS_MASTER_QUEUE_slimshi
 
-> 本文件是当前 **唯一 pending** 的统一资产队列与 QA 总表；本轮未新建任何重复 prompt 文档。现有 `docs_slimshi/` 里的其他 prompt 文件视作历史/参考材料，不作为本轮 pending 队列。
+> **LIVE STATUS — ALL ASSETS MOUNTED.** ALL **16/16 `Pack R1–R4`** + ALL **48/48 `Pack 01–12`** assets (**64/64** total) have passed QA and been mounted live into `assets_slimshi/custom_slimshi/` + `customtex_slimshi.js`. **0 pending prompts remaining.**
+>
+> 本文件现为已完成的统一资产队列与 QA 总表（不再有 pending 缺口）；本轮未新建任何重复 prompt 文档。现有 `docs_slimshi/` 里的其他 prompt 文件视作历史/参考材料。
 
-> 暂存交付物已放在 `fida/tmp_work_slimshi/new_packs_staging_slimshi/`：
-> - `ready_assets_slimshi/`：48 张可直接交给挂载子代理的 staged 资产
+> Pack 01–12 暂存交付物（历史）：`fida/tmp_work_slimshi/new_packs_staging_slimshi/`
+> - `ready_assets_slimshi/`：48 张已挂载的 staged 资产
 > - `manifest_slimshi.json`：逐项挂载清单
 > - `qa_12packs_overview_slimshi.png`：12 包总览板
 > - `sheets_slimshi/sheet_01_slimshi.jpg` ~ `sheet_12_slimshi.jpg`：逐包 2x2 联系表
 
-> QA 结论总计：**48 / 48 可用** = **43 张直接通过** + **5 张已裁剪/去背调优可用** + **0 张待重刷**。
+> Pack 01–12 QA：**48 / 48 可用** = **43 张直接通过** + **5 张已裁剪/去背调优可用** + **0 张待重刷**。
+> Pack R1–R4 QA：**16 / 16 可用** = **16 张直接通过** + **0 张待重刷**。合计 **64 / 64 已挂载上线**。
 
 ## 第一部分：刚交回 12 包（48 张）全量多模态质检总表
 
@@ -87,13 +90,13 @@
 - `gear_bait_live_silver_sardine_mackerel`
 - `gear_bait_live_freshwater_loach_minnow`
 
-**仍然建议继续补齐的剩余 1:1 缺口（16 张 → 4 个均匀 4 图包）：**
-- `landing:auto` / `飞鱼直提` 目前仍借用抄网卡，需要专属无抄网直提画面（Pack R1 #4）。
-- 5 种台钓漂色号仍共用 2 张图：`gear_float_peacock_urushi_trio`（`ry/rw/ro`）与 `gear_float_night_luminous_crystal`（`rg/rb`）→ Pack R2 四色 + Pack R3 #1 的 `rb`。
-- 3 支飞蝇竿规格仍共用 1 张图：`rod:fly:w3 / w5 / w8 -> gear_rod_fly_emerald_spey_slimshi.jpg` → Pack R3 #2–#4。
-- 3 支冰钓竿规格仍共用 1 张图：`rod:ice:UL / L / M -> gear_rod_ice_custom_carbon_slimshi.jpg` → Pack R4 #1–#3。
-- 仍缺少若干“裸钩单件”卡：路亚三本钩、飞蝇细钢干蝇钩、长柄 streamer 钩 → Pack R1 #1–#3。
-- 可选原生单件飞蝇轮 cutout（替代已裁切的四宫格源图）→ Pack R4 #4。
+**原剩余 1:1 缺口（16 张 → Pack R1–R4）现已全部挂载上线：**
+- `landing:auto` / `飞鱼直提` → `gear_landing_swing_lift_carbon_slimshi.jpg`（Pack R1 #4）。
+- 5 种台钓漂色号 1:1：`float:ry/rw/ro/rg/rb` → `gear_float_herabuna_*_single_slimshi.jpg`（Pack R2 四色 + Pack R3 #1 的 `rb`）。
+- 3 支飞蝇竿规格 1:1：`rod:fly:w3 / w5 / w8` → Pack R3 #2–#4。
+- 3 支冰钓竿规格 1:1：`rod:ice:UL / L / M` → Pack R4 #1–#3。
+- 裸钩单件卡：路亚三本钩、飞蝇细钢干蝇钩、长柄 streamer 钩 → Pack R1 #1–#3。
+- 原生单件飞蝇轮 cutout（覆盖已裁切的四宫格源图）→ Pack R4 #4。
 
 **已确认暂时无需补图：**
 - `CURIO_META` 的 8 个奇物已都有独立图或独立 3D specimen 入口。
@@ -192,3 +195,24 @@ M heavy predator carbon ice rod with stout backbone and oversized freeze-free gu
 4. reel_fly_cnc_arbor_spokes_cutout_slimshi.png
 1024x1024 orthographic front view of ONE single CNC large-arbor fly-reel spool face centered at (512,512) on pure #000000 black background, zero 4-grid. Satin champagne-gunmetal CNC aluminum with six symmetrical swept teardrop port cutouts, brushed bronze rim chamfer, center drag hub with three tiny stainless hex screws, crisp circular lathe grain. Ports and outside background must stay pure black for clean alpha extraction.
 ```
+
+## 第四部分：Pack R1–R4 视觉 QA 总表 (16 张)
+
+| 包号 | 压缩包名 | 目标文件名 | 实测分辨率 | 质检结论 | 视觉审查说明 |
+| --- | --- | --- | --- | --- | --- |
+| R1 | `fida_armory_packR1_hooks_and_autoland_4_slimshi.zip` | `gear_hook_lure_treble_highcarbon_slimshi.jpg` | `800x600` | ✅通过 | 三本钩形态准确，无多余配件。 |
+| R1 | `fida_armory_packR1_hooks_and_autoland_4_slimshi.zip` | `gear_hook_fly_dry_finewire_slimshi.jpg` | `800x600` | ✅通过 | 干蝇钩形态准确，无多余配件。 |
+| R1 | `fida_armory_packR1_hooks_and_autoland_4_slimshi.zip` | `gear_hook_fly_streamer_longshank_slimshi.jpg` | `800x600` | ✅通过 | 长柄钩形态准确，无多余配件。 |
+| R1 | `fida_armory_packR1_hooks_and_autoland_4_slimshi.zip` | `gear_landing_swing_lift_carbon_slimshi.jpg` | `800x600` | ✅通过 | 飞鱼直提画面清晰，无抄网。 |
+| R2 | `fida_armory_packR2_herabuna_floats_A_4_slimshi.zip` | `gear_float_herabuna_ry_single_slimshi.jpg` | `800x600` | ✅通过 | 浮漂形态准确，红黄配色清晰。 |
+| R2 | `fida_armory_packR2_herabuna_floats_A_4_slimshi.zip` | `gear_float_herabuna_rw_single_slimshi.jpg` | `800x600` | ✅通过 | 浮漂形态准确，红白配色清晰。 |
+| R2 | `fida_armory_packR2_herabuna_floats_A_4_slimshi.zip` | `gear_float_herabuna_ro_single_slimshi.jpg` | `800x600` | ✅通过 | 浮漂形态准确，红橙配色清晰。 |
+| R2 | `fida_armory_packR2_herabuna_floats_A_4_slimshi.zip` | `gear_float_herabuna_rg_single_slimshi.jpg` | `800x600` | ✅通过 | 浮漂形态准确，红绿配色清晰。 |
+| R3 | `fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip` | `gear_float_herabuna_rb_single_slimshi.jpg` | `800x600` | ✅通过 | 浮漂形态准确，红黑配色清晰。 |
+| R3 | `fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip` | `gear_rod_fly_w3_creek_bamboo_slimshi.jpg` | `800x600` | ✅通过 | 竹制飞蝇竿细节清晰。 |
+| R3 | `fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip` | `gear_rod_fly_w5_emerald_trout_slimshi.jpg` | `800x600` | ✅通过 | 翡翠色飞蝇竿细节清晰。 |
+| R3 | `fida_armory_packR3_float_rb_and_fly_rods_4_slimshi.zip` | `gear_rod_fly_w8_bluewater_salt_slimshi.jpg` | `800x600` | ✅通过 | 海水飞蝇竿细节清晰。 |
+| R4 | `fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip` | `gear_rod_ice_ul_softtip_slimshi.jpg` | `800x600` | ✅通过 | 冰钓竿形态准确。 |
+| R4 | `fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip` | `gear_rod_ice_l_allround_slimshi.jpg` | `800x600` | ✅通过 | 冰钓竿形态准确。 |
+| R4 | `fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip` | `gear_rod_ice_m_walleye_slimshi.jpg` | `800x600` | ✅通过 | 冰钓竿形态准确。 |
+| R4 | `fida_armory_packR4_ice_rods_and_flyreel_4_slimshi.zip` | `reel_fly_cnc_arbor_spokes_cutout_slimshi.png` | `1024x1024` | ✅通过 | 纯黑底单轮面，无四宫格，符合要求。 |

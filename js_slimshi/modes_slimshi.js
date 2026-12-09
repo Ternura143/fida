@@ -8,9 +8,9 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, rand, pick, smooth, bus, V, noise1 } from './core_slimshi.js';
 import { createLine, createLeader, createFloat, FLOAT, createLure, hookBait, hookMesh, splitShot, spinningReel, conventionalReel, MAT } from './tackle_slimshi.js';
 import { createRodLine, solidTopSampler, collidersFrom, endEaser } from './line_slimshi.js';
-import { buildFish } from './fish_slimshi.js';
+import { buildFish, LOOKS } from './fish_slimshi.js';
 import { profile, rollBite, biteRate, lineFor, makeFish as makeCatch, makeFishLen, selfHook, liveBaitFor } from './profile_slimshi.js';
-import { SPECIES, LURES, tackleFor, TEXT } from './content_slimshi.js';
+import { SPECIES, LURES, tackleFor, TEXT, BAITFISH } from './content_slimshi.js';
 import { reelFor, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createRod } from './rod_slimshi.js';
 import { holdBase, holdsFor } from './body_slimshi.js';
@@ -2074,6 +2074,99 @@ export function createTai(game) {
   const rest = poleRest();
   scene.add(rod.group, line.mesh, leader.mesh, float.group, bait, shot, bait2, swivel, link1.mesh, link2.mesh, rest.group);
   R.parts = [rod.group, line.mesh, leader.mesh, float.group, bait, shot, bait2, swivel, link1.mesh, link2.mesh, rest.group];
+  function mountTaiLiveBait() {
+    const liveId = liveBaitFor('tai');
+    if (!liveId || !SPECIES[liveId]) return null;
+    const sp = SPECIES[liveId];
+    const maxCm = (BAITFISH[liveId] && Number.isFinite(BAITFISH[liveId].maxCm)) ? BAITFISH[liveId].maxCm : 12;
+    const cm = clamp(Math.min(maxCm * 0.78, 11.5), 7, 12);
+    const baitCatch = {
+      kind: 'fish',
+      id: liveId,
+      look: sp.look || liveId,
+      q: 42,
+      lengthCm: Math.round(cm * 10) / 10,
+      weightKg: Math.round((sp.a * Math.pow(cm, sp.b)) / 10) / 100,
+      rarity: sp.rarity || 0,
+      power: sp.power || 0.1,
+      run: sp.run || 0.3,
+      jump: 0
+    };
+    const model = hookedModel(game, baitCatch, { preferPool: true });
+    const g = model.group;
+    const s = (g.scale && g.scale.x) || (cm / 100);
+    const lookId = sp.look || liveId;
+    const L = LOOKS[lookId] || { h: lookId === 'shrimp' ? 0.08 : 0.1 };
+    g.frustumCulled = false;
+    g.traverse((o) => { o.frustumCulled = false; });
+    bait2.add(g);
+    const lip = liveId === 'prawn' || lookId === 'shrimp';
+    if (lip) {
+      g.position.set(0, 0.0012, -0.34 * s);
+      g.rotation.set(0.62, 0.18, 0.38);
+    } else {
+      g.position.set(0, -(L.h || 0.1) * s * 0.90, -0.11 * s);
+      g.rotation.set(0.16, -Math.PI / 2, 0.22);
+    }
+    return {
+      c: baitCatch, model, lip,
+      baseX: g.rotation.x, baseY: g.rotation.y, baseZ: g.rotation.z,
+      dartAt: 0, dartSide: 1
+    };
+  }
+  R.liveBait = liveOn ? mountTaiLiveBait() : null;
+  function releaseTaiLiveBait() {
+    if (!R.liveBait) return;
+    releaseHookedFish(game, R.liveBait.model);
+    R.liveBait = null;
+  }
+  function showTaiLiveBait(on) {
+    const lb = R.liveBait;
+    if (!lb || !lb.model || !lb.model.group) return;
+    const g = lb.model.group;
+    g.visible = !!on;
+    if (g.userData) g.userData.keepHidden = !on;
+  }
+  function updateTaiLiveBait() {
+    const lb = R.liveBait;
+    if (!lb || !lb.model || !lb.model.group) return;
+    const fighting = R.state === 'fight' || R.state === 'landing' || R.state === 'reveal';
+    if (fighting) { showTaiLiveBait(false); return; }
+    showTaiLiveBait(true);
+    const g = lb.model.group;
+    const inWater = R.state === 'settling' || R.state === 'waiting';
+    let nervous = inWater ? 0.16 : (R.state === 'casting' ? 0.08 : 0.04);
+    if (inWater && R.signal) nervous = (R.signal.type === 'hei' || R.signal.type === 'dun') ? 0.78 : 0.52;
+    else if (inWater && R.nextBiteIn != null && R.nextBiteIn < 2.6) nervous = Math.max(nervous, smooth(2.6, 0.15, R.nextBiteIn) * 0.55);
+    if (inWater && R.approach && !R.approach.leaving && R.approach.model && R.approach.model.group) {
+      g.getWorldPosition(V[17]);
+      const d = V[17].distanceTo(R.approach.model.group.position);
+      if (Number.isFinite(d)) nervous = Math.max(nervous, smooth(1.6, 0.18, d) * 0.7);
+    }
+    if (nervous > 0.48 && (!lb.dartAt || game.time - lb.dartAt > 0.7)) {
+      lb.dartAt = game.time;
+      lb.dartSide = Math.random() < 0.5 ? -1 : 1;
+    }
+    const t = R.t || game.time || 0;
+    const flutter = Math.sin(t * (3.6 + nervous * 10)) * (0.07 + nervous * 0.24);
+    g.rotation.x = lb.baseX + flutter * 0.35;
+    g.rotation.y = lb.baseY + Math.sin(t * (2.2 + nervous * 5.5)) * (0.05 + nervous * 0.16);
+    g.rotation.z = lb.baseZ + flutter;
+    if (lb.model.animate) {
+      lb.model.animate(game.time, {
+        speed: 0.65 + nervous * 2.9 + (R.state === 'settling' ? 0.35 : 0),
+        struggle: 0.08 + nervous * 0.62,
+        bend: Math.sin(t * (3.8 + nervous * 4.2)) * 0.2 * (0.45 + nervous),
+        alarm: nervous,
+        dart: lb.dartAt || undefined,
+        dartSide: lb.dartSide
+      });
+    }
+    if (inWater && nervous > 0.26) {
+      line.vib = Math.max(line.vib || 0, 0.0035 + nervous * 0.009);
+      if (nervous > 0.42) rod.tremble = Math.max(rod.tremble || 0, 0.22 + nervous * 0.28);
+    }
+  }
   const hookPhys = createHookPhysics({ mode: 'tai', hangLen: 0.68, subLen: 0.22, massG: 4.5 });
   const taiHydro = spotHydrology(spot.id, 0, 0);
   const taiPressure = {};
@@ -2243,6 +2336,7 @@ export function createTai(game) {
     R.hangL = 0.68;
     hookPhys.reset(rod.tipPos.lengthSq() > 0.01 ? rod.tipPos : null);
     R.restPitch = null; rest.clear();
+    showTaiLiveBait(true);
     bus.emit('hint', 'taiReady');
   };
 
@@ -2370,6 +2464,7 @@ export function createTai(game) {
     }
     R.signal = null; R.pending = null; R.schedule = [];
     R.strikeOff = off; R.strikeQ = quality;
+    showTaiLiveBait(false);
     bus.emit('hooked', { c, quality, sig: sigType, off });
     const visSplash = R.setDepth < 0.55 ? 0.5 : 0.25;
     sfx.splash(0.3 + Math.min(0.8, c.weightKg / 4) * 0.5);
@@ -2844,7 +2939,7 @@ export function createTai(game) {
         f.step(dt, inpF);
         if (f.result) return R.lose(f.result);
         if (f.canLand) bus.emit('hint', 'land'); else bus.emit('hint', 'taiFight');
-        if (f.canLand && inp.space) R.land();
+        if (f.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) R.land();
       } else if (f) {
         f.tension = damp(f.tension, 0.06, 6, dt);
       }
@@ -2958,6 +3053,7 @@ export function createTai(game) {
     rod.load(rodForce, (R.state === 'casting' ? clamp(0.35 - (R.castT || 0), 0, 0.3) * 1.5 : 0) + (R.biteNod || 0), taiFree ? { freeImpulse: true } : null);
     rod.update(dt);
     stepLine(dt);
+    updateTaiLiveBait();
   };
 
   /* the line, after the rod has moved this frame: from the tip's connector to the float's seat */
@@ -3130,7 +3226,12 @@ export function createTai(game) {
   };
 
   R.setGlow = (v) => float.setGlow(v);
-  R.dispose = () => { R.parts.forEach((p) => scene.remove(p)); if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; } clearApproacher(false); };
+  R.dispose = () => {
+    releaseTaiLiveBait();
+    R.parts.forEach((p) => scene.remove(p));
+    if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
+    clearApproacher(false);
+  };
   R.reset();
   return R;
 }
@@ -3900,7 +4001,7 @@ export function createLureMode(game) {
         f.step(dt, inpF);
         if (f.result) return R.lose(f.result);
         bus.emit('hint', f.canLand ? 'land' : 'fight');
-        if (f.canLand && inp.space) R.land();
+        if (f.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) R.land();
       } else if (f) {
         f.tension = damp(f.tension, 0.06, 6, dt);
       }
@@ -4244,6 +4345,57 @@ export function createLureMode(game) {
     for (let i = R.followers.length - 1; i >= 0; i--) {
       const fo = R.followers[i];
       fo.t += dt;
+      if (fo.striking && R.state === 'retrieve') {
+        fo.lungeT = (fo.lungeT || 0) + dt;
+        const dur = 0.22;
+        const u = clamp(fo.lungeT / dur, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        if (!fo.lungeFrom) fo.lungeFrom = fo.pos.clone();
+        fo.pos.lerpVectors(fo.lungeFrom, R.lurePos, ease * 0.94);
+        const foHalfL = fo.half || 0.16;
+        if (spot.clampInWater) spot.clampInWater(fo.pos, foHalfL + 0.08);
+        const wyL = water.heightAt(fo.pos.x, fo.pos.z, game.time);
+        const bedL = wyL - Math.max(0.2, spot.depthAt(fo.pos.x, fo.pos.z));
+        fo.pos.y = clamp(fo.pos.y, bedL + 0.08 + foHalfL * 0.22, wyL - 0.04);
+        fo.model.group.position.copy(fo.pos);
+        fo.model.group.lookAt(R.lurePos);
+        fo.model.group.rotateZ((fo.rollSide || 1) * (75 * Math.PI / 180) * Math.sin(Math.PI * Math.min(1, u * 1.08)));
+        if (fo.model.animate) {
+          fo.model.animate(game.time, {
+            speed: 2.35 + u * 1.55,
+            struggle: 0.22 + u * 0.5,
+            gape: 0.35 + u * 0.55,
+            alarm: 1,
+            bend: Math.sin(u * Math.PI) * 0.28 * (fo.rollSide || 1)
+          });
+        }
+        underwaterFishVisibility(game, spot.id, fo.pos, wyL, { fish: fo.model });
+        const subL = wyL - fo.pos.y;
+        if (!fo._swirled && u > 0.28) {
+          fo._swirled = true;
+          water.addRipple(fo.pos.x, fo.pos.z, 0.22 + foHalfL * 0.8);
+          if (fx.fishWake) fx.fishWake(fo.pos.x, wyL, fo.pos.z, R.lureVel.x, R.lureVel.z, foHalfL * 2.4, subL);
+          else if (subL < 0.38) water.addRipple(R.lurePos.x, R.lurePos.z, 0.18);
+        }
+        R.lureNod = Math.max(R.lureNod || 0, 0.14 + 0.22 * u);
+        rod.tremble = Math.max(rod.tremble || 0, 0.55 + 0.35 * u);
+        R.line.vib = Math.max(R.line.vib || 0, 0.007 + 0.01 * u);
+        if (u >= 1) {
+          if (R.pendingModel) releaseHookedFish(game, R.pendingModel);
+          R.state = 'bite'; R.biteT = 0; R.pendingBite = fo.c; R.pendingModel = fo.model;
+          R.lureNod = 0.34;
+          const entB = lineEntry(line, water, game.time);
+          if (entB) water.addRipple(entB.x, entB.z, 0.24);
+          fo.model.group.rotation.z = 0;
+          fo.model.group.visible = false;
+          scene.remove(fo.model.group); R.followers.splice(i, 1);
+          if (R.depth < 0.4) { fx.splash(R.lurePos.x, R.lurePos.z, 0.6); sfx.splash(0.5); }
+          sfx.tick();
+          bus.emit('hint', 'lureBite');
+          bus.emit('signal', 'bite');
+        }
+        continue;
+      }
       const sp = fo.c.kind === 'fish' ? SPECIES[fo.c.id] : null;
       // interest rises when the lure moves the way this fish likes (including upstream water-flow vibe!)
       const vmag = Math.max(Math.hypot(R.lureVel.x, R.lureVel.z), (R.wobEff || 0) * 0.7);
@@ -4293,20 +4445,20 @@ export function createLureMode(game) {
           if (!fo._pecked && fo.interest > 0.68) { fo._pecked = true; sfx.tick(); }
         }
       }
-      if (fo.interest > 0.82 && fo.t > 0.65 && R.state === 'retrieve' && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35) * ambushMul) {
-        // strike: keep the follower's own model ready so setting the hook does not rebuild it
-        if (R.pendingModel) releaseHookedFish(game, R.pendingModel);
-        R.state = 'bite'; R.biteT = 0; R.pendingBite = fo.c; R.pendingModel = fo.model;
-        R.lureNod = 0.34;
-        const entB = lineEntry(line, water, game.time);
-        if (entB) water.addRipple(entB.x, entB.z, 0.24);
-        fo.model.group.visible = false;
-        scene.remove(fo.model.group); R.followers.splice(i, 1);
-        if (R.depth < 0.4) { fx.splash(R.lurePos.x, R.lurePos.z, 0.6); sfx.splash(0.5); }
-        sfx.tick();
-        bus.emit('hint', 'lureBite');
-        bus.emit('signal', 'bite');
-        continue;
+      if (!fo.striking && R.state === 'retrieve' && fo.interest > 0.82 && fo.t > 0.65 && Math.random() < dt * 2.5 * clamp(fit, 0.65, 1.35) * ambushMul) {
+        let busy = !!R.pendingModel;
+        for (let k = 0; k < R.followers.length && !busy; k++) {
+          if (R.followers[k] && R.followers[k].striking) busy = true;
+        }
+        if (!busy) {
+          fo.striking = true;
+          fo.lungeT = 0;
+          fo.lungeFrom = fo.pos.clone();
+          fo.rollSide = Math.random() < 0.5 ? -1 : 1;
+          fo._swirled = false;
+          R.lureNod = Math.max(R.lureNod || 0, 0.16);
+          rod.tremble = Math.max(rod.tremble || 0, 0.62);
+        }
       }
       if (fo.interest <= 0.01 || fo.t > 14) { releaseHookedFish(game, fo.model); R.followers.splice(i, 1); }
     }

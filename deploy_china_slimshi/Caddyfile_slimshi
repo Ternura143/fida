@@ -1,0 +1,33 @@
+# /Users/slimshi/VSCode/Tencent/fishing-game/fida/deploy_china_slimshi/Caddyfile_slimshi
+
+# Replace with your actual domain or server IP
+:80, :443 {
+    # Optional: Enable automatic HTTPS for a real domain
+    # tls you@example.com
+
+    # Compress responses for better Mainland China loading speeds
+    encode zstd gzip
+
+    # Static Assets Caching (Cloudflare-style Edge behavior at the Lighthouse Node)
+    @static {
+        path *.woff2 *.glb *.jpg *.png *.css *.js
+    }
+    header @static Cache-Control "public, max-age=31536000, immutable"
+
+    # No Cache for HTML and Service Worker
+    @nocache {
+        path /index.html /sw_slimshi.js /
+    }
+    header @nocache Cache-Control "no-cache, must-revalidate"
+
+    # API Proxy to local Python Server
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8812
+    }
+
+    # Serve static files for everything else
+    handle {
+        root * /var/www/fida
+        file_server
+    }
+}

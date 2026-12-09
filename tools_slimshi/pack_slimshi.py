@@ -226,6 +226,14 @@ page = (DEST / 'index.html').read_text(encoding='utf-8')
 for ref in re.findall(r'''(?:href|src)=["']\./([^"'#?]+)["']''', page):
     if not (DEST / ref).exists():
         missing.append(f'index.html: {ref}')
+PET_GLB_FILES = (
+    'pet_shiba_slimshi.glb', 'pet_calico_slimshi.glb', 'pet_corgi_slimshi.glb',
+    'pet_orangecat_slimshi.glb', 'pet_samoyed_slimshi.glb', 'pet_siamese_slimshi.glb',
+)
+models_dir = DEST / 'assets_slimshi' / 'models_slimshi'
+for n in PET_GLB_FILES:
+    if not (models_dir / n).exists():
+        missing.append(f'models_slimshi/{n}')
 # stylesheets the page links (the fontsource originals next to the font files are not linked and not checked)
 for css in [DEST / r for r in re.findall(r'''href=["']\./([^"'#?]+\.css)["']''', page) if (DEST / r).exists()]:
     for u in re.findall(r'url\(\s*["\']?(\./[^)"\']+)', css.read_text(encoding='utf-8')):
@@ -356,6 +364,10 @@ if three.exists() and not list((DEST / 'vendor_slimshi').rglob('LICENSE*')):
             'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF '
             'CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER '
             'DEALINGS IN THE SOFTWARE.', '']
+lic += ['--- assets_slimshi/models_slimshi/',
+        'pet_*_slimshi.glb: sitting Shiba sculpt and hand-painted albedo by zixisun02 '
+        '(https://sketchfab.com/zixisun51), CC-BY-4.0. Corgi, Samoyed, Calico, Orange-tabby '
+        'and Siamese are in-engine morphs and texture grades of that sculpt.', '']
 lic += ['--- assets_slimshi/tex/']
 if tex_unknown:
     lic += [f'Not made by the game\'s own texture generator, origin unknown: {", ".join(tex_unknown)}.']

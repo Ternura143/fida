@@ -175,7 +175,8 @@ export function createLayout() {
         const hudEl = el.parentElement;
         const suppressed = !el.isConnected || el.classList.contains('hidden')
           || !!(hudEl && (hudEl.classList.contains('revealing') || hudEl.classList.contains('modal-open')));
-        if (suppressed) {
+        const active = !p.when || p.when();
+        if (suppressed || !active) {
           p.cur = -1;
           p.rect = null;
           continue;
@@ -189,12 +190,6 @@ export function createLayout() {
           p.y = pin.y;
         }
         el.classList.remove('ghost');
-        const active = !p.when || p.when();
-        if (!active) {
-          p.cur = -1;
-          p.rect = null;
-          continue;
-        }
         const expanded = el.classList.contains('fh-expanded');
         const h = expanded ? (p._expH || (p._expH = el.offsetHeight || 220)) : (pin.mobCompact ? 68 : 85);
         if (!expanded) p._expH = 0;

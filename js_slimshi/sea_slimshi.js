@@ -113,7 +113,7 @@ function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
       if (perp.lengthSq() < 1e-6) perp.set(0, 0, 1);
       else perp.normalize();
 
-      const panicK = nervous > 0.3 ? smooth(0.3, 0.70, nervous) : 0;
+      const panicK = nervous > 0.22 ? smooth(0.22, 0.70, nervous) : 0;
       const dropTaut = dropping ? (span >= totalLen * 0.88 ? 0.95 : smooth(totalLen * 0.68, totalLen * 0.88, span) * 0.95) : 0;
       const geomK = smooth(totalLen * 0.76, totalLen * 0.99, span);
       const taut = clamp(Math.max(geomK, panicK, dropTaut, taking ? 1 : 0), 0, 1);
@@ -126,7 +126,7 @@ function createFlexLeader(color = 0xdfe8e2, opacity = 0.58, segs = 18) {
         : -(0.055 + 0.16 * slackRatio) * relax;
       const driftBow = (0.065 + 0.14 * slackRatio) * relax * (dropping ? Math.max(0.06, 1 - dropTaut) : 1);
       const waveAmp = (0.024 + 0.042 * slackRatio) * relax * (dropping ? Math.max(0.10, 1 - dropTaut * 0.92) : 1);
-      const vibAmp = taking ? 0.0055 : (nervous > 0.3 ? 0.0038 * panicK : (dropping && dropTaut > 0.5 ? 0.0016 * dropTaut : 0));
+      const vibAmp = taking ? 0.0055 : (panicK > 0 ? 0.0042 * panicK : (dropping && dropTaut > 0.5 ? 0.0016 * dropTaut : 0));
 
       const kDamp = !inited ? 1 : (1 - Math.exp(-lerp(8.0, 36.0, Math.max(panicK, dropTaut, taking ? 1 : 0)) * Math.max(1e-3, dt)));
 
@@ -1187,10 +1187,33 @@ export function createSea(game) {
       P.model.animate(game.time, { speed: 0.8 + P.vel.length() * 0.6, struggle: 0 });
       underwaterFishVisibility(game, spot.id, P.pos, wy, { fish: P.model });
     }
-    // the bait knows: it panics as the hunter closes
-    const n = P.phase === 'leave' ? 0 : smooth(16, 2.5, dist);
+    // the bait knows: it panics as the hunter closes, with a sharp dart inside 5 m
+    const nFar = P.phase === 'leave' ? 0 : smooth(16, 2.5, dist);
+    const nClose = P.phase === 'leave' ? 0 : smooth(5.0, 0.55, dist);
+    const n = Math.max(nFar, nClose);
     b.nervous = Math.max(b.nervous, n);
-    if (n > 0.35 && R.state === 'soak' && !R.nervousShown) { R.nervousShown = true; bus.emit('hint', 'liveNervous'); bus.emit('signal', 'knock'); }
+    if (nClose > 0.35 && R.state === 'soak' && !R.nervousShown) { R.nervousShown = true; bus.emit('hint', 'liveNervous'); bus.emit('signal', 'knock'); }
+    else if (nFar > 0.35 && R.state === 'soak' && !R.nervousShown) { R.nervousShown = true; bus.emit('hint', 'liveNervous'); bus.emit('signal', 'knock'); }
+  }
+  function sonarPredatorPanic(b) {
+    if (!b || b.eaten || !b.placed || !b.pos) return 0;
+    let n = 0;
+    const wyB = water.heightAt(b.pos.x, b.pos.z, game.time);
+    const baitD = Math.max(0.4, wyB - b.pos.y);
+    for (let i = 0; i < (R.layers || []).length; i++) {
+      const l = R.layers[i];
+      if (!l || !(l.maxCm >= 70)) continue;
+      const dDepth = Math.abs((l.depth || 0) - baitD);
+      if (dDepth >= 12) continue;
+      const depthK = smooth(12, 2.2, dDepth);
+      const sizeK = clamp(((l.maxCm || 70) - 55) / 90, 0.15, 1);
+      n = Math.max(n, depthK * sizeK * 0.46);
+    }
+    if (R.state === 'soak' && R.nextPred != null && R.nextPred < 5.2) {
+      n = Math.max(n, smooth(5.2, 0.12, R.nextPred) * 0.50);
+    }
+    if (R.state === 'take') n = 1;
+    return n;
   }
   function take() {
     const P = R.pred, b = R.bait;
@@ -1211,6 +1234,7 @@ export function createSea(game) {
     const top = wy - 0.08 - size * 0.12;
     b.vigor = clamp(1 - (game.time - b.born) / 420, 0.15, 1);
     b.nervous = damp(b.nervous, 0, 0.6, dt);
+    b.nervous = Math.max(b.nervous, sonarPredatorPanic(b));
     if (!b.placed) {
       b.pos.copy(S).add(W[10].set(SIDE * 0.20, 0.22, -0.14));
       b.pos.y = Math.min(b.pos.y, top - 0.16);
@@ -1289,6 +1313,25 @@ export function createSea(game) {
       }
       b.vel.lerp(W[13].copy(b.head).multiplyScalar(sp), 1 - Math.exp(-3 * dt));
       b.pos.addScaledVector(b.vel, dt);
+      b.closeDartT = (b.closeDartT || 0) - dt;
+      if (R.pred && R.pred.phase !== 'leave') {
+        const pd = b.pos.distanceTo(R.pred.pos);
+        if (pd < 5) {
+          b.nervous = Math.max(b.nervous, smooth(5, 0.45, pd));
+          const shiver = (0.008 + 0.016 * b.nervous) * smooth(5, 0.8, pd);
+          b.pos.x += Math.sin(R.t * 31.0) * shiver;
+          b.pos.z += Math.cos(R.t * 37.0) * shiver * 0.85;
+          if (b.closeDartT <= 0) {
+            b.closeDartT = rand(0.16, 0.40);
+            b.dartAt = game.time;
+            b.dartSide = Math.sign(b.pos.x - R.pred.pos.x) || 1;
+            const away = W[12].subVectors(b.pos, R.pred.pos).setY(0);
+            if (away.lengthSq() > 1e-6) away.normalize(); else away.set(b.dartSide, 0, 0);
+            b.head.lerp(away, 0.72).normalize();
+            b.vel.addScaledVector(away, 0.55 + (5 - pd) * 0.14);
+          }
+        }
+      }
       // at the rail, before it is sent down, it swims just under the surface
       if (R.state === 'ready' || R.state === 'throw') b.pos.y = damp(b.pos.y, top - 0.18, 3, dt);
       // the leader holds it: never further than its length from the swivel
@@ -1313,7 +1356,14 @@ export function createSea(game) {
     const wantFace = mode === 'drop' ? b.head : (b.vel.lengthSq() > 1e-4 ? W[18].copy(b.vel).normalize() : b.head);
     b.lookDir = (b.lookDir || wantFace.clone()).lerp(wantFace, 1 - Math.exp(-9 * dt)).normalize();
     g.lookAt(W[19].copy(b.pos).add(b.lookDir));
-    b.model.animate(game.time, { speed: 1.2 + b.nervous * 3 + (mode === 'drop' ? 1.65 : 0), struggle: 0.12 + b.nervous * 0.7 + (mode === 'drop' ? 0.38 : 0), bend: Math.sin(R.t * (mode === 'drop' ? 5.2 : 2.3)) * 0.2 * (1 + b.nervous) });
+    b.model.animate(game.time, {
+      speed: 1.2 + b.nervous * 3 + (mode === 'drop' ? 1.65 : 0),
+      struggle: 0.12 + b.nervous * 0.7 + (mode === 'drop' ? 0.38 : 0),
+      bend: Math.sin(R.t * (mode === 'drop' ? 5.2 : 2.3)) * 0.2 * (1 + b.nervous),
+      alarm: b.nervous,
+      dart: b.dartAt || undefined,
+      dartSide: b.dartSide
+    });
     if (R.rig === 'live' && game.state !== 'idle') {
       underwaterFishVisibility(game, spot.id, b.pos, wyNow, { fish: b.model });
       g.userData.keepHidden = !g.visible;
@@ -1892,7 +1942,7 @@ export function createSea(game) {
         if (D.t >= D.dur) { R.dive = null; bus.emit('hint', 'fight'); }
       }
       if (!R.dive) bus.emit('hint', f.canLand ? 'land' : 'fight');
-      if (f.canLand && inp.space) R.land();
+      if (f.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) R.land();
     }
     // how deep the fish is cannot outrun the line that is out
     R.depthM = vertical ? clamp(f.dist * (0.55 + 0.4 * f.depthFrac), 0.4, R.bottomM) : clamp(0.5 + f.depthFrac * Math.min(20, f.dist * 0.45), 0.4, R.bottomM);

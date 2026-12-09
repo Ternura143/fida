@@ -817,7 +817,7 @@ export function createFlyMode(game) {
         });
         if (fgt.result) return R.lose(fgt.result);
         bus.emit('hint', fgt.canLand ? 'land' : 'fight');
-        if (fgt.canLand && inp.space) R.land();
+        if (fgt.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) R.land();
       } else if (fgt) {
         fgt.tension = damp(fgt.tension, 0.06, 6, dt);
       }
@@ -2072,7 +2072,7 @@ export function createIceMode(game) {
       });
       if (f.result) return R.lose(f.result);
       bus.emit('hint', f.canLand ? 'iceLand' : 'fight');
-      if (f.canLand && inp.space) { R.state = 'landing'; R.landT = 0; setContinuous({}); sfx.splash(0.5); }
+      if (f.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) { R.state = 'landing'; R.landT = 0; setContinuous({}); sfx.splash(0.5); }
       // under the ice the fish is below the hole, out to the side when it runs
       const vert = Math.min(Math.max(0.15, f.dist), R.bottom - 0.2);
       const horiz = Math.sqrt(Math.max(0, f.dist * f.dist - vert * vert)) + Math.abs(f.lateral) * 0.6;
@@ -2232,7 +2232,7 @@ export function createIceMode(game) {
       const hi = rp.y > lp.y ? rp : lp;
       hp.setXYZ(0, hi.x, hi.y, hi.z); hp.setXYZ(1, R.tipPos.x, 0.02, R.tipPos.z); const mp = R.mouthPos || R.fishPos; hp.setXYZ(2, mp.x, mp.y, mp.z);
       hp.needsUpdate = true;
-      if (f.canLand && inp.space) { R.state = 'tipland'; R.landT = 0; R.holeSave = R.holePos.clone(); R.holePos.copy(R.tipPos); }
+      if (f.canLand && (inp.space || (game.controlMode && game.controlMode.isMouseScheme && game.controlMode.isMouseScheme() && inp.rightPressed))) { R.state = 'tipland'; R.landT = 0; R.holeSave = R.holePos.clone(); R.holePos.copy(R.tipPos); }
     } else if (R.state === 'tipland') {
       R.state = 'landing';
       R.fight = f;

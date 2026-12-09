@@ -4,17 +4,75 @@
    - Tier 1 (Always-Visible Slim Strip, ~74px): Method & Hookset pills, Boss Name + Trophy Rank + Feel Weight,
      live Distance pill, [操控 H ▾] toggle pill, recessed Boss Stamina Bar (with delayed champagne ghost trail
      & 28% landing diamond tick), and precision damped Line Tension & Drag Gauge + calm 1-line action cue.
-   - Tier 2 (Collapsible Tactical Operation Frame, CLOSED BY DEFAULT): Dark-glass & champagne-gold Chronograph
-     Tension Dial, Counter-Pull Rod Steering Horizon + 5-method Tactical Sub-Instrument, and live-illuminated
-     3A Keycap Operation Matrix. Zero GC allocations in the hot loop. */
+   - Tier 2 (Collapsible Tactical Operation Frame, OPEN BY DEFAULT (veterans may fold via [H])): Dark-glass &
+     champagne-gold Chronograph Tension Dial, Counter-Pull Rod Steering Horizon + 5-method Tactical
+     Sub-Instrument, and live-illuminated 3A Keycap Operation Matrix. Zero GC allocations in the hot loop. */
 
 import * as THREE from 'three';
-import { clamp, damp } from './core_slimshi.js';
+import { clamp, damp, bus } from './core_slimshi.js';
 import { SPECIES, SPECIALS } from './content_slimshi.js';
 import { profile, save, formatWeightKg } from './profile_slimshi.js';
+import { normalizeControlSchemeSlimshi } from './inputmode_slimshi.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const _projV = new THREE.Vector3();
+
+function currentControlScheme(game) {
+  const raw = game && game.controlMode && game.controlMode.effectiveScheme
+    ? game.controlMode.effectiveScheme()
+    : ((game && game.input && game.input.touch) ? 'touch' : 'kbmouse');
+  return normalizeControlSchemeSlimshi(raw);
+}
+
+function fightRowCopy(game, noDrag, canLand, landTool, lang) {
+  const Z = lang !== 'en';
+  const scheme = currentControlScheme(game);
+  const landLabel = canLand
+    ? (landTool === 'harpoon'
+      ? (Z ? '鱼叉' : 'Harpoon')
+      : landTool === 'gaff'
+        ? (Z ? '搭钩' : 'Gaff')
+        : landTool === 'swing'
+          ? (Z ? '飞鱼' : 'Swing')
+          : landTool === 'ice'
+            ? (Z ? '起鱼' : 'Lift')
+            : (Z ? '抄网' : 'Net'))
+    : (Z ? '起鱼' : 'Land');
+  if (scheme === 'keyboard') {
+    return [
+      ['J', noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '收线' : 'Reel')],
+      ['K', Z ? '顶竿' : 'Pump'],
+      ['Q / E', Z ? '泄力' : 'Drag'],
+      ['A / D', Z ? '侧拉' : 'Steer'],
+      ['Space', landLabel]
+    ];
+  }
+  if (scheme === 'mouse') {
+    return [
+      [Z ? '按住左键' : 'Hold LMB', noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '收线' : 'Reel')],
+      [Z ? '按住右键' : 'Hold RMB', Z ? '顶竿' : 'Pump'],
+      [Z ? '拖滑条' : 'Drag Slider', Z ? '泄力' : 'Drag'],
+      [Z ? '移鼠标' : 'Move Mouse', Z ? '侧拉' : 'Steer'],
+      [Z ? '点右下圆钮' : 'Tap Big Button', landLabel]
+    ];
+  }
+  if (scheme === 'touch') {
+    return [
+      [Z ? '左摇杆' : 'Left Stick', noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '反拉/瞄准' : 'Steer / Aim')],
+      [Z ? '右大键' : 'Big Key', noDrag ? (Z ? '稳住竿身' : 'Hold Rod') : (Z ? '收线' : 'Reel')],
+      [Z ? '副键' : 'Aux Key', Z ? '抽竿/顶竿' : 'Pump / Twitch'],
+      [Z ? '滑条' : 'Sliders', Z ? '速比/泄力/钓深' : 'Gear / Drag / Depth'],
+      [Z ? '金色大键' : 'Gold Key', landLabel]
+    ];
+  }
+  return [
+    [Z ? '左键 / J' : 'LMB / J', noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '收线' : 'Reel')],
+    [Z ? '右键 / K' : 'RMB / K', Z ? '顶竿' : 'Pump'],
+    ['Q / E', Z ? '泄力' : 'Drag'],
+    [Z ? '鼠标 / WASD' : 'Mouse / WASD', Z ? '侧拉' : 'Steer'],
+    ['Space', landLabel]
+  ];
+}
 
 // 200° watchmaker chronograph arc: 0 = slack, 1 = rated line breaking strength
 const A0 = Math.PI * 1.06, A1 = -Math.PI * 0.06, CX = 110, CY = 102, R = 82;
@@ -75,7 +133,7 @@ function isTypingTarget(el) {
 
 export function createFightHud(h, game) {
   const zh = () => !profile.settings || profile.settings.lang !== 'en';
-  const getOpsExpanded = () => !!(profile && profile.settings && profile.settings.fightOpsExpanded === true);
+  const getOpsExpanded = () => !(profile && profile.settings && profile.settings.fightHudOpsOpen === false);
 
   if (typeof document !== 'undefined' && !document.getElementById('fida-fighthud-ext')) {
     const st = document.createElement('style');
@@ -127,6 +185,17 @@ export function createFightHud(h, game) {
       html body #ui #hud #fishbar.on {
         opacity: 1 !important;
         visibility: visible !important;
+      }
+      html body #ui #hud #fishbar.controls-only {
+        opacity: 1 !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+      }
+      html body #ui #hud #fishbar.controls-only .fb-head,
+      html body #ui #hud #fishbar.controls-only .bar-wrap,
+      html body #ui #hud #fishbar.controls-only .fh-tension-strip,
+      html body #ui #hud #fishbar.controls-only .fh-ops-drawer {
+        display: none !important;
       }
       html body #ui #hud.revealing #fishbar,
       html body #ui #hud.modal-open #fishbar {
@@ -655,6 +724,57 @@ export function createFightHud(h, game) {
       html body #ui #hud #fishbar .tag kbd.cap:empty {
         display: none !important;
       }
+      #hud #fishbar .fh-reelbox-slot {
+        display: none;
+        margin-top: 7px;
+        padding-top: 7px;
+        border-top: 1px solid rgba(240, 224, 190, 0.13);
+        pointer-events: auto !important;
+      }
+      #hud #fishbar.has-reelbox .fh-reelbox-slot {
+        display: block;
+      }
+      #hud #fishbar.controls-only.has-reelbox .fh-reelbox-slot {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
+      }
+      #hud #fishbar #reelbox {
+        pointer-events: auto !important;
+        justify-content: flex-start;
+        width: 100%;
+        max-width: 100%;
+        padding: 6px 10px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(10, 19, 26, 0.44), rgba(7, 14, 20, 0.30));
+        backdrop-filter: blur(20px) saturate(140%);
+        -webkit-backdrop-filter: blur(20px) saturate(140%);
+        border: 1px solid rgba(240, 224, 190, 0.16);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.07);
+      }
+      #hud #fishbar #reelbox .rb-lbl,
+      #hud #fishbar #reelbox .rb-val {
+        color: #f6f2e8 !important;
+      }
+      #hud #fishbar #reelbox .rb-step,
+      #hud #fishbar #reelbox .rb-slider::-webkit-slider-runnable-track,
+      #hud #fishbar #reelbox .rb-slider::-moz-range-track,
+      #hud #fishbar #reelbox kbd.hud-kbd {
+        background: rgba(255, 255, 255, 0.08) !important;
+        border-color: rgba(240, 224, 190, 0.26) !important;
+        color: #f6f2e8 !important;
+      }
+      #hud #fishbar #reelbox .rb-step:active,
+      #hud #fishbar #reelbox kbd.hud-kbd.is-pressed {
+        background: linear-gradient(180deg, #fae29f 0%, #dfad4e 100%) !important;
+        color: #191205 !important;
+        box-shadow: none !important;
+      }
+      #hud #fishbar #reelbox .rb-slider::-webkit-slider-thumb,
+      #hud #fishbar #reelbox .rb-slider::-moz-range-thumb {
+        background: #f3cf82 !important;
+        border-color: rgba(255,255,255,.85) !important;
+      }
 
       /* ========== TIER 2: Collapsible 3A Frosted Tactical Operation Frame (.fh-ops-drawer) ========== */
       #hud #fishbar .fh-ops-drawer {
@@ -685,6 +805,66 @@ export function createFightHud(h, game) {
         align-items: center;
         justify-content: space-between;
         gap: 3px;
+        pointer-events: none;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #hud #fishbar.fh-expanded .fh-col-dial {
+        pointer-events: auto;
+        cursor: ew-resize;
+      }
+      #hud #fishbar.fh-expanded .fh-col-dial.is-nodrag {
+        pointer-events: none;
+        cursor: default;
+      }
+      #hud #fishbar .fh-drag-readout {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        width: 100%;
+        min-height: 24px;
+        flex: none;
+      }
+      #hud #fishbar .fh-drag-pct {
+        font-family: var(--sans);
+        font-size: 11px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #f3cf82;
+        line-height: 1;
+        white-space: nowrap;
+        min-width: 4.6em;
+        text-align: center;
+      }
+      #hud #fishbar button.fh-drag-step {
+        pointer-events: auto !important;
+        cursor: pointer;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        min-width: 24px;
+        height: 24px;
+        min-height: 24px;
+        padding: 0;
+        margin: 0;
+        border-radius: 7px;
+        border: 1px solid rgba(240, 224, 190, 0.32);
+        background: rgba(255, 255, 255, 0.10);
+        color: #f6f2e8;
+        font-family: var(--sans);
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      }
+      #hud #fishbar button.fh-drag-step:active {
+        background: rgba(243, 207, 130, 0.28);
+        border-color: rgba(243, 207, 130, 0.55);
+        color: #191205;
       }
       #hud #fishbar .fh-dial-svg {
         display: block;
@@ -1151,11 +1331,14 @@ export function createFightHud(h, game) {
           flex: 1 1 auto;
         }
       }
-      #hud.coarse #fishbar .fh-col-keys {
-        display: none !important;
-      }
       #hud.coarse #fishbar.fh-expanded .fh-ops-drawer {
         grid-template-columns: 118px minmax(0, 1fr);
+      }
+      #hud.coarse:not(.mobile-compact) #fishbar .fh-col-keys {
+        display: flex !important;
+      }
+      #hud.coarse.mobile-compact #fishbar .fh-col-keys {
+        display: none !important;
       }
       html body #ui #hud.narrow #fishbar,
       html body #ui #hud.portrait #fishbar,
@@ -1222,6 +1405,26 @@ export function createFightHud(h, game) {
         max-height: 15px !important;
         line-height: 15px !important;
       }
+      html body #ui #hud.mobile-compact #fishbar #reelbox {
+        padding: 4px 6px;
+        gap: 4px 6px;
+      }
+      html body #ui #hud.mobile-compact #fishbar #reelbox .rb-step {
+        min-width: 24px;
+        width: 24px;
+        height: 24px;
+      }
+      html body #ui #hud.mobile-compact #fishbar #reelbox .rb-slider {
+        min-width: 46px;
+        width: 46px;
+        height: 24px;
+      }
+      html body #ui #hud.mobile-compact #fishbar #reelbox .rb-lbl {
+        font-size: 10px;
+      }
+      html body #ui #hud.mobile-compact #fishbar #reelbox .rb-val {
+        font-size: 11px;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -1240,7 +1443,7 @@ export function createFightHud(h, game) {
   const opsToggleBtn = h('button', {
     type: 'button',
     class: 'fh-ops-toggle tiny-ok',
-    'aria-expanded': 'false'
+    'aria-expanded': getOpsExpanded() ? 'true' : 'false'
   });
   const headRight = h('div', { class: 'fh-head-right' }, distPillEl, opsToggleBtn);
   const fbHead = h('div', { class: 'fb-head' }, headLeft, nmEl, headRight);
@@ -1281,6 +1484,7 @@ export function createFightHud(h, game) {
 
   const metaRow = h('div', { class: 'fh-meta-row' }, tenMetaEl, tagRow);
   const tensionStrip = h('div', { class: 'fh-tension-strip' }, tenBarRow, metaRow);
+  const reelboxSlot = h('div', { class: 'fh-reelbox-slot' });
 
   /* ---------- TIER 2 DOM: Collapsible 3A Tactical Operation Drawer ---------- */
   // Col 1: Dark-Glass & Champagne-Gold SVG Chronograph Dial
@@ -1345,11 +1549,15 @@ export function createFightHud(h, game) {
   const dialNumMain = h('span');
   const dialNumSub = h('small');
   const dialNum = h('div', { class: 'fh-dial-num' }, dialNumMain, dialNumSub);
+  const dragMinusBtn = h('button', { type: 'button', class: 'fh-drag-step tiny-ok', 'aria-label': 'drag minus' }, '−');
+  const dragPlusBtn = h('button', { type: 'button', class: 'fh-drag-step tiny-ok', 'aria-label': 'drag plus' }, '+');
+  const dragPctEl = h('span', { class: 'fh-drag-pct' });
+  const dragReadout = h('div', { class: 'fh-drag-readout tiny-ok' }, dragMinusBtn, dragPctEl, dragPlusBtn);
   const spoolLblEl = h('span', { class: 'fh-spool-lbl' });
   const spoolFillEl = h('i');
   const spoolBarEl = h('span', { class: 'fh-spool-bar' }, spoolFillEl);
   const spoolRow = h('div', { class: 'fh-spool-row' }, spoolLblEl, spoolBarEl);
-  const colDial = h('div', { class: 'fh-panel fh-col-dial' }, dial, dialNum, spoolRow);
+  const colDial = h('div', { class: 'fh-panel fh-col-dial' }, dial, dragReadout, dialNum, spoolRow);
 
   // Col 2: Counter-Pull Rod Steering Horizon + Mode Sub-Instrument
   const steerTitle = h('span', { class: 'steer-title' });
@@ -1431,7 +1639,10 @@ export function createFightHud(h, game) {
 
   const opsDrawer = h('div', { class: 'fh-ops-drawer' }, colDial, colTac, colKeys);
 
-  const fishbar = h('div', { id: 'fishbar' }, fbHead, barWrap, tensionStrip, opsDrawer);
+  const fishbar = h('div', {
+    id: 'fishbar',
+    class: getOpsExpanded() ? 'fh-expanded' : ''
+  }, fbHead, barWrap, tensionStrip, reelboxSlot, opsDrawer);
   // Hidden compatibility stub for #fight so ui_slimshi.js references stay 100% intact with zero floating box
   const card = h('div', { id: 'fight', 'aria-hidden': 'true' });
   const edge = h('div', { id: 'dangeredge' });
@@ -1445,14 +1656,14 @@ export function createFightHud(h, game) {
     setAttr(opsToggleBtn, 'aria-expanded', exp ? 'true' : 'false');
     const lbl = exp
       ? (isTouch ? (Z ? '收起 ▴' : 'Hide ▴') : (Z ? '收起 [H] ▴' : 'Hide [H] ▴'))
-      : (isTouch ? (Z ? '操控 ▾' : 'Ops ▾') : (Z ? '操控 [H] ▾' : 'Ops [H] ▾'));
+      : (isTouch ? (Z ? '展开操控 ▾' : 'Expand Ops ▾') : (Z ? '展开操控 [H] ▾' : 'Expand Ops [H] ▾'));
     setTxt(opsToggleBtn, lbl);
   };
 
   const toggleOpsExpanded = () => {
     const next = !getOpsExpanded();
     if (profile && profile.settings) {
-      profile.settings.fightOpsExpanded = next;
+      profile.settings.fightHudOpsOpen = next;
     }
     try { save(); } catch (_) {}
     syncToggleVisuals();
@@ -1466,6 +1677,90 @@ export function createFightHud(h, game) {
     e.stopPropagation();
     toggleOpsExpanded();
   });
+
+  const fightDragFrac = () => {
+    const m = game && game.mode;
+    const f = m && m.fight;
+    if (!f || f.dragKg == null) return 0.45;
+    return clamp(f.dragKg / Math.max(0.1, f.lineKg || 9), 0.15, 0.90);
+  };
+  const setFightDragFrac = (frac, { hint = false } = {}) => {
+    const m = game && game.mode;
+    const f = m && m.fight;
+    if (!f || f.dragKg == null || !game.modeId) return;
+    const d1 = clamp(frac, 0.15, 0.90);
+    profile.drag = { ...(profile.drag || {}), [game.modeId]: d1 };
+    const lk = f.lineKg || 9;
+    const dKg = clamp(lk * d1, lk * 0.15, lk * 0.90);
+    f.dragKg = dKg;
+    if (typeof m.drag === 'number') m.drag = dKg;
+    try { save(); } catch (_) {}
+    bus.emit('drag-change');
+    if (hint) bus.emit('hint', 'drag-set');
+  };
+  const stepFightDrag = (dir) => {
+    setFightDragFrac(fightDragFrac() + dir * 0.05, { hint: true });
+  };
+
+  let dialDragPtr = null, dialDragLastX = 0, dialDragLastY = 0, dialDragMoved = false;
+  const endDialDrag = (e) => {
+    if (dialDragPtr == null) return;
+    if (e && e.pointerId != null) {
+      try { colDial.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    dialDragPtr = null;
+    dialDragMoved = false;
+  };
+  colDial.addEventListener('pointerdown', (e) => {
+    const f = game && game.mode && game.mode.fight;
+    if (!f || f.dragKg == null) return;
+    if (!fishbar.classList.contains('fh-expanded')) return;
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dialDragPtr = e.pointerId;
+    dialDragLastX = e.clientX;
+    dialDragLastY = e.clientY;
+    dialDragMoved = false;
+    try { colDial.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  colDial.addEventListener('pointermove', (e) => {
+    if (dialDragPtr == null || e.pointerId !== dialDragPtr) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dx = e.clientX - dialDragLastX;
+    const dy = e.clientY - dialDragLastY;
+    if (!dialDragMoved && Math.hypot(dx, dy) < 3) return;
+    dialDragMoved = true;
+    dialDragLastX = e.clientX;
+    dialDragLastY = e.clientY;
+    const rect = colDial.getBoundingClientRect();
+    const span = Math.max(48, rect.width * 0.72);
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.62;
+    const ang0 = Math.atan2(dialDragLastY - dy - cy, dialDragLastX - dx - cx);
+    const ang1 = Math.atan2(e.clientY - cy, e.clientX - cx);
+    let dAng = ang1 - ang0;
+    if (dAng > Math.PI) dAng -= Math.PI * 2;
+    if (dAng < -Math.PI) dAng += Math.PI * 2;
+    const fromAng = Number.isFinite(dAng) ? dAng * 0.28 : 0;
+    const fromX = dx / span;
+    setFightDragFrac(fightDragFrac() + fromX * 0.55 - fromAng * 0.18);
+  });
+  colDial.addEventListener('pointerup', endDialDrag);
+  colDial.addEventListener('pointercancel', endDialDrag);
+  const bindDragStepBtn = (btn, dir) => {
+    for (const evName of ['pointerdown', 'mousedown', 'touchstart']) {
+      btn.addEventListener(evName, (e) => { e.stopPropagation(); }, { passive: true });
+    }
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      stepFightDrag(dir);
+    });
+  };
+  bindDragStepBtn(dragMinusBtn, -1);
+  bindDragStepBtn(dragPlusBtn, +1);
 
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', (e) => {
@@ -1506,14 +1801,23 @@ export function createFightHud(h, game) {
   let tagHoldT = 0, heldTagTxt = '', heldArrowTxt = '';
   let lastGear = -1, lastEdgeOp = -1;
 
-  const F = { card, fishbar, edge };
+  const F = { card, fishbar, edge, reelboxSlot };
   F.onBeat = (fn) => { onBeat = fn; };
   F.hooked = (c) => { feelKg = Number(c && (c.fakeKg || c.weightKg)) || 0; };
+  F.setControlDockActive = (on) => {
+    fishbar.classList.toggle('controls-only', !!on);
+    if (on) fishbar.classList.add('on');
+  };
+  F.setReelboxVisible = (on) => {
+    fishbar.classList.toggle('has-reelbox', !!on);
+    if (on && fishbar.classList.contains('controls-only')) fishbar.classList.add('on');
+  };
   F.run = () => {
     // Pure optical border luminescence — ZERO transform / position shake!
     runT = 1.3;
   };
   F.reset = () => {
+    endDialDrag();
     card.classList.remove('on', 'hot', 'crit', 'pole');
     fishbar.classList.remove('on', 'land', 'harpoon', 'gaff', 'tiring', 'run', 'big', 'hot', 'crit', 'surge', 'snag-warn');
     tagHoldT = 0; heldTagTxt = ''; heldArrowTxt = '';
@@ -1526,15 +1830,20 @@ export function createFightHud(h, game) {
     const f = m && m.fight;
     const fighting = !!f && (m.state === 'fight' || m.state === 'hand') && game.state === 'play';
     if (!fighting) {
-      if (fishbar.classList.contains('on')) F.reset();
+      const hasDock = fishbar.classList.contains('controls-only');
+      if (!hasDock && fishbar.classList.contains('on')) F.reset();
+      if (hasDock) fishbar.classList.add('on');
       return;
     }
+    fishbar.classList.remove('controls-only');
 
     const Z = zh();
     const rawMode = game.modeId || f.rodMode || f.mode || (f.dragKg == null ? 'tai' : 'lure');
     const isIceHand = rawMode === 'ice' && (m.state === 'hand' || f.dragKg == null);
     const modeId = ['tai', 'lure', 'sea', 'fly', 'ice'].includes(rawMode) ? rawMode : (f.dragKg == null ? 'tai' : 'lure');
     const noDrag = f.dragKg == null;
+    colDial.classList.toggle('is-nodrag', noDrag);
+    setDisp(dragReadout, !noDrag);
     const c = f.c;
     const expanded = getOpsExpanded();
     syncToggleVisuals();
@@ -1676,23 +1985,32 @@ export function createFightHud(h, game) {
       : null;
 
     let nextTag = '', nextArrow = '', nextKey = '', urgentTag = false;
-    const isTouch = !!(game.input && game.input.touch);
+    const scheme = currentControlScheme(game);
+    const isTouch = scheme === 'touch';
+    const isMouseOnly = scheme === 'mouse';
+    const landKeyTxt = isTouch
+      ? ''
+      : isMouseOnly
+        ? (Z ? '右键 / 圆钮' : 'RMB / Button')
+        : scheme === 'keyboard'
+          ? (Z ? '空格 / J' : 'Space / J')
+          : (Z ? '空格' : 'Space');
     if (f.canLand) {
       if (landTool === 'harpoon') {
-        nextTag = isTouch ? (Z ? '✦ 巨物翻白 · 点刺鱼叉' : '✦ Giant spent · Tap Harpoon') : (Z ? '✦ 巨物翻白 · 按 [空格] 投鱼叉！' : '✦ Giant spent · Harpoon!');
-        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 巨物翻白 · 点刺鱼叉' : '✦ Giant spent · Tap Harpoon') : isMouseOnly ? (Z ? '✦ 巨物翻白 · 右键或点圆钮投鱼叉！' : '✦ Giant spent · RMB or tap button!') : (Z ? '✦ 巨物翻白 · 按 [空格] 投鱼叉！' : '✦ Giant spent · Harpoon!');
+        nextKey = landKeyTxt;
       } else if (landTool === 'gaff') {
-        nextTag = isTouch ? (Z ? '✦ 大鱼靠舷 · 点下搭钩' : '✦ Close in · Tap Gaff') : (Z ? '✦ 大鱼靠舷 · 按 [空格] 下搭钩！' : '✦ Close in · Gaff!');
-        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 大鱼靠舷 · 点下搭钩' : '✦ Close in · Tap Gaff') : isMouseOnly ? (Z ? '✦ 大鱼靠舷 · 右键或点圆钮下搭钩！' : '✦ Close in · RMB or tap button!') : (Z ? '✦ 大鱼靠舷 · 按 [空格] 下搭钩！' : '✦ Close in · Gaff!');
+        nextKey = landKeyTxt;
       } else if (landTool === 'swing') {
-        nextTag = isTouch ? (Z ? '✦ 乏力入圈 · 点飞鱼上岸' : '✦ Spent · Tap Swing') : (Z ? '✦ 已入圈 · 按 [空格] 飞鱼上岸！' : '✦ Spent · Swing!');
-        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 乏力入圈 · 点飞鱼上岸' : '✦ Spent · Tap Swing') : isMouseOnly ? (Z ? '✦ 已入圈 · 右键或点圆钮飞鱼上岸！' : '✦ Spent · RMB or tap button!') : (Z ? '✦ 已入圈 · 按 [空格] 飞鱼上岸！' : '✦ Spent · Swing!');
+        nextKey = landKeyTxt;
       } else if (landTool === 'ice') {
-        nextTag = isTouch ? (Z ? '✦ 已入冰洞 · 点拎鱼上冰' : '✦ In bore · Tap Lift') : (Z ? '✦ 鱼头入洞 · 按 [空格] 起鱼！' : '✦ In bore · Lift!');
-        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 已入冰洞 · 点拎鱼上冰' : '✦ In bore · Tap Lift') : isMouseOnly ? (Z ? '✦ 鱼头入洞 · 右键或点圆钮起鱼！' : '✦ In bore · RMB or tap button!') : (Z ? '✦ 鱼头入洞 · 按 [空格] 起鱼！' : '✦ In bore · Lift!');
+        nextKey = landKeyTxt;
       } else {
-        nextTag = isTouch ? (Z ? '✦ 已入抄网圈 · 点击起鱼！' : '✦ In net ring · Tap Net!') : (Z ? '✦ 已入抄网圈 · 按 [空格] 起鱼！' : '✦ In net ring · Land!');
-        nextKey = isTouch ? '' : (Z ? '空格' : 'Space');
+        nextTag = isTouch ? (Z ? '✦ 已入抄网圈 · 点击起鱼！' : '✦ In net ring · Tap Net!') : isMouseOnly ? (Z ? '✦ 已入抄网圈 · 右键或点圆钮起鱼！' : '✦ In net ring · RMB or tap button!') : (Z ? '✦ 已入抄网圈 · 按 [空格] 起鱼！' : '✦ In net ring · Land!');
+        nextKey = landKeyTxt;
       }
       urgentTag = true;
     } else if (covActive) {
@@ -1767,6 +2085,10 @@ export function createFightHud(h, game) {
 
       setTxt(dialNumMain, tStr);
       setTxt(dialNumSub, `/ ${lStr} kg`);
+      if (!noDrag) {
+        const dPctDial = Math.round(clamp((f.dragKg || 0) / Math.max(0.1, f.lineKg), 0.15, 0.90) * 100);
+        setTxt(dragPctEl, Z ? `泄力 ${dPctDial}%` : `Drag ${dPctDial}%`);
+      }
 
       const remFrac = clamp(remLineM / Math.max(1, f.maxDist), 0, 1);
       setTxt(spoolLblEl, noDrag ? (Z ? `余 ${remLineM.toFixed(1)}m` : `${remLineM.toFixed(1)}m`) : (Z ? `余线 ${Math.round(remLineM)}m` : `${Math.round(remLineM)}m`));
@@ -1781,7 +2103,13 @@ export function createFightHud(h, game) {
       const fishRight = (rawLat || 1e-3) >= 0;
       const good = (modeId === 'sea' && m.dive) ? (-rodX * m.dive.side > 0.3) : ((f.sidePress || 0) > 0.2);
 
-      setTxt(steerTitle, Z ? 'A ◀ 侧向控竿对拉 ▶ D' : 'A ◀ Counter-Steer ▶ D');
+      setTxt(steerTitle, scheme === 'mouse'
+        ? (Z ? '移鼠标反拉控头' : 'Mouse Counter-Steer')
+        : scheme === 'touch'
+          ? (Z ? '左摇杆反拉控头' : 'Left Stick Counter-Steer')
+          : scheme === 'keyboard'
+            ? (Z ? 'A / D 侧向反拉' : 'A / D Counter-Steer')
+            : (Z ? '鼠标 / A·D 侧向反拉' : 'Mouse / A·D Counter-Steer'));
       setCls(steerCompass, good ? 'steer-compass good' : 'steer-compass');
       setCls(targetZone, fishRight ? 'target-zone left-side' : 'target-zone right-side');
       setTxt(targetLbl, good ? (Z ? '✓ 反拉命中' : '✓ Locked') : (Z ? '反拉靶区' : 'Target'));
@@ -1873,26 +2201,28 @@ export function createFightHud(h, game) {
       const dragLit = !noDrag && !!(ks && (ks.has('KeyQ') || ks.has('KeyE')));
       const steerLit = !!(ks && (ks.has('KeyA') || ks.has('KeyD') || ks.has('ArrowLeft') || ks.has('ArrowRight'))) || good;
       const spaceLit = !!(ks && ks.has('Space')) || !!game.injectSpace;
+      const rows = fightRowCopy(game, noDrag, !!f.canLand, landTool, Z ? 'zh' : 'en');
 
-      setTxt(kReel.capEl, Z ? '左键 / J' : 'LMB / J');
-      setTxt(kReel.lblEl, noDrag ? (Z ? '立竿控鱼' : 'Lift Rod') : (Z ? '收线' : 'Reel'));
+      setTxt(kReel.capEl, rows[0][0]);
+      setTxt(kReel.lblEl, rows[0][1]);
       setCls(kReel.rowEl, reelLit ? 'fh-krow lit' : 'fh-krow');
 
-      setTxt(kPump.capEl, Z ? '右键 / K' : 'RMB / K');
-      setTxt(kPump.lblEl, Z ? '顶竿' : 'Pump');
+      setTxt(kPump.capEl, rows[1][0]);
+      setTxt(kPump.lblEl, rows[1][1]);
       setCls(kPump.rowEl, noDrag ? 'fh-krow muted' : pumpLit ? 'fh-krow lit' : 'fh-krow');
 
-      setTxt(kDrag.capEl, 'Q / E');
-      setTxt(kDrag.lblEl, Z ? '泄力±' : 'Drag±');
+      setTxt(kDrag.capEl, rows[2][0]);
+      setTxt(kDrag.lblEl, rows[2][1]);
       setCls(kDrag.rowEl, noDrag ? 'fh-krow muted' : dragLit ? 'fh-krow lit' : 'fh-krow');
 
-      setTxt(kSteer.capEl, 'A / D');
-      setTxt(kSteer.lblEl, Z ? '侧拉' : 'Steer');
+      setTxt(kSteer.capEl, rows[3][0]);
+      setTxt(kSteer.lblEl, rows[3][1]);
       setCls(kSteer.rowEl, steerLit ? 'fh-krow lit' : 'fh-krow');
 
-      setTxt(kLand.capEl, 'Space');
-      setTxt(kLand.lblEl, Z ? '抄鱼' : 'Land');
-      setCls(kLand.rowEl, spaceLit ? 'fh-krow lit' : f.canLand ? 'fh-krow ready' : 'fh-krow muted');
+      setTxt(kLand.capEl, rows[4][0]);
+      setTxt(kLand.lblEl, rows[4][1]);
+      const landReadyCls = scheme === 'touch' && !f.canLand ? 'fh-krow muted' : (spaceLit ? 'fh-krow lit' : f.canLand ? 'fh-krow ready' : 'fh-krow muted');
+      setCls(kLand.rowEl, landReadyCls);
     }
 
     /* ---------- 6. Unified Root State Classes ---------- */

@@ -44,6 +44,17 @@ import {
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
 import { showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
 import { depthBoundsForMode, getModeTargetDepth, setModeTargetDepth } from './modes_slimshi.js';
+import {
+  CONTROL_SCHEMES_SLIMSHI,
+  CONTROL_MODE_ICON_SVG,
+  createControlModeEngineSlimshi,
+  controlGuideRowsSlimshi,
+  controlSchemeMetaSlimshi,
+  controlSchemeShortLabelSlimshi,
+  normalizeControlSchemeSlimshi,
+  showKeyboardCapsSlimshi
+} from './inputmode_slimshi.js';
+import { WEALTH_ICON_SVG, wealthClaimableCount, openWealthHub } from './wealthhub_slimshi.js';
 
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -252,6 +263,10 @@ export function createUI(game, engine) {
   const L = (o, zh = 'zh', en = 'en') => (profile.settings.lang === 'en' ? o[en] : o[zh]);
   const fmt = (n) => Math.round(n).toLocaleString(profile.settings.lang === 'en' ? 'en-US' : 'zh-CN');
   const ui = { screen: null, modalOpen: false };
+  const controlMode = createControlModeEngineSlimshi({ game, profile });
+  ui.controlMode = controlMode;
+  game.controlMode = controlMode;
+  let openControlModeModal = () => {};
 
   /* ---------- fish thumbnails: static artwork or lightweight SVG fallback ---------- */
   const thumbs = new Map();
@@ -765,6 +780,8 @@ export function createUI(game, engine) {
       h('div', { class: 'lang title-topbar' },
         h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.closeModals && ui.closeModals(); ui.izakaya && ui.izakaya.openTrial(); } },
           h('span', { class: 'ico', html: ICON.lantern }), zh ? '🏮 深夜渔庄' : '🏮 Night Bistro'),
+        h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); openControlModeModal(); } },
+          h('span', { class: 'ico', html: CONTROL_MODE_ICON_SVG }), zh ? `🎮 ${controlModeBadge()}` : `🎮 ${controlModeBadge()}`),
         h('button', { class: 'btn ghost top-pill', onclick: () => { initAudio(); sfx.click(); ui.settings(); } },
           h('span', { class: 'ico', html: ICON.gear }), t.actions.settings),
         h('button', { class: 'btn ghost top-pill', onclick: () => { sfx.click(); profile.settings.lang = zh ? 'en' : 'zh'; save(); renderAll(); ui.title(); } }, zh ? 'English' : '中文')),
@@ -1536,8 +1553,9 @@ export function createUI(game, engine) {
   const flyMeter = h('div', { id: 'flymeter' },
     h('span', { class: 'lab' }), h('div', { class: 'track' }, h('i', { class: 'band' }), h('i', { class: 'fill' }), h('i', { class: 'mark' })));
   const raidHud = h('div', { id: 'raidhud', class: 'hidden' });
+  const modechips = h('div', { class: 'modechips hidden' });
   // the bottom-centre stack: what the hands are doing now, then the hint under it
-  const bc = h('div', { id: 'bc' }, flyMeter, raidHud, reelbox, hint);
+  const bc = h('div', { id: 'bc' }, flyMeter, raidHud, modechips, hint);
   put(tl, where, cond, chumChip);
   hud.append(tl, ledger, rail.el, rail.more, railToggle, metabar.el, metabar.more, fishbar, F.edge, signal, pipLabel, fight, sonar, flasher, card, br, bc);
   root.append(hud, toasts);
@@ -1549,6 +1567,7 @@ export function createUI(game, engine) {
   const mobRig = createMobileRig(game, ui, engine);
   mobRig.mount(hud);
   ui.mobile = mobRig;
+  if (F.reelboxSlot) F.reelboxSlot.append(reelbox);
 
   /* ---------- top left: the swim, the method, the tackle ---------- */
   const SEASON_ZH = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' }, SEASON_EN = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
@@ -1702,11 +1721,20 @@ export function createUI(game, engine) {
     const html = [
       buffHtml,
       idt ? `<span class="badge-id" style="background:${idt.color}">${idt.id === 'guest' ? (zh ? '访客' : 'Guest') : idt.id}</span>` : '',
-      `<span class="it coins" title="${t.coins}">${ICON.coin}<span>${coinTxt}</span></span>`,
+      `<span class="it coins wealth-entry" title="${zh ? '打开赚钱/充值中心' : 'Open Earn/TopUp Hub'}">${ICON.coin}<span>${coinTxt}</span><b class="wealth-plus">+</b></span>`,
       `<span class="it heat" title="${t.heat} ${Math.round(heat * 100)}%" aria-label="${t.heat} ${Math.round(heat * 100)}%">${ICON.heat}<span class="hb"><i style="width:${Math.round(heat * 100)}%"></i></span></span>`,
       `<span class="rank">${rankImgHtml}${L(RANKS[profile.rank])}</span>`
     ].join('');
-    if (ledger._h !== html) { ledger.innerHTML = html; ledger._h = html; bumpHudGeom(); }
+    if (ledger._h !== html) {
+      ledger.innerHTML = html;
+      ledger._h = html;
+      const coinEl = ledger.querySelector('.it.coins');
+      if (coinEl) {
+        coinEl.classList.add('wealth-entry');
+        coinEl.onclick = (e) => { e.stopPropagation(); sfx.click(); ui.openWealthHub('topup'); };
+      }
+      bumpHudGeom();
+    }
   }
 
   /* ---------- semantic action blocks (zero "More" menus, unified 1-door "渔具" hub) ----------
@@ -1717,7 +1745,33 @@ export function createUI(game, engine) {
   const zhNow = () => profile.settings.lang !== 'en';
   const meta = (fn, ...a) => (ui.meta && typeof ui.meta[fn] === 'function' ? ui.meta[fn](...a) : null);
   const fishingNow = () => ['tai', 'lure', 'sea', 'fly', 'ice'].includes(game.modeId);
+  const controlLang = () => (zhNow() ? 'zh' : 'en');
+  const selectedControlScheme = () => normalizeControlSchemeSlimshi(controlMode.selectedScheme());
+  const effectiveControlScheme = () => normalizeControlSchemeSlimshi(controlMode.effectiveScheme());
+  const controlModeBadge = () => controlSchemeShortLabelSlimshi(effectiveControlScheme(), controlLang());
+  const controlModeFullLabel = () => controlSchemeMetaSlimshi(effectiveControlScheme(), controlLang()).live;
+  const isTouchScheme = () => effectiveControlScheme() === 'touch';
+  const isMouseOnlyScheme = () => effectiveControlScheme() === 'mouse';
+  const isKeyboardOnlyScheme = () => effectiveControlScheme() === 'keyboard';
+  const isKbMouseScheme = () => effectiveControlScheme() === 'kbmouse';
+  const keyboardCapsVisible = () => showKeyboardCapsSlimshi(effectiveControlScheme());
+  const injectKeyTap = (code) => {
+    if (!game.input || !game.input.keyPressed) return;
+    game.input.keyPressed.add(code);
+  };
+  ui.openWealthHub = (tab = 'all') => openWealthHub({ ui, game, initialTab: tab });
   rail.add({ id: 'armory', group: 'fish', order: 10, icon: ICON.tackle, label: () => (zhNow() ? '渔具' : 'Gear & Shop'), count: () => baitBucket.total() || null, run: () => ui.armory('mine', 'all') });
+  rail.add({
+    id: 'wealth',
+    group: 'grow',
+    order: 5,
+    icon: WEALTH_ICON_SVG,
+    label: () => (zhNow() ? '赚钱/充值' : 'Earn/TopUp'),
+    count: () => wealthClaimableCount({ ui, profile }) || null,
+    hot: () => !!wealthClaimableCount({ ui, profile }),
+    goldDot: true,
+    run: () => openWealthHub({ ui, game, initialTab: 'all' })
+  });
   rail.add({ id: 'chum', group: 'fish', order: 25, icon: ICON.chum, label: () => T().actions.chum, count: () => profile.chum || 0, showZero: true, run: () => { game.doChum(); renderLedger(); renderRail(); }, when: fishingNow });
   rail.add({ id: 'blast', group: 'fish', order: 30, icon: ICON.boom, label: () => T().actions.dynamite, count: () => profile.dynamite || 0, showZero: true, muted: () => !(profile.dynamite > 0), run: () => { if (game.blast()) { renderRail(); renderLedger(); } } });
 
@@ -1757,6 +1811,14 @@ export function createUI(game, engine) {
   rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
   rail.add({ id: 'review', group: 'grow', order: 50, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
 
+  metabar.add({
+    id: 'ctrlmode',
+    group: 'sys',
+    order: 8,
+    icon: CONTROL_MODE_ICON_SVG,
+    label: () => (zhNow() ? `操控 · ${controlModeBadge()}` : `Controls · ${controlModeBadge()}`),
+    run: () => openControlModeModal()
+  });
   metabar.add({ id: 'map', group: 'sys', order: 10, icon: ICON.map, label: () => T().actions.map, run: () => ui.map() });
   metabar.add({ id: 'photo', group: 'sys', order: 20, icon: ICON.camera, label: () => (zhNow() ? '拍照' : 'Photo'), run: () => ui.photo && ui.photo.toggle(true) });
   metabar.add({ id: 'settings', group: 'sys', order: 30, icon: ICON.gear, label: () => T().actions.settings, run: () => ui.settings() });
@@ -1782,13 +1844,14 @@ export function createUI(game, engine) {
   function paintHint(key) {
     const zh = profile.settings.lang !== 'en';
     const lang = zh ? 'zh' : 'en';
+    const scheme = effectiveControlScheme();
     const long = T().hints[key] || '';
-    const steps = hintSteps(key, lang, long);
+    const steps = hintSteps(key, lang, long, scheme);
     hint.innerHTML = '';
     hint.className = '';
     if (!steps) return;
     const urgent = URGENT.has(key);
-    const touch = !!game.input.touch;
+    const touch = scheme === 'touch';
     const W = root.clientWidth || engine.width;
     // a touch screen has no keyboard: a step that is only keys it does not have would be a lie
     const KEYBOARD_ONLY = /^(Wheel|C|R|T|B|V|Q|E)$/;
@@ -1797,7 +1860,7 @@ export function createUI(game, engine) {
     const room = W < 420 ? 2 : W < 560 ? 3 : W < 900 ? 4 : 6;
     if (use.length > room) use = use.slice(0, room);
     if (!use.length) use = steps.slice(0, 1);
-    const row = h('div', { class: 'steps' }, ...use.map(([keys, words]) => h('span', { class: `step${keys ? '' : ' say'}` }, keys ? keyCaps(h, keys, lang, touch) : null, h('span', { class: 'w' }, words))));
+    const row = h('div', { class: 'steps' }, ...use.map(([keys, words]) => h('span', { class: `step${keys ? '' : ' say'}` }, keys ? keyCaps(h, keys, lang, scheme) : null, h('span', { class: 'w' }, words))));
     hint.append(row);
     profile.hintSeen = profile.hintSeen || {};
     const seen = profile.hintSeen[key] || 0;
@@ -2253,6 +2316,100 @@ export function createUI(game, engine) {
 
   ui.modal = modal; ui.h = h;
 
+  if (typeof document !== 'undefined' && !document.getElementById('fida-ctrlmode-style')) {
+    const st = document.createElement('style');
+    st.id = 'fida-ctrlmode-style';
+    st.textContent = `
+.ctrlmode-sheet{display:flex;flex-direction:column;gap:12px}
+.ctrlmode-summary{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;justify-content:space-between;padding:12px 14px;border-radius:18px;background:linear-gradient(180deg,rgba(248,252,255,.92),rgba(234,242,249,.88));border:1px solid rgba(22,77,130,.12)}
+.ctrlmode-summary b{display:block;font-size:15px;color:#163d67}
+.ctrlmode-summary p{margin:4px 0 0;font-size:12.5px;line-height:1.55;color:#385b7a}
+.ctrlmode-live{display:inline-flex;align-items:center;gap:8px;padding:8px 11px;border-radius:999px;background:rgba(22,77,130,.08);font:700 12px/1.2 var(--sans);color:#163d67}
+.ctrlmode-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:8px}
+.ctrlmode-card{display:flex;flex-direction:column;gap:6px;min-height:110px;padding:12px 13px;border-radius:16px;border:1px solid rgba(22,77,130,.12);background:rgba(255,255,255,.78);text-align:left;cursor:pointer}
+.ctrlmode-card.on{border-color:#1a6bb0;box-shadow:0 0 0 2px rgba(26,107,176,.16)}
+.ctrlmode-card .k{font:700 14px/1.35 var(--serif);color:#13283b}
+.ctrlmode-card .s{font-size:12px;line-height:1.5;color:#4a6580}
+.ctrlmode-guide{display:grid;gap:8px}
+.ctrlmode-row{display:grid;grid-template-columns:minmax(76px,108px) 1fr;gap:10px;align-items:start;padding:9px 10px;border-radius:14px;background:rgba(255,255,255,.72);border:1px solid rgba(22,77,130,.10)}
+.ctrlmode-row b{font-size:12px;color:#8a5a12;letter-spacing:.03em}
+.ctrlmode-row span{font-size:13px;line-height:1.55;color:#163d67}
+#ledger .it.coins.wealth-entry{position:relative;pointer-events:auto;cursor:pointer;padding-right:24px}
+#ledger .it.coins.wealth-entry .wealth-plus{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#f3cf82;color:#191205;font:800 10px/1 var(--sans)}
+#bc .modechips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#bc .modechips.hidden{display:none!important}
+#bc .modechips .mchip{pointer-events:auto;border:1px solid rgba(22,77,130,.18);background:rgba(255,255,255,.78);color:#163d67;border-radius:999px;padding:5px 10px;font:700 11.5px/1.2 var(--serif);cursor:pointer}
+#bc.tight .modechips .mchip{padding:4px 8px;font-size:10.5px}
+@media (max-width:680px){
+  .ctrlmode-row{grid-template-columns:1fr}
+}
+`;
+    document.head.appendChild(st);
+  }
+
+  openControlModeModal = () => {
+    modal((paper) => {
+      paper.style.width = 'min(980px, 100%)';
+      const zh = zhNow();
+      const lang = controlLang();
+      const body = h('div', { class: 'ctrlmode-sheet' });
+      paper.append(
+        h('h2', { style: { margin: '0 0 4px' } }, zh ? '操控方式与键位总览' : 'Control Scheme & Full Play Guide'),
+        body
+      );
+      const paint = () => {
+        const sel = selectedControlScheme();
+        const eff = effectiveControlScheme();
+        const rows = controlGuideRowsSlimshi(lang, eff);
+        body.innerHTML = '';
+        const foldTxt = controlMode.state.foldable
+          ? (zh ? '已识别折叠屏内屏/近方屏触控布局。' : 'Foldable inner-screen layout detected.')
+          : (zh ? '支持桌面、手机、平板与折叠屏之间无刷新切换。' : 'Switches live across desktop, phone, tablet, and foldables.');
+        body.append(
+          h('div', { class: 'ctrlmode-summary' },
+            h('div', {},
+              h('b', {}, zh ? '统一玩法模式选择' : 'Unified Control Scheme'),
+              h('p', {}, zh
+                ? '切换后会立即刷新顶部提示、战斗 HUD、右下大按钮、鼠标辅助芯片与触屏摇杆，无需重载。'
+                : 'Switching updates hints, fight HUD, action button, mouse helper chips, and touch rig instantly without reloading.'),
+              h('p', {}, foldTxt)
+            ),
+            h('span', { class: 'ctrlmode-live' }, CONTROL_MODE_ICON_SVG ? h('span', { html: CONTROL_MODE_ICON_SVG }) : null, controlModeFullLabel())
+          ),
+          h('div', { class: 'ctrlmode-options' }, CONTROL_SCHEMES_SLIMSHI.map((id) => {
+            const metaInfo = controlSchemeMetaSlimshi(id, lang);
+            const desc = id === 'auto'
+              ? (zh ? '自动识别键鼠 / 触屏，并对折叠屏内外屏做专门判定。' : 'Auto-detects desktop vs touch, including foldable inner/outer screens.')
+              : id === 'kbmouse'
+                ? (zh ? '鼠标与键盘提示并排显示，桌面默认推荐。' : 'Shows both mouse and keyboard prompts side by side.')
+                : id === 'keyboard'
+                  ? (zh ? '纯键盘全流程可玩，零鼠标依赖。' : 'Full keyboard-only play with zero mouse dependence.')
+                  : id === 'mouse'
+                    ? (zh ? '纯鼠标单手玩，屏幕内补齐关键点击芯片。' : 'Single-hand mouse play with helper chips.')
+                    : (zh ? '强制开启双拇指触屏控台，适合手机/折叠屏/平板。' : 'Forces full dual-thumb touch rig for phones, foldables, and tablets.');
+            return h('button', {
+              type: 'button',
+              class: `ctrlmode-card${sel === id ? ' on' : ''}`,
+              onclick: () => {
+                controlMode.setScheme(id);
+                controlMode.update({ width: root.clientWidth || engine.width, height: root.clientHeight || engine.height });
+                renderAll();
+                paint();
+              }
+            },
+            h('span', { class: 'k' }, metaInfo.label),
+            h('span', { class: 's' }, desc));
+          })),
+          h('div', { class: 'ctrlmode-guide' }, rows.map((row2) =>
+            h('div', { class: 'ctrlmode-row' }, h('b', {}, row2.phase), h('span', {}, row2.how))
+          ))
+        );
+      };
+      paint();
+    }, { wide: true });
+  };
+  ui.openControlModeModal = (...args) => openControlModeModal(...args);
+
   ui.openPetWardrobe = () => {
     const zh = zhNow();
     if (!document.getElementById('fida-pet-ward-style')) {
@@ -2288,15 +2445,47 @@ export function createUI(game, engine) {
       stage.append(cvs);
       const ctx2d = cvs.getContext('2d');
       const aux = getSharedAuxRenderer();
+      if (aux && aux.shadowMap) {
+        aux.shadowMap.enabled = true;
+        aux.shadowMap.type = THREE.PCFSoftShadowMap;
+      }
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0xf3e6cf);
+      scene.background = new THREE.Color(0xf2e5d0);
       const cam = new THREE.PerspectiveCamera(32, 1, 0.05, 12);
       cam.position.set(0.38, 0.62, 1.42);
       cam.lookAt(0, 0.18, 0);
-      scene.add(new THREE.HemisphereLight(0xfff8f0, 0x6a4a32, 0.98));
-      const key = new THREE.DirectionalLight(0xfff6ea, 1.95); key.position.set(0.85, 2.35, 1.75); scene.add(key);
-      const fill = new THREE.DirectionalLight(0xd8eeff, 0.78); fill.position.set(-1.7, 0.55, 1.1); scene.add(fill);
-      const rim = new THREE.DirectionalLight(0xffe8c8, 1.05); rim.position.set(-0.4, 1.4, -1.8); scene.add(rim);
+      const bgCanvas = document.createElement('canvas');
+      bgCanvas.width = 512; bgCanvas.height = 512;
+      const bgx = bgCanvas.getContext('2d');
+      const bgGrad = bgx.createRadialGradient(256, 150, 18, 256, 256, 270);
+      bgGrad.addColorStop(0, '#fff7ef');
+      bgGrad.addColorStop(0.36, '#f7e9d2');
+      bgGrad.addColorStop(0.74, '#e3ccae');
+      bgGrad.addColorStop(1, '#d6baa0');
+      bgx.fillStyle = bgGrad;
+      bgx.fillRect(0, 0, 512, 512);
+      const bgTex = new THREE.CanvasTexture(bgCanvas);
+      bgTex.colorSpace = THREE.SRGBColorSpace;
+      const cyclorama = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.4, 3.2, 1, 1),
+        new THREE.MeshBasicMaterial({ map: bgTex, depthWrite: false })
+      );
+      cyclorama.position.set(0, 1.12, -1.72);
+      scene.add(cyclorama);
+      scene.add(new THREE.HemisphereLight(0xfffbf4, 0x6d4e36, 1.02));
+      const key = new THREE.DirectionalLight(0xfff8ef, 2.18);
+      key.position.set(0.92, 2.36, 1.86);
+      key.castShadow = true;
+      key.shadow.mapSize.set(1024, 1024);
+      key.shadow.bias = -0.00015;
+      scene.add(key);
+      const fill = new THREE.DirectionalLight(0xd5ecff, 1.00); fill.position.set(-1.95, 0.88, 1.34); scene.add(fill);
+      const rim = new THREE.DirectionalLight(0xffdcb7, 2.18); rim.position.set(-0.28, 1.78, -2.04); scene.add(rim);
+      const bounce = new THREE.DirectionalLight(0xfff0da, 0.46); bounce.position.set(0.22, -0.92, 0.68); scene.add(bounce);
+      const kicker = new THREE.SpotLight(0xffffff, 1.10, 0, Math.PI * 0.26, 0.42, 1.2);
+      kicker.position.set(-0.72, 1.48, 1.98);
+      kicker.target.position.set(0, 0.18, 0);
+      scene.add(kicker, kicker.target);
       const pivot = new THREE.Group(); scene.add(pivot);
       const PLINTH_H = 0.036;
       const pedestal = new THREE.Mesh(
@@ -2304,6 +2493,7 @@ export function createUI(game, engine) {
         new THREE.MeshStandardMaterial({ color: 0x3a2416, roughness: 0.58, metalness: 0.14 })
       );
       pedestal.position.y = -PLINTH_H * 0.5;
+      pedestal.receiveShadow = true;
       scene.add(pedestal);
       const plinthRim = new THREE.Mesh(
         new THREE.TorusGeometry(0.158, 0.007, 8, 48),
@@ -2311,7 +2501,29 @@ export function createUI(game, engine) {
       );
       plinthRim.rotation.x = Math.PI / 2;
       plinthRim.position.y = 0.001;
+      plinthRim.receiveShadow = true;
       scene.add(plinthRim);
+      const shadowCanvas = document.createElement('canvas');
+      shadowCanvas.width = 256; shadowCanvas.height = 256;
+      const shx = shadowCanvas.getContext('2d');
+      const shGrad = shx.createRadialGradient(128, 128, 18, 128, 128, 120);
+      shGrad.addColorStop(0, 'rgba(0,0,0,0.42)');
+      shGrad.addColorStop(0.55, 'rgba(0,0,0,0.18)');
+      shGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      shx.fillStyle = shGrad;
+      shx.fillRect(0, 0, 256, 256);
+      const shadow = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.38, 0.26),
+        new THREE.MeshBasicMaterial({
+          map: new THREE.CanvasTexture(shadowCanvas),
+          transparent: true,
+          opacity: 0.82,
+          depthWrite: false
+        })
+      );
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.002;
+      scene.add(shadow);
       const syncStageSize = () => {
         const w = Math.max(220, Math.round(stage.clientWidth || 420));
         const h = Math.max(180, Math.round(stage.clientHeight || 320));
@@ -2323,7 +2535,7 @@ export function createUI(game, engine) {
         return { w, h };
       };
       syncStageSize();
-      let built = null, yaw = 0.42, pitch = 0.02, dragId = null, lastX = 0, lastY = 0, raf = 0, live = true;
+      let built = null, yaw = -0.52, pitch = 0.06, dragId = null, lastX = 0, lastY = 0, raf = 0, live = true;
 
       const disposeBuilt = () => {
         if (!built) return;
@@ -2347,17 +2559,19 @@ export function createUI(game, engine) {
         built.group.position.z -= ctr.z;
         built.group.position.y -= box.min.y;
         const span = Math.max(0.22, sz.x, sz.y * 1.05, sz.z);
-        cam.position.set(span * 0.38, span * 0.95, span * 2.28);
-        cam.lookAt(0, sz.y * 0.42, 0);
+        cam.position.set(span * 0.30, span * 0.86, span * 2.05);
+        cam.lookAt(0, sz.y * 0.48, 0);
+        shadow.scale.set(Math.max(0.80, sz.x * 2.65), Math.max(0.78, sz.z * 2.45), 1);
+        shadow.material.opacity = Math.max(0.52, Math.min(0.88, 0.70 + sz.y * 0.18));
       };
       const render = (ts) => {
         if (!live || !ctx2d) return;
         const { w, h } = syncStageSize();
         if (built && built.animate) built.animate(ts * 0.001, { excite: 0.22, perk: 0.45, pant: 0.2, tilt: Math.sin(ts * 0.0012) * 0.4 });
         pivot.rotation.set(pitch, yaw, 0);
-        yaw += 0.008;
+        if (dragId == null) yaw += 0.0024;
         if (aux) {
-          aux.setClearColor(0xf3e6cf, 1);
+          aux.setClearColor(0xf2e5d0, 1);
           aux.clear(true, true, false);
           aux.render(scene, cam);
           ctx2d.clearRect(0, 0, w, h);
@@ -2571,7 +2785,7 @@ export function createUI(game, engine) {
 
   /* Legacy ui.tackle & ui.shop forward seamlessly to the unified 2-Tab "渔具中心" (ui.armory) */
   ui.tackle = () => ui.armory('mine', 'all');
-  ui.shop = (focus = null) => ui.armory('shop', focus === 'topup' ? 'baits' : 'all');
+  ui.shop = (focus = null) => (focus === 'topup' ? ui.openWealthHub('topup') : ui.armory('shop', 'all'));
 
   /* Private Courtyard Pond (unprotected fish) & Indoor Ecological Giant Tank (protected trophy fish!):
      - Moving a fish to protection ("移入巨缸保护") physically houses it indoors in the Ecological Giant Tank (safe from theft & blasts).
@@ -3054,12 +3268,37 @@ export function createUI(game, engine) {
       }
 
       let aqRowsPaintSeq = 0;
+      const aqBtnStyle = { minHeight: '26px' };
+      const guardConfirmActive = (c, key) => Number(c && c[key]) > Date.now();
+      const armGuardedAqAction = (c, key, msg) => {
+        if (!c || !c.guarded) return true;
+        if (guardConfirmActive(c, key)) {
+          c[key] = 0;
+          return true;
+        }
+        c[key] = Date.now() + 2600;
+        ui.toast(msg);
+        paint();
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            if (!c) return;
+            if (!guardConfirmActive(c, key)) {
+              c[key] = 0;
+              if (ui.screen === el) paint();
+            }
+          }, 2700);
+        }
+        return false;
+      };
       function buildAqRowEl([i, c]) {
         const isFish = c.kind === 'fish';
         const sp = SPECIES[c.id] || SPECIES.crucian;
         const nm = isFish ? L(sp) : L(SPECIALS.shiba);
         const focusedNow = !!(game.aq && game.aq.focused && game.aq.focused.c === c);
         const isSalt = isFish && isSaltwaterFish(c.id);
+        const gain = isFish ? sellValue(c) : 0;
+        const cookConfirm = isFish && guardConfirmActive(c, '_aqCookConfirmUntil');
+        const sellConfirm = isFish && guardConfirmActive(c, '_aqSellConfirmUntil');
         return h('div', {
           class: `aq-row ${focusedNow ? 'focused' : ''}`,
           onclick: () => {
@@ -3091,9 +3330,10 @@ export function createUI(game, engine) {
               const wTxt = wNum >= 100 ? wNum.toFixed(1) : wNum.toFixed(2);
               return isFish ? `${wTxt} kg · Fida ${c.q ?? '-'}` : `${wTxt} kg`;
             })())),
-          h('div', { class: 'b' },
+          h('div', { class: 'b', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'stretch' } },
             isFish && h('button', {
               class: `btn ${c.guarded ? '' : 'jade'}`,
+              style: aqBtnStyle,
               title: c.guarded
                 ? (zh ? '解除保护，放回院子露天私家鱼塘' : 'Move back to outdoor pond')
                 : (zh ? '移入客厅室内生态巨缸重点保护（防偷防炸）' : 'Move into Indoor Giant Tank (protected from raids)'),
@@ -3119,12 +3359,54 @@ export function createUI(game, engine) {
                 paint();
               }
             }, c.guarded ? (zh ? '移回鱼塘' : 'To Pond') : (zh ? '移入巨缸保护' : 'Protect in Tank')),
-            isFish && h('button', { class: 'btn', onclick: (e) => {
+            isFish && h('button', {
+              class: `btn ${cookConfirm ? 'jade' : ''}`,
+              style: aqBtnStyle,
+              onclick: (e) => {
+                e.stopPropagation();
+                if (!armGuardedAqAction(c, '_aqCookConfirmUntil', zh
+                  ? '🔒 该鱼已在巨缸锁定保护，再点一次确认下厨'
+                  : '🔒 This fish is protected in the giant tank. Tap again to confirm cooking.')) return;
+                close();
+                const hudEl = document.getElementById('hud');
+                if (hudEl) hudEl.classList.add('cooking');
+                game.startCook(c, { fromAquarium: true, fromPond: true });
+              }
+            }, cookConfirm ? (zh ? '确认下厨?' : 'Confirm Cook?') : (zh ? '🍳 下厨' : '🍳 Cook')),
+            isFish && h('button', {
+              class: `btn seal ${sellConfirm ? 'jade' : ''}`,
+              style: aqBtnStyle,
+              onclick: (e) => {
+                e.stopPropagation();
+                if (!armGuardedAqAction(c, '_aqSellConfirmUntil', zh
+                  ? '🔒 该鱼已在巨缸锁定保护，再点一次确认卖掉'
+                  : '🔒 This fish is protected in the giant tank. Tap again to confirm selling.')) return;
+                const idx = profile.aquarium.indexOf(c);
+                if (idx < 0) return;
+                profile.coins = (profile.coins || 0) + gain;
+                profile.aquarium.splice(idx, 1);
+                save();
+                sfx.coin && sfx.coin();
+                if (game.social && game.social.sellPondFish) {
+                  Promise.resolve(game.social.sellPondFish(c, gain)).catch(() => {});
+                }
+                if (game.aq) game.aq.fill(profile.aquarium);
+                renderLedger();
+                renderRail();
+                paint();
+                ui.toast(zh ? `已卖掉【${nm}】，获得 +${fmt(gain)} 金币` : `Sold ${nm} for +${fmt(gain)} coins`);
+              }
+            }, sellConfirm ? (zh ? '确认卖掉?' : 'Confirm Sell?') : `${zh ? '💰 卖掉' : '💰 Sell'} +${fmt(gain)}`),
+            isFish && h('button', { class: 'btn', style: aqBtnStyle, onclick: (e) => {
               e.stopPropagation();
               if (profile.chum <= 0) { ui.toast(t.toasts.noChum); return; }
               profile.chum -= 1; c.q = Math.min(100, c.q + 1); c.weightKg = Math.round(c.weightKg * 1.02 * 100) / 100; save(); sfx.plop(0.2); ui.toast(at.fed); paint();
             } }, at.feed),
-            h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); } }, at.release)));
+            h('button', {
+              class: 'btn',
+              style: aqBtnStyle,
+              onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); }
+            }, at.release)));
       }
 
       function renderRowsOnly() {
@@ -3296,6 +3578,7 @@ export function createUI(game, engine) {
       const row = (label, ctl) => h('div', { class: 'set-row' }, h('label', {}, label), ctl);
       function paint() {
         const s = T().settings, zh = zhNow();
+        const lang = controlLang();
         const Z = (a, b) => (zh ? a : b);
         title.textContent = s.title;
         body.innerHTML = '';
@@ -3313,6 +3596,20 @@ export function createUI(game, engine) {
           row(Z('配乐', 'Music'), seg([[true, s.on], [false, s.off]], profile.settings.music !== false, (v) => { profile.settings.music = v; save(); if (ui.music) ui.music.setOn(v); })),
 
           h('div', { class: 'set-sec' }, Z('操控与视角', 'Controls & Camera')),
+          row(Z('操控方式', 'Control Scheme'), h('div', { class: 'acts' },
+            seg([
+              ['auto', controlSchemeMetaSlimshi('auto', lang).short],
+              ['kbmouse', controlSchemeMetaSlimshi('kbmouse', lang).short],
+              ['keyboard', controlSchemeMetaSlimshi('keyboard', lang).short],
+              ['mouse', controlSchemeMetaSlimshi('mouse', lang).short],
+              ['touch', controlSchemeMetaSlimshi('touch', lang).short]
+            ], selectedControlScheme(), (v) => {
+              controlMode.setScheme(v);
+              controlMode.update({ width: root.clientWidth || engine.width, height: root.clientHeight || engine.height });
+              renderAll();
+            }),
+            h('button', { class: 'btn sm', onclick: () => { sfx.click(); openControlModeModal(); } }, Z('完整总览', 'Full Guide'))
+          )),
           (() => {
             const curSens = clamp(Number(profile.settings.lookSens) || 1.15, 0.4, 2.2);
             const sensOut = h('b', { class: 'clockread', style: { minWidth: '48px', textAlign: 'right' } }, `${curSens.toFixed(2)}×`);
@@ -3461,6 +3758,7 @@ export function createUI(game, engine) {
   bus.on('polarized-toggled', (on) => { renderWhere(); ui.toast(zhNow() ? (on ? '已戴上路亚偏振墨镜：水面眩光压暗，浅滩鱼影更清晰' : '已摘下偏振墨镜：恢复自然水面反光') : (on ? 'Polarized sunglasses On: surface glare cut' : 'Polarized sunglasses Off')); });
   bus.on('meal-buff-changed', () => renderLedger());
   bus.on('profile-restored', () => { renderWhere(); renderLedger(); renderRail(); });
+  bus.on('control-scheme-slimshi', () => { renderAll(); renderLedger(); renderRail(); });
   bus.on('season', () => { renderWhere(); paintCond(true); });
   bus.on('tasks-changed', () => renderRail());
   bus.on('bucket-changed', () => renderRail());
@@ -3477,6 +3775,79 @@ export function createUI(game, engine) {
     if (ui.screen && ui.screen.id === 'map') ui.map();
   }
   sonar.querySelector('.cap').textContent = zhNow() ? '探鱼器' : 'SONAR';
+
+  function tapChip(label, fn) {
+    return h('button', {
+      type: 'button',
+      class: 'mchip',
+      onpointerdown: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        initAudio();
+        sfx.click();
+        fn();
+      }
+    }, label);
+  }
+
+  function holdChip(label, onDown, onUp) {
+    return h('button', {
+      type: 'button',
+      class: 'mchip',
+      onpointerdown: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        initAudio();
+        onDown();
+      },
+      onpointerup: () => onUp(),
+      onpointerleave: () => onUp(),
+      onpointercancel: () => onUp()
+    }, label);
+  }
+
+  function paintMouseModeChips(playing, m) {
+    const zh = zhNow();
+    if (!playing || !m || !isMouseOnlyScheme()) {
+      game.holdLetOut = false;
+      modechips.innerHTML = '';
+      setCls(modechips, 'hidden', true);
+      return;
+    }
+    const st = m.state;
+    const chips = [];
+    if (game.modeId === 'sea') {
+      chips.push(tapChip(zh ? '换钓组' : 'Swap Rig', () => {
+        if (game.mode && typeof game.mode.nextRig === 'function') game.mode.nextRig();
+        else injectKeyTap('KeyB');
+      }));
+      if (game.mode && game.mode.rig === 'topwater') {
+        chips.push(tapChip(zh ? '换饵' : 'Swap Lure', () => {
+          if (game.mode && typeof game.mode.setTopLure === 'function') game.mode.setTopLure(game.mode.topLure === 'popper' ? 'pencil' : 'popper');
+          else injectKeyTap('KeyV');
+        }));
+      }
+    }
+    if ((game.modeId === 'lure' && st === 'retrieve') || (game.modeId === 'sea' && ['jig', 'soak', 'drop'].includes(st)) || (game.modeId === 'ice' && st === 'jig')) {
+      chips.push(holdChip(zh ? '按住放线' : 'Hold Let-Out', () => { game.holdLetOut = true; }, () => { game.holdLetOut = false; }));
+    }
+    if (game.modeId === 'ice' && ['drill', 'ready', 'drop', 'jig'].includes(st)) {
+      chips.push(tapChip(zh ? '换冰洞' : 'Move Hole', () => { game.injectR = true; }));
+    }
+    if (game.modeId === 'ice' && m.flag) {
+      chips.push(tapChip(zh ? '跑向冰旗' : 'Run To Flag', () => { game.injectT = true; }));
+    }
+    if (game.modeId === 'lure' && st === 'retrieve') {
+      chips.push(tapChip(zh ? '水下镜' : 'Lure Cam', () => injectKeyTap('KeyC')));
+    }
+    modechips.innerHTML = '';
+    if (!chips.length) {
+      setCls(modechips, 'hidden', true);
+      return;
+    }
+    modechips.append(...chips);
+    setCls(modechips, 'hidden', false);
+  }
 
   /* ---------- per frame ---------- */
   let ledgerT = 0;
@@ -3577,6 +3948,7 @@ export function createUI(game, engine) {
     // on a phone or compact height it takes the width of the clearest open stretch
     fit: (c, el, tk) => {
       let w = 0;
+      const controlsOnly = el.classList.contains('controls-only');
       if (hud.classList.contains('mobile-compact') && portraitNow()) {
         const obs0 = tk.concat(c.crit);
         const gTop = gaps(c, c.pad, c.pad + 64, obs0).map(([a2, b2]) => b2 - a2).sort((a2, b2) => b2 - a2)[0] || 0;
@@ -3591,12 +3963,21 @@ export function createUI(game, engine) {
           const gy = gaps(c, y, y + hh, obs).map(([a2, b2]) => b2 - a2).sort((a2, b2) => b2 - a2)[0] || 0;
           if (gy > g) g = gy;
         }
-        const maxCap = c.H <= 640 ? 340 : (c.W <= 1180 ? 390 : (el.classList.contains('big') ? 600 : 460));
+        const maxCap = controlsOnly && c.H <= 420
+          ? 236
+          : c.H <= 640
+            ? 340
+            : (c.W <= 1180 ? 390 : (el.classList.contains('big') ? 600 : 460));
         w = Math.round(Math.min(maxCap, c.W - 2 * c.pad, Math.max(g > 0 ? g - 10 : maxCap, 170)));
       }
       if (el._w !== w) { el.style.width = w ? `${w}px` : ''; el._w = w; }
     },
     places: [
+    (c, w, hh, tk) => {
+      if (!fishbar.classList.contains('controls-only')) return null;
+      const yDock = c.H <= 420 ? Math.max(c.tlB + 52, below(c) + 10) : Math.max(c.tlB + 10, below(c));
+      return centred(c, yDock, w, hh, tk.concat(c.crit));
+    },
     (c, w, hh, tk) => {
       const f = tk.find((r) => r.id === 'fight');
       if (f && f.y - hh - 8 >= c.topB + 8) return centred(c, f.y - hh - 8, w, hh, tk.concat(c.crit));
@@ -3760,7 +4141,7 @@ export function createUI(game, engine) {
     scanCentred] });
   /* the hint stack: the free stretch along the bottom nearest the middle, as wide as that
      stretch allows; if the fish is down there, the top of the screen under the corners */
-  layout.add({ el: bc, rank: () => (!portraitNow() && !hud.classList.contains('mobile-compact') && (root.clientHeight || engine.height) >= 560 ? -3 : 2), when: () => !!(hint.firstChild || !reelbox.classList.contains('hidden') || flyMeter.classList.contains('on')),
+  layout.add({ el: bc, rank: () => (!portraitNow() && !hud.classList.contains('mobile-compact') && (root.clientHeight || engine.height) >= 560 ? -3 : 2), when: () => !!(hint.firstChild || !modechips.classList.contains('hidden') || flyMeter.classList.contains('on')),
     fit: (c, el, tk) => {
       // as wide as the widest free stretch among the bands it is about to try, so that it
       // always fits one of them rather than ending up over the corners
@@ -3878,12 +4259,14 @@ export function createUI(game, engine) {
     const narrow = W < 640, portrait = W < H;
     const shortLandscape = H <= 500 && W > H;
     const anyModal = !!(ui.modalOpen && root.querySelector('.modal'));
+    controlMode.update({ width: W, height: H });
     if (ui.modalOpen !== anyModal) ui.modalOpen = anyModal;
     setCls(hud, 'modal-open', anyModal);
     const calmWait = !!(playing && m && ['waiting', 'settling', 'drift', 'retrieve', 'jig', 'drop'].includes(m.state));
     const fightingNow = !!(playing && m && m.state === 'fight');
     const revealingNow = game.state === 'reveal' || !!(playing && m && m.state === 'landing');
     const touchNow = !!game.input.touch;
+    const schemeNow = effectiveControlScheme();
     setCls(hud, 'calm-wait', calmWait);
     setCls(hud, 'hud-focus-cast', !!(playing && m && m.state !== 'ready'));
     setCls(hud, 'fighting', fightingNow);
@@ -3894,6 +4277,10 @@ export function createUI(game, engine) {
     setCls(hud, 'short-landscape', shortLandscape);
     setCls(hud, 'coarse', touchNow);
     setCls(hud, 'mobile-ui', touchNow);
+    setCls(hud, 'scheme-kbmouse', schemeNow === 'kbmouse');
+    setCls(hud, 'scheme-keyboard', schemeNow === 'keyboard');
+    setCls(hud, 'scheme-mouse', schemeNow === 'mouse');
+    setCls(hud, 'scheme-touch', schemeNow === 'touch');
     for (const d of [rail, metabar]) setCls(d.el, 'coarse', touchNow);
     setCls(metabar.el, 'tiny', narrow);
     // the desk is for between casts: it steps aside while a fish is on a small screen
@@ -3915,6 +4302,10 @@ export function createUI(game, engine) {
         : (zh ? '▾ 收起工具栏' : '▾ Collapse Tools');
       if (railToggle._t !== railTxt) { railToggle.textContent = railTxt; railToggle._t = railTxt; }
     }
+    const pipChipEl = where.querySelector('.pip-toggle');
+    if (pipChipEl) pipChipEl.style.display = (!touchNow && shortLandscape) ? 'none' : '';
+    const polChipEl = where.querySelector('.pol-toggle');
+    if (polChipEl) polChipEl.style.display = (!touchNow && shortLandscape) ? 'none' : '';
     // the cards other modules hang on the HUD join the top-left column, so the layout
     // counts them with the rest of the furniture instead of finding them in its way
     for (const id of ['tourney', 'so-chip']) {
@@ -3968,8 +4359,9 @@ export function createUI(game, engine) {
     // Mobile ergonomic thumb rig (strictly active only when input.touch === true)
     mobRig.update(dt, { W, H, playing, narrow, portrait });
     const useMob = mobRig.isActive();
+    paintMouseModeChips(playing, m);
 
-    // HUD Reel & Depth Control Bar: direct mouse/touch draggable sliders + click steppers
+    // Unified top-center reel / drag / depth cockpit
     {
       const tai = game.modeId === 'tai';
       const raid = game.modeId === 'raid';
@@ -3977,9 +4369,11 @@ export function createUI(game, engine) {
       const validState = !!(m && !raid && !['casting', 'cast', 'striking', 'landing', 'reveal', 'drill', 'augerOut', 'hand', 'tipland'].includes(st));
       const fightRoomOk = !fightingNow || (!shortLandscape && W >= 1060 && !tai);
       const show = !!(playing && validState && !narrow && !useMob && fightRoomOk);
-      if (reelbox.classList.contains('hidden') !== !show) {
-        setCls(reelbox, 'hidden', !show);
-        bumpHudGeom();
+      if (reelbox.classList.contains('hidden') !== !show) { setCls(reelbox, 'hidden', !show); bumpHudGeom(); }
+      if (F.setReelboxVisible) F.setReelboxVisible(show);
+      if (F.setControlDockActive) F.setControlDockActive(show && !fightingNow);
+      for (const kbd of reelbox.querySelectorAll('kbd.hud-kbd')) {
+        kbd.style.display = keyboardCapsVisible() ? '' : 'none';
       }
       if (show) {
         const showGearDrag = !tai;
@@ -4026,6 +4420,8 @@ export function createUI(game, engine) {
           const dpTxt = `${depM.toFixed(1)}m`;
           if (rbDepthVal._t !== dpTxt) { rbDepthVal.textContent = dpTxt; rbDepthVal._t = dpTxt; }
         }
+      } else {
+        if (F.setControlDockActive) F.setControlDockActive(false);
       }
     }
 
@@ -4036,8 +4432,12 @@ export function createUI(game, engine) {
       const tai = game.modeId === 'tai';
       const landReady = !!(playing && m && m.state === 'fight' && m.fight && m.fight.canLand);
       const landTool = landReady && game.landingToolFor ? game.landingToolFor(m.fight.c) : 'net';
+      const schemeNow = effectiveControlScheme();
+      const flySip = game.modeId === 'fly' && m && m.rise && m.rise.phase === 'sip';
+      const seaStrikeWindow = game.modeId === 'sea' && !!(m && (st === 'bite' || st === 'take' || st === 'strike' || m.pendingBite));
+      const iceBite = game.modeId === 'ice' && !!(st === 'bite' || (m && m.flasher && m.flasher.bite));
       // every method gets the button: 提杆 on the float, 刺鱼 on lure/jig/fly bite, AND 投鱼叉/下搭钩/下抄网 when ready to land!
-      biteNow = !tai && (st === 'bite' || (game.modeId === 'fly' && m && m.rise && m.rise.phase === 'sip'));
+      biteNow = !tai && (st === 'bite' || flySip || seaStrikeWindow || iceBite);
       armed = playing && (landReady || (tai && (st === 'waiting' || st === 'settling' || st === 'striking')) || biteNow);
       setCls(strikeBtn, 'hidden', !armed || useMob);
       setCls(strikeBtn, 'bite', !!biteNow || landReady);
@@ -4052,7 +4452,13 @@ export function createUI(game, engine) {
         } else {
           word = biteNow ? (zh ? '刺鱼' : 'Set!') : st === 'striking' ? (zh ? '扬竿' : 'Lift') : (zh ? '提杆' : 'Strike');
         }
-        const key = touchNow ? '' : (landReady || (biteNow && game.modeId !== 'fly')) ? (zh ? '空格' : 'Space') : (zh ? '左键' : 'Click');
+        const key = schemeNow === 'touch'
+          ? ''
+          : schemeNow === 'mouse'
+            ? (landReady || biteNow ? (zh ? '右键 / 圆钮' : 'RMB / Button') : (zh ? '左键' : 'LMB'))
+            : schemeNow === 'keyboard'
+              ? (landReady || biteNow ? (zh ? '空格 / J' : 'Space / J') : 'J')
+              : (landReady ? (zh ? '空格 / 右键' : 'Space / RMB') : biteNow ? (zh ? '左键 / J' : 'LMB / J') : (zh ? '左键 / J' : 'LMB / J'));
         if (strikeBtn._w !== word + key) { strikeBtn.querySelector('.w').textContent = word; strikeBtn.querySelector('.k').textContent = key; setCls(strikeBtn.querySelector('.k'), 'hidden', !key); strikeBtn._w = word + key; strikeBtn.setAttribute('aria-label', word); }
         setCls(strikeBtn, 'hot', st === 'striking' || landReady);
         setCls(strikeBtn, 'nib', !landReady && !!(m.signal && m.signal.type === 'dian'));

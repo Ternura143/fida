@@ -2194,12 +2194,13 @@ export function createMobileRig(game, ui, engine) {
     const vh = window.innerHeight || 844;
     const edge = 12 + thumbPrefs.inset;
     const lift = 14 + thumbPrefs.lift;
+    const rightReserve = side === 'right' && !compactMode && vw >= 1000 && vh <= 640 ? 104 : 0;
     const node = side === 'left' ? mobLeft : mobRight;
     const w = node.offsetWidth || (side === 'left' ? 106 : 144);
     const h = node.offsetHeight || 106;
     const x = side === 'left'
       ? ins.left + edge
-      : vw - ins.right - edge - w;
+      : vw - ins.right - edge - w - rightReserve;
     const y = vh - ins.bottom - lift - h;
     return normalizePos(side === 'left' ? 'mobleft' : 'mobright', x, y, w, h, vw, vh);
   }
@@ -2212,13 +2213,14 @@ export function createMobileRig(game, ui, engine) {
       const ins = insets();
       const edge = Math.max(8, Math.round((compactMode ? 10 : 12) + thumbPrefs.inset));
       const lift = Math.max(8, Math.round((compactMode ? 10 : 14) + thumbPrefs.lift));
+      const rightReserve = side === 'right' && !compactMode && (window.innerWidth || 390) >= 1000 && (window.innerHeight || 844) <= 640 ? 104 : 0;
       node.style.top = 'auto';
       node.style.bottom = `${ins.bottom + lift}px`;
       if (side === 'left') {
         node.style.left = `${ins.left + edge}px`;
         node.style.right = 'auto';
       } else {
-        node.style.right = `${ins.right + edge}px`;
+        node.style.right = `${ins.right + edge + rightReserve}px`;
         node.style.left = 'auto';
       }
       return;
@@ -2894,6 +2896,21 @@ export function createMobileRig(game, ui, engine) {
     const W = info.W || window.innerWidth || 390;
     const H = info.H || window.innerHeight || 844;
     compactMode = !!(game.input.touch && (W <= 760 || H <= 500));
+    const foldable = !!(game.controlMode && game.controlMode.state && game.controlMode.state.foldable);
+    const wideTouchLandscape = !compactMode && W >= 1000 && H <= 640;
+    const shortEdge = Math.min(W, H);
+    const leftBase = Math.round(clamp(shortEdge * (foldable ? 0.19 : compactMode ? 0.22 : 0.17), compactMode ? 84 : 92, foldable ? 128 : 108));
+    const leftFightW = Math.round(clamp(leftBase + (foldable ? 12 : 8), 92, foldable ? 138 : 112));
+    const leftFightH = Math.round(clamp(leftBase * (foldable ? 0.76 : 0.72), 64, foldable ? 86 : 74));
+    const mainBase = Math.round(clamp(shortEdge * (foldable ? 0.17 : compactMode ? 0.16 : 0.14), compactMode ? 62 : 80, foldable ? 116 : 92));
+    const secBase = Math.round(clamp(mainBase * 0.8, compactMode ? 46 : 64, foldable ? 88 : 72));
+    mobLeft.style.width = `${fighting ? leftFightW : leftBase}px`;
+    mobLeft.style.height = `${fighting ? leftFightH : leftBase}px`;
+    mainBtn.style.width = `${mainBase}px`;
+    mainBtn.style.height = `${mainBase}px`;
+    secBtn.style.width = `${secBase}px`;
+    secBtn.style.height = `${secBase}px`;
+    mobPills.style.maxWidth = `${Math.round(clamp(wideTouchLandscape ? 208 : (W * (foldable ? 0.34 : compactMode ? 0.54 : 0.28)), 168, foldable ? 360 : 272))}px`;
     if (!compactMode) closeDisclosures({ leavingCompact: true });
     else {
       if (fighting && !lastFighting) disclosure = { cond: false, ledger: false, rail: false };

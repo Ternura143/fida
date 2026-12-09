@@ -50,7 +50,19 @@ function loadDetailTexture(name, { fill = '#ffffff', repeat = [1, 1], color = tr
     if (i >= urls.length) return;
     const img = new Image();
     const url = urls[i++];
-    img.onload = () => { tex.image = img; tex.needsUpdate = true; };
+    img.onload = () => {
+      tex.dispose();
+      if (typeof THREE.Source === 'function') tex.source = new THREE.Source(img);
+      else {
+        tex.image = img;
+        if (tex.source && typeof tex.source === 'object') {
+          tex.source.data = img;
+          tex.source.needsUpdate = true;
+        }
+      }
+      tex.userData.isPlaceholder = false;
+      tex.needsUpdate = true;
+    };
     img.onerror = tryNext;
     img.src = url;
   };

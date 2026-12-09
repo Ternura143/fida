@@ -24,7 +24,7 @@ from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / 'tools_slimshi'
-WORK = ROOT / 'tmp_work_slimshi' / 'qa_skill_work_slimshi'
+WORK = ROOT / 'tmp_work_slimshi' / 'input_mode_slimshi' / 'qa_skill_work_slimshi'
 PYC = WORK / 'pycache_slimshi'
 
 PET_IDS = ('shiba', 'calico', 'corgi', 'orangecat', 'samoyed', 'siamese')
@@ -48,11 +48,12 @@ UI_TRANSITIONS = (
     ('social', "F.social && F.social.open ? F.social.open('me') : (F.ui.social && F.ui.social.open && F.ui.social.open('me'))"),
 )
 VIEWPORTS = (
-    (360, 640), (375, 667), (390, 844), (412, 915),
-    (667, 375), (844, 390),
+    (360, 640), (360, 800), (375, 667), (390, 844), (412, 915),
+    (667, 375), (768, 884), (844, 390), (884, 1104),
     (768, 1024), (1024, 600), (1280, 600), (1366, 768), (1440, 900),
 )
-RESP_STATES = ('title', 'spots', 'hud-ready', 'hud-fighting', 'dex', 'armory', 'aquarium', 'cookui')
+RESP_STATES = ('title', 'spots', 'hud-ready', 'hud-fighting', 'ctrlmode', 'wealthhub', 'dex', 'armory', 'aquarium', 'cookui')
+RESP_CONTROL_SCHEMES = ('auto', 'kbmouse', 'keyboard', 'mouse', 'touch')
 REVEAL_FISH = ('topmouth', 'mandarin', 'bluefin')
 COOK_FISH = ('hairtail', 'seabream', 'bream', 'grouper')
 LANDING_CASES = (
@@ -1004,8 +1005,19 @@ async def pillar_clipping(page, errs):
     return res
 
 
-async def setup_state(page, state):
+async def setup_state(page, state, scheme='auto'):
     await page.evaluate("() => window.__qa.clean()")
+    await page.evaluate("""(scheme) => {
+        const F = window.__fida;
+        if (!F || !F.ui || !F.ui.controlMode) return;
+        try {
+            F.ui.controlMode.setScheme(scheme);
+            if (F.ui.controlMode.update) F.ui.controlMode.update({ width: innerWidth, height: innerHeight });
+            if (F.ui.renderRail) F.ui.renderRail();
+            if (F.ui.renderLedger) F.ui.renderLedger();
+        } catch (e) {}
+    }""", scheme)
+    await asyncio.sleep(0.06)
     if state == 'title':
         await page.evaluate("() => window.__fida.ui.title()")
     elif state == 'spots':
@@ -1048,6 +1060,16 @@ async def setup_state(page, state):
             const F = window.__fida;
             F.game.startCook({ kind:'fish', id:'crucian', look:'crucian', lengthCm:28, weightKg:0.4, q:60 });
         }""")
+    elif state == 'ctrlmode':
+        await page.evaluate("""() => {
+            const F = window.__fida;
+            if (F.ui && F.ui.openControlModeModal) F.ui.openControlModeModal();
+        }""")
+    elif state == 'wealthhub':
+        await page.evaluate("""() => {
+            const F = window.__fida;
+            if (F.ui && F.ui.openWealthHub) F.ui.openWealthHub('topup');
+        }""")
     await asyncio.sleep(0.12)
     await page.evaluate("() => { const F = window.__fida; F.step(2); document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) {} }); }")
     return True
@@ -1061,26 +1083,29 @@ async def pillar_responsive(page, errs):
         await page.set_viewport_size({'width': w, 'height': h})
         await asyncio.sleep(0.05)
         for state in RESP_STATES:
+            schemes = RESP_CONTROL_SCHEMES if state in ('hud-ready', 'hud-fighting', 'ctrlmode', 'wealthhub') else ('auto',)
             try:
-                ready = await setup_state(page, state)
-                if state == 'hud-ready':
-                    play_ready = True
-                if state == 'hud-fighting' and not ready:
-                    res.warn(f'{w}x{h} {state}: no fight HUD (forceHook missed) — skipped')
-                    continue
-                audit = await page.evaluate(AUDIT_JS)
-                rec = {'vp': f'{w}x{h}', 'state': state, 'n': audit.get('n'), 'issues': audit.get('issues') or []}
-                matrix.append(rec)
-                if rec['issues']:
-                    for it in rec['issues'][:6]:
-                        res.fail(f'{w}x{h} {state} {it.get("cls")} {it.get("name")} {it.get("why") or it.get("hit") or it.get("box")}')
-                    if len(rec['issues']) > 6:
-                        res.fail(f'{w}x{h} {state} … +{len(rec["issues"]) - 6} more')
-                else:
-                    res.ok(f'{w}x{h} {state} controls={rec["n"]} clean')
+                for scheme in schemes:
+                    ready = await setup_state(page, state, scheme)
+                    if state == 'hud-ready':
+                        play_ready = True
+                    if state == 'hud-fighting' and not ready:
+                        res.warn(f'{w}x{h} {state} [{scheme}]: no fight HUD (forceHook missed) — skipped')
+                        continue
+                    audit = await page.evaluate(AUDIT_JS)
+                    tag = f'{w}x{h} {state}[{scheme}]'
+                    rec = {'vp': f'{w}x{h}', 'state': state, 'scheme': scheme, 'n': audit.get('n'), 'issues': audit.get('issues') or []}
+                    matrix.append(rec)
+                    if rec['issues']:
+                        for it in rec['issues'][:6]:
+                            res.fail(f'{tag} {it.get("cls")} {it.get("name")} {it.get("why") or it.get("hit") or it.get("box")}')
+                        if len(rec['issues']) > 6:
+                            res.fail(f'{tag} … +{len(rec["issues"]) - 6} more')
+                    else:
+                        res.ok(f'{tag} controls={rec["n"]} clean')
             except Exception as exc:
                 res.fail(f'{w}x{h} {state}: {exc}')
-    res.info['matrix'] = [{'vp': r['vp'], 'state': r['state'], 'n': r['n'], 'nIssues': len(r['issues']), 'issues': r['issues'][:8]} for r in matrix]
+    res.info['matrix'] = [{'vp': r['vp'], 'state': r['state'], 'scheme': r.get('scheme'), 'n': r['n'], 'nIssues': len(r['issues']), 'issues': r['issues'][:8]} for r in matrix]
     if not play_ready:
         res.warn('hud-ready never reached play across viewports')
     if errs:

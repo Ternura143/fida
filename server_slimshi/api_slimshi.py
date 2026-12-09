@@ -292,6 +292,10 @@ class Api:
                         db.execute('ALTER TABLE presence ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
                     except Exception:
                         pass
+                    try:
+                        db.execute('ALTER TABLE users ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
+                    except Exception:
+                        pass
             except Exception:
                 pass
         mode = str(getattr(self.store, 'storage_mode', '') or '')
@@ -395,6 +399,165 @@ class Api:
             (dumps(parsed), t, new_rev, new_saved_at, owner_uid),
         )
         return True
+
+    def _ensure_catch_for_pond_row(self, db, owner_uid, pond_row, t):
+        cid = _id(_row_get(pond_row, 'catch_id'))
+        if cid is not None:
+            found = db.execute('SELECT id FROM catches WHERE id=?', (cid,)).fetchone()
+            if found:
+                return cid
+        sp_id = _word(_row_get(pond_row, 'species') or 'crucian', 24) or 'crucian'
+        sp_def = R.CONTENT.species.get(sp_id) or {}
+        kg_val = round(float(_row_get(pond_row, 'kg', 0.72) or 0.72), 2)
+        cm_val = _num(_row_get(pond_row, 'cm'), 0.5, 500)
+        if cm_val is None:
+            lo_l, hi_l = (sp_def.get('len') or [15.0, 38.0])[:2]
+            cm_val = round(float(lo_l) + (float(hi_l) - float(lo_l)) * 0.55, 1)
+        q_val = _int_max(_row_get(pond_row, 'q'), 80) or 80
+        cid = db.execute(
+            '''INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
+               VALUES (?,?,?,?,?,?,?,?,?,'landed','dish')''',
+            (owner_uid, 'pond_' + secrets.token_hex(14), sp_id, kg_val, cm_val, q_val, 'villa', 'tai', t),
+        ).lastrowid
+        db.execute('UPDATE pond SET catch_id=? WHERE id=?', (cid, _row_get(pond_row, 'id')))
+        return cid
+
+    def _consume_alive_pond_fish(self, db, uid, t, pond_id=None, catch_id=None):
+        row = None
+        if pond_id is not None:
+            row = db.execute(
+                "SELECT * FROM pond WHERE id=? AND owner_id=? AND state='alive'",
+                (pond_id, uid),
+            ).fetchone()
+        elif catch_id is not None:
+            row = db.execute(
+                "SELECT * FROM pond WHERE owner_id=? AND catch_id=? AND state='alive' ORDER BY id DESC",
+                (uid, catch_id),
+            ).fetchone()
+        if not row:
+            return None
+        cid = self._ensure_catch_for_pond_row(db, uid, row, t)
+        if db.execute(
+            "UPDATE pond SET state='eaten', guarded=0, guard_at=0, gone_at=? WHERE id=? AND owner_id=? AND state='alive'",
+            (t, _row_get(row, 'id'), uid),
+        ).rowcount != 1:
+            raise Bad(409, 'gone', 'That fish is not there any more.')
+        self._prune_victim_cloud_save_fish(db, uid, [row], t)
+        db.execute("UPDATE catches SET used='dish' WHERE id=?", (cid,))
+        return {
+            'pond': row,
+            'catch_id': cid,
+            'species': _row_get(row, 'species') or 'crucian',
+            'kg': float(_row_get(row, 'kg', 0.72) or 0.72),
+        }
+
+    def _own_pond_authority(self, db, uid):
+        rows = db.execute(
+            '''SELECT id, catch_id, guarded
+               FROM pond
+               WHERE owner_id=? AND state='alive'
+               ORDER BY kept, id''',
+            (uid,),
+        ).fetchall()
+        alive_pond_ids, alive_catch_ids = [], []
+        catch_to_pond, pond_to_catch, pond_guarded = {}, {}, {}
+        for r in rows:
+            fid = _id(_row_get(r, 'id'))
+            catch_id = _id(_row_get(r, 'catch_id'))
+            if fid is None:
+                continue
+            alive_pond_ids.append(fid)
+            pond_guarded[fid] = bool(_row_get(r, 'guarded', 0))
+            if catch_id is not None:
+                alive_catch_ids.append(catch_id)
+                catch_to_pond[catch_id] = fid
+                pond_to_catch[fid] = catch_id
+        used_rows = db.execute(
+            "SELECT id FROM catches WHERE user_id=? AND state='landed' AND used='pond'",
+            (uid,),
+        ).fetchall()
+        used_pond_catch_ids = {
+            cid for cid in (_id(_row_get(r, 'id')) for r in used_rows) if cid is not None
+        }
+        return {
+            'alive_count': len(alive_pond_ids),
+            'alive_pond_ids': alive_pond_ids,
+            'alive_catch_ids': alive_catch_ids,
+            'alive_pond_id_set': set(alive_pond_ids),
+            'alive_catch_id_set': set(alive_catch_ids),
+            'used_pond_catch_ids': used_pond_catch_ids,
+            'catch_to_pond': catch_to_pond,
+            'pond_to_catch': pond_to_catch,
+            'pond_guarded': pond_guarded,
+        }
+
+    def _sanitize_aquarium_against_pond(self, aquarium, authority):
+        if not isinstance(aquarium, list):
+            return aquarium, {'prunedPondIds': [], 'prunedCatchIds': []}, False
+        cleaned, dirty = [], False
+        pruned_pond_ids, pruned_catch_ids = [], []
+        alive_pond_ids = authority.get('alive_pond_id_set', set())
+        alive_catch_ids = authority.get('alive_catch_id_set', set())
+        used_pond_catch_ids = authority.get('used_pond_catch_ids', set())
+        catch_to_pond = authority.get('catch_to_pond', {})
+        pond_to_catch = authority.get('pond_to_catch', {})
+        pond_guarded = authority.get('pond_guarded', {})
+        for item in aquarium:
+            if not isinstance(item, dict) or item.get('kind') != 'fish':
+                cleaned.append(item)
+                continue
+            pond_id = _id(item.get('pondId'))
+            catch_id = _id(item.get('serverCatch'))
+            keep = True
+            next_item = item
+            if pond_id is not None:
+                if pond_id not in alive_pond_ids:
+                    keep = False
+                    pruned_pond_ids.append(pond_id)
+                    if catch_id is not None:
+                        pruned_catch_ids.append(catch_id)
+                else:
+                    auth_catch_id = pond_to_catch.get(pond_id)
+                    auth_guarded = pond_guarded.get(pond_id)
+                    if auth_catch_id is not None and auth_catch_id != catch_id:
+                        next_item = dict(next_item)
+                        next_item['serverCatch'] = auth_catch_id
+                        catch_id = auth_catch_id
+                        dirty = True
+                    if auth_guarded is not None and bool(next_item.get('guarded')) != auth_guarded:
+                        if next_item is item:
+                            next_item = dict(next_item)
+                        next_item['guarded'] = auth_guarded
+                        dirty = True
+            elif catch_id is not None and catch_id in used_pond_catch_ids:
+                auth_pond_id = catch_to_pond.get(catch_id)
+                if auth_pond_id is None:
+                    keep = False
+                    pruned_catch_ids.append(catch_id)
+                else:
+                    next_item = dict(next_item)
+                    next_item['pondId'] = auth_pond_id
+                    next_item['guarded'] = pond_guarded.get(auth_pond_id, bool(next_item.get('guarded')))
+                    dirty = True
+            if keep:
+                cleaned.append(next_item)
+            else:
+                dirty = True
+        meta = {
+            'prunedPondIds': sorted({x for x in pruned_pond_ids if x is not None}),
+            'prunedCatchIds': sorted({x for x in pruned_catch_ids if x is not None}),
+        }
+        return cleaned, meta, dirty
+
+    def _pond_authority_payload(self, authority, extra=None):
+        payload = {
+            'authoritativeAliveCount': int(authority.get('alive_count') or 0),
+            'authoritativeAlivePondIds': list(authority.get('alive_pond_ids') or []),
+            'authoritativeAliveCatchIds': list(authority.get('alive_catch_ids') or []),
+        }
+        if isinstance(extra, dict):
+            payload.update(extra)
+        return payload
 
     def _dex_count_target(self, entry):
         cnt = _int_max(
@@ -619,10 +782,16 @@ class Api:
             return False
         try:
             if db is not None:
+                row = db.execute('SELECT is_dev FROM users WHERE id=?', (uid,)).fetchone()
+                if row is not None:
+                    return bool(int(_row_get(row, 'is_dev', 0) or 0))
                 row = db.execute('SELECT is_dev FROM presence WHERE user_id=?', (uid,)).fetchone()
                 if row is not None:
                     return bool(int(_row_get(row, 'is_dev', 0) or 0))
             else:
+                row = self.store.one('SELECT is_dev FROM users WHERE id=?', (uid,))
+                if row is not None:
+                    return bool(int(_row_get(row, 'is_dev', 0) or 0))
                 row = self.store.one('SELECT is_dev FROM presence WHERE user_id=?', (uid,))
                 if row is not None:
                     return bool(int(_row_get(row, 'is_dev', 0) or 0))
@@ -746,6 +915,7 @@ class Api:
                     dev_int,
                 )
                 if has_explicit:
+                    db.execute('UPDATE users SET is_dev=? WHERE id=?', (dev_int, uid))
                     db.execute(
                         '''INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
                            VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -776,7 +946,7 @@ class Api:
     # ------------------------------------------------------------ sessions
 
     def user(self, uid):
-        return self.store.one('SELECT id,name,created FROM users WHERE id=?', (uid,))
+        return self.store.one('SELECT id,name,created,COALESCE(is_dev,0) is_dev FROM users WHERE id=?', (uid,))
 
     def session_user(self, tok):
         if self._last_stale_purge_at > 0.0:
@@ -1165,6 +1335,8 @@ class Api:
         u = self.user(uid)
         saved_at = self.store.val('SELECT updated FROM saves WHERE user_id=?', (uid,), None)
         all_counts = self.counts(uid)
+        with self.store.tx() as db:
+            authority = self._own_pond_authority(db, uid)
         return {'user': {'id': u['id'], 'name': u['name'], 'isDev': self._user_is_dev(uid)}, 'all': all_counts,
                 'week': self.counts(uid, R.week_start()), 'luck': self.luck(uid),
                 'slots': self.slots(uid, kinds=all_counts['species']),
@@ -1174,27 +1346,56 @@ class Api:
                 'live': self._live_swim(uid),
                 'storage': getattr(self.store, 'storage_mode', 'sqlite-local'),
                 'rules': {k: B[k] for k in ('steal_pair_day', 'steal_raid_day', 'owner_losses_day', 'blast_max_fish',
-                                            'blast_share', 'kin_bonus_max', 'meals_pair_day', 'protect_base')}}
+                                            'blast_share', 'kin_bonus_max', 'meals_pair_day', 'protect_base')},
+                **self._pond_authority_payload(authority)}
 
     # ------------------------------------------------------------ cloud player save
 
     def save_pull(self, ctx, body):
         uid = ctx['uid']
         self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
-        row = self.store.one('SELECT data, updated, rev, saved_at FROM saves WHERE user_id=?', (uid,))
-        if not row:
-            return {'save': None, 'updated': None, 'rev': 0, 'savedAt': 0}
-        try:
-            parsed = json.loads(row['data'])
-        except (TypeError, ValueError):
-            parsed = None
-        if isinstance(parsed, dict):
-            rev, saved_at = self._save_clock(parsed, row)
-            parsed['saveRev'] = rev
-            parsed['savedAt'] = saved_at
-        else:
-            rev, saved_at = self._save_clock({}, row)
-        return {'save': parsed, 'updated': row['updated'], 'rev': rev, 'savedAt': saved_at}
+        with self.store.tx() as db:
+            authority = self._own_pond_authority(db, uid)
+            row = db.execute('SELECT data, updated, rev, saved_at FROM saves WHERE user_id=?', (uid,)).fetchone()
+            if not row:
+                return {'save': None, 'updated': None, 'rev': 0, 'savedAt': 0, **self._pond_authority_payload(authority)}
+            try:
+                parsed = json.loads(_row_get(row, 'data') or '')
+            except (TypeError, ValueError):
+                parsed = None
+            prune_meta = {'prunedPondIds': [], 'prunedCatchIds': []}
+            updated_at = _row_get(row, 'updated')
+            if isinstance(parsed, dict):
+                aquarium = parsed.get('aquarium')
+                cleaned, prune_meta, dirty = self._sanitize_aquarium_against_pond(aquarium, authority)
+                if dirty:
+                    t = round(now(), 3)
+                    parsed = _clone_jsonish(parsed, {})
+                    parsed['aquarium'] = cleaned
+                    new_rev = int(_row_get(row, 'rev', 0) or 0) + 1
+                    new_saved_at = max(float(_row_get(row, 'saved_at', 0) or 0), t)
+                    parsed['saveRev'] = new_rev
+                    parsed['savedAt'] = new_saved_at
+                    db.execute(
+                        '''UPDATE saves
+                           SET data=?, updated=?, rev=?, saved_at=?
+                           WHERE user_id=?''',
+                        (dumps(parsed), t, new_rev, new_saved_at, uid),
+                    )
+                    row = {'updated': t, 'rev': new_rev, 'saved_at': new_saved_at}
+                    updated_at = t
+                rev, saved_at = self._save_clock(parsed, row)
+                parsed['saveRev'] = rev
+                parsed['savedAt'] = saved_at
+            else:
+                rev, saved_at = self._save_clock({}, row)
+            return {
+                'save': parsed,
+                'updated': updated_at,
+                'rev': rev,
+                'savedAt': saved_at,
+                **self._pond_authority_payload(authority, prune_meta),
+            }
 
     def save_push(self, ctx, body):
         uid = ctx['uid']
@@ -1209,12 +1410,35 @@ class Api:
         for _ in range(SAVE_MERGE_RETRIES):
             t = now()
             with self.store.tx() as db:
+                user_row = db.execute('SELECT name,nkey FROM users WHERE id=?', (uid,)).fetchone()
+                incoming_uid = _id(sv.get('cloudUid'))
+                incoming_acct = sv.get('cloudAccount')
+                if incoming_uid is not None and incoming_uid != uid:
+                    raise Bad(409, 'account_mismatch', 'That save belongs to a different account.')
+                if isinstance(incoming_acct, str) and incoming_acct.strip():
+                    if R.name_key(incoming_acct) != (_row_get(user_row, 'nkey') or ''):
+                        raise Bad(409, 'account_mismatch', 'That save belongs to a different account.')
+                authority = self._own_pond_authority(db, uid)
                 row = db.execute('SELECT data, updated, rev, saved_at FROM saves WHERE user_id=?', (uid,)).fetchone()
                 try:
                     current_save = json.loads(row['data']) if row and _row_get(row, 'data') else {}
                 except (TypeError, ValueError):
                     current_save = {}
-                merged, new_rev, saved_at = self._merge_save_payload(current_save, sv, row or {}, uid)
+                cur_prune_meta = {'prunedPondIds': [], 'prunedCatchIds': []}
+                if isinstance(current_save, dict):
+                    cur_aq, cur_prune_meta, cur_dirty = self._sanitize_aquarium_against_pond(current_save.get('aquarium'), authority)
+                    if cur_dirty:
+                        current_save = _clone_jsonish(current_save, {})
+                        current_save['aquarium'] = cur_aq
+                in_save = _clone_jsonish(sv, {})
+                in_aq, in_prune_meta, in_dirty = self._sanitize_aquarium_against_pond(in_save.get('aquarium'), authority)
+                if in_dirty:
+                    in_save['aquarium'] = in_aq
+                prune_meta = {
+                    'prunedPondIds': sorted(set(cur_prune_meta.get('prunedPondIds', [])) | set(in_prune_meta.get('prunedPondIds', []))),
+                    'prunedCatchIds': sorted(set(cur_prune_meta.get('prunedCatchIds', [])) | set(in_prune_meta.get('prunedCatchIds', []))),
+                }
+                merged, new_rev, saved_at = self._merge_save_payload(current_save, in_save, row or {}, uid)
                 raw = dumps(merged)
                 if len(raw) > 240000:
                     raise Bad(413, 'size', 'Save data too large.')
@@ -1235,7 +1459,14 @@ class Api:
                 if done == 1:
                     self._sync_public_career_from_save(uid, merged, db=db)
                     self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
-                    return {'ok': True, 'updated': t, 'rev': new_rev, 'savedAt': saved_at, 'save': merged}
+                    return {
+                        'ok': True,
+                        'updated': t,
+                        'rev': new_rev,
+                        'savedAt': saved_at,
+                        'save': merged,
+                        **self._pond_authority_payload(authority, prune_meta),
+                    }
         raise Bad(409, 'busy', 'Your save changed mid-sync. Try again.')
 
     # ------------------------------------------------------------ catches
@@ -1372,6 +1603,8 @@ class Api:
         out = {'id': r['id'], 'species': r['species'], 'kg': r['kg'], 'cm': r['cm'], 'q': r['q'],
                'guarded': bool(r['guarded']), 'kept': r['kept'],
                'value': R.sell_value('fish', sp.get('rarity', 1), r['kg'], r['q'])}
+        if mine and _row_get(r, 'catch_id') is not None:
+            out['catchId'] = _row_get(r, 'catch_id')
         if r['stolen_from']:
             u = self.user(r['stolen_from'])
             out['stolenFrom'] = u['name'] if u else '?'
@@ -1394,7 +1627,7 @@ class Api:
         mine = bool(uid and owner == uid)
         t_now = now()
         owner_pr = self.store.one('SELECT seen_at, spot, mode, is_dev FROM presence WHERE user_id=?', (owner,)) or {}
-        owner_is_dev = bool(caller_dev_hdr) if (mine and caller_dev_hdr is not None) else bool(int(_row_get(owner_pr, 'is_dev', 0) or 0))
+        owner_is_dev = bool(caller_dev_hdr) if (mine and caller_dev_hdr is not None) else bool(int(_row_get(u, 'is_dev', 0) or _row_get(owner_pr, 'is_dev', 0) or 0))
         owner_seen = float(_row_get(owner_pr, 'seen_at', 0) or 0)
         owner_online = bool(mine or (owner_seen > 0 and (t_now - owner_seen) <= ONLINE_WINDOW_S))
         owner_spot = _row_get(owner_pr, 'spot') if owner_online else None
@@ -1418,6 +1651,12 @@ class Api:
             'stats': self.counts(owner),
         }
         if mine:
+            alive_catch_ids = [cid for cid in (_id(_row_get(r, 'catch_id')) for r in rows) if cid is not None]
+            out.update({
+                'authoritativeAliveCount': len(rows),
+                'authoritativeAlivePondIds': [int(_row_get(r, 'id')) for r in rows if _id(_row_get(r, 'id')) is not None],
+                'authoritativeAliveCatchIds': alive_catch_ids,
+            })
             guest_rows = self.store.all(
                 '''SELECT m.eater_id, u.name, m.hearts, m.at, d.species, d.kitchen,
                           COALESCE((SELECT k.points FROM kin k
@@ -1592,9 +1831,17 @@ class Api:
         uid, fid = ctx['uid'], _id(body.get('fish'))
         if fid is None:
             raise Bad(400, 'bad', 'Which fish?')
+        t = now()
         with self.store.tx() as db:
-            n = db.execute("UPDATE pond SET state='released', gone_at=? WHERE id=? AND owner_id=? AND state='alive'",
-                           (now(), fid, uid)).rowcount
+            r = db.execute("SELECT * FROM pond WHERE id=? AND owner_id=? AND state='alive'", (fid, uid)).fetchone()
+            if not r:
+                raise Bad(404, 'none', 'No such fish in your pond.')
+            n = db.execute(
+                "UPDATE pond SET state='released', guarded=0, guard_at=0, gone_at=? WHERE id=? AND owner_id=? AND state='alive'",
+                (t, fid, uid),
+            ).rowcount
+            if n:
+                self._prune_victim_cloud_save_fish(db, uid, [r], t)
         if not n:
             raise Bad(404, 'none', 'No such fish in your pond.')
         return {'ok': True}
@@ -1621,7 +1868,7 @@ class Api:
                  COALESCE((SELECT MAX(c.at) FROM catches c WHERE c.user_id=u.id), 0) AS "lastCatchAt",
                  COALESCE((SELECT MAX(s.updated) FROM saves s WHERE s.user_id=u.id), 0) AS "lastSaveAt",
                  COALESCE((SELECT seen_at FROM presence pr WHERE pr.user_id=u.id), 0) AS "lastSeenAt",
-                 COALESCE((SELECT is_dev FROM presence pr_d WHERE pr_d.user_id=u.id), 0) AS "isDev",
+                 COALESCE(u.is_dev, 0) AS "isDev",
                  (SELECT spot FROM presence pr_sp WHERE pr_sp.user_id=u.id) AS "spot",
                  (SELECT mode FROM presence pr_md WHERE pr_md.user_id=u.id) AS "mode"
                FROM users u
@@ -1682,6 +1929,8 @@ class Api:
         if page is None or size is None:
             raise Bad(400, 'bad', 'Bad page.')
         self._maybe_purge_stale_server_data()
+        viewer_is_dev = self._user_is_dev(ctx['uid'], override=self._extract_is_dev(ctx, body)) if ctx.get('uid') else bool(self._extract_is_dev(ctx, body))
+        viewer_dev_flag = 1 if viewer_is_dev else 0
         page, size = int(page), int(size)
         since = R.week_start() if scope == 'week' else 0
         if kind == 'total':
@@ -1713,8 +1962,14 @@ class Api:
                            ORDER BY c2.kg DESC, c2.id DESC LIMIT 1
                        )'''
             args = (since, since)
-        rows = self.store.all(f'''SELECT s.*, u.name FROM ({sql}) s JOIN users u ON u.id=s.user_id
-                                  ORDER BY s.v DESC, u.id''', args)
+        rows = self.store.all(
+            f'''SELECT s.*, u.name
+                FROM ({sql}) s
+                JOIN users u ON u.id=s.user_id
+                WHERE COALESCE(u.is_dev, 0)=?
+                ORDER BY s.v DESC, u.id''',
+            (*args, viewer_dev_flag),
+        )
         ranked, prev, rank = [], None, 0
         for i, r in enumerate(rows):
             if r['v'] != prev:
@@ -1790,7 +2045,13 @@ class Api:
             self._prune_victim_cloud_save_fish(db, owner, [r], t)
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'steal',1,?)", (uid, owner, t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
-                       (owner, t, 'stolen', dumps({'by': uid, 'species': r['species'], 'kg': r['kg']})))
+                       (owner, t, 'stolen', dumps({
+                           'by': uid,
+                           'species': r['species'],
+                           'kg': r['kg'],
+                           'pondId': fid,
+                           'catchId': _row_get(r, 'catch_id'),
+                       })))
             db.execute('INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)',
                        (uid, t, 'my_steal', dumps({
                            'target': owner_name, 'targetId': owner,
@@ -1830,7 +2091,15 @@ class Api:
             self._prune_victim_cloud_save_fish(db, owner, removed_rows, t)
             db.execute("INSERT INTO raids (raider_id,owner_id,kind,n,at) VALUES (?,?,'blast',?,?)", (uid, owner, len(dead), t))
             db.execute('INSERT INTO notices (user_id,at,kind,data) VALUES (?,?,?,?)',
-                       (owner, t, 'blasted', dumps({'by': uid, 'fish': [[d['species'], d['kg']] for d in dead]})))
+                       (owner, t, 'blasted', dumps({
+                           'by': uid,
+                           'fish': [{
+                               'fish': d['fish'],
+                               'catchId': _row_get(src, 'catch_id'),
+                               'species': d['species'],
+                               'kg': d['kg'],
+                           } for d, src in zip(dead, removed_rows)],
+                       })))
             top_sp = dead[0]['species'] if dead else None
             top_kg = dead[0]['kg'] if dead else 0
             total_coins = sum(int(d.get('price') or 0) for d in dead)
@@ -1869,10 +2138,11 @@ class Api:
     def cook(self, ctx, body):
         uid = ctx['uid']
         cid = _id(body.get('catch'))
+        pond_id = _id(body.get('pondId') or body.get('fish'))
         hospitality = bool(body.get('hospitality'))
         kitchen = _word(body.get('kitchen') or ('siji' if hospitality else None), 16)
         cooks = R.CONTENT.reload().cooks
-        if kitchen not in cooks or (cid is None and not hospitality):
+        if kitchen not in cooks or (cid is None and pond_id is None and not hospitality):
             raise Bad(400, 'bad', 'Which fish, which kitchen?')
         self.touch_online(uid, presence=self._presence_payload(body, ctx=ctx))
         t = now()
@@ -1880,14 +2150,33 @@ class Api:
             if db.execute('SELECT COUNT(*) FROM dishes WHERE host_id=? AND eaten_by IS NULL AND at>?',
                           (uid, t - B['dish_life_s'])).fetchone()[0] >= B['table_max']:
                 raise Bad(409, 'full', 'The table is full.')
-            if cid is not None:
+            pond_cook = None
+            if pond_id is not None:
+                pond_cook = self._consume_alive_pond_fish(db, uid, t, pond_id=pond_id)
+                if pond_cook is None and cid is None:
+                    raise Bad(404, 'none', 'No such fish in your pond.')
+            if pond_cook is not None:
+                cid = pond_cook['catch_id']
+                sp_id, kg_val = pond_cook['species'], pond_cook['kg']
+            elif cid is not None:
                 c = db.execute("SELECT * FROM catches WHERE id=? AND user_id=? AND state='landed'", (cid, uid)).fetchone()
-                if not c:
-                    raise Bad(404, 'none', 'No such catch.')
-                if c['used']:
-                    raise Bad(409, 'used', 'That fish has already gone somewhere.')
-                db.execute("UPDATE catches SET used='dish' WHERE id=?", (cid,))
-                sp_id, kg_val = c['species'], c['kg']
+                if c and c['used'] == 'pond':
+                    pond_cook = self._consume_alive_pond_fish(db, uid, t, catch_id=cid)
+                    if pond_cook is None:
+                        raise Bad(409, 'used', 'That fish is no longer alive in your pond.')
+                    cid = pond_cook['catch_id']
+                    sp_id, kg_val = pond_cook['species'], pond_cook['kg']
+                elif c:
+                    if c['used']:
+                        raise Bad(409, 'used', 'That fish has already gone somewhere.')
+                    db.execute("UPDATE catches SET used='dish' WHERE id=?", (cid,))
+                    sp_id, kg_val = c['species'], c['kg']
+                else:
+                    pond_cook = self._consume_alive_pond_fish(db, uid, t, catch_id=cid)
+                    if pond_cook is None:
+                        raise Bad(404, 'none', 'No such catch.')
+                    cid = pond_cook['catch_id']
+                    sp_id, kg_val = pond_cook['species'], pond_cook['kg']
             else:
                 sp_id = _word(body.get('species') or 'crucian', 24)
                 if sp_id not in R.CONTENT.species:

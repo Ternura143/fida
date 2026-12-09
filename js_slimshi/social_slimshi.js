@@ -117,7 +117,8 @@ const ERR_ZH = {
   full: '满了。',
   self: '这是你自己家。',
   used: '这条鱼已经处理过了。',
-  dev_sandbox: '🛡️ 普通玩家保护中：开发者模式仅限与开发者模式玩家（🛠️）互访偷鱼/炸鱼'
+  dev_sandbox: '🛡️ 普通玩家保护中：开发者模式仅限与开发者模式玩家（🛠️）互访偷鱼/炸鱼',
+  account_mismatch: '检测到过期的跨账号云存档包，已阻止写入当前账号。请稍候让旧同步队列清空后再试。'
 };
 const ERR_EN = {
   timeout: 'Cloud request timed out while the instance or database was waking up (your local save is safe).',
@@ -126,7 +127,8 @@ const ERR_EN = {
   server: 'Cloud service returned a temporary 5xx while waking up or under brief load. Retry now.',
   db_error: 'Cloud database is waking from sleep—click Retry in a moment.',
   busy: 'Cloud save is busy syncing—please retry.',
-  dev_sandbox: '🛡️ Sandbox protection: Developer Mode can only raid other Developer Mode ponds (🛠️).'
+  dev_sandbox: '🛡️ Sandbox protection: Developer Mode can only raid other Developer Mode ponds (🛠️).',
+  account_mismatch: 'A stale save from another account was blocked from writing into this account. Let old syncs drain, then retry.'
 };
 const errText = (r) => {
   if (!r) return tr('出错了', 'Something went wrong');
@@ -1126,7 +1128,7 @@ export function createSocial(game, ui, engine) {
           if (r.ok && data && data.user) {
             const u = data.user;
             S.online = true;
-            S.user = u;
+          adoptSignedInUser(u);
             saveSignedInSession(u, data.token || getAuthToken(), cred.account, cred.password, sess.remember !== false);
             if (data.restored) {
               const aqList = Array.isArray(profile.aquarium) ? profile.aquarium : [];
@@ -1310,12 +1312,172 @@ export function createSocial(game, ui, engine) {
     ));
   }
 
+  function currentSyncOwnerHint() {
+    return {
+      uid: Math.max(0, Number((S.user && S.user.id) || profile.cloudUid || 0) || 0),
+      account: normAccountKey((S.user && S.user.name) || profile.cloudAccount || '')
+    };
+  }
+
+  function syncItemMatchesOwner(item, owner = currentSyncOwnerHint()) {
+    if (!item || typeof item !== 'object') return false;
+    const itemUid = Math.max(0, Number(item.ownerUid || 0) || 0);
+    const itemAccount = normAccountKey(item.ownerAccount || '');
+    if (itemUid > 0 && owner.uid > 0 && itemUid !== owner.uid) return false;
+    if (itemAccount && owner.account && itemAccount !== owner.account) return false;
+    return true;
+  }
+
+  function dropPendingSyncs(filterFn = null, code = 'cancelled') {
+    const raw = readPendingSyncQueue();
+    const keep = [];
+    const dropped = [];
+    for (const item of raw) {
+      const drop = typeof filterFn === 'function' ? filterFn(item) : true;
+      if (drop) dropped.push(item);
+      else keep.push(item);
+    }
+    writePendingSyncQueue(keep);
+    for (const item of dropped) rememberQueuedResult(item, { ok: false, queued: false, status: 0, code });
+    return dropped.length;
+  }
+
+  function buildNoticeAuthority(notices) {
+    const prunedPondIds = [];
+    const prunedCatchIds = [];
+    for (const n of (Array.isArray(notices) ? notices : [])) {
+      const data = (n && typeof n.data === 'object' && n.data) ? n.data : {};
+      if (n && n.kind === 'stolen') {
+        const pondId = Math.max(0, Number(data.pondId) || 0);
+        const catchId = Math.max(0, Number(data.catchId) || 0);
+        if (pondId > 0) prunedPondIds.push(pondId);
+        if (catchId > 0) prunedCatchIds.push(catchId);
+      } else if (n && n.kind === 'blasted' && Array.isArray(data.fish)) {
+        for (const item of data.fish) {
+          if (!item || typeof item !== 'object') continue;
+          const pondId = Math.max(0, Number(item.fish) || 0);
+          const catchId = Math.max(0, Number(item.catchId) || 0);
+          if (pondId > 0) prunedPondIds.push(pondId);
+          if (catchId > 0) prunedCatchIds.push(catchId);
+        }
+      }
+    }
+    return { prunedPondIds, prunedCatchIds };
+  }
+
+  function reconcileAquariumAuthority(authority, { pondFish = null } = {}) {
+    if (!authority || typeof authority !== 'object' || !Array.isArray(profile.aquarium)) return false;
+    const fishList = Array.isArray(pondFish)
+      ? pondFish
+      : (Array.isArray(authority.fish) ? authority.fish : []);
+    const fishByPondId = new Map();
+    const fishByCatchId = new Map();
+    for (const fish of fishList) {
+      if (!fish || typeof fish !== 'object') continue;
+      const pondId = Math.max(0, Number(fish.id) || 0);
+      const catchId = Math.max(0, Number(fish.catchId) || 0);
+      if (pondId > 0) fishByPondId.set(pondId, fish);
+      if (catchId > 0) fishByCatchId.set(catchId, fish);
+    }
+    const alivePondIds = new Set(
+      (Array.isArray(authority.authoritativeAlivePondIds) ? authority.authoritativeAlivePondIds : [...fishByPondId.keys()])
+        .map((x) => Math.max(0, Number(x) || 0))
+        .filter((x) => x > 0)
+    );
+    const prunedPondIds = new Set(
+      (Array.isArray(authority.prunedPondIds) ? authority.prunedPondIds : [])
+        .map((x) => Math.max(0, Number(x) || 0))
+        .filter((x) => x > 0)
+    );
+    const prunedCatchIds = new Set(
+      (Array.isArray(authority.prunedCatchIds) ? authority.prunedCatchIds : [])
+        .map((x) => Math.max(0, Number(x) || 0))
+        .filter((x) => x > 0)
+    );
+    let dirty = false;
+    for (let i = profile.aquarium.length - 1; i >= 0; i--) {
+      const c = profile.aquarium[i];
+      if (!c || c.kind !== 'fish') continue;
+      const pondId = Math.max(0, Number(c.pondId) || 0);
+      const catchId = Math.max(0, Number(c.serverCatch) || 0);
+      const authFish = fishByPondId.get(pondId) || fishByCatchId.get(catchId) || null;
+      if ((pondId > 0 && (prunedPondIds.has(pondId) || (alivePondIds.size && !alivePondIds.has(pondId)))) || (catchId > 0 && prunedCatchIds.has(catchId))) {
+        if (pondId > 0) goneOnServer.add(pondId);
+        profile.aquarium.splice(i, 1);
+        dirty = true;
+        continue;
+      }
+      if (!authFish) continue;
+      const nextPondId = Math.max(0, Number(authFish.id) || 0);
+      const nextCatchId = Math.max(0, Number(authFish.catchId) || 0);
+      if (!(c.pondId > 0) && nextPondId > 0) {
+        c.pondId = nextPondId;
+        dirty = true;
+      }
+      if (!(c.serverCatch > 0) && nextCatchId > 0) {
+        c.serverCatch = nextCatchId;
+        dirty = true;
+      }
+      if (Boolean(c.guarded) !== Boolean(authFish.guarded)) {
+        c.guarded = Boolean(authFish.guarded);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      localIds = new Set(profile.aquarium.filter((c) => c && c.pondId > 0).map((c) => c.pondId));
+      save();
+      if (game.aq && game.view === 'aquarium') game.aq.fill(profile.aquarium);
+      emitPondChanged();
+    }
+    return dirty;
+  }
+
+  function resetAccountBoundSocialState({ clearSession = false } = {}) {
+    stolen.clear();
+    goneOnServer.clear();
+    localIds = null;
+    S.pond = null;
+    S.pondsList = null;
+    S.pondsCache = null;
+    S._raidNeedsSync = false;
+    S.raid = null;
+    S.blast = null;
+    S.live = null;
+    S.lastLiveReportAt = 0;
+    S.lastCloudSaveAt = 0;
+    if (S.coopPartner) {
+      if (game && typeof game.setCoopPartner === 'function') game.setCoopPartner(null);
+      else S.onGameCoopChanged(null);
+    }
+    pendingAlertIds.clear();
+    alertQueue.length = 0;
+    closeRaidAlert(true);
+    if (clearSession) {
+      S.notices = [];
+      S.unseen = 0;
+      S.ownerAlerts = 0;
+      S.me = null;
+    }
+  }
+
+  function adoptSignedInUser(user) {
+    const prevSession = readAuthSession();
+    const prevUid = Math.max(0, Number((prevSession && prevSession.id) || profile.cloudUid || 0) || 0);
+    const nextUid = Math.max(0, Number(user && user.id) || 0);
+    if (nextUid > 0 && prevUid > 0 && prevUid !== nextUid) {
+      dropPendingSyncs(() => true, 'account_switched');
+      resetAccountBoundSocialState({ clearSession: true });
+    }
+    S.user = user || null;
+    return S.user;
+  }
+
   let syncDrainTimer = 0, syncDraining = false;
   const pendingSyncWaiters = new Map();
 
   function hasPendingSync(kind = null) {
     const q = readPendingSyncQueue();
-    return kind ? q.some((x) => x.kind === kind) : q.length > 0;
+    return kind ? q.some((x) => x.kind === kind && syncItemMatchesOwner(x)) : q.some((x) => syncItemMatchesOwner(x));
   }
 
   function rememberQueuedResult(item, result) {
@@ -1327,10 +1489,18 @@ export function createSocial(game, ui, engine) {
   }
 
   function queueSync(kind, body, { coalesce = '', waitForReplay = true } = {}) {
+    const owner = currentSyncOwnerHint();
     const id = `${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`;
     let q = readPendingSyncQueue();
     if (coalesce) q = q.filter((x) => !(x.kind === kind && x.coalesce === coalesce));
-    const item = { id, kind, body, coalesce, attempt: 0, nextAt: Date.now() + nextSyncDelay(0), createdAt: Date.now() };
+    const item = {
+      id, kind, body, coalesce,
+      ownerUid: owner.uid || null,
+      ownerAccount: owner.account || '',
+      attempt: 0,
+      nextAt: Date.now() + nextSyncDelay(0),
+      createdAt: Date.now()
+    };
     q.push(item);
     writePendingSyncQueue(q);
     scheduleSyncDrain(nextSyncDelay(0));
@@ -1351,7 +1521,14 @@ export function createSocial(game, ui, engine) {
     clearTimeout(syncDrainTimer);
     try {
       while (true) {
-        const q = readPendingSyncQueue();
+        const owner = currentSyncOwnerHint();
+        const rawQ = readPendingSyncQueue();
+        const q = [];
+        for (const item of rawQ) {
+          if (syncItemMatchesOwner(item, owner)) q.push(item);
+          else rememberQueuedResult(item, { ok: false, queued: false, status: 0, code: 'account_switched' });
+        }
+        if (q.length !== rawQ.length) writePendingSyncQueue(q);
         if (!q.length) break;
         const nowMs = Date.now();
         const nextItem = q.slice().sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
@@ -1369,6 +1546,7 @@ export function createSocial(game, ui, engine) {
             profile.saveRev = Number(r.data.rev || (r.data.save && r.data.save.saveRev) || profile.saveRev || 0);
             profile.savedAt = Number(r.data.savedAt || (r.data.save && r.data.save.savedAt) || profile.savedAt || 0);
             S.lastCloudSaveAt = r.data.updated || r.data.savedAt || (Date.now() / 1000);
+            reconcileAquariumAuthority(r.data);
           }
           if (r.data && r.data.live) applyLiveState(r.data.live);
           rememberQueuedResult(nextItem, { ok: true, queued: true, status: r.status, data: r.data });
@@ -1395,6 +1573,7 @@ export function createSocial(game, ui, engine) {
     const r = await api(kind, payload, { timeout: opts.timeout || (kind === 'save_push' ? 12000 : 9000) });
     if (r.ok) {
       if (r.data && r.data.live) applyLiveState(r.data.live);
+      if (kind === 'save_push' && r.data) reconcileAquariumAuthority(r.data);
       return { ok: true, queued: false, status: r.status, data: r.data };
     }
     if (!isTransientSyncError(r)) return { ...r, queued: false };
@@ -1454,7 +1633,7 @@ export function createSocial(game, ui, engine) {
           scheduleSyncDrain(120);
           if (d.user) {
             S.pingHasUser = true;
-            S.user = d.user;
+            adoptSignedInUser(d.user);
             writeCachedUser(S.user);
           } else if (!readAuthSession().savedCred) {
             S.user = null;
@@ -1505,11 +1684,12 @@ export function createSocial(game, ui, engine) {
     if (!S.online) return null;
     const r = await api('me', withPresence({}), { timeout, retries });
     if (r.ok) {
-      S.user = r.data.user; S.me = r.data; S.unseen = r.data.unseen;
+      adoptSignedInUser(r.data.user); S.me = r.data; S.unseen = r.data.unseen;
       if (r.data.storage) S.storage = r.data.storage;
       writeCachedUser(S.user);
       if (r.data.savedAt) S.lastCloudSaveAt = r.data.savedAt;
       if (r.data.live) applyLiveState(r.data.live);
+      reconcileAquariumAuthority(r.data);
       setLuck(r.data.luck);
     } else if (r.status === 401 && !readAuthSession().savedCred) {
       S.user = null; S.me = null; setLuck(null);
@@ -1550,6 +1730,7 @@ export function createSocial(game, ui, engine) {
             profile.savedAt = Number(direct.data.savedAt || (direct.data.save && direct.data.save.savedAt) || payload.savedAt);
             S.lastCloudSaveAt = direct.data.updated || direct.data.savedAt || (Date.now() / 1000);
             if (direct.data.live) applyLiveState(direct.data.live);
+            reconcileAquariumAuthority(direct.data);
             return { ok: true, data: direct.data };
           }
           if (isTransientSyncError(direct)) {
@@ -1565,6 +1746,7 @@ export function createSocial(game, ui, engine) {
             profile.saveRev = Number(r.data.rev || (r.data.save && r.data.save.saveRev) || payload.saveRev);
             profile.savedAt = Number(r.data.savedAt || (r.data.save && r.data.save.savedAt) || payload.savedAt);
             S.lastCloudSaveAt = r.data.updated || r.data.savedAt || (Date.now() / 1000);
+            reconcileAquariumAuthority(r.data);
           }
           return true;
         }
@@ -1740,6 +1922,7 @@ export function createSocial(game, ui, engine) {
       await pushCloudSave(true, { timeout: 8500 });
       if (authMode === 'register') ui.toast(tr('账号已创建，当前进度已自动存入云端', 'Account created & progress saved to cloud'));
     }
+    reconcileAquariumAuthority(pulled.data || {}, { pondFish: serverPond && serverPond.fish });
     if (serverPond) emitPondChanged();
   }
 
@@ -1764,8 +1947,19 @@ export function createSocial(game, ui, engine) {
     payload.cloudUid = S.user.id;
     payload.cloudAccount = normAccountKey(S.user.name);
     const body = withPresence({ save: payload });
+    const owner = currentSyncOwnerHint();
     const q = readPendingSyncQueue().filter((x) => !(x.kind === 'save_push' && x.coalesce === 'save_push'));
-    q.push({ id: `exit_${Date.now().toString(36)}`, kind: 'save_push', body, coalesce: 'save_push', attempt: 0, nextAt: Date.now() + nextSyncDelay(0), createdAt: Date.now() });
+    q.push({
+      id: `exit_${Date.now().toString(36)}`,
+      kind: 'save_push',
+      body,
+      coalesce: 'save_push',
+      ownerUid: owner.uid || null,
+      ownerAccount: owner.account || '',
+      attempt: 0,
+      nextAt: Date.now() + nextSyncDelay(0),
+      createdAt: Date.now()
+    });
     writePendingSyncQueue(q);
     try {
       fetchWithTimeout('./api/save_push', {
@@ -2038,16 +2232,13 @@ export function createSocial(game, ui, engine) {
       await pushCloudSave(true, { timeout: 3500 });
       await api('logout', {}, { timeout: 2500 });
     } catch (_) { /* always complete local sign-out cleanly */ } finally {
+      dropPendingSyncs(() => true, 'signed_out');
+      resetAccountBoundSocialState({ clearSession: true });
       signOutKeepRememberedName(prevName);
       titleDraft.pw = '';
       titleDraft.dirtyName = false;
       titleAuthMode = 'login';
-      S.notices = [];
-      S.unseen = 0;
-      S.ownerAlerts = 0;
-      closeRaidAlert(true);
       S.user = null;
-      S.me = null;
       setLuck(null);
       if (btn) btn.disabled = false;
       paintChip();
@@ -2350,7 +2541,7 @@ export function createSocial(game, ui, engine) {
         pwIn.value = '';
         titleDraft.pw = '';
         titleDraft.dirtyName = false;
-        S.user = r.data.user;
+        adoptSignedInUser(r.data.user);
         saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
         sfx.coin && sfx.coin();
 
@@ -2619,6 +2810,65 @@ export function createSocial(game, ui, engine) {
   const localTableDishes = [];
   S.myDishes = () => ((S.pond && S.pond.dishes && S.pond.dishes.length) ? S.pond.dishes : localTableDishes);
 
+  function refreshLocalPondFishUi() {
+    save();
+    if (game.aq && game.view === 'aquarium') game.aq.fill(profile.aquarium);
+    emitPondChanged();
+  }
+
+  function removeLocalPondFish(c) {
+    const idx = profile.aquarium.indexOf(c);
+    if (idx < 0) return false;
+    profile.aquarium.splice(idx, 1);
+    refreshLocalPondFishUi();
+    return true;
+  }
+
+  async function sellPondFish(c, _gain = 0) {
+    if (!c || !(c.pondId > 0)) return true;
+    const pondId = c.pondId;
+    goneOnServer.add(pondId);
+    if (!reporting()) return true;
+    const r = await api('release', { fish: pondId });
+    if (!r.ok) {
+      goneOnServer.delete(pondId);
+      ui.toast(errText(r));
+      await syncPond({ timeout: 8500 }).catch(() => null);
+      return false;
+    }
+    if (S.online && S.user && !P.isDev) pushCloudSave(false);
+    await syncPond({ timeout: 8500 }).catch(() => null);
+    return true;
+  }
+
+  async function consumeCookedPondFish(c, kitchenKey) {
+    if (!c || c.kind !== 'fish') return null;
+    const cookCtx = game._cookCtx || {};
+    const pondFish = Boolean((c.pondId > 0) || cookCtx.pondSource);
+    if (!pondFish) return null;
+    const pondId = c.pondId > 0 ? c.pondId : null;
+    if (pondId) goneOnServer.add(pondId);
+    removeLocalPondFish(c);
+    if (game._cookCtx) game._cookCtx.consumed = true;
+    if (!reporting()) return { ok: true, localOnly: true };
+    const body = { kitchen: kitchenKey, species: c.id };
+    if (c.serverCatch) body.catch = c.serverCatch;
+    if (pondId) body.pondId = pondId;
+    const r = await api('cook', body);
+    if (!r.ok) {
+      if (pondId) goneOnServer.delete(pondId);
+      ui.toast(errText(r));
+      await syncPond({ timeout: 8500 }).catch(() => null);
+      return null;
+    }
+    if (S.online && S.user && !P.isDev) pushCloudSave(false);
+    await syncPond({ timeout: 8500 }).catch(() => null);
+    return r.data;
+  }
+
+  S.sellPondFish = sellPondFish;
+  S.consumeCookedPondFish = consumeCookedPondFish;
+
   bus.on('cook-done', async (k, c, dishId) => {
     if (c && c.kind === 'fish') {
       localTableDishes.unshift({
@@ -2633,7 +2883,15 @@ export function createSocial(game, ui, engine) {
       });
       if (localTableDishes.length > 4) localTableDishes.length = 4;
     }
-    if (!reporting() || !c || c.kind !== 'fish' || c.stolen) return;
+    if (!c || c.kind !== 'fish') return;
+    const pondCook = await consumeCookedPondFish(c, k);
+    if (pondCook) {
+      if (reporting()) {
+        ui.toast(tr('这道菜摆上了你家的饭桌：朋友来吃，亲密度会涨', 'On your table at home: friends who eat it grow closer'));
+      }
+      return;
+    }
+    if (!reporting() || c.stolen) return;
     const lc = S.lastCatch;
     const id = c.serverCatch || (lc && lc.c === c && lc.p.land && await lc.p.land);
     if (!id) return;
@@ -2710,12 +2968,25 @@ export function createSocial(game, ui, engine) {
     const r = await api('pond', {}, { timeout });
     if (!r.ok) return null;
     S.pond = r.data;
+    reconcileAquariumAuthority(r.data, { pondFish: r.data.fish });
     let dirty = pruneAquariumSnapshot(profile, r.data);
     const byId = new Map(r.data.fish.map((f) => [f.id, f]));
+    const byCatchId = new Map(
+      r.data.fish
+        .filter((f) => Math.max(0, Number(f && f.catchId) || 0) > 0)
+        .map((f) => [Math.max(0, Number(f.catchId) || 0), f])
+    );
     const claimed = new Set(profile.aquarium.filter((c) => c && c.kind === 'fish' && c.pondId > 0).map((c) => c.pondId));
     const unclaimed = r.data.fish.filter((sf) => !claimed.has(sf.id));
     for (const c of profile.aquarium) {
       if (!c || c.kind !== 'fish' || c.pondId > 0) continue;
+      const byCatch = Math.max(0, Number(c.serverCatch) || 0) > 0 ? byCatchId.get(Math.max(0, Number(c.serverCatch) || 0)) : null;
+      if (byCatch) {
+        c.pondId = byCatch.id;
+        c.guarded = Boolean(byCatch.guarded);
+        dirty = true;
+        continue;
+      }
       const idx = unclaimed.findIndex((sf) => sf.species === c.id && Math.abs(Number(sf.kg) - Number(c.weightKg)) < 0.03);
       if (idx < 0) continue;
       const sf = unclaimed.splice(idx, 1)[0];
@@ -2828,6 +3099,7 @@ export function createSocial(game, ui, engine) {
     S.notices = r.data.notices;
     if (r.data.live) applyLiveState(r.data.live);
     const fresh = S.notices.filter((n) => !prevIds.has(n.id));
+    if (fresh.length) reconcileAquariumAuthority(buildNoticeAuthority(fresh));
     queueRaidAlerts(S.notices);
     if (toast) {
       fresh
@@ -3025,7 +3297,7 @@ export function createSocial(game, ui, engine) {
         }
         S.online = true;
         pw.value = '';
-        S.user = r.data.user;
+        adoptSignedInUser(r.data.user);
         saveSignedInSession(S.user, r.data.token, enteredName, enteredPw, rememberChk.checked);
         sfx.coin && sfx.coin();
         prog.setStage('sync', { sub: '' });
@@ -4411,14 +4683,10 @@ export function createSocial(game, ui, engine) {
               class: 'btn seal',
               onclick: () => {
                 sfx.click && sfx.click();
-                const idx = profile.aquarium.indexOf(c);
-                if (idx >= 0) profile.aquarium.splice(idx, 1);
-                if (c.pondId > 0 && S.online && S.user) api('release', { fish: c.pondId }).catch(() => {});
-                save();
                 S.closeTank();
                 const hudEl = document.getElementById('hud');
                 if (hudEl) hudEl.classList.add('cooking');
-                game.startCook(c);
+                game.startCook(c, { fromAquarium: true, fromPond: true });
               }
             }, tr('🍳 下厨设宴', '🍳 Cook'))))))));
     };

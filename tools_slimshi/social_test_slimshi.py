@@ -11,9 +11,15 @@ catch that changes after it was hooked, an expired ticket, a double steal, a pro
 a replayed dish, a blob for a body, a body that is too large, a cross-site request.
 Exit status 0 means every check passed; the summary says how many ran.
 """
+import concurrent.futures
 import json
 import os
+import shutil
+import socket
+import sqlite3
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +31,8 @@ if '--url' in sys.argv:
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAME = os.path.dirname(HERE)                  # this file lives in GAME/tools_slimshi
 API_SERVER = os.path.join(GAME, 'server_slimshi', 'api_slimshi.py')
+SOCIAL_WORK_ROOT = os.path.join(GAME, 'tmp_work_slimshi', 'pond_sell_cook_slimshi')
+SERVER_DATA_DIR = None
 sys.path.insert(0, os.path.join(GAME, 'server_slimshi'))
 import rules_slimshi as R          # the same table the server uses, to build honest catches
 
@@ -88,6 +96,8 @@ def register(cls, label=None, dev=None):
     if dev is not None:
         payload['devMode'] = bool(dev)
     st, out = c.post('register', payload)
+    if st == 429 and isinstance(out, dict) and out.get('error') == 'slow':
+        st, out = c.post('session_restore', {**payload, 'save': {'aquarium': []}, 'pond': [], 'catches': []})
     if st == 200 and isinstance(out, dict):
         c.user_id = out.get('user', {}).get('id')
         c.account = cls
@@ -118,6 +128,83 @@ def fish(c, species='crucian', spot='reservoir', mode='tai', wait=True, dev=True
         time.sleep(2.2)
     st, out = c.post('land', {**f, 'ticket': tk, 'dev': dev})
     return st, out, tk
+
+
+def keep_fish(c, species='crucian', spot='reservoir', mode='tai', wait=True, dev=True):
+    st, out, _ = fish(c, species=species, spot=spot, mode=mode, wait=wait, dev=dev)
+    if st != 200 or not out.get('catch'):
+        return st, out, None
+    st_k, out_k = c.post('keep', {'catch': out['catch']})
+    return st_k, out_k, out.get('catch')
+
+
+def pond_snapshot(c, user=None):
+    body = {} if user is None else {'user': user}
+    st, out = c.post('pond', body)
+    return st, out
+
+
+def alive_count(c, user=None):
+    st, out = pond_snapshot(c, user=user)
+    if st != 200:
+        return st, None, out
+    return st, len(out.get('fish', [])), out
+
+
+def save_push_aquarium(c, items):
+    return c.post('save_push', {'save': {'aquarium': items}})
+
+
+def save_pull_aquarium(c):
+    st, out = c.post('save_pull', {})
+    aq = out.get('save', {}).get('aquarium', []) if st == 200 and isinstance(out.get('save'), dict) else []
+    return st, aq, out
+
+
+def aquarium_entry_from_pond_row(row, catch_id=None):
+    item = {
+        'kind': 'fish',
+        'id': row.get('species'),
+        'weightKg': row.get('kg'),
+        'q': row.get('q'),
+        'pondId': row.get('id'),
+        'guarded': bool(row.get('guarded')),
+    }
+    if catch_id:
+        item['serverCatch'] = catch_id
+    return item
+
+
+def db_path():
+    if not SERVER_DATA_DIR:
+        raise RuntimeError('server data dir is unavailable')
+    return os.path.join(SERVER_DATA_DIR, 'social_slimshi.db')
+
+
+def db_exec(sql, args=()):
+    con = sqlite3.connect(db_path())
+    try:
+        cur = con.cursor()
+        cur.execute(sql, args)
+        con.commit()
+        return cur.fetchall()
+    finally:
+        con.close()
+
+
+def force_presence_age(uid, seconds_ago):
+    seen_at = time.time() - float(seconds_ago)
+    db_exec('UPDATE presence SET seen_at=? WHERE user_id=?', (seen_at, uid))
+
+
+def total_alive_for(user_ids):
+    rows = db_exec(
+        'SELECT owner_id, COUNT(*) FROM pond WHERE state=\'alive\' AND owner_id IN (%s) GROUP BY owner_id'
+        % ','.join('?' * len(user_ids)),
+        tuple(user_ids),
+    ) if user_ids else []
+    counts = {int(uid): int(cnt) for uid, cnt in rows}
+    return sum(counts.values()), counts
 
 
 def main():
@@ -253,8 +340,9 @@ def main():
     check('victim cloud save can hold a fish without pondId', st == 200, f'{st} {out}')
     st, out = a.post('save_pull', {})
     save_before = out.get('save', {}).get('aquarium', []) if st == 200 and isinstance(out.get('save'), dict) else []
-    check('victim save_pull shows 2 fish before steal including one without pondId',
-          st == 200 and len(save_before) == 2 and any(not ((item.get('pondId') or 0) > 0) for item in save_before if isinstance(item, dict)),
+    check('victim save_pull heals missing pondId and shows 2 authoritative pond fish before steal',
+          st == 200 and len(save_before) == 2 and all((item.get('pondId') or 0) > 0 for item in save_before if isinstance(item, dict))
+          and out.get('authoritativeAliveCount') == 2,
           f'{st} {out}')
     st, out = b.post('ponds', {})
     victim_dir_before = next((p for p in out.get('ponds', []) if p.get('id') == a.user_id), {}) if st == 200 else {}
@@ -377,6 +465,98 @@ def main():
     st, out = b.post('me', {})
     check('kinship raises the luck bonus', st == 200 and out['luck']['bonus'] > 0 and out['luck']['friend'] == A,
           str(out.get('luck')))
+
+    st, out, _ = fish(a, species='crucian', spot='reservoir', mode='tai')
+    pond_cid1 = out.get('catch') if st == 200 else None
+    st, out = a.post('keep', {'catch': pond_cid1})
+    check('a self-caught pond fish can be kept for pondId cooking', st == 200 and out.get('fish'), f'{st} {out}')
+    pond_fid1 = out.get('fish') if st == 200 else None
+
+    st, out, _ = fish(a, species='carp', spot='reservoir', mode='tai')
+    pond_cid2 = out.get('catch') if st == 200 else None
+    st, out = a.post('keep', {'catch': pond_cid2})
+    check('a second self-caught pond fish can be kept for catch=pond cooking', st == 200 and out.get('fish'), f'{st} {out}')
+    pond_fid2 = out.get('fish') if st == 200 else None
+
+    st, out = a.post('pond', {})
+    my_pond_rows = {x['id']: x for x in out.get('fish', [])} if st == 200 else {}
+    seed_items = []
+    if pond_fid1 in my_pond_rows:
+        seed_items.append(aquarium_entry_from_pond_row(my_pond_rows[pond_fid1], pond_cid1))
+    if pond_fid2 in my_pond_rows:
+        seed_items.append(aquarium_entry_from_pond_row(my_pond_rows[pond_fid2], pond_cid2))
+    st, out = save_push_aquarium(a, seed_items)
+    check('the owner cloud aquarium can seed both kept pond fish before pond cooking checks', st == 200, f'{st} {out}')
+
+    st_before, alive_before, _ = alive_count(a)
+    st, out = a.post('cook', {'pondId': pond_fid1, 'kitchen': 'siji'})
+    pond_dish1 = out.get('dish') if st == 200 else None
+    check('a self-kept pond fish cooks via pondId', st == 200 and pond_dish1, f'{st} {out}')
+    st_after, alive_after, _ = alive_count(a)
+    check('pondId cooking drops the owner alive pond count by 1',
+          st_before == 200 and st_after == 200 and alive_after == alive_before - 1,
+          f'before={alive_before} after={alive_after}')
+    st, out = a.post('pond', {})
+    check('pondId cooking creates a live dish on the owner table',
+          st == 200 and any(d.get('id') == pond_dish1 for d in out.get('dishes', [])),
+          str(out)[:320])
+    st, aq_after_pond_id, out = save_pull_aquarium(a)
+    check('pondId cooking prunes the cooked fish from save_pull aquarium',
+          st == 200 and all(
+              item.get('pondId') != pond_fid1 and item.get('serverCatch') != pond_cid1
+              for item in aq_after_pond_id if isinstance(item, dict)
+          ),
+          f'{st} {out}')
+    used_rows = db_exec('SELECT used FROM catches WHERE id=?', (pond_cid1,))
+    check('pondId cooking marks the original catch as dish-used',
+          bool(used_rows) and used_rows[0][0] == 'dish', str(used_rows))
+
+    st_before, alive_before, _ = alive_count(a)
+    st, out = a.post('cook', {'catch': pond_cid2, 'kitchen': 'taomilao'})
+    pond_dish2 = out.get('dish') if st == 200 else None
+    check('a self-kept pond fish cooks via catch when catches.used is pond', st == 200 and pond_dish2, f'{st} {out}')
+    st_after, alive_after, _ = alive_count(a)
+    check('catch=pond cooking drops the owner alive pond count by 1',
+          st_before == 200 and st_after == 200 and alive_after == alive_before - 1,
+          f'before={alive_before} after={alive_after}')
+    st, aq_after_catch, out = save_pull_aquarium(a)
+    check('catch=pond cooking prunes the cooked fish from save_pull aquarium',
+          st == 200 and all(
+              item.get('pondId') != pond_fid2 and item.get('serverCatch') != pond_cid2
+              for item in aq_after_catch if isinstance(item, dict)
+          ),
+          f'{st} {out}')
+    used_rows = db_exec('SELECT used FROM catches WHERE id=?', (pond_cid2,))
+    check('catch=pond cooking marks the catch as dish-used',
+          bool(used_rows) and used_rows[0][0] == 'dish', str(used_rows))
+
+    st_before, alive_before, _ = alive_count(b)
+    st, out = b.post('cook', {'pondId': f2, 'kitchen': 'siji'})
+    check('a stolen pond fish cooks via pondId for the raider', st == 200 and out.get('dish'), f'{st} {out}')
+    st_after, alive_after, _ = alive_count(b)
+    check('stolen pondId cooking drops the raider alive pond count by 1',
+          st_before == 200 and st_after == 200 and alive_after == alive_before - 1,
+          f'before={alive_before} after={alive_after}')
+
+    st, out, _ = fish(a, species='crucian', spot='reservoir', mode='tai')
+    release_cid = out.get('catch') if st == 200 else None
+    st, out = a.post('keep', {'catch': release_cid})
+    check('a fresh pond fish can be kept for release pruning checks', st == 200 and out.get('fish'), f'{st} {out}')
+    release_fid = out.get('fish') if st == 200 else None
+    st, out = a.post('pond', {})
+    release_rows = {x['id']: x for x in out.get('fish', [])} if st == 200 else {}
+    release_seed = [aquarium_entry_from_pond_row(release_rows[release_fid], release_cid)] if release_fid in release_rows else []
+    st, out = save_push_aquarium(a, release_seed)
+    check('the owner cloud aquarium can seed a kept fish before release pruning', st == 200, f'{st} {out}')
+    st, out = a.post('release', {'fish': release_fid})
+    check('releasing a pond fish succeeds', st == 200 and out.get('ok'), f'{st} {out}')
+    st, aq_after_release, out = save_pull_aquarium(a)
+    check('release prunes the fish from save_pull aquarium so it never resurrects',
+          st == 200 and all(
+              item.get('pondId') != release_fid and item.get('serverCatch') != release_cid
+              for item in aq_after_release if isinstance(item, dict)
+          ),
+          f'{st} {out}')
 
     # --- boards
     for kind in ('total', 'biggest', 'species', 'lost'):
@@ -624,6 +804,205 @@ def main():
           f'{pg_q} ret={pg_ret}')
     time.sleep(0.6)
 
+    # --- chaos: stale save resurrection guard after steal / blast
+    stale_owner = register(name('staleo'))
+    stale_raider = register(name('staler'))
+    for _ in range(3):
+        fish(stale_raider)
+    st, out, stale_catch = keep_fish(stale_owner, species='crucian', spot='reservoir', mode='tai')
+    stale_fish = out.get('fish') if st == 200 else None
+    st, own_pond = stale_owner.post('pond', {})
+    stale_row = next((x for x in own_pond.get('fish', []) if x.get('id') == stale_fish), {}) if st == 200 else {}
+    stale_item = {
+        'kind': 'fish',
+        'id': stale_row.get('species'),
+        'weightKg': stale_row.get('kg'),
+        'q': stale_row.get('q'),
+        'serverCatch': stale_catch,
+        'pondId': stale_fish,
+        'guarded': False,
+    }
+    st, out = save_push_aquarium(stale_owner, [stale_item])
+    check('stale-owner save_push seeds 1 pond fish cleanly', st == 200 and len(out.get('save', {}).get('aquarium', [])) == 1, f'{st} {out}')
+    st, out = stale_raider.post('steal', {'owner': stale_owner.user_id, 'fish': stale_fish})
+    check('stale-owner victim fish can be stolen before stale save replay', st == 200 and out.get('ok'), f'{st} {out}')
+    st, out = save_push_aquarium(stale_owner, [dict(stale_item)])
+    check('stale save_push after steal prunes robbed fish and reports authority',
+          st == 200
+          and out.get('authoritativeAliveCount') == 0
+          and stale_fish in out.get('prunedPondIds', [])
+          and stale_catch in out.get('prunedCatchIds', [])
+          and len(out.get('save', {}).get('aquarium', [])) == 0,
+          f'{st} {out}')
+    st, out = stale_owner.post('save_pull', {})
+    check('save_pull stays pruned after stale steal replay attempt',
+          st == 200 and len(out.get('save', {}).get('aquarium', [])) == 0 and out.get('authoritativeAliveCount') == 0,
+          f'{st} {out}')
+
+    blast_owner = register(name('blasto'), dev=True)
+    blast_raider = register(name('blastr'), dev=True)
+    st, out, blast_catch = keep_fish(blast_owner, species='koi', spot='villa', mode='tai')
+    blast_fish = out.get('fish') if st == 200 else None
+    st, own_pond = blast_owner.post('pond', {})
+    blast_row = next((x for x in own_pond.get('fish', []) if x.get('id') == blast_fish), {}) if st == 200 else {}
+    blast_item = {
+        'kind': 'fish',
+        'id': blast_row.get('species'),
+        'weightKg': blast_row.get('kg'),
+        'q': blast_row.get('q'),
+        'serverCatch': blast_catch,
+        'pondId': blast_fish,
+        'guarded': False,
+    }
+    st, out = save_push_aquarium(blast_owner, [blast_item])
+    check('blast-owner save_push reports 1 authoritative pond fish before blast', st == 200 and out.get('authoritativeAliveCount') == 1, f'{st} {out}')
+    st, out = blast_raider.post('blast', {'owner': blast_owner.user_id})
+    blast_dead = out.get('dead', []) if st == 200 else []
+    check('blast-owner fish can be blasted before stale save replay', st == 200 and len(blast_dead) == 1, f'{st} {out}')
+    st, out = save_push_aquarium(blast_owner, [dict(blast_item)])
+    check('stale save_push after blast prunes dead fish and reports authority',
+          st == 200
+          and out.get('authoritativeAliveCount') == 0
+          and blast_fish in out.get('prunedPondIds', [])
+          and blast_catch in out.get('prunedCatchIds', [])
+          and len(out.get('save', {}).get('aquarium', [])) == 0,
+          f'{st} {out}')
+
+    # --- chaos: account-switch / stale cross-account save isolation
+    iso_a = register(name('isoa'))
+    iso_b = register(name('isob'))
+    st, out = iso_b.post('save_push', {'save': {'cloudUid': iso_b.user_id, 'cloudAccount': iso_b.account, 'coins': 22, 'aquarium': []}})
+    check('baseline save_push for account-switch isolation succeeds', st == 200, f'{st} {out}')
+    st, out = iso_b.post('save_push', {'save': {'cloudUid': iso_a.user_id, 'cloudAccount': iso_a.account, 'coins': 7777, 'aquarium': []}})
+    check('cross-account stale save is blocked server-side', st == 409 and out.get('error') == 'account_mismatch', f'{st} {out}')
+    st, out = iso_b.post('save_pull', {})
+    check('blocked cross-account stale save leaves target account intact',
+          st == 200 and out.get('save', {}).get('cloudUid') == iso_b.user_id and out.get('save', {}).get('cloudUid') != iso_a.user_id,
+          f'{st} {out}')
+
+    # --- chaos: 10-thread simultaneous steal race on one fish (dev sandbox, zero cooldown)
+    race_owner = register(name('raceo'), dev=True)
+    raiders = [register(name(f'race{i}'), dev=True) for i in range(10)]
+    st, out, _ = keep_fish(race_owner, species='crucian', spot='reservoir', mode='tai')
+    race_fish = out.get('fish') if st == 200 else None
+    go = threading.Event()
+    def steal_once(cl):
+        go.wait()
+        return cl.post('steal', {'owner': race_owner.user_id, 'fish': race_fish})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        futures = [ex.submit(steal_once, cl) for cl in raiders]
+        go.set()
+        steal_results = [f.result() for f in futures]
+    win_count = sum(1 for st_i, out_i in steal_results if st_i == 200 and out_i.get('ok'))
+    miss_count = sum(1 for st_i, out_i in steal_results if st_i == 409 and out_i.get('error') == 'gone')
+    check('10-thread steal race has exactly 1 winner', win_count == 1, str(steal_results))
+    check('10-thread steal race has 9 clean misses', miss_count == 9, str(steal_results))
+    check('10-thread steal race returns no 5xx or malformed responses',
+          all(st_i in (200, 409) for st_i, _ in steal_results),
+          str([st_i for st_i, _ in steal_results]))
+    alive_sum, alive_map = total_alive_for([race_owner.user_id] + [cl.user_id for cl in raiders])
+    check('10-thread steal race conserves total alive fish exactly', alive_sum == 1, str(alive_map))
+
+    # --- chaos: simultaneous steal vs blast serialization on one fish
+    duel_owner = register(name('duelo'), dev=True)
+    duel_steal = register(name('duels'), dev=True)
+    duel_blast = register(name('duelb'), dev=True)
+    st, out, _ = keep_fish(duel_owner, species='koi', spot='villa', mode='tai')
+    duel_fish = out.get('fish') if st == 200 else None
+    go = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        fs = ex.submit(lambda: (go.wait(), duel_steal.post('steal', {'owner': duel_owner.user_id, 'fish': duel_fish}))[1])
+        fb = ex.submit(lambda: (go.wait(), duel_blast.post('blast', {'owner': duel_owner.user_id}))[1])
+        go.set()
+        steal_r = fs.result()
+        blast_r = fb.result()
+    steal_win = steal_r[0] == 200 and steal_r[1].get('ok')
+    blast_kill = blast_r[0] == 200 and len(blast_r[1].get('dead', [])) == 1
+    check('steal-vs-blast race serializes to exactly one fish outcome',
+          int(bool(steal_win)) + int(bool(blast_kill)) == 1,
+          f'steal={steal_r} blast={blast_r}')
+    check('steal-vs-blast race returns no 500s',
+          steal_r[0] in (200, 409) and blast_r[0] in (200, 409),
+          f'steal={steal_r[0]} blast={blast_r[0]}')
+
+    # --- chaos: presence / spot isolation, migration, stale TTL, catch broadcast sync
+    swim_a = register(name('swima'))
+    swim_b = register(name('swimb'))
+    swim_c = register(name('swimc'))
+    swim_d = register(name('swimd'))
+    def touch_presence(cl, spot, mode='tai', report=None):
+        body = {'presence': {'spot': spot, 'mode': mode, 'devMode': bool(cl.dev)}}
+        if report:
+            body['presence']['report'] = report
+        return cl.post('me', body)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(lambda args: touch_presence(*args), [
+            (swim_a, 'reservoir', 'tai', None),
+            (swim_b, 'reservoir', 'fly', None),
+            (swim_c, 'harbor', 'sea', None),
+            (swim_d, 'ditch', 'tai', None),
+        ]))
+    check('4 anglers can publish concurrent presence without 500s', all(st == 200 for st, _ in results), str(results))
+    st, out = touch_presence(swim_a, 'reservoir', 'tai')
+    live_others = out.get('live', {}).get('others', []) if st == 200 else []
+    live_ids = {x.get('id') for x in live_others}
+    check('reservoir live view includes same-spot angler and excludes harbor/ditch anglers',
+          st == 200 and swim_b.user_id in live_ids and swim_c.user_id not in live_ids and swim_d.user_id not in live_ids,
+          f'{st} {out}')
+    st, out = touch_presence(swim_b, 'harbor', 'sea')
+    check('spot switch migration updates mover to harbor immediately', st == 200 and out.get('live', {}).get('spot') == 'harbor', f'{st} {out}')
+    st, out = touch_presence(swim_a, 'reservoir', 'tai')
+    live_ids = {x.get('id') for x in out.get('live', {}).get('others', [])} if st == 200 else set()
+    check('reservoir live view drops switched angler immediately', st == 200 and swim_b.user_id not in live_ids, f'{st} {out}')
+    st, out = touch_presence(swim_c, 'harbor', 'sea')
+    harbor_ids = {x.get('id') for x in out.get('live', {}).get('others', [])}
+    check('harbor live view picks up migrated angler only in harbor', st == 200 and out.get('live', {}).get('count') == 2 and swim_b.user_id in harbor_ids, f'{st} {out}')
+    force_presence_age(swim_b.user_id, 400)
+    st, out = touch_presence(swim_c, 'harbor', 'sea')
+    check('stale presence ages out of live harbor view cleanly', st == 200 and out.get('live', {}).get('count') == 1, f'{st} {out}')
+    touch_presence(swim_d, 'reservoir', 'fly')
+    touch_presence(swim_a, 'reservoir', 'tai', {'species': 'carp', 'kg': 4.2, 'spot': 'reservoir', 'mode': 'tai'})
+    st, out = touch_presence(swim_d, 'reservoir', 'fly')
+    recent = out.get('live', {}).get('recent', {}) if st == 200 else {}
+    check('same-room catch report broadcasts to another angler in that room',
+          st == 200 and recent.get('userId') == swim_a.user_id and recent.get('species') == 'carp' and abs(float(recent.get('kg') or 0) - 4.2) < 0.01,
+          f'{st} {out}')
+    st, out = touch_presence(swim_c, 'harbor', 'sea')
+    harbor_recent = out.get('live', {}).get('recent') if st == 200 else None
+    check('cross-room catch report never leaks into another spot', st == 200 and not harbor_recent, f'{st} {out}')
+
+    # --- chaos: leaderboard fairness + dev/public isolation
+    board_owner = register(name('boardo'))
+    board_raider = register(name('boardr'))
+    board_dev = register(name('boardd'), dev=True)
+    for _ in range(3):
+        fish(board_raider)
+    st, out, _ = fish(board_owner, species='marlin', spot='harbor', mode='sea')
+    board_catch = out.get('catch') if st == 200 else None
+    owner_biggest = catch_valid(board_owner, species='marlin', spot='harbor', mode='sea')['kg']
+    st, out = board_owner.post('keep', {'catch': board_catch})
+    board_fish = out.get('fish') if st == 200 else None
+    st, out = board_raider.post('steal', {'owner': board_owner.user_id, 'fish': board_fish})
+    check('leaderboard fairness setup steal succeeds', st == 200 and out.get('ok'), f'{st} {out}')
+    st, out = board_raider.post('board', {'board': 'biggest', 'scope': 'all', 'page': 0, 'size': 20})
+    owner_row = next((r for r in out.get('rows', []) if r.get('user') == board_owner.user_id), None) if st == 200 else None
+    raider_row = next((r for r in out.get('rows', []) if r.get('user') == board_raider.user_id), None) if st == 200 else None
+    check('stealing a giant fish does not forge raider personal-best leaderboard rank',
+          st == 200 and owner_row and abs(float(owner_row.get('value') or 0) - owner_biggest) < 0.02
+          and (not raider_row or float(raider_row.get('value') or 0) < owner_biggest - 0.01),
+          f'{st} owner={owner_row} raider={raider_row}')
+    st, out, _ = fish(board_dev, species='bluefin', spot='harbor', mode='sea')
+    check('dev account can still land a sandbox fish for dev-only boards', st == 200 and out.get('catch'), f'{st} {out}')
+    st, out = board_owner.post('board', {'board': 'biggest', 'scope': 'all', 'page': 0, 'size': 30})
+    pub_names = [r.get('name') for r in out.get('rows', [])] if st == 200 else []
+    check('public leaderboard hides dev-sandbox anglers from normal players', st == 200 and board_dev.account not in pub_names, f'{st} {out}')
+    st, out = board_dev.post('board', {'board': 'biggest', 'scope': 'all', 'page': 0, 'size': 30})
+    dev_names = [r.get('name') for r in out.get('rows', [])] if st == 200 else []
+    check('dev leaderboard view keeps sandbox anglers visible inside dev mode', st == 200 and board_dev.account in dev_names, f'{st} {out}')
+
+    # Let the shared per-IP request bucket refill before protocol / logout hardening checks.
+    time.sleep(26.0)
+
     # --- protocol
     # hooking faster than fish bite
     codes = [a.post('hook', catch_valid(a))[0] for _ in range(16)]
@@ -664,11 +1043,7 @@ def main():
 
 
 def serve():
-    global URL
-    import socket
-    import shutil
-    import subprocess
-    import tempfile
+    global URL, SERVER_DATA_DIR
     port = int(URL.rsplit(':', 1)[1].strip('/'))
     with socket.socket() as so:
         if so.connect_ex(('127.0.0.1', port)) == 0:
@@ -682,9 +1057,13 @@ def serve():
     game = GAME
     if '--game' in sys.argv:
         game = sys.argv[sys.argv.index('--game') + 1]
-    work_root = os.path.join(game, 'tmp_work_slimshi', 'steal_sync_slimshi')
+    work_root = SOCIAL_WORK_ROOT if game == GAME else os.path.join(game, 'tmp_work_slimshi', 'pond_sell_cook_slimshi')
+    if os.path.isdir(work_root):
+        shutil.rmtree(work_root, ignore_errors=True)
     os.makedirs(work_root, exist_ok=True)
-    data = tempfile.mkdtemp(prefix='fida_api_test_', suffix='_slimshi', dir=work_root)
+    data = os.path.join(work_root, f'data_{int(time.time() * 1000)}_{os.getpid()}_slimshi')
+    os.makedirs(data, exist_ok=True)
+    SERVER_DATA_DIR = data
     env = dict(
         os.environ,
         FIDA_TICKET_TTL_SLIMSHI='5',
@@ -698,17 +1077,17 @@ def serve():
             break
         except Exception:
             time.sleep(0.1)
-    return p, data, shutil
+    return p, work_root
 
 
 if __name__ == '__main__':
     if '--running' in sys.argv:          # test a server someone else started
         sys.exit(main())
-    proc, data, shutil = serve()
+    proc, work_root = serve()
     try:
         code = main()
     finally:
         proc.terminate()
         proc.wait(5)
-        shutil.rmtree(data, ignore_errors=True)
+        shutil.rmtree(work_root, ignore_errors=True)
     sys.exit(code)

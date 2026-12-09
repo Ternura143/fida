@@ -427,8 +427,16 @@ export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } 
     if (rec.loaded || rec.failed) return;
     rec.loaded = true;
     doneCustomReq++;
-    tex.image = image;
-    if (tex.source && typeof tex.source === 'object') tex.source.data = image;
+    tex.dispose();
+    if (typeof THREE.Source === 'function') tex.source = new THREE.Source(image);
+    else {
+      tex.image = image;
+      if (tex.source && typeof tex.source === 'object') {
+        tex.source.data = image;
+        tex.source.needsUpdate = true;
+      }
+    }
+    tex.userData.isPlaceholder = false;
     tex.flipY = !!flipY;
     applyTexturePerfBudget(tex, image);
     queueGPUUpload(tex, { armNeedsUpdate: true });
@@ -1140,7 +1148,7 @@ export const DISH_CARD_MAP = {
   daizi: 'dish_card_xiangjiandaizi_slimshi.jpg'
 };
 
-/* Stems of all 494 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
+/* Stems of all 560 custom *_slimshi.jpg textures verified on disk (zero unbacked 404 requests). */
 export const OPTIONAL_CUSTOM_STEMS = new Set([
   'academy_fly_loop_cast', 'academy_ice_hole_underwater', 'academy_lure_water_columns', 'academy_pump_and_wind',
   'academy_sea_sonar_layers', 'academy_tai_float_tuning', 'ach_allwater', 'ach_aquarium',
@@ -1331,8 +1339,13 @@ export const OPTIONAL_CUSTOM_STEMS = new Set([
   'gear_bait_live_pilchard_sardine', 'gear_bait_live_pond_loach', 'gear_bait_live_silver_minnow',
   'gear_bait_scallop_meat_fresh', 'gear_bait_squid_strip_fresh',
   'gear_fly_dry_adams_single', 'gear_fly_nymph_beadhead_single', 'gear_fly_streamer_bucktail_single',
-  'gear_float_day_ry', 'gear_float_day_rw', 'gear_float_day_ro', 'gear_float_night_rg', 'gear_float_night_rb',
-  'gear_hook_chinu_black_bream', 'gear_hook_lure_offset_widegap', 'gear_hook_lure_heavy_treble_macro',
+  'gear_float_herabuna_ry_single', 'gear_float_herabuna_rw_single', 'gear_float_herabuna_ro_single',
+  'gear_float_herabuna_rg_single', 'gear_float_herabuna_rb_single',
+  'gear_hook_chinu_black_bream', 'gear_hook_lure_offset_widegap',
+  'gear_hook_lure_treble_highcarbon', 'gear_hook_fly_dry_finewire', 'gear_hook_fly_streamer_longshank',
+  'gear_landing_swing_lift_carbon',
+  'gear_rod_fly_w3_creek_bamboo', 'gear_rod_fly_w5_emerald_trout', 'gear_rod_fly_w8_bluewater_salt',
+  'gear_rod_ice_ul_softtip', 'gear_rod_ice_l_allround', 'gear_rod_ice_m_walleye',
   'gear_line_fly_wf5f_chartreuse_spool',
   'gear_lure_sea_gt_cup_popper', 'gear_lure_sea_walking_pencil',
   'line_braided_spool_micro_normal_map', 'line_braided_spool_micro_weave_uv',
@@ -1787,17 +1800,20 @@ export const GEAR_COUTURE_MAP = {
   'sea:XH': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
   'rod:sea:XH': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
   'rod:sea:xh': 'gear_rod_sea_tuna_standup_h_slimshi.jpg',
-  'rod:fly': 'gear_rod_fly_w5_emerald_slimshi.jpg',
-  'rod:fly:w3': 'gear_rod_fly_w3_bamboo_slimshi.jpg',
-  'rod:fly:w5': 'gear_rod_fly_w5_emerald_slimshi.jpg',
-  'rod:fly:w8': 'gear_rod_fly_w8_salt_slimshi.jpg',
-  'rod:ice': 'gear_rod_ice_l_slimshi.jpg',
-  'rod:ice:UL': 'gear_rod_ice_ul_slimshi.jpg',
-  'rod:ice:L': 'gear_rod_ice_l_slimshi.jpg',
-  'rod:ice:M': 'gear_rod_ice_m_slimshi.jpg',
-  'rod:ice:ul': 'gear_rod_ice_ul_slimshi.jpg',
-  'rod:ice:l': 'gear_rod_ice_l_slimshi.jpg',
-  'rod:ice:m': 'gear_rod_ice_m_slimshi.jpg',
+  'rod:fly': 'gear_rod_fly_w5_emerald_trout_slimshi.jpg',
+  'rod:fly:w3': 'gear_rod_fly_w3_creek_bamboo_slimshi.jpg',
+  'rod:fly:W3': 'gear_rod_fly_w3_creek_bamboo_slimshi.jpg',
+  'rod:fly:w5': 'gear_rod_fly_w5_emerald_trout_slimshi.jpg',
+  'rod:fly:W5': 'gear_rod_fly_w5_emerald_trout_slimshi.jpg',
+  'rod:fly:w8': 'gear_rod_fly_w8_bluewater_salt_slimshi.jpg',
+  'rod:fly:W8': 'gear_rod_fly_w8_bluewater_salt_slimshi.jpg',
+  'rod:ice': 'gear_rod_ice_l_allround_slimshi.jpg',
+  'rod:ice:UL': 'gear_rod_ice_ul_softtip_slimshi.jpg',
+  'rod:ice:L': 'gear_rod_ice_l_allround_slimshi.jpg',
+  'rod:ice:M': 'gear_rod_ice_m_walleye_slimshi.jpg',
+  'rod:ice:ul': 'gear_rod_ice_ul_softtip_slimshi.jpg',
+  'rod:ice:l': 'gear_rod_ice_l_allround_slimshi.jpg',
+  'rod:ice:m': 'gear_rod_ice_m_walleye_slimshi.jpg',
 
   // Five flagship reels
   'reel:spin': 'gear_reel_spinning_champagne_2500_slimshi.jpg',
@@ -1836,18 +1852,19 @@ export const GEAR_COUTURE_MAP = {
   'hook:tai:h1': 'gear_hook_gold_sode_finesse_slimshi.jpg',
   'hook:tai:h3': 'gear_hook_gold_sode_finesse_slimshi.jpg',
   'hook:tai:h5': 'gear_hook_gold_sode_finesse_slimshi.jpg',
-  'hook:lure:h8': 'gear_hook_lure_treble_macro_slimshi.jpg',
-  'hook:lure:h4': 'gear_hook_lure_treble_macro_slimshi.jpg',
-  'hook:fly:h18': 'gear_hook_fly_bronzed_dry_slimshi.jpg',
-  'hook:fly:h14': 'gear_hook_fly_bronzed_dry_slimshi.jpg',
-  'hook:fly:h10': 'gear_hook_fly_bronzed_dry_slimshi.jpg',
+  'hook:lure:h8': 'gear_hook_lure_treble_highcarbon_slimshi.jpg',
+  'hook:lure:h4': 'gear_hook_lure_treble_highcarbon_slimshi.jpg',
+  'hook:lure:h30': 'gear_hook_lure_treble_highcarbon_slimshi.jpg',
+  'hook:lure:treble': 'gear_hook_lure_treble_highcarbon_slimshi.jpg',
+  'hook:fly:h18': 'gear_hook_fly_dry_finewire_slimshi.jpg',
+  'hook:fly:h14': 'gear_hook_fly_dry_finewire_slimshi.jpg',
+  'hook:fly:h10': 'gear_hook_fly_dry_finewire_slimshi.jpg',
   'hook:iseama': 'gear_hook_iseama_blacknickel_heavy_slimshi.jpg',
   'hook:tai:h8': 'gear_hook_chinu_black_bream_slimshi.jpg',
   'hook:tai:h12': 'gear_hook_chinu_black_bream_slimshi.jpg',
   'hook:lure:h1': 'gear_hook_lure_offset_widegap_slimshi.jpg',
   'hook:lure:offset': 'gear_hook_lure_offset_widegap_slimshi.jpg',
-  'hook:lure:h30': 'gear_hook_lure_heavy_treble_macro_slimshi.jpg',
-  'hook:fly:h6': 'gear_hook_fly_bronzed_streamer_slimshi.jpg',
+  'hook:fly:h6': 'gear_hook_fly_streamer_longshank_slimshi.jpg',
   'hook:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
   'hook:tai:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
   'hook:lure:sabiki': 'gear_hook_sabiki_aurora_skin_rig_slimshi.jpg',
@@ -1865,12 +1882,12 @@ export const GEAR_COUTURE_MAP = {
   'hook:ice:h4': 'gear_hook_ice_spring_tungsten_jig_slimshi.jpg',
 
   // True 35:1 slender Herabuna floats (day peacock quill vs night fiber-optic)
-  'float:ry': 'gear_float_day_ry_slimshi.jpg',
-  'float:rw': 'gear_float_day_rw_slimshi.jpg',
-  'float:ro': 'gear_float_day_ro_slimshi.jpg',
+  'float:ry': 'gear_float_herabuna_ry_single_slimshi.jpg',
+  'float:rw': 'gear_float_herabuna_rw_single_slimshi.jpg',
+  'float:ro': 'gear_float_herabuna_ro_single_slimshi.jpg',
   'float:day': 'gear_float_peacock_urushi_trio_slimshi.jpg',
-  'float:rg': 'gear_float_night_rg_slimshi.jpg',
-  'float:rb': 'gear_float_night_rb_slimshi.jpg',
+  'float:rg': 'gear_float_herabuna_rg_single_slimshi.jpg',
+  'float:rb': 'gear_float_herabuna_rb_single_slimshi.jpg',
   'float:night': 'gear_float_night_luminous_crystal_slimshi.jpg',
 
   // Hardbaits, softbaits, spinnerbait, sea topwater duo, metal jig & artisan flies
