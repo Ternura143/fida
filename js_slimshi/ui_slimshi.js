@@ -15,7 +15,7 @@ import { COOKS } from './cook_slimshi.js';
 import { dishName } from './dishes_slimshi.js';
 import { createSonar } from './sonar_slimshi.js';
 import { isSaltwaterFish } from './aquarium_slimshi.js';
-import { buildPet } from './critters_slimshi.js';
+import { buildPet, disposePetInstance } from './critters_slimshi.js';
 import { openArmory } from './armory_slimshi.js';
 import { openPhotoMode } from './photomode_slimshi.js';
 import {
@@ -2539,12 +2539,7 @@ export function createUI(game, engine) {
 
       const disposeBuilt = () => {
         if (!built) return;
-        pivot.remove(built.group);
-        built.group.traverse((o) => {
-          if (!o.isMesh) return;
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          for (const mt of mats) if (mt && !mt.userData?.shared && mt.dispose) mt.dispose();
-        });
+        disposePetInstance(built.group);
         built = null;
       };
       const mountPreview = (id) => {
@@ -2667,12 +2662,40 @@ export function createUI(game, engine) {
 
       const wrapClose = () => {
         live = false;
-        if (raf) cancelAnimationFrame(raf);
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
         disposeBuilt();
         cvs.removeEventListener('pointerdown', onDown);
         cvs.removeEventListener('pointermove', onMove);
         cvs.removeEventListener('pointerup', onUp);
         cvs.removeEventListener('pointercancel', onUp);
+        const seenTex = new Set();
+        const seenMat = new Set();
+        const seenGeo = new Set();
+        scene.traverse((o) => {
+          if (o.isLight && o.shadow && o.shadow.map) {
+            try { o.shadow.map.dispose(); } catch (_) {}
+            o.shadow.map = null;
+          }
+          if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared) && !seenGeo.has(o.geometry)) {
+            seenGeo.add(o.geometry);
+            o.geometry.dispose();
+          }
+          const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+          for (const mt of mats) {
+            if (!mt || seenMat.has(mt) || (mt.userData && mt.userData.shared)) continue;
+            seenMat.add(mt);
+            for (const k in mt) {
+              const v = mt[k];
+              if (v && v.isTexture && !v.isRenderTargetTexture && !(v.userData && v.userData.shared) && !seenTex.has(v)) {
+                seenTex.add(v);
+                v.dispose();
+              }
+            }
+            if (mt.dispose) mt.dispose();
+          }
+        });
+        scene.clear();
+        if (bgTex && bgTex.dispose) bgTex.dispose();
       };
       wardCleanup = wrapClose;
     }, { wide: true, onClose: () => { if (typeof wardCleanup === 'function') wardCleanup(); } });

@@ -4,7 +4,7 @@
    and the chunks and slick of a sea chum. Real proportions, metres. */
 
 import * as THREE from 'three';
-import { clamp, rand } from './core_slimshi.js';
+import { clamp, lerp, rand } from './core_slimshi.js';
 import { trebleHook, splitRing, barrelSwivel, lureEye, MAT } from './tackle_slimshi.js';
 import { applyCustomMap, applyOptionalCustomStem, customNormalTex } from './customtex_slimshi.js';
 
@@ -768,4 +768,193 @@ export function foamMaterial() {
     c.putImageData(img, 0, 0);
   }, true);
   return new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 1, depthWrite: false, fog: true });
+}
+
+/* ---------- rod-grade landing weapons (display / armory / bankside twins) ---------- */
+const seaGearGeoCache = new Map();
+function sgGeo(key, make) {
+  if (!seaGearGeoCache.has(key)) {
+    const g = make();
+    g.userData.shared = true;
+    seaGearGeoCache.set(key, g);
+  }
+  return seaGearGeoCache.get(key);
+}
+
+let sgLandMats = null;
+function seaLandingMats() {
+  if (sgLandMats) return sgLandMats;
+  const carbon = new THREE.MeshPhysicalMaterial({
+    color: 0x171b20, roughness: 0.26, metalness: 0.34, clearcoat: 1, clearcoatRoughness: 0.07
+  });
+  carbon.userData.shared = true;
+  applyOptionalCustomStem(carbon, 'map', 'carbon_3k_twill', {
+    repeat: [1.4, 16], srgb: true, onApply: (mt) => { mt.color.setHex(0xd4dae0); }
+  });
+  applyOptionalCustomStem(carbon, 'bumpMap', 'carbon_3k_twill', {
+    repeat: [1.4, 16], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0005; }
+  });
+  const steel316 = new THREE.MeshPhysicalMaterial({
+    color: 0xe8eef4, metalness: 0.97, roughness: 0.08, clearcoat: 0.62, clearcoatRoughness: 0.05
+  });
+  steel316.userData.shared = true;
+  applyOptionalCustomStem(steel316, 'map', 'tool_gaff_brushed_316_steel', {
+    repeat: [2.2, 6.2], srgb: true, onApply: (mt) => { mt.color.setHex(0xf4f7fa); }
+  });
+  const brass = new THREE.MeshPhysicalMaterial({
+    color: 0xc4a056, metalness: 1, roughness: 0.22, clearcoat: 0.45
+  });
+  brass.userData.shared = true;
+  const cord = new THREE.MeshStandardMaterial({ color: 0x2a2722, roughness: 0.78 });
+  cord.userData.shared = true;
+  applyCustomMap(cord, 'map', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+    repeat: [2.4, 5], srgb: true, onApply: (mt) => { mt.color.setHex(0xc8bfb4); }
+  });
+  applyCustomMap(cord, 'bumpMap', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+    repeat: [2.4, 5], srgb: false, onApply: (mt) => { mt.bumpScale = 0.002; }
+  });
+  const tiGold = new THREE.MeshPhysicalMaterial({
+    color: 0xe6be62, metalness: 0.96, roughness: 0.12, clearcoat: 0.52, clearcoatRoughness: 0.08
+  });
+  tiGold.userData.shared = true;
+  applyCustomMap(tiGold, 'normalMap', 'trident_collar_sapphire_diamond_knurl_normal_map_slimshi.jpg', {
+    repeat: [2, 1], srgb: false
+  });
+  if (tiGold.normalScale) tiGold.normalScale.set(0.62, 0.62);
+  const dyneema = new THREE.MeshStandardMaterial({ color: 0xd8dce2, roughness: 0.62, metalness: 0.08 });
+  dyneema.userData.shared = true;
+  const knurl = new THREE.MeshPhysicalMaterial({
+    color: 0x2c343d, metalness: 0.88, roughness: 0.26, clearcoat: 0.4
+  });
+  knurl.userData.shared = true;
+  applyCustomMap(knurl, 'normalMap', 'trident_collar_sapphire_diamond_knurl_normal_map_slimshi.jpg', {
+    repeat: [2.4, 1.2], srgb: false
+  });
+  if (knurl.normalScale) knurl.normalScale.set(0.86, 0.86);
+  sgLandMats = { carbon, steel316, brass, cord, tiGold, dyneema, knurl };
+  return sgLandMats;
+}
+
+export function createGaff({ shaftLen = 1.66 } = {}) {
+  const g = new THREE.Group();
+  g.name = 'marineGaff316_slimshi';
+  const M = seaLandingMats();
+  const shaft = new THREE.Mesh(sgGeo('gaff-shaft', () => {
+    const pts = [];
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18;
+      pts.push(new THREE.Vector2(lerp(0.0088, 0.0136, Math.pow(t, 0.7)), t * shaftLen));
+    }
+    const geo = new THREE.LatheGeometry(pts, 22);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.carbon);
+  g.add(shaft);
+  const addCord = (z0, len, r) => {
+    const m = new THREE.Mesh(sgGeo(`gaff-cord-${len.toFixed(3)}-${r.toFixed(4)}`, () => {
+      const geo = new THREE.CylinderGeometry(r, r * 0.98, len, 20);
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    }), M.cord);
+    m.position.z = z0 + len * 0.5;
+    g.add(m);
+    const ferGeo = sgGeo('gaff-ferrule', () => {
+      const geo = new THREE.CylinderGeometry(r + 0.0016, r + 0.0014, 0.014, 18);
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    });
+    const a = new THREE.Mesh(ferGeo, M.brass); a.position.z = z0; g.add(a);
+    const b = new THREE.Mesh(ferGeo, M.brass); b.position.z = z0 + len; g.add(b);
+  };
+  addCord(0.42, 0.28, 0.0144);
+  addCord(shaftLen - 0.38, 0.30, 0.0152);
+  const hook = new THREE.Mesh(sgGeo('gaff-hook', () => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0.02),
+      new THREE.Vector3(0, -0.012, -0.04),
+      new THREE.Vector3(0, -0.055, -0.09),
+      new THREE.Vector3(0, -0.092, -0.055),
+      new THREE.Vector3(0, -0.078, 0.012),
+      new THREE.Vector3(0, -0.042, 0.034)
+    ], false, 'catmullrom');
+    return new THREE.TubeGeometry(curve, 36, 0.0056, 10, false);
+  }), M.steel316);
+  g.add(hook);
+  const point = new THREE.Mesh(sgGeo('gaff-point', () => new THREE.ConeGeometry(0.0042, 0.028, 3)), M.steel316);
+  point.position.set(0, -0.038, 0.046);
+  point.rotation.x = 1.15;
+  g.add(point);
+  const chamfer = new THREE.Mesh(sgGeo('gaff-chamfer', () => new THREE.ConeGeometry(0.0024, 0.01, 6)), M.steel316);
+  chamfer.position.set(0, -0.028, 0.058);
+  chamfer.rotation.x = 1.18;
+  g.add(chamfer);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return { group: g, maxReach: shaftLen + 0.45 };
+}
+
+export function createHarpoon({ poleLen = 2.05 } = {}) {
+  const g = new THREE.Group();
+  g.name = 'tiGoldCarbonHarpoon_slimshi';
+  const M = seaLandingMats();
+  const shaft = new THREE.Mesh(sgGeo('harp-shaft', () => {
+    const pts = [];
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18;
+      pts.push(new THREE.Vector2(0.0148 + Math.sin(t * Math.PI) * 0.0028 - t * 0.001, t * poleLen));
+    }
+    const geo = new THREE.LatheGeometry(pts, 22);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.carbon);
+  g.add(shaft);
+  const collar = new THREE.Mesh(sgGeo('harp-collar', () => {
+    const geo = new THREE.CylinderGeometry(0.0186, 0.0178, 0.048, 24);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.knurl);
+  collar.position.z = 0.06;
+  g.add(collar);
+  const head = new THREE.Group();
+  const hub = new THREE.Mesh(sgGeo('harp-hub', () => new THREE.CylinderGeometry(0.011, 0.008, 0.046, 8)), M.tiGold);
+  hub.rotation.x = Math.PI / 2;
+  hub.position.z = -0.02;
+  head.add(hub);
+  const prongGeo = sgGeo('harp-prong', () => {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 0);
+    sh.lineTo(0.0042, 0.004);
+    sh.lineTo(0.0036, 0.072);
+    sh.lineTo(0.0078, 0.086);
+    sh.lineTo(0.0022, 0.094);
+    sh.lineTo(0, 0.128);
+    sh.lineTo(-0.0016, 0.092);
+    sh.lineTo(0.0028, 0.084);
+    sh.lineTo(-0.0012, 0.07);
+    sh.lineTo(0, 0);
+    return new THREE.ExtrudeGeometry(sh, { depth: 0.0036, bevelEnabled: true, bevelSize: 0.0005, bevelThickness: 0.0004, bevelSegments: 2 });
+  });
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.Mesh(prongGeo, M.tiGold);
+    p.rotation.z = (i / 3) * Math.PI * 2;
+    p.rotation.x = -Math.PI / 2;
+    p.position.z = -0.04;
+    head.add(p);
+  }
+  g.add(head);
+  const ring = new THREE.Mesh(sgGeo('harp-ring', () => new THREE.TorusGeometry(0.011, 0.0022, 8, 18)), M.tiGold);
+  ring.position.set(0, -0.018, poleLen + 0.01);
+  ring.rotation.y = Math.PI / 2;
+  g.add(ring);
+  const lan = new THREE.Mesh(sgGeo('harp-lanyard', () => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.018, poleLen + 0.012),
+      new THREE.Vector3(0.016, -0.05, poleLen + 0.03),
+      new THREE.Vector3(0.004, -0.09, poleLen + 0.04),
+      new THREE.Vector3(-0.014, -0.078, poleLen + 0.028)
+    ], true, 'centripetal');
+    return new THREE.TubeGeometry(curve, 24, 0.0024, 6, true);
+  }), M.dyneema);
+  g.add(lan);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return { group: g, maxReach: poleLen + 0.54 };
 }

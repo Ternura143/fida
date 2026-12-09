@@ -809,7 +809,7 @@ export function createSea(game) {
       if ((out.x - hx) * SIDE < reqOut) out.x = hx + SIDE * reqOut;
     }
     // Real current scope: Kuroshio (0.62 m/s) leans the water entry markedly down-current!
-    const curShift = 0.14 + Math.min(7.5, R.depthM * 0.032 + (R.curDriftM || 0) * 0.34);
+    const curShift = 0.14 + Math.min(7.5, (R.entryLeadM || 0.18) + R.depthM * 0.026 + (R.curDriftM || 0) * 0.28);
     out.addScaledVector(R.drift, curShift);
     out.y = water.heightAt(out.x, out.z, game.time);
     return out;
@@ -821,7 +821,7 @@ export function createSea(game) {
     R._pelagicSpiralW = 0; R._pelagicSpiralBank = 0; R._seaBreachId = 0; R._seaReentryId = 0; R._topRmbConsumed = false;
     R.state = 'ready'; R.depthM = 0; R.dropV = 0; R.slack = 0; R.thumbBrake = 0; R.falling = false; R.letting = false;
     R.pendingBite = null; R.flag = null; R.charge = 0; R.lineOut = 0.68; R.jigNod = 0; R.jigTapT = 0; R.seaPumpPitch = 0.2;
-    R.curDriftM = 0; R.scopeDeg = 0; R.reefHung = false;
+    R.curDriftM = 0; R.scopeDeg = 0; R.depthShear = 0; R.entryLeadM = 0.18; R.reefHung = false;
     dropPendingModel(); dropStrikeModel();
     if (R.handAt !== 'knob' || R.handAnim) { R.handAnim = null; R.handAt = 'knob'; }
     if (R.leverT !== -0.35) leverTo(false);
@@ -851,8 +851,13 @@ export function createSea(game) {
     // Accumulate real lateral current blow (Kuroshio pushes light M-power jigs diagonally; heavy H/XH holds bottom!)
     const rodHold = clamp(rodPowerFor('sea'), 0.72, 1.45);
     if (R.rig !== 'topwater' && R.depthM > 0.8 && !['ready', 'throw', 'fight', 'landing', 'reveal'].includes(R.state)) {
-      const targetDrift = R.depthM * curSpd * (R.rig === 'live' ? 0.52 : 0.72 / rodHold);
+      const zoneShear = zn === 'kuroshio' ? 1.18 : zn === 'trench' ? 0.90 : 0.58;
+      const depthShear = clamp((0.20 + smooth(2, 28, R.depthM) * 0.44 + smooth(28, 90, R.depthM) * 0.28) * zoneShear, 0.18, 1.08);
+      const rigSinkHold = R.rig === 'live' ? 1.22 : 1.05;
+      const targetDrift = R.depthM * curSpd * depthShear * (R.rig === 'live' ? 0.56 : 0.74) / (rodHold * rigSinkHold);
       const buildRate = R.state === 'drop' || R.letting ? 1.45 : (inp.down ? 0.85 : 0.55);
+      R.depthShear = damp(R.depthShear || depthShear, depthShear, 2.8, dt);
+      R.entryLeadM = damp(R.entryLeadM || 0.18, clamp(0.14 + targetDrift * 0.34 + depthShear * 0.22, 0.14, 2.4), 2.2, dt);
       if (inp.down && !R.letting) {
         R.curDriftM = damp(R.curDriftM || 0, targetDrift * 0.72, 1.2, dt);
       } else {
@@ -861,6 +866,8 @@ export function createSea(game) {
       R.scopeDeg = Math.round(THREE.MathUtils.radToDeg(Math.atan2(R.curDriftM || 0, Math.max(1, R.depthM))));
     } else {
       R.curDriftM = damp(R.curDriftM || 0, 0, 4, dt);
+      R.depthShear = damp(R.depthShear || 0, 0, 3.2, dt);
+      R.entryLeadM = damp(R.entryLeadM || 0.18, 0.18, 3.2, dt);
       R.scopeDeg = 0;
     }
 
@@ -1716,6 +1723,8 @@ export function createSea(game) {
           const chugSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
           const nose = W[6].copy(R.lurePos).addScaledVector(toTip, 0.16);
           const wyN = water.heightAt(nose.x, nose.z, game.time);
+          if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.45 + chugSpd * 0.30, 0.45, 1.28));
+          if (water.emitPop) water.emitPop(nose.x, nose.z, clamp(0.16 + chugSpd * 0.05, 0.16, 0.32));
           water.addRipple(nose.x, nose.z, clamp(0.85 + chugSpd * 0.45, 0.85, 1.95));
           const baseA = Math.atan2(toTip.z, toTip.x);
           for (let k = 0; k < 7; k++) {
@@ -1735,6 +1744,7 @@ export function createSea(game) {
           const side = W[6].set(-toTip.z, 0, toTip.x).multiplyScalar(R.walkSide);
           R.lureVel.addScaledVector(toTip, 1.0).addScaledVector(side, 1.25);
           const walkSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
+          if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.26 + walkSpd * 0.24, 0.26, 1.0));
           fx.lineSpray(R.lurePos.x, R.lurePos.z, clamp(0.35 + walkSpd * 0.25, 0.35, 0.95));
           water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.55 + walkSpd * 0.36, 0.55, 1.45));
           seaSfx.spit(1); pitchT = -0.05;
@@ -1747,6 +1757,7 @@ export function createSea(game) {
       const topCutLv = vmag < 0.05 ? 0 : vmag < 0.25 ? 0.03 : clamp(0.08 + vmag * 0.28, 0.08, 0.85);
       setContinuous({ reel: reeling * 0.8 * (inp.gearMul || 1), cut: topCutLv, gear: game.reelGear });
       if (vmag > 0.08) {
+        if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.18 + vmag * 0.22, 0.18, 0.96));
         if (fx.lineSlice) fx.lineSlice(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.28 + pullK * 0.45, 0.2, 0.85));
         else if (Math.random() < dt * 8) water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.22 + vmag * 0.58, 0.22, 1.65));
       }
@@ -1797,6 +1808,7 @@ export function createSea(game) {
       R.follow.t += dt;
       popRod.tremble = Math.max(popRod.tremble || 0, 0.46);
       const back = W[11].copy(R.lureVel).setY(0); if (back.lengthSq() < 1e-4) back.subVectors(popRod.tipPos, R.lurePos).setY(0); back.normalize();
+      if (water.emitWake) water.emitWake(R.lurePos.x - back.x * 0.52, R.lurePos.z - back.z * 0.52, back.x * 0.55, back.z * 0.55, 0.32);
       if (Math.random() < dt * 14) water.addRipple(R.lurePos.x - back.x * 0.6, R.lurePos.z - back.z * 0.6, 0.3);
       if (R.follow.t > R.follow.dur) { R.follow = null; blowUp(B, inBoil); }
     }
@@ -1806,6 +1818,7 @@ export function createSea(game) {
     const p = R.lurePos;
     fx.splash(p.x, p.z, 1.35); fx.splash(p.x + rand(-0.3, 0.3), p.z + rand(-0.3, 0.3), 0.9);
     foamAt(p.x, p.z, 2.2);
+    if (water.emitPop) water.emitPop(p.x, p.z, 0.34);
     water.addRipple(p.x, p.z, 1.6); water.addRipple(p.x, p.z, 1.0, 0.25);
     seaSfx.blowup(1); sfx.splash(1.1);
     game.shake = Math.max(game.shake, 0.5);
@@ -2392,7 +2405,8 @@ export function createSea(game) {
     }
     const a = rl.ring, span = a.distanceTo(lineEnd);
     if (hullC) hullC.sync();
-    line.current = W[1].copy(R.drift).multiplyScalar(0.35);
+    const scopeRatio = (R.curDriftM || 0) / Math.max(4, R.depthM || 1);
+    line.current = W[1].copy(R.drift).multiplyScalar(0.22 + 0.18 * clamp(scopeRatio + (R.depthShear || 0) * 0.25, 0, 1));
     const seaLandingSoft = R.state === 'landing' && (R.tension || 0) <= 0.16;
     if (fighting) {
       if (seaLandingSoft) {

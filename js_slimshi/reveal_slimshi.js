@@ -908,7 +908,7 @@ export function createReveal(engine, mainScene) {
     hoverYaw: 0, hoverPitch: 0, zoom: 1, zoomTarget: 1, idleT: 0,
     baseDist: 1.6, baseCy: 0, baseShiftX: 0, baseShiftY: 0,
     prevNx: null, prevNy: null,
-    size: 1, shownKg: 0, targetKg: 0, flopImpulse: 0, springExt: 0, done: false, onReady: null,
+    size: 1, shownKg: 0, targetKg: 0, flopImpulse: 0, springExt: 0, scaleKg: 0, scaleKgV: 0, springDisp: 0, springV: 0, done: false, onReady: null,
     studioEnv, scale, grip, hoist: scale.hoistGroup
   };
 
@@ -1263,7 +1263,7 @@ export function createReveal(engine, mainScene) {
     R.hoverYaw = 0; R.hoverPitch = 0; R.zoom = 1; R.zoomTarget = 1; R.idleT = 0;
     R.prevNx = null; R.prevNy = null;
     bellyEmitAcc = 0.9; tailEmitAcc = 0.9;
-    R.targetKg = c.weightKg; R.shownKg = 0; R.flopImpulse = 0; R.springExt = 0;
+    R.targetKg = c.weightKg; R.shownKg = 0; R.flopImpulse = 0; R.springExt = 0; R.scaleKg = 0; R.scaleKgV = 0; R.springDisp = 0; R.springV = 0;
     scale.setCapacity(c.kind === 'shiba' ? c.fakeKg || c.weightKg : c.weightKg); scale.setKg(0); scale.setSpringExt(0);
     scene.environment = studioEnv;
     pass.enabled = true; pass.amount = 0; R.active = true;
@@ -1448,8 +1448,12 @@ export function createReveal(engine, mainScene) {
       R.flopImpulse = damp(R.flopImpulse || 0, 0, 6.2, dt);
     }
 
-    // Scale reading counts up, needle overshoots & settles, and Hooke's-law spring draw-bar extends under load!
-    let dialKgNow = 0;
+    // Scale reading counts up, then the pointer and spring settle as a coupled damped oscillator
+    // whose inertia grows with log-weight, so tuna land with a deep brass bounce and crucian barely flick it.
+    const capKg = Math.max(0.5, scale.cap || 1);
+    const loadLn = clamp(Math.log1p(Math.max(0.001, R.targetKg || 0)), 0.18, 4.82);
+    const loadNorm = clamp(loadLn / 4.82, 0.04, 1.0);
+    let dialKgTarget = 0;
     if (R.t > 0.6) {
       const prev = R.shownKg;
       R.shownKg = damp(R.shownKg, R.targetKg, 3.2, dt);
@@ -1457,21 +1461,30 @@ export function createReveal(engine, mainScene) {
       const shown = R.t > 2.3 ? R.targetKg : R.shownKg;
       const over = R.t < 2.3 ? Math.sin((R.t - 0.6) * 9) * Math.exp(-(R.t - 0.6) * 3) * 0.06 * R.targetKg : 0;
       const kickNeedle = (R.flopImpulse || 0) * 0.032 * (scale.cap || 1);
-      dialKgNow = Math.max(0, R.shownKg + over + kickNeedle);
-      scale.setKg(dialKgNow);
+      dialKgTarget = Math.max(0, R.shownKg + over + kickNeedle);
       scale.show(formatWeightKg(shown).replace(/\s*kg$/i, ''), R.t > 2.3);
     } else {
-      scale.setKg(0);
       scale.show('- - -', true);
     }
     if (!R.done && R.t > 2.3) { R.done = true; sfx.chime(); if (R.onReady) R.onReady(); }
 
-    // Hooke's-law spring extension: static load fraction + initial drop impact bounce + dynamic fish-kick impulse
-    const capKg = Math.max(0.5, scale.cap || 1);
-    const impactLoadFrac = R.t <= 0.6
-      ? clamp(R.targetKg / capKg, 0.08, 1.0) * revSmooth01(0.05, 0.55, R.t) * (1 + 0.32 * Math.sin(R.t * 16) * Math.exp(-R.t * 3.5))
-      : clamp(dialKgNow / capKg, 0, 1.05);
-    const springExt = clamp(impactLoadFrac * 0.026 + (R.flopImpulse || 0) * 0.008, 0, 0.034);
+    const needleMass = 0.42 + loadNorm * 1.35;
+    const needleK = lerp(52, 18, loadNorm);
+    const needleC = 2 * Math.sqrt(needleMass * needleK) * lerp(0.74, 0.56, loadNorm);
+    const needleAcc = (dialKgTarget - (R.scaleKg || 0)) * needleK - (R.scaleKgV || 0) * needleC;
+    R.scaleKgV = clamp((R.scaleKgV || 0) + (needleAcc * dt) / needleMass, -capKg * 6, capKg * 6);
+    R.scaleKg = clamp((R.scaleKg || 0) + R.scaleKgV * dt, 0, capKg * 1.04 + 0.4);
+    scale.setKg(R.scaleKg || 0);
+
+    const dropGate = revSmooth01(0.02, 0.22, R.t);
+    const springTarget = clamp((0.18 + loadNorm * 0.82) * 0.026 * dropGate + (R.flopImpulse || 0) * 0.008, 0, 0.034);
+    const springMass = 0.36 + loadNorm * 0.92;
+    const springK = lerp(88, 34, loadNorm);
+    const springC = 2 * Math.sqrt(springMass * springK) * lerp(0.38, 0.26, loadNorm);
+    const springAcc = (springTarget - (R.springDisp || 0)) * springK - (R.springV || 0) * springC + (R.scaleKgV || 0) * 0.0016;
+    R.springV = clamp((R.springV || 0) + (springAcc * dt) / springMass, -0.5, 0.5);
+    R.springDisp = clamp((R.springDisp || 0) + R.springV * dt, 0, 0.034);
+    const springExt = R.springDisp || 0;
 
     let sagNow = 0;
     if (it.fish) {

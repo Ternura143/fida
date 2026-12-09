@@ -65,11 +65,19 @@ export function resolveRodVisualProfile(spec = {}) {
   return ROD_VISUAL_THEMES[actionIdFromStiffness(spec.stiffness || 1)];
 }
 
-/* Blank action / taper exponent (`taperExp`):
-   - Slow / Parabolic (`胴调 / 四六调`: UL, fly, short bamboo tai <= 3.6m): 0.98
-   - Regular (`本调 / 三七调`: L, ML, tai 4.5m): 1.42
-   - Fast (`先调 / 二八调`: M, MH, tai 5.4m–6.3m, inline): 2.05
-   - Extra-Fast / Heavy Stand-Up (`极先调 / 重型硬挺腰力`: H, XH, conv, tai 7.2m): 2.55 */
+/* Blank action / taper exponent (`taperExp`) + Euler-Bernoulli EI(s) family:
+   - Extra-Fast UL/L (`极先调` sensitive tip): most curvature in the top 28% before the mid-blank loads
+   - Parabolic Fly / Tai (`胴调`): bow smoothly down into the middle 65% of the blank
+   - Fast M/MH / Extra-Fast H/XH: progressive then tip-stiff stand-up */
+export function resolveRodFlexKind(spec = {}, visual = null, kind = 'spin', stiffness = 1, length = 2.1) {
+  if (kind === 'fly') return 'parabolic';
+  if (kind === 'pole' && length <= 6.45) return 'parabolic';
+  const act = String(spec.actionId || (visual && visual.id) || actionIdFromStiffness(stiffness)).toUpperCase();
+  if (act === 'UL' || act === 'L' || act === 'TAI_LONG' || act === 'H' || act === 'XH' || kind === 'conv') return 'extraFast';
+  if (act === 'TAI_SHORT' || act === 'TAI_MID') return 'parabolic';
+  return 'progressive';
+}
+
 export function resolveRodTaperExp(spec = {}, visual = null, kind = 'spin', stiffness = 1, length = 2.1) {
   if (Number.isFinite(spec.taperExp)) return clamp(spec.taperExp, 0.75, 3.2);
   const rawAct = String(spec.actionId || '').toUpperCase();
@@ -78,19 +86,38 @@ export function resolveRodTaperExp(spec = {}, visual = null, kind = 'spin', stif
   if (kind === 'conv') return 2.55;
   if (kind === 'pole') {
     if (length <= 3.65) return 0.98;
-    if (length <= 4.65) return 1.42;
-    if (length <= 6.45) return 2.05;
+    if (length <= 4.65) return 1.12;
+    if (length <= 6.45) return 1.18;
     return 2.55;
   }
   const act = rawAct || (visual && visual.id) || actionIdFromStiffness(stiffness);
-  if (act === 'UL') return 0.98;
-  if (act === 'L' || act === 'ML') return 1.42;
+  if (act === 'UL' || act === 'L') return 2.55;
+  if (act === 'ML') return 1.42;
   if (act === 'M' || act === 'MH') return 2.05;
   if (act === 'H' || act === 'XH') return 2.55;
-  if (stiffness <= 0.78) return 0.98;
+  if (kind === 'fly') return 0.98;
+  if (stiffness <= 0.78) return 2.55;
   if (stiffness <= 1.18) return 1.42;
   if (stiffness <= 1.85) return 2.05;
   return 2.55;
+}
+
+/* Relative flexural rigidity EI(s) along the live blank (s = 0 at grip end, 1 at tip). */
+function blankEI(s, flexKind) {
+  const u = clamp(s, 0, 1);
+  if (flexKind === 'extraFast') {
+    if (u < 0.72) return 1.0 - 0.16 * (u / 0.72);
+    const t = (u - 0.72) / 0.28;
+    return Math.max(0.032, 0.84 * Math.pow(1 - t, 2.55) + 0.032);
+  }
+  if (flexKind === 'parabolic') {
+    if (u < 0.35) return 1.0 - 0.22 * (u / 0.35);
+    const t = (u - 0.35) / 0.65;
+    return Math.max(0.055, 0.78 * Math.pow(1 - t, 1.08) + 0.055);
+  }
+  if (u < 0.5) return 1.0 - 0.18 * (u / 0.5);
+  const t = (u - 0.5) / 0.5;
+  return Math.max(0.045, 0.82 * Math.pow(1 - t, 1.65) + 0.045);
 }
 
 function cssHex(color, fallback = '#d7b15b') {
@@ -548,20 +575,23 @@ function guide({ ring, height, blankR, rAt, wrapMat, goldTrimMat, frameMat, inse
     pad.position.set(0, (r0 + r1) / 2 + 0.00022, z);
     pad.rotation.x = -Math.atan2(r1 - r0, fl);
     g.add(pad);
-    // Domed UV-epoxy thread wrap barrel with smooth resin meniscus ramps at both ends
-    const coatH = Math.max(0.00050, Math.min(0.00082, R * 0.070 + 0.00036));
+    // Domed UV-epoxy thread wrap: longer feathered meniscus hugging the foot pad, plump crown over the wrap window
+    const coatH = Math.max(0.00056, Math.min(0.00092, R * 0.078 + 0.00040));
     const prof = [];
-    const NS = 12;
+    const NS = 16;
     for (let k = 0; k <= NS; k++) {
       const u = k / NS;
-      const zz = -fl * 0.56 + u * fl * 1.12;
+      const zz = -fl * 0.62 + u * fl * 1.24;
       const rb = rAt(z + zz);
-      // Concave resin meniscus ramp at ends (0..0.14, 0.86..1), plump glossy plateau over the guide foot
-      const ramp = u < 0.16 ? Math.pow(u / 0.16, 1.6) * 0.55 : u > 0.84 ? Math.pow((1 - u) / 0.16, 1.6) * 0.55 : 0.55 + 0.45 * Math.pow(Math.sin(Math.PI * (u - 0.16) / 0.68), 0.48);
+      const ramp = u < 0.18
+        ? Math.pow(u / 0.18, 1.85) * 0.48
+        : u > 0.82
+          ? Math.pow((1 - u) / 0.18, 1.85) * 0.48
+          : 0.48 + 0.52 * Math.pow(Math.sin(Math.PI * (u - 0.18) / 0.64), 0.42);
       const crown = ramp * coatH;
-      prof.push(new THREE.Vector2(rb + 0.00005 + crown, zz));
+      prof.push(new THREE.Vector2(rb + 0.00008 + crown, zz));
     }
-    const wrapGeo = new THREE.LatheGeometry(prof, 22);
+    const wrapGeo = new THREE.LatheGeometry(prof, 26);
     wrapGeo.rotateX(Math.PI / 2);
     const wrap = new THREE.Mesh(wrapGeo, wrapMat);
     wrap.position.set(0, 0, z);
@@ -1109,17 +1139,30 @@ export function createRod(spec) {
   const P = Array.from({ length: ringCount }, () => new THREE.Vector3());
   const T = Array.from({ length: ringCount }, () => new THREE.Vector3());
   const NB = Array.from({ length: ringCount }, () => new THREE.Vector3());
-  // Precompute discrete blank angle gain so tip deflection angle (rad) === bend * tipAnglePerUnit
+  // Precompute Euler-Bernoulli curvature weights κ(s) ∝ M(s)/EI(s) so the live blank
+  // follows the action taper (extra-fast tip vs parabolic mid-blank) with unit-sum dθ.
   const taperExp = resolveRodTaperExp(spec, visual, kind, stiffness, length);
+  const flexKind = resolveRodFlexKind(spec, visual, kind, stiffness, length);
   const rawActionId = String(spec.actionId || (visual && visual.id) || actionIdFromStiffness(stiffness)).toUpperCase();
   const sStiff = clamp(foreEnd / length, 0, 0.85);
+  const kappaW = new Float32Array(segs + 1);
+  let kappaSum = 0;
   let tipAnglePerUnit = 0;
   let tipNodAngleGain = 0;
   for (let i = 1; i <= segs; i++) {
     const s = i / segs;
     const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
+    const M = Math.max(0.018, 1 - sv);
+    const ei = blankEI(sv, flexKind);
+    kappaW[i] = sv <= 1e-6 ? 0 : M / ei;
+    kappaSum += kappaW[i];
     tipAnglePerUnit += 2.0 * Math.pow(sv, taperExp) / segs;
     tipNodAngleGain += Math.pow(sv, 3.1) / segs;
+  }
+  if (kappaSum > 1e-8) {
+    for (let i = 1; i <= segs; i++) kappaW[i] /= kappaSum;
+  } else {
+    kappaW[segs] = 1;
   }
   tipAnglePerUnit = Math.max(0.2, tipAnglePerUnit);
   tipNodAngleGain = Math.max(0.045, tipNodAngleGain);
@@ -1155,7 +1198,7 @@ export function createRod(spec) {
   const tipGain = clamp(tipAmpScale * powerCompliance, 0.22, 1.68);
 
   const rod = {
-    group, mesh, length, P, T, kind, power, stiffness, actionId: rawActionId, taperExp,
+    group, mesh, length, P, T, kind, power, stiffness, actionId: rawActionId, taperExp, flexKind,
     guidesUp, guideLine, tipAnglePerUnit, tipFreqHz, kTip, cTip, tipGain,
     base: new THREE.Vector3(), axis: new THREE.Vector3(0, 0.3, -1).normalize(),
     bendDir: new THREE.Vector3(0, -1, 0),
@@ -1282,7 +1325,7 @@ export function createRod(spec) {
       const minNodRad = -Math.min(0.36, baseTipTheta * 0.85 + 0.06);
       rod.tipNodShow = clamp(rod.tipNod, minNodRad, maxNodRad);
 
-      // integrate the curve: blank action taper (taperExp) + localized top-28% 2nd-mode tip nod;
+      // integrate the curve: Euler-Bernoulli κ(s)=M(s)/EI(s) + localized top-28% 2nd-mode tip nod;
       // the handle section (inside the grips) stays straight and tip tangent never exceeds _thetaMax
       const n = segs, ds = length / n;
       const bd = tB.copy(rod.bendDir).addScaledVector(rod.axis, -rod.bendDir.dot(rod.axis));
@@ -1298,7 +1341,7 @@ export function createRod(spec) {
       for (let i = 1; i <= n; i++) {
         const s = i / n;
         const sv = Math.max(0, (s - sStiff) / Math.max(1e-4, 1 - sStiff));
-        const dAng = (rod.bendShow * 2.0 * Math.pow(sv, taperExp) + nodScale * Math.pow(sv, 3.1)) / n;
+        const dAng = rod.bendShow * tipAnglePerUnit * kappaW[i] + nodScale * Math.pow(sv, 3.1) / n;
         ang += dAng;
         if (rod._thetaMax != null && ang > rod._thetaMax * 0.99) ang = rod._thetaMax * 0.99;
         tQ.setFromAxisAngle(side, ang);
@@ -1356,10 +1399,14 @@ export function createRod(spec) {
       parts.forEach((gd, gi) => {
         const f = gd.s * n, i0 = Math.floor(f), i1 = Math.min(n, i0 + 1), t = f - i0;
         const at = V[6].lerpVectors(P[i0], P[i1], t);
-        const tt = V[7].lerpVectors(T[i0], T[i1], t).normalize();
+        const tt = V[7].lerpVectors(T[i0], T[i1], t);
+        if (tt.lengthSq() < 1e-10) tt.copy(T[i1]);
+        else tt.normalize();
         const upS = V[8].lerpVectors(NB[i0], NB[i1], t).addScaledVector(tt, -V[8].dot(tt));
         if (upS.lengthSq() < 1e-8) upS.copy(NB[i1]);
         upS.normalize().multiplyScalar(guidesUp ? 1 : -1);
+        // Keep the ring 100% tangent to the bent blank; a hair of extra stand-off so the line never clips the tube
+        at.addScaledVector(upS, radiusAt(gd.s) * 0.04);
         // basis: y = stand-off direction, z = along the rod
         const xx = V[9].crossVectors(upS, tt).normalize();
         m4.makeBasis(xx, upS, tt);

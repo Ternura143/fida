@@ -21,6 +21,8 @@ import { sportBoat, boatRide, getSeaMotionMode, HULL } from './boat_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
 import { finishSpot, setWorldQuality } from './optimize_slimshi.js';
 import { SPECIES as SPECIES_REF } from './content_slimshi.js';
+import { buildPet, disposePetInstance } from './critters_slimshi.js';
+import { getActivePetId } from './profile_slimshi.js';
 
 /* Find where the ground crosses the water line walking along +z at a given x. */
 function findShore(h, x, z0 = -40, z1 = 40) {
@@ -3791,9 +3793,246 @@ function ensureSpotWaterBounds(spot) {
   return spot;
 }
 
+/* ---------- Live bankside pet companion (萌宠坊「立即出战陪钓/守塘」) ----------
+   Mounted after finishSpot so the GLB is never merged. Reuses one mood struct (0 GC). */
+const BANK_PET_MOOD = { trot: 0, stepPhase: 0, excite: 0, perk: 0, tilt: 0, lookYaw: 0, lookPitch: 0, pant: 0 };
+const BANK_PET_SIDE = 1.18;
+const BANK_PET_FWD = 0.38;
+let bankPet = null;
+let bankPetId = null;
+let bankPetSpot = null;
+let bankPetBiteT = 0;
+let bankPetFightT = 0;
+let bankPetBusBound = false;
+let bankLastAx = 1e9, bankLastAz = 1e9, bankLastAy = 1e9;
+let bankPetSideSign = 1;
+
+function bindBankPetMoodBus() {
+  if (bankPetBusBound) return;
+  bankPetBusBound = true;
+  bus.on('signal', (type) => {
+    if (type === 'bite' || type === 'dian' || type === 'flag') bankPetBiteT = 1.2;
+  });
+  bus.on('strike', () => { bankPetBiteT = 1.28; });
+  bus.on('hooked', () => { bankPetFightT = 9.5; bankPetBiteT = 0.45; });
+  bus.on('fish-run', () => { bankPetFightT = Math.max(bankPetFightT, 3.4); });
+  bus.on('landing', () => { bankPetFightT = Math.max(bankPetFightT, 2.2); });
+  bus.on('landed', () => { bankPetFightT = 0.55; bankPetBiteT = 0; });
+  bus.on('result', () => { bankPetFightT = 0; bankPetBiteT = 0; });
+  bus.on('pet-changed', () => { if (bankPetSpot) rebuildBanksidePet(bankPetSpot); });
+}
+
+function bankWaterY(spot, x, z) {
+  if (spot && spot.water && typeof spot.water.heightAt === 'function') {
+    const w = spot.water.heightAt(x, z, 0);
+    if (Number.isFinite(w)) return w;
+  }
+  return 0;
+}
+
+function bankGroundY(spot, x, z, fallbackY) {
+  let y = -Infinity;
+  let hasSolid = false;
+  if (spot && typeof spot.solidTopAt === 'function') {
+    const st = spot.solidTopAt(x, z);
+    if (Number.isFinite(st) && st > -1e4) { y = st; hasSolid = true; }
+  }
+  if (spot && typeof spot.heightFn === 'function') {
+    const hy = spot.heightFn(x, z);
+    if (Number.isFinite(hy) && hy > y) y = hy;
+  }
+  if (!Number.isFinite(y) || y === -Infinity) y = fallbackY;
+  const wy = bankWaterY(spot, x, z);
+  if (!hasSolid && y < wy + 0.02) y = fallbackY;
+  return y;
+}
+
+function bankIsDry(spot, x, z, gy) {
+  const wy = bankWaterY(spot, x, z);
+  if (gy > wy + 0.04) return true;
+  if (spot && typeof spot.solidTopAt === 'function') {
+    const st = spot.solidTopAt(x, z);
+    if (Number.isFinite(st) && st > wy + 0.02) return true;
+  }
+  return false;
+}
+
+const BANK_PET_CANDIDATES = [
+  [1.18, 0.32], [-1.18, 0.32],
+  [1.05, 0.22], [-1.05, 0.22],
+  [0.88, 0.16], [-0.88, 0.16],
+  [0.72, 0.08], [-0.72, 0.08],
+  [0.88, -0.18], [-0.88, -0.18],
+  [0.62, -0.28], [-0.62, -0.28]
+];
+
+function placeBanksidePet(spot) {
+  if (!bankPet || !spot || !spot.angler || !spot.root) return;
+  const ax = spot.angler.x, ay = spot.angler.y, az = spot.angler.z;
+  const lx = (spot.look && Number.isFinite(spot.look.x)) ? spot.look.x : 0;
+  const lz = (spot.look && Number.isFinite(spot.look.z)) ? spot.look.z : -1;
+  const ll = Math.hypot(lx, lz) || 1;
+  const fx = lx / ll, fz = lz / ll;
+  const rx = fz, rz = -fx;
+  const footY = ay - 1.68;
+  let bestX = ax + rx * BANK_PET_SIDE, bestZ = az + rz * BANK_PET_SIDE, bestY = footY, bestScore = -1e9, bestSide = 1;
+  for (let i = 0; i < BANK_PET_CANDIDATES.length; i++) {
+    const side = BANK_PET_CANDIDATES[i][0], fwd = BANK_PET_CANDIDATES[i][1];
+    const px = ax + rx * side + fx * fwd;
+    const pz = az + rz * side + fz * fwd;
+    const gy = bankGroundY(spot, px, pz, footY);
+    const wy = bankWaterY(spot, px, pz);
+    const dry = bankIsDry(spot, px, pz, gy);
+    if (!dry && gy <= wy + 0.01) continue;
+    const sideFit = 1 - Math.min(1, Math.abs(Math.abs(side) - 1.18) / 0.7);
+    const score = (dry ? 8 : 0) + (gy - wy) * 3.5 + sideFit * 1.4 + fwd * 0.35;
+    if (score > bestScore) {
+      bestScore = score;
+      bestX = px; bestZ = pz; bestY = gy; bestSide = side >= 0 ? 1 : -1;
+    }
+  }
+  if (bestScore < -1e8) {
+    bestX = ax + rx * 0.72; bestZ = az - fz * 0.2; bestY = footY; bestSide = 1;
+  }
+  const wyBest = bankWaterY(spot, bestX, bestZ);
+  if (bestY < wyBest + 0.03) bestY = Math.max(footY, wyBest + 0.04);
+  bestY += 0.01;
+  bankPetSideSign = bestSide;
+  const g = bankPet.group;
+  g.position.set(bestX, bestY, bestZ);
+  g.rotation.set(0, Math.atan2(fx, fz) - 0.65 * bestSide, 0);
+  bankLastAx = ax; bankLastAy = ay; bankLastAz = az;
+}
+
+function detachBanksidePet() {
+  if (bankPet && bankPet.group) disposePetInstance(bankPet.group);
+  bankPet = null;
+  bankPetId = null;
+}
+
+function rebuildBanksidePet(spot) {
+  if (!spot || !spot.root) return;
+  const wantId = getActivePetId() || 'shiba';
+  if (bankPet && bankPetId === wantId && bankPet.group && bankPet.group.parent === spot.root) {
+    placeBanksidePet(spot);
+    return;
+  }
+  detachBanksidePet();
+  bankPet = buildPet(wantId);
+  bankPetId = wantId;
+  const g = bankPet.group;
+  g.name = 'banksidePetCompanion_slimshi';
+  g.userData.keep = true;
+  g.userData.noMerge = true;
+  g.scale.setScalar(0.92);
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+      o.frustumCulled = true;
+    }
+  });
+  spot.root.add(g);
+  placeBanksidePet(spot);
+}
+
+function tickBanksidePet(spot, dt, t) {
+  if (!bankPet || !spot || !spot.angler) return;
+  const game = (typeof window !== 'undefined' && window.__fida) ? window.__fida.game : null;
+  if (game && (game.warmingCurtain || game.liveBakeActive || game.paused)) return;
+  if (game && game.view && game.view !== 'swim') {
+    if (bankPet.group) bankPet.group.visible = false;
+    return;
+  }
+  if (game && game.state === 'reveal') {
+    if (bankPet.group) bankPet.group.visible = false;
+    return;
+  }
+  if (bankPet.group && !bankPet.group.visible) bankPet.group.visible = true;
+  const ax = spot.angler.x, ay = spot.angler.y, az = spot.angler.z;
+  const moveEps = (game && game.mode && game.mode.state === 'fight') ? 0.08 : 0.012;
+  if (Math.abs(ax - bankLastAx) > moveEps || Math.abs(az - bankLastAz) > moveEps || Math.abs(ay - bankLastAy) > moveEps) {
+    placeBanksidePet(spot);
+  }
+  const d = Number.isFinite(dt) ? dt : 0.016;
+  bankPetBiteT = Math.max(0, bankPetBiteT - d);
+  bankPetFightT = Math.max(0, bankPetFightT - d);
+  let biting = bankPetBiteT > 0;
+  let fighting = bankPetFightT > 0;
+  const st = game && game.mode && game.mode.state;
+  if (st === 'fight' || st === 'landing' || st === 'netting' || st === 'hand' || st === 'tipland') fighting = true;
+  else if (st === 'bite' || st === 'take' || st === 'strike' || st === 'striking') biting = true;
+  const time = Number.isFinite(t) ? t : (game && game.time) || 0;
+  let wantPerk = 0.24 + 0.08 * Math.max(0, Math.sin(time * 0.7));
+  let wantExcite = 0.07;
+  let wantPant = 0.13;
+  let wantTrot = 0;
+  let wantTilt = Math.sin(time * 1.12) * 0.42;
+  let wantPitch = 0.10 + Math.sin(time * 0.85) * 0.04;
+  let wantYaw = Math.sin(time * 0.55) * 0.10;
+  if (biting && !fighting) {
+    wantPerk = 1.0;
+    wantExcite = 0.42;
+    wantPant = 0.22;
+    wantTilt = 0.18;
+    wantPitch = 0.22;
+  }
+  if (fighting) {
+    wantPerk = 0.92;
+    wantExcite = 0.85;
+    wantPant = 0.50;
+    wantTrot = 0.28;
+    wantTilt = Math.sin(time * 7.2) * 0.16;
+    wantPitch = 0.14;
+    BANK_PET_MOOD.stepPhase += d * 18.5;
+  }
+  const k = 1 - Math.exp(-d * 7.2);
+  BANK_PET_MOOD.perk += (wantPerk - BANK_PET_MOOD.perk) * k;
+  BANK_PET_MOOD.excite += (wantExcite - BANK_PET_MOOD.excite) * k;
+  BANK_PET_MOOD.pant += (wantPant - BANK_PET_MOOD.pant) * k;
+  BANK_PET_MOOD.trot += (wantTrot - BANK_PET_MOOD.trot) * k;
+  BANK_PET_MOOD.tilt += (wantTilt - BANK_PET_MOOD.tilt) * k;
+  BANK_PET_MOOD.lookPitch += (wantPitch - BANK_PET_MOOD.lookPitch) * k;
+  BANK_PET_MOOD.lookYaw += (wantYaw - BANK_PET_MOOD.lookYaw) * k;
+  bankPet.animate(time, BANK_PET_MOOD);
+}
+
+function attachBanksidePet(spot) {
+  if (!spot) return;
+  bindBankPetMoodBus();
+  bankPetSpot = spot;
+  if (spot._bankPetHooked_slimshi) return;
+  spot._bankPetHooked_slimshi = true;
+  const prevUp = spot.update;
+  spot.update = function banksidePetUpdate(dt, t) {
+    if (prevUp) prevUp.call(spot, dt, t);
+    const game = (typeof window !== 'undefined' && window.__fida) ? window.__fida.game : null;
+    if (game && (game.warmingCurtain || game.liveBakeActive)) return;
+    try {
+      if (bankPetSpot === spot && (!bankPet || !bankPet.group || bankPet.group.parent !== spot.root)) {
+        rebuildBanksidePet(spot);
+      }
+      tickBanksidePet(spot, dt, t);
+    } catch (_e) { /* fail-open: never stall the fishing loop */ }
+  };
+  const prevDisp = spot.dispose;
+  spot.dispose = function banksidePetDispose() {
+    if (bankPetSpot === spot) {
+      detachBanksidePet();
+      bankPetSpot = null;
+    }
+    if (prevDisp) prevDisp.call(spot);
+  };
+}
+
 /* every builder runs at the engine's quality, then through finishSpot (optimize_slimshi.js):
    merged statics, sector-split scatters with light far models, mirror layers, shadow caps */
-const finished = (build) => (ctx = {}) => { setWorldQuality(ctx.quality); return finishSpot(ensureSpotWaterBounds(build(ctx))); };
+const finished = (build) => (ctx = {}) => {
+  setWorldQuality(ctx.quality);
+  const spot = finishSpot(ensureSpotWaterBounds(build(ctx)));
+  attachBanksidePet(spot);
+  return spot;
+};
 export const SPOT_BUILDERS = {
   stream: finished(buildStream),
   ice: finished(buildIce),

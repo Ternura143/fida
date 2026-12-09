@@ -1325,6 +1325,8 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     const wy = game.water.heightAt(p.x, p.z, game.time);
     const subD = wy - p.y;
     const sizeM = f.c && f.c.lengthCm ? f.c.lengthCm / 100 : 0.35;
+    R._fishWakeCd = Math.max(0, (R._fishWakeCd || 0) - dt);
+    R._surfacePopCd = Math.max(0, (R._surfacePopCd || 0) - dt);
     if (R._fwRef === R.fish && dt > 1e-4) {
       const rvx = (p.x - R._fwX) / dt;
       const rvz = (p.z - R._fwZ) / dt;
@@ -1393,6 +1395,10 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
 
     if (!airborne && subD >= -0.05 && subD < Math.min(0.32, Math.max(0.18, sizeM * 0.52)) && Math.hypot(fvx, fvz) > 0.20) {
       if (game.fx && game.fx.fishWake) game.fx.fishWake(p.x, wy, p.z, fvx, fvz, sizeM, Math.max(0, subD));
+      if (game.water && game.water.emitWake && R._fishWakeCd <= 0) {
+        game.water.emitWake(p.x, p.z, fvx, fvz, clamp(0.20 + sizeM * 0.46, 0.20, 0.96));
+        R._fishWakeCd = 0.045 + Math.min(0.045, subD * 0.12);
+      }
     }
 
     // Subsurface Boil / Upwelling Swirl (`暗涌翻花`)
@@ -1434,6 +1440,10 @@ export function fightFeel(R, game, f, inp, dt, entry, reelRate, dragRate) {
     if (!airborne && subD < 0.12 && (f.wallowK || 0) > 0.35 && f.stamina > 0.02 && Math.random() < dt * 0.85) {
       fightSfx.thrash(Math.min(1, f.c.weightKg / 4));
       game.fx.splash(p.x, p.z, 0.28 + Math.min(1, f.c.weightKg / 4) * 0.35);
+      if (game.water && game.water.emitPop && R._surfacePopCd <= 0) {
+        game.water.emitPop(p.x, p.z, 0.10 + sizeM * 0.28);
+        R._surfacePopCd = 0.10;
+      }
     }
   }
 
@@ -2309,6 +2319,11 @@ export function createTai(game) {
   R.restSegs = clamp(R.tune().diao || 2, 0, 8);
   R.sens = () => { const t = R.tune(); return clamp(1 + (t.tiao - t.diao) * 0.12, 0.7, 1.6); };
   R.floatDy = 0;           // how far the float is pulled down (+) or lifted (-) by the fish, in metres
+  R.floatHeave = 0;
+  R.floatHeaveV = 0;
+  R.floatTheta = 1.35;
+  R.floatThetaV = 0;
+  R.mainlineExtra = 0.06;
   R.lie = 1;               // 1 = float lying flat on landing, 0 = standing
   R.signal = null;         // current signal { type, t0, dur, window }
   R.schedule = [];         // upcoming signals for the fish at the bait
@@ -2327,7 +2342,7 @@ export function createTai(game) {
     R.state = 'ready';
     R.restSegs = clamp(R.tune().diao || 2, 0, 8);
     R.pitch = 0.28; R.liftT = 0; R.obsLift = 0;
-    R.schedule = []; R.signal = null; R.floatDy = 0; R.dflyDy = 0; R._dflyWasOn = false; R.biteNod = 0; R.lie = 1;
+    R.schedule = []; R.signal = null; R.floatDy = 0; R.floatHeave = 0; R.floatHeaveV = 0; R.floatTheta = 1.35; R.floatThetaV = 0; R.mainlineExtra = 0.06; R.dflyDy = 0; R._dflyWasOn = false; R.biteNod = 0; R.lie = 1;
     line.length = 0.68;
     line.pinEnd = true;
     if (!R.rigInit) { R.rigInit = true; R.rigPlace = true; }
@@ -2599,6 +2614,17 @@ export function createTai(game) {
     }
   }
 
+  function taiSettleTargets(settleT, segH, curMag) {
+    const rightK = smooth(0.10, 0.52, settleT);
+    const standTheta = lerp(1.35, 0.03 + curMag * 0.12, rightK);
+    const waistLift = -segH * 1.05 * smooth(0.10, 0.32, settleT) * (1 - smooth(0.62, 0.98, settleT));
+    const baitSink = segH * 0.42 * smooth(0.72, 1.55, settleT);
+    return {
+      theta: clamp(standTheta, 0.02, 1.35),
+      heave: waistLift + baitSink
+    };
+  }
+
   R.update = (dt, inp) => {
     R.t += dt;
     if (R.rod) R.rod.tremble = 0;
@@ -2719,6 +2745,7 @@ export function createTai(game) {
       if (u >= 1) {
         R.floatPos.set(R.castTo.x, R.castTo.y, R.castTo.z);
         R.state = 'settling'; R.settleT = 0; R.lie = 1;
+        R.floatHeave = 0; R.floatHeaveV = 0; R.floatDy = 0; R.floatTheta = 1.35; R.floatThetaV = 0;
         hookPhys.reset();
         // Scale tai water entry by hook/bait size (#1 sode bloodworm ~1.1g pinpoint 0.22 vs #12 big dough/live ~14g)
         const taiHook = hookFor('tai');
@@ -2771,8 +2798,6 @@ export function createTai(game) {
       if (inp.pressed) { R.strike(); }
       R.settleT = (R.settleT || 0) + dt;
       updateApproacher(dt);
-      // the shot sinks and stands the float up, then it settles to its segments
-      R.lie = damp(R.lie, R.settleT > 0.35 ? 0 : 1, 4.5, dt);
       if (R.state === 'settling' && R.settleT > 1.6) { R.state = 'waiting'; R.nextBiteIn = nextBiteDelay(); }
 
       // True hydrological float drift: stream riffles, coastal surge & ditch slow flow push the float
@@ -2820,6 +2845,11 @@ export function createTai(game) {
           }
           if (R.signal.type === 'hei' || R.signal.type === 'zou') rod.tremble = Math.max(rod.tremble || 0, 0.48);
           dy = signalOffset(R.signal, clamp(u, 0, 1));
+          if (R.pending && R.pending.kind === 'fish') {
+            const biteLn = Math.log1p(Math.max(0.08, R.pending.weightKg || 0.25));
+            if (R.signal.type === 'song') dy -= float.segH * clamp(0.55 + biteLn * 0.42, 0.55, 2.8);
+            if (R.signal.type === 'hei') dy += float.segH * clamp(0.22 + biteLn * 0.24, 0.22, 1.05);
+          }
           // Ditch veteran wary mouths ("老滑口"): crisp half-eye micro-dips
           if (spot.id === 'ditch' && R.signal.type === 'dun') dy *= 0.68;
           // the tune changes how clearly each signal shows
@@ -2881,10 +2911,26 @@ export function createTai(game) {
       }
       R.biteNod = Math.max(0, (R.biteNod || 0) - dt * 2.8);
       if (spot.clampInWater) spot.clampInWater(R.floatPos, 0.24);
-      R.floatDy = damp(R.floatDy, dy, 30, dt);
+      const curMag = Math.hypot(taiHydro.currentX, taiHydro.currentZ);
       const wy = water.heightAt(R.floatPos.x, R.floatPos.z, game.time);
       const restTop = R.restSegs * float.segH;
       const standTop = lerp(restTop, -0.02, 0);      // tip height above water when standing
+      const settleHydro = taiSettleTargets(R.settleT || 0, float.segH, curMag);
+      const heaveTarget = dy + settleHydro.heave;
+      const effMass = 1.12 + realDPre * 0.22 + curMag * 0.55;
+      const heaveK = R.signal ? 58 : 34;
+      const heaveC = R.signal && (R.signal.type === 'hei' || R.signal.type === 'song') ? 10.2 : 8.2;
+      const heaveAcc = (heaveTarget - (R.floatHeave || 0)) * heaveK - (R.floatHeaveV || 0) * heaveC;
+      R.floatHeaveV = clamp((R.floatHeaveV || 0) + (heaveAcc * dt) / effMass, -1.05, 1.05);
+      R.floatHeave = clamp((R.floatHeave || 0) + R.floatHeaveV * dt, -float.segH * 3.3, FLOAT.tail + 0.08);
+      R.floatDy = R.floatHeave;
+      let thetaTarget = settleHydro.theta + Math.abs(R.floatHeaveV || 0) * 0.10 + curMag * (0.10 - anchorHold * 0.05);
+      if (R.signal && R.signal.type === 'hei') thetaTarget *= 0.62;
+      if (R.signal && R.signal.type === 'song') thetaTarget += 0.08;
+      const thetaAcc = (clamp(thetaTarget, 0.02, 1.35) - (R.floatTheta || 1.35)) * 42 - (R.floatThetaV || 0) * 9.8 + clamp((R.floatHeaveV || 0) * 0.65, -0.25, 0.25);
+      R.floatThetaV = clamp((R.floatThetaV || 0) + thetaAcc * dt, -4.8, 4.8);
+      R.floatTheta = clamp((R.floatTheta || 1.35) + R.floatThetaV * dt, 0.02, 1.35);
+      R.lie = clamp(R.floatTheta / 1.35, 0, 1);
       const yJoint = wy + standTop - FLOAT.tail - R.floatDy;
       const pos = V[7].set(R.floatPos.x, lerp(yJoint, wy + 0.004, R.lie), R.floatPos.z);
       float.group.position.copy(pos);
@@ -2902,7 +2948,9 @@ export function createTai(game) {
       const overDepth = Math.max(0, tunedD - realD);
       const effD = Math.min(realD, tunedD);
       R.lineMode = 'set';
-      R.lineSet = Math.max(0.3, lineLen - Math.max(0.1, (yJoint - FLOAT.body - FLOAT.foot) - (wy - effD + 0.015)));
+      const sagExtraTarget = 0.028 + effD * 0.020 + (1 - anchorHold) * 0.052 + curMag * 0.075 + Math.abs(R.floatHeaveV || 0) * 0.025;
+      R.mainlineExtra = damp(R.mainlineExtra || 0.06, clamp(sagExtraTarget, 0.02, 0.22), anchorHold > 0.65 ? 4.5 : 2.8, dt);
+      R.lineSet = Math.max(0.3, lineLen - Math.max(0.1, (yJoint - FLOAT.body - FLOAT.foot) - (wy - effD + 0.015)) + R.mainlineExtra);
       // the baits lie on the bottom (or hang just off it) a little toward the angler
       const toTip = V[10].subVectors(tip, pos).setY(0).normalize();
       const hookA = V[11].set(pos.x, wy - tunedD + 0.016, pos.z).addScaledVector(toTip, 0.12 + Math.min(0.14, overDepth * 0.45));
@@ -3807,6 +3855,8 @@ export function createLureMode(game) {
         if (lureDef.id === 'popper') {
           // Topwater popper: speed-scaled chug ring (0.55–1.35) + forward water droplets
           const popTwSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
+          if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.42 + popTwSpd * 0.28, 0.42, 1.18));
+          if (water.emitPop) water.emitPop(R.lurePos.x + toTip.x * 0.05, R.lurePos.z + toTip.z * 0.05, clamp(0.14 + popTwSpd * 0.05, 0.14, 0.26));
           water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.48 + popTwSpd * 0.42, 0.52, 1.42));
           const wyPop = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
           const baseAng = Math.atan2(toTip.z, toTip.x);
@@ -3927,9 +3977,11 @@ export function createLureMode(game) {
       const wy = water.heightAt(R.lurePos.x, R.lurePos.z, game.time);
       R.lurePos.y = Math.max(wy - bottom + 0.025, wy - R.depth - (lureDef.id === 'popper' ? -0.005 : 0.02));
       if (lureDef.id === 'popper' && vmag > 0.06 && Math.random() < dt * 7) {
+        if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.16 + vmag * 0.18, 0.16, 0.78));
         water.addRipple(R.lurePos.x, R.lurePos.z, clamp(0.18 + vmag * 0.62, 0.18, 1.55));
       }
       if (vmag > 0.14 && (lureDef.id === 'popper' || (R.depth || 0) < 0.26)) {
+        if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.16 + vmag * 0.22, 0.16, 0.92));
         if (fx.lureTrail) fx.lureTrail(R.lurePos.x, wy, R.lurePos.z, R.lureVel.x, R.lureVel.z, lureDef.id, R.depth || 0);
       }
       // line out changes only with the reel

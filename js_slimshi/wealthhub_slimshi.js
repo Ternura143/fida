@@ -217,7 +217,7 @@ function ensureWealthStyles() {
       margin:4px 0 0;font-size:13px;line-height:1.55;color:var(--ink-2,#244562);
     }
     #wealth-hub-slimshi .wh-banner{
-      position:sticky;top:0;z-index:3;
+      position:relative;
       display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;
       padding:10px;border-radius:18px;
       background:

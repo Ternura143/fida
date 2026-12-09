@@ -13,7 +13,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { tex, clamp, lerp, rand, bus } from './core_slimshi.js';
 import { applyCustomMap, customCutoutAlphaTex, customTexRecord } from './customtex_slimshi.js';
 import { buildFish } from './fish_slimshi.js';
-import { buildShiba } from './critters_slimshi.js';
+import { buildShiba, disposePetInstance } from './critters_slimshi.js';
 import { getActivePetId } from './profile_slimshi.js';
 import { bladeClump, foliageMaterial, scatterInstances, rockGeometry, rockMaterial, SHARED } from './nature_slimshi.js';
 import { SPECIES } from './content_slimshi.js';
@@ -21,6 +21,7 @@ import { woodMat, disposeTree } from './props_slimshi.js';
 
 const TANK = { w: 4.15, h: 1.32, d: 1.38, y: 0.82 };
 const POND = { rx: 3.15, rz: 2.15, yTop: 0.76, depth: 2.55 };
+const PET_PATIO_Y = POND.yTop;
 const pondFishYLo = () => Math.max(POND.yTop - 1.05, POND.yTop - POND.depth + 0.28);
 const pondFishYHi = () => POND.yTop - 0.18;
 const pondFeedFloorY = () => Math.max(POND.yTop - 1.12, POND.yTop - POND.depth + 0.16);
@@ -1786,7 +1787,7 @@ export function createAquarium(engine) {
       shibaCtrl.yaw = 1.18;
       const sx = Math.cos(SHIBA_HOME_ANG) * SHIBA_RX * 1.03;
       const sz = Math.sin(SHIBA_HOME_ANG) * SHIBA_RZ * 1.03;
-      aq.shiba.group.position.set(sx, POND.yTop, sz);
+      aq.shiba.group.position.set(sx, PET_PATIO_Y, sz);
       aq.shiba.group.rotation.y = shibaCtrl.yaw;
     } else {
       shibaCtrl.mode = 'idle';
@@ -2103,17 +2104,7 @@ export function createAquarium(engine) {
 
   function disposeAqPetCache() {
     if (!aqShibaCached) return;
-    const grp = aqShibaCached.group;
-    if (grp && grp.parent) grp.parent.remove(grp);
-    if (grp) {
-      grp.traverse((o) => {
-        if (!o.isMesh) return;
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const mt of mats) {
-          if (mt && !mt.userData?.shared && mt.dispose) mt.dispose();
-        }
-      });
-    }
+    disposePetInstance(aqShibaCached.group);
     aqShibaCached = null;
     aq.shiba = null;
     aqPetCachedId = null;
@@ -2135,21 +2126,15 @@ export function createAquarium(engine) {
   }
 
   aq.refreshPet = () => {
-    const wantVisible = !!(aq.shiba && aq.shiba.group && aq.shiba.group.visible) || aq.sceneMode === 'pond';
+    const wantVisible = true;
     const pos = aq.shiba && aq.shiba.group ? aq.shiba.group.position.clone() : null;
     const rotY = aq.shiba && aq.shiba.group ? aq.shiba.group.rotation.y : null;
-    const hasAdopted = (aq.allItems || []).some((c) => c && c.kind === 'shiba');
-    const show = aq.sceneMode === 'pond' || hasAdopted;
     disposeAqPetCache();
-    if (!show) return null;
-    spawnAqPet(wantVisible || show);
+    spawnAqPet(wantVisible);
     if (pos) aq.shiba.group.position.copy(pos);
     if (rotY != null) aq.shiba.group.rotation.y = rotY;
-    aq.shiba.group.visible = show;
-    if (aq.sceneMode === 'tank' && !hasAdopted) {
-      aq.shiba.group.visible = false;
-      aq.shiba = null;
-    }
+    aq.shiba.group.visible = true;
+    syncShibaHomePose(aq.sceneMode === 'pond');
     return aq.shiba;
   };
   bus.on('pet-changed', () => { if (aq.refreshPet) aq.refreshPet(); });
@@ -2379,14 +2364,12 @@ export function createAquarium(engine) {
       window.__FIDA_FAST_TEST__ || (window.location && /[?&](manual|probe)\b/.test(window.location.search || ''))
     );
 
-    let hasAdoptedShiba = false;
     let selectedCount = 0;
     let coldBuiltThisFrame = 0;
     const seenWarmLooks = new Set();
     for (const c of (aq.allItems || [])) {
       if (!c) continue;
       if (c.kind === 'shiba') {
-        hasAdoptedShiba = true;
         continue;
       }
       if (c.kind !== 'fish' || !SPECIES[c.id]) continue;
@@ -2407,13 +2390,10 @@ export function createAquarium(engine) {
       }
     }
 
-    // Courtyard pond always features the resident Shiba companion on the stone bank;
-    // indoor gallery also hosts Shiba if the player adopted one from the sea.
+    // Courtyard pond + indoor gallery always host the active 萌宠坊 companion (hot-swaps on pet-changed).
     pendingShibaSpawn = false;
-    if (!wantGuarded || hasAdoptedShiba) {
-      spawnAqPet(true);
-      syncShibaHomePose(!wantGuarded);
-    }
+    spawnAqPet(true);
+    syncShibaHomePose(!wantGuarded);
     refreshChampionAuraAfterSpawn();
   }
 
@@ -2824,7 +2804,7 @@ export function createAquarium(engine) {
 
       const sx = Math.cos(shibaCtrl.curAng) * SHIBA_RX * shibaCtrl.curRadMul;
       const sz = Math.sin(shibaCtrl.curAng) * SHIBA_RZ * shibaCtrl.curRadMul;
-      aq.shiba.group.position.set(sx, POND.yTop, sz);
+      aq.shiba.group.position.set(sx, PET_PATIO_Y, sz);
       aq.shiba.group.rotation.y = shibaCtrl.yaw;
     } else {
       // Indoor gallery companion: perks up, tilts head & wags tail toward the giant tank on feeding/focus

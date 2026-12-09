@@ -208,6 +208,10 @@ export function preloadPetGlb(id) {
         o.castShadow = true;
         o.receiveShadow = true;
         o.frustumCulled = false;
+        if (o.geometry) {
+          o.geometry.userData = o.geometry.userData || {};
+          o.geometry.userData.shared = true;
+        }
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
           if (!m) continue;
@@ -241,16 +245,44 @@ function makeDummy(name) {
   return g;
 }
 
+let PROXY_GEO = null;
+let PROXY_MAT = null;
 function makeProxy() {
   const g = new THREE.Group();
   g.name = 'pet_proxy';
-  const mat = new THREE.MeshBasicMaterial({ visible: false, transparent: true, opacity: 0, depthWrite: false });
-  mat.userData.shared = true;
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.44, 0.34), mat);
+  if (!PROXY_GEO) {
+    PROXY_GEO = new THREE.BoxGeometry(0.26, 0.44, 0.34);
+    PROXY_GEO.userData.shared = true;
+  }
+  if (!PROXY_MAT) {
+    PROXY_MAT = new THREE.MeshBasicMaterial({ visible: false, transparent: true, opacity: 0, depthWrite: false });
+    PROXY_MAT.userData.shared = true;
+  }
+  const hull = new THREE.Mesh(PROXY_GEO, PROXY_MAT);
   hull.position.y = 0.22;
   hull.name = 'pet_proxy_hull';
   g.add(hull);
   return g;
+}
+
+/** Drop a cloned pet instance without disposing the shared GLB template. */
+export function disposePetInstance(group) {
+  if (!group) return;
+  if (group.parent) group.parent.remove(group);
+  const seenGeo = new Set();
+  const seenMat = new Set();
+  group.traverse((o) => {
+    if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared) && !seenGeo.has(o.geometry)) {
+      seenGeo.add(o.geometry);
+      o.geometry.dispose();
+    }
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    for (const m of mats) {
+      if (!m || seenMat.has(m) || (m.userData && m.userData.shared)) continue;
+      seenMat.add(m);
+      if (m.dispose) m.dispose();
+    }
+  });
 }
 
 function groundGroup(root) {
@@ -281,8 +313,7 @@ export function buildPet(petId) {
   head.add(ears[0], ears[1]);
   bodyPivot.add(head, tailPivot, frontLegs[0], frontLegs[1], hindLegs[0], hindLegs[1]);
 
-  let proxy = makeProxy();
-  bodyPivot.add(proxy);
+  let proxy = null;
   let mounted = false;
   const anim = { head, tail: tailPivot };
 
@@ -302,7 +333,11 @@ export function buildPet(petId) {
   };
 
   if (glbReady.has(id)) applyTemplate(glbReady.get(id));
-  else preloadPetGlb(id).then(applyTemplate).catch(() => {});
+  else {
+    proxy = makeProxy();
+    bodyPivot.add(proxy);
+    preloadPetGlb(id).then(applyTemplate).catch(() => {});
+  }
 
   return {
     group: g, bodyPivot, head, tail, tailPivot, tongue, ears, frontLegs, hindLegs,

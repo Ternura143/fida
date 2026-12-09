@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp, damp, V } from './core_slimshi.js';
-import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
+import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex, packKSiliconeNetCutoutTex, packKSiliconeNetNormalTex } from './customtex_slimshi.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
@@ -1659,28 +1659,160 @@ export function hookBait(kind) {
   return g;
 }
 
-/* ---------- landing net ---------- */
+/* ---------- landing net (Silicone Cradle — rod-grade CNC / 3K carbon) ---------- */
 
-export function landingNet() {
-  const g = new THREE.Group();
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 2.6, 10), MAT.carbon());
-  handle.position.z = 1.3; handle.rotation.x = Math.PI / 2;
-  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.006, 8, 40), MAT.gunmetal());
-  hoop.rotation.x = Math.PI / 2;
-  const netGeo = new THREE.SphereGeometry(0.24, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
-  netGeo.scale(1, 1.4, 1);
-  const t = customCutoutAlphaTex('net_rubber_mesh_closeup', {
-    size: 512, low: 10, high: 54, chromaWeight: 0.55, feather: 1, clampEdge: false, repeat: [10, 4]
+const landGeoCache = new Map();
+function landGeo(key, make) {
+  if (!landGeoCache.has(key)) {
+    const g = make();
+    g.userData.shared = true;
+    landGeoCache.set(key, g);
+  }
+  return landGeoCache.get(key);
+}
+
+let landMatsCache = null;
+function landMats() {
+  if (landMatsCache) return landMatsCache;
+  const carbon = new THREE.MeshPhysicalMaterial({
+    color: 0x1a1e22, roughness: 0.28, metalness: 0.38, clearcoat: 1, clearcoatRoughness: 0.08
   });
-  const net = new THREE.Mesh(netGeo, new THREE.MeshStandardMaterial({
-    map: t, transparent: true, opacity: 0.88, alphaTest: 0.12, depthWrite: false, side: THREE.DoubleSide, roughness: 0.64
-  }));
-  g.add(handle, hoop, net);
+  carbon.userData.shared = true;
+  applyOptionalCustomStem(carbon, 'map', 'carbon_3k_twill', {
+    repeat: [1.6, 14], srgb: true, onApply: (mt) => { mt.color.setHex(0xd8dce0); }
+  });
+  applyOptionalCustomStem(carbon, 'bumpMap', 'carbon_3k_twill', {
+    repeat: [1.6, 14], srgb: false, onApply: (mt) => { mt.bumpScale = 0.00055; }
+  });
+  const yoke = new THREE.MeshPhysicalMaterial({
+    color: 0x2a3238, metalness: 0.92, roughness: 0.22, clearcoat: 0.72, clearcoatRoughness: 0.12
+  });
+  yoke.userData.shared = true;
+  applyOptionalCustomStem(yoke, 'map', 'metal_cnc_anodized', {
+    repeat: [1.4, 1.4], srgb: true, onApply: (mt) => { mt.color.setHex(0xc8d0d6); }
+  });
+  const rim = new THREE.MeshPhysicalMaterial({
+    color: 0x8aa0b0, metalness: 0.94, roughness: 0.16, clearcoat: 0.55, clearcoatRoughness: 0.10
+  });
+  rim.userData.shared = true;
+  const grip = new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.86, metalness: 0.08 });
+  grip.userData.shared = true;
+  applyCustomMap(grip, 'bumpMap', 'harpoon_shaft_grip_cord_wrap_slimshi.jpg', {
+    repeat: [3, 6], srgb: false, onApply: (mt) => { mt.bumpScale = 0.0022; }
+  });
+  const bagMap = packKSiliconeNetCutoutTex({
+    size: 512, low: 8, high: 36, chromaWeight: 0.45, feather: 1, clampEdge: false, repeat: [8, 5]
+  });
+  bagMap.wrapS = bagMap.wrapT = THREE.RepeatWrapping;
+  const bagNorm = packKSiliconeNetNormalTex({ repeat: [8, 5], clampEdge: false });
+  const bag = new THREE.MeshPhysicalMaterial({
+    map: bagMap, normalMap: bagNorm, normalScale: new THREE.Vector2(0.78, 0.78),
+    color: 0xe8f2f4, transparent: true, opacity: 0.78, alphaTest: 0.18,
+    depthWrite: false, side: THREE.DoubleSide, roughness: 0.22, metalness: 0.04,
+    transmission: 0.22, thickness: 0.004, ior: 1.41
+  });
+  bag.userData.shared = true;
+  const steel = new THREE.MeshPhysicalMaterial({
+    color: 0xd8dee4, metalness: 1, roughness: 0.18, clearcoat: 0.4, clearcoatRoughness: 0.12
+  });
+  steel.userData.shared = true;
+  const butt = new THREE.MeshPhysicalMaterial({
+    color: 0x3a444c, metalness: 0.9, roughness: 0.24, clearcoat: 0.55
+  });
+  butt.userData.shared = true;
+  landMatsCache = { carbon, yoke, rim, grip, bag, steel, butt };
+  return landMatsCache;
+}
+
+export function createNet() {
+  const g = new THREE.Group();
+  g.name = 'siliconeCradleNet_slimshi';
+  const M = landMats();
+  const HANDLE = 1.62;
+  const handle = new THREE.Mesh(landGeo('net-blank', () => {
+    const pts = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
+      pts.push(new THREE.Vector2(lerp(0.0114, 0.0156, Math.pow(t, 0.72)), t * HANDLE));
+    }
+    const geo = new THREE.LatheGeometry(pts, 22);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.carbon);
+  g.add(handle);
+  const grip = new THREE.Mesh(landGeo('net-grip', () => {
+    const geo = new THREE.CylinderGeometry(0.0192, 0.0184, 0.28, 22);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.grip);
+  grip.position.z = HANDLE - 0.22;
+  const grip2 = new THREE.Mesh(landGeo('net-grip2', () => {
+    const geo = new THREE.CylinderGeometry(0.0176, 0.0168, 0.16, 20);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.grip);
+  grip2.position.z = 0.42;
+  g.add(grip, grip2);
+  const cap = new THREE.Mesh(landGeo('net-butt', () => {
+    const geo = new THREE.CylinderGeometry(0.0202, 0.0188, 0.028, 20);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.butt);
+  cap.position.z = HANDLE - 0.012;
+  const dome = new THREE.Mesh(landGeo('net-dome', () => {
+    const geo = new THREE.SphereGeometry(0.0196, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }), M.butt);
+  dome.position.z = HANDLE + 0.002;
+  g.add(cap, dome);
+  // CNC anodized Y-yoke spreader with hex bolts
+  const yoke = new THREE.Mesh(landGeo('net-yoke', () => new THREE.BoxGeometry(0.046, 0.028, 0.055)), M.yoke);
+  yoke.position.z = -0.008;
+  g.add(yoke);
+  const yokeArmGeo = landGeo('net-yoke-arm', () => new THREE.BoxGeometry(0.012, 0.016, 0.042));
+  for (const sd of [-1, 1]) {
+    const arm = new THREE.Mesh(yokeArmGeo, M.yoke);
+    arm.position.set(sd * 0.022, 0, -0.028);
+    arm.rotation.y = sd * 0.38;
+    g.add(arm);
+  }
+  const boltGeo = landGeo('net-hex', () => new THREE.CylinderGeometry(0.0036, 0.0036, 0.012, 6));
+  for (const sd of [-1, 1]) {
+    const bolt = new THREE.Mesh(boltGeo, M.steel);
+    bolt.rotation.z = Math.PI / 2;
+    bolt.position.set(sd * 0.018, 0.006, 0.004);
+    g.add(bolt);
+  }
+  // Teardrop anodized aluminum hoop
+  const hoopPts = [];
+  const HN = 48;
+  for (let i = 0; i <= HN; i++) {
+    const th = (i / HN) * Math.PI * 2;
+    const f = Math.pow(Math.abs(Math.sin(th / 2)), 0.42);
+    hoopPts.push(new THREE.Vector3(Math.sin(th) * 0.21 * f, 0, -0.22 * (1 - Math.cos(th))));
+  }
+  const hoop = new THREE.Mesh(landGeo('net-hoop', () => {
+    const curve = new THREE.CatmullRomCurve3(hoopPts, true, 'centripetal');
+    return new THREE.TubeGeometry(curve, 96, 0.0064, 10, true);
+  }), M.rim);
+  hoop.position.z = -0.04;
+  g.add(hoop);
+  const netGeo = landGeo('net-bag', () => {
+    const geo = new THREE.SphereGeometry(0.205, 28, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+    geo.scale(1.02, 1.48, 1.12);
+    return geo;
+  });
+  const net = new THREE.Mesh(netGeo, M.bag);
+  net.position.set(0, -0.02, -0.26);
+  g.add(net);
   g.traverse((o) => { if (o.isMesh && o !== net) o.castShadow = true; });
   net.castShadow = false;
   net.receiveShadow = false;
   return { group: g, hoop, net };
 }
+
+export function landingNet() { return createNet(); }
 
 /* ---------- the scale (Opus 标准秤) ---------- */
 

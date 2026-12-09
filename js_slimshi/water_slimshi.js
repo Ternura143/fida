@@ -108,6 +108,41 @@ function pushRippleSlot(ripples, now, x, z, strength = 1, delay = 0, maxAge = 4.
   ripples[bestIdx].set(x, z, now + dly, s);
 }
 
+function emitWakeRings(ripples, now, x, z, vx = 0, vz = 0, strength = 1, maxAge = 4.0, decay = 1.1) {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const sp = Math.hypot(vx, vz);
+  const s = clamp(strength, 0.05, 2.35);
+  if (sp < 0.045) {
+    pushRippleSlot(ripples, now, x, z, s * 0.55, 0, maxAge, decay);
+    return;
+  }
+  const inv = 1 / sp;
+  const dx = vx * inv;
+  const dz = vz * inv;
+  const sx = -dz;
+  const sz = dx;
+  const tail = clamp(0.08 + sp * 0.11, 0.08, 0.54);
+  const spread = clamp(0.032 + sp * 0.038, 0.032, 0.22);
+  const lead = clamp(0.02 + sp * 0.028, 0.02, 0.14);
+  const wakeAge = maxAge * 0.92;
+  const wakeDecay = decay * 1.06;
+  pushRippleSlot(ripples, now, x - dx * tail * 0.16, z - dz * tail * 0.16, s * 0.88, 0.0, wakeAge, wakeDecay);
+  pushRippleSlot(ripples, now, x - dx * tail * 0.38 + sx * spread, z - dz * tail * 0.38 + sz * spread, s * 0.78, 0.024, wakeAge, wakeDecay);
+  pushRippleSlot(ripples, now, x - dx * tail * 0.38 - sx * spread, z - dz * tail * 0.38 - sz * spread, s * 0.78, 0.024, wakeAge, wakeDecay);
+  pushRippleSlot(ripples, now, x - dx * tail * 0.68 + sx * spread * 1.42, z - dz * tail * 0.68 + sz * spread * 1.42, s * 0.60, 0.052, wakeAge, wakeDecay);
+  pushRippleSlot(ripples, now, x - dx * tail * 0.68 - sx * spread * 1.42, z - dz * tail * 0.68 - sz * spread * 1.42, s * 0.60, 0.052, wakeAge, wakeDecay);
+  pushRippleSlot(ripples, now, x + dx * lead, z + dz * lead, s * 0.28, 0.010, wakeAge * 0.75, wakeDecay * 1.1);
+}
+
+function emitPopRings(ripples, now, x, z, radius = 0.24, maxAge = 4.0, decay = 1.1) {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const r = clamp(radius, 0.06, 1.4);
+  const s = clamp(0.26 + r * 2.1, 0.22, 2.4);
+  pushRippleSlot(ripples, now, x, z, s * 0.64, 0.0, maxAge * 0.78, decay * 1.18);
+  pushRippleSlot(ripples, now, x, z, s, 0.032, maxAge, decay);
+  pushRippleSlot(ripples, now, x, z, s * 0.56, 0.070, maxAge * 0.86, decay * 1.12);
+}
+
 /* ---------- planar reflection (same maths as three's Reflector) ---------- */
 
 function createMirror(level) {
@@ -591,6 +626,12 @@ export function createPond(opts = {}) {
     },
     addRipple(x, z, strength = 1, delay = 0) {
       pushRippleSlot(ripples, uniforms.uTime.value, x, z, strength, delay, 4.2, 1.05);
+    },
+    emitWake(x, z, vx = 0, vz = 0, strength = 1) {
+      emitWakeRings(ripples, uniforms.uTime.value, x, z, vx, vz, strength, 4.2, 1.05);
+    },
+    emitPop(x, z, radius = 0.24) {
+      emitPopRings(ripples, uniforms.uTime.value, x, z, radius, 4.2, 1.05);
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;
@@ -1152,6 +1193,12 @@ export function createOcean(opts = {}) {
     },
     addRipple(x, z, strength = 1, delay = 0) {
       pushRippleSlot(ripples, uniforms.uTime.value, x, z, strength, delay, 3.2, 1.35);
+    },
+    emitWake(x, z, vx = 0, vz = 0, strength = 1) {
+      emitWakeRings(ripples, uniforms.uTime.value, x, z, vx, vz, strength, 3.2, 1.35);
+    },
+    emitPop(x, z, radius = 0.24) {
+      emitPopRings(ripples, uniforms.uTime.value, x, z, radius, 3.2, 1.35);
     },
     update(dt, time, ctx) {
       uniforms.uTime.value = time;

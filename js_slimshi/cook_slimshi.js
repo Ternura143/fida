@@ -596,22 +596,36 @@ function mat(name) {
       break;
     }
     case 'qinghuaPlatter': {
-      m = new THREE.MeshPhysicalMaterial({ color: 0xe6e3dc, roughness: 0.2, metalness: 0, clearcoat: 0.96, clearcoatRoughness: 0.045, envMapIntensity: 0.8 });
-      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf5f4ee); } });
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xe6e3dc, roughness: 0.14, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.032,
+        envMapIntensity: 0.98, sheen: 0.22, sheenColor: new THREE.Color(0xe8eef4)
+      });
+      applyCustomMap(m, 'map', 'plate_qinghua_slimshi.jpg', { repeat: [1, 1], srgb: true, clampEdge: true, onApply: (mt) => { mt.color.setHex(0xf7f6f1); } });
       break;
     }
     case 'ceramicCream': {
       // Song Dynasty Longquan celadon ice-crackle glaze (seamless MirroredRepeatWrapping -> zero lathe seam!)
-      m = new THREE.MeshPhysicalMaterial({ color: 0xcfe0d2, roughness: 0.16, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 0.95, sheen: 0.15, sheenColor: new THREE.Color(0xdcf0e4) });
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xcfe0d2, roughness: 0.11, metalness: 0, clearcoat: 1.0, clearcoatRoughness: 0.022,
+        envMapIntensity: 1.12, sheen: 0.42, sheenColor: new THREE.Color(0xd8f0e2), sheenRoughness: 0.28,
+        iridescence: 0.28, iridescenceIOR: 1.42, iridescenceThicknessRange: [180, 420]
+      });
       applyCustomMap(m, 'map', 'ceramic_soup_bowl_glaze_slimshi.jpg', {
         repeat: [2, 1], srgb: true,
         wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping,
-        onApply: (mt) => { mt.color.setHex(0xedf4ec); }
+        onApply: (mt) => { mt.color.setHex(0xf0f7ef); }
       });
       applyCustomMap(m, 'bumpMap', 'ceramic_soup_bowl_glaze_slimshi.jpg', {
         repeat: [2, 1], srgb: false,
         wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping,
-        onApply: (mt) => { mt.bumpScale = 0.0003; }
+        onApply: (mt) => { mt.bumpScale = 0.00022; }
+      });
+      break;
+    }
+    case 'rimGold': {
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xe2c16a, metalness: 1.0, roughness: 0.16, clearcoat: 0.82, clearcoatRoughness: 0.06,
+        envMapIntensity: 1.15
       });
       break;
     }
@@ -628,14 +642,28 @@ function mat(name) {
     case 'copper': m = new THREE.MeshStandardMaterial({ color: 0xb8734a, roughness: 0.32, metalness: 1.0 }); break;
     case 'brass': m = new THREE.MeshStandardMaterial({ color: 0xb99a5a, roughness: 0.3, metalness: 1.0 }); break;
     case 'blade': {
-      m = new THREE.MeshPhysicalMaterial({ color: 0xdce2e8, roughness: 0.12, metalness: 1.0, clearcoat: 0.45, clearcoatRoughness: 0.08 });
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xdce2e8, roughness: 0.09, metalness: 1.0, clearcoat: 0.62, clearcoatRoughness: 0.05,
+        envMapIntensity: 1.08
+      });
       applyOptionalCustomStem(m, 'map', 'blade_damascus_forged_steel', {
-        repeat: [2.2, 1.0], srgb: true,
-        onApply: (mt) => { mt.color.setHex(0xe8eef2); }
+        repeat: [2.6, 1.0], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xf0f4f8); }
       });
       applyOptionalCustomStem(m, 'bumpMap', 'blade_damascus_forged_steel', {
-        repeat: [2.2, 1.0], srgb: false,
-        onApply: (mt) => { mt.bumpScale = 0.00035; }
+        repeat: [2.6, 1.0], srgb: false,
+        onApply: (mt) => { mt.bumpScale = 0.00048; }
+      });
+      break;
+    }
+    case 'bladeSpine': {
+      m = new THREE.MeshPhysicalMaterial({
+        color: 0xe8eef4, roughness: 0.06, metalness: 1.0, clearcoat: 0.78, clearcoatRoughness: 0.035,
+        envMapIntensity: 1.2
+      });
+      applyOptionalCustomStem(m, 'map', 'blade_damascus_forged_steel', {
+        repeat: [3.2, 0.35], srgb: true,
+        onApply: (mt) => { mt.color.setHex(0xf6f8fb); }
       });
       break;
     }
@@ -971,6 +999,16 @@ function chefKnife() {
   edge.position.set(0.098, 0.0035, 0);
   edge.rotation.z = 0.008;
   g.add(edge);
+  // Damascus spine chamfer: a bright steel-grain facet along the top of the blade
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.188, 0.00105, 0.0034), mat('bladeSpine'));
+  spine.position.set(0.094, 0.0502, 0);
+  spine.rotation.z = -0.012;
+  spine.castShadow = false;
+  g.add(spine);
+  const spineBevel = new THREE.Mesh(new THREE.BoxGeometry(0.176, 0.00055, 0.0022), mat('bladeSpine'));
+  spineBevel.position.set(0.090, 0.0494, 0);
+  spineBevel.rotation.z = 0.22;
+  g.add(spineBevel);
   /* the handle runs in line with the spine, not the middle of the blade: the drop from handle
      to edge is what lets the knuckles clear the board while the whole edge is on it */
   const HY = 0.037;
@@ -1303,6 +1341,18 @@ function fishPlatter(rx, rz) {
   mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.userData.prof = pts.map(([r, y]) => [r * rz, y]);
   g.add(mesh);
+  const goldRim = new THREE.Mesh(new THREE.TorusGeometry(rz * 0.988, 0.0019, 8, 72), mat('rimGold'));
+  goldRim.rotation.x = Math.PI / 2;
+  goldRim.position.y = 0.0485;
+  goldRim.scale.set(rx / rz, 1, 1);
+  goldRim.castShadow = false;
+  goldRim.receiveShadow = false;
+  g.add(goldRim);
+  const goldInner = new THREE.Mesh(new THREE.TorusGeometry(rz * 0.942, 0.00105, 6, 64), mat('rimGold'));
+  goldInner.rotation.x = Math.PI / 2;
+  goldInner.position.y = 0.041;
+  goldInner.scale.set(rx / rz, 1, 1);
+  g.add(goldInner);
   g.userData.floor = 0.01; g.userData.rx = rx; g.userData.rz = rz;
   return g;
 }
@@ -2789,8 +2839,8 @@ const STEAM_VS = `
     if (age < 0.0 || age > 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     /* A puff leaves small and dense and swells as it slows: the growth is front-loaded, so the
        early frames are a thin column rather than a card that appears already at full size. */
-    float grow = 0.3 + 2.05 * pow(age, 0.55);
-    float rise = (1.0 - pow(1.0 - age, 2.4)) * 0.26 * (0.6 + aDrift.y * 12.0);
+    float grow = 0.24 + 2.18 * pow(age, 0.50);
+    float rise = (1.0 - pow(1.0 - age, 2.15)) * 0.38 * (0.62 + aDrift.y * 12.0);
     vec3 p = aOrigin + vec3(aDrift.x, 0.0, aDrift.z) * age + vec3(0.0, rise, 0.0);
     // a column leans as it climbs and the air moves it
     p.x += sin(age * 3.4 + aParams.w * 11.0) * 0.045 * age * age + age * age * 0.035;
@@ -2800,7 +2850,7 @@ const STEAM_VS = `
     float ang = aParams.w * 6.28 + age * (aParams.w - 0.5) * 1.6;
     vec2 q = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * position.xy;
     // taller than wide, as a wisp of steam is
-    vb += vec3(q.x * s, q.y * s * 1.22, 0.0);
+    vb += vec3(q.x * s * 0.78, q.y * s * 1.52, 0.0);
     // low puffs are the hot dark ones; the veil thins as it lifts
     vLow = 1.0 - smoothstep(0.0, 0.5, age);
     vA = aAlpha * smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(0.3, 1.0, age));
@@ -2838,9 +2888,9 @@ const STEAM_FS = `
     mask *= smoothstep(0.18, 0.72, fine * 0.55 + n * 0.65);
     // older puffs are thinner and more torn
     mask *= mix(1.0, smoothstep(0.2, 0.8, n), vAge * 0.75);
-    float lit = 0.58 + 0.52 * smoothstep(-0.55, 0.55, qq.y + (n - 0.5) * 0.7) + 0.22 * fine;
-    vec3 tint = vTint * mix(vec3(0.82, 0.8, 0.78), vec3(1.0), vLow);
-    float a = mask * vA * uOpacity;
+    float lit = 0.62 + 0.58 * smoothstep(-0.55, 0.55, qq.y + (n - 0.5) * 0.7) + 0.24 * fine;
+    vec3 tint = vTint * mix(vec3(0.94, 0.88, 0.80), vec3(1.08, 1.02, 0.94), vLow);
+    float a = mask * vA * uOpacity * 0.92;
     // soft particles: the card fades out as it meets whatever is behind it, so steam never
     // shows the hard line where it cuts into a pan or a plate
     if (uSoft > 0.5) {
@@ -2902,7 +2952,7 @@ class Steam {
     this.params[i * 4 + 1] = this.t;
     this.params[i * 4 + 2] = life * rand(0.85, 1.15);
     this.params[i * 4 + 3] = Math.random();
-    this.alpha[i] = alpha * 0.5;
+    this.alpha[i] = alpha * 0.42;
   }
   update(dt) {
     this.t += dt;
@@ -5143,11 +5193,23 @@ const LOOK = ROOM_LOOK;
 
 /* drop a built tree's GPU memory; shared geometries, materials and painted maps stay cached */
 function disposeStation(root) {
+  if (!root) return;
+  const mats = new Set(), texs = new Set();
+  const takeTex = (v) => {
+    if (v && v.isTexture && !v.isRenderTargetTexture && !(v.userData && v.userData.shared)) texs.add(v);
+  };
   root.traverse((o) => {
     if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
-    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
-    for (const m of ms) if (m && !(m.userData && m.userData.shared)) m.dispose();
+    if (o.isInstancedMesh && o.dispose) o.dispose();
+    for (const m of [].concat(o.material || [], o.customDepthMaterial || [])) {
+      if (m && !(m.userData && m.userData.shared)) mats.add(m);
+    }
   });
+  for (const m of mats) {
+    for (const k in m) takeTex(m[k]);
+    if (m.dispose) m.dispose();
+  }
+  for (const t of texs) t.dispose();
 }
 
 /* ------------------------------------------------------------------ the module */
@@ -6861,8 +6923,13 @@ export function createCook(engine) {
     R.warmingPass = false;
     prepping.style.display = 'none';
     dismissAllSceneLoaders();
-    if (!pass.enabled) { R.state = 'idle'; syncHud(); return; }
-    R.active = false; R.fading = true; R.state = 'idle';
+    R.active = false;
+    R.fading = false;
+    R.state = 'idle';
+    R.c = null;
+    pass.enabled = false;
+    pass.amount = 0;
+    try { clearStation(); } catch (e) { console.warn('cook hide clearStation', e); }
     syncHud();
   };
 

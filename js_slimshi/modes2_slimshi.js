@@ -762,6 +762,7 @@ export function createFlyMode(game) {
       R.flyPos.y = Math.max(wyFly + 0.004, gyFly + 0.012);
       const wakeSpd = Math.hypot(moveVx, moveVz);
       if ((R.drag > 0.25 || reelingDrift) && wakeSpd > 0.08 && gyFly < wyFly + 0.01) {
+        if ((profile.fly || 'dry') === 'dry' && water.emitWake) water.emitWake(R.flyPos.x, R.flyPos.z, moveVx, moveVz, clamp(0.14 + wakeSpd * 0.20, 0.14, 0.72));
         if (fx.lineSlice) fx.lineSlice(R.flyPos.x, R.flyPos.z, moveVx, moveVz, clamp(0.18 + (reelingDrift ? 0.38 : R.drag * 0.45), 0.18, 0.72));
         else if (Math.random() < dt * 14 * Math.max(R.drag, pullBlend)) water.addRipple(R.flyPos.x, R.flyPos.z, clamp(0.18 + wakeSpd * 0.35, 0.18, 0.85));
       }
@@ -1187,6 +1188,7 @@ export function createFlyMode(game) {
         } else {
           r.phase = 'sip'; r.t = 0; R.flyNod = 0.22; R.risePulse = 1.0;
           if (rod.exciteTip) rod.exciteTip(0.62, 4.4);
+          if (water.emitPop) water.emitPop(R.flyPos.x, R.flyPos.z, 0.18);
           water.addRipple(R.flyPos.x, R.flyPos.z, 0.65);
           setTimeout(() => { if (water && water.addRipple) water.addRipple(R.flyPos.x, R.flyPos.z, 0.38); }, 95);
           fx.splash(R.flyPos.x, R.flyPos.z, 0.28);
@@ -1575,6 +1577,145 @@ export function createIceMode(game) {
     flasherCueEl.style.transform = `translateX(-50%) scale(${pulseScale.toFixed(3)})`;
   }
 
+  const flasherProxyCanvas = document.createElement('canvas');
+  flasherProxyCanvas.width = flasherProxyCanvas.height = 440;
+  {
+    const g = flasherProxyCanvas.getContext('2d');
+    g.fillStyle = '#091017';
+    g.fillRect(0, 0, 440, 440);
+    g.strokeStyle = '#1f3944';
+    g.lineWidth = 12;
+    g.beginPath();
+    g.arc(220, 220, 162, 0, Math.PI * 2);
+    g.stroke();
+    g.fillStyle = '#9cff8a';
+    g.font = '700 32px Inter, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('FLASHER', 220, 220);
+  }
+  const flasherScreenTex = new THREE.CanvasTexture(flasherProxyCanvas);
+  flasherScreenTex.colorSpace = THREE.SRGBColorSpace;
+  flasherScreenTex.generateMipmaps = false;
+  flasherScreenTex.minFilter = THREE.LinearFilter;
+  flasherScreenTex.magFilter = THREE.LinearFilter;
+
+  function makeIceFlasherUnit() {
+    const root = new THREE.Group();
+    const pod = new THREE.Group();
+    root.add(pod);
+
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0x22272b, roughness: 0.54, metalness: 0.18 });
+    const crimsonMat = new THREE.MeshStandardMaterial({ color: 0x8e1f21, roughness: 0.42, metalness: 0.12 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x88929b, roughness: 0.26, metalness: 0.66 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xbc8e3f, roughness: 0.34, metalness: 0.72 });
+    const rubberMat = new THREE.MeshStandardMaterial({ color: 0x202327, roughness: 0.92, metalness: 0.02 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f7fb, roughness: 0.98, metalness: 0.0, transparent: true, opacity: 0.88 });
+    const screenMat = new THREE.MeshStandardMaterial({
+      map: flasherScreenTex,
+      emissiveMap: flasherScreenTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.35,
+      roughness: 0.18,
+      metalness: 0.04
+    });
+
+    const sled = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.022, 0.22), rubberMat);
+    sled.position.y = 0.012;
+    root.add(sled);
+    const sledLip = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.010, 0.24), snowMat);
+    sledLip.position.set(0, 0.025, 0.0);
+    root.add(sledLip);
+
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.14, 0.18), shellMat);
+    shell.position.y = 0.10;
+    pod.add(shell);
+    const shellCap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.028, 0.19), crimsonMat);
+    shellCap.position.set(0, 0.17, 0.0);
+    pod.add(shellCap);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.105, 0.11), shellMat);
+    visor.position.set(0, 0.117, 0.076);
+    pod.add(visor);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.176, 0.095, 0.014), trimMat);
+    bezel.position.set(0, 0.116, 0.137);
+    pod.add(bezel);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.156, 0.084), screenMat);
+    screen.position.set(0, 0.116, 0.1455);
+    pod.add(screen);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.008, 10, 28, Math.PI), trimMat);
+    handle.rotation.z = Math.PI;
+    handle.position.set(0, 0.196, -0.012);
+    pod.add(handle);
+    const handleLegL = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.050, 12), trimMat);
+    handleLegL.position.set(-0.054, 0.176, -0.012);
+    const handleLegR = handleLegL.clone();
+    handleLegR.position.x = 0.054;
+    pod.add(handleLegL, handleLegR);
+    for (let i = 0; i < 2; i++) {
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.020, 18), brassMat);
+      knob.rotation.x = Math.PI / 2;
+      knob.position.set(-0.050 + i * 0.10, 0.074, 0.103);
+      pod.add(knob);
+      const grip = new THREE.Mesh(new THREE.TorusGeometry(0.0145, 0.0032, 6, 18), rubberMat);
+      grip.rotation.y = Math.PI / 2;
+      grip.position.copy(knob.position).add(W[21].set(0, 0, 0.0105));
+      pod.add(grip);
+    }
+    const snowDust = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.010, 0.11), snowMat);
+    snowDust.position.set(0.012, 0.175, 0.010);
+    pod.add(snowDust);
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 10), rubberMat);
+    cable.position.set(-0.084, 0.055, -0.032);
+    cable.rotation.z = 0.54;
+    root.add(cable);
+
+    pod.rotation.x = -0.18;
+    root.position.y = 0.002;
+    root.traverse((o) => {
+      if (o.isMesh) {
+        o.frustumCulled = false;
+        o.castShadow = false;
+        o.receiveShadow = true;
+        o.userData = o.userData || {};
+        o.userData.noAO = true;
+      }
+    });
+    return { group: root, screenMat };
+  }
+
+  const flasherUnit = makeIceFlasherUnit();
+  scene.add(flasherUnit.group);
+  R.parts.push(flasherUnit.group);
+  let liveFlasherCanvas = null;
+  let nextFlasherTexAt = 0;
+  function syncFlasherScreen(force = false) {
+    const flEl = typeof document !== 'undefined' ? document.getElementById('flasher') : null;
+    const canvas = flEl && flEl.querySelector ? flEl.querySelector('canvas') : null;
+    if (canvas && canvas.width > 0 && flasherScreenTex.image !== canvas) {
+      flasherScreenTex.image = canvas;
+      liveFlasherCanvas = canvas;
+      flasherScreenTex.needsUpdate = true;
+    } else if (canvas) {
+      liveFlasherCanvas = canvas;
+    }
+    if (force || ((R.t || 0) >= nextFlasherTexAt && (liveFlasherCanvas || canvas))) {
+      flasherScreenTex.needsUpdate = true;
+      nextFlasherTexAt = (R.t || 0) + 0.05;
+    }
+    flasherUnit.screenMat.emissiveIntensity = R.flasher.bite ? 1.95 : R.flasher.mergeLock ? 1.58 : 1.35;
+  }
+  function placeFlasherUnit() {
+    const side = rightDir();
+    const back = fwdDir();
+    const gp = flasherUnit.group.position;
+    gp.copy(R.holePos).addScaledVector(side, 0.42).addScaledVector(back, -0.12);
+    gp.y = Math.max(0, spot.heightFn ? spot.heightFn(gp.x, gp.z) : 0) + 0.002;
+    const eye = W[22].copy(R.holePos).addScaledVector(back, -0.54).addScaledVector(side, 0.08);
+    const dx = eye.x - gp.x;
+    const dz = eye.z - gp.z;
+    flasherUnit.group.rotation.y = Math.atan2(dx, dz);
+  }
+
   const fwdDir = () => yawDir(game.camYaw, 0, W[3]);
   const rightDir = () => yawRight(game.camYaw, W[4]);
 
@@ -1588,6 +1729,7 @@ export function createIceMode(game) {
     R.bottom = spot.depthAt(hs.x, hs.z);
     R.flasher.maxD = Math.ceil((R.bottom + 1) / 3) * 3;
     R.flasher.bottom = R.bottom;
+    placeFlasherUnit();
     R.tipPos.copy(R.holePos).addScaledVector(rightDir(), 2.0).addScaledVector(fwdDir(), 2.2);
     tu.group.position.copy(R.tipPos); tu.group.rotation.y = game.camYaw + 0.4;
     tipHole.position.copy(R.tipPos); tipHole.visible = true;
@@ -1604,13 +1746,16 @@ export function createIceMode(game) {
     if (spot.cutHole) spot.cutHole(0, 0, 0);
     aug.group.visible = true; aug.group.rotation.set(0, 0, 0);
     R.jigDepth = 0; R.jigV = 0; R.letting = false;
+    R.jigGlideX = 0; R.jigGlideZ = 0; R.jigFlutterT = 0; R.jigFallSide = 1;
     reel.setBail(false);
     clearFishers();
     place(R.spotIdx);
+    flasherUnit.group.visible = false;
     bus.emit('hint', 'iceDrill');
   };
   R.resetAfterCatch = () => {
     R.state = 'ready'; R.jigDepth = 0; R.jigV = 0; R.letting = false; R.fight = null; R.fish = null;
+    R.jigGlideX = 0; R.jigGlideZ = 0; R.jigFlutterT = 0;
     reel.setBail(false);
     bobPulse.visible = false;
     R.flasher.inZone = false; R.flasher.mergeLock = false; R.flasher.bite = false; R.flasher.promptZh = ''; R.flasher.promptEn = '';
@@ -1674,6 +1819,7 @@ export function createIceMode(game) {
     if (R.state === 'drill') {
       drillUpdate(dt, inp);
       rod.group.visible = false; bob.group.visible = false; bobPulse.visible = false; lineMesh.visible = false; jig.visible = false;
+      flasherUnit.group.visible = false;
       hideFlasherCue();
       R.camBias = { pitch: -0.62, yaw: 0 };
       return;
@@ -1683,6 +1829,9 @@ export function createIceMode(game) {
     // as a fish comes up the bore the angler leans over the hole to see it
     if (R.state === 'fight' && R.holeK > 0.01) R.camBias = { pitch: lerp(ih.camPitch, -0.34, R.holeK), yaw: lerp(ih.camYaw, 0.02, R.holeK) };
     if (R.state === 'hand' || R.state === 'tipland') { bobPulse.visible = false; hideFlasherCue(); handUpdate(dt, inp); return; }
+    placeFlasherUnit();
+    flasherUnit.group.visible = hole.visible && !['hand', 'tipland'].includes(R.state);
+    syncFlasherScreen();
     rod.group.visible = true; bob.group.visible = true; lineMesh.visible = R.state !== 'reveal'; jig.visible = !['fight', 'landing', 'reveal'].includes(R.state);
     if (R.state === 'ready') {
       R.jigDepth = 0;
@@ -1772,7 +1921,13 @@ export function createIceMode(game) {
       bobPulse.visible = false;
     }
     // the jig on the line
-    const target2 = R.state === 'fight' || R.state === 'landing' ? (R.state === 'fight' && R.mouthPos ? R.mouthPos : R.fishPos) : R.jigPos.set(R.holePos.x + Math.sin(R.t * 0.7) * 0.03 * R.jigDepth * 0.2, -ICE - R.jigDepth, R.holePos.z + Math.cos(R.t * 0.5) * 0.03 * R.jigDepth * 0.2);
+    const target2 = R.state === 'fight' || R.state === 'landing'
+      ? (R.state === 'fight' && R.mouthPos ? R.mouthPos : R.fishPos)
+      : R.jigPos.set(
+        R.holePos.x + (R.jigGlideX || 0) + Math.sin(R.t * 0.7) * 0.03 * R.jigDepth * 0.2,
+        -ICE - R.jigDepth,
+        R.holePos.z + (R.jigGlideZ || 0) + Math.cos(R.t * 0.5) * 0.03 * R.jigDepth * 0.2
+      );
     // back to just under the hole after a fish: reeled up, not snapped there
     if (R.state === 'ready' || R.state === 'reveal') {
       const want = W[11].set(R.holePos.x, water.level - 0.08, R.holePos.z);
@@ -1923,7 +2078,7 @@ export function createIceMode(game) {
     if (inp.pressed) {
       R.pressT = R.t;
       if (R.state === 'bite') return setHook();
-      R.jigV = 1.3; R.liftT = 1; R.lifts = (R.lifts || []).filter((t) => R.t - t < 4); R.lifts.push(R.t);
+      R.jigV = 1.3; R.liftT = 1; R.jigFallSide = -(R.jigFallSide || 1); R.lifts = (R.lifts || []).filter((t) => R.t - t < 4); R.lifts.push(R.t);
       R.lastLift = R.t; sfx.whoosh(0.08);
     }
     const lettingNow = !!(inp.letOut && R.state === 'jig');
@@ -1939,11 +2094,23 @@ export function createIceMode(game) {
       R.jigV = -0.4;
     } else if (R.letting) { R.letting = false; reel.setBail(false); sfx.click(); R.lastLift = R.t; }
     if (!windingNow) reel.turn(0, dt, { gear: inp.gear || game.reelGear || 3, dragOut: 0 });
-    // jig physics: up fast, then a fluttering fall back to where the line holds it
-    R.jigV = damp(R.jigV, 0, 4.5, dt);
+    // Tungsten ice jig: fast initial lift, then a damped fall to terminal speed with a side-to-side flutter.
+    const fallTarget = R.letting ? -0.42 : (R.shimmy > 0 ? -0.34 : -0.58);
+    R.jigV = R.jigV > 0.18 ? damp(R.jigV, 0, 4.5, dt) : damp(R.jigV, fallTarget, 2.4, dt);
     R.jigDepth = clamp(R.jigDepth - R.jigV * dt * 0.55 + (R.jigV < 0.3 ? dt * 0.12 : 0) * 0, 0.2, R.bottom - 0.05);
     R.liftOffset = damp(R.liftOffset || 0, R.jigV > 0.2 ? 0.28 : 0, R.jigV > 0.2 ? 14 : 2.2, dt);
     R.jigPos.y = -ICE - R.jigDepth + R.liftOffset + (R.shimmy > 0 ? Math.sin(R.t * 40) * 0.008 : 0);
+    const fallSpeed = Math.max(0, -R.jigV);
+    if (fallSpeed > 0.08 || R.state === 'drop' || R.letting) {
+      R.jigFlutterT = (R.jigFlutterT || 0) + dt * (5.4 + fallSpeed * 6.8 + (R.state === 'drop' ? 1.6 : 0));
+      const glideAmp = clamp(0.004 + fallSpeed * 0.018 + (R.state === 'drop' ? 0.006 : 0), 0.004, 0.032);
+      const glideSide = R.jigFallSide || 1;
+      R.jigGlideX = damp(R.jigGlideX || 0, Math.sin(R.jigFlutterT) * glideAmp * glideSide, 5.2, dt);
+      R.jigGlideZ = damp(R.jigGlideZ || 0, Math.cos(R.jigFlutterT * 0.63) * glideAmp * 0.58, 4.6, dt);
+    } else {
+      R.jigGlideX = damp(R.jigGlideX || 0, 0, 7.5, dt);
+      R.jigGlideZ = damp(R.jigGlideZ || 0, 0, 7.5, dt);
+    }
     // fish arrive
     const fit = rigFit(spot.id, 'ice');
     R.nextFish -= dt;
@@ -2276,7 +2443,12 @@ export function createIceMode(game) {
     R.parts.forEach((o) => scene.remove(o));
     bobPulse.geometry.dispose(); bobPulseMat.dispose();
     if (flasherCueEl && flasherCueEl.parentNode) { flasherCueEl.parentNode.removeChild(flasherCueEl); flasherCueEl = null; }
+    flasherScreenTex.dispose();
+    disposeTree(flasherUnit.group);
     scene.remove(hole, tipHole, handLine);
+    disposeTree(hole);
+    disposeTree(tipHole);
+    disposeTree(handLine);
     clearFishers();
     if (R.fish) { releaseHookedFish(game, R.fish); R.fish = null; }
     water.mesh.visible = false;
