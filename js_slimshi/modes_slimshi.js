@@ -3318,6 +3318,7 @@ export function createLureMode(game) {
   R.followers = [];
   R.tension = 0;
   R.drag = 3;
+  R.lureHydro = { state: 'ready', waterSpeed: 0, speed: 0, reel: 0, falling: false, onBottom: false, twitchAge: 99, hanging: false, pullK: 0, depth: 0, pause: false };
   /* 结构区: timber, stumps, rock piles and weed beds out in the water. Close to the edge is
      where the fish are; into the middle of it is a snag. */
   const ST = createStructures(spot, { water, seed: 23 });
@@ -3465,6 +3466,8 @@ export function createLureMode(game) {
     reel.setBail(false);
     R.pendingBite = null; R.lureNod = 0; R.linePullKg = 0; R.tension = 0;
     R.twitchRoll = 0; R.twitchYaw = 0; R._rmbConsumed = false;
+    R.minnowPhase = 0; R.minnowRollAmp = 0; R.minnowYawAmp = 0; R.minnowPitchAdd = 0;
+    R.vibPhase = 0; R.vibAmp = 0;
     R.backlash = 0; R.overrun = 0; R.nestT = 0; R.nestSplash = false;
     R.bottomGap = 9; R.bottomTapCd = 0; R.bottomKind = 'silt';
     R.rockHopWindow = 0; R.rockHopKillT = 0;
@@ -3840,13 +3843,17 @@ export function createLureMode(game) {
         if ((R.weedBrushT || 0) > 0 || (R.bottomKind === 'weeds' && bottomGapNow < 0.24)) {
           triggerWeedRip(0.50 + clamp((0.24 - bottomGapNow) * 2.4, 0, 0.35));
         }
-        // Crisp 3D dart + lateral body-roll impulse (`R.twitchRoll = ±1.15`, `R.twitchYaw = ±0.62`)
-        // springing back over ~0.26s so the 3D metallic lure slashes sideways naturally with zero white billboard flash!
+        // Crisp 3D dart + lateral body-roll impulse: minnows slash wider side-to-side like a jerkbait,
+        // while the other lure bodies keep a shorter kick.
         R.twitchSide = R.twitchSide ? -R.twitchSide : (Math.random() < 0.5 ? -1 : 1);
-        R.twitchRoll = R.twitchSide * 1.15;
-        R.twitchYaw = R.twitchSide * 0.62;
+        const twRoll = lureDef.id === 'minnow' ? 0.42 : 1.15;
+        const twYaw = lureDef.id === 'minnow' ? 0.49 : 0.62;
+        const twFwd = lureDef.id === 'minnow' ? 1.05 : 1.45;
+        const twSide = lureDef.id === 'minnow' ? 1.34 : 0.92;
+        R.twitchRoll = R.twitchSide * twRoll;
+        R.twitchYaw = R.twitchSide * twYaw;
         const side = yawRight(Math.atan2(-toTip.x, -toTip.z), V[6]).multiplyScalar(R.twitchSide);
-        R.lureVel.addScaledVector(toTip, 1.45).addScaledVector(side, 0.92);
+        R.lureVel.addScaledVector(toTip, twFwd).addScaledVector(side, twSide);
         R.lastTwitch = R.t;
         pitchT = -0.05;
         sfx.tick();
@@ -4256,7 +4263,18 @@ export function createLureMode(game) {
       const changed = R.state !== R.prevLineState; R.prevLineState = R.state;
       line.step(dt, rodLine.ring, endEase.step(tieW, dt, changed), { time: game.time });
       if (reel.setLineOut) reel.setLineOut(R.lineOut);
-      if (lure.update) lure.update(dt, clamp(hp.vel.length() * 0.4, 0, 0.5));
+      R.lureHydro.state = 'ready';
+      R.lureHydro.waterSpeed = 0;
+      R.lureHydro.speed = hp.vel.length();
+      R.lureHydro.reel = 0;
+      R.lureHydro.falling = false;
+      R.lureHydro.onBottom = false;
+      R.lureHydro.twitchAge = 99;
+      R.lureHydro.hanging = true;
+      R.lureHydro.pullK = 0;
+      R.lureHydro.depth = 0;
+      R.lureHydro.pause = false;
+      if (lure.update) lure.update(dt, clamp(hp.vel.length() * 0.4, 0, 0.5), R.lureHydro);
       return;
     }
 
@@ -4317,6 +4335,31 @@ export function createLureMode(game) {
     }
     const wob = R.state === 'retrieve' ? Math.max(Math.hypot(R.lureVel.x, R.lureVel.z), R.wobEff || 0) : 0;
     const dtTwitch = (R.state === 'retrieve' && R.lastTwitch != null) ? (R.t - R.lastTwitch) : 99;
+    if (R.state === 'retrieve' || R.state === 'bite') {
+      const hydroSpeed = Math.hypot(R.lureVel.x, R.lureVel.z);
+      if (lureDef.id === 'minnow') {
+        const swimK = (!R.bailOpen && wob > 0.05) ? clamp((wob - 0.05) / 0.72, 0, 1) : 0;
+        const pausing = R.state === 'retrieve' && !R.bailOpen && !inp.down && dtTwitch >= 0.18;
+        R.minnowPhase = (R.minnowPhase || 0) + dt * (7.5 + 13.5 * swimK);
+        R.minnowPitchAdd = damp(R.minnowPitchAdd || 0, pausing ? -0.17 : -(0.24 + 0.14 * swimK), pausing ? 18 : 8, dt);
+        R.minnowRollAmp = damp(R.minnowRollAmp || 0, pausing ? 0 : (0.05 + 0.08 * swimK), pausing ? 22 : 9, dt);
+        R.minnowYawAmp = damp(R.minnowYawAmp || 0, pausing ? 0 : (0.03 + 0.05 * swimK), pausing ? 22 : 9, dt);
+        lure.group.rotateX(R.minnowPitchAdd);
+        lure.group.rotateZ(Math.sin(R.minnowPhase * Math.PI * 2) * R.minnowRollAmp);
+        lure.group.rotateY(Math.sin(R.minnowPhase * Math.PI * 1.04 + 0.8) * R.minnowYawAmp);
+      } else if (lureDef.id === 'vib') {
+        const vibK = (!R.bailOpen && wob > 0.04) ? clamp((wob - 0.04) / 0.82, 0, 1) : 0;
+        R.vibPhase = (R.vibPhase || 0) + dt * (20 + 6 * vibK) * Math.PI * 2;
+        R.vibAmp = damp(R.vibAmp || 0, (!R.bailOpen && hydroSpeed > 0.04) ? (0.018 + 0.010 * vibK) : 0.004, 14, dt);
+        lure.group.rotateX(-0.49);
+        lure.group.rotateZ(Math.sin(R.vibPhase) * R.vibAmp);
+        lure.group.rotateY(Math.sin(R.vibPhase * 1.07 + 0.35) * R.vibAmp * 0.55);
+      } else if (lureDef.id === 'spinner') {
+        const sinkHeel = (R.falling || R.bailOpen) ? 1 : 0;
+        lure.group.rotateX(-0.04 - sinkHeel * 0.18);
+        lure.group.rotateZ(Math.sin(R.t * 6.4) * 0.03 * sinkHeel);
+      }
+    }
     if (dtTwitch >= 0 && dtTwitch < 0.26) {
       const uTw = dtTwitch / 0.26;
       const attack = Math.min(1, dtTwitch / 0.022);
@@ -4351,8 +4394,18 @@ export function createLureMode(game) {
     }
     // the spool shows what is left on it: the same line-out number the rope is drawn from
     if (reel.setLineOut) reel.setLineOut(R.lineOut);
-    if (lure.actionPart) lure.actionPart.rotation.z += dt * 40 * wob;
-    if (lure.update) lure.update(dt, wob);
+    R.lureHydro.state = R.state;
+    R.lureHydro.waterSpeed = R.wobEff || 0;
+    R.lureHydro.speed = Math.hypot(R.lureVel.x, R.lureVel.z);
+    R.lureHydro.reel = (!R.bailOpen && inp.down) ? 1 : 0;
+    R.lureHydro.falling = !!(R.falling || R.bailOpen);
+    R.lureHydro.onBottom = (R.bottomGap || 9) < 0.055 && R.lureHydro.speed < 0.055;
+    R.lureHydro.twitchAge = dtTwitch;
+    R.lureHydro.hanging = false;
+    R.lureHydro.pullK = R.linePullKg || 0;
+    R.lureHydro.depth = R.depth || 0;
+    R.lureHydro.pause = R.state === 'retrieve' && !R.bailOpen && !inp.down;
+    if (lure.update) lure.update(dt, wob, R.lureHydro);
   }
 
   /* fish that follow the lure; the right action + hydrological sweet spots make them strike */

@@ -6,6 +6,31 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { clamp, lerp, damp, tex, bus } from './core_slimshi.js';
 import { backdropTexForSpot, customTexRecord } from './customtex_slimshi.js';
 import { windNow, WEATHER_PRESETS, setWeatherPreset, getWeatherPreset } from './conditions_slimshi.js';
+import { SHARED, gustAt } from './nature_slimshi.js';
+
+/* Live 3D wind vector + traveling gust envelope, shared with foliage (SHARED.uWind /
+   SHARED.uWindDir / SHARED.uGustNow) so rain, petals, reeds, boughs and lanterns lean together. */
+function ensureSharedWindUniforms() {
+  if (!SHARED.uWindDir) SHARED.uWindDir = { value: new THREE.Vector2(0.83, 0.55) };
+  if (!SHARED.uGustNow) SHARED.uGustNow = { value: 1 };
+  return SHARED;
+}
+ensureSharedWindUniforms();
+
+const WEATHER_COPY_KEYS = ['cloud', 'fogMul', 'fogFall', 'sunMul', 'rain', 'wind', 'wave', 'grey', 'snow', 'storm'];
+function copyWeatherPreset(dst, name) {
+  const src = WEATHER[name] || WEATHER.clear;
+  for (let i = 0; i < WEATHER_COPY_KEYS.length; i++) {
+    const k = WEATHER_COPY_KEYS[i];
+    dst[k] = src[k];
+  }
+  if (dst.snow == null) dst.snow = 0;
+  if (dst.storm == null) dst.storm = 0;
+  dst.windX = dst.windX || 0.42;
+  dst.windZ = dst.windZ || 0.18;
+  dst.gustNow = dst.gustNow || 1;
+  return dst;
+}
 
 /* Shared live atmospheric uniforms driven every frame by createSky(), consumed by
    createVistaHorizon() so distant mountain/cliff/alpine panoramas automatically inherit
@@ -523,7 +548,7 @@ const RAIN_VEIL_VERT = /* glsl */`
 attribute vec4 aSeed;
 uniform vec3 uCam, uSunDir, uBox;
 uniform vec2 uWindXZ;
-uniform float uTime, uAmt, uAlpha;
+uniform float uTime, uAmt, uAlpha, uGust;
 varying float vAlong, vSide, vFade, vGlint;
 void main() {
   if (uAlpha <= 0.001 || aSeed.w > uAmt) {
@@ -534,7 +559,10 @@ void main() {
   vec3 localP = (instanceMatrix * vec4(position, 1.0)).xyz;
   float fallSpd = 8.5 + aSeed.z * 3.4;
   float shearVar = 0.82 + 0.38 * fract(aSeed.x * 19.3 + aSeed.y * 7.1);
-  vec3 v = vec3(uWindXZ.x * 2.35 * shearVar, -fallSpd, uWindXZ.y * 2.35 * shearVar);
+  // Newtonian quadratic drag: F ∝ ½ρv² so streak lean follows |v|·v, then gust envelope
+  float spd = length(uWindXZ);
+  vec2 windQ = uWindXZ * (0.62 + 0.48 * spd) * (0.52 + 0.48 * uGust);
+  vec3 v = vec3(windQ.x * 2.55 * shearVar, -fallSpd, windQ.y * 2.55 * shearVar);
   vec3 travel = v * uTime;
   vec3 p = mod(aSeed.xyz * uBox + travel - uCam + uBox * 0.5, uBox) - uBox * 0.5 + uCam;
   vec3 toCamVec = uCam - p;
@@ -577,7 +605,7 @@ const FLORA_VERT = /* glsl */`
 attribute vec4 aSeed;
 uniform vec3 uCam, uSunDir, uBox;
 uniform vec2 uDrift, uWindXZ;
-uniform float uTime, uWaterLevel, uDensity, uAlpha, uLeafRatio, uNight;
+uniform float uTime, uWaterLevel, uDensity, uAlpha, uLeafRatio, uNight, uGust;
 varying vec2 vUv;
 varying float vKind, vFade, vShade, vBacklit, vTintVar;
 void main() {
@@ -597,11 +625,13 @@ void main() {
   vec3 travel = vec3(uDrift.x * (0.85 + 0.32 * aSeed.z), -uTime * fallSpd, uDrift.y * (0.85 + 0.32 * aSeed.z));
   vec3 baseP = mod(aSeed.xyz * uBox + travel - center + uBox * 0.5, uBox) - uBox * 0.5 + center;
 
-  // Aerodynamic phugoid figure-8 leaf/petal glide & gentle upward breeze thermals
+  // Aerodynamic phugoid figure-8 leaf/petal glide, quadratic wind drag & gust thermals
   float sw1 = sin(uTime * (1.25 + 0.45 * aSeed.x) + ph);
   float sw2 = cos(uTime * (0.88 + 0.35 * aSeed.y) + ph * 1.37);
-  baseP.x += sw1 * 0.36 + uWindXZ.x * 0.14 * sw2;
-  baseP.z += sw2 * 0.34 + uWindXZ.y * 0.14 * sw1;
+  float spd = length(uWindXZ);
+  vec2 windQ = uWindXZ * (0.62 + 0.48 * spd) * (0.50 + 0.50 * uGust);
+  baseP.x += sw1 * 0.36 + windQ.x * (0.22 + 0.16 * sw2);
+  baseP.z += sw2 * 0.34 + windQ.y * (0.22 + 0.16 * sw1);
   baseP.y += sin(uTime * 1.85 + ph * 0.7) * 0.09;
 
   vec3 localP = (instanceMatrix * vec4(position, 1.0)).xyz;
@@ -611,7 +641,7 @@ void main() {
 
   // 3D tumble & bank into the wind
   float yaw = ph + uTime * (0.72 + 0.48 * aSeed.z) + sw2 * 0.55;
-  float roll = sw1 * 0.95 + length(uWindXZ) * 0.28;
+  float roll = sw1 * 0.95 + length(uWindXZ) * (0.22 + 0.20 * uGust);
   float pitch = 0.45 * sin(uTime * 1.62 + ph * 1.1) + 0.35;
   float cy = cos(yaw), sy = sin(yaw);
   float cr = cos(roll), sr = sin(roll);
@@ -699,6 +729,7 @@ function createSkyRainVeil(count = 1600) {
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uBox: { value: new THREE.Vector3(34, 20, 34) },
     uWindXZ: { value: new THREE.Vector2(0.5, 0.2) },
+    uGust: { value: 1 },
     uTime: { value: 0 },
     uAmt: { value: 0 },
     uAlpha: { value: 0 },
@@ -745,6 +776,7 @@ function createDriftingFlora(count = 96) {
     uBox: { value: new THREE.Vector3(28, 10.5, 28) },
     uDrift: { value: new THREE.Vector2(0, 0) },
     uWindXZ: { value: new THREE.Vector2(0.4, 0.18) },
+    uGust: { value: 1 },
     uTime: { value: 0 },
     uWaterLevel: { value: 0 },
     uDensity: { value: 0.75 },
@@ -892,9 +924,12 @@ export function createSky(scene, renderer) {
   const state = {
     sky, clouds, stars, sun, hemi, moon,
     rainVeil: rainVeil.mesh, flora: flora.mesh,
-    wind: { x: 0.42, z: 0.18, speed: 0.46, gust: 1, dirRad: 0.4 },
+    wind: { x: 0.42, z: 0.18, speed: 0.46, gust: 1, dirRad: 0.4, gustNow: 1 },
     current: { ...TIMES.morning }, target: { ...TIMES.morning },
-    weather: WEATHER.clear, weatherName: 'clear', timeName: 'morning',
+    weather: copyWeatherPreset({
+      cloud: 0.16, fogMul: 1, fogFall: 1, sunMul: 1, rain: 0, wind: 0.6, wave: 1, grey: 0,
+      snow: 0, storm: 0, windX: 0.42, windZ: 0.18, gustNow: 1
+    }, 'clear'), weatherName: 'clear', timeName: 'morning',
     focus: new THREE.Vector3(0, 0, -10),
     sunDir: new THREE.Vector3(0, 1, 0),
     envDirty: true, envTimer: 0, blend: 1, holdEnv: false,
@@ -923,7 +958,7 @@ export function createSky(scene, renderer) {
     // a jump in time (not the clock ticking) needs the sky probe redone at once
     if (first || Math.abs(state.clock.hour - hour) > 0.2 || state.clock.day !== day) state.envDirty = true;
     state.clock = { hour, day };
-    if (weatherName !== state.weatherName || first) { state.weatherName = weatherName; state.weather = WEATHER[weatherName] || WEATHER.clear; state.envDirty = true; }
+    if (weatherName !== state.weatherName || first) { state.weatherName = weatherName; copyWeatherPreset(state.weather, weatherName); state.envDirty = true; }
     state.blend = 1;
   };
   state.clockOff = () => { state.clock = null; };
@@ -940,7 +975,7 @@ export function createSky(scene, renderer) {
     state.blendDur = dur;
     state.timeName = name;
     state.weatherName = weatherName;
-    state.weather = WEATHER[weatherName] || WEATHER.clear;
+    copyWeatherPreset(state.weather, weatherName);
     from = { ...state.current };
     state.target = { ...TIMES[name] };
     state.blend = instant ? 1 : 0;
@@ -1108,7 +1143,20 @@ export function createSky(scene, renderer) {
     windNow({ spotId: activeSpotId, weather: state.weatherName, hour: liveHour, time, out: state.wind });
     windVecXZ.x += (state.wind.x - windVecXZ.x) * Math.min(1, safeDt * 2.5);
     windVecXZ.y += (state.wind.z - windVecXZ.y) * Math.min(1, safeDt * 2.5);
-    if (g && g.fx) g.fx.rainWind = state.wind.speed;
+    const camForGust = (g && g.camera && g.camera.position) ? g.camera.position : sky.position;
+    const liveSpeed = Math.hypot(windVecXZ.x, windVecXZ.y);
+    const gustNow = gustAt(camForGust.x || 0, camForGust.z || 0, time, liveSpeed || SHARED.uWind.value);
+    state.wind.gustNow = gustNow;
+    const wLive = state.weather;
+    wLive.windX = windVecXZ.x;
+    wLive.windZ = windVecXZ.y;
+    wLive.gustNow = gustNow;
+    // Scalar SHARED.uWind (foliage amplitude) + live speed so game_slimshi.js keep the same contract
+    wLive.wind = liveSpeed;
+    SHARED.uWind.value = liveSpeed;
+    SHARED.uWindDir.value.set(windVecXZ.x, windVecXZ.y);
+    SHARED.uGustNow.value = gustNow;
+    if (g && g.fx) g.fx.rainWind = liveSpeed;
 
     cloudMat.uniforms.uTime.value = time;
     cloudMat.uniforms.uWindOff.value.x += windVecXZ.x * safeDt * 0.0045;
@@ -1131,6 +1179,7 @@ export function createSky(scene, renderer) {
       ru.uCam.value.copy(camPos);
       ru.uSunDir.value.copy(state.sunDir);
       ru.uWindXZ.value.copy(windVecXZ);
+      if (ru.uGust) ru.uGust.value = gustNow;
       ru.uTime.value = time;
       ru.uAmt.value = warmingNow && rainVeilAmt <= 0.008 ? 0.0 : clamp((lowQ ? 0.36 : 0.62) * Math.min(1.25, rainVeilAmt), 0, 1);
       ru.uAlpha.value = warmingNow && rainVeilAmt <= 0.008 ? 0.0 : (0.24 + 0.18 * Math.min(1, rainVeilAmt));
@@ -1157,14 +1206,16 @@ export function createSky(scene, renderer) {
       && !hideAtmos;
     floraAlpha = damp(floraAlpha, calmFresh ? 1 : 0, 2.2, safeDt);
     autumnSmooth = damp(autumnSmooth, activeSeason === 'autumn' ? 1 : 0, 1.5, safeDt);
-    flora.uniforms.uDrift.value.x += windVecXZ.x * safeDt * 0.92;
-    flora.uniforms.uDrift.value.y += windVecXZ.y * safeDt * 0.92;
+    const floraDrag = (0.62 + 0.48 * liveSpeed) * (0.50 + 0.50 * gustNow);
+    flora.uniforms.uDrift.value.x += windVecXZ.x * floraDrag * safeDt * 0.92;
+    flora.uniforms.uDrift.value.y += windVecXZ.y * floraDrag * safeDt * 0.92;
     if (warmingNow || floraAlpha > 0.005) {
       flora.mesh.visible = true;
       const fu = flora.uniforms;
       fu.uCam.value.copy(camPos);
       fu.uSunDir.value.copy(state.sunDir);
       fu.uWindXZ.value.copy(windVecXZ);
+      if (fu.uGust) fu.uGust.value = gustNow;
       fu.uTime.value = time;
       fu.uWaterLevel.value = (g && g.water && Number.isFinite(g.water.level)) ? g.water.level : 0;
       const seasonDens = activeSeason === 'winter' ? 0.68 : 1.0;

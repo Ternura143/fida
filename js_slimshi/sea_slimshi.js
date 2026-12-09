@@ -821,6 +821,7 @@ export function createSea(game) {
     R._pelagicSpiralW = 0; R._pelagicSpiralBank = 0; R._seaBreachId = 0; R._seaReentryId = 0; R._topRmbConsumed = false;
     R.state = 'ready'; R.depthM = 0; R.dropV = 0; R.slack = 0; R.thumbBrake = 0; R.falling = false; R.letting = false;
     R.pendingBite = null; R.flag = null; R.charge = 0; R.lineOut = 0.68; R.jigNod = 0; R.jigTapT = 0; R.seaPumpPitch = 0.2;
+    R.walkYaw = 0; R.walkHeel = 0; R.popChugK = 0; R.walkSide = 1;
     R.curDriftM = 0; R.scopeDeg = 0; R.depthShear = 0; R.entryLeadM = 0.18; R.reefHung = false;
     dropPendingModel(); dropStrikeModel();
     if (R.handAt !== 'knob' || R.handAnim) { R.handAnim = null; R.handAt = 'knob'; }
@@ -1719,6 +1720,7 @@ export function createSea(game) {
         if (popRod.exciteTip) popRod.exciteTip(0.45, 6.8);
         if (R.topLure === 'popper') {
           // the cup bites the water: energetic speed-scaled chug ring and forward droplets ahead of the nose
+          R.popChugK = 1;
           R.lureVel.addScaledVector(toTip, 1.45);
           const chugSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
           const nose = W[6].copy(R.lurePos).addScaledVector(toTip, 0.16);
@@ -1739,10 +1741,13 @@ export function createSea(game) {
           }
           seaSfx.chug(1); pitchT = -0.10;
         } else {
-          // walking the dog: each twitch darts the nose crisply to the other side
+          // Walk-the-dog: each twitch snaps the nose to the opposite side and leaves a gliding
+          // surface slide that the next twitch picks up on the other shoulder.
           R.walkSide = -(R.walkSide || 1);
+          R.walkYaw = R.walkSide * 0.63;
+          R.walkHeel = -R.walkSide * 0.18;
           const side = W[6].set(-toTip.z, 0, toTip.x).multiplyScalar(R.walkSide);
-          R.lureVel.addScaledVector(toTip, 1.0).addScaledVector(side, 1.25);
+          R.lureVel.addScaledVector(toTip, 0.92).addScaledVector(side, 1.10);
           const walkSpd = Math.hypot(R.lureVel.x, R.lureVel.z);
           if (water.emitWake) water.emitWake(R.lurePos.x, R.lurePos.z, R.lureVel.x, R.lureVel.z, clamp(0.26 + walkSpd * 0.24, 0.26, 1.0));
           fx.lineSpray(R.lurePos.x, R.lurePos.z, clamp(0.35 + walkSpd * 0.25, 0.35, 0.95));
@@ -2341,9 +2346,23 @@ export function createSea(game) {
           R.lurePos.z += seaHydro.currentZ * dt * 0.35;
           enforceCameraSafeShell(R.lurePos, cam.position, 0.36, gazeY);
           L.group.position.copy(R.lurePos);
-          const pitchL = R.topLure === 'popper' ? 0.5 - clamp(hs, 0, 1) * 0.35 : 0.08;
+          const workAge = R.t - (R.lastWork || -9);
+          const workK = workAge >= 0 && workAge < 0.34 ? Math.pow(1 - workAge / 0.34, 1.15) : 0;
+          R.walkYaw = damp(R.walkYaw || 0, 0, 7.5, dt);
+          R.walkHeel = damp(R.walkHeel || 0, 0, 8.5, dt);
+          R.popChugK = damp(R.popChugK || 0, 0, 10.5, dt);
+          const pitchL = R.topLure === 'popper'
+            ? 0.42 + (R.popChugK || 0) * 0.10 - clamp(hs, 0, 1) * 0.04
+            : 0.08;
           L.group.lookAt(R.lurePos.x + R.lureHead.x, R.lurePos.y + Math.tan(pitchL), R.lurePos.z + R.lureHead.z);
-          if (R.topLure === 'pencil') L.group.rotateZ(Math.sin(R.t * 5) * 0.06 + (R.walkSide || 0) * clamp(hs, 0, 1) * 0.25);
+          if (R.topLure === 'pencil') {
+            const glideYaw = inp.down ? Math.sin(R.t * (3.5 + hs * 1.8)) * clamp(hs, 0, 1) * 0.18 : 0;
+            L.group.rotateY((R.walkYaw || 0) * workK + glideYaw);
+            L.group.rotateZ((R.walkHeel || 0) * workK + Math.sin(R.t * 5) * 0.05 + glideYaw * -0.28);
+          } else {
+            L.group.rotateY(Math.sin(R.t * 4.2) * 0.03 * clamp(hs, 0, 1));
+            L.group.rotateZ(-0.04 - Math.min(0.10, hs * 0.06));
+          }
           R.hangK = damp(R.hangK || 0, 0, 6, dt);
         }
         L.group.updateMatrixWorld(true);

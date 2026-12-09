@@ -1242,16 +1242,21 @@ export function createLure(kind) {
     bellyKeel.position.set(0, -0.0096, 0.001);
     g.add(body, lip, noseEye, tie, swivel, snap, t1, t2, dorsal, bellyKeel);
     let flow = 0;
-    update = (dt, t, wob) => {
-      const w = clamp(Number(wob) || 0, 0, 1.4);
-      flow = damp(flow, Math.min(1.15, w), 11, Math.min(dt || 0.016, 0.1));
-      // Retrieve: trebles sweep backward with hydrodynamic drag & high-freq wobble; pause: drop vertically under gravity
-      t1.rotation.x = flow * 0.58 + Math.sin(t * 19.5) * 0.14 * flow + Math.sin(t * 3.1) * 0.025 * (1 - Math.min(1, flow));
-      t1.rotation.z = Math.sin(t * 16.2 + 0.5) * 0.24 * flow;
-      t1.rotation.y = Math.sin(t * 13.0) * 0.16 * flow;
-      t2.rotation.x = 0.08 + flow * 0.96 + Math.sin(t * 21.0 + 1.2) * 0.18 * flow + Math.sin(t * 2.8 + 1) * 0.03 * (1 - Math.min(1, flow));
-      t2.rotation.z = Math.sin(t * 16.2 + 2.1) * 0.30 * flow;
-      t2.rotation.y = Math.cos(t * 14.4) * 0.20 * flow;
+    update = (dt, t, wob, hydro = null) => {
+      const waterSpd = hydro && hydro.waterSpeed != null ? hydro.waterSpeed : wob;
+      const falling = !!(hydro && hydro.falling);
+      const onBottom = !!(hydro && hydro.onBottom);
+      const drive = onBottom ? 0 : Math.min(1.2, Math.max(0, waterSpd) * (falling ? 0.9 : 1.55));
+      flow = damp(flow, drive, falling ? 8 : 11, Math.min(dt || 0.016, 0.1));
+      const hang = onBottom ? 1 : (falling ? 0.58 : 1 - Math.min(1, flow));
+      // Retrieve: trebles sweep back under pressure from the bill-driven body roll; on pause they
+      // pendulum under the body and settle into a suspending hover instead of freezing mid-wobble.
+      t1.rotation.x = flow * 0.64 + hang * 0.18 + Math.sin(t * 20.5) * 0.14 * flow + Math.sin(t * 3.1) * 0.028 * hang;
+      t1.rotation.z = Math.sin(t * 16.8 + 0.5) * 0.24 * flow;
+      t1.rotation.y = Math.sin(t * 13.5) * 0.16 * flow;
+      t2.rotation.x = 0.10 + flow * 1.02 + hang * 0.22 + Math.sin(t * 22.0 + 1.2) * 0.18 * flow + Math.sin(t * 2.8 + 1) * 0.03 * hang;
+      t2.rotation.z = Math.sin(t * 16.8 + 2.1) * 0.30 * flow;
+      t2.rotation.y = Math.cos(t * 14.9) * 0.20 * flow;
     };
   } else if (kind === 'popper') {
     // Topwater holographic shad/frog popper: crimson concave spitting cup, Cross-Lock Snap, feathered + tinsel tail treble
@@ -1387,13 +1392,23 @@ export function createLure(kind) {
     tailRig.add(skirt);
     g.add(wire, eyeLoop, swivel, snap, ...beads, bodyB, bladeArm, rearEye, tailRig);
     actionPart = bladeArm;
-    let flow = 0;
-    update = (dt, t, wob) => {
-      const w = clamp(Number(wob) || 0, 0, 1.4);
-      flow = damp(flow, Math.min(1.15, w), 11, Math.min(dt || 0.016, 0.1));
-      // Blade clevis flares out under water flow; tail treble aligns & trembles in blade wake, drooping on pause
-      piv.rotation.x = -(1 - Math.min(1, flow)) * 0.28 + Math.sin(t * 25) * 0.06 * flow;
-      tailRig.rotation.x = -(1 - Math.min(1, flow)) * 0.46 + Math.sin(t * 23.5) * 0.14 * flow;
+    let flow = 0, bladeOmega = 0, bladeSpin = 0;
+    update = (dt, t, wob, hydro = null) => {
+      const waterSpd = hydro && hydro.waterSpeed != null ? hydro.waterSpeed : wob;
+      const bodySpd = hydro && hydro.speed != null ? hydro.speed : waterSpd;
+      const falling = !!(hydro && hydro.falling);
+      const onBottom = !!(hydro && hydro.onBottom);
+      const drive = onBottom ? 0 : clamp(Math.max(0, waterSpd) * (falling ? 0.7 : 1.45), 0, 1.35);
+      const flutter = onBottom ? 0 : (falling ? clamp(0.28 + bodySpd * 0.75, 0.22, 0.88) : 0);
+      flow = damp(flow, Math.max(drive, flutter * 0.55), falling ? 6 : 12, Math.min(dt || 0.016, 0.1));
+      const targetOmega = onBottom ? 0 : (drive > 0.06 ? (68 + 42 * drive) * Math.max(0, waterSpd) : flutter * 18);
+      bladeOmega = damp(bladeOmega, targetOmega, onBottom ? 20 : (falling ? 5.5 : 14), Math.min(dt || 0.016, 0.1));
+      bladeSpin += bladeOmega * dt;
+      // Water flow drives the blade around the swivel axis; it helicopters on the fall and
+      // stops cleanly once the wire settles on bottom.
+      piv.rotation.z = bladeSpin;
+      piv.rotation.x = -0.10 - 0.34 * flow + Math.sin(t * (falling ? 7.5 : 18.5)) * 0.06 * flow;
+      tailRig.rotation.x = -0.18 - (1 - Math.min(1, flow)) * 0.32 + Math.sin(t * (falling ? 6.0 : 23.5)) * 0.12 * flow;
       tailRig.rotation.y = Math.sin(t * 19.2) * 0.22 * flow;
       tailRig.rotation.z = Math.cos(t * 21.0) * 0.18 * flow;
     };
@@ -1519,14 +1534,19 @@ export function createLure(kind) {
     const t2 = hangingTreble(0.72); t2.position.set(0, -0.008, -0.022);
     g.add(body, backEye, tie, swivel, snap, t1, t2);
     let flow = 0;
-    update = (dt, t, wob) => {
-      const w = clamp(Number(wob) || 0, 0, 1.4);
-      flow = damp(flow, Math.min(1.15, w), 12, Math.min(dt || 0.016, 0.1));
-      // Intense tight VIB rattle on retrieve + swept-back drag posture; clean vertical drop on fall/pause
-      t1.rotation.x = flow * 0.54 + Math.sin(t * 29.0) * 0.13 * flow + Math.sin(t * 3.4) * 0.025 * (1 - Math.min(1, flow));
+    update = (dt, t, wob, hydro = null) => {
+      const waterSpd = hydro && hydro.waterSpeed != null ? hydro.waterSpeed : wob;
+      const falling = !!(hydro && hydro.falling);
+      const onBottom = !!(hydro && hydro.onBottom);
+      const drive = onBottom ? 0 : Math.min(1.2, Math.max(0, waterSpd) * (falling ? 0.9 : 1.65));
+      flow = damp(flow, drive, falling ? 8 : 12, Math.min(dt || 0.016, 0.1));
+      const hang = onBottom ? 1 : (falling ? 0.72 : 1 - Math.min(1, flow));
+      // The hooks trail hard under a high-frequency lipless crank and hang more vertically when
+      // the lure is yo-yoed or allowed to pendulum down on slack.
+      t1.rotation.x = flow * 0.58 + hang * 0.12 + Math.sin(t * 29.0) * 0.13 * flow + Math.sin(t * 3.4) * 0.025 * hang;
       t1.rotation.z = Math.sin(t * 28.0) * 0.28 * flow;
       t1.rotation.y = Math.cos(t * 24.0) * 0.15 * flow;
-      t2.rotation.x = 0.10 + flow * 0.92 + Math.sin(t * 31.0 + 1.4) * 0.16 * flow + Math.sin(t * 3.0 + 1) * 0.03 * (1 - Math.min(1, flow));
+      t2.rotation.x = 0.10 + flow * 0.96 + hang * 0.18 + Math.sin(t * 31.0 + 1.4) * 0.16 * flow + Math.sin(t * 3.0 + 1) * 0.03 * hang;
       t2.rotation.z = Math.sin(t * 28.0 + 1.9) * 0.32 * flow;
       t2.rotation.y = Math.sin(t * 22.0 + 0.8) * 0.18 * flow;
     };
@@ -1535,7 +1555,7 @@ export function createLure(kind) {
   let t = 0;
   g.frustumCulled = false;
   g.traverse((o) => { o.frustumCulled = false; });
-  return { group: g, kind, actionPart, tieLocal: new THREE.Vector3(...tieVec), update: update ? (dt, wob) => { t += dt; update(dt, t, wob); } : null };
+  return { group: g, kind, actionPart, tieLocal: new THREE.Vector3(...tieVec), update: update ? (dt, wob, hydro = null) => { t += dt; update(dt, t, wob, hydro); } : null };
 }
 
 /* ---------- 台钓 baits on the hook ---------- */

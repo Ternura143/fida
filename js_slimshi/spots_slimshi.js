@@ -3,6 +3,7 @@
    { root, water, heightFn, angler, look, cast, fishZone, defaults, modes, update, dispose } */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
   samplePoints, willowTemplate, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, forestMask,
@@ -1587,11 +1588,12 @@ export function buildVilla(ctx) {
     for (const [x, z] of [[-4, 0.5], [4, 0.5], [-12, -2], [12, -3], [16, -32], [2, -34]]) {
       const post = P.shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.6, 8), postM));
       post.position.set(x, h(x, z) + 0.8, z); posts.add(post);
-      const l = P.lantern(); l.position.set(x, h(x, z) + 1.85, z); root.add(l); lamps.push(l);
+      const l = P.lantern(); l.position.set(x, h(x, z) + 1.85, z); tagHangWind(l); root.add(l); lamps.push(l);
     }
     root.add(P.bakeStatic(posts));
   }
   lamps.push(...pav.userData.lamps);
+  for (const l of lamps) tagHangWind(l);
   // the stone lanterns: merged per lantern (the lit panel keeps itself out of the merge)
   for (const [x, z, r] of [[-6.5, -0.5, 0.3], [7, -0.8, -0.4], [14, -36, 2.5]]) { const sl = P.bakeStatic(PL.stoneLantern()); sl.position.set(x, h(x, z), z); sl.rotation.y = r; root.add(sl); }
   const steps = [];
@@ -3866,8 +3868,8 @@ const BANK_PET_CANDIDATES = [
   [0.62, -0.28], [-0.62, -0.28]
 ];
 
-function placeBanksidePet(spot) {
-  if (!bankPet || !spot || !spot.angler || !spot.root) return;
+function predictedPetPose(spot) {
+  if (!spot || !spot.angler) return null;
   const ax = spot.angler.x, ay = spot.angler.y, az = spot.angler.z;
   const lx = (spot.look && Number.isFinite(spot.look.x)) ? spot.look.x : 0;
   const lz = (spot.look && Number.isFinite(spot.look.z)) ? spot.look.z : -1;
@@ -3897,11 +3899,18 @@ function placeBanksidePet(spot) {
   const wyBest = bankWaterY(spot, bestX, bestZ);
   if (bestY < wyBest + 0.03) bestY = Math.max(footY, wyBest + 0.04);
   bestY += 0.01;
-  bankPetSideSign = bestSide;
+  return { x: bestX, y: bestY, z: bestZ, side: bestSide, fx, fz, ax, ay, az };
+}
+
+function placeBanksidePet(spot) {
+  if (!bankPet || !spot || !spot.angler || !spot.root) return;
+  const pose = predictedPetPose(spot);
+  if (!pose) return;
+  bankPetSideSign = pose.side;
   const g = bankPet.group;
-  g.position.set(bestX, bestY, bestZ);
-  g.rotation.set(0, Math.atan2(fx, fz) - 0.65 * bestSide, 0);
-  bankLastAx = ax; bankLastAy = ay; bankLastAz = az;
+  g.position.set(pose.x, pose.y, pose.z);
+  g.rotation.set(0, Math.atan2(pose.fx, pose.fz) - 0.65 * pose.side, 0);
+  bankLastAx = pose.ax; bankLastAy = pose.ay; bankLastAz = pose.az;
 }
 
 function detachBanksidePet() {
@@ -3997,6 +4006,499 @@ function tickBanksidePet(spot, dt, t) {
   bankPet.animate(time, BANK_PET_MOOD);
 }
 
+/* ---------- Milestone 6: unified wind-field coupling + merged Angler Station Kit ---------- */
+
+const _KIT_MATS = { ready: false };
+function kitMats() {
+  if (_KIT_MATS.ready) return _KIT_MATS;
+  const charcoal = new THREE.MeshPhysicalMaterial({
+    color: 0x3e464e, roughness: 0.36, metalness: 0.10, clearcoat: 0.62, clearcoatRoughness: 0.16
+  });
+  applyOptionalCustomStem(charcoal, 'prop_tacklebox_molded_abs_carbon', {
+    repeat: [1.35, 1.35], srgb: true, onApply: (mt) => { mt.color.setHex(0x3a4046); }
+  });
+  const metal = P.metal(0xb5a06a, 0.28);
+  metal.color.setHex(0xc4b07a);
+  metal.metalness = 0.92;
+  const wood = P.woodMat(0.7, 0xc4a06a).clone();
+  wood.roughness = 0.78;
+  applyOptionalCustomStem(wood, 'prop_bamboo_woven_creel', { repeat: [2.2, 1.6], srgb: true });
+  const paper = new THREE.MeshStandardMaterial({
+    color: 0xff9a4a, roughness: 0.55, emissive: 0xff7a30, emissiveIntensity: 0.35
+  });
+  applyOptionalCustomStem(paper, 'pond_banquet_lantern_fabric', { repeat: [1, 1], srgb: true });
+  const ice = new THREE.MeshPhysicalMaterial({
+    color: 0xc45a32, roughness: 0.55, metalness: 0.04, clearcoat: 0.25, clearcoatRoughness: 0.4
+  });
+  for (const m of [charcoal, metal, wood, paper, ice]) {
+    m.userData.shared = true;
+  }
+  _KIT_MATS.charcoal = charcoal;
+  _KIT_MATS.metal = metal;
+  _KIT_MATS.steel = metal;
+  _KIT_MATS.wood = wood;
+  _KIT_MATS.paper = paper;
+  _KIT_MATS.net = metal;
+  _KIT_MATS.ice = ice;
+  _KIT_MATS.ready = true;
+  return _KIT_MATS;
+}
+
+function tagHangWind(obj, opts = {}) {
+  if (!obj) return obj;
+  obj.userData.hangWind = true;
+  obj.userData.keep = true;
+  obj.userData.noMerge = true;
+  obj.matrixAutoUpdate = true;
+  obj.userData._windTheta = 0;
+  obj.userData._windOmega = 0;
+  obj.userData._windMass = opts.mass || 1.15;
+  obj.userData._windLen = opts.len || 0.52;
+  obj.userData._windCdA = opts.cda || 0.16;
+  obj.userData._windPhase = opts.phase || 0;
+  return obj;
+}
+
+function kitMesh(geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const m = P.shadowed(new THREE.Mesh(geo, mat));
+  m.position.set(x, y, z);
+  if (rx) m.rotation.x = rx;
+  if (ry) m.rotation.y = ry;
+  if (rz) m.rotation.z = rz;
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+function buildMeihoTackleCase(mats, g) {
+  const body = kitMesh(new THREE.BoxGeometry(0.48, 0.16, 0.30), mats.charcoal, 0, 0.092, 0);
+  const lid = kitMesh(new THREE.BoxGeometry(0.468, 0.028, 0.286), mats.charcoal, 0, 0.182, 0.01);
+  const pane = kitMesh(new THREE.BoxGeometry(0.38, 0.008, 0.20), mats.metal, 0, 0.198, 0.01);
+  const lip = kitMesh(new THREE.BoxGeometry(0.48, 0.012, 0.012), mats.metal, 0, 0.164, 0.154);
+  const latch = kitMesh(new THREE.BoxGeometry(0.06, 0.024, 0.014), mats.metal, 0, 0.158, 0.158);
+  const claspL = kitMesh(new THREE.BoxGeometry(0.02, 0.03, 0.012), mats.metal, -0.16, 0.152, 0.158);
+  const claspR = kitMesh(new THREE.BoxGeometry(0.02, 0.03, 0.012), mats.metal, 0.16, 0.152, 0.158);
+  const handle = kitMesh(new THREE.TorusGeometry(0.06, 0.008, 6, 14, Math.PI), mats.metal, 0, 0.214, 0, 0, 0, Math.PI);
+  const tube = kitMesh(new THREE.CylinderGeometry(0.024, 0.026, 0.42, 10), mats.charcoal, 0.175, 0.24, -0.02, 0.42, 0, 0);
+  const tubeRim = kitMesh(new THREE.TorusGeometry(0.026, 0.004, 6, 12), mats.metal, 0.175, 0.43, -0.10, 1.1, 0, 0);
+  g.add(body, lid, pane, lip, latch, claspL, claspR, handle, tube, tubeRim);
+  for (const [fx, fz] of [[-0.19, -0.10], [0.19, -0.10], [-0.19, 0.10], [0.19, 0.10]]) {
+    g.add(kitMesh(new THREE.BoxGeometry(0.045, 0.016, 0.045), mats.charcoal, fx, 0.008, fz));
+  }
+}
+
+function buildKeepnetCreel(mats, g) {
+  g.add(kitMesh(new THREE.TorusGeometry(0.165, 0.012, 5, 16), mats.wood, 0, 0.04, 0, Math.PI / 2, 0, 0));
+  for (const [y, r] of [[-0.22, 0.15], [-0.52, 0.14], [-0.82, 0.125]]) {
+    g.add(kitMesh(new THREE.TorusGeometry(r, 0.006, 5, 14), mats.metal, 0, y, 0, Math.PI / 2, 0, 0));
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const x = Math.cos(a) * 0.148, z = Math.sin(a) * 0.148;
+    g.add(kitMesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.88, 5), mats.metal, x, -0.40, z));
+  }
+  const creel = kitMesh(new THREE.CylinderGeometry(0.09, 0.11, 0.22, 12, 1, true), mats.wood, 0.22, 0.12, 0.02);
+  const creelBot = kitMesh(new THREE.CircleGeometry(0.11, 12), mats.wood, 0.22, 0.012, 0.02, -Math.PI / 2, 0, 0);
+  const creelLid = kitMesh(new THREE.BoxGeometry(0.14, 0.02, 0.10), mats.wood, 0.22, 0.20, 0.10, -0.2, 0, 0);
+  g.add(creel, creelBot, creelLid);
+}
+
+function buildPierLantern(mats, g) {
+  const post = kitMesh(new THREE.CylinderGeometry(0.028, 0.034, 1.12, 8), mats.wood, 0, 0.56, 0);
+  const arm = kitMesh(new THREE.CylinderGeometry(0.012, 0.012, 0.38, 6), mats.wood, 0.14, 1.10, 0, 0, 0, Math.PI / 2);
+  const cap = kitMesh(new THREE.CylinderGeometry(0.055, 0.07, 0.04, 8), mats.metal, 0.32, 1.12, 0);
+  g.add(post, arm, cap);
+  const hang = new THREE.Group();
+  hang.position.set(0.32, 1.08, 0);
+  const paper = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), mats.paper);
+  paper.scale.y = 1.18;
+  const trim = kitMesh(new THREE.CylinderGeometry(0.028, 0.032, 0.03, 8), mats.paper, 0, 0.095, 0);
+  const tassel = kitMesh(new THREE.CylinderGeometry(0.006, 0.014, 0.09, 6), mats.paper, 0, -0.12, 0);
+  const light = new THREE.PointLight(0xff8a48, 0.8, 5.5, 1.8);
+  light.position.set(0, 0, 0);
+  hang.add(paper, trim, tassel, light);
+  bakeKitByMaterial(hang);
+  let bakedPaper = paper;
+  hang.traverse((o) => { if (o.isMesh) bakedPaper = o; });
+  hang.userData.light = light;
+  hang.userData.paper = bakedPaper;
+  tagHangWind(hang, { mass: 0.85, len: 0.42, cda: 0.12, phase: 0.7 });
+  g.add(hang);
+  return hang;
+}
+
+function buildHarborDeckKit(mats, g) {
+  const cooler = kitMesh(new P.RoundedBoxGeometry(0.52, 0.34, 0.34, 3, 0.03), mats.charcoal, 0, 0.18, 0);
+  const lid = kitMesh(new P.RoundedBoxGeometry(0.51, 0.04, 0.33, 2, 0.016), mats.charcoal, 0, 0.365, 0);
+  const latch = kitMesh(new THREE.BoxGeometry(0.08, 0.03, 0.016), mats.steel, 0, 0.34, 0.17);
+  const handle = kitMesh(new THREE.TorusGeometry(0.07, 0.008, 5, 12, Math.PI), mats.steel, 0, 0.40, 0, 0, 0, Math.PI);
+  g.add(cooler, lid, latch, handle);
+  for (const z of [-0.55, 0.42]) {
+    const holder = new THREE.Group();
+    holder.position.set(-0.72, 0.62, z);
+    holder.rotation.set(-0.16, 0, 0.28);
+    holder.add(kitMesh(new THREE.TorusGeometry(0.042, 0.007, 6, 14), mats.steel, 0, 0, 0, Math.PI / 2, 0, 0));
+    holder.add(kitMesh(new THREE.CylinderGeometry(0.036, 0.032, 0.28, 12, 1, true), mats.steel, 0, -0.14, 0));
+    g.add(holder);
+  }
+  for (const z of [-1.15, 0.95]) {
+    const cleat = new THREE.Group();
+    cleat.position.set(-0.78, 0.58, z);
+    cleat.add(kitMesh(new THREE.BoxGeometry(0.16, 0.012, 0.05), mats.steel, 0, 0, 0));
+    for (const s of [-1, 1]) {
+      const horn = kitMesh(new THREE.CapsuleGeometry(0.012, 0.07, 3, 6), mats.steel, s * 0.042, 0.016, 0, 0, 0, Math.PI / 2);
+      cleat.add(horn);
+    }
+    g.add(cleat);
+  }
+  const tread = kitMesh(new THREE.BoxGeometry(0.42, 0.006, 1.35), mats.charcoal, -0.22, 0.004, -0.15);
+  g.add(tread);
+}
+
+function buildIceSledKit(mats, g) {
+  const sled = kitMesh(new P.RoundedBoxGeometry(0.42, 0.06, 0.70, 2, 0.02), mats.ice, 0, 0.04, 0);
+  for (const x of [-0.16, 0.16]) {
+    g.add(kitMesh(new THREE.BoxGeometry(0.03, 0.04, 0.72), mats.steel, x, 0.012, 0));
+  }
+  const bucket = kitMesh(new THREE.CylinderGeometry(0.16, 0.14, 0.28, 14, 1, true), mats.ice, 0, 0.22, 0.04);
+  const seat = kitMesh(new THREE.CircleGeometry(0.16, 14), mats.ice, 0, 0.36, 0.04, -Math.PI / 2, 0, 0);
+  const bot = kitMesh(new THREE.CircleGeometry(0.14, 14), mats.ice, 0, 0.082, 0.04, -Math.PI / 2, 0, 0);
+  g.add(sled, bucket, seat, bot);
+  const ladle = new THREE.Group();
+  ladle.position.set(0.28, 0.025, -0.22);
+  ladle.rotation.y = 0.55;
+  ladle.add(kitMesh(new THREE.CylinderGeometry(0.008, 0.008, 0.42, 6), mats.steel, 0, 0.02, 0, 0, 0, 1.15));
+  ladle.add(kitMesh(new THREE.CircleGeometry(0.07, 12), mats.steel, 0.16, 0.012, 0, -Math.PI / 2, 0, 0));
+  ladle.add(kitMesh(new THREE.TorusGeometry(0.07, 0.006, 5, 12), mats.steel, 0.16, 0.016, 0, Math.PI / 2, 0, 0));
+  g.add(ladle);
+}
+
+function anglerBasis(spot) {
+  const ax = spot.angler.x, ay = spot.angler.y, az = spot.angler.z;
+  const lx = (spot.look && Number.isFinite(spot.look.x)) ? spot.look.x : 0;
+  const lz = (spot.look && Number.isFinite(spot.look.z)) ? spot.look.z : -1;
+  const ll = Math.hypot(lx, lz) || 1;
+  return { ax, ay, az, fx: lx / ll, fz: lz / ll, rx: lz / ll, rz: -lx / ll, yaw: Math.atan2(lx / ll, lz / ll) };
+}
+
+function kitWorldAt(spot, side, fwd, extraY = 0) {
+  const b = anglerBasis(spot);
+  const px = b.ax + b.rx * side + b.fx * fwd;
+  const pz = b.az + b.rz * side + b.fz * fwd;
+  const wy = bankWaterY(spot, px, pz);
+  const gy = bankGroundY(spot, px, pz, b.ay - 1.68);
+  let st = -Infinity;
+  if (typeof spot.solidTopAt === 'function') {
+    const s = spot.solidTopAt(px, pz);
+    if (Number.isFinite(s) && s > -1e4) st = s;
+  }
+  const onDeck = st > wy + 0.02;
+  const y = (onDeck ? st : gy) + extraY;
+  const dry = onDeck || bankIsDry(spot, px, pz, gy);
+  return { x: px, y, z: pz, yaw: b.yaw, dry, onDeck, side, fwd, wy };
+}
+
+function kitClearsPet(spot, x, z) {
+  if (bankPet && bankPet.group && bankPet.group.parent) {
+    const e = bankPet.group.matrixWorld.elements;
+    if (Math.hypot(x - e[12], z - e[14]) < 0.88) return false;
+  }
+  const pet = predictedPetPose(spot);
+  if (!pet) return true;
+  return Math.hypot(x - pet.x, z - pet.z) >= 0.88;
+}
+
+const KIT_CASE_TRIES = [
+  [-0.52, 0.10], [-0.62, -0.12], [-0.48, -0.38], [-0.70, -0.62],
+  [0.52, 0.10], [0.62, -0.12], [0.48, -0.38], [0.70, -0.62]
+];
+const KIT_NET_TRIES = [
+  [-0.78, 0.32], [-0.90, 0.22], [-0.62, 0.40],
+  [0.78, 0.32], [0.90, 0.22], [0.62, 0.40]
+];
+const KIT_LAMP_TRIES = [
+  [-0.90, -0.16], [-0.86, -0.58], [-0.80, -0.98],
+  [0.90, -0.16], [0.86, -0.58], [0.80, -0.98]
+];
+
+function pickKitPose(spot, tries, extraY = 0) {
+  let fallback = null, deckClear = null, deckAny = null, dryClear = null;
+  for (let i = 0; i < tries.length; i++) {
+    const p = kitWorldAt(spot, tries[i][0], tries[i][1], extraY);
+    if (!fallback) fallback = p;
+    const clear = kitClearsPet(spot, p.x, p.z);
+    if (p.onDeck && clear) { if (!deckClear) deckClear = p; }
+    else if (p.onDeck) { if (!deckAny) deckAny = p; }
+    else if (p.dry && clear) { if (!dryClear) dryClear = p; }
+  }
+  return deckClear || deckAny || dryClear || fallback || kitWorldAt(spot, -0.72, -0.45, extraY);
+}
+
+function kitEnsurePNU(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  if (!g.attributes.uv) {
+    const n = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  }
+  const keys = Object.keys(g.attributes);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+  }
+  return g;
+}
+
+function bakeKitByMaterial(group) {
+  if (!group) return group;
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map();
+  const remove = [];
+  group.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.userData.keep || Array.isArray(o.material)) return;
+    let p = o.parent, kept = false;
+    while (p && p !== group) { if (p.userData.keep) kept = true; p = p.parent; }
+    if (kept) return;
+    const key = o.material.uuid;
+    if (!buckets.has(key)) buckets.set(key, { mat: o.material, cast: o.castShadow, recv: o.receiveShadow, geos: [] });
+    const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    const gg = kitEnsurePNU(o.geometry).applyMatrix4(m);
+    buckets.get(key).geos.push(gg);
+    remove.push(o);
+  });
+  for (let i = 0; i < remove.length; i++) {
+    if (remove[i].parent) remove[i].parent.remove(remove[i]);
+  }
+  buckets.forEach((b) => {
+    const merged = mergeGeometries(b.geos, false);
+    if (!merged) return;
+    const mesh = new THREE.Mesh(merged, b.mat);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.recv;
+    group.add(mesh);
+  });
+  return group;
+}
+
+const FOLIAGE_LEAN_OLD = 'transformed.x += (gustCrest * 0.48 + sin(uTime * 1.62 + ph) * 0.68 + flutter) * s;\n        transformed.z += (gustCrest * 0.32 + cos(uTime * 1.31 + ph * 1.28) * 0.50 + flutter * 0.45) * s;';
+const FOLIAGE_LEAN_NEW = `vec2 wdir = uWindDir;
+        float wlen = length(wdir);
+        wdir = wlen > 1e-4 ? wdir / wlen : vec2(0.83, 0.55);
+        float lean = (gustCrest * 0.62 + sin(uTime * 1.62 + ph) * 0.68 + flutter) * s;
+        vec3 wOff = vec3(wdir.x, 0.0, wdir.y) * lean;
+        #ifdef USE_INSTANCING
+          transformed += inverse(mat3(modelMatrix) * mat3(instanceMatrix)) * wOff;
+        #else
+          transformed += inverse(mat3(modelMatrix)) * wOff;
+        #endif`;
+
+function patchFoliageWindMaterial(mat) {
+  if (!mat || mat.userData._windVecPatched_slimshi) return;
+  if (!SHARED.uWindDir) SHARED.uWindDir = { value: new THREE.Vector2(0.83, 0.55) };
+  if (!SHARED.uGustNow) SHARED.uGustNow = { value: 1 };
+  const keyFn = mat.customProgramCacheKey;
+  const key = typeof keyFn === 'function' ? keyFn.call(mat) : '';
+  if (typeof key !== 'string' || key.indexOf('foliage-') !== 0) return;
+  mat.userData._windVecPatched_slimshi = true;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = function windVecCompile(sh, renderer) {
+    if (typeof prev === 'function') prev.call(this, sh, renderer);
+    sh.uniforms.uWindDir = SHARED.uWindDir;
+    if (sh.vertexShader && sh.vertexShader.indexOf('uniform float uTime, uWind, uSwayAmt;') >= 0) {
+      sh.vertexShader = sh.vertexShader.replace(
+        'uniform float uTime, uWind, uSwayAmt;',
+        'uniform float uTime, uWind, uSwayAmt; uniform vec2 uWindDir;'
+      );
+    }
+    if (sh.vertexShader && sh.vertexShader.indexOf(FOLIAGE_LEAN_OLD) >= 0) {
+      sh.vertexShader = sh.vertexShader.split(FOLIAGE_LEAN_OLD).join(FOLIAGE_LEAN_NEW);
+    }
+  };
+  mat.customProgramCacheKey = function () {
+    const base = typeof keyFn === 'function' ? keyFn.call(this) : key;
+    return base + '|wdir';
+  };
+  mat.needsUpdate = true;
+}
+
+function patchSpotFoliageWind(spot) {
+  if (!spot || !spot.root) return;
+  spot.root.traverse((o) => {
+    const list = [].concat(o.material || [], o.customDepthMaterial || []);
+    for (let i = 0; i < list.length; i++) patchFoliageWindMaterial(list[i]);
+  });
+}
+
+function disposeKitOwned(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
+    if (o.isLight && o.dispose) { /* PointLight has no GPU geo */ }
+  });
+}
+
+function attachAnglerStationKit(spot) {
+  if (!spot || !spot.root || !spot.angler || spot._m6Kit_slimshi) return;
+  const id = spot.id;
+  if (id === 'neighbor') return;
+  const mats = kitMats();
+  const kitRoot = new THREE.Group();
+  kitRoot.name = 'm6AnglerStationKit_slimshi';
+  kitRoot.userData.keep = true;
+  kitRoot.userData.noMerge = true;
+  const staticG = new THREE.Group();
+  const hangers = [];
+  const kind = id === 'harbor' ? 'harbor' : id === 'ice' ? 'ice' : 'shore';
+
+  if (kind === 'harbor' && spot.boat && spot.boat.hull) {
+    buildHarborDeckKit(mats, staticG);
+    const lanternG = new THREE.Group();
+    lanternG.position.set(-0.28, 0.12, 0.48);
+    const hang = buildPierLantern(mats, lanternG);
+    hangers.push(hang);
+    staticG.add(lanternG);
+    bakeKitByMaterial(staticG);
+    kitRoot.add(staticG);
+    kitRoot.position.set(-0.52, HULL.TOE, -1.12);
+    spot.boat.hull.add(kitRoot);
+  } else if (kind === 'ice') {
+    const placed = pickKitPose(spot, KIT_CASE_TRIES, 0);
+    buildIceSledKit(mats, staticG);
+    bakeKitByMaterial(staticG);
+    kitRoot.add(staticG);
+    kitRoot.position.set(placed.x, Math.max(0.0, placed.y), placed.z);
+    kitRoot.rotation.y = placed.yaw + 0.35;
+    spot.root.add(kitRoot);
+  } else {
+    const caseP = pickKitPose(spot, KIT_CASE_TRIES, 0);
+    const caseG = new THREE.Group();
+    buildMeihoTackleCase(mats, caseG);
+    caseG.position.set(caseP.x, caseP.y, caseP.z);
+    caseG.rotation.y = caseP.yaw + 0.18;
+    staticG.add(caseG);
+
+    let netP = null, netScore = -1e9;
+    for (let i = 0; i < KIT_NET_TRIES.length; i++) {
+      const p = kitWorldAt(spot, KIT_NET_TRIES[i][0], KIT_NET_TRIES[i][1], 0);
+      if (!kitClearsPet(spot, p.x, p.z)) continue;
+      const dip = p.onDeck ? -0.6 : 2.4;
+      const score = dip - Math.abs(p.fwd) * 0.15 - (p.onDeck ? 0.8 : 0);
+      if (score > netScore) { netScore = score; netP = p; }
+    }
+    if (!netP) netP = kitWorldAt(spot, -0.78, 0.32, 0);
+    const netG = new THREE.Group();
+    buildKeepnetCreel(mats, netG);
+    const wy = bankWaterY(spot, netP.x, netP.z);
+    netG.position.set(netP.x, (Number.isFinite(caseP.y) ? caseP.y : wy + 0.52), netP.z);
+    netG.rotation.y = netP.yaw;
+    staticG.add(netG);
+
+    const lampP = pickKitPose(spot, KIT_LAMP_TRIES, 0);
+    const lampG = new THREE.Group();
+    const hang = buildPierLantern(mats, lampG);
+    hangers.push(hang);
+    lampG.position.set(lampP.x, lampP.y, lampP.z);
+    const b = anglerBasis(spot);
+    const sSign = lampP.side >= 0 ? 1 : -1;
+    const ox = b.rx * sSign * 0.78 + b.fx * 0.28;
+    const oz = b.rz * sSign * 0.78 + b.fz * 0.28;
+    lampG.rotation.y = Math.atan2(-oz, ox);
+    staticG.add(lampG);
+
+    bakeKitByMaterial(staticG);
+    kitRoot.add(staticG);
+    spot.root.add(kitRoot);
+  }
+
+  kitRoot.matrixAutoUpdate = true;
+  kitRoot.traverse((o) => {
+    if (o.userData && o.userData.hangWind) o.matrixAutoUpdate = true;
+  });
+  spot._m6Kit_slimshi = kitRoot;
+  spot._m6Hangers_slimshi = hangers;
+}
+
+function collectHangWind(spot) {
+  const list = spot._m6Hangers_slimshi || (spot._m6Hangers_slimshi = []);
+  if (spot._m6HangScanned_slimshi) return list;
+  spot._m6HangScanned_slimshi = true;
+  spot.root.traverse((o) => {
+    if (!o.userData) return;
+    if (o.userData.hangWind) {
+      if (list.indexOf(o) < 0) list.push(o);
+      return;
+    }
+    if (o.userData.keep && o.userData.light && !o.userData.bulb && o.isGroup) {
+      tagHangWind(o, { mass: 1.05, len: 0.48, cda: 0.14, phase: list.length * 0.37 });
+      list.push(o);
+    }
+  });
+  return list;
+}
+
+function tickHangWind(spot, dt, t) {
+  const game = (typeof window !== 'undefined' && window.__fida) ? window.__fida.game : null;
+  const sky = game && game.sky;
+  const w = (sky && sky.weather) || {};
+  const wx = Number.isFinite(w.windX) ? w.windX : ((SHARED.uWindDir && SHARED.uWindDir.value) ? SHARED.uWindDir.value.x : 0.42);
+  const wz = Number.isFinite(w.windZ) ? w.windZ : ((SHARED.uWindDir && SHARED.uWindDir.value) ? SHARED.uWindDir.value.y : 0.18);
+  const gust = Number.isFinite(w.gustNow) ? w.gustNow : (SHARED.uGustNow ? SHARED.uGustNow.value : 1);
+  const spd = Math.hypot(wx, wz);
+  const nx = spd > 1e-4 ? wx / spd : 0.83;
+  const nz = spd > 1e-4 ? wz / spd : 0.55;
+  const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.08);
+  const night = sky && sky.current ? sky.current.night : 0;
+  const list = collectHangWind(spot);
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o || !o.parent) continue;
+    const mass = o.userData._windMass || 1.15;
+    const len = o.userData._windLen || 0.52;
+    const cda = o.userData._windCdA || 0.16;
+    const F = 0.5 * 1.225 * cda * spd * spd;
+    const thetaEq = Math.atan2(F, mass * 9.81);
+    const osc = Math.sin((t || 0) * (2.6 + gust * 0.9) + (o.userData._windPhase || 0)) * 0.10 * gust;
+    const want = (thetaEq + osc) * (0.70 + 0.45 * gust);
+    let omega = o.userData._windOmega || 0;
+    let theta = o.userData._windTheta || 0;
+    const k = 9.81 / Math.max(0.22, len);
+    omega += (want - theta) * k * safeDt - omega * 2.4 * safeDt;
+    theta += omega * safeDt;
+    o.userData._windOmega = omega;
+    o.userData._windTheta = theta;
+    o.rotation.z = -theta * nx;
+    o.rotation.x = -theta * nz;
+    const light = o.userData.light;
+    if (light && light.isLight) {
+      const on = clamp((night - 0.12) * 2.2, 0, 1);
+      light.intensity = 0.35 + 2.4 * on;
+    }
+    const paper = o.userData.paper;
+    if (paper && paper.material) paper.material.emissiveIntensity = 0.22 + 1.35 * clamp((night - 0.12) * 2.2, 0, 1);
+  }
+}
+
+function attachWindFieldDriver(spot) {
+  if (!spot || spot._m6WindHooked_slimshi) return;
+  spot._m6WindHooked_slimshi = true;
+  const prevUp = spot.update;
+  spot.update = function m6WindUpdate(dt, t) {
+    if (prevUp) prevUp.call(spot, dt, t);
+    try { tickHangWind(spot, dt, t); } catch (_e) { /* fail-open */ }
+  };
+  const prevDisp = spot.dispose;
+  spot.dispose = function m6WindDispose() {
+    if (spot._m6Kit_slimshi) {
+      disposeKitOwned(spot._m6Kit_slimshi);
+      if (spot._m6Kit_slimshi.parent) spot._m6Kit_slimshi.parent.remove(spot._m6Kit_slimshi);
+      spot._m6Kit_slimshi = null;
+    }
+    spot._m6Hangers_slimshi = null;
+    if (prevDisp) prevDisp.call(spot);
+  };
+}
+
 function attachBanksidePet(spot) {
   if (!spot) return;
   bindBankPetMoodBus();
@@ -4030,6 +4532,9 @@ function attachBanksidePet(spot) {
 const finished = (build) => (ctx = {}) => {
   setWorldQuality(ctx.quality);
   const spot = finishSpot(ensureSpotWaterBounds(build(ctx)));
+  patchSpotFoliageWind(spot);
+  attachAnglerStationKit(spot);
+  attachWindFieldDriver(spot);
   attachBanksidePet(spot);
   return spot;
 };
