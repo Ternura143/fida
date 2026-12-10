@@ -37,9 +37,6 @@
 if ('serviceWorker' in navigator) {
   const registerEarlySw = () => {
     setTimeout(() => {
-      try {
-        if (sessionStorage.getItem('fida_sw_healed_v3') === 'healing') return;
-      } catch (_) {}
       navigator.serviceWorker.register('./sw_slimshi.js', { scope: './', updateViaCache: 'none' })
         .then((reg) => { if (reg && reg.update) reg.update().catch(() => {}); })
         .catch(() => {});

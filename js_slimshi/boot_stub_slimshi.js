@@ -492,35 +492,15 @@ if (typeof requestAnimationFrame === 'function') {
   requestAnimationFrame(tickStubProgress);
 }
 
-function healStaleServiceWorkerOnce() {
-  try {
-    if (sessionStorage.getItem('fida_sw_healed_v3')) return;
-    sessionStorage.setItem('fida_sw_healed_v3', 'healing');
-  } catch (_) {
-    return;
+async function checkForWorkerUpdate() {
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  const scope = new URL('../', import.meta.url).href;
+  const registration = await workers.getRegistration(scope);
+  const script = new URL('sw_slimshi.js', scope).href;
+  if (registration?.scope === scope && registration.active?.scriptURL === script) {
+    await registration.update();
   }
-  const tasks = [];
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
-    tasks.push(
-      navigator.serviceWorker.getRegistrations()
-        .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
-        .catch(() => null)
-    );
-  }
-  if (typeof caches !== 'undefined' && caches.keys) {
-    tasks.push(
-      caches.keys()
-        .then((keys) => Promise.all(
-          keys
-            .filter((k) => k.startsWith('fida-slimshi-'))
-            .map((k) => caches.delete(k).catch(() => false))
-        ))
-        .catch(() => null)
-    );
-  }
-  Promise.all(tasks).finally(() => {
-    try { sessionStorage.setItem('fida_sw_healed_v3', '1'); } catch (_) {}
-  });
 }
 
 function forceEnterTitleNow() {
@@ -575,7 +555,6 @@ function mountBootFallbackButton() {
 
 setTimeout(() => {
   if (typeof window !== 'undefined' && window.__fidaBootPhase === 'boot-done') return;
-  healStaleServiceWorkerOnce();
   mountBootFallbackButton();
 }, 4500);
 
@@ -586,7 +565,7 @@ const kick = () => {
   }
   import('./main_slimshi.js').catch((err) => {
     console.error(err);
-    healStaleServiceWorkerOnce();
+    void checkForWorkerUpdate().catch(() => {});
     if (stubCopyEl) {
       stubCopyEl.textContent = isZh ? '网络模块响应较慢，可直达或重试' : 'Module load delayed — skip or retry';
     }

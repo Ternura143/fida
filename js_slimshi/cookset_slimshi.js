@@ -168,7 +168,7 @@ const CUSTOM_COOK_MAPS = [
   ['kitchen_wood_counter_slimshi.jpg', false]
 ];
 
-/* start every download now; the kitchen is built long before the player gets there */
+/* Fetch the kitchen assets together on the first visit. */
 export function preloadCookAssets() {
   for (const s of SURFACES) { texFile(`${s}_diff_slimshi.jpg`, true); texFile(`${s}_nor_slimshi.jpg`, false); texFile(`${s}_arm_slimshi.jpg`, false); }
   for (const [f, clampEdge] of CUSTOM_COOK_MAPS) customTexRecord(f, { srgb: true, clampEdge });

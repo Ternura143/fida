@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   SHARED, fbm, bladeClump, terrainMaterial, buildTerrain, foliageMaterial, cardGeometry, scatterInstances,
-  samplePoints, willowTemplate, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, forestMask,
+  samplePoints, willowTemplate, broadleafTemplate, pineTemplate, forest, rockGeometry, rockMaterial, forestMask, sampleForestMask, forestMaskTexture,
   lilyPads, lotusFlower, bindRiverbedMap
 } from './nature_slimshi.js';
 import { terrainFn, gradedTerrain, groundMaterial, farRidges, mixedForest, islandMesh, rockMass, cliffMaterial, bakeImpostor, impostorForest } from './terrain_slimshi.js';
@@ -584,6 +584,7 @@ function reservoirBase(x, z) {
   return { y: bank + ripple + wall + mount + spur * smooth(0.0, 0.2, t), relief, rough: 0.35 * smooth(0.02, 0.3, t) };
 }
 const reservoirH = terrainFn(reservoirBase, { seed: 4.2, relief: 1, gully: 1.1 });
+let reservoirForestData;
 
 export function buildReservoir(ctx) {
   const root = new THREE.Group();
@@ -594,7 +595,8 @@ export function buildReservoir(ctx) {
   const shoreZ = findShore(h, 0, -40, 40);
 
   // woods: denser in the hollows and on the north-facing slopes, none on rock or in the water
-  const woods = forestMask(h, [-1400, -1400, 2800, 2800], { res: 320, water: 0.4, seed: 3.7 });
+  reservoirForestData ??= sampleForestMask(h, [-1400, -1400, 2800, 2800], { res: 320, water: 0.4, seed: 3.7 });
+  const woods = forestMaskTexture(reservoirForestData);
   // one graded ground mesh: hairline detail at the angler's feet, kilometres at the horizon
   const resGroundMat = bindRiverbedMap(groundMaterial({
     rockSlope: 0.6, wetBand: 0.85, repeat: 0.2, rockTop: 235, forest: woods,
@@ -912,7 +914,7 @@ export function buildReservoir(ctx) {
         }
       }
     },
-    dispose() { root.traverse((o) => { if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose(); }); }
+    dispose() {}
   };
   populateSpotStructures(spot, {
     water,

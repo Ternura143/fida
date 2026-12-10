@@ -1,5 +1,5 @@
 /* Photo-scanned models (CC0, Poly Haven): rocks, stumps, logs, ferns, a pier and small props.
-   Everything loads once at boot and is shared; builders ask for parts synchronously and get
+   Each swim requests its scans and shares them with future visits. Builders get
    a group that fills in when the file arrives (normally before the first frame is drawn).
    Rocks: the moss sets are split into single rocks, each recentred with its base at y = 0
    and scaled to unit size, so a scatter can pick sizes freely. A shader patch adds the wet,
@@ -23,17 +23,6 @@ export const SPOT_SCANS = {
   ice: ['rock_07', 'rock_09', 'stone_01', 'wooden_bucket_01', 'rubber_boots'],
   neighbor: ['rock_moss_set_01', 'rock_moss_set_02', 'tree_stump_01', 'wooden_crate_01', 'folding_wooden_stool']
 };
-const SPOT_NEIGHBORS = {
-  ditch: ['reservoir', 'stream'],
-  reservoir: ['ditch', 'villa', 'neighbor'],
-  villa: ['reservoir', 'neighbor'],
-  surge: ['coast', 'harbor'],
-  harbor: ['coast', 'surge'],
-  stream: ['ditch', 'ice'],
-  coast: ['harbor', 'surge'],
-  ice: ['stream', 'reservoir'],
-  neighbor: ['villa', 'reservoir']
-};
 const loader = new GLTFLoader();
 const cache = new Map();          // name -> Promise<gltf scene>
 const ready = new Map();          // name -> scene once loaded
@@ -42,40 +31,10 @@ const inFlightFrac = new Map();   // name -> 0..0.95 byte download progress
 
 export function preloadScans() { return Promise.all(FILES.map((f) => load(f).catch(() => null))); }
 function scansForSpot(spotId) {
-  const wanted = SPOT_SCANS[spotId] || SPOT_SCANS.reservoir;
-  return [...new Set(wanted.filter((name) => FILES.includes(name)))];
-}
-function idleScanOrderForSpot(spotId) {
-  const around = SPOT_NEIGHBORS[spotId] || [];
-  const order = [];
-  const pushSpot = (id) => {
-    for (const name of scansForSpot(id)) if (!order.includes(name)) order.push(name);
-  };
-  pushSpot(spotId);
-  around.forEach(pushSpot);
-  for (const name of FILES) if (!order.includes(name)) order.push(name);
-  return order;
+  return SPOT_SCANS[spotId] || SPOT_SCANS.reservoir;
 }
 export function preloadScansForSpot(spotId) {
   return Promise.all(scansForSpot(spotId).map((f) => load(f).catch(() => null)));
-}
-export function queueIdleScanWarmup(spotId) {
-  const order = idleScanOrderForSpot(spotId).filter((name) => !ready.has(name));
-  if (!order.length) return false;
-  const idle = (typeof requestIdleCallback === 'function')
-    ? requestIdleCallback.bind(globalThis)
-    : (cb) => setTimeout(() => cb({ timeRemaining: () => 12, didTimeout: false }), 240);
-  const pump = () => {
-    if (document.hidden) {
-      document.addEventListener('visibilitychange', () => idle(pump), { once: true });
-      return;
-    }
-    const name = order.shift();
-    if (name) load(name).catch(() => null);
-    if (order.length > 0) idle(pump);
-  };
-  idle(pump);
-  return true;
 }
 function load(name) {
   if (!cache.has(name)) {
@@ -89,7 +48,10 @@ function load(name) {
           o.castShadow = true; o.receiveShadow = true;
           if (o.geometry) o.geometry.userData.shared = true;
           // the scan's maps are loaded once and shared by every swim: never freed on unload
-          for (const m of [].concat(o.material)) for (const k in m) if (m[k] && m[k].isTexture) m[k].userData.shared = true;
+          for (const m of [].concat(o.material)) {
+            m.userData.shared = true;
+            for (const k in m) if (m[k]?.isTexture) m[k].userData.shared = true;
+          }
         });
         ready.set(name, g.scene);
         res(g.scene);
@@ -110,9 +72,19 @@ function load(name) {
   return cache.get(name);
 }
 /* run fn(scene) now if loaded, else when it arrives */
-function withScene(name, fn) {
+const pendingFills = new WeakMap();
+export function cancelScanFill(group) { pendingFills.delete(group); }
+function fillAfterLoad(group, promise, fill) {
+  pendingFills.set(group, fill);
+  promise.then(scene => {
+    const pending = pendingFills.get(group);
+    pendingFills.delete(group);
+    if (pending) pending(scene);
+  }, () => pendingFills.delete(group));
+}
+function withScene(group, name, fn) {
   if (ready.has(name)) fn(ready.get(name));
-  else load(name).then(fn).catch(() => {});
+  else fillAfterLoad(group, load(name), fn);
 }
 
 /* ---------- materials: wet band and moss on scanned rock ---------- */
@@ -223,7 +195,7 @@ export function scanRocks(points, { kit = 'mixed', waterY = 0, wet = 0.35, moss 
   };
   const need = KITS[kit];
   if (need.every((f) => ready.has(f))) fill();
-  else Promise.all(need.map(load)).then(fill).catch(() => {});
+  else fillAfterLoad(group, Promise.all(need.map(load)), fill);
   return group;
 }
 /* the kit's rock heights, for callers that need to know how tall a rock of footprint s is */
@@ -235,7 +207,7 @@ export function rockHeight(kit = 'mixed') { const K = buildKit(kit); return K ? 
 const boxes = new Map();
 export function scanProp(name, { scale = 1, ry = 0, wet = null, ground = true, keep = null } = {}) {
   const group = new THREE.Group();
-  withScene(name, (sc) => {
+  withScene(group, name, (sc) => {
     const c = sc.clone(true);
     if (keep) { const drop = []; c.traverse((o) => { if (o.isMesh && !keep.includes(o.name)) drop.push(o); }); drop.forEach((o) => o.removeFromParent()); }
     if (wet) c.traverse((o) => { if (o.isMesh) o.material = wetRock(o.material, wet); });
@@ -261,7 +233,7 @@ export function scanSize(name) {
 /* Instanced copies of a scan (ferns, stumps), base at each point's y */
 export function scanScatter(name, points, { shadow = false } = {}) {
   const group = new THREE.Group();
-  withScene(name, (sc) => {
+  withScene(group, name, (sc) => {
     sc.updateMatrixWorld(true);
     const meshes = []; sc.traverse((o) => { if (o.isMesh) meshes.push(o); });
     const o = new THREE.Object3D();
@@ -270,6 +242,7 @@ export function scanScatter(name, points, { shadow = false } = {}) {
     const centre = new THREE.Matrix4().makeTranslation(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
     for (const m of meshes) {
       const g = m.geometry.clone().applyMatrix4(m.matrixWorld).applyMatrix4(centre);
+      g.userData = { ...g.userData, shared: false }; // transformed copy belongs to this scatter
       const im = new THREE.InstancedMesh(g, m.material, points.length);
       points.forEach((p, j) => { o.position.set(p.x, p.y, p.z); o.rotation.set(0, p.ry || 0, 0); o.scale.setScalar(p.s || 1); o.updateMatrix(); im.setMatrixAt(j, o.matrix); });
       im.castShadow = shadow; im.receiveShadow = true;

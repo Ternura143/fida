@@ -28,7 +28,6 @@ import { createFeel } from './feel_slimshi.js';
 import { createBody, holdsFor, createLowerBody } from './body_slimshi.js';
 import { createWarmup } from './warmup_slimshi.js';
 import { createSightFishing } from './sightfish_slimshi.js';
-import { flushCustomTexGPU } from './customtex_slimshi.js';
 import { enforceCameraSafeShell, obstacleRodLift, resolveFishRestHeight, sampleNetObstacle } from './contact_slimshi.js';
 import { createWalkShoreSystem } from './walkshore_slimshi.js';
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
@@ -148,12 +147,11 @@ export function createGame(engine, input) {
     }
   }
 
-  // Frame intervals are capped (30/60 fps by tier), so a long interval no longer means a slow
-  // device: judge only the measured work time. avgDt is still accepted for the existing callers.
   game.applyRuntimePerfGuard = (avgDt = 0, avgWork = 0) => {
+    const interval = 1000 / engine.quality.fpsCap;
     let level = 0;
-    if (avgWork > 23) level = 1;
-    if (avgWork > 29) level = 2;
+    if (avgWork > 23 || avgDt * 1000 > interval * 1.35) level = 1;
+    if (avgWork > 29 || avgDt * 1000 > interval * 1.8) level = 2;
     if (level === game.perfGuardLevel) return level;
     game.perfGuardLevel = level;
     applyPerfGuardToWaters(level);
@@ -269,7 +267,8 @@ export function createGame(engine, input) {
     || game.raidScoopLock
     || game.state === 'reveal'
     || game.state === 'cook'
-    || (game.mode && ['casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland', 'netting'].includes(game.mode.state))
+    || (game.mode?.state === 'ready' && (input.down || game.mode.charge > 0))
+    || (game.mode && ['back', 'fwd', 'throw', 'casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland', 'netting'].includes(game.mode.state))
   );
   game.reelGear = 3;
   game.openAquarium = (sceneMode) => {
@@ -291,35 +290,31 @@ export function createGame(engine, input) {
   /* ---------- loading ---------- */
 
   function primeSpotScans(spotId) {
-    const tag = `${spotId}|${Date.now()}|${Math.random().toString(36).slice(2, 8)}`;
-    const initProg = scanWarmProgress(spotId);
-    game.scanWarmTag = tag;
-    game.scanWarmStatus.spotId = spotId;
-    game.scanWarmStatus.done = initProg.done;
-    game.scanWarmStatus.total = initProg.total;
-    game.scanWarmStatus.pending = initProg.ready ? 0 : 1;
-    game.scanWarmStatus.ready = initProg.ready;
-    const p = preloadScansForSpot(spotId);
-    game.pendingScanWarmup = p;
-    p.catch(() => null).finally(() => {
-      Promise.resolve().then(() => {
-        if (game.scanWarmTag !== tag || game.scanWarmStatus.spotId !== spotId) return;
-        const endProg = scanWarmProgress(spotId);
-        game.scanWarmStatus.done = endProg.done;
-        game.scanWarmStatus.total = endProg.total;
-        game.scanWarmStatus.pending = 0;
-        game.scanWarmStatus.ready = true;
-        bus.emit('scan-preload-ready', { spotId });
-      });
+    const progress = scanWarmProgress(spotId);
+    const status = game.scanWarmStatus;
+    status.spotId = spotId;
+    status.done = progress.done;
+    status.total = progress.total;
+    status.pending = progress.ready ? 0 : 1;
+    status.ready = progress.ready;
+
+    const loading = preloadScansForSpot(spotId);
+    game.pendingScanWarmup = loading;
+    loading.then(() => {
+      if (game.pendingScanWarmup !== loading) return;
+      const final = scanWarmProgress(spotId);
+      status.done = final.done;
+      status.total = final.total;
+      status.pending = 0;
+      status.ready = true;
+      bus.emit('scan-preload-ready', {spotId});
     });
-    return p;
   }
 
   game.load = (spotId, modeId) => {
     setRaidScoopLock(false);
     game.netAnim = null; game.swingAnim = null; game.netPose = null;
     net.group.visible = false; gaff.group.visible = false; harpoon.group.visible = false;
-    if (typeof game.onBeforeSpotLoad === 'function') game.onBeforeSpotLoad(spotId);
     game.warmingCurtain = true;
     game.liveBakeActive = false;
     game.perfGuardLevel = 0;
@@ -2708,18 +2703,20 @@ export function createGame(engine, input) {
       || !!(game.warmup && !game.warmup.status.ready);
     sky.update(dt, game.time);
     sky.sky.position.copy(camera.position);
-    if (game.water) game.water.update(dt, game.time, { sky, scene, camera });
-    for (const w of spot.extraWater || []) { w.update(dt, game.time, { sky, scene, camera }); if (w.noMirror) w.uniforms.uUseRefl.value = 0; }
+    if (!game.skipWorldDraw) {
+      if (game.water) game.water.update(dt, game.time, { sky, scene, camera });
+      for (const w of spot.extraWater || []) { w.update(dt, game.time, { sky, scene, camera }); if (w.noMirror) w.uniforms.uUseRefl.value = 0; }
+    }
     spot.update(dt, game.time);
     if (game.walkshore && game.walkshore.refreshAfterSpotUpdate) game.walkshore.refreshAfterSpotUpdate();
     if (spot.setNight) spot.setNight(sky.current.night);
-    if (game.life) game.life.update(dt, game.time, { night: sky.current.night });
+    if (!game.skipWorldDraw && game.life) game.life.update(dt, game.time, { night: sky.current.night });
     if (game.sightFish && game.state === 'play' && !game.paused) game.sightFish.update(dt);
-    if (game.life2) game.life2.update(dt, game.time, { night: sky.current.night });
+    if (!game.skipWorldDraw && game.life2) game.life2.update(dt, game.time, { night: sky.current.night });
     updateChum(dt);
     updateBlast(dt);
     if (!game.wfx) game.wfx = createWeatherFx(game);
-    game.wfx.update(dt);
+    if (!game.skipWorldDraw) game.wfx.update(dt);
     // spray and mist are lit by the sky: sun plus sky on top, sky alone underneath
     if (fx.blastFx && fx.blastFx.active) {
       fx.blastLit.copy(sky.sun.color).multiplyScalar(sky.sun.intensity * 0.22);
@@ -2760,14 +2757,6 @@ export function createGame(engine, input) {
     if (game._updateCoopStation) game._updateCoopStation(dt);
     reveal.update(dt, game.state === 'reveal' ? inp : null);
     cook.update(dt, game.state === 'cook' ? inp : null);
-    if (game.warmup && game.state !== 'cook') {
-      if (game.warmingCurtain === true) {
-        flushCustomTexGPU(renderer);
-        for (let i = 0; i < 6 && !game.warmup.status.ready; i++) game.warmup.update(0.005);
-      } else if (!game.isActiveAction()) {
-        game.warmup.update(dt);
-      }
-    }
     updateAudio(dt);
 
     // grade: danger tint during a fight, flash decays, underwater wobble in the lure cam is separate
@@ -2901,7 +2890,7 @@ export function createGame(engine, input) {
     const nextKey = `${game.spot.id || ''}|${game.modeId || ''}`;
     if (nextKey === sightFishPopulateKey && !game.warmingCurtain && game.state === 'play') return;
     sightFishPopulateKey = nextKey;
-    game.sightFish.populateForSpot(game.spot, game.spotDef);
+    game.sightFish.queuePopulation(game.spot, game.spotDef);
   });
   /* ---------- High-Kinship (>= 30) 3D Side-by-Side Co-op Companion Station ---------- */
   {

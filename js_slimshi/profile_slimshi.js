@@ -13,8 +13,12 @@ export { DISH_BUFFS, dishBuffOf };
    starts with everything open so every feature can be reached in a minute. */
 const MODE_KEY = 'fida_mode_slimshi';
 const qs = new URLSearchParams(location.search);
-if (qs.has('dev')) localStorage.setItem(MODE_KEY, qs.get('dev') === '0' ? 'player' : 'dev');
-export let isDev = localStorage.getItem(MODE_KEY) === 'dev';
+export let isDev = qs.has('dev') && qs.get('dev') !== '0';
+try {
+  if (qs.has('dev')) localStorage.setItem(MODE_KEY, isDev ? 'dev' : 'player');
+  else isDev = localStorage.getItem(MODE_KEY) === 'dev';
+} catch (_) { /* use the requested mode in memory */ }
+const pendingLocalSaves = new Map();
 let KEY = isDev ? 'fida_profile_dev_slimshi_v1' : 'fida_profile_slimshi_v1';
 const HEAT_HALF_LIFE = 240;    // seconds: review heat halves every four minutes
 const STARTER_COINS = 700;
@@ -203,7 +207,7 @@ function grantRankGear(p) {
 
 function load() {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = pendingLocalSaves.get(KEY) ?? localStorage.getItem(KEY);
     if (raw) {
       const p = Object.assign(isDev ? devFresh() : fresh(), JSON.parse(raw));
       // older saves: make sure the starter lines exist
@@ -235,11 +239,18 @@ function isBusyActionFrame() {
   return false;
 }
 function flushSave(emitCloud = true) {
-  if (!saveDirty) return;
-  saveDirty = false;
-  profile.updatedAt = Date.now() / 1000;
-  try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch (_) { /* storage full */ }
-  if (emitCloud) bus.emit('profile-saved', profile);
+  const changed = saveDirty;
+  if (changed) {
+    profile.updatedAt = Date.now() / 1000;
+    try { pendingLocalSaves.set(KEY, JSON.stringify(profile)); } catch (_) { return; }
+    saveDirty = false;
+  }
+  for (const [key, snapshot] of pendingLocalSaves) {
+    try { localStorage.setItem(key, snapshot); } catch (_) { continue; }
+    pendingLocalSaves.delete(key);
+    if (key === KEY && emitCloud) bus.emit('profile-saved', profile);
+  }
+  if (changed && emitCloud) bus.emit('profile-sync-requested', profile);
 }
 function scheduleSave(delayMs = 420) {
   saveDirty = true;
@@ -275,8 +286,8 @@ export function save(opts = {}) {
 
 export function setPlayMode(wantDev, { live = false } = {}) {
   const nextDev = !!wantDev;
-  if (saveDirty) flushSave(true);
-  localStorage.setItem(MODE_KEY, nextDev ? 'dev' : 'player');
+  flushSave(true);
+  try { localStorage.setItem(MODE_KEY, nextDev ? 'dev' : 'player'); } catch (_) { /* live switch still works in memory */ }
   if (!live) return;
   if (nextDev === isDev) return;
   const keepLang = profile.settings && profile.settings.lang;

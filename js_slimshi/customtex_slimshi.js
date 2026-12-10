@@ -481,15 +481,15 @@ export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } 
       try {
         const resp = await fetch(DIR + filename, ctrl ? { signal: ctrl.signal } : undefined);
         if (!resp.ok) {
-          fail(`HTTP ${resp.status}`);
+          if ([408, 425, 429].includes(resp.status) || resp.status >= 500) startLoaderFallback();
+          else fail(`HTTP ${resp.status}`);
           return;
         }
         blob = await resp.blob();
-      } catch (error) {
+      } catch {
         // A busy frame can let the timeout fire before fetch or blob completion runs.
         // The image loader gets a second chance without the short client deadline.
-        if (ctrl?.signal.aborted) startLoaderFallback();
-        else fail(String(error));
+        startLoaderFallback();
         return;
       } finally {
         if (timer) clearTimeout(timer);
@@ -586,7 +586,11 @@ function getSharedVariantTexture(rec, rawFilename, {
     queueGPUUpload(t);
   }
   const markReady = () => {
-    applyTexturePerfBudget(t, rec.tex && rec.tex.image);
+    t.source = rec.tex.source;
+    t.flipY = rec.tex.flipY;
+    t.premultiplyAlpha = rec.tex.premultiplyAlpha;
+    t.unpackAlignment = rec.tex.unpackAlignment;
+    applyTexturePerfBudget(t, rec.tex.image);
     queueGPUUpload(t, { armNeedsUpdate: true });
   };
   if (rec.loaded) markReady();

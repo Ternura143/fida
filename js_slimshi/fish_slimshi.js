@@ -147,7 +147,6 @@ function bodyScaleNormalStemFor(lookId, L) {
 
 const deferredFishAssetTasks = [];
 const deferredFishAssetTaskKeys = new Set();
-const DEFAULT_PRELOAD_LOOKS = ['bluefin', 'giant', 'crucian', 'carp'];
 let deferFishAssetMutations = false;
 const fishPerfHints = {
   mobile: detectMobileFishPath(),
@@ -253,7 +252,6 @@ function queueLookTextureRequests(lookId) {
   const L = LOOKS[k];
   if (!L) return;
   const skipOptional = shouldSkipOptionalHDMaps();
-  warmFishLook(k, 1);
   const customStem = resolveSkinStem(k);
   if (customStem) {
     customTexRecord(`${customStem}_slimshi.jpg`, { srgb: true });
@@ -311,8 +309,7 @@ function queueLookTextureRequests(lookId) {
 }
 
 export function preloadSpotFishAssets(lookIds = []) {
-  const wanted = new Set(DEFAULT_PRELOAD_LOOKS);
-  for (const lookId of lookIds || []) if (lookId) wanted.add(lookId);
+  const wanted = new Set(lookIds);
   for (const lookId of wanted) queueLookTextureRequests(lookId);
   return wanted.size;
 }
@@ -497,17 +494,44 @@ function outline(L) {
     return tip + (amax - tip) * Math.pow(Math.max(0, 1 - Math.pow(t, a)), 0.8);
   };
   const prof = (u, p, ped, amax, tip) => (u <= p ? rise(u, p, ped, amax) : fall(u, p, amax, tip));
-  return {
+  const shape = {
     top: (u) => prof(u, L.p, L.ped, L.h, L.snout * head),
     bot: (u) => prof(u, L.p - 0.05, L.ped * 0.9, L.belly, L.snout * 0.7 * head),
     wid: (u) => prof(u, L.p + 0.04, L.ped * 0.5, L.w, L.snout * 0.55) * (u > 0.75 ? lerp(1, head, (u - 0.75) / 0.25) : 1),
     z: (u) => lerp(BODY_TAIL, SNOUT, u)
   };
+  const eyeTop = profileAt(L, shape, EYE_U).top;
+  shape.eyeY = eyeTop * EYE_H;
+  shape.eyeRadius = Math.max(0.017, eyeTop * 0.255) * (L.bigEye || 1);
+  return shape;
 }
 
 /* ---------- skin painting ---------- */
 
 const skinCache = new Map();
+// A live catch can finish the same partial build that the loading curtain started.
+const partialFishAssets = new Map();
+function* cachedAssetSteps(cache, key, build) {
+  if (cache.has(key)) return cache.get(key);
+  const steps = partialFishAssets.get(key) || build();
+  partialFishAssets.set(key, steps);
+  try {
+    while (!cache.has(key)) {
+      const result = steps.next();
+      if (result.done) cache.set(key, result.value);
+      else yield;
+    }
+    return cache.get(key);
+  } finally {
+    if (partialFishAssets.get(key) === steps) partialFishAssets.delete(key);
+  }
+}
+
+function finishSteps(steps) {
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
 
 function fillFlatNormalCanvas(ctx, w, h) {
   ctx.fillStyle = 'rgb(128,128,255)';
@@ -602,9 +626,12 @@ function createQueuedRowTask({ key, init, stepRow, finish, rowsPerSlice = 6 } = 
   };
 }
 
-function paintSkin(id, L, variant = 0) {
+function skinSteps(id, L, variant) {
   const key = `${id}-${variant}`;
-  if (skinCache.has(key)) return skinCache.get(key);
+  return cachedAssetSteps(skinCache, key, () => paintSkin(id, L, variant, key));
+}
+
+function* paintSkin(id, L, variant, key) {
   const { width: W, height: H } = fishSkinResolution();
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -682,6 +709,7 @@ function paintSkin(id, L, variant = 0) {
   // fine grain so no two square centimetres are the same colour; the blotches stay small,
   // because a soft 40-pixel disc on a 30 cm fish reads as a smudge
   for (let i = 0; i < 3200; i++) {
+    if (i % 512 === 0) yield;
     const x = rng() * W, y = rng() * H, r = 1.5 + rng() * 6.5;
     g.fillStyle = `rgba(${rng() > 0.52 ? '255,255,244' : '8,10,6'},${0.007 + rng() * 0.020})`;
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
@@ -893,6 +921,7 @@ function paintSkin(id, L, variant = 0) {
   if (L.scale > 0) {
     const sx = L.scale * W * 0.42, sy = L.scale * H * 0.5;
     for (let row = -1; row < H / sy + 1; row++) {
+      if (row % 2 === 0) yield;
       for (let col = -1; col < W / sx + 1; col++) {
         const x = col * sx + (row % 2) * sx * 0.5 + (rng() - 0.5) * sx * 0.16;
         const y = row * sy + Math.sin(col * 0.35 + row) * sy * 0.11 + (rng() - 0.5) * sy * 0.11;
@@ -955,6 +984,7 @@ function paintSkin(id, L, variant = 0) {
       }
     });
     for (let i = 0; i < 6000; i++) {
+      if (i % 512 === 0) yield;
       const hiG = rng() > 0.5 ? 188 : 72;
       bg.fillStyle = `rgba(${hiG},${hiG},${hiG},0.13)`;
       bg.fillRect(rng() * W * 0.78, rng() * H, 2.2, 1.4);
@@ -1113,7 +1143,7 @@ function paintSkin(id, L, variant = 0) {
     }
     // circumorbital orbital rim shadow & lower orbital highlight around the eye socket
     {
-      const er = eyeR(L, Oskin);
+      const er = Oskin.eyeRadius;
       const rx = (er / (SNOUT - BODY_TAIL)) * W * 1.32, ry = rx * 0.92;
       const ex = EYE_U * W, ey = Y(0.325, f);
       const eg = g.createRadialGradient(ex, ey, rx * 0.55, ex, ey, rx * 1.35);
@@ -1665,16 +1695,13 @@ function paintSkin(id, L, variant = 0) {
     else if (!bRec.failed) bRec.clones.push(fuseBelly);
   }
   if (out.pendingEnhancements <= 0) queueNormalRebuild();
-  skinCache.set(key, out);
   return out;
 }
 
 /* Fin membrane in the fin's polar space: u runs from the root (0) out to the edge (1), v
    across the rays. Rays are bony lines that branch and are segmented; the membrane between
    them is thin, lighter and more transparent toward the edge, with a ragged margin. */
-function finTexture(color, alpha, spiny = false, edge = false, cutStem = null) {
-  const key = `fin-${color}-${alpha}-${spiny}-${edge}-${cutStem || 'base'}`;
-  if (skinCache.has(key)) return skinCache.get(key);
+function* paintFin(color, alpha, spiny, edge, cutStem, key) {
   const S = fishFinResolution();
   const c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -1785,6 +1812,7 @@ function finTexture(color, alpha, spiny = false, edge = false, cutStem = null) {
   const img = g.getImageData(0, 0, S, S);
   const d = img.data;
   for (let y = 0; y < S; y++) {
+    if (y % 24 === 0) yield;
     const between = Math.abs(((y / S) * n) % 1 - 0.5) * 2;      // 1 on a ray, 0 midway between
     const onRay = Math.pow(1 - between, 2.3);
     const margin = 0.955 - (1 - between) * (spiny ? 0.11 : 0.075) - rng() * 0.01;
@@ -1897,7 +1925,6 @@ function finTexture(color, alpha, spiny = false, edge = false, cutStem = null) {
     if (fRec.loaded) fuseFin(fRec.tex);
     else if (!fRec.failed) fRec.clones.push(fuseFin);
   }
-  skinCache.set(key, t);
   return t;
 }
 
@@ -2299,7 +2326,7 @@ function swimify(mat, U, shadeMode = 'part') {
 /* Move a part's transform into its vertices so the swim bend sees real body z. */
 /* A fish is built from many small parts; most share a material. Merge them per material so
    a fish costs a handful of draw calls (times the shadow and mirror passes), not thirty. */
-function mergeByMaterial(group) {
+function* mergeByMaterial(group) {
   const buckets = new Map();
   for (const o of [...group.children]) {
     if (!o.isMesh) continue;
@@ -2330,6 +2357,7 @@ function mergeByMaterial(group) {
     if (!buckets.has(key)) buckets.set(key, { mat: o.material, geos: [], recv: o.receiveShadow });
     buckets.get(key).geos.push(g);
     group.remove(o);
+    yield;
   }
   for (const b of buckets.values()) {
     const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
@@ -2391,7 +2419,6 @@ function profileAt(L, O, u) {
 }
 
 /* The eye's radius and the gape (jaw) geometry of a look. */
-function eyeR(L, O) { return Math.max(0.017, profileAt(L, O, EYE_U).top * 0.255) * (L.bigEye || 1); }
 const smooth01 = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 
 /* The gape line: the corner of the mouth runs from the jaw hinge (u = M.end) forward to the lips.
@@ -2410,7 +2437,7 @@ function plateOf(L, O) {
   if (plateCache.has(L)) return plateCache.get(L);
   const M = MOUTH[L.mouth] || MOUTH.terminal;
   const GE = L.gillEdge ?? 0.815;
-  const er = eyeR(L, O);
+  const er = O.eyeRadius;
   const uEye = EYE_U - (er / (SNOUT - BODY_TAIL)) * 1.55;
   const vLo = 0.07, vHi = 0.36, N = 32;
   const ms = [], ps = [];
@@ -2443,8 +2470,7 @@ function snoutK(L) { const M = MOUTH[L.mouth] || MOUTH.terminal; return lerp(1, 
 /* One point of the skin: v runs 0 belly → 0.25 right flank → 0.5 back → 0.75 left flank → 1.
    Every accessory (eye, fin root, lip) is placed by asking this, so nothing is guessed.
    raw: the surface before the skin under the operculum is sunk (the plate itself sits there). */
-function sectionPoint(L, O, u, v, raw = false) {
-  const P = profileAt(L, O, u);
+function sectionPoint(L, O, u, v, raw = false, P = profileAt(L, O, u)) {
   const { top, bot, wid, centerY } = P;
   const M = MOUTH[L.mouth] || MOUTH.terminal;
   let a = v * Math.PI * 2 - Math.PI / 2;
@@ -2539,8 +2565,8 @@ function sectionPoint(L, O, u, v, raw = false) {
 
   // the eye socket + sculpted supraorbital cranial brow ridge (眉骨弓) & suborbital cheek bone
   {
-    const ez = O.z(EYE_U), ey = profileAt(L, O, EYE_U).top * EYE_H;
-    const er = eyeR(L, O);
+    const ez = O.z(EYE_U), ey = O.eyeY;
+    const er = O.eyeRadius;
     const dz = zz - ez, dy = y - ey;
     const s = Math.exp(-((dz * 0.95) ** 2 + (dy * 1.2) ** 2) / (er * er * 1.35)) * flank;
     x *= 1 - 0.42 * s;
@@ -2590,7 +2616,7 @@ function projectToSkin(L, O, p, lift = 0) {
   let best = null, bd = 1e9;
   for (let k = 0; k <= 96; k++) {
     const v = right ? (k / 96) * 0.5 : 0.5 + (k / 96) * 0.5;
-    const q = sectionPoint(L, O, u, v);
+    const q = sectionPoint(L, O, u, v, false, mid);
     let d = Math.abs(Math.atan2(q.y - mid.centerY, q.x) - want);
     if (d > Math.PI) d = 2 * Math.PI - d;
     if (d < bd) { bd = d; best = { q, v }; }
@@ -2773,7 +2799,7 @@ function cornerTaper(v) {
    (columns q1 = segs/4 and q3 = 3·segs/4 are doubled: one copy for the upper jaw, one for the
    lower), and a strip of zero-width quads joins the two copies, so when the jaw drops the corner
    of the mouth stretches like skin instead of tearing open. */
-function bodyGeometry(L, lookId, rings = 72, segs = 48) {
+function* bodyGeometry(L, lookId, rings = 72, segs = 48) {
   const O = outline(L);
   const M = MOUTH[L.mouth] || MOUTH.terminal;
   const J = jawOf(L, O);
@@ -2781,6 +2807,7 @@ function bodyGeometry(L, lookId, rings = 72, segs = 48) {
   const pro = PROTRUDE[lookId] || 0;
   const rows = [];
   for (let i = 0; i <= rings; i++) {
+    if (i % 12 === 0) yield;
     // denser toward the head, where the gill cover, eye and mouth need it
     const t = i / rings;
     const u = (t * 0.55 + 0.45 * (1 - Math.pow(1 - t, 1.6))) * LIP_U;
@@ -2891,8 +2918,7 @@ function edgeShape(base0, edge, base1) {
    outline with polar UVs smeared the rays into zig-zags across its long thin triangles.) */
 // fin mesh resolution for the fish being built: full for the catch and the fight, half for
 // the aquarium crowd and the jumpers (set by buildFish)
-let FIN_Q = 1;
-function finMesh(points, mat, { thickness = 0, rays: raysIn, steps: stepsIn, pleat = 1, scallop = 0.022 } = {}) {
+function buildFinMesh(points, mat, finQuality, { thickness = 0, rays: raysIn, steps: stepsIn, pleat = 1, scallop = 0.022 } = {}) {
   let shape = points;
   if (Array.isArray(points)) {
     shape = new THREE.Shape();
@@ -2910,8 +2936,8 @@ function finMesh(points, mat, { thickness = 0, rays: raysIn, steps: stepsIn, ple
   const fw = maxZ - minZ, fh = maxY - minY;
   // enough rays to carry the corrugation on a big fin, few on a finlet
   const size = Math.hypot(fw, fh);
-  const rays = raysIn ?? Math.max(8, Math.round(clamp(size / 0.2, 0.2, 1) * 46 * FIN_Q));
-  const steps = stepsIn ?? Math.max(3, Math.round(clamp(size / 0.2, 0.3, 1) * 9 * FIN_Q));
+  const rays = raysIn ?? Math.max(8, Math.round(clamp(size / 0.2, 0.2, 1) * 46 * finQuality));
+  const steps = stepsIn ?? Math.max(3, Math.round(clamp(size / 0.2, 0.3, 1) * 9 * finQuality));
   let rz = maxZ + fw * 0.02, ry = (minY + maxY) / 2;
   if (points.root) { rz = points.root[0]; ry = points.root[1]; }
   else if (minY > -0.025) { rz = maxZ + fw * 0.25; ry = minY - fh * 0.7; }
@@ -3010,8 +3036,14 @@ function swimFreq(sp) {
 }
 const DORSAL_FOLD = { long: 0.45, short: 0.8, spiny: 0.85, tuna: 1.0, sail: 1.05, rear: 0.55, small: 0.6, ribbon: 0 };
 
+function finSteps(L, spiny, lookId) {
+  const cut = finCutoutStemFor(lookId, spiny), edge = !!L.finEdge;
+  const key = `fin-${L.fin}-${L.finA}-${spiny}-${edge}-${cut || 'base'}`;
+  return cachedAssetSteps(skinCache, key, () => paintFin(L.fin, L.finA, spiny, edge, cut, key));
+}
+
 function finTextureFor(L, spiny, lookId = '') {
-  return finTexture(L.fin, L.finA, spiny, !!L.finEdge, finCutoutStemFor(lookId, spiny));
+  return finishSteps(finSteps(L, spiny, lookId));
 }
 
 /* A cone (tooth, raker) from a base point along a direction, with its rig baked in.
@@ -3142,7 +3174,7 @@ const geoCache = new Map();
 function makeFishMaterial(slot, lookId, L, variant, U) {
   switch (slot) {
     case 'body': {
-      const skin = paintSkin(lookId, L, variant);
+      const skin = finishSteps(skinSteps(lookId, L, variant));
       const scaleNorm = L.scale > 0 ? 1.05 : 0.38;
       const bodyMat = swimify(new THREE.MeshPhysicalMaterial({
         map: skin.map, roughnessMap: skin.bump,
@@ -3475,12 +3507,15 @@ function rictusMembraneGeo(L, O, J, BG, lookId) {
   return bakeRiggedGeo(pos, uv, rig, piv, idx);
 }
 
-function getFishTemplate(lookId, L, hi) {
+function templateSteps(lookId, L, hi) {
   const key = `${lookId}|${hi ? 1 : 0}`;
-  if (geoCache.has(key)) return geoCache.get(key);
-  FIN_Q = hi ? 1 : 0.5;
+  return cachedAssetSteps(geoCache, key, () => buildFishTemplate(lookId, L, hi));
+}
+
+function* buildFishTemplate(lookId, L, hi) {
+  const finMesh = (points, mat, opts) => buildFinMesh(points, mat, hi ? 1 : 0.5, opts);
   const body = SLOT_MAT.body, fm = SLOT_MAT.finSoft, fs = SLOT_MAT.finSpiny;
-  const BG = bodyGeometry(L, lookId, hi ? 72 : 30, hi ? 48 : 20);
+  const BG = yield* bodyGeometry(L, lookId, hi ? 72 : 30, hi ? 48 : 20);
   const { g, O, J } = BG;
   const M = J.M;
   const group = new THREE.Group();
@@ -3572,6 +3607,7 @@ function getFishTemplate(lookId, L, hi) {
     };
     group.add(tail);
   }
+  yield;
   // dorsal
   const d = L.dorsal;
   if (d === 'long') {
@@ -3639,6 +3675,7 @@ function getFishTemplate(lookId, L, hi) {
       group.add(finMesh([[zAt(u), botAt(u) + 0.010], [zAt(u) - 0.012, botAt(u) - 0.02], [zAt(u) - 0.02, botAt(u) + 0.010]], yel));
     }
   }
+  yield;
   // paired fins: the pectoral sits on the flank just behind the gill, the pelvic under the
   // belly. Each root is an anchor sunk a hair inside the skin, so the fin always grows out of
   // the body, and each turns about that root, so it can scull, fold and flare without leaving it.
@@ -3675,6 +3712,7 @@ function getFishTemplate(lookId, L, hi) {
     };
   }
 
+  yield;
   /* ---- the gill cover: a plate of skin hinged at its front edge under the preopercle ridge.
      It uses the body's own material and texture coordinates, so closed it is the cheek; it swings
      out with each breath, showing the red gill filaments under its rolled margin. ---- */
@@ -3777,6 +3815,7 @@ function getFishTemplate(lookId, L, hi) {
     }
   }
 
+  yield;
   /* The eye is a ball seated in a socket cut into the cheek, with a lid rim that follows the
      skin and a cornea cap. The iris is a spherical cap with radial UVs, so the pupil stays
      round from every angle; the iris and cornea turn about the ball's centre (eye movements),
@@ -3784,7 +3823,7 @@ function getFishTemplate(lookId, L, hi) {
   const irisMat = SLOT_MAT.iris;
   const ballMat = SLOT_MAT.ball;
   const corneaMat = SLOT_MAT.cornea;
-  const er = eyeR(L, O);
+  const er = O.eyeRadius;
   const vOfY = (target) => {
     let best = 0.29, bd = 1e9;
     for (let k = 0; k <= 240; k++) {
@@ -3795,7 +3834,7 @@ function getFishTemplate(lookId, L, hi) {
     }
     return best;
   };
-  const eyeY = profileAt(L, O, EYE_U).top * EYE_H;
+  const eyeY = O.eyeY;
   const vEye = vOfY(eyeY);
   const YUP = new THREE.Vector3(0, 1, 0);
   const eyeCap = (r, theta) => {
@@ -3874,6 +3913,7 @@ function getFishTemplate(lookId, L, hi) {
     const NS = 36, pos = [], uv2 = [], idx2 = [];
     const rings = [[0.93, 0.07, 'ball'], [1.02, 0.035, 'ball'], [1.16, 0.0006, 'skin'], [1.36, -0.0024, 'skin']];
     for (let k = 0; k <= NS; k++) {
+      if (k % 4 === 0) yield;
       const a = (k / NS) * Math.PI * 2;
       const dir = new THREE.Vector3().addScaledVector(e1, Math.cos(a) * 1.12).addScaledVector(e2, Math.sin(a) * 0.97);
       const onSkin = projectToSkin(L, O, base.clone().addScaledVector(dir, 1.16 * er), 0);
@@ -3910,6 +3950,7 @@ function getFishTemplate(lookId, L, hi) {
     group.add(cor);
   }
 
+  yield;
   /* ---- nostrils: on each side a front opening on a short tube and a rear one, with a flap
      between, set in a shallow groove on the snout ahead of the eye ---- */
   if (hi) {
@@ -4054,6 +4095,7 @@ function getFishTemplate(lookId, L, hi) {
     group.add(new THREE.Mesh(mandible, SLOT_MAT.teeth));
   }
 
+  yield;
   /* ---- the mouth: a cavity behind the lips (palate above, floor and tongue below), teeth on the
      jaw margins where the species has them, gill rakers at the back of the throat. The floor,
      the tongue and the lower teeth carry the lower jaw's rig, so they drop with it. ---- */
@@ -4154,6 +4196,7 @@ function getFishTemplate(lookId, L, hi) {
       group.add(tm);
     }
 
+    yield;
     // teeth: fine, slender, recurved translucent ivory odontodes on genuinely toothy hunters only
     const TT = TEETH[lookId];
     if (TT && hi) {
@@ -4221,6 +4264,7 @@ function getFishTemplate(lookId, L, hi) {
         group.add(tm);
       }
     }
+    yield;
     // gill rakers: recessed deep in the shadowed pharyngeal arches so they never poke forward as white spikes
     if (hi) {
       const rk = [];
@@ -4251,7 +4295,7 @@ function getFishTemplate(lookId, L, hi) {
     if (memGeo) group.add(new THREE.Mesh(memGeo, SLOT_MAT.body));
   }
 
-  mergeByMaterial(group);
+  yield* mergeByMaterial(group);
   const parts = [];
   for (const m of group.children) {
     if (!m.isMesh) continue;
@@ -4265,13 +4309,12 @@ function getFishTemplate(lookId, L, hi) {
     headZ: O.z(EYE_U) - 0.02,
     jAng: J.ang
   };
-  geoCache.set(key, tpl);
   return tpl;
 }
 
 /* Pre-build a look's cached geometry and skin/fin/eye/mouth textures (without allocating a live
    scene instance), returning the shared textures so the caller can pre-upload them to the GPU. */
-export function warmFishLook(lookId, detail = 1) {
+function* prepareFishLook(lookId, detail = 1) {
   const k = LOOKS[lookId] ? lookId : 'crucian';
   const L = LOOKS[k];
   const textures = [];
@@ -4292,16 +4335,22 @@ export function warmFishLook(lookId, detail = 1) {
     return { lookId: k, seafood: true, textures };
   }
   const hi = detail > 0.5;
-  const tpl = getFishTemplate(k, L, hi);
-  const skin = paintSkin(k, L, 0);
+  const tpl = yield* templateSteps(k, L, hi);
+  const skin = yield* skinSteps(k, L, 0);
   pushTex(skin.map); pushTex(skin.bump); pushTex(skin.normal);
   for (const p of tpl.parts) {
-    if (p.slot === 'finSoft') { const ft = finTextureFor(L, false, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
-    else if (p.slot === 'finSpiny') { const ft = finTextureFor(L, true, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
+    if (p.slot === 'finSoft') { const ft = yield* finSteps(L, false, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
+    else if (p.slot === 'finSpiny') { const ft = yield* finSteps(L, true, k); pushTex(ft); pushTex(ft.userData && ft.userData.finBump); }
     else if (p.slot === 'iris') pushTex(eyeTexture(L.gold ? '#e0b040' : L.glassEye ? '#c8d8c0' : '#c9a040', irisStemFor(k), k));
     else if (p.slot === 'cavity') pushTex(cavityTexture(L, k));
   }
   return { lookId: k, seafood: false, textures };
+}
+
+export { prepareFishLook };
+
+export function warmFishLook(lookId, detail = 1) {
+  return finishSteps(prepareFishLook(lookId, detail));
 }
 
 const NO_SHADOW_FISH_SLOTS = new Set([
@@ -4331,7 +4380,7 @@ export function buildFish(lookId, { variant = 0, detail = 1, cloneGeo = false } 
     }
   }
   const hi = detail > 0.5;
-  const tpl = getFishTemplate(k, L, hi);
+  const tpl = finishSteps(templateSteps(k, L, hi));
   const U = makeSwimUniforms();
   const style = styleOf(L, k);
   U.uEnv.value.set(style.c[0], style.c[1], style.c[2], style.c[3]);

@@ -970,9 +970,9 @@ export function lotusFlower(color = 0xf2a6b8) {
 export { smooth, clamp, seeded, lerp };
 
 /* A forest-density mask over a rect: woods gather in hollows and on the shady (north)
-   slopes, thin out on ridges and steep rock, and stop at the water. The same mask places the
-   trees and darkens the ground under them. Returns { texture, rect, at(x, z) }. */
-export function forestMask(heightFn, rect, { res = 256, water = 0, seed = 0 } = {}) {
+   slopes, thin out on ridges and steep rock, and stop at the water. The same samples place the
+   trees and darken the ground under them. Scene textures can share these immutable CPU arrays. */
+export function sampleForestMask(heightFn, rect, { res = 256, water = 0, seed = 0 } = {}) {
   const [x0, z0, w, h] = rect;
   const data = new Uint8Array(res * res * 4);
   const vals = new Float32Array(res * res);
@@ -994,16 +994,24 @@ export function forestMask(heightFn, rect, { res = 256, water = 0, seed = 0 } = 
     const k = (j * res + i) * 4;
     data[k] = data[k + 1] = data[k + 2] = Math.round(v * 255); data[k + 3] = 255;
   }
-  const texture = new THREE.DataTexture(data, res, res);
-  texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearFilter; texture.needsUpdate = true;
   return {
-    texture, rect: new THREE.Vector4(x0, z0, w, h),
+    data, res, rect,
     at(x, z) {
       const i = Math.floor((x - x0) / w * res), j = Math.floor((z - z0) / h * res);
       if (i < 0 || j < 0 || i >= res || j >= res) return 0;
       return vals[j * res + i];
     }
   };
+}
+
+export function forestMaskTexture({ data, res, rect, at }) {
+  const texture = new THREE.DataTexture(data, res, res);
+  texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearFilter; texture.needsUpdate = true;
+  return { texture, rect: new THREE.Vector4(...rect), at };
+}
+
+export function forestMask(heightFn, rect, options) {
+  return forestMaskTexture(sampleForestMask(heightFn, rect, options));
 }
 
 const ambientLifeGeoCache = new Map();

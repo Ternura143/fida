@@ -39,7 +39,7 @@ import {
   spotCardUrl, TITLE_HERO_URL, dishCardUrl, dexCardUrl,
   achBadgeUrl, rankBadgeUrl, buffEmblemUrl, kitchenRoomUrl, dexHeaderUrl,
   GYOTAKU_PAPER_URL, RARE_FISH_KING_CREST_URL, petPortraitCardUrl,
-  customTexStatus, flushCustomTexGPU
+  customTexStatus
 } from './customtex_slimshi.js';
 import { preloadScansForSpot, scanWarmProgress } from './scan_slimshi.js';
 import { showCuteSceneLoader, dismissAllSceneLoaders, isFastProbeMode } from './fishloader_slimshi.js';
@@ -768,7 +768,8 @@ export function createUI(game, engine) {
 
     const portal = h('div', { class: 'paper title-portal' },
       modeBar,
-      portalBody
+      portalBody,
+      ui.qualityAdvisor?.createCard('title')
     );
 
     const pills = zh
@@ -796,8 +797,9 @@ export function createUI(game, engine) {
     setScreen(el);
     if (ui.social && ui.social.renderTitleAuth) ui.social.renderTitleAuth();
     // prepare the chart in idle time so the first visit to the map does not stall
-    warmMapArt();
-    warmMap3D();
+    if (profile.settings.mapStyle === '2d') {
+      warmMapArt({ plate: true, canWarm: () => ui.screen?.id === 'title' && !ui.isCurtainOpen() });
+    } else warmMap3D();
   };
 
   ui.identity = () => {
@@ -952,6 +954,8 @@ export function createUI(game, engine) {
     if (manual) return arrive(spotId, mode, { reuseLoaded });
 
     const runId = ++curtainRunSeq;
+    game.preBakeYaw = null;
+    ui.onCurtainDraw = null;
     const targetSpot = SPOTS.find((it) => it.id === spotId) || SPOTS[1];
     const targetSpotId = targetSpot.id;
     const curtainProg = createAsymptoticProgress(12);
@@ -987,6 +991,7 @@ export function createUI(game, engine) {
     releaseCurtain = (reason = 'ready') => {
       if (finished || runId !== curtainRunSeq) return;
       finished = true;
+      ui.onCurtainDraw = null;
       if (curtainWatchdog) {
         clearTimeout(curtainWatchdog);
         curtainWatchdog = 0;
@@ -1030,11 +1035,30 @@ export function createUI(game, engine) {
     const YAW_SWEEP = [-0.72, 0.72, -0.32, 0.32, 0];
     let lastFrameAt = tCurtainOpen;
     let preArriveFrames = 0;
-    let postArriveFrames = 0;
     let arriveQueued = false;
     let sweepIdx = 0;
     let smoothStreak = 0;
-    let compiledFrames = 0;
+    let compiledFrames = 0, settledSince = 0, probeDone = false;
+    let sweepQuality = engine.quality.name;
+    ui.onCurtainDraw = (yaw, intervalMs, qualityMeasured) => {
+      if (!sceneBuilt) return;
+      if (sweepQuality !== engine.quality.name) {
+        sweepQuality = engine.quality.name;
+        sweepIdx = smoothStreak = compiledFrames = settledSince = 0;
+        game.preBakeYaw = null;
+        probeDone = false;
+        return;
+      }
+      if (sweepIdx < YAW_SWEEP.length && yaw === YAW_SWEEP[sweepIdx]) {
+        sweepIdx++;
+        game.preBakeYaw = null;
+      } else if (sweepIdx === YAW_SWEEP.length) {
+        compiledFrames++;
+        if (!settledSince) settledSince = performance.now();
+        smoothStreak = intervalMs <= 1000 / engine.quality.fpsCap * 1.2 ? smoothStreak + 1 : 0;
+        probeDone = qualityMeasured || performance.now() - settledSince >= 450;
+      }
+    };
 
     function computeWarmupFraction(st) {
       if (!st || st.ready || st.stage === 'done') return 1;
@@ -1050,7 +1074,7 @@ export function createUI(game, engine) {
         case 'compile-reveal':
         case 'waiting-reveal':
           return 0.72;
-        case 'pool-topup':
+        case 'wait-assets':
         case 'wait-scans':
         case 'wait-customtex':
           return 0.76 + lkFrac * 0.08;
@@ -1092,15 +1116,12 @@ export function createUI(game, engine) {
         return;
       }
 
-      postArriveFrames++;
       // Emergency manual button ONLY past 11500ms for dead-socket resilience
       if (!emergencySkipArmed && game.spot && totalElapsedMs >= CURTAIN_EMERGENCY_BTN_MS) {
         emergencySkipArmed = true;
         skipBtn.disabled = false;
         skipBtn.classList.add('is-visible');
       }
-
-      flushCustomTexGPU(engine.renderer, 20);
 
       const scanProg = scanWarmProgress(targetSpotId);
       const ct = customTexStatus();
@@ -1113,20 +1134,14 @@ export function createUI(game, engine) {
       const shaderReady = !st || !!st.ready;
       const thumbReady = !!tw.ready || subGateTimedOut;
 
-      if (ctReady && shaderReady && scanReady && sweepIdx < YAW_SWEEP.length) {
-        game.preBakeYaw = YAW_SWEEP[sweepIdx++];
+      if (scanReady && sweepIdx < YAW_SWEEP.length) {
+        game.preBakeYaw = YAW_SWEEP[sweepIdx];
         engine.renderer.shadowMap.needsUpdate = true;
       } else {
         game.preBakeYaw = null;
       }
 
       const allCompiled = ctReady && shaderReady && thumbReady && scanReady && sweepIdx >= YAW_SWEEP.length;
-      if (allCompiled) {
-        compiledFrames++;
-        if (frameDtMs < 38) smoothStreak++;
-        else smoothStreak = Math.max(0, smoothStreak - 1);
-      }
-
       // Genuine weighted telemetry across all 5 stages (0% -> 100%):
       // 1. Scene & terrain build: 0% -> 22%
       // 2. Spot 3D scan assets:   22% -> 38% (16%)
@@ -1159,14 +1174,14 @@ export function createUI(game, engine) {
         const s = st && st.stage;
         if (s === 'compile-main' || s === 'waiting-main') stageCapPct = 79;
         else if (s === 'compile-reveal' || s === 'waiting-reveal') stageCapPct = 85;
-        else if (s === 'pool-topup' || s === 'wait-scans' || s === 'wait-customtex') stageCapPct = 88;
+        else if (s === 'wait-assets' || s === 'wait-scans' || s === 'wait-customtex') stageCapPct = 88;
         else if (s === 'live-bake') stageCapPct = 93;
         else stageCapPct = 74;
       } else if (!thumbReady) {
         stageCapPct = 95;
       }
 
-      const settledReady = allCompiled && (smoothStreak >= 2 || compiledFrames >= 3);
+      const settledReady = allCompiled && probeDone && (smoothStreak >= 2 || compiledFrames >= 3);
       const forceOpen = totalElapsedMs >= CURTAIN_ABS_CAP_MS && sceneBuilt;
 
       const pct = curtainProg.step(dtSec, (settledReady || forceOpen) ? 100 : realPct, stageCapPct, { sprint: settledReady });
@@ -1808,7 +1823,6 @@ export function createUI(game, engine) {
     run: () => openPhotoMode({ game, ui, context: { source: 'swim' } })
   });
   rail.add({ id: 'tasks', group: 'grow', order: 40, icon: ICON.tasks, label: () => (zhNow() ? '任务/赛' : 'Quests'), count: () => meta('claimable') || 0, hot: () => !!meta('claimable'), goldDot: true, run: () => meta('open') });
-  rail.add({ id: 'tours', group: 'grow', order: 45, icon: ICON.trophy, label: () => (zhNow() ? '钓赛' : 'Tourney'), run: () => { if (!(ui.meta && ui.meta.tour)) meta('tourList'); else meta('open'); } });
   rail.add({ id: 'review', group: 'grow', order: 50, icon: ICON.review, label: () => T().actions.review, run: () => ui.review() });
 
   metabar.add({
@@ -2357,17 +2371,36 @@ export function createUI(game, engine) {
   }
 
   /* ---------- modals ---------- */
+  const modalStack = [];
+  let pausedBeforeModal = false;
+  function onModalKey(e) {
+    if (e.key === 'Escape' && !e.defaultPrevented) modalStack.at(-1)?.();
+  }
   function modal(build, { wide = false, onClose = null } = {}) {
+    if (!modalStack.length) pausedBeforeModal = !!game.paused;
     ui.modalOpen = true; game.uiBlock = true; game.paused = true;
     hud.classList.add('modal-open');
-    const close = () => { el.remove(); ui.modalOpen = false; game.uiBlock = !!ui.screen; game.paused = false; hud.classList.toggle('modal-open', !!document.querySelector('#ui .modal')); renderLedger(); renderRail(); onClose && onClose(); };
+    const close = () => {
+      const index = modalStack.indexOf(close);
+      if (index < 0) return;
+      modalStack.splice(index, 1);
+      el.remove();
+      ui.modalOpen = modalStack.length > 0;
+      game.uiBlock = ui.modalOpen || !!ui.screen;
+      game.paused = ui.modalOpen || pausedBeforeModal;
+      hud.classList.toggle('modal-open', ui.modalOpen);
+      if (!ui.modalOpen) window.removeEventListener('keydown', onModalKey);
+      renderLedger();
+      renderRail();
+      onClose?.();
+    };
     const paper = h('div', { class: 'paper', style: wide ? { width: 'min(900px, 100%)' } : {} });
     const el = h('div', { class: 'modal', onclick: (e) => { if (e.target === el) close(); } }, paper);
     paper.append(h('button', { class: 'x', 'aria-label': 'close', onclick: close }, '×'));
-    build(paper, close);
+    if (!modalStack.length) window.addEventListener('keydown', onModalKey);
+    modalStack.push(close);
     root.append(el);
-    const onKey = (e) => { if (e.key === 'Escape') { close(); window.removeEventListener('keydown', onKey); } };
-    window.addEventListener('keydown', onKey);
+    try { build(paper, close); } catch (err) { close(); throw err; }
     return close;
   }
 
@@ -3467,11 +3500,11 @@ export function createUI(game, engine) {
                 if (idx < 0) return;
                 profile.coins = (profile.coins || 0) + gain;
                 profile.aquarium.splice(idx, 1);
-                save();
                 sfx.coin && sfx.coin();
                 if (game.social && game.social.sellPondFish) {
                   Promise.resolve(game.social.sellPondFish(c, gain)).catch(() => {});
                 }
+                save();
                 if (game.aq) game.aq.fill(profile.aquarium);
                 renderLedger();
                 renderRail();
@@ -3487,7 +3520,14 @@ export function createUI(game, engine) {
             h('button', {
               class: 'btn',
               style: aqBtnStyle,
-              onclick: (e) => { e.stopPropagation(); profile.aquarium.splice(i, 1); save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint(); }
+              onclick: (e) => {
+                e.stopPropagation();
+                const index = profile.aquarium.indexOf(c);
+                if (index < 0) return;
+                game.social?.releasePondFish?.(c);
+                profile.aquarium.splice(index, 1);
+                save(); sfx.splash(0.3); game.aq.fill(profile.aquarium); paint();
+              }
             }, at.release)));
       }
 
@@ -3673,6 +3713,7 @@ export function createUI(game, engine) {
           row(s.lang, seg([['zh', '中文'], ['en', 'English']], profile.settings.lang, (v) => { profile.settings.lang = v; save(); renderAll(); })),
           row(Z('界面配色', 'UI Theme'), renderSlimAccentPicker(h, () => zhNow())),
           row(s.quality, seg([['auto', Z('自动推荐', 'Auto')], ['low', s.low], ['medium', s.medium], ['high', s.high]], profile.settings.quality, (v) => { profile.settings.quality = v; save(); if (v !== 'auto') engine.setQuality(v); })),
+          ui.qualityAdvisor?.createCard('settings'),
           row(Z('选图风格', 'Map View'), seg([['3d', Z('3D 沙盘', '3D Map')], ['2d', Z('水墨海图', 'Ink Chart')]], profile.settings.mapStyle || '3d', (v) => { profile.settings.mapStyle = v; save(); })),
           row(s.sound, seg([[true, s.on], [false, s.off]], profile.settings.sound, (v) => { profile.settings.sound = v; save(); setSound(v, profile.settings.volume); })),
           row(Z('配乐', 'Music'), seg([[true, s.on], [false, s.off]], profile.settings.music !== false, (v) => { profile.settings.music = v; save(); if (ui.music) ui.music.setOn(v); })),

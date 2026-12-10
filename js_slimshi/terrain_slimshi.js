@@ -6,7 +6,7 @@
    far ridge band with haze. Uses the shared height fog — it adds none of its own. */
 
 import * as THREE from 'three';
-import { tex } from './core_slimshi.js';
+import { tex, whenTextureLoaded } from './core_slimshi.js';
 import { SHARED, SEASON_GLSL, simplex, fbm, smooth, clamp, seeded, foliageMaterial, broadleafTemplate, pineTemplate, willowTemplate, scatterInstances, cardGeometry, forest, terrainTiles, shoreLumps } from './nature_slimshi.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WORLDQ } from './optimize_slimshi.js';
@@ -410,6 +410,17 @@ function withOcclusion(geo, H, R, lo = 0.42) {
   return g;
 }
 const impostorCache = new Map();
+const pendingBakes = [];
+function queueImpostorBake(draw) {
+  pendingBakes.push(draw);
+  if (pendingBakes.length === 1) requestAnimationFrame(function bakeOne() {
+    try { pendingBakes[0](); } finally {
+      pendingBakes.shift();
+      if (pendingBakes.length) requestAnimationFrame(bakeOne);
+    }
+  });
+}
+
 export function bakeImpostor(template, { leafMap, leafColor = 0xffffff, barkMap = null, barkColor = 0x8a7a68, px = 160, key = '' } = {}) {
   const ck = key || template.kind + Math.random();
   if (impostorCache.has(ck)) return impostorCache.get(ck);
@@ -476,10 +487,10 @@ export function bakeImpostor(template, { leafMap, leafColor = 0xffffff, barkMap 
     grp.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     leafM.dispose(); woodM.dispose();
   };
-  // the leaf picture must be in before it can be photographed
-  const ok = () => leafMap && leafMap.image && leafMap.image.width && (!barkMap || (barkMap.image && barkMap.image.width));
-  if (ok()) draw();
-  else { const t = setInterval(() => { if (!document.hidden && ok()) { clearInterval(t); draw(); } }, 100); }
+  const maps = [leafMap, barkMap].filter(Boolean);
+  if (leafMap) Promise.all(maps.map(whenTextureLoaded)).then(loaded => {
+    if (loaded.every(Boolean)) queueImpostorBake(draw);
+  });
   return res;
 }
 

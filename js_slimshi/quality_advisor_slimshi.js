@@ -646,13 +646,10 @@ function bindCard(root, state) {
 
 function renderInto(root, state, context) {
   if (!root) return;
-  // The #ui MutationObserver calls this after every DOM change, including the one this
-  // function makes. Rebuilding identical markup would trigger it again, re-creating the
-  // buttons every frame: a press and its release then land on different nodes and the
-  // tier buttons never register a click. Only touch the DOM when the card actually changes.
   const html = buildCardHtml(state, context);
-  if (root.__qaHtml === html && root.firstElementChild) return;
-  root.__qaHtml = html;
+  state.cardHtml ??= new WeakMap();
+  if (state.cardHtml.get(root) === html && root.firstElementChild) return;
+  state.cardHtml.set(root, html);
   root.innerHTML = html;
   bindCard(root, state);
 }
@@ -975,7 +972,6 @@ function ensureStyles() {
 }
 
 function mountSlot(host, className) {
-  if (!host) return null;
   let slot = host.querySelector(`:scope > .${className}`);
   if (!slot) {
     slot = document.createElement('div');
@@ -1102,8 +1098,9 @@ function toastApplied(state, choice) {
 }
 
 function syncAllCards(state) {
-  if (state.titleSlot) renderInto(state.titleSlot, state, 'title');
-  if (state.settingsSlot) renderInto(state.settingsSlot, state, 'settings');
+  for (const slot of document.querySelectorAll('[data-qa-slot]')) {
+    if (state.cardHtml?.has(slot)) renderInto(slot, state, slot.dataset.qaSlot);
+  }
 }
 
 function applyChoice(state, choice, { openModal = false } = {}) {
@@ -1258,64 +1255,6 @@ function shouldPromptLow(state) {
   return !state.promptedKeys.has(state.playSessionKey);
 }
 
-function locateTitleHost() {
-  const title = document.getElementById('title');
-  if (!title) return null;
-  return title.querySelector('#title-auth') || title.querySelector('.title-portal') || title.querySelector('.title-stage');
-}
-
-function locateSettingsHost() {
-  const modals = [...document.querySelectorAll('#ui .modal, .modal')];
-  for (const modal of modals) {
-    const h2 = modal.querySelector('h2');
-    if (!h2) continue;
-    const t = (h2.textContent || '').trim().toLowerCase();
-    if (!['设置', 'settings'].includes(t)) continue;
-    const rows = [...modal.querySelectorAll('.set-row')];
-    for (const row of rows) {
-      const label = row.querySelector('label');
-      const txt = (label && label.textContent || '').trim().toLowerCase();
-      if (txt === '画质' || txt === 'graphics') return row;
-    }
-  }
-  return null;
-}
-
-function syncTitleMount(state) {
-  const host = locateTitleHost();
-  if (!host) {
-    if (state.titleSlot) { state.titleSlot.remove(); state.titleSlot = null; }
-    return;
-  }
-  state.titleSlot = mountSlot(host, 'qa-slot-title');
-  renderInto(state.titleSlot, state, 'title');
-}
-
-function syncSettingsMount(state) {
-  const row = locateSettingsHost();
-  if (!row) {
-    if (state.settingsSlot) { state.settingsSlot.remove(); state.settingsSlot = null; }
-    return;
-  }
-  let slot = row.parentElement && row.parentElement.querySelector(':scope > .qa-slot-settings');
-  if (!slot) {
-    slot = document.createElement('div');
-    slot.className = 'qa-slot-settings';
-    row.insertAdjacentElement('afterend', slot);
-  }
-  state.settingsSlot = slot;
-  renderInto(state.settingsSlot, state, 'settings');
-}
-
-function scheduleSync(state) {
-  if (state.syncRaf) return;
-  state.syncRaf = requestAnimationFrame(() => {
-    state.syncRaf = 0;
-    syncTitleMount(state);
-    syncSettingsMount(state);
-  });
-}
-
 function refreshProbe(state, { forceAutoApply = false } = {}) {
   state.probe = probeDeviceAndNetwork(state.engine);
   state.recommendation = computeRecommendation(state.probe);
@@ -1333,7 +1272,6 @@ function refreshProbe(state, { forceAutoApply = false } = {}) {
 
 function onConnectionChange(state) {
   refreshProbe(state, { forceAutoApply: false });
-  scheduleSync(state);
 }
 
 function attachConnectionListener(state) {
@@ -1344,15 +1282,6 @@ function attachConnectionListener(state) {
   const onChange = () => onConnectionChange(state);
   conn.addEventListener('change', onChange);
   return () => conn.removeEventListener('change', onChange);
-}
-
-function createObserver(state) {
-  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return null;
-  const root = document.getElementById('ui') || document.body || document.documentElement;
-  if (!root) return null;
-  const observer = new MutationObserver(() => scheduleSync(state));
-  observer.observe(root, { childList: true, subtree: true });
-  return observer;
 }
 
 function startPolling(state) {
@@ -1387,8 +1316,6 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
     ui,
     probe: null,
     recommendation: null,
-    titleSlot: null,
-    settingsSlot: null,
     promptEl: null,
     promptTimer: 0,
     promptKeyHandler: null,
@@ -1400,13 +1327,18 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
     playSessionKey: 'none|none|0',
     wasPlaying: false,
     timer: 0,
-    syncRaf: 0,
-    observer: null,
     cleanups: [],
     api: null
   };
   const api = {
     id: state.id,
+    createCard(context) {
+      const slot = document.createElement('div');
+      slot.className = `qa-slot-${context}`;
+      slot.dataset.qaSlot = context;
+      renderInto(slot, state, context);
+      return slot;
+    },
     refresh(opts = {}) { return refreshProbe(state, opts); },
     open() { return openQualityAdvisorModal({ state }); },
     apply(choice, opts = {}) { return applyChoice(state, choice, opts); },
@@ -1425,27 +1357,24 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
     destroy() {
       removePrompt(state);
       if (state.timer) clearInterval(state.timer);
-      if (state.syncRaf) cancelAnimationFrame(state.syncRaf);
-      if (state.observer) state.observer.disconnect();
       for (const off of state.cleanups.splice(0)) {
         try { off && off(); } catch (_) { /* ignore */ }
       }
-      if (state.titleSlot) state.titleSlot.remove();
-      if (state.settingsSlot) state.settingsSlot.remove();
+      for (const slot of document.querySelectorAll('[data-qa-slot]')) {
+        if (state.cardHtml?.has(slot)) slot.remove();
+      }
     }
   };
   state.api = api;
 
   refreshProbe(state, { forceAutoApply: true });
-  scheduleSync(state);
-  state.observer = createObserver(state);
   startPolling(state);
 
   if (typeof window !== 'undefined') {
-    const onResize = () => { refreshProbe(state); scheduleSync(state); };
+    const onResize = () => { refreshProbe(state); };
     const onVisible = () => {
       state.calmPlaySince = 0;
-      if (!document.hidden) { refreshProbe(state); scheduleSync(state); }
+      if (!document.hidden) { refreshProbe(state); }
     };
     const onOnline = () => refreshProbe(state);
     window.addEventListener('resize', onResize, { passive: true });
@@ -1459,7 +1388,7 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
   const offConn = attachConnectionListener(state);
   if (offConn) state.cleanups.push(offConn);
   state.cleanups.push(bus.on('quality', () => syncAllCards(state)));
-  state.cleanups.push(bus.on('profile-restored', () => { refreshProbe(state, { forceAutoApply: true }); scheduleSync(state); }));
+  state.cleanups.push(bus.on('profile-restored', () => { refreshProbe(state, { forceAutoApply: true }); }));
   state.cleanups.push(bus.on('spot-loaded', () => {
     state.playEpoch += 1;
     state.calmPlaySince = 0;
@@ -1468,7 +1397,6 @@ export function installQualityAdvisor({ engine, game = null, ui = null } = {}) {
   }));
   state.cleanups.push(bus.on('play-mode-changed', () => {
     refreshProbe(state, { forceAutoApply: true });
-    scheduleSync(state);
   }));
 
   ensureBridge(engine, state, api);

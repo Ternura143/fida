@@ -6617,50 +6617,6 @@ export function createCook(engine) {
   }
 
   /* ---- the kitchen's own assets, fetched when they are first needed ---- */
-  let procTexWarmed = false;
-  function warmProceduralCookSurfaces() {
-    if (procTexWarmed || typeof window === 'undefined') return;
-    procTexWarmed = true;
-    const keys = Object.keys(T);
-    const probeStyles = ['prep', 'siji', 'jiahua', 'niuti', 'taomilao'];
-    const seedFish = ['crucian', 'mandarin', 'bass', 'carp'];
-    let idx = 0;
-    let pIdx = 0;
-    let pasteDone = false;
-    let fIdx = 0;
-    const step = () => {
-      if (idx < keys.length) {
-        try { T[keys[idx++]](); } catch (_) {}
-        window.requestAnimationFrame(step);
-        return;
-      }
-      if (!pasteDone) {
-        pasteDone = true;
-        try { chilliPasteMaps(); } catch (_) {}
-        window.requestAnimationFrame(step);
-        return;
-      }
-      if (pIdx < probeStyles.length) {
-        const st = probeStyles[pIdx++];
-        try {
-          const baseL = LOOK[st] || LOOK.prep;
-          const L = CULINARY_LOOK[st] ? { ...baseL, ...CULINARY_LOOK[st] } : { ...baseL, ...CULINARY_LOOK.prep };
-          probeFor(st, engine.renderer, L.env);
-        } catch (_) {}
-        window.requestAnimationFrame(step);
-        return;
-      }
-      if (fIdx < seedFish.length) {
-        try {
-          const dummy = makeFish({ id: seedFish[fIdx++], kind: 'fish', lengthCm: 38, weightKg: 1 });
-          disposeStation(dummy.pivot);
-        } catch (_) {}
-        if (fIdx < seedFish.length) window.requestAnimationFrame(step);
-      }
-    };
-    window.requestAnimationFrame(step);
-  }
-
   R.assetsReady = () => cookAssetsReady() && (!cookHandsEnabled() || arms.loaded);
   let assetsPromise = null;
   function loadKitchen() {
@@ -6669,7 +6625,6 @@ export function createCook(engine) {
       const jobs = [preloadCookAssets()];
       if (cookHandsEnabled()) jobs.push(preloadChefHands(), arms.ensureLoaded());
       const fullLoad = Promise.all(jobs).then(() => {
-        warmProceduralCookSurfaces();
         R.prep = { t: R.prep ? R.prep.t : 0, state: 'ready' };
         if (R.state === 'choose' && R.c) {
           try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep current */ }
@@ -6683,18 +6638,10 @@ export function createCook(engine) {
     }
     return assetsPromise;
   }
-  /* fetch them once the player has been in the world a few seconds, so a cook later in the
-     session never waits; the title screen never asks. The clock starts on the first frame the
-     kitchen pass is updated in play, not at module creation. */
-  R.prefetch = () => { if (!assetsPromise) loadKitchen(); };
-  let seenPlay = 0;
-  R.noteFrame = (dt) => {
-    R.playSecs = (R.playSecs || 0) + dt;
-    if (assetsPromise || R.playSecs < 6) return;
-    R.prefetch();
-  };
-
+  R.prefetch = loadKitchen;
+  let visit = 0;
   R.show = (c, onReady) => {
+    const currentVisit = ++visit;
     try {
       const zh = !(profile && profile.settings && profile.settings.lang === 'en');
       R.c = c && typeof c === 'object' ? c : { id: 'crucian', kind: 'fish', weightKg: 1, lengthCm: 28, q: 0 };
@@ -6711,7 +6658,7 @@ export function createCook(engine) {
         R.prep = { t: 0, state: 'loading' };
         const kitchenReady = loadKitchen();
         const slowPrepTimer = setTimeout(() => {
-          if (R.state === 'prep' && R.c) {
+          if (visit === currentVisit && R.state === 'prep' && R.c) {
             if (prepFishBar && prepFishBar.setProgress) {
               prepFishBar.setProgress(
                 0.72,
@@ -6732,11 +6679,9 @@ export function createCook(engine) {
         }, () => kitchenReady);
         kitchenReady.then(() => {
           clearTimeout(slowPrepTimer);
-          if (R.state !== 'prep' || !R.c) return;
+          if (visit !== currentVisit || R.state !== 'prep' || !R.c) return;
           if (prepFishBar && prepFishBar.finish) prepFishBar.finish();
           openPrep(R.onReady);
-          // the textures arrived after the prep room may have been built: rebuild it with them
-          setTimeout(() => { if (R.state === 'choose') { try { build('prep', R.c); R.state = 'choose'; syncHud(); } catch (_) { /* keep it */ } } }, 60);
         });
         return;
       }
@@ -6919,6 +6864,7 @@ export function createCook(engine) {
     };
 
   R.hide = () => {
+    visit++;
     cookCompileSeq++;
     R.warmingPass = false;
     prepping.style.display = 'none';
@@ -6934,9 +6880,7 @@ export function createCook(engine) {
   };
 
   R.update = (dt, inp) => {
-    // while the kitchen is not on screen, count the seconds of play and fetch the assets
-    if (!pass.enabled && !R.warmingPass) { R.noteFrame(Math.min(0.05, dt || 0.016)); return; }
-    if (R.warmingPass) return;
+    if (!pass.enabled || R.warmingPass) return;
     dt = Math.min(0.05, Math.max(0.0005, dt || 0.016));
     // Flush any pending async high-res custom kitchen/food PBR maps while in #cook
     flushCustomTexDecodeWork({ budgetMs: 4, maxTasks: 4 });

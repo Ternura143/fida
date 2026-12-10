@@ -622,17 +622,25 @@ function terrain() {
    Safe to call more than once; resolves when the terrain is ready. */
 let WARM = null;
 export function warmMapArt(opts = { plate: true }) {
-  if (TJ.out) return Promise.resolve();
+  if (TJ.out && !opts.plate) return Promise.resolve();
   if (WARM) return WARM;
   WARM = new Promise((resolve) => {
     const ric = window.requestIdleCallback || ((cb) => setTimeout(() => cb({ timeRemaining: () => 6 }), 16));
+    const cancelled = () => {
+      if (!opts.canWarm || opts.canWarm()) return false;
+      WARM = null;
+      resolve();
+      return true;
+    };
     const slice = (dl) => {
+      if (cancelled()) return;
       const t0 = performance.now();
       const budget = Math.max(3, Math.min(8, dl.timeRemaining ? dl.timeRemaining() : 6));
       if (!terrainStep(() => performance.now() - t0 < budget)) { ric(slice, { timeout: 500 }); return; }
       // terrain ready: also bake the plate at the size the map screen will likely use
       if (!opts.plate) { resolve(); return; }
       ric(() => {
+        if (cancelled()) return;
         const guess = plateScale(Math.max(1, (window.innerWidth - 440) / 1000) * (window.devicePixelRatio || 1));
         const art = createMapArt({ SPOTS: [], spotOpen: () => true, lang: 'zh', intro: false });
         bakePlate(art.svg, art.svg.querySelector('.mp-cam'), guess).then(() => resolve());

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { SPECIES, SPOTS, BAITFISH } from './content_slimshi.js';
 import { profile, makeFish, liveBaitFor } from './profile_slimshi.js';
-import { buildFish } from './fish_slimshi.js';
+import { prepareFishLook, buildFish } from './fish_slimshi.js';
 import { rigFit, hookFor, hookFit } from './gear_slimshi.js';
 import { hookedModel, releaseHookedFish, lineEntry } from './modes_slimshi.js';
 import { clamp, lerp, damp, rand, smooth, bus, weightedPick } from './core_slimshi.js';
@@ -171,6 +171,7 @@ export function createSightFishing(game) {
   }
 
   const agents = [];
+  let population = null;
   const activePods = [];
   // Unified pre-allocated live water-reading hotspot zones ('boil' | 'bubble' | 'scatter')
   const boilZones = Array.from({ length: 8 }, () => ({
@@ -607,23 +608,31 @@ export function createSightFishing(game) {
     return c;
   }
 
-  function populateForSpot(spot, spotDef = null) {
+  function queuePopulation(spot, spotDef = null) {
     clear();
-    currentSpot = spot || null;
-    if (!spot) return agents;
+    if (!spot) return;
+    currentSpot = spot;
+    currentSpotId = spot.id || spotDef?.id || '';
+    currentSpotDef = spotDef || SPOTS.find(s => s.id === currentSpotId) || { id: currentSpotId, quality: [25, 85] };
+    if (!ACTIVE_SPOTS.has(currentSpotId)) return;
+    if (game.scene && !group.parent) game.scene.add(group);
+    population = populateAgents(spot, currentSpotId);
+  }
 
-    const spotId = spot.id || (spotDef && spotDef.id) || '';
-    currentSpotId = spotId;
-    currentSpotDef = spotDef || SPOTS.find((s) => s.id === spotId) || { id: spotId, quality: [25, 85] };
-
-    if (!ACTIVE_SPOTS.has(spotId)) {
-      return agents;
+  function advancePopulation(deadline) {
+    while (population && performance.now() < deadline) {
+      if (population.next().done) population = null;
     }
+    return !!population;
+  }
 
-    if (game && game.scene && !group.parent) {
-      game.scene.add(group);
-    }
+  function populateForSpot(spot, spotDef) {
+    queuePopulation(spot, spotDef);
+    advancePopulation(Infinity);
+    return agents;
+  }
 
+  function* populateAgents(spot, spotId) {
     const pool = pickSpotSpeciesPool(spotId);
     if (!pool.length) return agents;
 
@@ -687,9 +696,7 @@ export function createSightFishing(game) {
       const weightKg = sampleC.weightKg;
       const lengthM = clamp(lengthCm / 100, 0.08, 1.85);
 
-      if (game && game.warmup && typeof game.warmup.warmLookNow === 'function') {
-        game.warmup.warmLookNow(sp.look);
-      }
+      yield* prepareFishLook(sp.look, 0.6);
 
       // Reuse buildFish's standard opaque swimify materials directly (zero cloning, zero ALPHABLEND recompile!)
       const fish = buildFish(sp.look, { detail: 0.6 });
@@ -887,6 +894,7 @@ export function createSightFishing(game) {
       fish.animate(now, ANIM_OPTS);
       applySightAppearance(agent, spot, now, curVisDepth, !!(game && game.polarized), false);
       agents.push(agent);
+      yield;
     }
 
     surfaceRippleTimer = rand(8, 16);
@@ -1656,6 +1664,10 @@ export function createSightFishing(game) {
     const cap = getQualityFishCap();
     const hasHooked = agents.some((a) => a.state === 'hooked_wait');
     if (hasHooked) return;
+    if (population) {
+      queuePopulation(currentSpot, currentSpotDef);
+      return;
+    }
     if (agents.length > cap) {
       while (agents.length > cap) {
         const a = agents.pop();
@@ -1666,7 +1678,7 @@ export function createSightFishing(game) {
         }
       }
     } else if (agents.length < Math.min(SPOT_FISH_COUNT[currentSpotId] || 14, cap)) {
-      populateForSpot(currentSpot, currentSpotDef);
+      queuePopulation(currentSpot, currentSpotDef);
     }
   }));
 
@@ -2373,6 +2385,8 @@ export function createSightFishing(game) {
   }
 
   function clear() {
+    population?.return();
+    population = null;
     for (let i = agents.length - 1; i >= 0; i--) {
       const a = agents[i];
       if (a && a.fish) {
@@ -2411,7 +2425,7 @@ export function createSightFishing(game) {
     agents,
     boilZones,
     hotspotZones: boilZones,
-    populateForSpot,
+    populateForSpot, queuePopulation, advancePopulation,
     update,
     clear,
     dispose,

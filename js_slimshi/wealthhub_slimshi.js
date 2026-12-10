@@ -747,24 +747,6 @@ export function openWealthHub({ ui, game, initialTab = 'earn' } = {}) {
         run: () => go(closeRef, () => ui.meta && ui.meta.open && ui.meta.open())
       }),
       earnCard({
-        icon: '🏆',
-        title: Z('限时锦标钓赛（冲榜赢大奖）', 'Timed tournaments (leaderboard purses)'),
-        stars: '★★★★★',
-        how: Z(
-          '报名参加限时垂钓锦标赛，在规定时间内冲击单尾最大或总重榜首，结算时赢取丰厚赛事奖金池！',
-          'Enter a timed championship. Chase biggest-fish or total-weight, then collect the prize pool at settle.'
-        ),
-        badge: Z('赛事入口在任务/赛', 'Enter from Quests / Tourney'),
-        badgeTone: 'muted',
-        cta: Z('前往参加钓赛 →', 'Join a tournament →'),
-        run: () => go(closeRef, () => {
-          if (!ui.meta) return;
-          if (ui.meta.tour && ui.meta.open) ui.meta.open();
-          else if (typeof ui.meta.tourList === 'function') ui.meta.tourList();
-          else if (ui.meta.open) ui.meta.open();
-        })
-      }),
-      earnCard({
         icon: '🔍',
         title: Z('质检审单台（零成本破产回血外快）', 'Review desk (zero-cost recovery)'),
         stars: '★★★☆☆',

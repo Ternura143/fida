@@ -14,12 +14,11 @@ if (typeof SVGElement !== 'undefined') {
     });
   }
 }
-import { createEngine, createFrameGate, createInput, bus, clamp, tex } from './core_slimshi.js';
+import { createEngine, createFrameGate, createInput, bus, clamp } from './core_slimshi.js';
 import { createGame } from './game_slimshi.js';
 import { createUI } from './ui_slimshi.js';
 import { profile, save, isDev } from './profile_slimshi.js';
 import { setSound, initAudio, sfx } from './audio_slimshi.js';
-import { preloadScansForSpot, queueIdleScanWarmup } from './scan_slimshi.js';
 import {
   flushCustomTexGPU,
   flushCustomTexDecodeWork,
@@ -38,7 +37,7 @@ if (qOverride === 'low' || qOverride === 'medium' || qOverride === 'high' || qOv
   profile.settings.quality = qOverride;
 }
 const markBootPhase = (phase) => {
-  if (typeof window === 'undefined') return;
+  if (window.__fidaBootPhase === 'boot-done') return;
   window.__fidaBootPhase = phase;
   if (typeof window.__fidaNotifyBootPhase === 'function') {
     window.__fidaNotifyBootPhase(phase);
@@ -50,7 +49,6 @@ const markBootPhase = (phase) => {
   const boot = document.querySelector('[data-boot-stub-slimshi]');
   if (boot) boot.setAttribute('data-phase', phase);
 };
-const idleYield = () => new Promise((resolve) => setTimeout(resolve, 0));
 markBootPhase('module-start');
 const canvas = document.getElementById('gl');
 const initialSpot = params.get('spot') || profile.lastSpot || 'reservoir';
@@ -80,57 +78,9 @@ function syncPerfHints() {
   setFishPerfHints({ mobile, fastPath, software: !!(engine.gpuProfile && engine.gpuProfile.isSoftware) });
 }
 syncPerfHints();
-const SHARED_TERRAIN_TEXTURES = [
-  'bark_albedo_slimshi.jpg', 'bark_normal_slimshi.jpg', 'caustics_slimshi.jpg', 'cloudnoise_slimshi.jpg',
-  'concrete_albedo_slimshi.jpg', 'concrete_normal_slimshi.jpg', 'foam_slimshi.jpg', 'grass_albedo_slimshi.jpg',
-  'grass_card_slimshi.png', 'grass_normal_slimshi.jpg', 'ice_albedo_slimshi.jpg', 'ice_normal_slimshi.jpg',
-  'lakebed_albedo_slimshi.jpg', 'lakebed_normal_slimshi.jpg', 'leaves_autumn_card_slimshi.png', 'leaves_card_slimshi.png',
-  'lotus_leaf_slimshi.png', 'mud_albedo_slimshi.jpg', 'mud_normal_slimshi.jpg', 'mud_rough_slimshi.jpg',
-  'pine_card_slimshi.png', 'reed_card_slimshi.png', 'rock_albedo_slimshi.jpg', 'rock_normal_slimshi.jpg',
-  'sand_albedo_slimshi.jpg', 'sand_normal_slimshi.jpg', 'snow_albedo_slimshi.jpg', 'snow_normal_slimshi.jpg',
-  'water_normal_slimshi.jpg', 'willow_card_slimshi.png', 'wood_albedo_slimshi.jpg', 'wood_normal_slimshi.jpg',
-  'wood_rough_slimshi.jpg'
-];
-const SHARED_TERRAIN_LINEAR = new Set([
-  'bark_normal_slimshi.jpg', 'caustics_slimshi.jpg', 'cloudnoise_slimshi.jpg', 'concrete_normal_slimshi.jpg',
-  'foam_slimshi.jpg', 'grass_normal_slimshi.jpg', 'ice_normal_slimshi.jpg', 'lakebed_normal_slimshi.jpg',
-  'mud_normal_slimshi.jpg', 'mud_rough_slimshi.jpg', 'rock_normal_slimshi.jpg', 'sand_normal_slimshi.jpg',
-  'snow_normal_slimshi.jpg', 'water_normal_slimshi.jpg', 'wood_normal_slimshi.jpg', 'wood_rough_slimshi.jpg'
-]);
-let terrainTexCursor = 0;
-let terrainTexTimer = 0;
-function requestOneTerrainTex(name) {
-  tex(name, { srgb: !SHARED_TERRAIN_LINEAR.has(name) });
-}
-function ensureSharedTerrainTextures() {
-  if (terrainTexTimer) {
-    clearTimeout(terrainTexTimer);
-    terrainTexTimer = 0;
-  }
-  while (terrainTexCursor < SHARED_TERRAIN_TEXTURES.length) {
-    requestOneTerrainTex(SHARED_TERRAIN_TEXTURES[terrainTexCursor++]);
-  }
-}
-function warmSharedTerrainTextures({ delayMs = 250, batchSize = 4, stepMs = 60 } = {}) {
-  if (terrainTexCursor >= SHARED_TERRAIN_TEXTURES.length || terrainTexTimer) return;
-  const pump = () => {
-    terrainTexTimer = 0;
-    const end = Math.min(SHARED_TERRAIN_TEXTURES.length, terrainTexCursor + batchSize);
-    while (terrainTexCursor < end) {
-      requestOneTerrainTex(SHARED_TERRAIN_TEXTURES[terrainTexCursor++]);
-    }
-    if (terrainTexCursor < SHARED_TERRAIN_TEXTURES.length) {
-      terrainTexTimer = setTimeout(pump, stepMs);
-    }
-  };
-  terrainTexTimer = setTimeout(pump, delayMs);
-}
-// only pull the launch swim's scans up front when ?go=1 is set; the rest stream in behind the curtain or on idle.
-if (params.has('go')) preloadScansForSpot(initialSpot).catch(() => null);
 const input = createInput(canvas);
 markBootPhase('input-ready');
 const game = createGame(engine, input);
-game.onBeforeSpotLoad = () => ensureSharedTerrainTextures();
 markBootPhase('game-ready');
 const ui = createUI(game, engine);
 markBootPhase('ui-ready');
@@ -143,7 +93,7 @@ markBootPhase('advisor-ready');
 let createDevPanelFactory = null;
 let devPanel = null;
 let photo = null;
-let optionalSystemsPromise = null;
+
 let dexGuideRef = null;
 const fallbackDex = ui.dex;
 let meta = {
@@ -154,34 +104,32 @@ let meta = {
       id: 'meta-open',
       blockWhilePending: true,
       title: zh ? '正在展开悬赏卷轴 · 点验今日目标…' : 'Unfolding Quest Scroll & Daily Goals…',
-      subtitle: zh ? '正在载入垂钓悬赏与赛事进度' : 'Loading angling quests & tourney ledger',
+      subtitle: zh ? '正在载入垂钓悬赏与任务进度' : 'Loading angling quests',
       kicker: 'ANGLING QUESTS',
       minMs: 260
-    }, () => ensureOptionalSystems()).then(() => {
-      if (meta && meta.open && meta !== ui.meta) return;
-      if (ui.meta && ui.meta.__live && ui.meta.open) ui.meta.open(...args);
+    }, async () => {
+      if (await loadFeature('meta', true)) meta.open(...args);
     });
   },
-  tourList(...args) {
-    const zh = profile.settings.lang !== 'en';
-    void showCuteSceneLoader({
-      id: 'tour-open',
-      blockWhilePending: true,
-      title: zh ? '正在搭设锦标赛擂台 · 核对赛程榜单…' : 'Setting Up Tournament Stage…',
-      subtitle: zh ? '正在载入水域锦标赛席位' : 'Loading tournament brackets',
-      kicker: 'TOURNAMENT',
-      minMs: 260
-    }, () => ensureOptionalSystems()).then(() => {
-      if (ui.meta && ui.meta.__live && ui.meta.tourList) ui.meta.tourList(...args);
-    });
-  }
+  tourList() { return false; }
 };
-let music = { on: profile.settings.music !== false, update() {}, win() {} };
-ui.photo = photo;
+let music = {
+  on: profile.settings.music !== false,
+  update() {},
+  win() {},
+  setOn(on) {
+    this.on = on;
+    void loadFeature('music', true);
+  },
+};
+ui.photo = {
+  async toggle(on) {
+    if (await loadFeature('photo', true)) photo.toggle(on);
+  },
+};
 ui.meta = meta;
 ui.music = music;
 ui.dex = (initialOpts = null) => {
-  if (dexGuideRef) return dexGuideRef.open(initialOpts);
   const zh = profile.settings.lang !== 'en';
   void showCuteSceneLoader({
     id: 'dex-lazy',
@@ -190,9 +138,9 @@ ui.dex = (initialOpts = null) => {
     subtitle: zh ? '正在载入垂钓博物志与鱼拓卷轴' : 'Loading Naturalist Field Guide modules',
     kicker: 'NATURALIST COMPENDIUM',
     minMs: 280
-  }, () => ensureOptionalSystems()).then(() => {
-    if (dexGuideRef) dexGuideRef.open(initialOpts);
-    else if (typeof fallbackDex === 'function') fallbackDex();
+  }, async () => {
+    if (await loadFeature('dex', true)) dexGuideRef.open(initialOpts);
+    else fallbackDex();
   });
   return null;
 };
@@ -213,93 +161,71 @@ bus.on('play-mode-changed', (on) => {
 bus.on('landed', (c) => { if (c && c.kind === 'fish') music.win(); });
 setSound(profile.settings.sound, profile.settings.volume);
 
-async function loadOptionalSystems() {
-  markBootPhase('optional-start');
-  await idleYield();
-  const [photoMod, metaMod, musicMod, dexMod] = await Promise.all([
-    import('./photo_slimshi.js'),
-    import('./meta_slimshi.js'),
-    import('./music_slimshi.js'),
-    import('./dexguide_slimshi.js')
-  ]);
-  markBootPhase('optional-ui');
-  photo = photoMod.createPhoto(game, engine, ui);
-  ui.photo = photo;
-  const rawMeta = metaMod.createMeta(game, ui);
-  const origMetaOpen = rawMeta.open ? rawMeta.open.bind(rawMeta) : null;
-  const origTourList = rawMeta.tourList ? rawMeta.tourList.bind(rawMeta) : null;
-  if (origMetaOpen) {
-    rawMeta.open = (...args) => {
-      const zh = profile.settings.lang !== 'en';
-      const res = origMetaOpen(...args);
-      void showCuteSceneLoader({
-        id: 'meta-open',
-        title: zh ? '正在展开悬赏卷轴 · 点验今日目标…' : 'Unfolding Quest Scroll & Daily Goals…',
-        subtitle: zh ? '正在点染悬赏任务与成就进度' : 'Preparing daily quests & milestones',
-        kicker: 'ANGLING QUESTS',
-        minMs: 240
-      });
-      return res;
-    };
-  }
-  if (origTourList) {
-    rawMeta.tourList = (...args) => {
-      const zh = profile.settings.lang !== 'en';
-      const res = origTourList(...args);
-      void showCuteSceneLoader({
-        id: 'tour-open',
-        title: zh ? '正在搭设锦标赛擂台 · 核对赛程榜单…' : 'Setting Up Tournament Stage…',
-        subtitle: zh ? '正在同步水域竞技积分席' : 'Preparing live tournament standings',
-        kicker: 'TOURNAMENT',
-        minMs: 240
-      });
-      return res;
-    };
-  }
-  rawMeta.__live = true;
-  meta = rawMeta;
-  ui.meta = meta;
-  const liveMusic = musicMod.createMusic();
-  liveMusic.on = profile.settings.music !== false;
-  music = liveMusic;
-  ui.music = music;
-  dexGuideRef = dexMod.createDexGuide(game, ui);
-  ui.dex = dexGuideRef.open;
-  if (typeof window !== 'undefined' && window.__fida) {
+const featureLoads = new Map();
+const featureAttempts = new Map();
+const features = {
+  photo(mod) {
+    photo = mod.createPhoto(game, engine, ui);
+    ui.photo = photo;
     window.__fida.photo = photo;
-    window.__fida.meta = meta;
+  },
+  dex(mod) {
+    dexGuideRef = mod.createDexGuide(game, ui);
+    ui.dex = dexGuideRef.open;
+  },
+  music(mod) {
+    music = ui.music = mod.createMusic();
+    music.on = profile.settings.music !== false;
     window.__fida.music = music;
+  },
+  meta(mod) {
+    const rawMeta = mod.createMeta(game, ui);
+    rawMeta.__live = true;
+    meta = rawMeta;
+    ui.meta = meta;
+    window.__fida.meta = meta;
   }
-  await idleYield();
-  import('./analytics_slimshi.js').then(({ initVercelAnalytics }) => initVercelAnalytics(game)).catch(() => null);
-  if (isDev) void ensureDevPanel(false);
-  setTimeout(() => {
-    import('./social_slimshi.js').catch(() => null);
-  }, 0);
-  markBootPhase('optional-done');
+};
+
+function loadFeature(name, interactive = false) {
+  if (!featureLoads.has(name)) {
+    const attempt = featureAttempts.get(name) || 0;
+    const file = name === 'dex' ? 'dexguide' : name;
+    const url = './' + file + '_slimshi.js' + (attempt ? '?retry=' + attempt : '');
+    const loading = import(url).then((mod) => {
+      features[name](mod);
+      return true;
+    }).catch((err) => {
+      featureLoads.delete(name);
+      featureAttempts.set(name, attempt + 1);
+      console.warn(err);
+      return false;
+    });
+    featureLoads.set(name, loading);
+  }
+  const loading = featureLoads.get(name);
+  if (interactive) {
+    loading.then((ok) => {
+      if (!ok) {
+        ui.toast(profile.settings.lang === 'en' ?
+            'Could not load. Tap again to retry.' : '载入失败，可以再次点开重试。');
+      }
+    });
+  }
+  return loading;
 }
 
 // loading: textures report through three's default manager
-let loadedOnce = false;
 THREE.DefaultLoadingManager.onProgress = (url, loaded, total) => ui.bootProgress(total ? loaded / total : 1);
-THREE.DefaultLoadingManager.onLoad = () => { loadedOnce = true; };
 
-// a live world behind the title screen
-function bootInitialSpot() {
-  if (bootInitialSpot.done) return;
-  bootInitialSpot.done = true;
+const directGo = params.has('go');
+if (directGo) {
   markBootPhase('spot-load-start');
   game.load(initialSpot, initialMode);
   game.state = 'idle';
-  if (ui.primeSpotThumbs) ui.primeSpotThumbs(initialSpot);
-  queueIdleScanWarmup(initialSpot);
+  ui.primeSpotThumbs(initialSpot);
   markBootPhase('spot-load-done');
 }
-const directGo = params.has('go');
-if (directGo) bootInitialSpot();
-bus.on('spot-loaded', ({ spot }) => {
-  if (spot && spot.id) queueIdleScanWarmup(spot.id);
-});
 
 const firstGesture = () => { initAudio(); window.removeEventListener('pointerdown', firstGesture); window.removeEventListener('keydown', firstGesture); };
 window.addEventListener('pointerdown', firstGesture);
@@ -329,7 +255,8 @@ function frame(now, fixedDt = null, draw = true) {
     if (!manual && fixedDt == null && (document.hidden || !canProcessFrame(now, engine.quality.fpsCap))) return;
     // A full-screen menu hides the world: keep the last frame instead of redrawing it (game.render
     // checks this flag). Kitchen and catch reveal draw their own 3D and are never skipped.
-    const worldCovered = fixedDt == null && !bootShown && !(ui.isCurtainOpen && ui.isCurtainOpen())
+    const curtainOpen = ui.isCurtainOpen();
+    const worldCovered = fixedDt == null && !bootShown && !curtainOpen
       && ui.coversWorld() && game.state !== 'cook' && game.state !== 'reveal';
     game.skipWorldDraw = worldCovered && !worldNeedsDraw;
     if (!game.skipWorldDraw) worldNeedsDraw = false;
@@ -338,47 +265,38 @@ function frame(now, fixedDt = null, draw = true) {
     last = now;
     const t0 = performance.now();
     const bootElapsed = now - bootStartAt;
-    const curtainOpen = !!(ui.isCurtainOpen && ui.isCurtainOpen());
     const screenCovered = bootShown || curtainOpen;
     game.warmingCurtain = curtainOpen;
-    const warmGate = screenCovered;
-    if (warmGate !== curtainGatePrev) {
-      curtainGatePrev = warmGate;
+    if (screenCovered !== curtainGatePrev) {
+      curtainGatePrev = screenCovered;
       curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0; curtainProbeLocked = false;
     }
-    const activeAction = !warmGate && !!(
-      game.netAnim
-      || game.swingAnim
-      || game.state === 'reveal'
-      || game.state === 'cook'
-      || (game.mode?.state === 'ready' && (input.down || game.mode.charge > 0))
-      || (game.mode && ['casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland'].includes(game.mode.state))
-    );
-    const deferRuntimeMutations = !warmGate && (game.state === 'play' || game.state === 'reveal' || game.state === 'cook');
-    setCustomTexMutationDefer(deferRuntimeMutations);
-    setFishAssetMutationDefer(deferRuntimeMutations);
-    let assetWork = 0;
-    if (warmGate) {
-      assetWork += flushCustomTexDecodeWork({ budgetMs: 7, maxTasks: 6 });
-      assetWork += flushDeferredFishAssetWork({ budgetMs: 8, maxTasks: 12 });
-      assetWork += flushCustomTexGPU(engine.renderer, 24);
-      assetWork += flushDeferredCustomTexMutations(24);
-    } else if (!activeAction) {
-      // Keep async mutations queued during play and release a few jobs on idle frames.
-      assetWork += flushCustomTexDecodeWork({ budgetMs: 1.8, maxTasks: 1 });
-      assetWork += flushDeferredFishAssetWork({ budgetMs: 2.0, maxTasks: 1 });
-      assetWork += flushCustomTexGPU(engine.renderer, 1);
-      assetWork += flushDeferredCustomTexMutations(1);
-    }
+    const activeAction = !screenCovered && game.isActiveAction();
+    const queueAssetWork = screenCovered || game.state === 'play' || activeAction;
+    setCustomTexMutationDefer(queueAssetWork);
+    setFishAssetMutationDefer(queueAssetWork);
     const warmupStage = game.warmup?.status.stage;
-    if (game.warmup && !game.warmup.status.ready && (warmGate || (!deferRuntimeMutations && !activeAction))) {
-      const warmBudgetMs = warmGate ? 10 : 2.5;
-      const warmDeadline = performance.now() + warmBudgetMs;
-      const maxPasses = warmGate ? 8 : 1;
-      const stepDt = warmGate ? Math.max(0.016, dt) : 0.004;
-      for (let i = 0; i < maxPasses && !game.warmup.status.ready; i++) {
-        game.warmup.update(stepDt);
-        if (performance.now() >= warmDeadline) break;
+    let assetWork = 0;
+    if (!activeAction) {
+      const deadline = t0 + (screenCovered ? 10 : 3);
+      assetWork += flushCustomTexDecodeWork({ budgetMs: screenCovered ? 3 : 1, maxTasks: screenCovered ? 6 : 1 });
+      const remainingMs = deadline - performance.now();
+      if (remainingMs > 0) {
+        assetWork += flushDeferredFishAssetWork({
+          budgetMs: Math.min(screenCovered ? 3 : 1, remainingMs),
+          maxTasks: screenCovered ? 12 : 1,
+        });
+      }
+      if (performance.now() < deadline) {
+        assetWork += flushCustomTexGPU(engine.renderer, screenCovered ? 8 : 2);
+      }
+      if (performance.now() < deadline) {
+        assetWork += flushDeferredCustomTexMutations(screenCovered ? 8 : 4);
+      }
+      const passes = screenCovered ? 8 : 1;
+      for (let n = 0; game.spot && n < passes && performance.now() < deadline; n++) {
+        game.warmup.update(dt, deadline);
+        if (game.warmup.status.ready || game.warmup.status.stage.startsWith('wait') || game.warmup.status.stage === 'live-bake') break;
       }
     }
 
@@ -395,7 +313,7 @@ function frame(now, fixedDt = null, draw = true) {
     if (draw) {
       engine.renderer.info.reset();
       try {
-        if (screenCovered && game.warmup && game.warmup.beginLiveBakeFrame) {
+        if (screenCovered && game.preBakeYaw == null && game.warmup && game.warmup.beginLiveBakeFrame) {
           armedLiveBake = !!game.warmup.beginLiveBakeFrame();
         }
         game.render();
@@ -415,7 +333,7 @@ function frame(now, fixedDt = null, draw = true) {
     // Measure real scene frames after shader warmup or while warmup is waiting on I/O.
     // A short clean window fits under the curtain without extending the load.
     const warmupStatus = game.warmup?.status;
-    const waitingOnAssets = warmupStage === 'wait-scans' || warmupStage === 'wait-customtex';
+    const waitingOnAssets = ['wait-assets', 'wait-scans', 'wait-customtex'].includes(warmupStage);
     const steadyScene = warmupStage === warmupStatus?.stage && (warmupStatus?.ready || waitingOnAssets);
     if (isAutoQuality() && !curtainProbeLocked && curtainOpen && game.state === 'play'
         && fixedDt == null && !document.hidden && draw && !assetWork && !armedLiveBake
@@ -437,6 +355,10 @@ function frame(now, fixedDt = null, draw = true) {
       }
     }
 
+    if (curtainOpen && draw && !game.skipWorldDraw) {
+      ui.onCurtainDraw?.(game.preBakeYaw, rawDt * 1000, !isAutoQuality() || curtainProbeLocked);
+    }
+
     if (bootShown) {
       const readyForTitle = frames >= 2 && bootElapsed >= BOOT_TITLE_MIN_MS;
       const forceBootExit = bootElapsed >= BOOT_TITLE_HARD_MS;
@@ -450,17 +372,16 @@ function frame(now, fixedDt = null, draw = true) {
           ui.go(initialSpot, initialMode, { reuseLoaded: !!game.spot });
         } else {
           ui.title();
-          warmSharedTerrainTextures({ delayMs: 250, batchSize: 4, stepMs: 60 });
         }
       }
     }
 
     // During play we only touch zero-recompile knobs (reflection / shadow refresh cadence), never MSAA/composer quality.
-    if (isAutoQuality() && !bootShown && !game.warmingCurtain && fixedDt == null && !document.hidden && rawDt < 0.25) {
+    if (isAutoQuality() && !bootShown && !game.warmingCurtain && fixedDt == null && !document.hidden) {
       if (autoCooldown > 0) autoCooldown -= dt;
-      else if (!assetWork && game.state === 'play' && game.applyRuntimePerfGuard) {
-        autoT += dt; autoN++; autoSum += dt; autoWorkSum += workMs;
-        if (autoT >= 3.0 && autoN >= 45) {
+      else if (draw && !game.skipWorldDraw && !assetWork && rawDt < 1 && game.state === 'play' && game.applyRuntimePerfGuard) {
+        autoT += rawDt; autoN++; autoSum += rawDt; autoWorkSum += workMs;
+        if (autoT >= 3.0 && autoN >= 12) {
           const avgDt = autoSum / autoN;
           const avgWork = autoWorkSum / autoN;
           autoT = 0; autoN = 0; autoSum = 0; autoWorkSum = 0;
@@ -504,15 +425,10 @@ window.__fida = {
     };
   }
 };
-function ensureOptionalSystems() {
-  if (!optionalSystemsPromise) {
-    optionalSystemsPromise = loadOptionalSystems().catch((err) => {
-      console.warn(err);
-      return null;
-    });
-  }
-  return optionalSystemsPromise;
-}
 setTimeout(() => {
-  void ensureOptionalSystems();
+  // These install gameplay listeners, photo hotkeys, and ambient music. The guide opens on demand.
+  for (const name of ['meta', 'photo', 'music']) void loadFeature(name);
+  import('./analytics_slimshi.js').then(({ initVercelAnalytics }) => initVercelAnalytics(game)).catch(() => null);
+  if (isDev) void ensureDevPanel(false);
+  import('./social_slimshi.js').catch(err => console.warn(err));
 }, 0);

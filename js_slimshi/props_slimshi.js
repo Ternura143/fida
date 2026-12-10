@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { cancelScanFill } from './scan_slimshi.js';
 import { tex, pbr, seeded, clamp } from './core_slimshi.js';
 import { applyCustomMap, applyOptionalCustomStem, customCutoutAlphaTex, customNormalTex } from './customtex_slimshi.js';
 
@@ -425,14 +426,18 @@ export function bakeColored(group) {
    Disposing a cached geometry or material is safe: three uploads it again on next use. */
 export function disposeTree(root) {
   if (!root) return;
+  const geometries = new Set();
   const mats = new Set(), texs = new Set();
   const takeTex = (v) => { if (v && v.isTexture && !v.isRenderTargetTexture && !(v.userData && v.userData.shared)) texs.add(v); };
   root.traverse((o) => {
-    if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
+    if (o.isGroup) cancelScanFill(o);
+    if (o.geometry && !o.geometry.userData.shared) geometries.add(o.geometry);
     if (o.isInstancedMesh && o.dispose) o.dispose();
     for (const m of [].concat(o.material || [], o.customDepthMaterial || [], o.customDistanceMaterial || [])) mats.add(m);
   });
+  for (const geometry of geometries) geometry.dispose();
   for (const m of mats) {
+    if (m.userData?.shared) continue;
     for (const k in m) takeTex(m[k]);
     // uniforms a shader patch adds (onBeforeCompile) are kept on userData.u by their makers
     for (const U of [m.uniforms, m.userData && m.userData.u]) if (U) for (const k in U) { const v = U[k] && U[k].value; if (Array.isArray(v)) v.forEach(takeTex); else takeTex(v); }

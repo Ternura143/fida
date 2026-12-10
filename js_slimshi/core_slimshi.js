@@ -129,25 +129,15 @@ export const QUALITY = {
 };
 
 export function createFrameGate() {
-  // Accept a frame that arrives up to 2 ms early (vsync timestamps jitter). An early frame
-  // re-anchors the cadence on its own timestamp, so a panel that refreshes slightly faster
-  // than the cap (60.1 Hz) never accumulates drift and drops frames. A late frame carries the
-  // fractional error forward, so 75/90/144 Hz panels still average the cap, without trying to
-  // catch up after a long stall.
-  const toleranceMs = 2;
-  let deadline = null, fpsCap = 0;
+  let deadline = 0, fpsCap = 0;
   return (now, cap) => {
-    if (cap !== fpsCap) {
+    const interval = 1000 / cap;
+    if (cap !== fpsCap || now - deadline >= interval) {
       fpsCap = cap;
-      deadline = null;
+      deadline = now;
     }
-    if (deadline != null && now + toleranceMs < deadline) return false;
-    const interval = 1000 / fpsCap;
-    if (deadline == null || now < deadline) deadline = now + interval;
-    else {
-      const next = deadline + interval;
-      deadline = next > now + toleranceMs ? next : now + interval;
-    }
+    if (now + 0.5 < deadline) return false;
+    deadline += interval;
     return true;
   };
 }
@@ -240,10 +230,12 @@ function buildQualityConfig(requestedName, gpuProfile) {
 function updateTextureBudget(gpuProfile, quality) {
   const fast = !!(quality && quality.fastPath);
   const software = !!(gpuProfile && gpuProfile.isSoftware);
-  textureBudget = {
+  const next = {
     anisoCap: software ? 1 : fast ? 2 : quality && quality.name === 'medium' ? 4 : 8,
     disableMipmaps: software
   };
+  if (next.anisoCap === textureBudget.anisoCap && next.disableMipmaps === textureBudget.disableMipmaps) return;
+  textureBudget = next;
   for (const t of texCache.values()) {
     if (!t || !t.isTexture || t.isRenderTargetTexture) continue;
     const requestedAniso = (t.userData && t.userData.requestedAniso) || t.anisotropy || 1;
@@ -484,9 +476,19 @@ const GradeShader = {
 
 /* GTAO with a pre-pass that only sees opaque, depth-writing geometry */
 class SoftGTAOPass extends GTAOPass {
-  constructor(scene, camera, w, h) {
-    super(scene || new THREE.Scene(), camera || new THREE.PerspectiveCamera(), w, h);
+  constructor(scene, camera, w, h, scale) {
+    super(scene || new THREE.Scene(), camera || new THREE.PerspectiveCamera(), Math.max(2, Math.floor(w * scale)), Math.max(2, Math.floor(h * scale)));
+    this.resolutionScale = scale;
     this.enabled = !!(scene && camera);
+  }
+  setSize(w, h) {
+    super.setSize(Math.max(2, Math.floor(w * this.resolutionScale)), Math.max(2, Math.floor(h * this.resolutionScale)));
+  }
+  dispose() {
+    // The vendored GTAOPass releases the targets and helpers but omits these two materials.
+    this.gtaoMaterial.dispose();
+    this.blendMaterial.dispose();
+    super.dispose();
   }
   bind(scene, camera) {
     this.scene = scene; this.camera = camera; this.enabled = true;
@@ -591,7 +593,8 @@ export function createEngine(canvas, qualityName = 'medium') {
     window.__fida.gpuProfile = gpuProfile;
   }
 
-  function buildComposer() {
+  let composerTier, composerAo, extraPasses = [];
+  function configureComposer() {
     const q = engine.quality;
     updateTextureBudget(engine.gpuProfile, q);
     const softwareRenderer = !!(engine.gpuProfile && engine.gpuProfile.isSoftware);
@@ -601,10 +604,27 @@ export function createEngine(canvas, qualityName = 'medium') {
       ? (engine.gpuProfile && engine.gpuProfile.isSoftware ? (q.swiftPixelRatio || 0.85) : 1.0)
       : q.pixelRatio;
     const dpr = Math.min(coarseMobile ? Math.min(rawDpr, 1.15) : rawDpr, dprCap);
-    renderer.setPixelRatio(dpr);
+    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
     const w = Math.max(2, Math.floor(engine.width * dpr));
     const h = Math.max(2, Math.floor(engine.height * dpr));
-    if (engine.composer) engine.composer.dispose();
+    const rendererSize = renderer.getSize(new THREE.Vector2());
+    if (rendererSize.x !== engine.width || rendererSize.y !== engine.height) renderer.setSize(engine.width, engine.height, false);
+    if (engine.composer && composerTier === q.name && composerAo === engine.aoEnabled
+        && extraPasses.length === engine.extraPasses.length && extraPasses.every((p, i) => p === engine.extraPasses[i])) {
+      if (engine.composer.readBuffer.width === w && engine.composer.readBuffer.height === h) return false;
+      engine.composer.setSize(w, h);
+      engine.grade.uniforms.uRes.value.set(w, h);
+      engine.composite.uniforms.uAspect.value = w / h;
+      if (engine.atmos) engine.atmos.uniforms.uAspect.value = w / h;
+      return true;
+    }
+    if (engine.composer) {
+      for (const pass of engine.composer.passes) if (!extraPasses.includes(pass)) pass.dispose();
+      engine.composer.dispose();
+    }
+    composerTier = q.name;
+    composerAo = engine.aoEnabled;
+    extraPasses = [...engine.extraPasses];
     engine.composer = null;
     engine.renderPass = null;
     engine.bloom = null;
@@ -619,7 +639,7 @@ export function createEngine(canvas, qualityName = 'medium') {
       engine.pipTarget.dispose();
       engine.pipTarget = null;
     }
-    if (engine.ao) { engine.ao.dispose && engine.ao.dispose(); engine.ao = null; }
+    engine.ao = null;
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: q.fastPath ? 0 : q.msaa });
     const composer = new EffectComposer(renderer, rt);
     composer.setPixelRatio(1);
@@ -633,7 +653,7 @@ export function createEngine(canvas, qualityName = 'medium') {
     const isHigh = q.name === 'high';
     if (!q.fastPath && q.ao > 0 && engine.aoEnabled !== false) {
       const aoScale = q.ao;
-      const ao = new SoftGTAOPass(null, null, Math.max(2, Math.floor(w * aoScale)), Math.max(2, Math.floor(h * aoScale)));
+      const ao = new SoftGTAOPass(null, null, w, h, aoScale);
       // Tight contact crevice radius & thin-rail thickness so rock seams, yacht stanchions and
       // tackle boxes sit grounded on the deck/bank without noisy dark halos or silhouette bleed
       ao.updateGtaoMaterial({
@@ -700,17 +720,17 @@ export function createEngine(canvas, qualityName = 'medium') {
     composite.uniforms.uAspect.value = w / h;
     engine.pipTarget = new THREE.WebGLRenderTarget(q.pip, q.pip, { type: THREE.HalfFloatType, samples: 0 });
     composite.uniforms.tPip.value = engine.pipTarget.texture;
+    return true;
   }
 
   engine.resize = () => {
+    const oldWidth = engine.width, oldHeight = engine.height;
     engine.width = canvas.clientWidth || window.innerWidth;
     engine.height = canvas.clientHeight || window.innerHeight;
     if (engine.requestedQuality === 'auto') {
       engine.quality = buildQualityConfig('auto', engine.gpuProfile);
     }
-    renderer.setSize(engine.width, engine.height, false);
-    buildComposer();
-    bus.emit('resize', engine.width, engine.height);
+    if (configureComposer() || oldWidth !== engine.width || oldHeight !== engine.height) bus.emit('resize', engine.width, engine.height);
   };
 
   engine.setQuality = (name) => {
@@ -1252,6 +1272,10 @@ export function createInput(target) {
 
 const loader = new THREE.TextureLoader();
 const baseCache = new Map();
+const imageReady = new WeakMap();
+export function whenTextureLoaded(texture) {
+  return imageReady.get(texture.source) || Promise.resolve(!!texture.image?.width);
+}
 const texCache = new Map();
 export const TEX_ROOT = './assets_slimshi/tex/';
 /* Photo-scanned CC0 surfaces (Poly Haven) stand in for the generated ones of the same role.
@@ -1274,7 +1298,14 @@ export function tex(name, { repeat = 1, srgb = true, aniso = 8 } = {}) {
   const key = `${name}|${repeat}|${srgb}`;
   if (texCache.has(key)) return texCache.get(key);
   if (!baseCache.has(name)) {
-    const b = loader.load(texUrl(name), () => { bus.emit('texture-loaded', name); for (const [k, t] of texCache) if (k.startsWith(name + '|')) t.needsUpdate = true; });
+    let settle;
+    const ready = new Promise(resolve => { settle = resolve; });
+    const b = loader.load(texUrl(name), () => {
+      for (const [k, t] of texCache) if (k.startsWith(name + '|')) t.needsUpdate = true;
+      settle(true);
+      bus.emit('texture-loaded', name);
+    }, undefined, () => settle(false));
+    imageReady.set(b.source, ready);
     baseCache.set(name, b);
   }
   const t = baseCache.get(name).clone();

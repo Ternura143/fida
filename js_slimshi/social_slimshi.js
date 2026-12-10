@@ -463,7 +463,13 @@ function authHeaders(extra = {}) {
   return tok ? { ...base, Authorization: `Bearer ${tok}` } : base;
 }
 
+let unsavedSyncQueue = null;
 function readPendingSyncQueue() {
+  if (unsavedSyncQueue) {
+    const items = unsavedSyncQueue;
+    writePendingSyncQueue(items);
+    return items;
+  }
   try {
     const raw = localStorage.getItem(PENDING_SYNC_KEY);
     const arr = raw ? JSON.parse(raw) : [];
@@ -472,7 +478,10 @@ function readPendingSyncQueue() {
 }
 
 function writePendingSyncQueue(items) {
-  try { localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(Array.isArray(items) ? items : [])); } catch (_) { /* ignore */ }
+  try {
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(items));
+    unsavedSyncQueue = null;
+  } catch (_) { unsavedSyncQueue = items; }
 }
 
 function nextSyncDelay(attempt) {
@@ -1102,10 +1111,12 @@ export function createSocial(game, ui, engine) {
   let restoreInFlight = null;
   async function attemptSessionRestore({ timeout = RESTORE_BG_TIMEOUT_MS, retries = 0, onRetry = null } = {}) {
     if (restoreInFlight) return restoreInFlight;
+    const sess = readAuthSession();
+    const cred = decodeLocalCred(sess.savedCred);
+    if (!cred || !cred.account || !cred.password) return { ok: false, code: 'nocred' };
     restoreInFlight = (async () => {
-      const sess = readAuthSession();
-      const cred = decodeLocalCred(sess.savedCred);
-      if (!cred || !cred.account || !cred.password) return { ok: false, code: 'nocred' };
+      const sentFish = [...(profile.aquarium || [])];
+      const owner = currentPlayer();
       const bodyJson = JSON.stringify(buildRestorePayload(cred.account, cred.password));
       try {
         for (let attempt = 0; attempt <= retries; attempt++) {
@@ -1125,22 +1136,26 @@ export function createSocial(game, ui, engine) {
             return { ok: false, status: 0, code: failCode, timedOut };
           }
           const data = await r.json().catch(() => null);
+          if (!samePlayer(owner) || readAuthSession().savedCred !== sess.savedCred) {
+            return { ok: false, code: 'account_switched' };
+          }
           if (r.ok && data && data.user) {
             const u = data.user;
             S.online = true;
-          adoptSignedInUser(u);
+            adoptSignedInUser(u);
             saveSignedInSession(u, data.token || getAuthToken(), cred.account, cred.password, sess.remember !== false);
             if (data.restored) {
               const aqList = Array.isArray(profile.aquarium) ? profile.aquarium : [];
-              for (const c of aqList) {
+              for (const c of sentFish) {
                 if (c && c.kind === 'fish') {
                   delete c.pondId;
                   delete c.serverCatch;
                 }
               }
               for (const pm of (data.pondMap || [])) {
-                const target = pm && pm.idx != null ? aqList[pm.idx] : null;
+                const target = pm && pm.idx != null ? sentFish[pm.idx] : null;
                 if (target && target.kind === 'fish') {
+                  if (!aqList.includes(target)) { queueRelease(pm.pondId); continue; }
                   target.pondId = pm.pondId;
                   target.serverCatch = pm.catchId;
                   target.guarded = !!pm.guarded;
@@ -1195,7 +1210,9 @@ export function createSocial(game, ui, engine) {
       ? { devMode: !!isDev, ...body }
       : body;
     const serialized = JSON.stringify(payloadObj);
+    const owner = currentPlayer();
     for (let attempt = 0; attempt <= retries; attempt++) {
+      if (!samePlayer(owner)) return { ok: false, code: 'account_switched' };
       const { res: r, timedOut } = await fetchWithTimeout(`./api/${name}`, {
         method: 'POST',
         credentials: 'same-origin',
@@ -1220,6 +1237,7 @@ export function createSocial(game, ui, engine) {
       }
       // a body that cannot be read (cut off, aborted) is a failure, never an empty success
       const data = await r.json().catch(() => null);
+      if (!samePlayer(owner)) return { ok: false, code: 'account_switched' };
       const transientStatus = r.status === 408 || r.status === 425 || r.status === 500 || r.status === 502 || r.status === 503 || r.status === 504;
       if (!data) {
         if (attempt < retries && (transientStatus || !r.ok)) {
@@ -1365,6 +1383,24 @@ export function createSocial(game, ui, engine) {
     return { prunedPondIds, prunedCatchIds };
   }
 
+  let pondRevision = 0, pondRequest = 0, pondApplied = 0;
+  const keeping = new WeakSet();
+  function pondChanged() { pondRevision++; S.pond = null; }
+  function currentPlayer() { return { uid: S.user?.id, dev: P.isDev }; }
+  function pondRead() {
+    return { ...currentPlayer(), revision: pondRevision, serial: ++pondRequest };
+  }
+  function samePlayer(read) { return S.user?.id === read.uid && P.isDev === read.dev; }
+  function currentPondRead(read) {
+    return samePlayer(read) && read.revision === pondRevision && read.serial >= pondApplied;
+  }
+
+  function applySaveAuthority(read, data) {
+    if (!currentPondRead(read)) return;
+    if (Array.isArray(data?.authoritativeAlivePondIds)) pondApplied = read.serial;
+    reconcileAquariumAuthority(data);
+  }
+
   function reconcileAquariumAuthority(authority, { pondFish = null } = {}) {
     if (!authority || typeof authority !== 'object' || !Array.isArray(profile.aquarium)) return false;
     const fishList = Array.isArray(pondFish)
@@ -1379,6 +1415,7 @@ export function createSocial(game, ui, engine) {
       if (pondId > 0) fishByPondId.set(pondId, fish);
       if (catchId > 0) fishByCatchId.set(catchId, fish);
     }
+    const completePond = Array.isArray(authority.authoritativeAlivePondIds) || Array.isArray(pondFish) || Array.isArray(authority.fish);
     const alivePondIds = new Set(
       (Array.isArray(authority.authoritativeAlivePondIds) ? authority.authoritativeAlivePondIds : [...fishByPondId.keys()])
         .map((x) => Math.max(0, Number(x) || 0))
@@ -1401,7 +1438,7 @@ export function createSocial(game, ui, engine) {
       const pondId = Math.max(0, Number(c.pondId) || 0);
       const catchId = Math.max(0, Number(c.serverCatch) || 0);
       const authFish = fishByPondId.get(pondId) || fishByCatchId.get(catchId) || null;
-      if ((pondId > 0 && (prunedPondIds.has(pondId) || (alivePondIds.size && !alivePondIds.has(pondId)))) || (catchId > 0 && prunedCatchIds.has(catchId))) {
+      if ((pondId > 0 && (prunedPondIds.has(pondId) || (completePond && !alivePondIds.has(pondId)))) || (catchId > 0 && prunedCatchIds.has(catchId))) {
         if (pondId > 0) goneOnServer.add(pondId);
         profile.aquarium.splice(i, 1);
         dirty = true;
@@ -1433,10 +1470,10 @@ export function createSocial(game, ui, engine) {
   }
 
   function resetAccountBoundSocialState({ clearSession = false } = {}) {
+    pondChanged();
     stolen.clear();
     goneOnServer.clear();
     localIds = null;
-    S.pond = null;
     S.pondsList = null;
     S.pondsCache = null;
     S._raidNeedsSync = false;
@@ -1488,22 +1525,22 @@ export function createSocial(game, ui, engine) {
     }
   }
 
-  function queueSync(kind, body, { coalesce = '', waitForReplay = true } = {}) {
+  function queueSync(kind, body, { coalesce = '', waitForReplay = true, immediate = false } = {}) {
     const owner = currentSyncOwnerHint();
     const id = `${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`;
     let q = readPendingSyncQueue();
-    if (coalesce) q = q.filter((x) => !(x.kind === kind && x.coalesce === coalesce));
+    if (coalesce) q = q.filter((x) => !(x.kind === kind && x.coalesce === coalesce && syncItemMatchesOwner(x, owner)));
     const item = {
       id, kind, body, coalesce,
       ownerUid: owner.uid || null,
       ownerAccount: owner.account || '',
       attempt: 0,
-      nextAt: Date.now() + nextSyncDelay(0),
+      nextAt: Date.now() + (immediate ? 0 : nextSyncDelay(0)),
       createdAt: Date.now()
     };
     q.push(item);
     writePendingSyncQueue(q);
-    scheduleSyncDrain(nextSyncDelay(0));
+    scheduleSyncDrain(immediate ? 0 : nextSyncDelay(0));
     if (!waitForReplay) return Promise.resolve({ ok: false, queued: true, status: 0, code: 'queued' });
     return new Promise((resolve) => {
       pendingSyncWaiters.set(id, { resolve });
@@ -1516,11 +1553,11 @@ export function createSocial(game, ui, engine) {
   }
 
   async function drainPendingSync() {
-    if (syncDraining || !S.user || P.isDev) return;
+    if (syncDraining || !S.user) return;
     syncDraining = true;
     clearTimeout(syncDrainTimer);
     try {
-      while (true) {
+      while (S.user) {
         const owner = currentSyncOwnerHint();
         const rawQ = readPendingSyncQueue();
         const q = [];
@@ -1531,23 +1568,26 @@ export function createSocial(game, ui, engine) {
         if (q.length !== rawQ.length) writePendingSyncQueue(q);
         if (!q.length) break;
         const nowMs = Date.now();
-        const nextItem = q.slice().sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
+        const nextItem = q.filter(item => !P.isDev || item.kind === 'release').sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
         if (!nextItem) break;
         if ((nextItem.nextAt || 0) > nowMs) {
           scheduleSyncDrain((nextItem.nextAt || 0) - nowMs);
           break;
         }
+        const read = pondRead();
         const r = await api(nextItem.kind, nextItem.body, { timeout: nextItem.kind === 'save_push' ? 12000 : 9000 });
-        if (r.ok) {
-          writePendingSyncQueue(q.filter((x) => x.id !== nextItem.id));
+        if (!samePlayer(read) || !readPendingSyncQueue().some(item => item.id === nextItem.id)) continue;
+        if (r.ok || (nextItem.kind === 'release' && r.code === 'none')) {
+          writePendingSyncQueue(readPendingSyncQueue().filter((x) => x.id !== nextItem.id));
           if (nextItem.kind === 'save_push') {
             profile.cloudUid = S.user.id;
             profile.cloudAccount = normAccountKey(S.user.name);
             profile.saveRev = Number(r.data.rev || (r.data.save && r.data.save.saveRev) || profile.saveRev || 0);
             profile.savedAt = Number(r.data.savedAt || (r.data.save && r.data.save.savedAt) || profile.savedAt || 0);
             S.lastCloudSaveAt = r.data.updated || r.data.savedAt || (Date.now() / 1000);
-            reconcileAquariumAuthority(r.data);
+            applySaveAuthority(read, r.data);
           }
+          if (nextItem.kind === 'release') pondChanged();
           if (r.data && r.data.live) applyLiveState(r.data.live);
           rememberQueuedResult(nextItem, { ok: true, queued: true, status: r.status, data: r.data });
           continue;
@@ -1556,11 +1596,11 @@ export function createSocial(game, ui, engine) {
           const delay = nextSyncDelay((nextItem.attempt || 0) + 1);
           nextItem.attempt = (nextItem.attempt || 0) + 1;
           nextItem.nextAt = Date.now() + delay;
-          writePendingSyncQueue(q.map((x) => (x.id === nextItem.id ? nextItem : x)));
+          writePendingSyncQueue(readPendingSyncQueue().map((x) => (x.id === nextItem.id ? nextItem : x)));
           scheduleSyncDrain(delay);
           break;
         }
-        writePendingSyncQueue(q.filter((x) => x.id !== nextItem.id));
+        writePendingSyncQueue(readPendingSyncQueue().filter((x) => x.id !== nextItem.id));
         rememberQueuedResult(nextItem, { ...r, queued: false });
       }
     } finally {
@@ -1569,11 +1609,13 @@ export function createSocial(game, ui, engine) {
   }
 
   async function sendReliable(kind, body, opts = {}) {
+    const read = pondRead();
     const payload = withPresence(body, opts.report || null);
     const r = await api(kind, payload, { timeout: opts.timeout || (kind === 'save_push' ? 12000 : 9000) });
+    if (!samePlayer(read)) return { ok: false, code: 'account_switched' };
     if (r.ok) {
       if (r.data && r.data.live) applyLiveState(r.data.live);
-      if (kind === 'save_push' && r.data) reconcileAquariumAuthority(r.data);
+      if (kind === 'save_push') applySaveAuthority(read, r.data);
       return { ok: true, queued: false, status: r.status, data: r.data };
     }
     if (!isTransientSyncError(r)) return { ...r, queued: false };
@@ -1614,6 +1656,7 @@ export function createSocial(game, ui, engine) {
   async function ping({ timeout = PING_FAST_TIMEOUT_MS, keepConnectingOnTransient = false } = {}) {
     let staticHostNoApi = false;
     let transientFailure = false;
+    const owner = currentPlayer();
     S.pingHasUser = false;
     const { res: r, timedOut } = await fetchWithTimeout('./api/ping', {
       cache: 'no-store',
@@ -1621,12 +1664,14 @@ export function createSocial(game, ui, engine) {
       headers: authHeaders()
     }, timeout);
 
+    if (!samePlayer(owner)) return Boolean(S.online);
     if (r) {
       if (r.status === 404 || r.status === 405) {
         staticHostNoApi = true; // static host without /api/ — do not retry endlessly
         S.online = false;
       } else if (r.ok) {
         const d = await r.json().catch(() => null);
+        if (!samePlayer(owner)) return Boolean(S.online);
         if (d && d.ok) {
           S.online = true;
           S.storage = d.storage || S.storage;
@@ -1682,14 +1727,16 @@ export function createSocial(game, ui, engine) {
 
   async function refreshMe({ timeout = 7500, retries = 0, silentRender = false } = {}) {
     if (!S.online) return null;
+    const read = pondRead();
     const r = await api('me', withPresence({}), { timeout, retries });
+    if (!samePlayer(read)) return null;
     if (r.ok) {
       adoptSignedInUser(r.data.user); S.me = r.data; S.unseen = r.data.unseen;
       if (r.data.storage) S.storage = r.data.storage;
       writeCachedUser(S.user);
       if (r.data.savedAt) S.lastCloudSaveAt = r.data.savedAt;
       if (r.data.live) applyLiveState(r.data.live);
-      reconcileAquariumAuthority(r.data);
+      applySaveAuthority(read, r.data);
       setLuck(r.data.luck);
     } else if (r.status === 401 && !readAuthSession().savedCred) {
       S.user = null; S.me = null; setLuck(null);
@@ -1701,15 +1748,16 @@ export function createSocial(game, ui, engine) {
 
   /* ---------- full player save cloud sync ---------- */
 
-  let pushTimer = 0, pushing = false;
+  let pushTimer = 0, pushing = false, pushAfterFlight = false;
   async function pushCloudSave(immediate = false, { timeout = 12000, retries = 0, onRetry = null, strictOnline = false } = {}) {
     if ((!S.online && !strictOnline) || !S.user || P.isDev) return false;
     clearTimeout(pushTimer);
     const run = async () => {
-      if (pushing || (!S.online && !strictOnline) || !S.user || P.isDev) return false;
+      if ((!S.online && !strictOnline) || !S.user || P.isDev) return false;
+      if (pushing) { pushAfterFlight = true; return false; }
       const payload = exportCloudSave && exportCloudSave();
       if (!payload) return false;
-      if (S.pond) pruneAquariumSnapshot(payload, S.pond);
+      const read = pondRead();
       payload.saveRev = Math.max(Number(profile.saveRev) || 0, Number(payload.saveRev) || 0) + 1;
       payload.savedAt = Math.max(Number(profile.savedAt) || 0, Date.now() / 1000);
       payload.cloudUid = S.user.id;
@@ -1723,6 +1771,7 @@ export function createSocial(game, ui, engine) {
             allowOfflineProbe: true,
             onRetry
           });
+          if (!samePlayer(read)) return false;
           if (direct.ok) {
             profile.cloudUid = S.user.id;
             profile.cloudAccount = normAccountKey(S.user.name);
@@ -1730,7 +1779,7 @@ export function createSocial(game, ui, engine) {
             profile.savedAt = Number(direct.data.savedAt || (direct.data.save && direct.data.save.savedAt) || payload.savedAt);
             S.lastCloudSaveAt = direct.data.updated || direct.data.savedAt || (Date.now() / 1000);
             if (direct.data.live) applyLiveState(direct.data.live);
-            reconcileAquariumAuthority(direct.data);
+            applySaveAuthority(read, direct.data);
             return { ok: true, data: direct.data };
           }
           if (isTransientSyncError(direct)) {
@@ -1739,6 +1788,7 @@ export function createSocial(game, ui, engine) {
           return direct;
         }
         const r = await sendReliable('save_push', { save: payload }, { timeout, coalesce: 'save_push', waitForReplay: false });
+        if (!samePlayer(read)) return false;
         if (r.ok || r.queued) {
           profile.cloudUid = S.user.id;
           profile.cloudAccount = normAccountKey(S.user.name);
@@ -1746,12 +1796,12 @@ export function createSocial(game, ui, engine) {
             profile.saveRev = Number(r.data.rev || (r.data.save && r.data.save.saveRev) || payload.saveRev);
             profile.savedAt = Number(r.data.savedAt || (r.data.save && r.data.save.savedAt) || payload.savedAt);
             S.lastCloudSaveAt = r.data.updated || r.data.savedAt || (Date.now() / 1000);
-            reconcileAquariumAuthority(r.data);
           }
           return true;
         }
       } finally {
         pushing = false;
+        if (pushAfterFlight) { pushAfterFlight = false; pushCloudSave(false); }
       }
       return false;
     };
@@ -1863,6 +1913,7 @@ export function createSocial(game, ui, engine) {
     const uid = S.user.id;
     const curAcct = normAccountKey(S.user.name);
     const isInteractive = authMode !== 'boot';
+    const read = pondRead();
     const [pulled, pondSnap] = await Promise.all([
       api('save_pull', {}, {
         timeout: isInteractive ? AUTH_INTERACTIVE_TIMEOUT_MS : 7000,
@@ -1871,12 +1922,13 @@ export function createSocial(game, ui, engine) {
       }),
       api('pond', {}, { timeout: isInteractive ? 7500 : 6000 })
     ]);
-    if (!pulled.ok) return;
-    const serverPond = pondSnap.ok ? pondSnap.data : null;
-    if (serverPond) {
-      S.pond = serverPond;
-      if (pruneAquariumSnapshot(profile, serverPond)) save();
+    if (!pulled.ok || !samePlayer(read) || read.revision !== pondRevision) return;
+    if (pondSnap.ok && Array.isArray(pondSnap.data?.fish) && currentPondRead(read)) {
+      pondApplied = read.serial;
+      S.pond = pondSnap.data;
     }
+    const serverPond = S.pond;
+    if (serverPond && pruneAquariumSnapshot(profile, serverPond)) save();
     const cloudSave = pulled.data && pulled.data.save;
     const cloudAt = (pulled.data && pulled.data.updated) || 0;
     const cloudRev = Number((cloudSave && cloudSave.saveRev) || (pulled.data && pulled.data.rev) || 0);
@@ -1922,15 +1974,17 @@ export function createSocial(game, ui, engine) {
       await pushCloudSave(true, { timeout: 8500 });
       if (authMode === 'register') ui.toast(tr('账号已创建，当前进度已自动存入云端', 'Account created & progress saved to cloud'));
     }
-    reconcileAquariumAuthority(pulled.data || {}, { pondFish: serverPond && serverPond.fish });
+    if (currentPondRead(read)) reconcileAquariumAuthority(pulled.data || {}, { pondFish: serverPond && serverPond.fish });
     if (serverPond) emitPondChanged();
   }
 
-  bus.on('profile-saved', () => {
+  bus.on('profile-sync-requested', () => {
     if (S.online && S.user && !P.isDev) pushCloudSave(false);
-    if (reporting()) syncKept();
+    if (S.user) syncKept();
   });
   bus.on('play-mode-changed', async (devNow) => {
+    pondChanged();
+    localIds = null;
     if (!devNow && S.online && S.user) await syncAccountSave('boot');
     if (S.online && S.user) syncPond();
     paintChip();
@@ -1941,7 +1995,7 @@ export function createSocial(game, ui, engine) {
     if (!S.online || !S.user || P.isDev || !exportCloudSave) return;
     const payload = exportCloudSave();
     if (!payload) return;
-    if (S.pond) pruneAquariumSnapshot(payload, S.pond);
+
     payload.saveRev = Math.max(Number(profile.saveRev) || 0, Number(payload.saveRev) || 0) + 1;
     payload.savedAt = Math.max(Number(profile.savedAt) || 0, Date.now() / 1000);
     payload.cloudUid = S.user.id;
@@ -2774,39 +2828,59 @@ export function createSocial(game, ui, engine) {
   /* ---------- keeping, cooking, and what happens to raided fish ---------- */
 
   // a kept fish goes into the pond on the server (the catch slip itself is not changed)
+  function queueRelease(id) {
+    if (!(id > 0)) return;
+    const owner = currentSyncOwnerHint();
+    if (!owner.uid && !owner.account) return;
+    localIds?.delete(id);
+    pondChanged();
+    const key = 'release-' + id;
+    if (readPendingSyncQueue().some(item => item.coalesce === key && syncItemMatchesOwner(item, owner))) return;
+    void queueSync('release', { fish: id }, { coalesce: key, immediate: true, waitForReplay: false });
+  }
+  S.releasePondFish = c => queueRelease(c?.pondId);
   async function syncKept() {
-    if (document.hidden || !reporting()) return;
-    for (const c of profile.aquarium) {
-      if (c.kind !== 'fish' || !c.serverCatch || c.pondId || c._keeping) continue;
-      c._keeping = true;
-      const r = await api('keep', { catch: c.serverCatch });
-      if (r.ok) {
-        c.pondId = r.data.fish;
-        save();
-        if (S.online && S.user && !P.isDev) pushCloudSave(false);
-        if (c.guarded) {
-          const gr = await api('guard', { fish: c.pondId, on: true });
-          if (!gr.ok && gr.status && gr.status >= 400 && gr.status < 500) c.guarded = false;
-        }
-        await syncPond();
-      } else if (r.code === 'used' || r.code === 'none') c.pondId = -1;
-      delete c._keeping;
-    }
-    // a raided fish that was not kept (sold, cooked, let go) leaves the pond as well
+    if (!S.user) return;
+    const read = pondRead();
+    const here = new Set(profile.aquarium.filter(c => c?.pondId > 0).map(c => c.pondId));
+    if (localIds) for (const id of localIds) if (!here.has(id) && !goneOnServer.has(id)) queueRelease(id);
+    localIds = here;
     if (game.state !== 'reveal' && game.state !== 'cook') {
-      for (const c of [...stolen]) {
+      for (const c of stolen) {
         stolen.delete(c);
-        if (!profile.aquarium.includes(c)) api('release', { fish: c.pondId });
+        if (!profile.aquarium.includes(c)) queueRelease(c.pondId);
       }
     }
-    // a fish let go from the aquarium panel leaves the pond on the server too
-    const here = new Set(profile.aquarium.filter((c) => c.pondId > 0).map((c) => c.pondId));
-    if (localIds) for (const id of localIds) if (!here.has(id) && !goneOnServer.has(id)) api('release', { fish: id });
-    localIds = here;
+    if (!reporting()) return;
+    for (const c of [...profile.aquarium]) {
+      if (!samePlayer(read)) return;
+      if (c.kind !== 'fish' || !c.serverCatch || c.pondId || keeping.has(c)) continue;
+      keeping.add(c);
+      pondChanged();
+      try {
+        const r = await api('keep', { catch: c.serverCatch });
+        if (!samePlayer(read)) return;
+        pondChanged();
+        if (r.ok) {
+          c.pondId = r.data.fish;
+          if (!profile.aquarium.includes(c)) { queueRelease(c.pondId); continue; }
+          save();
+          if (c.guarded) {
+            const gr = await api('guard', { fish: c.pondId, on: true });
+            if (!samePlayer(read)) return;
+            if (!gr.ok && gr.status >= 400 && gr.status < 500) c.guarded = false;
+          }
+          await syncPond();
+        } else if (r.code === 'used' || r.code === 'none') {
+          c.pondId = -1;
+          await syncPond();
+        }
+      } finally { keeping.delete(c); }
+    }
   }
   let localIds = null;
-  const goneOnServer = new Set();      // taken or blasted by someone else: nothing to release
-  setInterval(syncKept, 2500);
+  const goneOnServer = new Set();
+  setInterval(() => { if (!document.hidden) void syncKept(); }, 2500);
 
   const localTableDishes = [];
   S.myDishes = () => ((S.pond && S.pond.dishes && S.pond.dishes.length) ? S.pond.dishes : localTableDishes);
@@ -2828,17 +2902,8 @@ export function createSocial(game, ui, engine) {
   async function sellPondFish(c, _gain = 0) {
     if (!c || !(c.pondId > 0)) return true;
     const pondId = c.pondId;
-    goneOnServer.add(pondId);
-    if (!reporting()) return true;
-    const r = await api('release', { fish: pondId });
-    if (!r.ok) {
-      goneOnServer.delete(pondId);
-      ui.toast(errText(r));
-      await syncPond({ timeout: 8500 }).catch(() => null);
-      return false;
-    }
+    queueRelease(pondId);
     if (S.online && S.user && !P.isDev) pushCloudSave(false);
-    await syncPond({ timeout: 8500 }).catch(() => null);
     return true;
   }
 
@@ -2848,6 +2913,7 @@ export function createSocial(game, ui, engine) {
     const pondFish = Boolean((c.pondId > 0) || cookCtx.pondSource);
     if (!pondFish) return null;
     const pondId = c.pondId > 0 ? c.pondId : null;
+    pondChanged();
     if (pondId) goneOnServer.add(pondId);
     removeLocalPondFish(c);
     if (game._cookCtx) game._cookCtx.consumed = true;
@@ -2855,7 +2921,9 @@ export function createSocial(game, ui, engine) {
     const body = { kitchen: kitchenKey, species: c.id };
     if (c.serverCatch) body.catch = c.serverCatch;
     if (pondId) body.pondId = pondId;
+    const read = pondRead();
     const r = await api('cook', body);
+    if (!samePlayer(read)) return null;
     if (!r.ok) {
       if (pondId) goneOnServer.delete(pondId);
       ui.toast(errText(r));
@@ -2966,28 +3034,21 @@ export function createSocial(game, ui, engine) {
   /* my fish that were stolen or blasted leave my local tank too; guarded status stays synced */
   async function syncPond({ timeout = 7500 } = {}) {
     if (!S.user) return null;
+    const read = pondRead();
     const r = await api('pond', {}, { timeout });
-    if (!r.ok) return null;
+    if (!r.ok || !Array.isArray(r.data?.fish) || !currentPondRead(read)) return null;
+    pondApplied = read.serial;
     S.pond = r.data;
     reconcileAquariumAuthority(r.data, { pondFish: r.data.fish });
-    let dirty = pruneAquariumSnapshot(profile, r.data);
-    const byId = new Map(r.data.fish.map((f) => [f.id, f]));
-    const byCatchId = new Map(
-      r.data.fish
-        .filter((f) => Math.max(0, Number(f && f.catchId) || 0) > 0)
-        .map((f) => [Math.max(0, Number(f.catchId) || 0), f])
-    );
+    let dirty = false;
     const claimed = new Set(profile.aquarium.filter((c) => c && c.kind === 'fish' && c.pondId > 0).map((c) => c.pondId));
+    for (const item of readPendingSyncQueue()) {
+      if (item.kind === 'release' && syncItemMatchesOwner(item)) claimed.add(item.body.fish);
+    }
     const unclaimed = r.data.fish.filter((sf) => !claimed.has(sf.id));
     for (const c of profile.aquarium) {
       if (!c || c.kind !== 'fish' || c.pondId > 0) continue;
-      const byCatch = Math.max(0, Number(c.serverCatch) || 0) > 0 ? byCatchId.get(Math.max(0, Number(c.serverCatch) || 0)) : null;
-      if (byCatch) {
-        c.pondId = byCatch.id;
-        c.guarded = Boolean(byCatch.guarded);
-        dirty = true;
-        continue;
-      }
+      if (c.serverCatch > 0) continue; // exact catch IDs were handled above
       const idx = unclaimed.findIndex((sf) => sf.species === c.id && Math.abs(Number(sf.kg) - Number(c.weightKg)) < 0.03);
       if (idx < 0) continue;
       const sf = unclaimed.splice(idx, 1)[0];
@@ -2995,14 +3056,7 @@ export function createSocial(game, ui, engine) {
       c.guarded = Boolean(sf.guarded);
       dirty = true;
     }
-    for (let i = profile.aquarium.length - 1; i >= 0; i--) {
-      const c = profile.aquarium[i];
-      if (c.pondId > 0) {
-        const sf = byId.get(c.pondId);
-        if (!sf && !stolen.has(c)) { goneOnServer.add(c.pondId); profile.aquarium.splice(i, 1); dirty = true; }
-        else if (sf && Boolean(c.guarded) !== Boolean(sf.guarded)) { c.guarded = Boolean(sf.guarded); dirty = true; }
-      }
-    }
+    localIds = new Set(profile.aquarium.filter(c => c?.pondId > 0).map(c => c.pondId));
     if (dirty) {
       save();
       if (game.aq && game.view === 'aquarium') game.aq.fill(profile.aquarium);
@@ -3013,6 +3067,8 @@ export function createSocial(game, ui, engine) {
 
   S.toggleGuard = async (c, wantOn) => {
     if (!c) return true;
+    pondChanged();
+    const read = pondRead();
     const desired = !!wantOn;
     const lc = S.lastCatch;
     const landingPromise = lc && lc.c === c && lc.p && lc.p.land ? lc.p.land : null;
@@ -3022,16 +3078,18 @@ export function createSocial(game, ui, engine) {
       emitPondChanged();
       return true;
     }
-    if ((landingPromise || c._keeping) && !(c.pondId > 0)) {
+    if ((landingPromise || keeping.has(c)) && !(c.pondId > 0)) {
       c.guarded = desired;
       save();
       emitPondChanged();
       (async () => {
         if (landingPromise) await landingPromise.catch(() => null);
+        if (!samePlayer(read)) return;
         if (!(c.pondId > 0) && c.serverCatch) await syncKept();
-        if (c.pondId > 0) {
+        if (samePlayer(read) && c.pondId > 0) {
           const r = await api('guard', { fish: c.pondId, on: !!c.guarded });
-          if (r.ok) {
+          if (samePlayer(read) && r.ok) {
+            pondChanged();
             c.guarded = !!r.data.guarded;
             save();
             emitPondChanged();
@@ -3043,6 +3101,7 @@ export function createSocial(game, ui, engine) {
     if (!S.online || !S.user) return true;
     if (!(c.pondId > 0) && c.serverCatch) {
       const kept = await api('keep', { catch: c.serverCatch });
+      if (!samePlayer(read)) return false;
       if (kept.ok) {
         c.pondId = kept.data.fish;
         save();
@@ -3059,7 +3118,10 @@ export function createSocial(game, ui, engine) {
       emitPondChanged();
       return true;
     }
+    if (!samePlayer(read)) return false;
     const r = await api('guard', { fish: c.pondId, on: desired });
+    if (!samePlayer(read)) return false;
+    pondChanged();
     if (!r.ok) {
       ui.toast(errText(r));
       return false;
@@ -3094,8 +3156,9 @@ export function createSocial(game, ui, engine) {
 
   async function pollNotices(toast = true, { timeout = 7000 } = {}) {
     if (!S.user || document.hidden) return;
+    const read = pondRead();
     const r = await api('notices', withPresence({}), { timeout });
-    if (!r.ok) return;
+    if (!r.ok || !samePlayer(read)) return;
     const prevIds = new Set((S.notices || []).map((n) => n.id));
     S.notices = r.data.notices;
     if (r.data.live) applyLiveState(r.data.live);
