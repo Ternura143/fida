@@ -56,6 +56,12 @@ import {
 } from './inputmode_slimshi.js';
 import { WEALTH_ICON_SVG, wealthClaimableCount, openWealthHub } from './wealthhub_slimshi.js';
 
+// The final downward view covers the near bank during a close landing.
+const ARRIVAL_VIEWS = [
+  ...[-0.72, 0.72, -0.32, 0.32, 0].map(yaw => ({yaw, pitch: 0})),
+  {yaw: 0, pitch: -0.9},
+];
+
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -567,7 +573,7 @@ export function createUI(game, engine) {
       h('figcaption', { class: 'curtain-species-name' }, name));
   }
 
-  function curtainWarmDescriptor(zh, { sceneBuilt, scanProg, ct, st, tw, sweepIdx = 0, sweepTotal = 5 }) {
+  function curtainWarmDescriptor(zh, { sceneBuilt, scanProg, ct, st, tw, sweepIdx = 0, sweepTotal = ARRIVAL_VIEWS.length }) {
     if (!sceneBuilt) {
       return {
         headZh: '地形与水体光影',
@@ -663,11 +669,11 @@ export function createUI(game, engine) {
       };
     }
     return {
-      headZh: '环视光影稳帧校验',
-      headEn: '360° Frame Verification',
+      headZh: '钓位视角预热',
+      headEn: 'Preparing Fishing Views',
       detail: zh
-        ? `正在执行 360° 环视稳帧采样 (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
-        : `Sampling 360° viewport stability (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
+        ? `正在预绘钓位视角 (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
+        : `Preparing fishing views (${Math.min(sweepIdx, sweepTotal)}/${sweepTotal})…`
     };
   }
 
@@ -938,7 +944,7 @@ export function createUI(game, engine) {
   const manual = new URLSearchParams(location.search).has('manual');
   const arrive = (spotId, mode, { reuseLoaded = false } = {}) => {
     disposeMapArt();
-    if (card.classList.contains('on') || game.state === 'reveal') { card.classList.remove('on'); game.closeReveal(); }
+    if (card.classList.contains('on') || game.state === 'reveal') closeCard();
     setScreen(null);
     applySpotSlimAccent(spotId, { animate: true });
     if (!reuseLoaded) game.load(spotId, mode);
@@ -1032,7 +1038,6 @@ export function createUI(game, engine) {
       }
       releaseCurtain('timeout');
     }, CURTAIN_ABS_CAP_MS + 120);
-    const YAW_SWEEP = [-0.72, 0.72, -0.32, 0.32, 0];
     let lastFrameAt = tCurtainOpen;
     let preArriveFrames = 0;
     let arriveQueued = false;
@@ -1049,10 +1054,10 @@ export function createUI(game, engine) {
         probeDone = false;
         return;
       }
-      if (sweepIdx < YAW_SWEEP.length && yaw === YAW_SWEEP[sweepIdx]) {
+      if (sweepIdx < ARRIVAL_VIEWS.length && yaw === ARRIVAL_VIEWS[sweepIdx].yaw) {
         sweepIdx++;
         game.preBakeYaw = null;
-      } else if (sweepIdx === YAW_SWEEP.length) {
+      } else if (sweepIdx === ARRIVAL_VIEWS.length) {
         compiledFrames++;
         if (!settledSince) settledSince = performance.now();
         smoothStreak = intervalMs <= 1000 / engine.quality.fpsCap * 1.2 ? smoothStreak + 1 : 0;
@@ -1134,14 +1139,15 @@ export function createUI(game, engine) {
       const shaderReady = !st || !!st.ready;
       const thumbReady = !!tw.ready || subGateTimedOut;
 
-      if (scanReady && sweepIdx < YAW_SWEEP.length) {
-        game.preBakeYaw = YAW_SWEEP[sweepIdx];
+      if (scanReady && sweepIdx < ARRIVAL_VIEWS.length) {
+        game.preBakeYaw = ARRIVAL_VIEWS[sweepIdx].yaw;
+        game.preBakePitch = ARRIVAL_VIEWS[sweepIdx].pitch;
         engine.renderer.shadowMap.needsUpdate = true;
       } else {
         game.preBakeYaw = null;
       }
 
-      const allCompiled = ctReady && shaderReady && thumbReady && scanReady && sweepIdx >= YAW_SWEEP.length;
+      const allCompiled = ctReady && shaderReady && thumbReady && scanReady && sweepIdx >= ARRIVAL_VIEWS.length;
       // Genuine weighted telemetry across all 5 stages (0% -> 100%):
       // 1. Scene & terrain build: 0% -> 22%
       // 2. Spot 3D scan assets:   22% -> 38% (16%)
@@ -1152,7 +1158,7 @@ export function createUI(game, engine) {
       const ctFrac = ctReady ? 1 : (ct.total > 0 ? clamp(ct.done / ct.total, 0, 1) : 1);
       const warmFrac = computeWarmupFraction(st);
       const thFrac = thumbReady ? 1 : (tw.total > 0 ? clamp(tw.done / tw.total, 0, 1) : 1);
-      const sweepFrac = clamp(sweepIdx / YAW_SWEEP.length, 0, 1);
+      const sweepFrac = clamp(sweepIdx / ARRIVAL_VIEWS.length, 0, 1);
       const settleFrac = clamp(Math.max(smoothStreak / 2, compiledFrames / 3), 0, 1);
 
       const realPct = clamp(
@@ -1192,7 +1198,7 @@ export function createUI(game, engine) {
         st,
         tw,
         sweepIdx,
-        sweepTotal: YAW_SWEEP.length
+        sweepTotal: ARRIVAL_VIEWS.length
       });
       syncCurtainUI(pct, desc);
 
@@ -2074,7 +2080,7 @@ export function createUI(game, engine) {
     const t = T(), cc = t.catchCard;
     const zh = zhNow();
     stopCardWeightRoll();
-    card.innerHTML = '';
+    card.replaceChildren();
     F.reset();
     const isFish = c.kind === 'fish';
     let name, en, rar = null, rarIdx = 0, note = null;
@@ -2135,13 +2141,9 @@ export function createUI(game, engine) {
       h('div', { class: 'acts' }, ...cardActions(c, after)),
       after
     );
-    requestAnimationFrame(() => {
-      card.classList.add('on');
-      card.scrollTop = 0;
-      bumpHudGeom();
-      setTimeout(() => { fidaBar.style.width = `${q || 0}%`; }, 150);
-      setTimeout(() => { stamp.classList.add('on'); sfx.thud(); }, 700);
-    });
+    card.classList.add('on');
+    setTimeout(() => { fidaBar.style.width = `${q || 0}%`; }, 150);
+    setTimeout(() => { stamp.classList.add('on'); sfx.thud(); }, 700);
     if (rollTrophy) {
       const gen = ++cardWeightRollGen;
       const target = Math.max(0, Number(c.weightKg) || 0);
@@ -2221,7 +2223,7 @@ export function createUI(game, engine) {
           if (gone) return;
           gone = true;
           sfx.click();
-          card.classList.remove('on');
+          hideCard();
           hud.classList.add('cooking');
           game.startCook(c);
         }
@@ -2234,7 +2236,15 @@ export function createUI(game, engine) {
           onclick: () => done('keep', { guardTank: true })
         }, zh ? `锁入巨缸 (${usedTankSlots}/${maxTankSlots})` : `To Giant Tank`));
       }
-      out.push(h('button', { class: 'btn jade utility', onclick: () => ui.review(c.task.review, () => { c.reviewed = true; showCard(c); }), disabled: c.reviewed }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
+      out.push(h('button', {
+        class: 'btn jade utility',
+        disabled: c.reviewed,
+        onclick: () => ui.review(c.task.review, () => {
+          c.reviewed = true;
+          card.scrollTop = 0;
+          showCard(c);
+        })
+      }, c.reviewed ? (zh ? '已质检' : 'Reviewed') : cc.review));
       if (!isFastProbeMode()) {
         out.push(h('button', {
           type: 'button',
@@ -2264,7 +2274,7 @@ export function createUI(game, engine) {
       }
       out.push(h('button', { class: 'btn jade', onclick: () => done('chum') }, `${zh ? '剁制重窝' : 'Heavy chum'} +${chumValue(c)}`));
       if (SPECIES[c.id]) {
-        out.push(h('button', { class: 'btn cook', onclick: () => { if (gone) return; gone = true; sfx.click(); card.classList.remove('on'); hud.classList.add('cooking'); game.startCook(c); } }, zh ? '重火做熟食' : 'Braise / Fry'));
+        out.push(h('button', { class: 'btn cook', onclick: () => { if (gone) return; gone = true; sfx.click(); hideCard(); hud.classList.add('cooking'); game.startCook(c); } }, zh ? '重火做熟食' : 'Braise / Fry'));
       }
       out.push(h('button', { class: 'btn', disabled: true, title: zh ? '已翻肚的死鱼不能放进活水鱼塘或放流' : 'Dead fish cannot be kept alive or released' }, zh ? '已翻肚(禁入塘)' : 'Dead (no tank)'));
       out.push(h('button', { class: 'btn', onclick: () => done('discard') }, zh ? '清理丢弃' : 'Discard'));
@@ -2363,10 +2373,14 @@ export function createUI(game, engine) {
           } }, zh ? '摆上自家鱼塘设宴款待好友（领礼金 + 涨亲密度）' : 'Host on Pond Banquet Table (+Coins & Kinship)'))));
   });
 
-  function closeCard() {
+  function hideCard() {
     stopCardWeightRoll();
+    card.scrollTop = 0;
     card.classList.remove('on');
-    bumpHudGeom();
+  }
+
+  function closeCard() {
+    hideCard();
     game.closeReveal();
   }
 
@@ -4264,7 +4278,7 @@ export function createUI(game, engine) {
     scanCentred] });
   /* the hint stack: the free stretch along the bottom nearest the middle, as wide as that
      stretch allows; if the fish is down there, the top of the screen under the corners */
-  layout.add({ el: bc, rank: () => (!portraitNow() && !hud.classList.contains('mobile-compact') && (root.clientHeight || engine.height) >= 560 ? -3 : 2), when: () => !!(hint.firstChild || !modechips.classList.contains('hidden') || flyMeter.classList.contains('on')),
+  layout.add({ el: bc, rank: () => (!portraitNow() && !hud.classList.contains('mobile-compact') && engine.height >= 560 ? -3 : 2), when: () => !!(hint.firstChild || !modechips.classList.contains('hidden') || flyMeter.classList.contains('on')),
     fit: (c, el, tk) => {
       // as wide as the widest free stretch among the bands it is about to try, so that it
       // always fits one of them rather than ending up over the corners
@@ -4342,7 +4356,7 @@ export function createUI(game, engine) {
       if (fixedEl) hudRo.observe(fixedEl);
     }
   }
-  const portraitNow = () => (root.clientWidth || engine.width) < (root.clientHeight || engine.height);
+  const portraitNow = () => engine.width < engine.height;
   const vis = (el) => el && el.isConnected && !el.classList.contains('hidden') && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
   const setCls = (el, c, on) => {
     const want = !!on;
@@ -4375,8 +4389,8 @@ export function createUI(game, engine) {
     ledgerT += dt;
     if (ledgerT > 1) { ledgerT = 0; if (game.state === 'play') renderLedger(); }
     const m = game.mode;
-    // the HUD is laid out in the window's own pixels: the canvas can be a frame behind a resize
-    const W = root.clientWidth || engine.width, H = root.clientHeight || engine.height;
+    // The canvas and HUD share a viewport. Reuse its CSS size to avoid forcing layout.
+    const {width: W, height: H} = engine;
     const zh = zhNow();
     const playing = game.state === 'play' && !ui.screen;
     const narrow = W < 640, portrait = W < H;
@@ -4395,6 +4409,7 @@ export function createUI(game, engine) {
     setCls(hud, 'fighting', fightingNow);
     setCls(hud, 'land-focus', !!(fightingNow && m && m.fight && m.fight.canLand));
     setCls(hud, 'revealing', revealingNow);
+    setCls(hud, 'weighing', game.state === 'reveal');
     setCls(hud, 'narrow', narrow);
     setCls(hud, 'portrait', portrait);
     setCls(hud, 'short-landscape', shortLandscape);
@@ -4695,6 +4710,11 @@ export function createUI(game, engine) {
     if (ice) drawFlasher(m.flasher, dt);
 
     if (hud.classList.contains('dim')) return;
+    // The weigh slip and its notices use CSS placement. The tutorial still advances.
+    if (game.state === 'reveal') {
+      coach.update(dt, W, H, () => null);
+      return;
+    }
     /* ---- placing: the play first, then the corners, the dock, and the movable pieces ---- */
     // the play: the inset, the target (the float, lure or fish) and, softly, the line to it
     const crit = [], soft = [];
@@ -4753,7 +4773,7 @@ export function createUI(game, engine) {
     const devChipEl = document.getElementById('devchip');
     const devStatsEl = document.getElementById('devstats');
     const moreOpen = !rail.more.classList.contains('hidden') || !metabar.more.classList.contains('hidden');
-    const makeHudKey = (tinyFlag) => `${W}|${H}|${narrow ? 1 : 0}|${portrait ? 1 : 0}|${shortLandscape ? 1 : 0}|${game.modeId || ''}|${m ? m.state : ''}|${fightingNow ? 1 : 0}|${revealingNow ? 1 : 0}|${touchNow ? 1 : 0}|${pipQX}|${pipQY}|${pipQR}|${tinyFlag ? 1 : 0}|${railPeek ? 1 : 0}|${rail.el.className}|${sea ? 1 : 0}|${showRailToggle ? 1 : 0}|${card.classList.contains('on') ? 1 : 0}|${chumChip.classList.contains('hidden') ? 0 : 1}|${tl.childElementCount}|${devChipEl ? 1 : 0}|${devStatsEl && !devStatsEl.classList.contains('hidden') ? 1 : 0}|${hudGeomRev}`;
+    const makeHudKey = (tinyFlag) => `${W}|${H}|${narrow ? 1 : 0}|${portrait ? 1 : 0}|${shortLandscape ? 1 : 0}|${game.modeId || ''}|${m ? m.state : ''}|${fightingNow ? 1 : 0}|${revealingNow ? 1 : 0}|${touchNow ? 1 : 0}|${pipQX}|${pipQY}|${pipQR}|${tinyFlag ? 1 : 0}|${railPeek ? 1 : 0}|${rail.el.className}|${sea ? 1 : 0}|${showRailToggle ? 1 : 0}|${chumChip.classList.contains('hidden') ? 0 : 1}|${tl.childElementCount}|${devChipEl ? 1 : 0}|${devStatsEl && !devStatsEl.classList.contains('hidden') ? 1 : 0}|${hudGeomRev}`;
     const hudKey = makeHudKey(railTiny);
 
     // Validate top-left column overlap against crit using cached rect in pure JS (0 DOM reads!)
@@ -4842,7 +4862,6 @@ export function createUI(game, engine) {
         fixedBase.push(rectOf(railToggle));
       }
       if (mbOn) { const m2 = { ...mbr, id: 'metabar' }; fixedBase.push(m2); }
-      if (card.classList.contains('on') && vis(card)) fixedBase.push(rectOf(card));
       for (const mo of mobObs) fixedBase.push(mo);
       for (const el of [rail.more, metabar.more, devChipEl, devStatsEl]) {
         if (vis(el)) fixedBase.push(rectOf(el));

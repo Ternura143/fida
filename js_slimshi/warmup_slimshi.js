@@ -132,8 +132,6 @@ export function createWarmup(game, engine) {
   microCam.layers.enableAll();
   microCam.updateProjectionMatrix();
   microCam.updateMatrixWorld();
-  const compileCam = new THREE.PerspectiveCamera(50, 1, 0.03, 6000);
-  compileCam.layers.enableAll();
   const savedViewport = new THREE.Vector4();
   const bakeForward = new THREE.Vector3();
   const bakeRight = new THREE.Vector3();
@@ -363,38 +361,33 @@ export function createWarmup(game, engine) {
     if (game.reveal && game.reveal.endWarmBake) game.reveal.endWarmBake();
   }
 
-  function compileAsyncWithRT(sceneToCompile, camera, targetScene, rt, myGen) {
-    const prevRT = renderer.getRenderTarget();
-    renderer.setRenderTarget(rt);
-    let materials;
+  function compileForTarget(scene, target, generation) {
+    const previousTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const programs = new Set();
     try {
-      materials = renderer.compile(sceneToCompile, camera, targetScene);
+      // Each warm scene already contains its camera's lights. Passing the live
+      // scene as a second scene makes r160 count both sets of lights.
+      for (const material of renderer.compile(scene, microCam)) {
+        // Capture the variant now. Compiling the next target can switch the
+        // same material to a different program before this poll runs.
+        programs.add(renderer.properties.get(material).currentProgram);
+      }
     } finally {
-      renderer.setRenderTarget(prevRT);
+      renderer.setRenderTarget(previousTarget);
     }
-    if (!materials || materials.size === 0 || !renderer.properties) return Promise.resolve(sceneToCompile);
-    const tPoll0 = performance.now();
+
     return new Promise((resolve) => {
       function poll() {
-        try {
-          if ((myGen !== undefined && myGen !== gen) || (performance.now() - tPoll0 >= 2400)) {
-            materials.clear();
-            resolve(sceneToCompile);
-            return;
-          }
-          materials.forEach((mat) => {
-            const mp = renderer.properties.get(mat);
-            const prog = mp && mp.currentProgram;
-            if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
-              materials.delete(mat);
-            }
-          });
-          if (materials.size === 0) resolve(sceneToCompile);
-          else setTimeout(poll, 10);
-        } catch (_) {
-          materials.clear();
-          resolve(sceneToCompile);
+        if (generation !== gen) {
+          resolve();
+          return;
         }
+        for (const program of programs) {
+          if (!program.program || program.isReady()) programs.delete(program);
+        }
+        if (programs.size) setTimeout(poll, 10);
+        else resolve();
       }
       setTimeout(poll, 10);
     });
@@ -629,21 +622,6 @@ export function createWarmup(game, engine) {
   }
 
 
-  function syncCompileCamera() {
-    if (game.camera) {
-      compileCam.position.copy(game.camera.position);
-      compileCam.quaternion.copy(game.camera.quaternion);
-      compileCam.fov = game.camera.fov;
-      compileCam.aspect = game.camera.aspect;
-      compileCam.near = game.camera.near;
-      compileCam.far = game.camera.far;
-      compileCam.updateProjectionMatrix();
-      compileCam.updateMatrixWorld();
-    }
-    compileCam.layers.enableAll();
-    return compileCam;
-  }
-
   function compileMainAsync(myGen) {
     ensureHelpers();
     ensureSnagRing(game);
@@ -700,7 +678,7 @@ export function createWarmup(game, engine) {
       }
     }
 
-    // The curtain renders the swim from five real camera angles. The offscreen draws
+    // The curtain renders the fishing and landing views. The offscreen draws
     // only need the catch and landing equipment that are hidden during that sweep.
 
     // Normal pre-pass material matching SoftGTAOPass
@@ -723,14 +701,13 @@ export function createWarmup(game, engine) {
       if (!uploadedTex.has(t)) { renderer.initTexture(t); uploadedTex.add(t); }
     }
 
-    const camAll = syncCompileCamera();
     const mainMsaaRT = (engine.composer && engine.composer.readBuffer) || rtMsaa;
     const mainCompileTasks = [
-      compileAsyncWithRT(warmScene, camAll, game.scene, mainMsaaRT, myGen),
-      compileAsyncWithRT(shadowScene, camAll, shadowScene, rtShadow, myGen)
+      compileForTarget(warmScene, mainMsaaRT, myGen),
+      compileForTarget(shadowScene, rtShadow, myGen)
     ];
     if (mainMsaaRT.samples > 0) {
-      mainCompileTasks.push(compileAsyncWithRT(warmScene, camAll, game.scene, rtFlat, myGen));
+      mainCompileTasks.push(compileForTarget(warmScene, rtFlat, myGen));
     }
 
     stage = 'waiting-main';
@@ -816,13 +793,13 @@ export function createWarmup(game, engine) {
     status.stage = stage;
     const revMsaaRT = (engine.composer && engine.composer.writeBuffer) || rtMsaa;
     const revealCompileTasks = [
-      compileAsyncWithRT(warmReveal, game.reveal.camera, game.reveal.scene, revMsaaRT, myGen),
-      compileAsyncWithRT(postBlurScene, microCam, postBlurScene, rtFlat, myGen),
-      compileAsyncWithRT(postMixScene, microCam, postMixScene, revMsaaRT, myGen)
+      compileForTarget(warmReveal, revMsaaRT, myGen),
+      compileForTarget(postBlurScene, rtFlat, myGen),
+      compileForTarget(postMixScene, revMsaaRT, myGen)
     ];
     if (revMsaaRT.samples > 0) {
-      revealCompileTasks.push(compileAsyncWithRT(warmReveal, game.reveal.camera, game.reveal.scene, rtFlat, myGen));
-      revealCompileTasks.push(compileAsyncWithRT(postMixScene, microCam, postMixScene, rtFlat, myGen));
+      revealCompileTasks.push(compileForTarget(warmReveal, rtFlat, myGen));
+      revealCompileTasks.push(compileForTarget(postMixScene, rtFlat, myGen));
     }
     finishCompilation(revealCompileTasks, myGen, () => {
       if (myGen !== gen) {

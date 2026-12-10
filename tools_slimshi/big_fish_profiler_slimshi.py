@@ -9,7 +9,7 @@ requestAnimationFrame mode (NEVER ?manual), preferring hardware GPU (Metal/ANGLE
 
 Scenarios:
   1. surge / tai      — 65 kg giant (巨青) after normal #curtain
-  2. surge / tai      — 65 kg giant (巨青) after EARLY 2.7s #curtain skip click
+  2. surge / tai      — 65 kg giant (巨青) after the arrival curtain enables its skip button
   3. reservoir / lure — 18 kg pike (狗鱼 · 巨物抄网起鱼)
   4. harbor / sea     — 260 kg bluefin (蓝鳍金枪 · 青铜鱼叉起鱼)
   5. harbor / sea     — 16 kg yellowtail (黄条鰤 · 316 搭钩起鱼)
@@ -59,7 +59,7 @@ SCENARIOS = [
     },
     {
         'id': '2_surge_tai_giant_early_skip',
-        'label': 'surge/tai · 65kg giant (2.7s early skip)',
+        'label': 'surge/tai · 65kg giant (delayed reveal warmup, first available skip)',
         'spot': 'surge',
         'mode': 'tai',
         'species': 'giant',
@@ -163,7 +163,7 @@ INSTALL_HOOK_JS = r"""
   window.__bfEvents = [];
 
   let lastSampleNow = performance.now();
-  let knownProgIds = new Set((R.info.programs || []).map((p) => p.id));
+  const seenPrograms = new Set(R.info.programs.map(program => program.id));
   let subUpdateMs = 0;
   let subRenderMs = 0;
   let subUiMs = 0;
@@ -204,19 +204,14 @@ INSTALL_HOOK_JS = r"""
     const dtMs = now - lastSampleNow;
     lastSampleNow = now;
 
-    const progs = R.info.programs || [];
+    // Real program IDs can change even when the cache size stays constant.
+    const progs = R.info.programs;
     let newProgs = null;
-    if (progs.length !== knownProgIds.size) {
-      const added = [];
-      const nextSet = new Set();
-      for (const p of progs) {
-        nextSet.add(p.id);
-        if (!knownProgIds.has(p.id)) {
-          added.push(`${p.name || p.type || 'prog'}#${p.id}`);
-        }
+    for (const program of progs) {
+      if (!seenPrograms.has(program.id)) {
+        seenPrograms.add(program.id);
+        (newProgs ??= []).push(`${program.name || program.type}#${program.id}`);
       }
-      knownProgIds = nextSet;
-      if (added.length) newProgs = added;
     }
 
     const rec = {
@@ -651,7 +646,18 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
         landing_gear = sc['landingGear']
         early_skip_ms = sc.get('earlySkipMs')
 
-        await page.evaluate("""([spot, mode, lineId, landingGear]) => {
+        if early_skip_ms is not None:
+            # Keep a shader preparation stage pending so fast machines also exercise the
+            # player's skip path. The real warmup continues as soon as the curtain is released.
+            await page.evaluate("""() => {
+                const g = __fida.game, warmup = g.warmup, update = warmup.update;
+                warmup.update = function(...args) {
+                    if (g.warmingCurtain && warmup.status.stage === 'compile-reveal') return;
+                    return update.apply(this, args);
+                };
+            }""")
+        t_go = time.perf_counter()
+        arrival_ts = await page.evaluate("""([spot, mode, lineId, landingGear]) => {
             const F = window.__fida, P = F.profile;
             for (const m of ['tai', 'lure', 'sea', 'fly', 'ice', 'raid']) P.tutorial[m] = true;
             P.line.tai = mode === 'tai' ? lineId : 'l200';
@@ -673,40 +679,33 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             window.__bfFrames.length = 0;
             window.__bfEvents.length = 0;
             window.__bfPhase = 'curtain';
+            const start = performance.now();
             F.ui.go(spot, mode);
+            return start;
         }""", [spot, mode, line_id, landing_gear])
 
-        t_go = time.perf_counter()
         # Real pointer click while #curtain is open to guarantee AudioContext stays running
         await asyncio.sleep(0.06)
         await page.mouse.click(20, 20)
 
-        skipped_early = False
-        if early_skip_ms is not None:
-            while (time.perf_counter() - t_go) * 1000.0 < early_skip_ms:
-                await asyncio.sleep(0.03)
-            skipped_early = await page.evaluate("""() => {
-                const c = document.getElementById('curtain');
-                if (!c || !c.classList.contains('on')) return false;
-                const btn = c.querySelector('.curtain-skip');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.click();
-                    return true;
-                }
-                return false;
-            }""")
-
-        # Wait for curtain to close and game.state === 'play'
-        deadline = time.perf_counter() + 32.0
-        skip_at = time.perf_counter() + 22.0
+        # Use the same enabled button as the player, and verify that the click released the curtain.
+        deadline = t_go + 32.0
+        skip_clicked_ms = None
         last_st = None
-        skipped = False
         while time.perf_counter() < deadline:
-            last_st = await page.evaluate("""() => {
+            last_st = await page.evaluate("""([start, skipAfter]) => {
                 const c = document.getElementById('curtain');
                 const F = window.__fida;
+                let clickedAt = null;
+                const elapsed = performance.now() - start;
+                const button = c?.querySelector('.curtain-skip');
+                if (skipAfter !== null && F.game.warmingCurtain && elapsed >= skipAfter && button && !button.disabled) {
+                    button.click();
+                    if (!F.game.warmingCurtain) clickedAt = elapsed;
+                }
                 return {
+                    ts: performance.now(),
+                    clickedAt,
                     curtainOn: !!(c && c.classList.contains('on')),
                     warming: !!(F.game && F.game.warmingCurtain),
                     state: F.game && F.game.state,
@@ -714,21 +713,16 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
                     frames: window.__bfFrames && window.__bfFrames.length,
                     pct: c && c.querySelector('.curtain-pct') && c.querySelector('.curtain-pct').textContent,
                 };
-            }""")
+            }""", [arrival_ts, early_skip_ms])
+            if last_st['clickedAt'] is not None:
+                skip_clicked_ms = round(last_st['clickedAt'], 1)
             if not last_st['curtainOn'] and not last_st['warming'] and last_st['state'] == 'play':
                 break
-            if (not skipped) and time.perf_counter() >= skip_at and last_st.get('curtainOn'):
-                skipped = True
-                await page.evaluate("""() => {
-                    const c = document.getElementById('curtain');
-                    const btn = c && c.querySelector('.curtain-skip');
-                    if (btn) { btn.disabled = false; btn.click(); }
-                }""")
             await asyncio.sleep(0.04)
         else:
             raise TimeoutError(f"Curtain never closed for {sc['id']}: {last_st} | errs={errs[:3]}")
 
-        curtain_close_ms = (time.perf_counter() - t_go) * 1000.0
+        curtain_close_ms = last_st['ts'] - arrival_ts
         warm_at_play = await page.evaluate("() => ({ ...window.__fida.game.warmup.status })")
 
         await page.evaluate("() => { window.__bfPhase = 'pre-cast-settle'; window.__fida.game._liveFishPoolMisses = 0; }")
@@ -973,6 +967,9 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
         action_frames = [f for f in frames if f['frame'] >= pre_hook_info['frameIdx'] and f['phase'] in (
             'hook', 'first-run', 'fight', 'land-start', 'landing', 'reveal-start', 'reveal', 'card'
         )]
+        # The first sample can straddle ui.go(). Count only its interval after entry.
+        arrival_intervals = [min(f['dtMs'], f['ts'] - arrival_ts) for f in frames if f['phase'] == 'curtain']
+        cast_intervals = [f['dtMs'] for f in frames if f['phase'] == 'cast']
 
         def max_work(phases):
             sub = [f for f in action_frames if f['phase'] in phases]
@@ -1027,8 +1024,12 @@ async def run_single_scenario(browser, base_url, sc, shared_ctx_bundle=None, qua
             'weightKg': weight_kg,
             'expectedTool': sc['expectedTool'],
             'actualTool': actual_net_tool or land_tool,
-            'skippedEarly': skipped_early,
+            'skipRequested': early_skip_ms is not None,
+            'skippedEarly': early_skip_ms is not None and skip_clicked_ms is not None,
+            'skipClickedMs': skip_clicked_ms,
             'curtainCloseMs': round(curtain_close_ms, 1),
+            'arrivalMaxFrameMs': round(max(arrival_intervals), 2) if arrival_intervals else None,
+            'firstCastMaxFrameMs': max(cast_intervals, default=None),
             'warmAtPlay': warm_at_play,
             'audioPreHook': audio_pre_hook,
             'contentionDiag': contention_diag,
@@ -1184,6 +1185,7 @@ async def run_profiler(base_url, out_json=None, strict=False, force_swiftshader=
         )
         bad = (
             not aud_ok
+            or (r['skipRequested'] and not r['skippedEarly'])
             or r['poolMisses'] != 0
             or r['newProgramsDuringAction'] != 0
             or (not gpu_boot.get('isSoftware') and len(r['spikesOver33Ms']) != 0)

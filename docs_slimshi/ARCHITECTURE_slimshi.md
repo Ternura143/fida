@@ -11,7 +11,7 @@
    - **没有 Webpack / Vite 转译黑盒**：改任何一行代码，浏览器刷新立即生效；线上环境由 `vercel.json` 边缘缓存直接加速分发。
 2. **显存与帧率受控的程序化 + PBR 混合渲染**：
    - 所有可复用的 `BufferGeometry` 与 `Texture` 统一标记 `.userData.shared = true`；场景切换与鱼离场统一调用 `disposeTree(root)`（见 `js_slimshi/props_slimshi.js`），自动释放实例材质与非共享几何体而保留共享缓存。
-   - 进入任意钓点时，由 `js_slimshi/warmup_slimshi.js` 按帧切片在后台预构建本图全部鱼种并异步预编译 HDR 着色器（`compileAsync`），保证中鱼、抄网、过秤全链路 **0 新增 Shader 编译卡顿**。
+   - 进入钓点时，`main_slimshi.js` 在每帧的资源预算内推进 `warmup_slimshi.js`。优先准备常见鱼种和指定目标，并在加载幕后用真实相机预绘钓场。玩家可以提前跳过，未覆盖的鱼种、材质或视角仍可能在游玩中首次绘制。可用 `tools_slimshi/big_fish_profiler_slimshi.py` 分别回放提早跳过后的巨鱼收鱼和正常入场后的抄网收鱼，查看新增程序及逐阶段帧时间。
 3. **前后端解耦与多云存储透明适配**：
    - 客户端负责物理模拟与随机摇鱼，服务端（`server_slimshi/`）担任**无状态防作弊裁判 + 云存档中心**（上鱼领 `hook` 票据 -> 校验搏鱼时长与体长体重曲线 -> `land` 结算上榜）。
    - `server_slimshi/cloud_store_slimshi.py` 自动按环境变量透明切换 **Neon Postgres / Turso / Vercel Blob / 本地 SQLite**，业务层 `api_slimshi.py` 无需感知底层存储差异。

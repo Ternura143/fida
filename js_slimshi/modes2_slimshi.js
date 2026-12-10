@@ -431,7 +431,7 @@ export function createFlyMode(game) {
   };
   rodLine.mesh.onBeforeRender = () => rodLine.update();
 
-  function butt() {
+  function butt(dt) {
     const out = holdBase(cam, game.camYaw, rod.kind, V[13], { lead: R.fight ? R.fight.close || 0 : 0 });
     const handsOn = !!(game.arms && game.arms.right && game.arms.right.group && game.arms.right.group.visible);
     if (!handsOn) {
@@ -439,7 +439,7 @@ export function createFlyMode(game) {
       // Tuck cork grip & fly reel into the lower-right comfort zone during ready/drift, easing
       // smoothly during casting strokes and fights so nothing blocks the stream center.
       const restW = (R.state === 'ready' || R.state === 'drift') ? 1.0 : R.state === 'settle' ? 0.82 : 0.45;
-      R.holdBlend = R.holdBlend == null ? restW : R.holdBlend + (restW - R.holdBlend) * 0.16;
+      R.holdBlend = R.holdBlend == null ? restW : R.holdBlend + (restW - R.holdBlend) * (1 - Math.pow(0.84, dt * 60));
       const k = R.holdBlend;
       const cR = W[22].set(1, 0, 0).applyQuaternion(cam.quaternion);
       const cU = W[23].set(0, 1, 0).applyQuaternion(cam.quaternion);
@@ -451,6 +451,7 @@ export function createFlyMode(game) {
 
   /* the line at rest: down from the tip to the water, then lying out in front */
   function resetRope(tip) {
+    ropeRemainder = 0;
     const seg = R.L / (N - 1);
     const fwd = yawDir(R.yaw, 0, W[0]);
     let x = 0, y = tip.y;
@@ -464,7 +465,39 @@ export function createFlyMode(game) {
   }
 
   /* one verlet step; gravity is light while casting (air holds the line up) */
-  function stepRope(dt, tip, endPin, { g = 9.8, airDrag = 0.985, flow = false } = {}) {
+  const renderPoints = p.map(point => point.clone());
+  const ropeStep = 1 / 60;
+  let ropeRemainder = 0;
+  const startTip = new THREE.Vector3(), startEnd = new THREE.Vector3();
+  const stepTip = new THREE.Vector3(), stepEnd = new THREE.Vector3();
+  function stepRope(dt, tip, endPin, options) {
+    const anchor = rod.tipRing || tip;
+    startTip.copy(p[0]);
+    startEnd.copy(p[N - 1]);
+    // Use the same maximum frame delta as the game loop for manual stepping.
+    const simulatedDt = Math.min(dt, 0.05);
+    ropeRemainder += simulatedDt;
+    while (ropeRemainder + 1e-9 >= ropeStep) {
+      ropeRemainder = Math.max(0, ropeRemainder - ropeStep);
+      const progress = clamp(1 - ropeRemainder / simulatedDt, 0, 1);
+      advanceRope(ropeStep, stepTip.lerpVectors(startTip, anchor, progress),
+        endPin ? stepEnd.lerpVectors(startEnd, endPin, progress) : null, options);
+    }
+    p[0].copy(anchor);
+    if (endPin) p[N - 1].copy(endPin);
+
+    // Render between completed Verlet steps. The two attachment points follow
+    // the current rod and fly even on frames without a physics step.
+    const alpha = ropeRemainder / ropeStep;
+    renderPoints[0].copy(p[0]);
+    renderPoints[N - 1].copy(p[N - 1]);
+    for (let i = 1; i < N - 1; i++) {
+      renderPoints[i].lerpVectors(q[i], p[i], alpha);
+    }
+    tube.set(renderPoints, cam.position);
+  }
+
+  function advanceRope(dt, tip, endPin, { g = 9.8, airDrag = 0.985, flow = false } = {}) {
     const seg = R.L / (N - 1);
     const gg = g * dt * dt;
     for (let i = 1; i < N; i++) {
@@ -494,7 +527,7 @@ export function createFlyMode(game) {
       const gy = spot.heightFn(p[i].x, p[i].z);
       if (p[i].y < gy + 0.02) p[i].y = gy + 0.02;
     }
-    p[0].copy(rod.tipRing || tip); if (endPin) p[N - 1].copy(endPin);
+    p[0].copy(tip); if (endPin) p[N - 1].copy(endPin);
     for (let k = 0; k < 12; k++) {
       for (let i = 0; i < N - 1; i++) {
         const d = W[2].subVectors(p[i + 1], p[i]);
@@ -506,7 +539,7 @@ export function createFlyMode(game) {
         p[i].addScaledVector(d, diff * (wa / s));
         p[i + 1].addScaledVector(d, -diff * (wb / s));
       }
-      p[0].copy(rod.tipRing || tip); if (endPin) p[N - 1].copy(endPin);
+      p[0].copy(tip); if (endPin) p[N - 1].copy(endPin);
     }
     // the bank has the last word: a line pulled tight across it lies on it, not through it;
     // soften the air-to-water / bank transition so a floating fly line meets the film tangentially
@@ -528,7 +561,6 @@ export function createFlyMode(game) {
         }
       }
     }
-    tube.set(p, cam.position);
   }
 
   const fwdDir = () => yawDir(R.yaw, 0, W[3]);
@@ -644,7 +676,7 @@ export function createFlyMode(game) {
     const hm = getFlyHold();
     // a copy: V[13] is a shared scratch vector and is overwritten long before the line hand
     // reads the grip below (which put the hand ~6 m away)
-    const b = (R.bHold || (R.bHold = new THREE.Vector3())).copy(butt());
+    const b = (R.bHold || (R.bHold = new THREE.Vector3())).copy(butt(dt));
     // Gentle pendulum sway on the hanging slack catenary when the rod moves laterally
     if (buttPrimed && dt > 1e-4) {
       const vx = clamp((b.x - prevButt.x) / dt, -2.5, 2.5);

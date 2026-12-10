@@ -3,6 +3,128 @@ import argparse
 from playwright.sync_api import sync_playwright
 
 
+def check_motion(page):
+    """Check fly line interpolation and landing poses at three refresh rates."""
+    casts = page.evaluate("""() => {
+      const {game, profile, ui, hold, tick} = __fida;
+      profile.tutorial.fly = true;
+      ui.go('stream', 'fly');
+      game.setHandsVisible(false);
+
+      function cast(hz) {
+        game.setMode('fly');
+        game.state = 'play';
+        game.walkIn = null;
+        game.time = 0;
+        const mode = game.mode;
+        mode.holdBlend = 0.45;
+        const advance = count => {
+          for (let i = 0; i < count; i++) tick(1 / hz);
+        };
+        advance(hz / 3);
+        const blend = mode.holdBlend;
+        hold(true);
+        advance(hz / 2);
+        hold(false);
+        advance(hz * 3);
+        const result = {blend, grade: mode.lastGrade, state: mode.state,
+          finite: mode.ropePts.every(p => p.toArray().every(Number.isFinite))};
+        if (hz === 120 && mode.state === 'drift') {
+          // The thin line's vertices are the center of the rendered fly line.
+          const tube = mode.pipInfo().hide[1];
+          const line = tube.children[0].geometry.attributes.position;
+          const middle = Math.floor(line.count / 2);
+          const rendered = () => [line.getX(middle), line.getY(middle), line.getZ(middle)];
+          let betweenSteps = 0;
+          for (let i = 0; i < 12; i++) {
+            const oldPosition = mode.ropePts[middle].clone();
+            const oldRender = rendered();
+            tick(1 / hz);
+            if (mode.ropePts[middle].equals(oldPosition) &&
+                rendered().some((v, axis) => v !== oldRender[axis])) betweenSteps++;
+          }
+          result.betweenSteps = betweenSteps;
+        }
+        return result;
+      }
+
+      return [30, 60, 120].map(cast);
+    }""")
+    first_cast = casts[0]
+    assert all(abs(cast["blend"] - first_cast["blend"]) < 1e-6 for cast in casts), casts
+    assert all(cast["finite"] and cast["state"] == "drift" for cast in casts), casts
+    assert all(cast["grade"] == first_cast["grade"] for cast in casts), casts
+    assert casts[-1]["betweenSteps"] > 0, casts
+
+    poses = page.evaluate("""async () => {
+      const {Vector3} = await import('three');
+      const rail = new Vector3(0, 1.2, -0.6);
+      const target = new Vector3(0.2, -0.1, -2.8);
+      const options = {onBoat: false, weightKg: 65, eyePos: new Vector3(0, 1.8, 0)};
+
+      function land(hz) {
+        let hits = 0;
+        const positions = [];
+        const frames = Math.round(4.3 * hz);
+        for (let i = 0; i <= frames; i++) {
+          const pose = __fida.game.harpoon.poseSecure(rail, 0, target, i / frames, 1.63, options);
+          if (pose.dartHit) hits++;
+          if (i % hz === 0 || i === frames) {
+            positions.push(...pose.fishPos.toArray(), ...pose.handWorldPos.toArray());
+          }
+        }
+        return {hits, positions};
+      }
+
+      return [30, 60, 120].map(land);
+    }""")
+    expected = poses[0]["positions"]
+    for pose in poses:
+        assert pose["hits"] == 1, pose
+        positions = pose["positions"]
+        assert len(positions) == len(expected)
+        assert all(abs(a - b) < 1e-6 for a, b in zip(expected, positions)), pose
+
+
+def check_weigh_slip(page):
+    """Two catches should show their own weight at the top of a fresh slip."""
+    slip = page.locator("#card")
+    original_size = page.viewport_size
+    for weight, size in ((65, original_size), (66, {"width": 390, "height": 844})):
+        page.set_viewport_size(size)
+        # In manual mode the next update is ours. Let the browser apply the resize first.
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        page.evaluate("""weight => {
+          const {bus, game, ui} = __fida;
+          const fish = {kind: 'fish', id: 'giant', lengthCm: 163.2,
+                        weightKg: weight, q: 92, rarity: 4};
+          bus.emit('landed', fish);
+          for (let i = 0; i < 72; i++) game.reveal.update(1 / 30, null);
+          ui.toast('称重完成');
+          ui.update(1 / 30);
+        }""", weight)
+        slip.wait_for(state="visible")
+        assert slip.locator(".kg-roll").inner_text() == f"{weight:.2f}"
+        assert slip.evaluate("(card) => card.scrollTop") == 0
+        slip.evaluate("card => Promise.all(card.getAnimations().map(a => a.finished))")
+        notice = page.locator("#toasts").bounding_box()
+        card = slip.bounding_box()
+        assert notice and card and notice["width"] > 0, (notice, card)
+        assert notice["x"] == 16, (notice, card)
+        if size["width"] > size["height"]:
+            assert notice["x"] + notice["width"] <= card["x"], (notice, card)
+        else:
+            assert notice["y"] + notice["height"] <= card["y"], (notice, card)
+        slip.evaluate("(card) => { card.scrollTop = card.scrollHeight; }")
+        slip.get_by_role("button", name="卖掉", exact=False).click()
+        slip.wait_for(state="hidden")
+        assert page.evaluate("__fida.game.state") == "play"
+        page.evaluate("""() => {
+          for (let i = 0; i < 40; i++) __fida.game.reveal.update(1 / 30, null);
+        }""")
+    page.set_viewport_size(original_size)
+
+
 def check_boot_recovery(browser, url):
     # Control the module response and worker registrations independently of the host cache.
     context = browser.new_context(service_workers="block")
@@ -192,7 +314,8 @@ def run(url, channel):
           return [rec.loaded,tex.image?.width,tex.image?.height,tex.source===rec.tex.source];
         }""")
         assert len(image_requests) == 2 and dimensions == [True, 8, 4, True], dimensions
-        page.evaluate("__fida.ui.go('stream', 'fly')")
+        check_motion(page)
+        check_weigh_slip(page)
         kitchen_files = []
         page.on("request", lambda request: kitchen_files.append(request.url)
                 if "/assets_slimshi/cook_slimshi/" in request.url else None)
@@ -211,7 +334,7 @@ def run(url, channel):
         assert page.evaluate("__fida.game.state==='play' && !__fida.game.cook.pass.enabled")
         assert not errors, errors
         browser.close()
-        print("PASS scoped boot recovery, optional-feature recovery, modal stack, pond ordering, release replay, texture recovery, on-demand kitchen and return to play")
+        print("PASS scoped boot recovery, optional-feature recovery, modal stack, pond ordering, release replay, texture recovery, 30/60/120 Hz fly cast and landing, on-demand kitchen and return to play")
 
 
 if __name__ == "__main__":

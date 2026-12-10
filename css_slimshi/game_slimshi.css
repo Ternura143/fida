@@ -672,6 +672,22 @@ kbd.cap.touch { border-radius: 12px; border-bottom-width: 1px; font-family: var(
 #hud.narrow #flasher { width: 132px; height: 132px; }
 
 #toasts { display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; z-index: 6; }
+/* The slip occupies the right side in landscape and the lower half in portrait.
+   Override the fishing HUD's inline coordinates while the slip is on screen. */
+#hud.weighing + #toasts {
+  inset: auto auto max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)) !important;
+  max-width: min(390px, calc(100vw - 488px)) !important;
+  transition: opacity .3s ease;
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  #hud.weighing + #toasts { max-width: min(34vw, 390px) !important; }
+}
+@media (max-aspect-ratio: 1/1) {
+  #hud.weighing + #toasts {
+    bottom: calc(58dvh + env(safe-area-inset-bottom) + 16px) !important;
+    max-width: calc(100% - 32px) !important;
+  }
+}
 .toast { font-family: var(--serif); font-size: 15px; line-height: 1.5; padding: 9px 18px; border-radius: 999px; animation: toastIn .3s var(--sl-spring) both; max-width: min(520px, 86vw); text-align: center; color: var(--ink); background: var(--hud-paper-strong); border: 0; box-shadow: var(--hud-shadow); backdrop-filter: blur(18px) saturate(155%); -webkit-backdrop-filter: blur(18px) saturate(155%); }
 @media (max-width: 680px), (max-height: 500px) { .toast { font-size: 12px; line-height: 1.32; padding: 5px 11px; max-width: min(300px, 58vw); border-radius: 14px; } }
 .toast.bad { background: linear-gradient(180deg, #fff8f8, #fcebec); color: var(--seal-ink); box-shadow: inset 3px 0 0 var(--seal), var(--hud-shadow); }
@@ -730,7 +746,7 @@ kbd.cap.touch { border-radius: 12px; border-bottom-width: 1px; font-family: var(
   box-shadow: 0 2px 0 rgba(255,255,255,.96) inset, 0 0 0 1.5px rgba(206, 156, 68, .38) inset, 0 30px 68px -16px rgba(14, 30, 48, .40);
 }
 #card.on { opacity: 1; transform: translate(0, -50%); pointer-events: auto; }
-#card:not(.on) { visibility: hidden; }
+#card:not(.on) { visibility: hidden; content-visibility: hidden; }
 #card .ch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
 #card .kind { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-family: var(--serif); font-size: 12.5px; font-weight: 600; color: var(--ink-3); letter-spacing: .04em; }
 #card .kind .no { font-family: var(--sans); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .08em; color: var(--sl-accent, var(--ink-2)); padding: 2px 8px; background: var(--sl-wash, #e5effa); border: 0; border-radius: 999px; }

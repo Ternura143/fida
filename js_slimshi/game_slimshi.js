@@ -107,7 +107,7 @@ export function createGame(engine, input) {
     chum: { until: 0, strength: 0, at: new THREE.Vector3() }, scared: false, scaredUntil: 0,
     state: 'idle',        // idle (menus over a live scene) | play | reveal
     catch: null, pipOn: profile.settings.pipOn !== false, polarized: !!profile.settings.polarized, paused: false,
-    warmingCurtain: false, preBakeYaw: null, walkIn: null, liveBakeActive: false, perfGuardLevel: 0,
+    warmingCurtain: false, preBakeYaw: null, preBakePitch: 0, walkIn: null, liveBakeActive: false, perfGuardLevel: 0,
     raidScoopLock: false, netGroup: net.group,
     scanWarmStatus: { spotId: null, ready: true, pending: 0, done: 0, total: 0 },
     floaters: [],         // blasted fish floating belly up
@@ -2591,7 +2591,8 @@ export function createGame(engine, input) {
 
     if (game.photo) game.photo.update(dt, input);
     else {
-      const preBakeOff = game.preBakeYaw != null ? game.preBakeYaw : 0;
+      const warmYaw = game.preBakeYaw ?? 0;
+      const warmPitch = game.preBakeYaw === null ? 0 : game.preBakePitch;
       const cYaw = game.camYaw + game.lookYaw;
       const rX = Math.cos(cYaw), rZ = -Math.sin(cYaw);
       const fX = -Math.sin(cYaw), fZ = -Math.cos(cYaw);
@@ -2613,8 +2614,8 @@ export function createGame(engine, input) {
       }
       const useFeelRot = !raidHoldNow;
       camera.rotation.set(
-        game.camPitch + game.lookPitch + game.fp + game.framePitch + (game.camPitchBoat || 0) + (useFeelRot ? fo.pitch + walkPitch : 0),
-        game.camYaw + game.lookYaw + game.fy + game.frameYaw + (useFeelRot ? fo.yaw : 0) + preBakeOff,
+        game.camPitch + game.lookPitch + game.fp + game.framePitch + (game.camPitchBoat || 0) + (useFeelRot ? fo.pitch + walkPitch : 0) + warmPitch,
+        game.camYaw + game.lookYaw + game.fy + game.frameYaw + (useFeelRot ? fo.yaw : 0) + warmYaw,
         useFeelRot ? camRoll : 0,
         'YXZ'
       );
