@@ -123,10 +123,34 @@ export function makeFog(color, density, falloff) {
 /* ---------- quality ---------- */
 
 export const QUALITY = {
-  low:    { name: 'low',    pixelRatio: 1.0,  swiftPixelRatio: 0.85, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false, fastPath: true },
-  medium: { name: 'medium', pixelRatio: 1.0,  swiftPixelRatio: 0.9,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0,    transmission: false, fastPath: false },
-  high:   { name: 'high',   pixelRatio: 1.25, swiftPixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.45, transmission: false, fastPath: false }
+  low:    { name: 'low',    fpsCap: 30, pixelRatio: 1.0,  swiftPixelRatio: 0.85, msaa: 0, shadows: 1024, reflect: 0,    bloom: false, grass: 0.35, pip: 224, shadowSoft: false, ao: 0,    transmission: false, fastPath: true },
+  medium: { name: 'medium', fpsCap: 60, pixelRatio: 1.0,  swiftPixelRatio: 0.9,  msaa: 2, shadows: 1536, reflect: 0.3,  bloom: true,  grass: 0.65, pip: 288, shadowSoft: true,  ao: 0,    transmission: false, fastPath: false },
+  high:   { name: 'high',   fpsCap: 60, pixelRatio: 1.25, swiftPixelRatio: 1.0,  msaa: 4, shadows: 2048, reflect: 0.45, bloom: true,  grass: 1.0,  pip: 352, shadowSoft: true,  ao: 0.45, transmission: false, fastPath: false }
 };
+
+export function createFrameGate() {
+  // Accept a frame that arrives up to 2 ms early (vsync timestamps jitter). An early frame
+  // re-anchors the cadence on its own timestamp, so a panel that refreshes slightly faster
+  // than the cap (60.1 Hz) never accumulates drift and drops frames. A late frame carries the
+  // fractional error forward, so 75/90/144 Hz panels still average the cap, without trying to
+  // catch up after a long stall.
+  const toleranceMs = 2;
+  let deadline = null, fpsCap = 0;
+  return (now, cap) => {
+    if (cap !== fpsCap) {
+      fpsCap = cap;
+      deadline = null;
+    }
+    if (deadline != null && now + toleranceMs < deadline) return false;
+    const interval = 1000 / fpsCap;
+    if (deadline == null || now < deadline) deadline = now + interval;
+    else {
+      const next = deadline + interval;
+      deadline = next > now + toleranceMs ? next : now + interval;
+    }
+    return true;
+  };
+}
 
 const LOW_END_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic|Intel\(R\) HD Graphics|Intel\(R\) UHD Graphics 6|Mali-G5|Adreno \(TM\) [345]/i;
 const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|Software|Basic Render|GDI Generic/i;

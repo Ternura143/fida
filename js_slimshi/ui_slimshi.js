@@ -865,7 +865,7 @@ export function createUI(game, engine) {
         h('button', { class: !use3d ? 'on' : '', onclick: () => { if (use3d) { sfx.click(); profile.settings.mapStyle = '2d'; save(); buildArt(); } } }, zh ? '水墨海图' : 'Ink Chart'));
       try {
         art = use3d
-          ? createMap3D({ SPOTS, spotOpen, lang: profile.settings.lang, initialId: sel.id, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } })
+          ? createMap3D({ SPOTS, spotOpen, lang: profile.settings.lang, initialId: sel.id, getFpsCap: () => engine.quality.fpsCap, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } })
           : createMapArt({ SPOTS, spotOpen, lang: profile.settings.lang, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } });
       } catch (_) {
         art = createMapArt({ SPOTS, spotOpen, lang: profile.settings.lang, onPick: (id) => { sel = SPOTS.find((s) => s.id === id) || sel; renderSide(); markSel(); sfx.click(); } });
@@ -2372,6 +2372,8 @@ export function createUI(game, engine) {
   }
 
   ui.modal = modal; ui.h = h;
+  ui.coversWorld = () => ui.screen?.matches('#map, .id-screen')
+    || !!root.querySelector(':scope > .modal');
 
   if (typeof document !== 'undefined' && !document.getElementById('fida-ctrlmode-style')) {
     const st = document.createElement('style');

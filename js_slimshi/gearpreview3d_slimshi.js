@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getSharedAuxRenderer } from './core_slimshi.js';
+import { createFrameGate, getSharedAuxRenderer } from './core_slimshi.js';
 import { createRod as createRod3D, resolveRodVisualProfile } from './rod_slimshi.js';
 import { reelFor, flyReel, buildReelSpecForTheme } from './reels_slimshi.js';
 import { createFloat, createLure, hookMesh, lureEye, splitRing } from './tackle_slimshi.js';
@@ -1895,7 +1895,8 @@ function computeFrameSize(size, info) {
   return frame;
 }
 
-function createStudio(renderer) {
+function createStudio(engine) {
+  const { renderer } = engine;
   let auxGL = null;
   let activeGL = renderer;
   let studioReady = false;
@@ -2222,6 +2223,7 @@ function createStudio(renderer) {
 
     const _euler = new THREE.Euler();
     let paintQueued = false;
+    const canPaint = createFrameGate();
 
     function fitCanvas() {
       const w = Math.max(160, Math.round(host.clientWidth || 160));
@@ -2234,9 +2236,11 @@ function createStudio(renderer) {
     function paint() {
       if (!state.desc || state.view !== '3d' || paintQueued) return;
       paintQueued = true;
-      window.requestAnimationFrame(() => {
+      window.requestAnimationFrame((ts) => {
         paintQueued = false;
         if (!canvas.isConnected || state.view !== '3d' || !state.desc) return;
+        if (document.hidden) return;
+        if (!canPaint(ts, engine.quality.fpsCap)) { paint(); return; }
         const targetDesc = state.desc;
         ensureStudioReady();
         const entry = getCachedHeroRig(targetDesc);
@@ -2500,8 +2504,9 @@ function createStudio(renderer) {
 }
 
 export function createGearPreviewStudio(game) {
-  const renderer = game && game.engine && game.engine.renderer;
+  const engine = game && game.engine;
+  const renderer = engine && engine.renderer;
   if (!renderer) return noOpStudio();
-  if (!STUDIO_BY_RENDERER.has(renderer)) STUDIO_BY_RENDERER.set(renderer, createStudio(renderer));
+  if (!STUDIO_BY_RENDERER.has(renderer)) STUDIO_BY_RENDERER.set(renderer, createStudio(engine));
   return STUDIO_BY_RENDERER.get(renderer);
 }

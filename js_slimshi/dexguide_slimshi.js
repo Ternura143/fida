@@ -3,7 +3,7 @@
    Soft pastel capsules, rounded borderless cards, clip-path progress bars, and jelly spring motion. */
 
 import * as THREE from 'three';
-import { getSharedAuxRenderer } from './core_slimshi.js';
+import { createFrameGate, getSharedAuxRenderer } from './core_slimshi.js';
 import {
   SPECIES, SPOTS, MODES, RARITY, BAITS, LURES, FLIES,
   LINES, ROD_POWERS, BAITFISH, MARKET, JUNK, SPECIALS, ACHIEVEMENTS
@@ -2384,7 +2384,7 @@ export function createDexGuide(game, ui) {
     let modelRadius = 0.4;
     let dragId = null;
     let lastX = 0, lastY = 0;
-    let dragRafPending = false;
+    const canPaint = createFrameGate();
     let velYaw = 0;
     let lastDragTs = 0;
     let lastLoopTs = 0;
@@ -2455,15 +2455,6 @@ export function createDexGuide(game, ui) {
       ctx2d.putImageData(specImgData, 0, 0);
     };
 
-    const scheduleDragRender = () => {
-      if (dragRafPending) return;
-      dragRafPending = true;
-      requestAnimationFrame((ts) => {
-        dragRafPending = false;
-        if (token === specBuildToken && cvs.isConnected) renderOnce(ts);
-      });
-    };
-
     const onDown = (e) => {
       dragId = e.pointerId;
       lastX = e.clientX;
@@ -2488,7 +2479,6 @@ export function createDexGuide(game, ui) {
       const dt = Math.max(0.008, (stamp - (lastDragTs || stamp)) * 0.001);
       lastDragTs = stamp;
       velYaw = THREE.MathUtils.lerp(velYaw, nextYaw / dt, 0.42);
-      scheduleDragRender();
     };
     const onUp = (e) => {
       if (dragId != null && e.pointerId === dragId) {
@@ -2503,7 +2493,6 @@ export function createDexGuide(game, ui) {
       const delta = THREE.MathUtils.clamp(e.deltaY, -160, 160);
       const nextDist = camDist * (1 + delta * 0.00105);
       camDist = THREE.MathUtils.clamp(nextDist, baseCamDist * 0.72, baseCamDist * 1.48);
-      scheduleDragRender();
     };
     const onReset = () => {
       if (!specFish) return;
@@ -2511,7 +2500,6 @@ export function createDexGuide(game, ui) {
       pitch = 0.12;
       camDist = baseCamDist;
       velYaw = 0;
-      scheduleDragRender();
     };
     cvs.addEventListener('pointerdown', onDown);
     cvs.addEventListener('wheel', onWheel, { passive: false });
@@ -2587,6 +2575,8 @@ export function createDexGuide(game, ui) {
           } else {
             yaw += 0.49 * dt;
           }
+        }
+        if (!document.hidden && canPaint(ts, game.engine.quality.fpsCap)) {
           renderOnce(ts);
         }
         specRaf = requestAnimationFrame(loop);
