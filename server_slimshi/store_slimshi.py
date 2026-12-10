@@ -14,7 +14,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, nkey TEXT NOT NULL UNIQUE,
-  salt BLOB NOT NULL, hash BLOB NOT NULL, iters INTEGER NOT NULL, created REAL NOT NULL);
+  salt BLOB NOT NULL, hash BLOB NOT NULL, iters INTEGER NOT NULL, created REAL NOT NULL,
+  is_dev INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions (
   tok TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created REAL NOT NULL, expires REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
@@ -65,7 +66,8 @@ CREATE TABLE IF NOT EXISTS notices (
   data TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
 CREATE TABLE IF NOT EXISTS saves (
-  user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
+  user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 0, saved_at REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS presence (
   user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL,
   spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0,
@@ -102,6 +104,18 @@ class Store:
                 self.db.execute(f'ALTER TABLE presence ADD COLUMN {col_ddl}')
             except sqlite3.OperationalError:
                 pass
+        for col_ddl in (
+            'rev INTEGER NOT NULL DEFAULT 0',
+            'saved_at REAL NOT NULL DEFAULT 0',
+        ):
+            try:
+                self.db.execute(f'ALTER TABLE saves ADD COLUMN {col_ddl}')
+            except sqlite3.OperationalError:
+                pass
+        try:
+            self.db.execute('ALTER TABLE users ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
+        except sqlite3.OperationalError:
+            pass
         try:
             os.chmod(self.path, 0o600)
         except OSError:

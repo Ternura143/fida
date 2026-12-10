@@ -77,7 +77,8 @@ class ExecResult:
 PG_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS users (
       id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, nkey TEXT NOT NULL UNIQUE,
-      salt BYTEA NOT NULL, hash BYTEA NOT NULL, iters INTEGER NOT NULL, created DOUBLE PRECISION NOT NULL)""",
+      salt BYTEA NOT NULL, hash BYTEA NOT NULL, iters INTEGER NOT NULL,
+      created DOUBLE PRECISION NOT NULL, is_dev INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS sessions (
       tok TEXT PRIMARY KEY, user_id BIGINT NOT NULL, created DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)",
@@ -133,6 +134,7 @@ PG_SCHEMA = [
 PG_EVOLUTIONS = [
     "ALTER TABLE saves ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT 0",
     "ALTER TABLE saves ADD COLUMN IF NOT EXISTS saved_at DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_dev INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS spot TEXT",
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS mode TEXT",
     "ALTER TABLE presence ADD COLUMN IF NOT EXISTS report_json TEXT",
@@ -144,6 +146,7 @@ SQLITE_EVOLUTIONS = [
     "CREATE TABLE IF NOT EXISTS presence (user_id INTEGER PRIMARY KEY, seen_at REAL NOT NULL, spot TEXT, mode TEXT, report_json TEXT, report_at REAL NOT NULL DEFAULT 0, is_dev INTEGER NOT NULL DEFAULT 0)",
     "ALTER TABLE saves ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE saves ADD COLUMN saved_at REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE presence ADD COLUMN spot TEXT",
     "ALTER TABLE presence ADD COLUMN mode TEXT",
     "ALTER TABLE presence ADD COLUMN report_json TEXT",
@@ -155,11 +158,28 @@ _AUTO_ID_TABLES = {'users', 'catches', 'pond', 'carcasses', 'raids', 'dishes', '
 
 
 def _run_best_effort_schema(session, statements):
-    for stmt in statements:
+    for idx, stmt in enumerate(statements):
+        savepoint = None
+        if getattr(session, 'conn', None) is not None:
+            savepoint = f'fida_schema_{idx}'
+            try:
+                session.execute(f'SAVEPOINT {savepoint}')
+            except Exception:
+                savepoint = None
         try:
             session.execute(stmt)
         except Exception:
-            pass
+            if savepoint:
+                try:
+                    session.execute(f'ROLLBACK TO SAVEPOINT {savepoint}')
+                except Exception:
+                    pass
+        finally:
+            if savepoint:
+                try:
+                    session.execute(f'RELEASE SAVEPOINT {savepoint}')
+                except Exception:
+                    pass
 
 
 def _evolve_store(store):
@@ -264,7 +284,8 @@ SELECT
      AND table_name IN ('users','sessions','tickets','catches','pond','carcasses','raids','dishes','kin','meals','notices','saves','presence')) AS tc,
   (SELECT COUNT(DISTINCT table_name || '.' || column_name) FROM information_schema.columns
    WHERE table_schema = current_schema()
-     AND ((table_name = 'saves' AND column_name IN ('rev', 'saved_at'))
+     AND ((table_name = 'users' AND column_name = 'is_dev')
+       OR (table_name = 'saves' AND column_name IN ('rev', 'saved_at'))
        OR (table_name = 'presence' AND column_name IN ('spot', 'mode', 'report_json', 'report_at', 'is_dev'))
        OR (table_name = 'notices' AND column_name = 'seen'))) AS cc
 """.strip()
@@ -380,7 +401,7 @@ class NeonHttpStore:
         tx = _NeonHttpTx(self.endpoint, self.dsn)
         try:
             probe = tx.execute(_PG_READY_PROBE_SQL).fetchone()
-            if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 8:
+            if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 9:
                 self._inited = True
                 self._evolved = True
                 return
@@ -458,7 +479,7 @@ class PgStore:
                 try:
                     cur.execute(_PG_READY_PROBE_SQL)
                     probe = cur.fetchone()
-                    if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 8:
+                    if probe and int(probe[0] or 0) >= 13 and int(probe[1] or 0) >= 9:
                         conn.commit()
                         self._inited = True
                         self._evolved = True
@@ -467,8 +488,7 @@ class PgStore:
                     conn.rollback()
                 for stmt in PG_SCHEMA:
                     cur.execute(stmt)
-                for stmt in PG_EVOLUTIONS:
-                    cur.execute(stmt)
+                _run_best_effort_schema(_PgTx(conn), PG_EVOLUTIONS)
             conn.commit()
         self._inited = True
         self._evolved = True

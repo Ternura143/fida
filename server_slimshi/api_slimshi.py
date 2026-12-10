@@ -279,7 +279,10 @@ class Api:
         self.take = R.limiter()
         self._presence_mem = {}
         self._last_stale_purge_at = 0.0
-        if not getattr(self.store, '_evolved', False) or str(getattr(self.store, 'storage_mode', '') or '') not in ('neon-http', 'postgres'):
+        mode = str(getattr(self.store, 'storage_mode', '') or '')
+        pg_mode = mode in ('neon-http', 'postgres')
+        needs_schema_fallback = pg_mode or not getattr(self.store, '_evolved', False)
+        if needs_schema_fallback:
             try:
                 with self.store.tx() as db:
                     db.execute(
@@ -288,17 +291,22 @@ class Api:
                         ' spot TEXT, mode TEXT, report_json TEXT, report_at DOUBLE PRECISION NOT NULL DEFAULT 0, '
                         ' is_dev INTEGER NOT NULL DEFAULT 0)'
                     )
-                    try:
-                        db.execute('ALTER TABLE presence ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
-                    except Exception:
-                        pass
-                    try:
-                        db.execute('ALTER TABLE users ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0')
-                    except Exception:
-                        pass
             except Exception:
                 pass
-        mode = str(getattr(self.store, 'storage_mode', '') or '')
+            alter_stmts = (
+                'ALTER TABLE presence ADD COLUMN IF NOT EXISTS is_dev INTEGER NOT NULL DEFAULT 0'
+                if pg_mode else
+                'ALTER TABLE presence ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0',
+                'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_dev INTEGER NOT NULL DEFAULT 0'
+                if pg_mode else
+                'ALTER TABLE users ADD COLUMN is_dev INTEGER NOT NULL DEFAULT 0',
+            )
+            for stmt in alter_stmts:
+                try:
+                    with self.store.tx() as db:
+                        db.execute(stmt)
+                except Exception:
+                    pass
         if mode in ('neon-http', 'postgres', 'turso', 'blob-sqlite'):
             # Defer cleanup past /api/ping cold-start; first board/ponds/login/session_restore/me triggers it once
             self._last_stale_purge_at = 0.0

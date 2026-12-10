@@ -14,6 +14,7 @@ Exit status 0 means every check passed; the summary says how many ran.
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -205,6 +206,291 @@ def total_alive_for(user_ids):
     ) if user_ids else []
     counts = {int(uid): int(cnt) for uid, cnt in rows}
     return sum(counts.values()), counts
+
+
+def _split_top_level_csv(src):
+    parts, cur, depth = [], [], 0
+    for ch in src:
+        if ch == '(':
+            depth += 1
+        elif ch == ')' and depth > 0:
+            depth -= 1
+        if ch == ',' and depth == 0:
+            part = ''.join(cur).strip()
+            if part:
+                parts.append(part)
+            cur = []
+            continue
+        cur.append(ch)
+    tail = ''.join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _parse_create_columns(stmt):
+    flat = ' '.join((stmt or '').split())
+    m = re.search(r'CREATE TABLE IF NOT EXISTS (\w+)\s*\((.*)\)\s*$', flat, flags=re.I)
+    if not m:
+        return None, []
+    table = m.group(1).lower()
+    cols = []
+    for part in _split_top_level_csv(m.group(2)):
+        bits = part.strip().split()
+        if not bits:
+            continue
+        head = bits[0].strip('"').lower()
+        if head in ('primary', 'constraint', 'unique', 'foreign', 'check'):
+            continue
+        cols.append(head)
+    return table, cols
+
+
+def _pg_schema_columns(CS):
+    cols = {}
+    for stmt in CS.PG_SCHEMA:
+        table, names = _parse_create_columns(stmt)
+        if table:
+            cols.setdefault(table, set()).update(names)
+    for stmt in CS.PG_EVOLUTIONS:
+        flat = ' '.join(stmt.split())
+        m = re.match(r'ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)\b', flat, flags=re.I)
+        if m:
+            cols.setdefault(m.group(1).lower(), set()).add(m.group(2).lower())
+    return {f'{table}.{col}' for table, names in cols.items() for col in names}
+
+
+def _store_schema_columns(SS):
+    root = os.path.join(GAME, 'tmp_work_slimshi', 'social_test_pg_parity_slimshi')
+    os.makedirs(root, exist_ok=True)
+    tmpdir = os.path.join(root, f'store_cols_{int(time.time() * 1000)}_{os.getpid()}_slimshi')
+    os.makedirs(tmpdir, exist_ok=True)
+    store = SS.Store(tmpdir, mode='sqlite-local')
+    try:
+        tables = [
+            row[0] for row in store.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+        out = set()
+        for table in tables:
+            for col in store.db.execute(f'PRAGMA table_info({table})').fetchall():
+                out.add(f'{table.lower()}.{str(col[1]).lower()}')
+        return out
+    finally:
+        try:
+            store.db.close()
+        except Exception:
+            pass
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _probe_column_pairs(sql):
+    flat = ' '.join((sql or '').split())
+    pairs = {
+        (table.lower(), col.lower())
+        for table, col in re.findall(
+            r"table_name\s*=\s*'([^']+)'\s+AND\s+column_name\s*=\s*'([^']+)'",
+            flat,
+            flags=re.I,
+        )
+    }
+    for table, raw_cols in re.findall(
+        r"table_name\s*=\s*'([^']+)'\s+AND\s+column_name\s+IN\s*\(([^)]*)\)",
+        flat,
+        flags=re.I,
+    ):
+        for col in re.findall(r"'([^']+)'", raw_cols):
+            pairs.add((table.lower(), col.lower()))
+    return pairs
+
+
+def _simulate_neon_probe_miss(CS):
+    probe_sql = ' '.join(CS._PG_READY_PROBE_SQL.split())
+    user_alter = ' '.join("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_dev INTEGER NOT NULL DEFAULT 0".split())
+    original_tx = CS._NeonHttpTx
+    calls = []
+
+    class ProbeTx:
+        def __init__(self, endpoint, dsn, timeout=10):
+            self.calls = []
+            calls.append(self.calls)
+
+        def execute(self, sql, args=()):
+            norm_sql = ' '.join(str(sql).split())
+            self.calls.append((norm_sql, tuple(args)))
+            if norm_sql == probe_sql:
+                return CS.ExecResult([CS.FlexRow(('tc', 'cc'), (13, 8))])
+            return CS.ExecResult(())
+
+    store = object.__new__(CS.NeonHttpStore)
+    store.endpoint = 'https://unit-test.invalid/sql'
+    store.dsn = 'postgres://unit-test'
+    store._inited = False
+    store._evolved = False
+    try:
+        CS._NeonHttpTx = ProbeTx
+        CS.NeonHttpStore._ensure_schema(store)
+    finally:
+        CS._NeonHttpTx = original_tx
+    sqls = [sql for group in calls for sql, _ in group]
+    return {
+        'sqls': sqls,
+        'ran_schema': len(sqls) > 1,
+        'has_user_alter': user_alter in sqls,
+        'inited': bool(getattr(store, '_inited', False)),
+        'evolved': bool(getattr(store, '_evolved', False)),
+    }
+
+
+def _normalized_sql(sql):
+    return ' '.join(str(sql or '').split())
+
+
+def _run_postgres_parity_checks():
+    import cloud_store_slimshi as CS
+    import store_slimshi as SS
+
+    store_cols = _store_schema_columns(SS)
+    pg_cols = _pg_schema_columns(CS)
+    missing_in_store = sorted(pg_cols - store_cols)
+    missing_in_pg = sorted(store_cols - pg_cols)
+    check(
+        'PG schema/evolutions match SQLite store columns 1:1',
+        not missing_in_store and not missing_in_pg,
+        json.dumps({'missingInStore': missing_in_store, 'missingInPg': missing_in_pg}, ensure_ascii=True),
+    )
+    check(
+        'schema parity includes users.is_dev on both stores',
+        'users.is_dev' in pg_cols and 'users.is_dev' in store_cols,
+        json.dumps({'pgHas': 'users.is_dev' in pg_cols, 'sqliteHas': 'users.is_dev' in store_cols}),
+    )
+
+    probe_pairs = _probe_column_pairs(CS._PG_READY_PROBE_SQL)
+    check(
+        '_PG_READY_PROBE_SQL probes exactly 9 evolved columns',
+        len(probe_pairs) == 9,
+        json.dumps(sorted(f'{table}.{col}' for table, col in probe_pairs)),
+    )
+    check(
+        '_PG_READY_PROBE_SQL probes users.is_dev explicitly',
+        ('users', 'is_dev') in probe_pairs,
+        json.dumps(sorted(f'{table}.{col}' for table, col in probe_pairs)),
+    )
+
+    sim = _simulate_neon_probe_miss(CS)
+    check(
+        'Neon cc=8 probe miss reruns schema instead of early return',
+        sim['ran_schema'] and sim['inited'] and sim['evolved'],
+        json.dumps(sim, ensure_ascii=True),
+    )
+    check(
+        'Neon cc=8 rerun includes ALTER TABLE users ... is_dev',
+        sim['has_user_alter'],
+        json.dumps(sim, ensure_ascii=True),
+    )
+
+    catch_sql, catch_ret = CS._sqlite_to_pg_numbered(
+        "INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used) VALUES (?,?,?,?,?,?,?,?,?,'landed','dish')"
+    )
+    catch_sql = _normalized_sql(catch_sql)
+    check(
+        'Neon translator handles catches INSERT RETURNING id',
+        catch_ret is True and catch_sql.endswith('RETURNING id') and '$9' in catch_sql,
+        catch_sql,
+    )
+
+    presence_sql, presence_ret = CS._sqlite_to_pg_numbered(
+        """INSERT INTO presence (user_id, seen_at, spot, mode, report_json, report_at, is_dev)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             seen_at=excluded.seen_at,
+             spot=COALESCE(excluded.spot, presence.spot),
+             mode=COALESCE(excluded.mode, presence.mode),
+             report_json=COALESCE(excluded.report_json, presence.report_json),
+             report_at=CASE WHEN excluded.report_at > 0 THEN excluded.report_at ELSE presence.report_at END,
+             is_dev=excluded.is_dev"""
+    )
+    presence_sql = _normalized_sql(presence_sql)
+    check(
+        'Neon translator preserves presence ON CONFLICT upsert',
+        presence_ret is False and 'ON CONFLICT(user_id) DO UPDATE SET' in presence_sql and 'excluded.is_dev' in presence_sql and '$7' in presence_sql,
+        presence_sql,
+    )
+
+    login_sql, login_ret = CS._sqlite_to_pg_numbered(
+        'SELECT id,name,salt,hash,iters FROM users WHERE nkey=?'
+    )
+    login_sql = _normalized_sql(login_sql)
+    check(
+        'Neon translator preserves login lookup placeholders',
+        login_ret is False and login_sql.endswith('WHERE nkey=$1'),
+        login_sql,
+    )
+
+    board_sql, board_ret = CS._sqlite_to_pg_numbered(
+        """SELECT s.*, u.name
+           FROM (SELECT user_id, COUNT(*) v, NULL species, NULL cm FROM catches WHERE state='landed' AND at>=? GROUP BY user_id) s
+           JOIN users u ON u.id=s.user_id
+           WHERE COALESCE(u.is_dev, 0)=?
+           ORDER BY s.v DESC, u.id"""
+    )
+    board_sql = _normalized_sql(board_sql)
+    check(
+        'Neon translator preserves board dev-filter query',
+        board_ret is False and 'COALESCE(u.is_dev, 0)=$2' in board_sql and '$1' in board_sql,
+        board_sql,
+    )
+
+    ponds_sql, ponds_ret = CS._sqlite_to_pg_numbered(
+        """SELECT u.id, u.name, u.created,
+                 (SELECT COUNT(*) FROM pond p WHERE p.owner_id=u.id AND p.state='alive') alive,
+                 (SELECT COUNT(*) FROM pond p WHERE p.owner_id=u.id AND p.state='alive' AND p.guarded=1) guarded,
+                 (SELECT COUNT(*) FROM dishes d WHERE d.host_id=u.id AND d.eaten_by IS NULL AND d.at>?) dishes,
+                 COALESCE((SELECT points FROM kin k WHERE (k.a=u.id AND k.b=?) OR (k.b=u.id AND k.a=?)), 0) kin,
+                 (SELECT COUNT(*) FROM catches c WHERE c.user_id=u.id AND c.state='landed') landed,
+                 COALESCE(u.is_dev, 0) AS "isDev"
+           FROM users u
+           WHERE (? = 1 OR (? = 0 OR u.id <> ?))
+           LIMIT 100"""
+    )
+    ponds_sql = _normalized_sql(ponds_sql)
+    check(
+        'Neon translator preserves ponds directory placeholders',
+        ponds_ret is False and '$6' in ponds_sql and 'COALESCE(u.is_dev, 0) AS "isDev"' in ponds_sql,
+        ponds_sql,
+    )
+
+    cook_sql, cook_ret = CS._sqlite_to_pg_numbered(
+        """INSERT INTO catches (user_id,ticket,species,kg,cm,q,spot,mode,at,state,used)
+           VALUES (?,?,?,?,?,?,'reservoir','tai',?,'hospitality','dish')"""
+    )
+    cook_sql = _normalized_sql(cook_sql)
+    check(
+        'Neon translator handles cook hospitality catch INSERT RETURNING id',
+        cook_ret is True and "VALUES ($1,$2,$3,$4,$5,$6,'reservoir','tai',$7,'hospitality','dish') RETURNING id" in cook_sql,
+        cook_sql,
+    )
+
+    dish_sql, dish_ret = CS._sqlite_to_pg_numbered(
+        'INSERT INTO dishes (host_id,catch_id,kitchen,stars,species,kg,at) VALUES (?,?,?,?,?,?,?)'
+    )
+    dish_sql = _normalized_sql(dish_sql)
+    check(
+        'Neon translator handles cook dishes INSERT RETURNING id',
+        dish_ret is True and dish_sql.endswith('RETURNING id') and '$7' in dish_sql,
+        dish_sql,
+    )
+
+    notice_sql, notice_ret = CS._sqlite_to_pg_numbered(
+        'INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)'
+    )
+    notice_sql = _normalized_sql(notice_sql)
+    check(
+        'Neon translator handles seen=1 actor notice INSERT RETURNING id',
+        notice_ret is True and '$1,$2,$3,$4,1' in notice_sql and notice_sql.endswith('RETURNING id'),
+        notice_sql,
+    )
 
 
 def main():
@@ -788,20 +1074,8 @@ def main():
           and bool(nf_my_blast) and nf_my_blast.get('seen') == 1 and nf_my_blast.get('data', {}).get('target') == norm_e_name,
           str([n.get('kind') for n in nf_list]))
 
-    # Verify Postgres / Neon HTTP SQL translation & schema evolutions include presence.is_dev
-    import cloud_store_slimshi as CS
-    check('PG_EVOLUTIONS includes idempotent presence.is_dev column',
-          any('presence' in s and 'is_dev' in s and 'IF NOT EXISTS' in s for s in CS.PG_EVOLUTIONS),
-          str(CS.PG_EVOLUTIONS))
-    check('SQLITE_EVOLUTIONS includes presence.is_dev column',
-          any('ALTER TABLE presence ADD COLUMN is_dev' in s for s in CS.SQLITE_EVOLUTIONS),
-          str(CS.SQLITE_EVOLUTIONS))
-    pg_q, pg_ret = CS._sqlite_to_pg_numbered(
-        "INSERT INTO notices (user_id,at,kind,data,seen) VALUES (?,?,?,?,1)"
-    )
-    check('Neon HTTP SQL numbered translator handles seen=1 actor notice INSERT RETURNING id',
-          pg_ret is True and '$1,$2,$3,$4,1' in pg_q and pg_q.endswith('RETURNING id'),
-          f'{pg_q} ret={pg_ret}')
+    # Verify Neon/Postgres schema parity, ready-probe coverage, and numbered SQL translation.
+    _run_postgres_parity_checks()
     time.sleep(0.6)
 
     # --- chaos: stale save resurrection guard after steal / blast
