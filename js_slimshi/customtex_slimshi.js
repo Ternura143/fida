@@ -27,6 +27,7 @@ let pendingGpuListenerCount = 0;
 const deferredMatMutations = [];
 const deferredMatMutationKeys = new Set();
 let totalCustomReq = 0, doneCustomReq = 0;
+const failedCustomFiles = [];
 let deferMatMutations = false;
 
 /* Stems of custom *_slimshi.png RGBA/cutout overlay, seal & emblem assets verified on disk. */
@@ -315,6 +316,8 @@ export function customTexStatus() {
   return {
     total: totalCustomReq,
     done: doneCustomReq,
+    failed: failedCustomFiles.length,
+    failedFiles: failedCustomFiles.map(({ filename, reason }) => ({ filename, reason })),
     pending,
     gpuPending,
     deferred,
@@ -443,10 +446,11 @@ export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } 
     for (const fn of rec.clones) fn(tex);
     rec.clones.length = 0;
   };
-  const fail = () => {
+  const fail = (reason) => {
     if (rec.loaded || rec.failed) return;
     rec.failed = true;
     doneCustomReq++;
+    failedCustomFiles.push({ filename, reason });
     rec.clones.length = 0;
   };
   const startLoaderFallback = () => {
@@ -458,7 +462,7 @@ export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } 
         finish(fallbackTex.image, { flipY: fallbackTex.flipY });
       },
       undefined,
-      fail
+      () => fail('Image load or decode failed')
     );
     fallbackTex.wrapS = tex.wrapS;
     fallbackTex.wrapT = tex.wrapT;
@@ -476,13 +480,16 @@ export function customTexRecord(rawFilename, { srgb = true, clampEdge = false } 
       const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 4800) : 0;
       try {
         const resp = await fetch(DIR + filename, ctrl ? { signal: ctrl.signal } : undefined);
-        if (!resp || !resp.ok) {
-          fail();
+        if (!resp.ok) {
+          fail(`HTTP ${resp.status}`);
           return;
         }
         blob = await resp.blob();
-      } catch (_) {
-        fail();
+      } catch (error) {
+        // A busy frame can let the timeout fire before fetch or blob completion runs.
+        // The image loader gets a second chance without the short client deadline.
+        if (ctrl?.signal.aborted) startLoaderFallback();
+        else fail(String(error));
         return;
       } finally {
         if (timer) clearTimeout(timer);
@@ -702,7 +709,6 @@ function drawCutoutFallback(ctx, sz, kind) {
 }
 
 function createCutoutDecodeTask(entry, srcTex, {
-  key,
   ctx,
   size,
   low,
@@ -752,7 +758,14 @@ function createCutoutDecodeTask(entry, srcTex, {
     while (nowMs() < deadline - 0.2) {
       if (state.stage === 'init') {
         ctx.clearRect(0, 0, size, size);
+        // Bitmap uploads are already flipped. Draw them upright into the cutout canvas.
+        ctx.save();
+        if (!srcTex.flipY) {
+          ctx.translate(0, size);
+          ctx.scale(1, -1);
+        }
         ctx.drawImage(img, 0, 0, size, size);
+        ctx.restore();
         state.imData = ctx.getImageData(0, 0, size, size);
         state.data = state.imData.data;
         state.alphaBuf = new Float32Array(size * size);
@@ -849,11 +862,10 @@ function createCutoutDecodeTask(entry, srcTex, {
             state.stage = 'feather';
             state.y = 1;
           } else {
+            state.solidMask = new Uint8Array(size * size);
             state.stage = 'alpha-finalize';
             state.y = 0;
           }
-        } else {
-          return false;
         }
       } else if (state.stage === 'feather') {
         const rowStop = Math.min(size - 1, state.y + rowBudget());
@@ -869,17 +881,15 @@ function createCutoutDecodeTask(entry, srcTex, {
         }
         if (state.y >= size - 1) {
           state.tmpA = null;
+          state.solidMask = new Uint8Array(size * size);
           state.stage = 'alpha-finalize';
           state.y = 0;
-        } else {
-          return false;
         }
       } else if (state.stage === 'alpha-finalize') {
         const d = state.data;
         const meanR = state.fgCount ? Math.round(state.sumR / state.fgCount) : 76;
         const meanG = state.fgCount ? Math.round(state.sumG / state.fgCount) : 108;
         const meanB = state.fgCount ? Math.round(state.sumB / state.fgCount) : 52;
-        state.solidMask = new Uint8Array(size * size);
         const rowStop = Math.min(size, state.y + rowBudget());
         for (; state.y < rowStop; state.y++) {
           const yOff = state.y * state.rowStride;
@@ -901,8 +911,6 @@ function createCutoutDecodeTask(entry, srcTex, {
           state.stage = 'dilate';
           state.pass = 0;
           state.y = 1;
-        } else {
-          return false;
         }
       } else if (state.stage === 'dilate') {
         const d = state.data;
@@ -941,8 +949,6 @@ function createCutoutDecodeTask(entry, srcTex, {
             return true;
           }
           state.y = 1;
-        } else {
-          return false;
         }
       } else {
         finish();
@@ -1009,7 +1015,6 @@ export function customCutoutAlphaTex(stem, {
       if (entry.ready || entry.decodeQueued || !srcTex) return;
       entry.decodeQueued = true;
       enqueueCutoutWork(`cutout:${baseKey}`, createCutoutDecodeTask(entry, srcTex, {
-        key: baseKey,
         ctx,
         size: workSize,
         low,

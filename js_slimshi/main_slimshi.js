@@ -21,7 +21,6 @@ import { profile, save, isDev } from './profile_slimshi.js';
 import { setSound, initAudio, sfx } from './audio_slimshi.js';
 import { preloadScansForSpot, queueIdleScanWarmup } from './scan_slimshi.js';
 import {
-  customTexStatus,
   flushCustomTexGPU,
   flushCustomTexDecodeWork,
   setCustomTexMutationDefer,
@@ -342,22 +341,26 @@ function frame(now, fixedDt = null, draw = true) {
       || game.swingAnim
       || game.state === 'reveal'
       || game.state === 'cook'
+      || (game.mode?.state === 'ready' && (input.down || game.mode.charge > 0))
       || (game.mode && ['casting', 'cast', 'bite', 'take', 'strike', 'striking', 'fight', 'landing', 'hand', 'tipland'].includes(game.mode.state))
     );
     const deferRuntimeMutations = !warmGate && (game.state === 'play' || game.state === 'reveal' || game.state === 'cook');
     setCustomTexMutationDefer(deferRuntimeMutations);
     setFishAssetMutationDefer(deferRuntimeMutations);
+    let assetWork = 0;
     if (warmGate) {
-      flushCustomTexDecodeWork({ budgetMs: 7, maxTasks: 6 });
-      flushDeferredFishAssetWork({ budgetMs: 8, maxTasks: 12 });
-      flushCustomTexGPU(engine.renderer, 24);
-      flushDeferredCustomTexMutations(24);
-    } else if (!deferRuntimeMutations && !activeAction) {
-      flushCustomTexDecodeWork({ budgetMs: 1.8, maxTasks: 1 });
-      flushDeferredFishAssetWork({ budgetMs: 2.0, maxTasks: 1 });
-      flushCustomTexGPU(engine.renderer, 2);
-      flushDeferredCustomTexMutations(4);
+      assetWork += flushCustomTexDecodeWork({ budgetMs: 7, maxTasks: 6 });
+      assetWork += flushDeferredFishAssetWork({ budgetMs: 8, maxTasks: 12 });
+      assetWork += flushCustomTexGPU(engine.renderer, 24);
+      assetWork += flushDeferredCustomTexMutations(24);
+    } else if (!activeAction) {
+      // Keep async mutations queued during play and release a few jobs on idle frames.
+      assetWork += flushCustomTexDecodeWork({ budgetMs: 1.8, maxTasks: 1 });
+      assetWork += flushDeferredFishAssetWork({ budgetMs: 2.0, maxTasks: 1 });
+      assetWork += flushCustomTexGPU(engine.renderer, 1);
+      assetWork += flushDeferredCustomTexMutations(1);
     }
+    const warmupStage = game.warmup?.status.stage;
     if (game.warmup && !game.warmup.status.ready && (warmGate || (!deferRuntimeMutations && !activeAction))) {
       const warmBudgetMs = warmGate ? 10 : 2.5;
       const warmDeadline = performance.now() + warmBudgetMs;
@@ -378,8 +381,8 @@ function frame(now, fixedDt = null, draw = true) {
 
     game.update(dt);
     engine.renderer.info.autoReset = false;
+    let armedLiveBake = false;
     if (draw) {
-      let armedLiveBake = false;
       engine.renderer.info.reset();
       try {
         if (screenCovered && game.warmup && game.warmup.beginLiveBakeFrame) {
@@ -399,11 +402,18 @@ function frame(now, fixedDt = null, draw = true) {
     engine.sample(workMs);
     frames++;
 
-    if (isAutoQuality() && curtainOpen && fixedDt == null && !document.hidden) {
+    // Measure real scene frames after shader warmup or while warmup is waiting on I/O.
+    // A short clean window fits under the curtain without extending the load.
+    const warmupStatus = game.warmup?.status;
+    const waitingOnAssets = warmupStage === 'wait-scans' || warmupStage === 'wait-customtex';
+    const steadyScene = warmupStage === warmupStatus?.stage && (warmupStatus?.ready || waitingOnAssets);
+    if (isAutoQuality() && !curtainProbeLocked && curtainOpen && game.state === 'play'
+        && fixedDt == null && !document.hidden && draw && !assetWork && !armedLiveBake
+        && steadyScene && game.preBakeYaw == null) {
       curtainProbeT += dt;
       curtainProbeN++;
       curtainProbeWork += workMs;
-      if (!curtainProbeLocked && curtainProbeT >= 1.4 && curtainProbeN >= 18) {
+      if (curtainProbeT >= 0.25 && curtainProbeN >= 8) {
         const avgWork = curtainProbeWork / curtainProbeN;
         const cur = engine.quality.name;
         curtainProbeT = 0; curtainProbeN = 0; curtainProbeWork = 0;
@@ -438,7 +448,7 @@ function frame(now, fixedDt = null, draw = true) {
     // During play we only touch zero-recompile knobs (reflection / shadow refresh cadence), never MSAA/composer quality.
     if (isAutoQuality() && !bootShown && !game.warmingCurtain && fixedDt == null && !document.hidden && rawDt < 0.25) {
       if (autoCooldown > 0) autoCooldown -= dt;
-      else if (game.state === 'play' && game.applyRuntimePerfGuard) {
+      else if (!assetWork && game.state === 'play' && game.applyRuntimePerfGuard) {
         autoT += dt; autoN++; autoSum += dt; autoWorkSum += workMs;
         if (autoT >= 3.0 && autoN >= 45) {
           const avgDt = autoSum / autoN;
