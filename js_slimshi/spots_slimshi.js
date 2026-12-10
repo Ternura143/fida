@@ -599,7 +599,7 @@ export function buildReservoir(ctx) {
   const woods = forestMaskTexture(reservoirForestData);
   // one graded ground mesh: hairline detail at the angler's feet, kilometres at the horizon
   const resGroundMat = bindRiverbedMap(groundMaterial({
-    rockSlope: 0.6, wetBand: 0.85, repeat: 0.2, rockTop: 235, forest: woods,
+    rockSlope: 0.6, wetBand: 0.48, repeat: 0.2, rockTop: 235, forest: woods,
     warm: [1.0, 0.98, 0.8], cool: [0.7, 0.84, 0.68], rockTint: [0.92, 0.9, 0.86]
   }));
   const ground = gradedTerrain(h, {
@@ -609,7 +609,7 @@ export function buildReservoir(ctx) {
   root.add(ground);
 
   const bed = bakeBed(h, { x: -260, z: -230, w: 520, h: 260 }, 256, 0, 9.5);
-  const water = createPond({ size: 900, deep: 0x071c20, shallow: 0x426b56, clarity: 0.74, murk: 0.24, bed });
+  const water = createPond({ size: 900, deep: 0x071c20, shallow: 0x426b56, clarity: 0.74, murk: 0.24, softGlint: true, bed });
   water.mesh.position.z = -100;
   root.add(water.mesh);
 

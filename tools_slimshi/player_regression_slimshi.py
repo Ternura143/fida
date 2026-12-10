@@ -125,6 +125,29 @@ def check_weigh_slip(page):
     page.set_viewport_size(original_size)
 
 
+def check_reservoir_hint(page):
+    """Keep the strike control visible after the reservoir teaching text retires."""
+    steps = page.evaluate("""() => {
+      const {bus, game, profile} = __fida;
+      game.load('reservoir', 'tai');
+      profile.hintSeen = {};
+      const readHint = () => {
+        bus.emit('hint', '');
+        bus.emit('hint', 'taiWait');
+        return [...document.querySelectorAll('#hint .step')].map(el => el.textContent);
+      };
+      const first = readHint();
+      readHint();
+      readHint();
+      const practiced = readHint();
+      game.load('ditch', 'tai');
+      return {first, practiced, other: readHint()};
+    }""")
+    assert len(steps["first"]) == 2, steps
+    assert steps["practiced"] == steps["first"][1:], steps
+    assert steps["other"] == steps["first"], steps
+
+
 def check_boot_recovery(browser, url):
     # Control the module response and worker registrations independently of the host cache.
     context = browser.new_context(service_workers="block")
@@ -332,6 +355,7 @@ def run(url, channel):
         assert kitchen_files
         page.evaluate("__fida.game.closeCook()")
         assert page.evaluate("__fida.game.state==='play' && !__fida.game.cook.pass.enabled")
+        check_reservoir_hint(page)
         assert not errors, errors
         browser.close()
         print("PASS scoped boot recovery, optional-feature recovery, modal stack, pond ordering, release replay, texture recovery, 30/60/120 Hz fly cast and landing, on-demand kitchen and return to play")

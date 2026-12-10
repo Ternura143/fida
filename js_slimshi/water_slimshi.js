@@ -348,6 +348,16 @@ void main(){
   vec3 n1 = texture2D(uNormal, uv * 0.11 + vec2(t * 0.011, t * 0.007) - fl * 0.11).xzy * 2.0 - 1.0;
   vec3 n2 = texture2D(uNormal, uv * 0.031 - vec2(t * 0.006, -t * 0.009) - fl * 0.031).xzy * 2.0 - 1.0;
   vec3 n3 = texture2D(uNormal, uv * 0.37 + vec2(-t * 0.02, t * 0.015) - fl * 0.37 * 1.2).xzy * 2.0 - 1.0;
+  #ifdef SOFT_GLINT
+    // Use the same capillary facets for shading and glints. Independent subpixel noise flickers at a low sun angle.
+    const float glintContrast = 0.55;
+    float grain = (0.5 + 0.5 * n3.x) * (0.5 + 0.5 * n3.z);
+    n3 *= mix(1.0, glintContrast, smoothstep(6.0, 32.0, viewDist));
+  #else
+    const float glintContrast = 1.0;
+    float grain = texture2D(uNormal, uv * 2.3 + vec2(t * 0.05, -t * 0.04)).r
+                * texture2D(uNormal, uv * 5.1 - vec2(t * 0.07, t * 0.06)).g;
+  #endif
   vec3 N = normalize(vec3(0.0, 1.0, 0.0) + (n1 * vec3(1,0,1)) * 0.22 * uWave + (n2 * vec3(1,0,1)) * 0.16 * uWave + (n3 * vec3(1,0,1)) * (0.08 + uRiver * 0.25) * uWave);
   N = normalize(N + rippleSlope(uv));
   float rainGlint = 0.0;
@@ -471,10 +481,8 @@ void main(){
   vec3 H = normalize(uSunDir + V);
   float nh = max(dot(N, H), 0.0);
   // sun glitter broken up by fine chop; polarized lenses tame harsh sun sparkles
-  float grain = texture2D(uNormal, uv * 2.3 + vec2(t * 0.05, -t * 0.04)).r
-              * texture2D(uNormal, uv * 5.1 - vec2(t * 0.07, t * 0.06)).g;
   float spec = pow(nh, 900.0) * 9.0 + pow(nh, 120.0) * 1.6 * smoothstep(0.25, 0.75, grain) + pow(nh, 30.0) * 0.1;
-  spec *= mix(1.0, 0.45, uPolarized);
+  spec *= mix(1.0, 0.45, uPolarized) * glintContrast;
 
   float shallowF = clamp(fres * mix(1.0, 0.76, trans * 0.45), 0.005, 0.88);
   vec3 col = mix(body, refl, shallowF) + uSunColor * spec * sunUp;
@@ -493,7 +501,7 @@ void main(){
     float chopTilt = clamp(length(N.xz) * 4.0, 0.0, 1.0);
     float sunCorridor = pow(max(dot(viewXZ, sunXZ), 0.0), mix(14.0, 5.5, chopTilt));
     float facetSpark = smoothstep(0.30, 0.76, grain + length(N.xz) * 0.55);
-    float goldSpark = pow(nh, 48.0) * 1.35 + sunCorridor * (pow(facetSpark, 3.0) * 1.45 + pow(nh, 18.0) * 0.28);
+    float goldSpark = pow(nh, 48.0) * 1.35 + sunCorridor * (pow(facetSpark, 3.0) * 1.45 * glintContrast + pow(nh, 18.0) * 0.28);
     goldSpark *= mix(1.0, 0.50, uPolarized) * (1.0 - smoothstep(45.0, 160.0, viewDist) * 0.55);
     vec3 warmGold = mix(uSunColor, vec3(1.42, 0.86, 0.36), 0.56);
     col += warmGold * goldSpark * goldenK * 0.60;
@@ -599,6 +607,7 @@ export function createPond(opts = {}) {
     uniforms, vertexShader: POND_VERT, fragmentShader: POND_FRAG,
     defines: { ...CUBEUV_DEFINES }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
+  if (opts.softGlint) mat.defines.SOFT_GLINT = 1;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = level;
   // renderOrder 6.5 draws strictly after opaque tackle/hull/float/net-bag (0), leader (0) and

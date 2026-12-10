@@ -1876,14 +1876,17 @@ export function createUI(game, engine) {
     // a touch screen has no keyboard: a step that is only keys it does not have would be a lie
     const KEYBOARD_ONLY = /^(Wheel|C|R|T|B|V|Q|E)$/;
     let use = touch ? steps.filter(([k]) => !k || !k.split(' ').every((x) => KEYBOARD_ONLY.test(x))) : steps.slice();
+    profile.hintSeen = profile.hintSeen || {};
+    const seen = profile.hintSeen[key] || 0;
+    if (key === 'taiWait' && game.spot?.id === 'reservoir' && seen >= TEACH_TIMES) {
+      use = use.filter(([keys]) => keys);
+    }
     // the first steps are the ones the hand needs now; a small window keeps only those
     const room = W < 420 ? 2 : W < 560 ? 3 : W < 900 ? 4 : 6;
     if (use.length > room) use = use.slice(0, room);
     if (!use.length) use = steps.slice(0, 1);
     const row = h('div', { class: 'steps' }, ...use.map(([keys, words]) => h('span', { class: `step${keys ? '' : ' say'}` }, keys ? keyCaps(h, keys, lang, scheme) : null, h('span', { class: 'w' }, words))));
     hint.append(row);
-    profile.hintSeen = profile.hintSeen || {};
-    const seen = profile.hintSeen[key] || 0;
     if (!urgent && W >= 560 && seen < TEACH_TIMES && long && HINTS[lang] && HINTS[lang][key]) hint.append(h('div', { class: 'long' }, long));
     profile.hintSeen[key] = seen + 1; save();
     hint.classList.add('show');
